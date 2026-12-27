@@ -303,14 +303,11 @@ fn a_closed_directory_differs_from_one_that_cannot_be_reached() {
     );
 }
 
-/// `shut` may be read and not searched, and `blind` neither. The first run is what
-/// GNU coreutils 9.7 prints. The second is the tool's own: the host drops the
-/// `/.`, so each name is treated as in the first run, where GNU prints `ls: cannot
-/// access 'shut/.': Permission denied`, the same for `blind/.`, and nothing else.
-/// Promise class: normative compatibility vector for the first run, transition
-/// sentinel for the second. It retires when the host keeps a last `/.`.
+/// `shut` may be read and not searched, and `blind` neither. A last `/.` looks into
+/// the directory, so neither can be reached by such a name.
+/// Promise class: normative compatibility vector (GNU coreutils 9.7).
 #[test]
-fn a_dot_below_a_closed_directory_is_the_directory_itself() {
+fn a_dot_below_a_closed_directory_cannot_be_reached() {
     let setup = |root: &Path| {
         for (name, mode) in [("shut", 0o600), ("blind", 0o200)] {
             std::fs::create_dir(root.join(name)).unwrap();
@@ -331,8 +328,9 @@ fn a_dot_below_a_closed_directory_is_the_directory_itself() {
         &run_in(&args, setup, false),
         &args,
         2,
-        b"shut/.:\nx\n",
-        b"ls: cannot open directory 'blind/.': Permission denied\n",
+        b"",
+        b"ls: cannot access 'shut/.': Permission denied\n\
+          ls: cannot access 'blind/.': Permission denied\n",
     );
 }
 

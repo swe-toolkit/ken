@@ -1,0 +1,86 @@
+program capabilities FS APartial
+
+import Capability.Process.Exit (host_pure)
+
+-- A tree whose node holds a container, and the container's cell holds its
+-- children inside another type: a list, an option or a pair. Each fold reads
+-- the result of the child that stands there.
+fn plus (a : Nat) (b : Nat) : Nat = match a { Zero ↦ b; Suc m ↦ Suc (plus m b) }
+
+data Section a = MkSection Nat (List a)
+data Book = BookLeaf Nat | BookNode (Section Book)
+
+fn book (t : Book) : Nat =
+  match t {
+    BookLeaf n ↦ n;
+    BookNode c ↦ match c { MkSection k l ↦ match l { Nil ↦ Zero; Cons x _ ↦ recursive result for x } }
+  }
+
+-- Two fields recur, and only one of them is the parameter itself.
+data Beside a = MkBeside (List a) a
+data Mixed = MixedLeaf Nat | MixedNode (Beside Mixed)
+
+fn mixed (t : Mixed) : Nat =
+  match t {
+    MixedLeaf n ↦ n;
+    MixedNode c ↦
+      match c {
+        MkBeside l y ↦ plus (recursive result for y) (match l { Nil ↦ Zero; Cons x _ ↦ recursive result for x })
+      }
+  }
+
+data Slot a = MkSlot (Option a)
+data Held = HeldLeaf Nat | HeldNode (Slot Held)
+
+fn held (t : Held) : Nat =
+  match t {
+    HeldLeaf n ↦ n;
+    HeldNode c ↦ match c { MkSlot o ↦ match o { None ↦ Zero; Some x ↦ recursive result for x } }
+  }
+
+data Row a = RowEnd | RowCell (Option a) (Row a)
+data Lined = LinedLeaf Nat | LinedNode (Row Lined)
+
+fn lined (t : Lined) : Nat =
+  match t {
+    LinedLeaf n ↦ n;
+    LinedNode c ↦
+      match c {
+        RowEnd ↦ Zero;
+        RowCell o rest ↦ plus (recursive result for rest) (match o { None ↦ Zero; Some x ↦ recursive result for x })
+      }
+  }
+
+data Tag a = MkTag ((n : Nat) × a)
+data Named = NamedLeaf Nat | NamedNode (Tag Named)
+
+-- The result of a pair that holds one child is that child's result.
+fn named (t : Named) : Nat =
+  match t { NamedLeaf n ↦ n; NamedNode c ↦ match c { MkTag p ↦ recursive result for p } }
+
+const three : Nat = Suc (Suc (Suc Zero))
+
+fn row (n : Nat) : Nat =
+  match n {
+    Zero ↦ book (BookNode (MkSection Book Zero (Cons Book (BookLeaf (Suc Zero)) (Nil Book))));
+    Suc a ↦ match a {
+      Zero ↦ mixed (MixedNode (MkBeside Mixed (Cons Mixed (MixedLeaf (Suc Zero)) (Nil Mixed)) (MixedLeaf (Suc Zero))));
+      Suc b ↦ match b {
+        Zero ↦ held (HeldNode (MkSlot Held (Some Held (HeldLeaf three))));
+        Suc c ↦ match c {
+          Zero ↦ lined (LinedNode (RowCell Lined (Some Lined (LinedLeaf three)) (RowCell Lined (Some Lined (LinedLeaf (Suc Zero))) (RowEnd Lined))));
+          Suc _ ↦ named (NamedNode (MkTag Named (Zero, NamedLeaf (Suc (Suc three)))))
+        }
+      }
+    }
+  }
+
+fn int_of (n : Nat) : Int = match n { Zero ↦ 0; Suc m ↦ add_int (int_of m) 1 }
+
+fn count (args : List Bytes) : Nat = match args { Nil ↦ Zero; Cons _ more ↦ Suc (count more) }
+
+fn main (input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
+  match input {
+    MkProcessInput args _ _ ↦
+      host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw (int_of (row (count args)))))
+  }

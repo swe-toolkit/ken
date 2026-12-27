@@ -755,9 +755,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row.
   another, so it reaches what the kernel refuses with `File name too long` when it
   is given the whole path. A tool that removes things, and is compared with one that
   hands its operands to the kernel, has to count the octets itself.
-- **There is no way to ask whether a directory may be searched.** The mode and the
-  owner are in the metadata, but not who runs the program. Asking for a name inside
-  does it, since only `Permission denied` is about the directory.
+- **Whether a directory may be searched** has to be asked through a name. The mode
+  and the owner are in the metadata, but not who runs the program. The tool asks for
+  a name inside, since only `Permission denied` is about the directory. Looking at
+  `d/.` would do as well.
 - **The native build.** `ken native-build` was stopped after 20 minutes, with no
   program and no refusal, as with `examples/ls` and `examples/chmod`. The cause is
   not known. The tool runs under `ken run` and makes no native claim.

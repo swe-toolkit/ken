@@ -61,7 +61,7 @@ import Algorithm.Sorting.MergeSort (merge_sort)
 import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority
-  (change_mode, create_directory, file_metadata, remove_file, withDirectory)
+  (change_entry_mode, create_directory, file_metadata, remove_file, withDirectory)
 
 import Capability.Process.Environment (environment_value)
 
@@ -1462,7 +1462,7 @@ proc give_mode
         AFull
         (Result FileError Unit)
         (Option Bytes)
-        (host_fs AFull (Result FileError Unit) (change_mode AFull cap name wanted))
+        (host_fs AFull (Result FileError Unit) (change_entry_mode AFull cap name wanted))
         (λchanged.
           host_pure
             AFull
@@ -2066,7 +2066,7 @@ proc with_mode
         AFull
         (Result FileError Unit)
         Progress
-        (host_fs AFull (Result FileError Unit) (change_mode AFull cap name wanted))
+        (host_fs AFull (Result FileError Unit) (change_entry_mode AFull cap name wanted))
         (λchanged.
           match changed {
             Ok _ ↦ host_pure AFull Progress progress;
@@ -2898,9 +2898,9 @@ of a buffer. It belongs to the runtime.
 
 ## Authoring findings
 
-- **An open file cannot be given a mode.** `change_mode` takes a path, so another
-  file can get the mode. The tool can only find out afterwards, from the file that
-  it holds.
+- **An open file cannot be given a mode.** `change_entry_mode` takes a path, so
+  another file can get the mode. The tool can only find out afterwards, from the
+  file that it holds.
 - **No file can be created with a mode.** That is why the empty file gets its mode
   in a second step.
 - **The native build.** `ken native-build` was stopped after 25 minutes, with no

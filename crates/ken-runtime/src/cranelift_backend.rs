@@ -117,6 +117,7 @@ pub use lowering::{
     with_transfer_helper_observations, TransferHelperObservation,
     with_self_tail_call_observations, SelfTailCallObservation,
     with_tail_call_cycle_observations, CycleCallObservation, TailCallCycleObservation,
+    with_kept_loop_call_observations,
     with_frame_slot_observations, FrameSlotObservation,
     RecursiveResidualMatchGuardMutation, RecursiveResidualMatchGuardObservation,
     checked_ih_direct_application_mutation_is_exact,

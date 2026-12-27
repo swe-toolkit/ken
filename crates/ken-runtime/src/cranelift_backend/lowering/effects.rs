@@ -5213,6 +5213,13 @@ impl<'a> Lowering<'a> {
                     let invalid = builder.ins().iconst(types::I16, 0xffff);
                     let mode = builder.ins().select(in_range, narrowed, invalid);
                     builder.ins().stack_store(mode, request, request_offset(3));
+                    let entry = self.wire_bool_seat(
+                        builder,
+                        &seats,
+                        SEAT_2,
+                        "FS change mode has a malformed entry Bool",
+                    )?;
+                    builder.ins().stack_store(entry, request, request_offset(4));
                 } else if operation == ken_host::HostOpV1::FsOpen {
                     let mode = self.wire_constructor_tag_seat(
                         builder,

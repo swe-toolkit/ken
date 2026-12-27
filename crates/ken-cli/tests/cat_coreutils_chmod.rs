@@ -31,6 +31,10 @@ use ken_elaborator::{ElabEnv, ElabResult, NumericLitVal};
 use ken_interp::eval::{eval_checked, EvalStore, EvalVal, ListCharIds};
 use ken_kernel::Decl;
 
+#[cfg(target_arch = "x86_64")]
+#[path = "support/name_swap.rs"]
+mod name_swap;
+
 use Output::{Full, Gone, Kept};
 use Setup::{Dir, Fifo, Link};
 
@@ -853,22 +857,45 @@ fn a_second_look_that_fails_is_reported_as_gnu_does() {
     );
 }
 
-/// The first row is GNU's answer. The second is the tool's own: the host drops the
-/// `/.`, so it must say of `d/.` what the first row says of `d/`. GNU cannot look at
-/// `d/.` again, prints `getting new attributes of 'd/.': Permission denied` and says
-/// `retained`; the mode and the exit code are the same. Promise class: normative
-/// compatibility vector for the first row, transition sentinel for the second. It
-/// retires when the host keeps a last `/.`.
+/// RT-FS-CHANGE-MODE-OF-THE-ENTRY AC-4. Promise class: normative compatibility
+/// vector. `d/.` looks into `d`, so the look at it fails if `d` may not be searched,
+/// and nothing is changed; the second look fails if the change closes `d`. `d/` is
+/// the entry `d`, which needs neither.
 #[test]
-fn a_dot_below_a_directory_that_closes_is_the_directory_itself() {
-    let closes = |name: &str| {
-        row(&format!("-v 1600 {name}"))
-            .sets(&[("d", 0o1600)])
-            .prints(&[&format!(
-                "mode of '{name}' changed from 0755 (rwxr-xr-x) to 1600 (rw------T)"
-            )])
-    };
-    check_rows("a last dot", vec![closes("d/"), closes("d/.")]);
+fn a_last_dot_needs_a_directory_that_may_be_searched() {
+    let changed = |name: &str, change: &str| format!("mode of '{name}' changed from {change}");
+    let closes = "0755 (rwxr-xr-x) to 1600 (rw------T)";
+    let unseen = "getting new attributes of 'd/.': Permission denied";
+    let refused = "cannot access 'd/.': Permission denied";
+    check_rows(
+        "a last dot",
+        vec![
+            row("-v 1600 d/")
+                .sets(&[("d", 0o1600)])
+                .prints(&[&changed("d/", closes)]),
+            row("-v 1600 d/.")
+                .sets(&[("d", 0o1600)])
+                .prints(&["mode of 'd/.' retained as 1600 (rw------T)"])
+                .warns(unseen),
+            row("-c 1600 d/.").sets(&[("d", 0o1600)]).warns(unseen),
+            row("1600 d/.").sets(&[("d", 0o1600)]),
+            row("700 d/.").closed(0, 0o755).fails(&[refused]),
+            row("-R 755 d/.").closed(0, 0o755).fails(&[refused]),
+            row("-v 700 d/.")
+                .closed(0o600, 0o755)
+                .prints(&["'d/.' could not be accessed"])
+                .fails(&[refused]),
+            row("-f 700 d/.").closed(0, 0o755).fails(&[]),
+            row("700 ld/.")
+                .closed(0, 0o755)
+                .given(&[Link("d", "ld")])
+                .fails(&["cannot access 'ld/.': Permission denied"]),
+            row("-v 700 d/")
+                .closed(0, 0o755)
+                .sets(&[("d", 0o700)])
+                .prints(&[&changed("d/", "0000 (---------) to 0700 (rwx------)")]),
+        ],
+    );
 }
 
 /// APP-COREUTILS-CHMOD-TWO-DIFFERENCES AC-2. Promise class: normative compatibility
@@ -1413,6 +1440,96 @@ fn nothing_behind_a_link_in_a_tree_is_changed() {
     );
 }
 
+/// RT-FS-CHANGE-MODE-OF-THE-ENTRY AC-2. Promise class: durable invariant.
+///
+/// MEASURED: the streams, the exit code and all modes when an entry of the tree and
+/// a link that leads out of the tree change places right after the tool's look at the
+/// entry. The swap is made at a system call of the host, so no row depends on time.
+/// CLAIMED: `-R` changes nothing behind a link, whenever the link came, and does not
+/// walk through it. THE GAP: a directory above the entry that becomes a link is
+/// followed, as the tool's page says.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn an_entry_that_becomes_a_link_is_left_alone() {
+    // The file, and a directory with something in it.
+    for (name, setup) in [
+        (
+            "a",
+            &[
+                Dir("d", 0o755),
+                Setup::File("d/a", 0o644),
+                Setup::File("keep", 0o640),
+                Link("../keep", "swapped"),
+            ][..],
+        ),
+        (
+            "s",
+            &[
+                Dir("d", 0o755),
+                Dir("d/s", 0o755),
+                Setup::File("d/s/y", 0o644),
+                Dir("other", 0o750),
+                Setup::File("other/y", 0o640),
+                Link("../other", "swapped"),
+            ][..],
+        ),
+    ] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        set_mode(&root, 0o755);
+        make(&root, setup);
+        let swap = format!(
+            r#"static int seen;
+               if (call == SYS_openat && !strcmp(path, "{name}") && !seen++) swap("d/{name}", "swapped");"#
+        );
+        let library = name_swap::functions("", &swap);
+        let ran = ken_run_with(&root, "", &["-Rv", "700", "d"], Some(&library));
+        let told = format!(
+            "mode of 'd' changed from 0755 (rwxr-xr-x) to 0700 (rwx------)\n\
+             neither symbolic link 'd/{name}' nor referent has been changed\n"
+        );
+        assert_eq!(ran, (Some(0), told, String::new()), "{name}");
+        // The two names have changed places, and only `d` has another mode.
+        let inside = format!("root/d/{name}");
+        let mut expected = Tree::new();
+        for (place, about) in expected_tree(setup, &[("d", 0o700)]) {
+            let now = match place.strip_prefix(&inside) {
+                Some(rest) => format!("root/swapped{rest}"),
+                None if place == "root/swapped" => inside.clone(),
+                None => place,
+            };
+            expected.insert(now, about);
+        }
+        let seen = tree(dir.path());
+        assert!(seen == expected, "{name}: {}", differences(&seen, &expected));
+    }
+}
+
+/// RT-FS-CHANGE-MODE-OF-THE-ENTRY. Promise class: normative compatibility vector for
+/// the tool's own answer. The host's answer for a link is also that of a file system
+/// without modes. GNU takes every entry for a link there, says so under `-v` alone and
+/// exits 0.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_file_system_without_modes_is_reported() {
+    let setup = [Dir("d", 0o755), Setup::File("d/x", 0o644)];
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    set_mode(&root, 0o755);
+    make(&root, &setup);
+    let library = name_swap::functions("if (gives_mode) answer = EOPNOTSUPP;", "");
+    let ran = ken_run_with(&root, "", &["-R", "700", "d"], Some(&library));
+    let refused = |name: &str| {
+        format!("chmod: changing permissions of '{name}': Operation not supported\n")
+    };
+    let told = [refused("d"), refused("d/x")].concat();
+    assert_eq!(ran, (Some(1), String::new(), told));
+    let seen = tree(dir.path());
+    assert_eq!(seen, expected_tree(&setup, &[]));
+}
+
 /// Promise class: normative compatibility vector (a file of somebody else cannot
 /// be changed, not even to the mode it has, and a directory of somebody else is
 /// still walked). Needs a user that is not root.
@@ -1765,10 +1882,20 @@ fn store(env: &ElabEnv) -> EvalStore {
 /// Runs the tool through `ken run` in `dir`, through a shell that adds this
 /// redirection, and returns its exit code and streams.
 fn ken_run(dir: &Path, redirection: &str, args: &[&str]) -> (Option<i32>, String, String) {
+    ken_run_with(dir, redirection, args, None)
+}
+
+/// As `ken_run`, with the C functions of `library` before those of the C library.
+fn ken_run_with(
+    dir: &Path,
+    redirection: &str,
+    args: &[&str],
+    library: Option<&str>,
+) -> (Option<i32>, String, String) {
     let out = tempfile::tempdir_in("/tmp").unwrap();
     let create = |name: &str| File::create(out.path().join(name)).unwrap();
-    let started = Instant::now();
-    let mut child = Command::new("/bin/sh")
+    let mut command = Command::new("/bin/sh");
+    command
         .args(["-c", &format!("exec \"$@\" {redirection}"), "sh"])
         .arg(env!("CARGO_BIN_EXE_ken"))
         .arg("run")
@@ -1779,9 +1906,19 @@ fn ken_run(dir: &Path, redirection: &str, args: &[&str]) -> (Option<i32>, String
         .env_remove("RUST_MIN_STACK")
         .stdin(Stdio::null())
         .stdout(create("stdout"))
-        .stderr(create("stderr"))
-        .spawn()
-        .expect("spawn ken run");
+        .stderr(create("stderr"));
+    if let Some(functions) = library {
+        let (source, built) = (out.path().join("lib.c"), out.path().join("lib.so"));
+        let start = "#define _GNU_SOURCE\n#include <errno.h>\n#include <fcntl.h>\n\
+                     #include <stdio.h>\n#include <unistd.h>\n";
+        std::fs::write(&source, format!("{start}{functions}")).unwrap();
+        let mut cc = Command::new("cc");
+        cc.args(["-shared", "-fPIC", "-o"]).arg(&built).arg(&source);
+        assert!(cc.status().unwrap().success(), "compile lib.c");
+        command.env("LD_PRELOAD", built);
+    }
+    let started = Instant::now();
+    let mut child = command.spawn().expect("spawn ken run");
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;

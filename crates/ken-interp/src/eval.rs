@@ -79,6 +79,7 @@ use ken_kernel::env::{AllSupportSort, Decl, GlobalEnv, PrimReduction};
 use ken_kernel::inductive::{
     all_support_evidence_positions, peel_app, recursive_shapes, RecursiveShape,
 };
+use ken_kernel::subst::{subst_levels, subst_outer};
 use ken_kernel::term::{GlobalId, Level, Term};
 use ken_runtime::{InternResult, Sign as RtSign, Store, Value as RtValue};
 use num_bigint::{BigInt, BigUint, Sign as NumSign};
@@ -4784,7 +4785,7 @@ impl HostHandler for PosixHost {
                 &ken_host::HeldTreeV1,
                 root.clone(),
                 &target.components,
-                target.directory_leaf(),
+                target.suffix,
                 last,
                 symlink,
             )
@@ -4859,15 +4860,15 @@ impl HostHandler for PosixHost {
                 (false, false) => HostOpenRequest::Read,
             };
             let handle = openat_handle(&parent, &name, request)?;
-            // The hold succeeds on a link that appeared after the walk. A
-            // mode change never acts on one.
+            // The hold succeeds on a link that the walk left alone or that
+            // appeared after it. A mode change never acts on one.
             if op == FsOpKind::ChangeMode
                 && ken_host::metadata(&handle)
                     .map_err(|error| ResolveError::Io(error.into_io_error()))?
                     .kind
                     == ken_host::FileKind::Symlink
             {
-                return Err(ResolveError::Denied(CapabilityDenied::SymlinkDenied));
+                return Err(resolve_error(last.held_link_refusal()));
             }
             Ok(Resolution::Existing(handle))
         }
@@ -5473,6 +5474,11 @@ impl ken_host::LinkTreeV1 for CaptureHost {
             None => refused(ken_host::IoErrorIdentityV1::NotFound),
         }
     }
+
+    fn own_entry(&self, directory: &VfsNodeId) -> Result<VfsNodeId, ken_host::FileErrorCauseV1> {
+        // Permission bits do not restrict this model.
+        Ok(*directory)
+    }
 }
 
 impl HostHandler for CaptureHost {
@@ -5619,7 +5625,7 @@ impl HostHandler for CaptureHost {
             &*self,
             *root,
             &target.components,
-            target.directory_leaf(),
+            target.suffix,
             last,
             symlink,
         )
@@ -5662,6 +5668,9 @@ impl HostHandler for CaptureHost {
             }
             (Some(_), Some(_)) if directory_leaf && writes_leaf => {
                 refused(io::ErrorKind::IsADirectory)
+            }
+            (Some(_), Some(VirtualFsNode::Symlink(_))) if op == FsOpKind::ChangeMode => {
+                Err(resolve_error(last.held_link_refusal()))
             }
             // Only a create-new write arrives here with a link, which it must
             // find in its place.
@@ -6267,20 +6276,7 @@ pub fn check_fs_capability<'a>(
     ken_host::capability::check_fs_capability(cap, op, required)
 }
 
-/// What a scoped target's spelling ends in after its last named component.
-///
-/// A trailing `/` and a final `.` both require the leaf to be a directory.
-/// Only a final `.` names the leaf's own self entry rather than its entry
-/// in the parent, so the operations that create, remove or move the entry
-/// a path names refuse it. A final `.` followed by slashes (`x/./`) is
-/// still `Dot`, as the kernel takes the last component of `x/./` to be `.`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum FsLeafSuffix {
-    #[default]
-    None,
-    Slash,
-    Dot,
-}
+pub use ken_host::LeafSuffixV1 as FsLeafSuffix;
 
 /// A scoped path target split into its named components.
 ///
@@ -6575,7 +6571,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
             &ken_host::HeldTreeV1,
             root.clone(),
             &target.components,
-            target.directory_leaf(),
+            target.suffix,
             last,
             scope.symlink,
         )? {
@@ -7037,8 +7033,10 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         grant: &ken_host::CapabilityGrantV1,
         path: &[u8],
         mode: u16,
+        entry: bool,
     ) -> Result<(), ken_host::FileErrorCauseV1> {
-        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::ChangeMode, ken_host::LastLinkV1::Open)? else {
+        let last = ken_host::LastLinkV1::of_mode_change(entry);
+        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::ChangeMode, last)? else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
             ));
@@ -7458,9 +7456,12 @@ fn fs_dispatch<H: HostHandler>(
             let error = file_error_value(fs.op_change_mode_id, &path, cause, fs, globals, store);
             return Some(Ok(make_result(false, error, reply_slots, ids, store)));
         };
+        let Some(entry) = args.get(4).and_then(|value| decode_bool(value, ids)) else {
+            return Some(Err(()));
+        };
         (
             ken_host::HostOpV1::FsChangeMode,
-            ken_host::CanonicalRequestV1::FsChangeMode { path, mode },
+            ken_host::CanonicalRequestV1::FsChangeMode { path, mode, entry },
             fs.op_change_mode_id,
         )
     } else if op_id == fs.private_fs_open_directory_id {
@@ -13739,6 +13740,7 @@ mod trailing_slash_directory_leaf_tests {
                 ken_host::CanonicalRequestV1::FsChangeMode {
                     path: path.to_vec(),
                     mode,
+                    entry: false,
                 },
             )
         };
@@ -14103,6 +14105,7 @@ mod trailing_slash_directory_leaf_tests {
                 CanonicalRequestV1::FsChangeMode {
                     path: path.to_vec(),
                     mode: 0o700,
+                    entry: false,
                 },
             ));
             rows.push((

@@ -432,9 +432,30 @@ const READING: &[Row] = &[
     ),
     ("tail", "-n 1 l", 0, "a b\n", "", &[]),
     ("tail", "-n 1 ld/f", 0, "a b\n", "", &[]),
-    ("tail", "-n 1 dl", 1, "", "cannot read file: dl\n", &[]),
-    ("tail", "-n 1 loop", 1, "", "cannot read file: loop\n", &[]),
-    ("tail", "-n 1 away", 1, "", "cannot read file: away\n", &[]),
+    (
+        "tail",
+        "-n 1 dl",
+        1,
+        "",
+        "tail: cannot open 'dl' for reading: No such file or directory\n",
+        &[],
+    ),
+    (
+        "tail",
+        "-n 1 loop",
+        1,
+        "",
+        "tail: cannot open 'loop' for reading: Too many levels of symbolic links\n",
+        &[],
+    ),
+    (
+        "tail",
+        "-n 1 away",
+        1,
+        "",
+        "tail: cannot open 'away' for reading: Capability denied\n",
+        &[],
+    ),
     ("tsort", "l", 0, "a\nb\n", "", &[]),
     ("tsort", "ld/f", 0, "a\nb\n", "", &[]),
     (
@@ -1092,7 +1113,7 @@ fn line_tools_follow_links() {
         "examples/fold/fold.ken",
         "examples/nl/nl.ken",
         "examples/tac/tac.ken",
-        "examples/tail/tail.ken",
+        "examples/tail/tail.ken.md",
     ]);
 }
 

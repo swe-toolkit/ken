@@ -228,10 +228,11 @@ fn put_request(
             put_bytes(out, source)?;
             put_bytes(out, destination)?;
         }
-        CanonicalRequestV1::FsChangeMode { path, mode } => {
+        CanonicalRequestV1::FsChangeMode { path, mode, entry } => {
             put_u8(out, 14);
             put_bytes(out, path)?;
             put_u16(out, *mode);
+            put_u8(out, u8::from(*entry));
         }
         CanonicalRequestV1::FsOpen { path, mode } => {
             put_u8(out, 15);
@@ -1085,6 +1086,7 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         14 => CanonicalRequestV1::FsChangeMode {
             path: cursor.bytes()?,
             mode: cursor.u16()?,
+            entry: get_bool(cursor)?,
         },
         15 => CanonicalRequestV1::FsOpen {
             path: cursor.bytes()?,
@@ -3047,6 +3049,7 @@ mod tests {
                     request: CanonicalRequestV1::FsChangeMode {
                         path: vec![b'm', 0xfe],
                         mode: 0o640,
+                        entry: true,
                     },
                     outcome: CanonicalOutcomeV1::Success(CanonicalReplyV1::Unit),
                 },

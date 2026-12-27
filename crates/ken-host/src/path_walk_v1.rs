@@ -24,6 +24,21 @@ const OPEN_DIRECTORIES: usize = 16;
 /// Linux's `ELOOP`, which `IOError` does not name.
 const ELOOP: i32 = 40;
 
+/// How a path ends after its last named component.
+///
+/// Both endings ask for a directory (`x/`, `x/.`). A final `.`, with or without
+/// slashes after it (`x/.`, `x/./`), is also a component of its own: the kernel
+/// looks it up in `x`, which needs the right to search `x`. It names the own
+/// entry of `x`, not the entry in the parent, so the operations that create,
+/// remove or move an entry refuse it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LeafSuffixV1 {
+    #[default]
+    None,
+    Slash,
+    Dot,
+}
+
 /// What an operation does when the last component it names is a link. The
 /// policy alone decides every earlier component.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +46,8 @@ pub enum LastLinkV1 {
     /// The operation acts on the entry in its directory: create-new,
     /// create-directory, remove and rename. It never follows.
     Entry,
+    /// `change_entry_mode`: it holds the entry itself and never follows.
+    HoldEntry,
     /// The operation describes the entry: `file_metadata`. It follows only
     /// when the path asks for a directory (`x/`, `x/.`).
     Describe,
@@ -45,11 +62,38 @@ impl LastLinkV1 {
     /// being the entry the operation wants.
     fn asks_policy(self, directory: bool, policy: SymlinkPolicy) -> bool {
         match self {
-            Self::Entry => false,
+            Self::Entry | Self::HoldEntry => false,
             Self::Describe => directory,
             Self::OpenDescribe => directory || policy == SymlinkPolicy::FollowWithinScope,
             Self::Open => true,
         }
+    }
+
+    /// The rule of a mode change: `change_entry_mode` if `entry` is set, and
+    /// otherwise `change_mode`.
+    pub fn of_mode_change(entry: bool) -> Self {
+        if entry {
+            Self::HoldEntry
+        } else {
+            Self::Open
+        }
+    }
+
+    /// What a mode change answers for a link that it holds. `HoldEntry` gives
+    /// the kernel's own answer, since Linux keeps no mode for a link.
+    pub fn held_link_refusal(self) -> FileErrorCauseV1 {
+        match self {
+            Self::HoldEntry => FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported),
+            Self::Entry | Self::Describe | Self::OpenDescribe | Self::Open => {
+                FileErrorCauseV1::Capability(CapabilityDeniedV1::SymlinkDenied)
+            }
+        }
+    }
+
+    /// Whether a last `/.` is looked up. An operation that makes, removes or
+    /// moves an entry has its own rule for such a path.
+    fn looks_up_dot(self) -> bool {
+        self != Self::Entry
     }
 }
 
@@ -61,7 +105,7 @@ pub struct LinkV1 {
     pub may_follow: bool,
 }
 
-/// The two things the walk asks of a file system.
+/// The three things the walk asks of a file system.
 pub trait LinkTreeV1 {
     type Dir: Clone;
 
@@ -76,6 +120,10 @@ pub trait LinkTreeV1 {
 
     /// Hold the directory at `name`, which is not a link.
     fn enter(&self, directory: &Self::Dir, name: &[u8]) -> Result<Self::Dir, FileErrorCauseV1>;
+
+    /// Look up `.` in `directory`, as the kernel does for a last `/.`. It
+    /// follows nothing and needs the right to search the directory.
+    fn own_entry(&self, directory: &Self::Dir) -> Result<Self::Dir, FileErrorCauseV1>;
 }
 
 /// Where a path ends.
@@ -88,8 +136,9 @@ pub enum ResolvedV1<D> {
         name: Vec<u8>,
         directory: bool,
     },
-    /// A followed link ended at a directory that the walk came through.
-    /// The root answers as the operand `.` does.
+    /// The path ended at a directory that the walk holds: one that a followed
+    /// link led back to, or `x` for a path that ends in `x/.`. The root
+    /// answers as the operand `.` does.
     Held { directory: D, is_root: bool },
 }
 
@@ -144,13 +193,12 @@ impl<D: Clone> EnteredV1<D> {
 }
 
 /// Walk `components` from `root`. The caller has split the operand: no
-/// component is empty, `.` or `..`, and `directory` says whether the operand
-/// ended in `/` or `/.`.
+/// component is empty, `.` or `..`, and `suffix` says how the operand ended.
 pub fn walk_scoped_v1<T: LinkTreeV1>(
     tree: &T,
     root: T::Dir,
     components: &[impl AsRef<[u8]>],
-    mut directory: bool,
+    mut suffix: LeafSuffixV1,
     last: LastLinkV1,
     policy: SymlinkPolicy,
 ) -> Result<ResolvedV1<T::Dir>, FileErrorCauseV1> {
@@ -179,17 +227,24 @@ pub fn walk_scoped_v1<T: LinkTreeV1>(
         };
         let parent = entered.here(tree)?;
         let is_last = steps.is_empty();
-        let link = if is_last && !last.asks_policy(directory, policy) {
+        let link = if is_last && !last.asks_policy(suffix != LeafSuffixV1::None, policy) {
             None
         } else {
             tree.link(&parent, &name)?
         };
         let Some(link) = link else {
             if is_last {
+                if suffix == LeafSuffixV1::Dot && last.looks_up_dot() {
+                    let directory = tree.enter(&parent, &name)?;
+                    return Ok(ResolvedV1::Held {
+                        directory: tree.own_entry(&directory)?,
+                        is_root: false,
+                    });
+                }
                 return Ok(ResolvedV1::Named {
                     parent,
                     name,
-                    directory,
+                    directory: suffix != LeafSuffixV1::None,
                 });
             }
             let directory = tree.enter(&parent, &name)?;
@@ -209,9 +264,14 @@ pub fn walk_scoped_v1<T: LinkTreeV1>(
         if link.text.starts_with(b"/") {
             return denied(CapabilityDeniedV1::ScopeEscape);
         }
-        let ending = link.text.rsplit(|byte| *byte == b'/').next();
-        if is_last && matches!(ending, Some(b"" | b".")) {
-            directory = true;
+        if is_last {
+            // The text of a last link ends the path, so its `/.` counts too.
+            let named = link.text.rsplit(|byte| *byte == b'/').find(|part| !part.is_empty());
+            if named == Some(b".") {
+                suffix = LeafSuffixV1::Dot;
+            } else if link.text.ends_with(b"/") && suffix == LeafSuffixV1::None {
+                suffix = LeafSuffixV1::Slash;
+            }
         }
         for part in link.text.rsplit(|byte| *byte == b'/') {
             match part {
@@ -279,6 +339,10 @@ impl LinkTreeV1 for HeldTreeV1 {
             .and_then(|name| crate::open_at(directory, &name, OpenRequest::MetadataDirectory))
             .map_err(host_cause)
     }
+
+    fn own_entry(&self, directory: &RootedHandle) -> Result<RootedHandle, FileErrorCauseV1> {
+        crate::hold_own_entry_v1(directory).map_err(host_cause)
+    }
 }
 
 fn host_cause(error: crate::HostError) -> FileErrorCauseV1 {
@@ -297,6 +361,8 @@ mod tests {
         /// A link that may not be read.
         sealed: &'static str,
         files: &'static [&'static str],
+        /// A directory that may not be searched.
+        closed: &'static str,
     }
 
     fn child(directory: &str, name: &[u8]) -> String {
@@ -325,11 +391,18 @@ mod tests {
             }
             Ok(path)
         }
+
+        fn own_entry(&self, directory: &String) -> Result<String, FileErrorCauseV1> {
+            if directory == self.closed {
+                return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::PermissionDenied));
+            }
+            Ok(directory.clone())
+        }
     }
 
     fn walk(
         path: &str,
-        directory: bool,
+        suffix: LeafSuffixV1,
         last: LastLinkV1,
         policy: SymlinkPolicy,
     ) -> Result<ResolvedV1<String>, FileErrorCauseV1> {
@@ -349,12 +422,16 @@ mod tests {
                 ("/absolute", link("/d/f", true)),
                 ("/loop", link("loop", true)),
                 ("/planted", link("d", false)),
+                ("/shut", link("closed", true)),
+                ("/shut-slash", link("closed/", true)),
+                ("/shut-dot", link("closed/.//", true)),
             ]),
             sealed: "/sealed",
             files: &["/d/f"],
+            closed: "/closed",
         };
         let components: Vec<_> = path.split('/').collect();
-        walk_scoped_v1(&tree, String::new(), &components, directory, last, policy)
+        walk_scoped_v1(&tree, String::new(), &components, suffix, last, policy)
     }
 
     fn named(parent: &str, name: &str, directory: bool) -> ResolvedV1<String> {
@@ -398,6 +475,10 @@ mod tests {
             entered.push(path.clone());
             Ok(path)
         }
+
+        fn own_entry(&self, directory: &String) -> Result<String, FileErrorCauseV1> {
+            Ok(directory.clone())
+        }
     }
 
     /// Opens the link `at` 40 directories down, whose text goes up `up` times
@@ -417,7 +498,7 @@ mod tests {
             &tree,
             String::new(),
             &components,
-            false,
+            LeafSuffixV1::None,
             LastLinkV1::Open,
             SymlinkPolicy::FollowWithinScope,
         )
@@ -478,12 +559,12 @@ mod tests {
     ///
     /// MEASURED: for a link in the last place, each rule under each policy,
     /// with and without a trailing `/`. CLAIMED: the operation decides
-    /// whether the last component is put to the policy, and `Entry` answers
-    /// the same under both. THE GAP: which operation uses which rule is
+    /// whether the last component is put to the policy, and `Entry` and
+    /// `HoldEntry` answer the same under both. THE GAP: which operation uses which rule is
     /// pinned where the operations are driven.
     #[test]
     fn the_operation_decides_what_a_final_link_means() {
-        use LastLinkV1::{Describe, Entry, Open, OpenDescribe};
+        use LastLinkV1::{Describe, Entry, HoldEntry, Open, OpenDescribe};
         use SymlinkPolicy::{FollowWithinScope, NoFollow};
         let itself = |directory| Ok(named("", "link", directory));
         let refused = || Err(FileErrorCauseV1::Capability(CapabilityDeniedV1::SymlinkDenied));
@@ -491,6 +572,8 @@ mod tests {
         for (last, policy, plain, slash) in [
             (Entry, NoFollow, itself(false), itself(true)),
             (Entry, FollowWithinScope, itself(false), itself(true)),
+            (HoldEntry, NoFollow, itself(false), itself(true)),
+            (HoldEntry, FollowWithinScope, itself(false), itself(true)),
             (Describe, NoFollow, itself(false), refused()),
             (Describe, FollowWithinScope, itself(false), target(true)),
             (OpenDescribe, NoFollow, itself(false), refused()),
@@ -498,10 +581,11 @@ mod tests {
             (Open, NoFollow, refused(), refused()),
             (Open, FollowWithinScope, target(false), target(true)),
         ] {
-            assert_eq!(walk("link", false, last, policy), plain, "{last:?} {policy:?}");
-            assert_eq!(walk("link", true, last, policy), slash, "{last:?} {policy:?} /");
+            let ending = |suffix| walk("link", suffix, last, policy);
+            assert_eq!(ending(LeafSuffixV1::None), plain, "{last:?} {policy:?}");
+            assert_eq!(ending(LeafSuffixV1::Slash), slash, "{last:?} {policy:?} /");
             // An earlier link is the policy's alone, whatever the operation.
-            let through = walk("slash/f", false, last, policy);
+            let through = walk("slash/f", LeafSuffixV1::None, last, policy);
             match policy {
                 NoFollow => assert_eq!(through, refused(), "{last:?}"),
                 FollowWithinScope => assert_eq!(through, target(false), "{last:?}"),
@@ -518,7 +602,10 @@ mod tests {
     /// use real ones.
     #[test]
     fn a_followed_text_is_resolved_in_order_and_stays_below_the_root() {
-        let open = |path| walk(path, false, LastLinkV1::Open, SymlinkPolicy::FollowWithinScope);
+        let open = |path| {
+            let (last, policy) = (LastLinkV1::Open, SymlinkPolicy::FollowWithinScope);
+            walk(path, LeafSuffixV1::None, last, policy)
+        };
         let escape = || Err(FileErrorCauseV1::Capability(CapabilityDeniedV1::ScopeEscape));
         let held = |directory: &str, is_root| {
             Ok(ResolvedV1::Held {
@@ -529,7 +616,7 @@ mod tests {
         for (path, expected) in [
             ("d/up", Ok(named("/d", "g", false))),
             ("slash", Ok(named("", "d", true))),
-            ("dot", Ok(named("", "d", true))),
+            ("dot", held("/d", false)),
             ("self", held("", true)),
             ("d/sub/above", held("/d", false)),
             ("d/sub/above/sub/above", held("/d", false)),
@@ -557,6 +644,58 @@ mod tests {
         }
     }
 
+    /// Promise class: durable invariant (POSIX: a final `.` is looked up in the
+    /// directory before it).
+    ///
+    /// MEASURED: a directory that may be searched, one that may not and a file,
+    /// each reached by name and by a link, with each ending of the path and of
+    /// the link's text. CLAIMED: only a last `/.` asks for the right to search,
+    /// the operation on an entry never does, and `x/` stays the entry `x`. THE
+    /// GAP: the refusal is scripted; `rt_fs_change_mode_of_the_entry` in `ken-cli`
+    /// has real ones.
+    #[test]
+    fn only_a_last_dot_looks_into_the_directory() {
+        use LastLinkV1::{Describe, Entry, Open, OpenDescribe};
+        use LeafSuffixV1::{Dot, None, Slash};
+        let held = || {
+            Ok(ResolvedV1::Held {
+                directory: "/d".to_string(),
+                is_root: false,
+            })
+        };
+        let refused = || Err(FileErrorCauseV1::Io(IoErrorIdentityV1::PermissionDenied));
+        let no_directory = || Err(FileErrorCauseV1::Io(IoErrorIdentityV1::NotDirectory));
+        for last in [Describe, OpenDescribe, Open] {
+            let end = |path, suffix| walk(path, suffix, last, SymlinkPolicy::FollowWithinScope);
+            assert_eq!(end("d", None), Ok(named("", "d", false)), "{last:?}");
+            assert_eq!(end("d", Slash), Ok(named("", "d", true)), "{last:?}");
+            assert_eq!(end("d", Dot), held(), "{last:?}");
+            assert_eq!(end("slash", Dot), held(), "{last:?}");
+            assert_eq!(end("d/f", Dot), no_directory(), "{last:?}");
+            assert_eq!(end("closed", None), Ok(named("", "closed", false)), "{last:?}");
+            assert_eq!(end("closed", Slash), Ok(named("", "closed", true)), "{last:?}");
+            assert_eq!(end("closed", Dot), refused(), "{last:?}");
+            for link in ["shut", "shut-slash"] {
+                assert_eq!(end(link, Slash), Ok(named("", "closed", true)), "{last:?} {link}");
+                assert_eq!(end(link, Dot), refused(), "{last:?} {link}");
+            }
+            for suffix in [Slash, Dot] {
+                assert_eq!(end("shut-dot", suffix), refused(), "{last:?} {suffix:?}");
+            }
+            assert_eq!(
+                walk("closed", Dot, last, SymlinkPolicy::NoFollow),
+                refused(),
+                "{last:?}"
+            );
+        }
+        for name in ["d", "closed", "shut-dot"] {
+            assert_eq!(
+                walk(name, Dot, Entry, SymlinkPolicy::FollowWithinScope),
+                Ok(named("", name, true))
+            );
+        }
+    }
+
     /// Promise class: durable invariant (ADR 0017 §4 step 4).
     ///
     /// MEASURED: each rule under each policy, for a link whose text may not be
@@ -566,13 +705,15 @@ mod tests {
     /// `rt_fs_follow_within_scope` has real ones.
     #[test]
     fn a_refused_link_read_is_the_walks_answer() {
-        use LastLinkV1::{Describe, Entry, Open, OpenDescribe};
+        use LastLinkV1::{Describe, Entry, HoldEntry, Open, OpenDescribe};
         use SymlinkPolicy::{FollowWithinScope, NoFollow};
         let refused = || Err(FileErrorCauseV1::Io(IoErrorIdentityV1::PermissionDenied));
         let itself = || Ok(named("", "sealed", false));
         for (last, policy, in_last_place) in [
             (Entry, NoFollow, itself()),
             (Entry, FollowWithinScope, itself()),
+            (HoldEntry, NoFollow, itself()),
+            (HoldEntry, FollowWithinScope, itself()),
             (Describe, NoFollow, itself()),
             (Describe, FollowWithinScope, itself()),
             (OpenDescribe, NoFollow, itself()),
@@ -580,7 +721,8 @@ mod tests {
             (Open, NoFollow, refused()),
             (Open, FollowWithinScope, refused()),
         ] {
-            let found = ["sealed", "sealed/f"].map(|path| walk(path, false, last, policy));
+            let found =
+                ["sealed", "sealed/f"].map(|path| walk(path, LeafSuffixV1::None, last, policy));
             assert_eq!(found, [in_last_place, refused()], "{last:?} {policy:?}");
         }
     }
@@ -711,7 +853,7 @@ mod tests {
             for last in [LastLinkV1::Open, LastLinkV1::Entry, LastLinkV1::OpenDescribe] {
                 for policy in [SymlinkPolicy::NoFollow, SymlinkPolicy::FollowWithinScope] {
                     let found = with_failing_look(look, EIO, || {
-                        walk_scoped_v1(&HeldTreeV1, root.clone(), &["ld", "x"], false, last, policy)
+                        walk_scoped_v1(&HeldTreeV1, root.clone(), &["ld", "x"], LeafSuffixV1::None, last, policy)
                     });
                     assert_eq!(
                         found.map(drop),

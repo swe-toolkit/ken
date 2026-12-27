@@ -235,3 +235,25 @@ fn a_childs_result_beside_a_function_field_matches_native() {
         ],
     );
 }
+
+// SOURCE: spec/40-runtime/42-evaluation.md §3.3 (an arm receives a lifted result
+// for each nested argument) and spec/10-kernel/14-inductive.md §3.2.
+// Promise class: durable invariant. MEASURED: one program folds five trees whose
+// container holds its child in a list, in a list beside a child, in an option,
+// in an option in each cell of a chain, or in a pair. `ken run` and the native
+// program end with the same five numbers. CLAIMED: a child has its result
+// wherever the container holds it. THE GAP: each container has one parameter,
+// and the trees are written in the program, not built from the input.
+#[test]
+fn a_child_inside_a_containers_wrapped_field_matches_native() {
+    assert_native_parity_with(
+        "wrapped_field.ken",
+        &[
+            (&[], 1),
+            (&["a"], 2),
+            (&["a", "b"], 3),
+            (&["a", "b", "c"], 4),
+            (&["a", "b", "c", "d"], 5),
+        ],
+    );
+}

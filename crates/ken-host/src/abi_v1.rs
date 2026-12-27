@@ -15,8 +15,8 @@ use crate::{
     AUTH_FULL, AUTH_NONE, AUTH_PARTIAL, CanonicalOutcomeV1, CanonicalReplyV1, CanonicalRequestV1,
     Cap, CapabilityGrantV1, CapabilityTableV1, CapabilityTokenV1, ConsoleStreamV1, CreatePolicyV1,
     EffectEvent, FileErrorCauseV1, FsHandle, FsRootSpec, HostEffectBackendV1, HostOpV1,
-    HeldTreeV1, IoErrorIdentityV1, LastLinkV1, OpenRequest, PathComponent, ResolvedV1, RootPath,
-    RootedHandle, SymlinkPolicy, dispatch_host_op_v1,
+    HeldTreeV1, IoErrorIdentityV1, LastLinkV1, LeafSuffixV1, OpenRequest, PathComponent,
+    ResolvedV1, RootPath, RootedHandle, SymlinkPolicy, dispatch_host_op_v1,
 };
 
 #[cfg(target_os = "linux")]
@@ -238,6 +238,7 @@ struct FsChangeModeRequestV1 {
     capability: u64,
     path: SliceV1,
     mode: u16,
+    entry: u64,
 }
 
 #[repr(C)]
@@ -655,17 +656,6 @@ struct ProcessContext {
 
 struct ProcessHost;
 
-/// What a scoped target's spelling ends in after its last named component.
-/// A trailing `/` and a final `.` both require the leaf to be a directory,
-/// but only a final `.` names the leaf's own self entry rather than its
-/// entry in the parent, so the entry-naming operations refuse it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LeafSuffix {
-    None,
-    Slash,
-    Dot,
-}
-
 /// A resolved scoped target: the opened parent, the leaf name, and whether
 /// the target's spelling required the leaf to be a directory.
 struct ScopedLeaf {
@@ -679,7 +669,8 @@ enum ScopedTarget {
     /// The grant's root: the path names no component (empty, `.`, `./`), or
     /// a followed link led back to it. Both answer alike.
     Root(RootedHandle),
-    /// A directory below the root that a followed link led back to.
+    /// A directory below the root that the walk holds: a followed link led
+    /// back to it, or the path ended in `/.`.
     Held(RootedHandle),
     Leaf(ScopedLeaf),
 }
@@ -695,23 +686,23 @@ impl ProcessHost {
     /// `Slash`. The leaf open and the entry operations act on it without
     /// re-reading the spelling. A target with no named component (empty,
     /// `.`, `./`) yields no components: it names the grant's root.
-    fn components<'a>(path: &'a [u8]) -> Result<(Vec<&'a [u8]>, LeafSuffix), FileErrorCauseV1> {
+    fn components<'a>(path: &'a [u8]) -> Result<(Vec<&'a [u8]>, LeafSuffixV1), FileErrorCauseV1> {
         if path.starts_with(b"/") || path.contains(&0) {
             return Err(FileErrorCauseV1::Capability(
                 crate::CapabilityDeniedV1::ScopeEscape,
             ));
         }
         let mut out = Vec::new();
-        let mut suffix = LeafSuffix::None;
+        let mut suffix = LeafSuffixV1::None;
         for component in path.split(|byte| *byte == b'/') {
             if component.is_empty() {
-                if suffix == LeafSuffix::None {
-                    suffix = LeafSuffix::Slash;
+                if suffix == LeafSuffixV1::None {
+                    suffix = LeafSuffixV1::Slash;
                 }
                 continue;
             }
             if component == b"." {
-                suffix = LeafSuffix::Dot;
+                suffix = LeafSuffixV1::Dot;
                 continue;
             }
             if component == b".." {
@@ -719,7 +710,7 @@ impl ProcessHost {
                     crate::CapabilityDeniedV1::ScopeEscape,
                 ));
             }
-            suffix = LeafSuffix::None;
+            suffix = LeafSuffixV1::None;
             out.push(component);
         }
         Ok((out, suffix))
@@ -748,9 +739,7 @@ impl ProcessHost {
             return Ok(ScopedTarget::Root(root));
         }
         let policy = grant.capability.scope().symlink;
-        let directory = suffix != LeafSuffix::None;
-        let resolved =
-            crate::walk_scoped_v1(&HeldTreeV1, root, &components, directory, last, policy)?;
+        let resolved = crate::walk_scoped_v1(&HeldTreeV1, root, &components, suffix, last, policy)?;
         #[cfg(test)]
         if let Some(change) = AFTER_WALK_V1.with(|slot| slot.borrow_mut().take()) {
             change();
@@ -800,7 +789,7 @@ impl ProcessHost {
     /// which no such operation can act on, so it is `InvalidInput` here,
     /// before any host call; `x/` still names the entry `x`.
     fn entry(grant: &CapabilityGrantV1, path: &[u8]) -> Result<ScopedLeaf, FileErrorCauseV1> {
-        if Self::components(path)?.1 == LeafSuffix::Dot {
+        if Self::components(path)?.1 == LeafSuffixV1::Dot {
             return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
         }
         Self::leaf(grant, path, LastLinkV1::Entry)
@@ -1149,8 +1138,10 @@ impl HostEffectBackendV1 for ProcessHost {
         grant: &CapabilityGrantV1,
         path: &[u8],
         mode: u16,
+        entry: bool,
     ) -> Result<(), FileErrorCauseV1> {
-        let target = match Self::target(grant, path, LastLinkV1::Open)? {
+        let last = LastLinkV1::of_mode_change(entry);
+        let target = match Self::target(grant, path, last)? {
             ScopedTarget::Leaf(target) => target,
             ScopedTarget::Held(held) => {
                 return crate::change_mode(&held, mode).map_err(host_error);
@@ -1161,12 +1152,11 @@ impl HostEffectBackendV1 for ProcessHost {
         };
         let request = Self::metadata_request(&target);
         let handle = crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
-        // The open holds a link that appeared after the walk. It is refused on
-        // the held descriptor, so the entry checked is the entry changed.
+        // The open holds a link that the walk left alone or that appeared after
+        // it. It is refused on the held descriptor, so the entry checked is the
+        // entry changed.
         if crate::metadata(&handle).map_err(host_error)?.kind == crate::FileKind::Symlink {
-            return Err(FileErrorCauseV1::Capability(
-                crate::CapabilityDeniedV1::SymlinkDenied,
-            ));
+            return Err(last.held_link_refusal());
         }
         crate::change_mode(&handle, mode).map_err(host_error)
     }
@@ -2601,12 +2591,18 @@ unsafe fn decode_native_request_v1(
             let Some(path) = (unsafe { borrowed_slice(&wire.path) }) else {
                 return Err(-1);
             };
+            let entry = match wire.entry {
+                0 => false,
+                1 => true,
+                _ => return Err(-1),
+            };
             (
                 Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
                 crate::ResourceInputsV1::None,
                 CanonicalRequestV1::FsChangeMode {
                     path: path.to_vec(),
                     mode: wire.mode,
+                    entry,
                 },
             )
         }
@@ -3460,7 +3456,7 @@ pub unsafe extern "C" fn ken_host_dispatch_v1(
             Err(status) => return status,
         };
     // Preserve the existing invalid-mode reply before admission or trace.
-    if let CanonicalRequestV1::FsChangeMode { ref path, mode } = request {
+    if let CanonicalRequestV1::FsChangeMode { ref path, mode, .. } = request {
         if mode & !0o7777 != 0 {
             let outcome = CanonicalOutcomeV1::Error(crate::SemanticErrorV1::File(
                 crate::FileErrorIdentityV1 {
@@ -3857,6 +3853,7 @@ mod tests {
         offset!("FsChangeModeRequestV1", FsChangeModeRequestV1, capability);
         offset!("FsChangeModeRequestV1", FsChangeModeRequestV1, path);
         offset!("FsChangeModeRequestV1", FsChangeModeRequestV1, mode);
+        offset!("FsChangeModeRequestV1", FsChangeModeRequestV1, entry);
         offset!("FsOpenRequestV1", FsOpenRequestV1, capability);
         offset!("FsOpenRequestV1", FsOpenRequestV1, path);
         offset!("FsOpenRequestV1", FsOpenRequestV1, mode);
@@ -5920,6 +5917,7 @@ mod tests {
                 CanonicalRequestV1::FsChangeMode {
                     path: path.to_vec(),
                     mode: 0o700,
+                    entry: false,
                 },
             ));
             rows.push((
@@ -6289,6 +6287,7 @@ mod tests {
                 CanonicalRequestV1::FsChangeMode {
                     path: path.to_vec(),
                     mode,
+                    entry: false,
                 },
             )
         };
@@ -7848,6 +7847,38 @@ mod tests {
         );
     }
 
+    /// Promise class: durable invariant. MEASURED: what the decoder makes of the
+    /// `entry` word of a mode change for 0, 1, 2 and the largest word. CLAIMED: a
+    /// word that is no `Bool` never picks one of the two operations. THE GAP: the
+    /// words that generated code writes are covered by the two-lane rows.
+    #[test]
+    fn a_mode_change_takes_only_a_bool_for_entry() {
+        let path = b"f";
+        for (word, expected) in [(0, Ok(false)), (1, Ok(true)), (2, Err(-1)), (u64::MAX, Err(-1))] {
+            let request = FsChangeModeRequestV1 {
+                capability: 0,
+                path: SliceV1 {
+                    data: path.as_ptr(),
+                    len: path.len(),
+                },
+                mode: 0o600,
+                entry: word,
+            };
+            let decoded = unsafe {
+                decode_native_request_v1(
+                    HostOpV1::FsChangeMode,
+                    (&request as *const FsChangeModeRequestV1).cast(),
+                    std::mem::size_of::<FsChangeModeRequestV1>(),
+                )
+            };
+            let entry = decoded.map(|(_, _, request)| match request {
+                CanonicalRequestV1::FsChangeMode { entry, .. } => entry,
+                other => panic!("another request: {other:?}"),
+            });
+            assert_eq!(entry, expected, "word {word}");
+        }
+    }
+
     #[test]
     fn change_mode_rejects_file_type_bits_before_dispatch() {
         let directory =
@@ -7864,6 +7895,7 @@ mod tests {
                 len: path.len(),
             },
             mode: 0o10000,
+            entry: 0,
         };
         let mut reply = HostReplyV1 {
             tag: u64::MAX,

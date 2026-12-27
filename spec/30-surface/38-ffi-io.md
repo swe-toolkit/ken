@@ -1751,6 +1751,11 @@ or `/.`, the result must be a directory.
   a symlink, or cannot read a symlink's text or owner, the operation answers
   with that error.
 
+If an operand or the text of a followed link ends in `/.`, any operation
+that opens, describes, or changes the mode of what the path names also
+requires permission to search that directory; without it the answer is
+`PermissionDenied`.
+
 The operand `.` and a followed link that resolves to the FS root name the
 same directory. Once the usual authority and access checks pass, opening it
 for read or listing succeeds, and metadata describes the root directory.
@@ -1768,10 +1773,15 @@ still apply. Without a suffix, creating over a symlink is `AlreadyExists`,
 even if it dangles; removing or renaming one leaves the entry it leads to
 alone; and `remove_directory` on one is `NotDirectory`, recursive or not.
 
-Seven checked FS wrappers (`append_file`, `change_mode`, `create_directory`,
-`remove_directory`, `remove_file`, `rename_file` and `file_metadata`) are homed in
-`Capability.Filesystem.Authority`; `writeAt` and `writeAll` in
-`Capability.System.IO`; `freeze` in `Capability.System.Buffer`;
+`change_entry_mode` acts on the final entry itself under either policy:
+a symlink gives `IOError.Unsupported`, or `NotDirectory` with a trailing `/`
+or `/.`, and the FS root gives `InvalidInput`.
+
+Eight checked FS wrappers (`append_file`, `change_mode`, `change_entry_mode`,
+`create_directory`, `remove_directory`, `remove_file`, `rename_file` and
+`file_metadata`) are homed in `Capability.Filesystem.Authority`; `writeAt`
+and `writeAll` in `Capability.System.IO`; `freeze` in
+`Capability.System.Buffer`;
 `resourceMetadata` in `Capability.System.Resource`; `flush` and
 `is_terminal` in `Capability.Console.Text`; and `intToChar` beside
 `charToInt` in `Core.Classes.LawfulClasses` (§30 §4). Each retains its

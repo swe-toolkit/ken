@@ -1,0 +1,3119 @@
+# What GNU tail 9.7 gave, with LC_ALL=C.
+file f count 12
+file g is a\nb\nc
+file e is
+file w is a\n
+file z is x\x00y\x00z
+file -x is d\n
+file big count 3000
+file n3 is \n\n\n
+file +2 is q\n
+file -2 is q\n
+file a\sb is q\n
+file n\nq is q\n
+link link g
+link loop loop
+link lost none
+
+== frame
+$ f
+# 3 12
+exit 0
+$ g
+| a
+| b
+|- c
+exit 0
+$ e
+exit 0
+$ 
+exit 0
+$ no
+! tail: cannot open 'no' for reading: No such file or directory
+exit 1
+$ .
+! tail: error reading '.': Is a directory
+exit 1
+$ d
+! tail: error reading 'd': Is a directory
+exit 1
+$ w
+! tail: cannot open 'w' for reading: Permission denied
+exit 1
+$ f g
+| ==> f <==
+# 3 12
+|
+| ==> g <==
+| a
+| b
+|- c
+exit 0
+$ g no e
+| ==> g <==
+| a
+| b
+| c
+| ==> e <==
+! tail: cannot open 'no' for reading: No such file or directory
+exit 1
+$ no g
+| ==> g <==
+| a
+| b
+|- c
+! tail: cannot open 'no' for reading: No such file or directory
+exit 1
+$ d g
+| ==> d <==
+|
+| ==> g <==
+| a
+| b
+|- c
+! tail: error reading 'd': Is a directory
+exit 1
+$ w g
+| ==> g <==
+| a
+| b
+|- c
+! tail: cannot open 'w' for reading: Permission denied
+exit 1
+$ n3
+|
+|
+|
+exit 0
+$ -n 2 n3
+|
+|
+exit 0
+$ -n 2 f
+| 11
+| 12
+exit 0
+$ -n2 f
+| 11
+| 12
+exit 0
+$ -n 0 f
+exit 0
+$ -n 0 no
+exit 0
+$ -n 0 d
+exit 0
+$ -n 0 g e
+exit 0
+$ -n +2 f
+# 2 12
+exit 0
+$ -n +0 g
+| a
+| b
+|- c
+exit 0
+$ -n +1 g
+| a
+| b
+|- c
+exit 0
+$ -n +3 g
+|- c
+exit 0
+$ -n +4 g
+exit 0
+$ -n +9 g
+exit 0
+$ -n+2 g
+| b
+|- c
+exit 0
+$ -n +2 g f
+| ==> g <==
+| b
+| c
+| ==> f <==
+# 2 12
+exit 0
+$ -n +2 e
+exit 0
+$ -n +2 d
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n 007 f
+# 6 12
+exit 0
+$ -n -0 g
+exit 0
+$ -n +007 f
+# 7 12
+exit 0
+$ -n -1 g
+|- c
+exit 0
+$ -n -2 g
+| b
+|- c
+exit 0
+$ -n -9 g
+| a
+| b
+|- c
+exit 0
+$ -n -10 f
+# 3 12
+exit 0
+$ -n 99999999999999999999999 g
+| a
+| b
+|- c
+exit 0
+$ -n +99999999999999999999999 g
+exit 0
+$ -n -99999999999999999999999 g
+| a
+| b
+|- c
+exit 0
+$ -n x f
+! tail: invalid number of lines: 'x'
+exit 1
+$ -n 1x f
+! tail: invalid number of lines: '1x'
+exit 1
+$ -n -x f
+! tail: invalid number of lines: 'x'
+exit 1
+$ -n +x f
+! tail: invalid number of lines: '+x'
+exit 1
+$ -n + g
+! tail: invalid number of lines: '+'
+exit 1
+$ -n - g
+! tail: invalid number of lines: ''
+exit 1
+$ -n 1 -n 0 g
+exit 0
+$ -n
+! tail: option requires an argument -- 'n'
+! Try 'tail --help' for more information.
+exit 1
+$ -n -- g
+! tail: invalid number of lines: '-'
+exit 1
+$ -c 3 f
+| 12
+exit 0
+$ -c3 f
+| 12
+exit 0
+$ -c 0 f
+exit 0
+$ -c 0 no
+exit 0
+$ -c 0 d
+exit 0
+$ -c -0 g
+exit 0
+$ -c +0 g
+| a
+| b
+|- c
+exit 0
+$ -c +1 g
+| a
+| b
+|- c
+exit 0
+$ -c +2 g
+|
+| b
+|- c
+exit 0
+$ -c +5 g
+|- c
+exit 0
+$ -c +6 g
+exit 0
+$ -c +9 g
+exit 0
+$ -c+2 g
+|
+| b
+|- c
+exit 0
+$ -c -1 g
+|- c
+exit 0
+$ -c -4 g
+|
+| b
+|- c
+exit 0
+$ -c -9 g
+| a
+| b
+|- c
+exit 0
+$ -c x f
+! tail: invalid number of bytes: 'x'
+exit 1
+$ -c 1x f
+! tail: invalid number of bytes: '1x'
+exit 1
+$ -c +x f
+! tail: invalid number of bytes: '+x'
+exit 1
+$ -c 1b f
+# 1 12
+exit 0
+$ -c 1K g
+| a
+| b
+|- c
+exit 0
+$ -c 1kB g
+| a
+| b
+|- c
+exit 0
+$ -c 1KiB g
+| a
+| b
+|- c
+exit 0
+$ -c 1k g
+| a
+| b
+|- c
+exit 0
+$ -c 1MB g
+| a
+| b
+|- c
+exit 0
+$ -c 1M g
+| a
+| b
+|- c
+exit 0
+$ -c 1G g
+| a
+| b
+|- c
+exit 0
+$ -c 1T g
+| a
+| b
+|- c
+exit 0
+$ -c 1P g
+| a
+| b
+|- c
+exit 0
+$ -c 1E g
+| a
+| b
+|- c
+exit 0
+$ -c 1Z g
+| a
+| b
+|- c
+exit 0
+$ -c 1Y g
+| a
+| b
+|- c
+exit 0
+$ -c 1R g
+| a
+| b
+|- c
+exit 0
+$ -c 1Q g
+| a
+| b
+|- c
+exit 0
+$ -c 1m g
+| a
+| b
+|- c
+exit 0
+$ -c 1g g
+! tail: invalid number of bytes: '1g'
+exit 1
+$ -c 1KB g
+| a
+| b
+|- c
+exit 0
+$ -c K g
+| a
+| b
+|- c
+exit 0
+$ -c +K g
+! tail: invalid number of bytes: '+K'
+exit 1
+$ -c +1K big
+|
+# 284 3000
+exit 0
+$ -c 1B g
+! tail: invalid number of bytes: '1B'
+exit 1
+$ -c 1c g
+! tail: invalid number of bytes: '1c'
+exit 1
+$ -c 1w g
+! tail: invalid number of bytes: '1w'
+exit 1
+$ -c -1K g
+| a
+| b
+|- c
+exit 0
+$ -c -1Q g
+| a
+| b
+|- c
+exit 0
+$ -c +1Q g
+exit 0
+$ -n 1K g
+| a
+| b
+|- c
+exit 0
+$ -n 1b g
+| a
+| b
+|- c
+exit 0
+$ -n +1b big
+# 512 3000
+exit 0
+$ -c 2 -n 1 f
+| 12
+exit 0
+$ -n 1 -c 2 f
+| 2
+exit 0
+$ -1 f
+| 12
+exit 0
+$ -2 f
+| 11
+| 12
+exit 0
+$ -12 g
+| a
+| b
+|- c
+exit 0
+$ -1c f
+|
+exit 0
+$ -1l f
+| 12
+exit 0
+$ -1b g
+| a
+| b
+|- c
+exit 0
+$ -1k g
+! tail: option used in invalid context -- 1
+exit 1
+$ -1m g
+! tail: option used in invalid context -- 1
+exit 1
+$ -1cl f
+! tail: option used in invalid context -- 1
+exit 1
+$ -1lc f
+! tail: option used in invalid context -- 1
+exit 1
+$ -2q f g
+! tail: option used in invalid context -- 2
+exit 1
+$ -2 f g
+! tail: option used in invalid context -- 2
+exit 1
+$ -2v g
+! tail: option used in invalid context -- 2
+exit 1
+$ -2z z
+! tail: option used in invalid context -- 2
+exit 1
+$ -1x f
+! tail: option used in invalid context -- 1
+exit 1
+$ -1kc f
+! tail: option used in invalid context -- 1
+exit 1
+$ -1 -2 f
+! tail: option used in invalid context -- 1
+exit 1
+$ -n 3 -1 f
+! tail: option used in invalid context -- 1
+exit 1
+$ f -1
+! tail: option used in invalid context -- 1
+exit 1
+$ -q -1 f
+! tail: option used in invalid context -- 1
+exit 1
+$ -0 f
+exit 0
+$ +2 f
+# 2 12
+exit 0
+$ +2
+exit 0
+$ +2c g
+|
+| b
+|- c
+exit 0
+$ +2l g
+| b
+|- c
+exit 0
+$ +2b g
+exit 0
+$ +2 f g
+| ==> +2 <==
+| q
+|
+| ==> f <==
+# 3 12
+|
+| ==> g <==
+| a
+| b
+|- c
+exit 0
+$ +x f
+| ==> f <==
+# 3 12
+! tail: cannot open '+x' for reading: No such file or directory
+exit 1
+$ + f
+| 10
+| 11
+| 12
+exit 0
+$ -- +2
+| q
+exit 0
+$ -c f
+! tail: invalid number of bytes: 'f'
+exit 1
+$ -l f
+# 3 12
+exit 0
+$ -b f
+# 1 12
+exit 0
+$ -r f
+! tail: invalid option -- 'r'
+! Try 'tail --help' for more information.
+exit 1
+$ -q f g
+# 3 12
+| a
+| b
+|- c
+exit 0
+$ -v g
+| ==> g <==
+| a
+| b
+|- c
+exit 0
+$ -qv g
+| ==> g <==
+| a
+| b
+|- c
+exit 0
+$ -vq g e
+| a
+| b
+|- c
+exit 0
+$ -v e
+| ==> e <==
+exit 0
+$ -v no
+! tail: cannot open 'no' for reading: No such file or directory
+exit 1
+$ -v d
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -z z
+|- x\x00y\x00z
+exit 0
+$ -z -n 1 z
+|- z
+exit 0
+$ -zn 1 z
+|- z
+exit 0
+$ -z -n +2 z
+|- y\x00z
+exit 0
+$ -z -v -n 1 z
+| ==> z <==
+|- z
+exit 0
+$ -z -n 1 z z
+| ==> z <==
+| z
+| ==> z <==
+|- z
+exit 0
+$ -z g
+| a
+| b
+|- c
+exit 0
+$ --lines=1 g
+|- c
+exit 0
+$ --lines 1 g
+|- c
+exit 0
+$ --lines=-1 g
+|- c
+exit 0
+$ --lines=+2 g
+| b
+|- c
+exit 0
+$ --bytes=2 g
+|
+|- c
+exit 0
+$ --bytes=+2 g
+|
+| b
+|- c
+exit 0
+$ --li=1 g
+|- c
+exit 0
+$ --quiet g e
+| a
+| b
+|- c
+exit 0
+$ --silent g e
+| a
+| b
+|- c
+exit 0
+$ --verbose g
+| ==> g <==
+| a
+| b
+|- c
+exit 0
+$ --zero-terminated z
+|- x\x00y\x00z
+exit 0
+$ --qu g
+| a
+| b
+|- c
+exit 0
+$ --ver g
+! tail: option '--ver' is ambiguous; possibilities: '--verbose' '--version'
+! Try 'tail --help' for more information.
+exit 1
+$ --ve g
+! tail: option '--ve' is ambiguous; possibilities: '--verbose' '--version'
+! Try 'tail --help' for more information.
+exit 1
+$ --v g
+! tail: option '--v' is ambiguous; possibilities: '--verbose' '--version'
+! Try 'tail --help' for more information.
+exit 1
+$ --s g e
+! tail: option '--s' is ambiguous; possibilities: '--silent' '--sleep-interval'
+! Try 'tail --help' for more information.
+exit 1
+$ --si g e
+| a
+| b
+|- c
+exit 0
+$ --quiet=1 g
+! tail: option '--quiet' doesn't allow an argument
+! Try 'tail --help' for more information.
+exit 1
+$ --lines
+! tail: option '--lines' requires an argument
+! Try 'tail --help' for more information.
+exit 1
+$ --lines= g
+! tail: invalid number of lines: ''
+exit 1
+$ -c= g
+! tail: invalid number of bytes: '='
+exit 1
+$ -Q g
+! tail: invalid option -- 'Q'
+! Try 'tail --help' for more information.
+exit 1
+$ --zz g
+! tail: unrecognized option '--zz'
+! Try 'tail --help' for more information.
+exit 1
+$ -- -x
+| d
+exit 0
+$ -- g
+| a
+| b
+|- c
+exit 0
+$ g -n 1
+|- c
+exit 0
+$ -x
+! tail: invalid option -- 'x'
+! Try 'tail --help' for more information.
+exit 1
+$ -
+exit 0
+$ - g
+| ==> standard input <==
+|
+| ==> g <==
+| a
+| b
+|- c
+exit 0
+$ -- -
+exit 0
+$ g g
+| ==> g <==
+| a
+| b
+| c
+| ==> g <==
+| a
+| b
+|- c
+exit 0
+$ g/ -n 1
+! tail: cannot open 'g/' for reading: Not a directory
+exit 1
+$ no/x
+! tail: cannot open 'no/x' for reading: No such file or directory
+exit 1
+$ g/x
+! tail: cannot open 'g/x' for reading: Not a directory
+exit 1
+$ -n 1 g -v
+| ==> g <==
+|- c
+exit 0
+$ -n 1 -- g -v
+| ==> g <==
+|- c
+! tail: cannot open '-v' for reading: No such file or directory
+exit 1
+$ --retry g
+| a
+| b
+|- c
+! tail: warning: --retry ignored; --retry is useful only when following
+exit 0
+$ --pid=1 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --pid=x g
+! tail: invalid PID: 'x'
+exit 1
+$ --pid g
+! tail: invalid PID: 'g'
+exit 1
+$ --pid=0 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ -s 1 g
+| a
+| b
+|- c
+exit 0
+$ -s x g
+! tail: invalid number of seconds: 'x'
+exit 1
+$ -s -1 g
+! tail: invalid number of seconds: '-1'
+exit 1
+$ --sleep-interval=0 g
+| a
+| b
+|- c
+exit 0
+$ --max-unchanged-stats=3 g
+| a
+| b
+|- c
+exit 0
+$ --max-unchanged-stats=x g
+! tail: invalid maximum number of unchanged stats between opens: 'x'
+exit 1
+$ --follow=x g
+! tail: invalid argument 'x' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ --follow=name
+! tail: cannot follow '-' by name
+exit 1
+$ --follow=name -
+! tail: cannot follow '-' by name
+exit 1
+$ ""
+! tail: cannot open '' for reading: No such file or directory
+exit 1
+$ -n "" g
+! tail: invalid number of lines: ''
+exit 1
+$ -c "" g
+! tail: invalid number of bytes: ''
+exit 1
+$ -n \s1 g
+|- c
+exit 0
+$ -n 1\s g
+! tail: invalid number of lines: '1 '
+exit 1
+$ -n -\s1 g
+|- c
+exit 0
+$ -n -+1 g
+|- c
+exit 0
+$ -n +-1 g
+! tail: invalid number of lines: '+-1'
+exit 1
+$ -n \s+1 g
+|- c
+exit 0
+$ n\nq2
+! tail: cannot open 'n'$'\\n''q2' for reading: No such file or directory
+exit 1
+$ it's
+! tail: cannot open "it's" for reading: No such file or directory
+exit 1
+$ a\sb
+| q
+exit 0
+$ -n 1\n g
+! tail: invalid number of lines: '1\\n'
+exit 1
+$ -n it's g
+! tail: invalid number of lines: 'it\\'s'
+exit 1
+$ -v n\nq2
+! tail: cannot open 'n'$'\\n''q2' for reading: No such file or directory
+exit 1
+
+== frame stdin
+$ 
+stdin file 0 is a\nb\nc
+| a
+| b
+|- c
+exit 0
+$ 
+stdin pipe 0 is a\nb\nc
+| a
+| b
+|- c
+exit 0
+$ -
+stdin file 0 is a\nb\nc
+| a
+| b
+|- c
+exit 0
+$ -
+stdin pipe 0 is a\nb\nc
+| a
+| b
+|- c
+exit 0
+$ g -
+stdin file 0 is a\nb\nc
+| ==> g <==
+| a
+| b
+| c
+| ==> standard input <==
+| a
+| b
+|- c
+exit 0
+$ g -
+stdin pipe 0 is a\nb\nc
+| ==> g <==
+| a
+| b
+| c
+| ==> standard input <==
+| a
+| b
+|- c
+exit 0
+$ - -
+stdin file 0 is a\nb\nc
+| ==> standard input <==
+| a
+| b
+| c
+| ==> standard input <==
+exit 0
+$ - -
+stdin pipe 0 is a\nb\nc
+| ==> standard input <==
+| a
+| b
+| c
+| ==> standard input <==
+exit 0
+$ -v
+stdin file 0 is a\nb\nc
+| ==> standard input <==
+| a
+| b
+|- c
+exit 0
+$ -v
+stdin pipe 0 is a\nb\nc
+| ==> standard input <==
+| a
+| b
+|- c
+exit 0
+$ -v -
+stdin file 0 is a\nb\nc
+| ==> standard input <==
+| a
+| b
+|- c
+exit 0
+$ -v -
+stdin pipe 0 is a\nb\nc
+| ==> standard input <==
+| a
+| b
+|- c
+exit 0
+$ -n +2
+stdin file 0 is a\nb\nc
+| b
+|- c
+exit 0
+$ -n +2
+stdin pipe 0 is a\nb\nc
+| b
+|- c
+exit 0
+$ -n +2 -
+stdin file 0 is a\nb\nc
+| b
+|- c
+exit 0
+$ -n +2 -
+stdin pipe 0 is a\nb\nc
+| b
+|- c
+exit 0
+$ -c +2
+stdin file 0 is a\nb\nc
+|
+| b
+|- c
+exit 0
+$ -c +2
+stdin pipe 0 is a\nb\nc
+|
+| b
+|- c
+exit 0
+$ -c 2
+stdin file 0 is a\nb\nc
+|
+|- c
+exit 0
+$ -c 2
+stdin pipe 0 is a\nb\nc
+|
+|- c
+exit 0
+$ -n 1
+stdin file 0 is a\nb\nc
+|- c
+exit 0
+$ -n 1
+stdin pipe 0 is a\nb\nc
+|- c
+exit 0
+$ -n 0
+stdin file 0 is a\nb\nc
+exit 0
+$ -n 0
+stdin pipe 0 is a\nb\nc
+exit 0
+$ +2
+stdin file 0 is a\nb\nc
+| b
+|- c
+exit 0
+$ +2
+stdin pipe 0 is a\nb\nc
+| b
+|- c
+exit 0
+$ -1
+stdin file 0 is a\nb\nc
+|- c
+exit 0
+$ -1
+stdin pipe 0 is a\nb\nc
+|- c
+exit 0
+$ -n +1
+stdin file 5 count 3000
+|
+# 4 3000
+exit 0
+$ -c +3
+stdin file 5 count 3000
+|
+# 5 3000
+exit 0
+$ -c 14000
+stdin file 5 count 3000
+|
+# 4 3000
+exit 0
+$ -n 1
+stdin file 27 is 1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n
+exit 0
+$ -n 1
+stdin file 0 count 3000
+| 3000
+exit 0
+$ g -n 1
+posix
+| ==> g <==
+| a
+| b
+|- c
+! tail: cannot open '-n' for reading: No such file or directory
+! tail: cannot open '1' for reading: No such file or directory
+exit 1
+$ -1 g
+posix
+|- c
+exit 0
+$ +2 g
+posix
+| b
+|- c
+exit 0
+
+== frame lost
+$ f f
+full
+! tail: write error: No space left on device
+exit 1
+$ -n 1 f no
+full
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: write error
+exit 1
+$ big -n +2
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -n 0 f
+full
+exit 0
+$ f no
+full
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: write error
+exit 1
+
+== proc
+$ -n 1 ostype
+in /proc/sys/kernel
+| Linux
+exit 0
+$ -c 3 ostype
+in /proc/sys/kernel
+| ux
+exit 0
+$ -c +3 ostype
+in /proc/sys/kernel
+| nux
+exit 0
+$ -n +1 ostype
+in /proc/sys/kernel
+| Linux
+exit 0
+$ -v -n 5 ostype
+in /proc/sys/kernel
+| ==> ostype <==
+| Linux
+exit 0
+
+== old
+$ -99999999999999999999999 g
+! tail: invalid number: '-99999999999999999999999': Numerical result out of range
+exit 1
+$ -99999999999999999999999b g
+! tail: invalid number: '-99999999999999999999999b': Numerical result out of range
+exit 1
+$ +99999999999999999999999 g
+! tail: invalid number: '+99999999999999999999999': Numerical result out of range
+exit 1
+$ -18446744073709551615 g
+| a
+| b
+|- c
+exit 0
+$ -18446744073709551616 g
+! tail: invalid number: '-18446744073709551616': Numerical result out of range
+exit 1
+$ -36028797018963968b g
+! tail: invalid number: '-36028797018963968b'
+exit 1
+$ -36028797018963967b g
+| a
+| b
+|- c
+exit 0
+$ +18446744073709551615 d
+exit 0
+$ -99999999999999999999999x g
+! tail: option used in invalid context -- 9
+exit 1
+$ -1fl g
+! tail: option used in invalid context -- 1
+exit 1
+$ -bl g
+! tail: invalid option -- 'b'
+! Try 'tail --help' for more information.
+exit 1
+$ -lb g
+! tail: invalid option -- 'l'
+! Try 'tail --help' for more information.
+exit 1
+$ -ll g
+! tail: invalid option -- 'l'
+! Try 'tail --help' for more information.
+exit 1
+$ -f1 no
+! tail: option used in invalid context -- 1
+exit 1
+$ +l f
+| 10
+| 11
+| 12
+exit 0
+$ +c g
+exit 0
+$ +b g
+exit 0
+$ +1cl g
+| ==> g <==
+| a
+| b
+|- c
+! tail: cannot open '+1cl' for reading: No such file or directory
+exit 1
+$ +0 g
+| a
+| b
+|- c
+exit 0
+$ + g
+exit 0
+$ +
+exit 0
+$ -1 -- f
+| 12
+exit 0
+$ -1 --
+exit 0
+$ -1 -- f g
+! tail: option used in invalid context -- 1
+exit 1
+$ -1 -- f g e
+! tail: option used in invalid context -- 1
+exit 1
+$ +2 -- f
+# 2 12
+exit 0
+$ +2 --
+exit 0
+$ -1 -
+exit 0
+$ -1 -n
+! tail: option used in invalid context -- 1
+exit 1
+$ -1 -q
+! tail: option used in invalid context -- 1
+exit 1
+$ -1 -v f
+! tail: option used in invalid context -- 1
+exit 1
+$ -l
+exit 0
+$ -b
+exit 0
+$ -l -- f
+# 3 12
+exit 0
+$ -l f g
+! tail: invalid option -- 'l'
+! Try 'tail --help' for more information.
+exit 1
+$ -b f g
+! tail: invalid option -- 'b'
+! Try 'tail --help' for more information.
+exit 1
+$ -b -- f g
+! tail: invalid option -- 'b'
+! Try 'tail --help' for more information.
+exit 1
+$ -lq f
+! tail: invalid option -- 'l'
+! Try 'tail --help' for more information.
+exit 1
+$ -2 -- -1
+! tail: cannot open '-1' for reading: No such file or directory
+exit 1
+$ +2 -1
+! tail: option used in invalid context -- 1
+exit 1
+$ +2 -n1
+| q
+exit 0
+$ +2 -
+exit 0
+$ f +2
+| ==> f <==
+# 3 12
+|
+| ==> +2 <==
+| q
+exit 0
+$ -n1 +2
+| q
+exit 0
+$ -- -1 f
+| ==> f <==
+# 3 12
+! tail: cannot open '-1' for reading: No such file or directory
+exit 1
+$ -1 f --
+! tail: option used in invalid context -- 1
+exit 1
+$ -l -n 1 f
+! tail: invalid option -- 'l'
+! Try 'tail --help' for more information.
+exit 1
+$ -01 g
+|- c
+exit 0
+$ -1 ""
+! tail: cannot open '' for reading: No such file or directory
+exit 1
+$ +2 ""
+! tail: cannot open '' for reading: No such file or directory
+exit 1
+$ -c1 +2
+|
+exit 0
+$ -1 -x
+! tail: option used in invalid context -- 1
+exit 1
+$ -l5 f
+! tail: invalid option -- 'l'
+! Try 'tail --help' for more information.
+exit 1
+$ -5l5 f
+! tail: option used in invalid context -- 5
+exit 1
+$ -1- f
+! tail: option used in invalid context -- 1
+exit 1
+$ +1- f
+| ==> f <==
+# 3 12
+! tail: cannot open '+1-' for reading: No such file or directory
+exit 1
+$ +2q g
+| ==> g <==
+| a
+| b
+|- c
+! tail: cannot open '+2q' for reading: No such file or directory
+exit 1
+$ -n1 -2
+! tail: option used in invalid context -- 2
+exit 1
+$ -1 -n 2 f
+! tail: option used in invalid context -- 1
+exit 1
+$ -c
+! tail: option requires an argument -- 'c'
+! Try 'tail --help' for more information.
+exit 1
+$ -1ff no
+! tail: option used in invalid context -- 1
+exit 1
+$ -1bc g
+! tail: option used in invalid context -- 1
+exit 1
+$ +-1 g
+| ==> g <==
+| a
+| b
+|- c
+! tail: cannot open '+-1' for reading: No such file or directory
+exit 1
+$ -+1 g
+! tail: invalid option -- '+'
+! Try 'tail --help' for more information.
+exit 1
+$ -5 -
+exit 0
+$ --5 g
+! tail: unrecognized option '--5'
+! Try 'tail --help' for more information.
+exit 1
+$ -1 - -
+! tail: option used in invalid context -- 1
+exit 1
+$ -1 g d
+! tail: option used in invalid context -- 1
+exit 1
+$ -1b big
+| 8
+# 2899 3000
+exit 0
+$ +2b big
+|
+# 284 3000
+exit 0
+$ -3l big
+| 2998
+| 2999
+| 3000
+exit 0
+$ +2 f
+version 200111
+# 2 12
+exit 0
+$ +2 f
+version 200112
+| ==> +2 <==
+| q
+|
+| ==> f <==
+# 3 12
+exit 0
+$ +2 f
+version 200808
+| ==> +2 <==
+| q
+|
+| ==> f <==
+# 3 12
+exit 0
+$ +2 f
+version 200809
+# 2 12
+exit 0
+$ +2 f
+version \s+200112
+| ==> +2 <==
+| q
+|
+| ==> f <==
+# 3 12
+exit 0
+$ +2 f
+version 200112x
+# 2 12
+exit 0
+$ +2 f
+version -5
+# 2 12
+exit 0
+$ +2 f
+version 
+# 2 12
+exit 0
+$ +2 f
+version 99999999999999999999
+# 2 12
+exit 0
+$ -5 f
+version 200112
+# 8 12
+exit 0
+$ +2 f g
+version 200112
+| ==> +2 <==
+| q
+|
+| ==> f <==
+# 3 12
+|
+| ==> g <==
+| a
+| b
+|- c
+exit 0
+$ +2 -- f
+posix
+# 2 12
+exit 0
+$ -1 -- f
+posix
+| 12
+exit 0
+$ +2 f g
+posix
+| ==> +2 <==
+| q
+|
+| ==> f <==
+# 3 12
+|
+| ==> g <==
+| a
+| b
+|- c
+exit 0
+$ -2 f g
+posix
+! tail: option used in invalid context -- 2
+exit 1
+$ f -1
+posix
+| ==> f <==
+# 3 12
+! tail: cannot open '-1' for reading: No such file or directory
+exit 1
+$ g -- f
+posix
+| ==> g <==
+| a
+| b
+| c
+| ==> f <==
+# 3 12
+! tail: cannot open '--' for reading: No such file or directory
+exit 1
+$ -q g -v
+posix
+| a
+| b
+|- c
+! tail: cannot open '-v' for reading: No such file or directory
+exit 1
+$ -1 f g -q
+posix
+! tail: option used in invalid context -- 1
+exit 1
+$ +2 f -q
+posix
+| ==> +2 <==
+| q
+|
+| ==> f <==
+# 3 12
+! tail: cannot open '-q' for reading: No such file or directory
+exit 1
+
+== numbers
+$ -n 18446744073709551615 g
+| a
+| b
+|- c
+exit 0
+$ -n 18446744073709551616 g
+| a
+| b
+|- c
+exit 0
+$ -n +18446744073709551616 g
+exit 0
+$ -n ++2 g
+! tail: invalid number of lines: '++2'
+exit 1
+$ -n -+2 g
+| b
+|- c
+exit 0
+$ -n --2 g
+! tail: invalid number of lines: '-2'
+exit 1
+$ -n +\s2 g
+! tail: invalid number of lines: '+ 2'
+exit 1
+$ -n -\s-2 g
+! tail: invalid number of lines: ' -2'
+exit 1
+$ -n +\t2 g
+! tail: invalid number of lines: '+\\t2'
+exit 1
+$ -n -\t2 g
+| b
+|- c
+exit 0
+$ -n \t+2 g
+| b
+|- c
+exit 0
+$ -n \x0b\x0c\x0d\n2 g
+| b
+|- c
+exit 0
+$ -n 2k g
+| a
+| b
+|- c
+exit 0
+$ -n 2kB g
+| a
+| b
+|- c
+exit 0
+$ -n 2KD g
+| a
+| b
+|- c
+exit 0
+$ -n 2iB g
+! tail: invalid number of lines: '2iB'
+exit 1
+$ -n 2Ki g
+! tail: invalid number of lines: '2Ki'
+exit 1
+$ -n 2KiB g
+| a
+| b
+|- c
+exit 0
+$ -n 2KIB g
+! tail: invalid number of lines: '2KIB'
+exit 1
+$ -n 0x2 g
+! tail: invalid number of lines: '0x2'
+exit 1
+$ -n 2e1 g
+! tail: invalid number of lines: '2e1'
+exit 1
+$ -n +0K g
+| a
+| b
+|- c
+exit 0
+$ -n +1B g
+! tail: invalid number of lines: '+1B'
+exit 1
+$ -n +1KB g
+exit 0
+$ -n +b g
+! tail: invalid number of lines: '+b'
+exit 1
+$ -n +1b1 g
+! tail: invalid number of lines: '+1b1'
+exit 1
+$ -n kB g
+| a
+| b
+|- c
+exit 0
+$ -n KiB g
+| a
+| b
+|- c
+exit 0
+$ -n b g
+| a
+| b
+|- c
+exit 0
+$ -n -K g
+| a
+| b
+|- c
+exit 0
+$ -n -b g
+| a
+| b
+|- c
+exit 0
+$ -n +00 g
+| a
+| b
+|- c
+exit 0
+$ -n 2' g
+! tail: invalid number of lines: '2\\''
+exit 1
+$ -n +a\\b g
+! tail: invalid number of lines: '+a\\\\b'
+exit 1
+$ -n \xc3\xa9 g
+! tail: invalid number of lines: '\\303\\251'
+exit 1
+$ -n 2q g
+! tail: invalid number of lines: '2q'
+exit 1
+$ -n 2QiB g
+| a
+| b
+|- c
+exit 0
+$ -n 2EB g
+| a
+| b
+|- c
+exit 0
+$ -n 2r g
+! tail: invalid number of lines: '2r'
+exit 1
+$ -n 2RB g
+| a
+| b
+|- c
+exit 0
+$ -n 1b0 g
+! tail: invalid number of lines: '1b0'
+exit 1
+$ -n 1D g
+! tail: invalid number of lines: '1D'
+exit 1
+$ -n 1bD g
+! tail: invalid number of lines: '1bD'
+exit 1
+$ -n 1mD g
+| a
+| b
+|- c
+exit 0
+$ -n +-0 g
+! tail: invalid number of lines: '+-0'
+exit 1
+$ -n -+0 g
+exit 0
+$ -n -\s+0 g
+exit 0
+$ -n 1K\s g
+! tail: invalid number of lines: '1K '
+exit 1
+$ -n +1K\s g
+! tail: invalid number of lines: '+1K '
+exit 1
+$ -c 18446744073709551615 g
+| a
+| b
+|- c
+exit 0
+$ -c 18446744073709551616 g
+| a
+| b
+|- c
+exit 0
+$ -c +18446744073709551616 g
+exit 0
+$ -c ++2 g
+! tail: invalid number of bytes: '++2'
+exit 1
+$ -c -+2 g
+|
+|- c
+exit 0
+$ -c --2 g
+! tail: invalid number of bytes: '-2'
+exit 1
+$ -c +\s2 g
+! tail: invalid number of bytes: '+ 2'
+exit 1
+$ -c -\s-2 g
+! tail: invalid number of bytes: ' -2'
+exit 1
+$ -c +\t2 g
+! tail: invalid number of bytes: '+\\t2'
+exit 1
+$ -c -\t2 g
+|
+|- c
+exit 0
+$ -c \t+2 g
+|
+|- c
+exit 0
+$ -c \x0b\x0c\x0d\n2 g
+|
+|- c
+exit 0
+$ -c 2k g
+| a
+| b
+|- c
+exit 0
+$ -c 2kB g
+| a
+| b
+|- c
+exit 0
+$ -c 2KD g
+| a
+| b
+|- c
+exit 0
+$ -c 2iB g
+! tail: invalid number of bytes: '2iB'
+exit 1
+$ -c 2Ki g
+! tail: invalid number of bytes: '2Ki'
+exit 1
+$ -c 2KiB g
+| a
+| b
+|- c
+exit 0
+$ -c 2KIB g
+! tail: invalid number of bytes: '2KIB'
+exit 1
+$ -c 0x2 g
+! tail: invalid number of bytes: '0x2'
+exit 1
+$ -c 2e1 g
+! tail: invalid number of bytes: '2e1'
+exit 1
+$ -c +0K g
+| a
+| b
+|- c
+exit 0
+$ -c +1B g
+! tail: invalid number of bytes: '+1B'
+exit 1
+$ -c +1KB g
+exit 0
+$ -c +b g
+! tail: invalid number of bytes: '+b'
+exit 1
+$ -c +1b1 g
+! tail: invalid number of bytes: '+1b1'
+exit 1
+$ -c kB g
+| a
+| b
+|- c
+exit 0
+$ -c KiB g
+| a
+| b
+|- c
+exit 0
+$ -c b g
+| a
+| b
+|- c
+exit 0
+$ -c -K g
+| a
+| b
+|- c
+exit 0
+$ -c -b g
+| a
+| b
+|- c
+exit 0
+$ -c +00 g
+| a
+| b
+|- c
+exit 0
+$ -c 2' g
+! tail: invalid number of bytes: '2\\''
+exit 1
+$ -c +a\\b g
+! tail: invalid number of bytes: '+a\\\\b'
+exit 1
+$ -c \xc3\xa9 g
+! tail: invalid number of bytes: '\\303\\251'
+exit 1
+$ -c 2q g
+! tail: invalid number of bytes: '2q'
+exit 1
+$ -c 2QiB g
+| a
+| b
+|- c
+exit 0
+$ -c 2EB g
+| a
+| b
+|- c
+exit 0
+$ -c 2r g
+! tail: invalid number of bytes: '2r'
+exit 1
+$ -c 2RB g
+| a
+| b
+|- c
+exit 0
+$ -c 1b0 g
+! tail: invalid number of bytes: '1b0'
+exit 1
+$ -c 1D g
+! tail: invalid number of bytes: '1D'
+exit 1
+$ -c 1bD g
+! tail: invalid number of bytes: '1bD'
+exit 1
+$ -c 1mD g
+| a
+| b
+|- c
+exit 0
+$ -c +-0 g
+! tail: invalid number of bytes: '+-0'
+exit 1
+$ -c -+0 g
+exit 0
+$ -c -\s+0 g
+exit 0
+$ -c 1K\s g
+! tail: invalid number of bytes: '1K '
+exit 1
+$ -c +1K\s g
+! tail: invalid number of bytes: '+1K '
+exit 1
+$ -n 1KD big
+# 2001 3000
+exit 0
+$ -c 1K big
+| 796
+# 2797 3000
+exit 0
+$ -c 2kB big
+# 2601 3000
+exit 0
+$ -c +13K big
+| 4
+# 2885 3000
+exit 0
+$ -c +1b big
+|
+# 156 3000
+exit 0
+$ -n 2b big
+# 1977 3000
+exit 0
+$ -n 1kiB big
+# 1977 3000
+exit 0
+$ -n +2K big
+# 2048 3000
+exit 0
+
+== follow
+$ --retry --pid=1 g
+| a
+| b
+|- c
+! tail: warning: --retry ignored; --retry is useful only when following
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --pid=1 --retry g
+| a
+| b
+|- c
+! tail: warning: --retry ignored; --retry is useful only when following
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --retry --retry g
+| a
+| b
+|- c
+! tail: warning: --retry ignored; --retry is useful only when following
+exit 0
+$ --pid=1 --pid=2 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --retry no
+! tail: warning: --retry ignored; --retry is useful only when following
+! tail: cannot open 'no' for reading: No such file or directory
+exit 1
+$ --retry -n 0 g
+! tail: warning: --retry ignored; --retry is useful only when following
+exit 0
+$ --pid=1 -n 0 no
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --retry -n x g
+! tail: invalid number of lines: 'x'
+exit 1
+$ --retry --zz g
+! tail: unrecognized option '--zz'
+! Try 'tail --help' for more information.
+exit 1
+$ --retry=1 g
+! tail: option '--retry' doesn't allow an argument
+! Try 'tail --help' for more information.
+exit 1
+$ --ret g
+| a
+| b
+|- c
+! tail: warning: --retry ignored; --retry is useful only when following
+exit 0
+$ --p=1 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --pi 1 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --sl=1 g
+| a
+| b
+|- c
+exit 0
+$ --m=3 g
+| a
+| b
+|- c
+exit 0
+$ --max=3 g
+| a
+| b
+|- c
+exit 0
+$ --fo=x g
+! tail: invalid argument 'x' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ --f=x g
+! tail: invalid argument 'x' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ --z z
+|- x\x00y\x00z
+exit 0
+$ --b=1 g
+|- c
+exit 0
+$ --h=1
+! tail: option '--help' doesn't allow an argument
+! Try 'tail --help' for more information.
+exit 1
+$ --r g
+| a
+| b
+|- c
+! tail: warning: --retry ignored; --retry is useful only when following
+exit 0
+$ --retry -- g
+| a
+| b
+|- c
+! tail: warning: --retry ignored; --retry is useful only when following
+exit 0
+$ ---presume-input-pipe g
+| a
+| b
+|- c
+exit 0
+$ ---p g
+| a
+| b
+|- c
+exit 0
+$ ---d g
+| a
+| b
+|- c
+exit 0
+$ ---presume-input-pipe=1 g
+! tail: option '---presume-input-pipe' doesn't allow an argument
+! Try 'tail --help' for more information.
+exit 1
+$ ---=1
+! tail: option '---=1' is ambiguous; possibilities: '---disable-inotify' '---presume-input-pipe'
+! Try 'tail --help' for more information.
+exit 1
+$ -- --retry
+! tail: cannot open '--retry' for reading: No such file or directory
+exit 1
+$ --=x
+! tail: option '--=x' is ambiguous; possibilities: '--bytes' '--follow' '--lines' '--max-unchanged-stats' '---disable-inotify' '--pid' '---presume-input-pipe' '--quiet' '--retry' '--silent' '--sleep-interval' '--verbose' '--zero-terminated' '--help' '--version'
+! Try 'tail --help' for more information.
+exit 1
+$ --n g
+! tail: unrecognized option '--n'
+! Try 'tail --help' for more information.
+exit 1
+$ --follow= no
+! tail: ambiguous argument '' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ --follow=N no
+! tail: invalid argument 'N' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ -s1 g
+| a
+| b
+|- c
+exit 0
+$ -qs1 g
+| a
+| b
+|- c
+exit 0
+$ -s
+! tail: option requires an argument -- 's'
+! Try 'tail --help' for more information.
+exit 1
+$ -sx g
+! tail: invalid number of seconds: 'x'
+exit 1
+$ --sleep-interval
+! tail: option '--sleep-interval' requires an argument
+! Try 'tail --help' for more information.
+exit 1
+$ --pid
+! tail: option '--pid' requires an argument
+! Try 'tail --help' for more information.
+exit 1
+$ --max-unchanged-stats
+! tail: option '--max-unchanged-stats' requires an argument
+! Try 'tail --help' for more information.
+exit 1
+$ --follow=NAME no
+! tail: invalid argument 'NAME' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ --follow=names no
+! tail: invalid argument 'names' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ --follow=' no
+! tail: invalid argument '\\'' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ --follow=\xc3\xa9 no
+! tail: invalid argument '\\303\\251' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ -f -Q
+! tail: invalid option -- 'Q'
+! Try 'tail --help' for more information.
+exit 1
+$ -f -n x no
+! tail: invalid number of lines: 'x'
+exit 1
+$ -fs x no
+! tail: invalid number of seconds: 'x'
+exit 1
+$ -f --pid=x no
+! tail: invalid PID: 'x'
+exit 1
+$ -f -1 no
+! tail: option used in invalid context -- 1
+exit 1
+$ -F --max-unchanged-stats=x no
+! tail: invalid maximum number of unchanged stats between opens: 'x'
+exit 1
+$ --follow=name -n 0 -
+! tail: cannot follow '-' by name
+exit 1
+$ -F
+! tail: cannot follow '-' by name
+exit 1
+$ -F -
+! tail: cannot follow '-' by name
+exit 1
+$ -f -F -
+! tail: cannot follow '-' by name
+exit 1
+$ --follow=name - g
+! tail: cannot follow '-' by name
+exit 1
+$ --follow=name -q
+! tail: cannot follow '-' by name
+exit 1
+$ -s x --pid=x g
+! tail: invalid number of seconds: 'x'
+exit 1
+$ --pid=x -n x g
+! tail: invalid PID: 'x'
+exit 1
+$ -n x -s x g
+! tail: invalid number of lines: 'x'
+exit 1
+$ -n 1 -Q
+! tail: invalid option -- 'Q'
+! Try 'tail --help' for more information.
+exit 1
+$ -n x --help
+! tail: invalid number of lines: 'x'
+exit 1
+$ --help=1
+! tail: option '--help' doesn't allow an argument
+! Try 'tail --help' for more information.
+exit 1
+$ --zz -n x
+! tail: unrecognized option '--zz'
+! Try 'tail --help' for more information.
+exit 1
+$ -n 1 --follow=x
+! tail: invalid argument 'x' for '--follow'
+! Valid arguments are:
+!   - 'descriptor'
+!   - 'name'
+! Try 'tail --help' for more information.
+exit 1
+$ --pid=+1 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --pid=\s1 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --pid=1\s g
+! tail: invalid PID: '1 '
+exit 1
+$ --pid=-1 g
+! tail: invalid PID: '-1'
+exit 1
+$ --pid=-0 g
+! tail: invalid PID: '-0'
+exit 1
+$ --pid=+0 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --pid=0x1 g
+! tail: invalid PID: '0x1'
+exit 1
+$ --pid=01 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --pid= g
+! tail: invalid PID: ''
+exit 1
+$ --pid=2147483647 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --pid=2147483648 g
+! tail: invalid PID: '2147483648': Value too large for defined data type
+exit 1
+$ --pid=99999999999999999999999 g
+! tail: invalid PID: '99999999999999999999999': Value too large for defined data type
+exit 1
+$ --pid=1k g
+! tail: invalid PID: '1k'
+exit 1
+$ --pid=\xc3\xa9 g
+! tail: invalid PID: '\\303\\251'
+exit 1
+$ --pid=' g
+! tail: invalid PID: '\\''
+exit 1
+$ --pid=\s+2 g
+| a
+| b
+|- c
+! tail: warning: PID ignored; --pid=PID is useful only when following
+exit 0
+$ --pid=+\s2 g
+! tail: invalid PID: '+ 2'
+exit 1
+$ --pid=99999999999x g
+! tail: invalid PID: '99999999999x'
+exit 1
+$ --pid=- g
+! tail: invalid PID: '-'
+exit 1
+$ --pid=+ g
+! tail: invalid PID: '+'
+exit 1
+$ --pid=\s g
+! tail: invalid PID: ' '
+exit 1
+$ --pid=++1 g
+! tail: invalid PID: '++1'
+exit 1
+$ --pid=+-1 g
+! tail: invalid PID: '+-1'
+exit 1
+$ --pid=-99999999999999999999 g
+! tail: invalid PID: '-99999999999999999999'
+exit 1
+$ --max-unchanged-stats=+1 g
+| a
+| b
+|- c
+exit 0
+$ --max-unchanged-stats=\s1 g
+| a
+| b
+|- c
+exit 0
+$ --max-unchanged-stats=1\s g
+! tail: invalid maximum number of unchanged stats between opens: '1 '
+exit 1
+$ --max-unchanged-stats=-1 g
+! tail: invalid maximum number of unchanged stats between opens: '-1'
+exit 1
+$ --max-unchanged-stats=-0 g
+! tail: invalid maximum number of unchanged stats between opens: '-0'
+exit 1
+$ --max-unchanged-stats=+0 g
+| a
+| b
+|- c
+exit 0
+$ --max-unchanged-stats=0x1 g
+! tail: invalid maximum number of unchanged stats between opens: '0x1'
+exit 1
+$ --max-unchanged-stats=01 g
+| a
+| b
+|- c
+exit 0
+$ --max-unchanged-stats= g
+! tail: invalid maximum number of unchanged stats between opens: ''
+exit 1
+$ --max-unchanged-stats=2147483647 g
+| a
+| b
+|- c
+exit 0
+$ --max-unchanged-stats=2147483648 g
+| a
+| b
+|- c
+exit 0
+$ --max-unchanged-stats=99999999999999999999999 g
+| a
+| b
+|- c
+exit 0
+$ --max-unchanged-stats=1k g
+! tail: invalid maximum number of unchanged stats between opens: '1k'
+exit 1
+$ --max-unchanged-stats=\xc3\xa9 g
+! tail: invalid maximum number of unchanged stats between opens: '\\303\\251'
+exit 1
+$ --max-unchanged-stats=' g
+! tail: invalid maximum number of unchanged stats between opens: '\\''
+exit 1
+$ --max-unchanged-stats=\s+2 g
+| a
+| b
+|- c
+exit 0
+$ --max-unchanged-stats=+\s2 g
+! tail: invalid maximum number of unchanged stats between opens: '+ 2'
+exit 1
+$ --max-unchanged-stats=99999999999x g
+! tail: invalid maximum number of unchanged stats between opens: '99999999999x'
+exit 1
+$ --max-unchanged-stats=- g
+! tail: invalid maximum number of unchanged stats between opens: '-'
+exit 1
+$ --max-unchanged-stats=+ g
+! tail: invalid maximum number of unchanged stats between opens: '+'
+exit 1
+$ --max-unchanged-stats=\s g
+! tail: invalid maximum number of unchanged stats between opens: ' '
+exit 1
+$ --max-unchanged-stats=++1 g
+! tail: invalid maximum number of unchanged stats between opens: '++1'
+exit 1
+$ --max-unchanged-stats=+-1 g
+! tail: invalid maximum number of unchanged stats between opens: '+-1'
+exit 1
+$ --max-unchanged-stats=-99999999999999999999 g
+! tail: invalid maximum number of unchanged stats between opens: '-99999999999999999999'
+exit 1
+$ -s 1.5 g
+| a
+| b
+|- c
+exit 0
+$ -s .5 g
+| a
+| b
+|- c
+exit 0
+$ -s 5. g
+| a
+| b
+|- c
+exit 0
+$ -s . g
+! tail: invalid number of seconds: '.'
+exit 1
+$ -s "" g
+! tail: invalid number of seconds: ''
+exit 1
+$ -s +1 g
+| a
+| b
+|- c
+exit 0
+$ -s -0 g
+| a
+| b
+|- c
+exit 0
+$ -s -0.0 g
+| a
+| b
+|- c
+exit 0
+$ -s -0e5 g
+| a
+| b
+|- c
+exit 0
+$ -s -.0x g
+! tail: invalid number of seconds: '-.0x'
+exit 1
+$ -s -0.001 g
+! tail: invalid number of seconds: '-0.001'
+exit 1
+$ -s 1e3 g
+| a
+| b
+|- c
+exit 0
+$ -s 1e g
+! tail: invalid number of seconds: '1e'
+exit 1
+$ -s 1e+ g
+! tail: invalid number of seconds: '1e+'
+exit 1
+$ -s 1e+3 g
+| a
+| b
+|- c
+exit 0
+$ -s 1E-3 g
+| a
+| b
+|- c
+exit 0
+$ -s 1e400 g
+| a
+| b
+|- c
+exit 0
+$ -s 0x10 g
+| a
+| b
+|- c
+exit 0
+$ -s 0X1p3 g
+| a
+| b
+|- c
+exit 0
+$ -s 0x g
+! tail: invalid number of seconds: '0x'
+exit 1
+$ -s 0x.8 g
+| a
+| b
+|- c
+exit 0
+$ -s 0xg g
+! tail: invalid number of seconds: '0xg'
+exit 1
+$ -s 0x1e g
+| a
+| b
+|- c
+exit 0
+$ -s 0x1p g
+! tail: invalid number of seconds: '0x1p'
+exit 1
+$ -s 0x1P-3 g
+| a
+| b
+|- c
+exit 0
+$ -s 0x. g
+! tail: invalid number of seconds: '0x.'
+exit 1
+$ -s -0x0p1 g
+| a
+| b
+|- c
+exit 0
+$ -s -0x1 g
+! tail: invalid number of seconds: '-0x1'
+exit 1
+$ -s inf g
+| a
+| b
+|- c
+exit 0
+$ -s INF g
+| a
+| b
+|- c
+exit 0
+$ -s iNfinity g
+| a
+| b
+|- c
+exit 0
+$ -s infinit g
+! tail: invalid number of seconds: 'infinit'
+exit 1
+$ -s infinityx g
+! tail: invalid number of seconds: 'infinityx'
+exit 1
+$ -s nan g
+! tail: invalid number of seconds: 'nan'
+exit 1
+$ -s -inf g
+! tail: invalid number of seconds: '-inf'
+exit 1
+$ -s +inf g
+| a
+| b
+|- c
+exit 0
+$ -s \s1 g
+| a
+| b
+|- c
+exit 0
+$ -s \t1 g
+| a
+| b
+|- c
+exit 0
+$ -s \n\x0b\x0c\x0d1 g
+| a
+| b
+|- c
+exit 0
+$ -s 1\s g
+! tail: invalid number of seconds: '1 '
+exit 1
+$ -s 1s g
+! tail: invalid number of seconds: '1s'
+exit 1
+$ -s 1,5 g
+! tail: invalid number of seconds: '1,5'
+exit 1
+$ -s 1e3x g
+! tail: invalid number of seconds: '1e3x'
+exit 1
+$ -s 1.5.5 g
+! tail: invalid number of seconds: '1.5.5'
+exit 1
+$ -s \xc3\xa9 g
+! tail: invalid number of seconds: '\\303\\251'
+exit 1
+$ -s ' g
+! tail: invalid number of seconds: '\\''
+exit 1
+$ -s +-1 g
+! tail: invalid number of seconds: '+-1'
+exit 1
+$ -s +\s1 g
+! tail: invalid number of seconds: '+ 1'
+exit 1
+$ -s 1L g
+! tail: invalid number of seconds: '1L'
+exit 1
+$ -s - g
+! tail: invalid number of seconds: '-'
+exit 1
+$ -s + g
+! tail: invalid number of seconds: '+'
+exit 1
+$ -s e5 g
+! tail: invalid number of seconds: 'e5'
+exit 1
+
+== files
+$ link
+| a
+| b
+|- c
+exit 0
+$ loop
+! tail: cannot open 'loop' for reading: Too many levels of symbolic links
+exit 1
+$ lost
+! tail: cannot open 'lost' for reading: No such file or directory
+exit 1
+$ -v link
+| ==> link <==
+| a
+| b
+|- c
+exit 0
+$ d d
+| ==> d <==
+|
+| ==> d <==
+! tail: error reading 'd': Is a directory
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n 1 d g
+| ==> d <==
+|
+| ==> g <==
+|- c
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n +1 d g
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n +2 d g
+| ==> d <==
+|
+| ==> g <==
+| b
+|- c
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n +0 d g
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c 1 d g
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c 5000 d g
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c 9223372036854775807 d g
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c 9223372036854775808 d g
+| ==> d <==
+|
+| ==> g <==
+| a
+| b
+|- c
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c 9E d g
+| ==> d <==
+|
+| ==> g <==
+| a
+| b
+|- c
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c +0 d g
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c +1 d g
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c +2 d g
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c +5000 d g
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c +9E d g
+| ==> d <==
+|
+| ==> g <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n 1 no d g
+| ==> d <==
+|
+| ==> g <==
+|- c
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n +1 g d g
+| ==> g <==
+| a
+| b
+| c
+| ==> d <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -z d g
+| ==> d <==
+|
+| ==> g <==
+| a
+| b
+|- c
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n +1 g no f
+| ==> g <==
+| a
+| b
+| c
+| ==> f <==
+# 1 12
+! tail: cannot open 'no' for reading: No such file or directory
+exit 1
+$ -n 0 -v g
+exit 0
+$ -v -n 0 g e
+exit 0
+$ -n 0
+exit 0
+$ -c 0 -v g no
+exit 0
+$ -n +0 -v e
+| ==> e <==
+exit 0
+$ -0 g
+exit 0
+$ -n 0K g
+exit 0
+$ -n 0 -v -
+exit 0
+$ -n +16E d g
+exit 0
+$ -n +15E d g
+| ==> d <==
+|
+| ==> g <==
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c +16E d
+exit 0
+$ -n +18446744073709551614 d
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n 18446744073709551615 d
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c 99999999999999999999 d
+! tail: error reading 'd': Is a directory
+exit 1
+$ -c +1G g f
+| ==> g <==
+|
+| ==> f <==
+exit 0
+$ -c +1T g f
+| ==> g <==
+|
+| ==> f <==
+exit 0
+$ -c +9E g f
+| ==> g <==
+|
+| ==> f <==
+exit 0
+$ a\sb n\nq
+| ==> a b <==
+| q
+|
+| ==> n
+| q <==
+| q
+exit 0
+$ 
+stdin folder 0
+! tail: error reading 'standard input': Is a directory
+exit 1
+$ -n +1 - g
+stdin folder 0
+| ==> standard input <==
+! tail: error reading 'standard input': Is a directory
+exit 1
+$ -n +2 - g
+stdin folder 0
+| ==> standard input <==
+|
+| ==> g <==
+| b
+|- c
+! tail: error reading 'standard input': Is a directory
+exit 1
+$ -c 1 - g
+stdin folder 0
+| ==> standard input <==
+! tail: error reading 'standard input': Is a directory
+exit 1
+$ -c +1 - g
+stdin folder 0
+| ==> standard input <==
+! tail: error reading 'standard input': Is a directory
+exit 1
+$ -c +2 - g
+stdin folder 0
+| ==> standard input <==
+! tail: error reading 'standard input': Is a directory
+exit 1
+$ -n 1 - g
+stdin folder 0
+| ==> standard input <==
+|
+| ==> g <==
+|- c
+! tail: error reading 'standard input': Is a directory
+exit 1
+$ -n 0
+stdin folder 0
+exit 0
+
+== large
+$ -n 1200 big
+# 1801 3000
+exit 0
+$ -n 1200 -v big f
+| ==> big <==
+# 1801 3000
+|
+| ==> f <==
+# 1 12
+exit 0
+$ -n +2900 big
+# 2900 3000
+exit 0
+$ -n 3000 big
+# 1 3000
+exit 0
+$ -n 2999 big
+# 2 3000
+exit 0
+$ -n 3001 big
+# 1 3000
+exit 0
+$ -c 9000 big
+# 1201 3000
+exit 0
+$ -c 13892 big
+|
+# 2 3000
+exit 0
+$ -c 13893 big
+# 1 3000
+exit 0
+$ -c 13894 big
+# 1 3000
+exit 0
+$ -c +9000 big
+| 022
+# 2023 3000
+exit 0
+$ -c +13893 big
+|
+exit 0
+$ -c +13894 big
+exit 0
+$ -z -n 1 big
+# 1 3000
+exit 0
+$ -q big f -n 1
+| 3000
+| 12
+exit 0
+$ 
+stdin file 0 count 3000
+# 2991 3000
+exit 0
+$ -n 1200
+stdin file 0 count 3000
+# 1801 3000
+exit 0
+$ -n 2999
+stdin file 0 count 3000
+# 2 3000
+exit 0
+$ -n 3000
+stdin file 0 count 3000
+# 1 3000
+exit 0
+$ -n +2
+stdin file 0 count 3000
+# 2 3000
+exit 0
+$ -n +2900
+stdin file 0 count 3000
+# 2900 3000
+exit 0
+$ -c 5000
+stdin file 0 count 3000
+# 2001 3000
+exit 0
+$ -c 13892
+stdin file 0 count 3000
+|
+# 2 3000
+exit 0
+$ -c +9000
+stdin file 0 count 3000
+| 022
+# 2023 3000
+exit 0
+$ -zn 1
+stdin file 0 count 3000
+# 1 3000
+exit 0
+$ -n 1 - big -
+stdin file 0 count 3000
+| ==> standard input <==
+| 3000
+|
+| ==> big <==
+| 3000
+|
+| ==> standard input <==
+exit 0
+$ 
+stdin pipe 0 count 3000
+# 2991 3000
+exit 0
+$ -n 1200
+stdin pipe 0 count 3000
+# 1801 3000
+exit 0
+$ -n 2999
+stdin pipe 0 count 3000
+# 2 3000
+exit 0
+$ -n 3000
+stdin pipe 0 count 3000
+# 1 3000
+exit 0
+$ -n +2
+stdin pipe 0 count 3000
+# 2 3000
+exit 0
+$ -n +2900
+stdin pipe 0 count 3000
+# 2900 3000
+exit 0
+$ -c 5000
+stdin pipe 0 count 3000
+# 2001 3000
+exit 0
+$ -c 13892
+stdin pipe 0 count 3000
+|
+# 2 3000
+exit 0
+$ -c +9000
+stdin pipe 0 count 3000
+| 022
+# 2023 3000
+exit 0
+$ -zn 1
+stdin pipe 0 count 3000
+# 1 3000
+exit 0
+$ -n 1 - big -
+stdin pipe 0 count 3000
+| ==> standard input <==
+| 3000
+|
+| ==> big <==
+| 3000
+|
+| ==> standard input <==
+exit 0
+
+== lost
+$ -v e
+full
+! tail: write error: No space left on device
+exit 1
+$ no g
+full
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: write error: No space left on device
+exit 1
+$ g no g
+full
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: write error: No space left on device
+exit 1
+$ g d
+full
+! tail: error reading 'd': Is a directory
+! tail: write error
+exit 1
+$ d g
+full
+! tail: error reading 'd': Is a directory
+! tail: write error: No space left on device
+exit 1
+$ -v d
+full
+! tail: error reading 'd': Is a directory
+! tail: write error
+exit 1
+$ d
+full
+! tail: error reading 'd': Is a directory
+exit 1
+$ -n +1 d g
+full
+! tail: error reading 'd': Is a directory
+! tail: write error
+exit 1
+$ -v -n +1 d g
+full
+! tail: error reading 'd': Is a directory
+! tail: write error
+exit 1
+$ big
+full
+! tail: write error: No space left on device
+exit 1
+$ big -n 1000
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -n 700 big
+full
+! tail: write error: No space left on device
+exit 1
+$ -n 2000 big
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -n 2999 big
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -n 1500 big no
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ no big -n 1500
+full
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -c 4095 big
+full
+! tail: write error: No space left on device
+exit 1
+$ -v -c 4083 big
+full
+! tail: write error: No space left on device
+exit 1
+$ -v -c 4085 big
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -q -c 4000 big f no
+full
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: write error
+exit 1
+$ -q -c 4000 big no big
+full
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: write error: No space left on device
+exit 1
+$ -q -c 4000 big big
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -c +1 big
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -c +9000 big
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -c +9797 big
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -c +9799 big
+full
+! tail: write error: No space left on device
+exit 1
+$ -n +2900 big
+full
+! tail: write error: No space left on device
+exit 1
+$ -n +2 f
+full
+! tail: write error: No space left on device
+exit 1
+$ -n +1 f no
+full
+! tail: cannot open 'no' for reading: No such file or directory
+! tail: write error
+exit 1
+$ -n +2 big no
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -n 0 -v f
+full
+exit 0
+$ -v -n +5 e
+full
+! tail: write error: No space left on device
+exit 1
+$ -q -c 3000 big -n +2900
+full
+! tail: write error: No space left on device
+exit 1
+$ -q f big -n +1 no
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -q -c 2048 big big f
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -q -c 1024 big big big
+full
+! tail: write error: No space left on device
+exit 1
+$ -c 8000 big
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ --retry g
+full
+! tail: warning: --retry ignored; --retry is useful only when following
+! tail: write error: No space left on device
+exit 1
+$ 
+stdin pipe 0 count 3000
+full
+! tail: write error: No space left on device
+exit 1
+$ -n +2
+stdin pipe 0 count 3000
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -n 2
+stdin pipe 0 count 3000
+full
+! tail: write error: No space left on device
+exit 1
+$ -c 5000
+stdin pipe 0 count 3000
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -n +1000
+stdin pipe 0 count 3000
+full
+! tail: error writing 'standard output': No space left on device
+exit 1
+$ -c +2
+stdin pipe 0 count 3000
+full
+! tail: error writing 'standard output': No space left on device
+exit 1

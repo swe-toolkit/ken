@@ -679,6 +679,7 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `Not` | R: import `Not` from `Core.Logic.Not` for `p → Bottom` | Definitional equality for the same proposition; other uses Q. |
 | `ReadFile` | I: internal; no Strict-source disposition | The fixture's computed-op relay becomes a Rust core term with its planner-structure assertion preserved; no source home. |
 | `append_file` | H | `Capability.Filesystem.Authority`. |
+| `change_entry_mode` | H | `Capability.Filesystem.Authority`. |
 | `change_mode` | H | `Capability.Filesystem.Authority`. |
 | `create_directory` | H | `Capability.Filesystem.Authority`. |
 | `inject_r` | H: `Core.Effect.Coproduct`; exact HostIO uses may still rewrite to `host_console a R act` | Import the checked generic injection for direct coproduct trees; HostIO rewrite imports `Capability.Process.Exit`. |
