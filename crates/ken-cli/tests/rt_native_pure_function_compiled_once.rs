@@ -341,15 +341,28 @@ fn a_large_caller_of_a_kept_function_is_kept() {
     program.ends(&[("ab", Exit("", "", 28)), ("abcd", Exit("", "", 36))]);
 }
 
+/// Adds what `each` answers for `n` and the numbers that follow it.
+const SUM: &str = "fn sum (each : Int → Int) (steps : Nat) (n : Int) : Int = \
+     match steps { Zero ↦ (0 : Int); \
+     Suc fewer ↦ add_int (each n) (sum each fewer (add_int n (1 : Int))) }\n";
+
 /// Native code has no value for a function that it only calls.
 #[test]
 fn a_large_function_given_to_another_is_written_out() {
-    let sum = "fn sum (each : Int → Int) (steps : Nat) (n : Int) : Int = \
-               match steps { Zero ↦ (0 : Int); \
-               Suc fewer ↦ add_int (each n) (sum each fewer (add_int n (1 : Int))) }\n";
-    let program = Program::new(exits(&(weigh() + sum), "sum weigh (Suc (Suc Zero)) n"));
+    let program = Program::new(exits(&(weigh() + SUM), "sum weigh (Suc (Suc Zero)) n"));
     assert!(!program.declares("weigh"));
     program.ends(&[("a", Exit("", "", 49)), ("abc", Exit("", "", 61))]);
+}
+
+/// Nor has it one for a function that still waits for an argument.
+#[test]
+fn a_large_function_given_with_one_of_two_arguments_is_written_out() {
+    let weigh = ladder("weigh (n : Int) (more : Int) : Int", |i| {
+        format!("add_int (add_int n ({} : Int)) more", 20 + i)
+    });
+    let program = Program::new(exits(&(weigh + SUM), "sum (weigh n) (Suc (Suc Zero)) n"));
+    assert!(!program.declares("weigh"));
+    program.ends(&[("a", Exit("", "", 47)), ("abc", Exit("", "", 59))]);
 }
 
 #[test]
