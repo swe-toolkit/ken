@@ -760,6 +760,22 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   cannot be inferred from a sibling name or from implementation-global
   registration.
 
+### surface/modules/host-fact-operations-require-system-host-imports
+
+- promise class: durable provider-edge invariant.
+- spec: `30-taxonomy §4`; `33 §3.3`; `38 §1.17`.
+- given: Load Strict roots containing `Capability.System.Host`. For each
+  `name` in `system_names`, `system_processors`, and `process_identity`,
+  use a separate client with `import Capability.System.Host (name)` and
+  `export name`. Compare to a client omitting only that selective import
+  and retaining the provider in its loaded roots.
+- expect: The explicit import accepts and resolves `name` to its exact
+  checked provider identity. The omission rejects with `UnboundName`
+  naming that operation. No operation is admitted to the bare floor.
+  The three qualified answer constructors are floor paths, not operation
+  exports; their controls are in `../taxonomy/minimality.md`.
+- why: ambient host admission does not imply ambient source naming.
+
 ### surface/modules/abi-s2-directory-stream-operations-require-imports
 
 - promise class: **durable provider-edge invariant** — each ABI-S2 name

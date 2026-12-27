@@ -887,6 +887,9 @@ fn counter_native_request_and_reply_known_answers() {
         let layout = crate::host_effect_wire_layout_v1(op).unwrap();
         assert_eq!(layout.request_offsets, expected_offsets);
         assert_eq!(layout.reply_event_count_tag, fact("REPLY_EVENT_COUNT"));
+        assert_eq!(layout.reply_system_names_tag, fact("REPLY_SYSTEM_NAMES"));
+        assert_eq!(layout.reply_system_processors_tag, fact("REPLY_SYSTEM_PROCESSORS"));
+        assert_eq!(layout.reply_process_identity_tag, fact("REPLY_PROCESS_IDENTITY"));
     }
     assert_eq!(
         unsafe { decode(Op::EventCounterOpen, &UnitRequestV1 { reserved: 0 }) },

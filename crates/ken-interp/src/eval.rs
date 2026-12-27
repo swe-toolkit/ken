@@ -4330,6 +4330,24 @@ pub trait HostHandler {
     /// seeded generator, or a cached weak source (ABI-S3 D3).
     fn entropy_random_bytes(&mut self, count: u64) -> io::Result<Vec<u8>>;
 
+    /// The facts of spec 38 §1.17. A host without a reading says so and gives no
+    /// value. The error is Ken's own, so that no detail of it is lost.
+    fn system_names(&mut self) -> Result<ken_host::SystemNamesV1, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
+    fn system_processors(
+        &mut self,
+    ) -> Result<ken_host::SystemProcessorsV1, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
+    fn process_identity(
+        &mut self,
+    ) -> Result<ken_host::ProcessIdentityV1, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
     /// Observation hook for an exact pre-operation capability denial.
     fn fs_denied(&mut self, _denial: CapabilityDenied) {}
 
@@ -4762,6 +4780,22 @@ impl HostHandler for PosixHost {
 
     fn entropy_random_bytes(&mut self, count: u64) -> io::Result<Vec<u8>> {
         ken_host::kernel_entropy_v1(count).map_err(|_| io::ErrorKind::Unsupported.into())
+    }
+
+    fn system_names(&mut self) -> Result<ken_host::SystemNamesV1, ken_host::IoErrorIdentityV1> {
+        ken_host::system_names_v1()
+    }
+
+    fn system_processors(
+        &mut self,
+    ) -> Result<ken_host::SystemProcessorsV1, ken_host::IoErrorIdentityV1> {
+        ken_host::system_processors_v1()
+    }
+
+    fn process_identity(
+        &mut self,
+    ) -> Result<ken_host::ProcessIdentityV1, ken_host::IoErrorIdentityV1> {
+        ken_host::process_identity_v1()
     }
 
     fn clock_sleep_until(&mut self, deadline: BigInt) {
@@ -6073,6 +6107,10 @@ pub struct FSIds {
     pub px11_option_ids: [GlobalId; 2],
     /// `PrivateResolveName` (spec 38 §1.13.3), apart from the Net fourteen.
     pub resolve_op_id: GlobalId,
+    /// Spec 38 §1.17, in code order: names, processors, identity.
+    pub system_op_ids: [GlobalId; 3],
+    /// The constructors of their three answers, in the same order.
+    pub system_answer_ids: [GlobalId; 3],
     pub px12_op_ids: [GlobalId; 5],
     pub px12_counter_op_ids: [GlobalId; 3],
     pub px12_timer_op_ids: [GlobalId; 4],
@@ -6207,6 +6245,12 @@ impl FSIds {
             px11_datagram_ids: prelude.px11_datagram_ids,
             px11_option_ids: prelude.px11_option_ids,
             resolve_op_id: prelude.resolve_op_id,
+            system_op_ids: prelude.system_op_ids,
+            system_answer_ids: [
+                roles.system_names,
+                roles.system_processors,
+                roles.process_identity,
+            ],
             px12_op_ids: prelude.px12_op_ids,
             px12_counter_op_ids: prelude.px12_counter_op_ids,
             px12_timer_op_ids: prelude.px12_timer_op_ids,
@@ -6914,6 +6958,22 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         self.handler
             .entropy_random_bytes(count)
             .map_err(|error| ken_host::io_error_identity_v1(&error))
+    }
+
+    fn system_names(&mut self) -> Result<ken_host::SystemNamesV1, ken_host::IoErrorIdentityV1> {
+        self.handler.system_names()
+    }
+
+    fn system_processors(
+        &mut self,
+    ) -> Result<ken_host::SystemProcessorsV1, ken_host::IoErrorIdentityV1> {
+        self.handler.system_processors()
+    }
+
+    fn process_identity(
+        &mut self,
+    ) -> Result<ken_host::ProcessIdentityV1, ken_host::IoErrorIdentityV1> {
+        self.handler.process_identity()
     }
 
     fn fs_read_file(
@@ -8086,6 +8146,17 @@ fn fs_dispatch<H: HostHandler>(
             }
         };
         (operation, request, fs.op_metadata_id)
+    } else if let Some(index) = fs.system_op_ids.iter().position(|&id| id == op_id) {
+        let [_auth] = args else {
+            return Some(Err(()));
+        };
+        let (operation, request) = [
+            (ken_host::HostOpV1::SystemNames, ken_host::CanonicalRequestV1::SystemNames),
+            (ken_host::HostOpV1::SystemProcessors, ken_host::CanonicalRequestV1::SystemProcessors),
+            (ken_host::HostOpV1::SystemIdentity, ken_host::CanonicalRequestV1::SystemIdentity),
+        ][index]
+            .clone();
+        (operation, request, fs.op_metadata_id)
     } else if op_id == fs.px12_op_ids[0] {
         let [_auth] = args else {
             return Some(Err(()));
@@ -8322,18 +8393,21 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::MonotonicTimerDisarm
             | ken_host::HostOpV1::MonotonicTimerTake
             | ken_host::HostOpV1::SignalClaimTake
+            | ken_host::HostOpV1::SystemNames
+            | ken_host::HostOpV1::SystemProcessors
+            | ken_host::HostOpV1::SystemIdentity
             | ken_host::HostOpV1::ResourceRelease
     ) {
         None
     } else {
         match args.get(1) {
-            Some(EvalVal::Cap(capability)) => {
-                Some(capabilities.insert(ken_host::CapabilityGrantV1::mint_root(
+            Some(EvalVal::Cap(capability)) => Some(capabilities.insert(
+                ken_host::CapabilityGrantV1::of_capability(
                     ken_host::program_caps_fs_trace_identity_v1(),
                     capability.clone(),
                     revocation,
-                )))
-            }
+                ),
+            )),
             _ => None,
         }
     };
@@ -8876,6 +8950,42 @@ fn reify_host_reply_v1(
             };
             make_ctor(ctor, vec![EvalVal::Int(i64::from(value))], store)
         }
+        Outcome::Success(Reply::SystemNames(names)) => make_ctor(
+            fs.system_answer_ids[0],
+            [names.system, names.node, names.release, names.version, names.machine]
+                .map(EvalVal::Bytes)
+                .to_vec(),
+            store,
+        ),
+        Outcome::Success(Reply::SystemProcessors(processors)) => make_ctor(
+            fs.system_answer_ids[1],
+            [processors.usable, processors.installed]
+                .map(|count| EvalVal::from(BigInt::from(count)))
+                .to_vec(),
+            store,
+        ),
+        Outcome::Success(Reply::ProcessIdentity(identity)) => {
+            let number = |number: u32| EvalVal::Int(i64::from(number));
+            let (family, index) = globals.constructor(fs.system_answer_ids[2]).ok_or(())?;
+            let Term::Pi(int, _) = &family.constructors.get(index).ok_or(())?.type_ else {
+                return Err(());
+            };
+            let int = checked_type_value(int, globals, store);
+            let groups = identity.groups.iter().rev().fold(
+                make_ctor(fs.nil_id, vec![int.clone()], store),
+                |tail, &group| make_ctor(fs.cons_id, vec![int.clone(), number(group), tail], store),
+            );
+            let mut fields = [
+                identity.real_user,
+                identity.effective_user,
+                identity.real_group,
+                identity.effective_group,
+            ]
+            .map(number)
+            .to_vec();
+            fields.push(groups);
+            make_ctor(fs.system_answer_ids[2], fields, store)
+        }
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::ResourceSettlement(
             _,
         )) => make_ctor(ids.unit_id, vec![], store),
@@ -8966,6 +9076,17 @@ fn reify_host_reply_v1(
                 store,
             );
             return Ok(make_result(false, file_error, reply_slots, ids, store));
+        }
+        // The facts of spec 38 §1.17 name no resource, so their error is the
+        // plain `IOError`.
+        Outcome::Error(ken_host::SemanticErrorV1::Io(error))
+            if matches!(
+                request,
+                Request::SystemNames | Request::SystemProcessors | Request::SystemIdentity
+            ) =>
+        {
+            let error = io_error_identity_value(error, ids, store);
+            return Ok(make_result(false, error, reply_slots, ids, store));
         }
         ken_host::CanonicalOutcomeV1::Error(ken_host::SemanticErrorV1::Io(error)) => {
             let io = io_error_identity_value(error, ids, store);
@@ -10047,6 +10168,8 @@ mod px5b_effect_observation_tests {
             px11_datagram_ids: std::array::from_fn(|_| id()),
             px11_option_ids: std::array::from_fn(|_| id()),
             resolve_op_id: id(),
+            system_op_ids: std::array::from_fn(|_| id()),
+            system_answer_ids: std::array::from_fn(|_| id()),
             px12_op_ids: std::array::from_fn(|_| id()),
             px12_counter_op_ids: std::array::from_fn(|_| id()),
             px12_timer_op_ids: std::array::from_fn(|_| id()),
@@ -10756,6 +10879,177 @@ mod px5b_effect_observation_tests {
             panic!("expected named IOError constructor")
         };
         assert_eq!(*id, expected);
+    }
+
+    /// The payload of an `Err` must be `MkFileError operation (Some path) cause`.
+    fn expect_file_error(
+        value: &EvalVal,
+        operation: GlobalId,
+        path: &[u8],
+        cause: GlobalId,
+        ids: &ConsoleIds,
+        fs: &FSIds,
+    ) {
+        let payload = result_payload(value, ids.err_id);
+        let EvalVal::Ctor { id, args, .. } = payload else {
+            panic!("expected MkFileError, got {payload:?}")
+        };
+        assert_eq!(*id, fs.mk_file_error_id);
+        let [EvalVal::Ctor { id: named, .. }, EvalVal::Ctor {
+            id: some,
+            args: found,
+            ..
+        }, EvalVal::Ctor { id: reason, .. }] = args.as_slice()
+        else {
+            panic!("expected an operation, a path and a cause, got {payload:?}")
+        };
+        assert_eq!((*named, *some, *reason), (operation, fs.some_id, cause));
+        assert_eq!(found.get(1), Some(&EvalVal::Bytes(path.to_vec())));
+    }
+
+    /// Promise class: durable invariant (ADR 0022).
+    ///
+    /// MEASURED: the nodes in the domain after 200 and after 20,000 requests for
+    /// the metadata of one path, each with a copy of one capability, through the
+    /// interpreter's own dispatch. CLAIMED: a run keeps one node for each
+    /// capability it uses, whatever the number of operations. THE GAP: no Ken
+    /// program is run; `looking_at_a_name_does_not_add_up` in the tests of `tail`
+    /// measures the memory of one.
+    #[test]
+    fn operations_with_one_capability_share_one_node() {
+        // The answer names types of the checked prelude.
+        let env = ken_elaborator::ElabEnv::new().expect("prelude");
+        let ids = ConsoleIds::from_elab(&env.prelude_env).expect("console ids");
+        let fs = FSIds::from_elab(&env.prelude_env).expect("filesystem ids");
+        let mut store = EvalStore::without_checked_nat();
+        let root = rt_parity_root("one-node");
+        std::fs::write(root.join("f"), b"x").unwrap();
+        let mut host = PosixHost::new_at(&root);
+        let capability = EvalVal::Cap(host.mint_fs_cap(capabilities::AUTH_FULL));
+        let mut resources = ken_host::ResourceTableV1::default();
+        let mut revocation = ken_host::RevocationDomain::default();
+        for turn in 1..=20_000 {
+            let described = fs_dispatch(
+                fs.metadata_id,
+                &[
+                    EvalVal::Unknown,
+                    capability.clone(),
+                    EvalVal::Bytes(b"f".to_vec()),
+                ],
+                &mut host,
+                &mut resources,
+                &mut revocation,
+                &fs,
+                &ids,
+                &env.env,
+                None,
+                &mut store,
+                None,
+            );
+            let described = described.expect("an operation").expect("an answer");
+            result_payload(&described, ids.ok_id);
+            if turn == 200 || turn == 20_000 {
+                assert_eq!(revocation.node_count(), 1, "after {turn} operations");
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Promise class: durable invariant (ADR 0022; spec 62 §4).
+    ///
+    /// MEASURED: a capability opens a file and is then revoked through a copy.
+    /// Another copy asks to append to a file by name, and the file that is open
+    /// is asked for a new length. A second mint with equal contents does both
+    /// too. CLAIMED: a revocation reaches every later use of a capability and
+    /// every resource it opened, before the operating system is asked, and
+    /// reaches no other capability. THE GAP: only the host can revoke, so the
+    /// test does it; that nothing was asked is read from the files, which keep
+    /// their contents.
+    #[test]
+    fn a_revocation_reaches_every_copy_and_resource_of_one_capability() {
+        let (ids, fs) = (console_ids(), fs_ids());
+        let mut store = EvalStore::without_checked_nat();
+        let root = rt_parity_root("revoked-capability");
+        for name in ["held", "named", "other"] {
+            std::fs::write(root.join(name), b"abc").unwrap();
+        }
+        let contents = |name: &str| std::fs::read(root.join(name)).unwrap();
+        let mut host = PosixHost::new_at(&root);
+        let revoked = host.mint_fs_cap(capabilities::AUTH_FULL);
+        let other = host.mint_fs_cap(capabilities::AUTH_FULL);
+        assert_eq!(revoked, other, "the control requires equal contents");
+        let mut resources = ken_host::ResourceTableV1::default();
+        let mut revocation = ken_host::RevocationDomain::default();
+        let mut open = |capability: &capabilities::Cap, name: &[u8], revocation: &mut _| {
+            let mode = make_ctor(fs.resource_write_existing_id, vec![], &mut store);
+            let capability = EvalVal::Cap(capability.clone());
+            open_file(
+                name,
+                mode,
+                capability,
+                &mut host,
+                &mut resources,
+                revocation,
+                &fs,
+                &ids,
+                &mut store,
+            )
+        };
+        let held = open(&revoked, b"held", &mut revocation);
+        let other_held = open(&other, b"other", &mut revocation);
+        assert!(ken_host::CapabilityGrantV1::of_capability(
+            ken_host::program_caps_fs_trace_identity_v1(),
+            revoked.clone(),
+            &mut revocation,
+        )
+        .revoke(&mut revocation));
+
+        let mut run = |operation, arguments: Vec<EvalVal>| {
+            let arguments = [vec![EvalVal::Unknown], arguments].concat();
+            run_fs(
+                operation,
+                &arguments,
+                &mut host,
+                &mut resources,
+                &mut revocation,
+                &fs,
+                &ids,
+                &mut store,
+            )
+        };
+        let mut append = |capability: &capabilities::Cap| {
+            let (path, more) = (b"named".to_vec(), b"d".to_vec());
+            let arguments = vec![
+                EvalVal::Cap(capability.clone()),
+                EvalVal::Bytes(path),
+                EvalVal::Bytes(more),
+            ];
+            run(fs.appendfile_id, arguments)
+        };
+        let refused = append(&revoked);
+        expect_file_error(
+            &refused,
+            fs.op_append_file_id,
+            b"named",
+            ids.revoked_id,
+            &ids,
+            &fs,
+        );
+        assert_eq!(contents("named"), b"abc");
+        result_payload(&append(&other), ids.ok_id);
+        assert_eq!(contents("named"), b"abcd");
+
+        let mut shorten = |file| {
+            let arguments = vec![EvalVal::ResourceToken(file), EvalVal::Int(1)];
+            run(fs.private_fs_set_length_id, arguments)
+        };
+        expect_resource_host_io(&shorten(held), ids.revoked_id, &ids, &fs);
+        assert_eq!(contents("held"), b"abc");
+        result_payload(&shorten(other_held), ids.ok_id);
+        assert_eq!(contents("other"), b"a");
+
+        assert_eq!(revocation.node_count(), 2);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// Structural negative for `PX8-ERRID-SCOPE` D6 / AC-5. The two success

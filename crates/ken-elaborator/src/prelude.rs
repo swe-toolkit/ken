@@ -34,6 +34,7 @@ use crate::ElabEnv;
 mod process;
 mod net;
 mod readiness;
+mod system;
 
 /// Finish checked address builders only after the safe Bytes structural views
 /// exist, and hide the raw representation before any package source can speak.
@@ -271,6 +272,10 @@ canonical_runtime_roles! {
     utf8_invalid => "InvalidUtf8",
     file_operation_read_link => "OpReadLink",
     op_fs_read_link => "ReadLink",
+    // Spec 38 §1.17: the answers of the three `System` operations.
+    system_names => "MkSystemNames",
+    system_processors => "MkSystemProcessors",
+    process_identity => "MkProcessIdentity",
 }
 
 /// A zeroed placeholder `PreludeEnv` for `ElabEnv` construction. `GlobalId(0)`
@@ -363,6 +368,7 @@ pub fn empty_prelude_env() -> PreludeEnv {
         px10_op_ids: [z; 9],
         px11_op_ids: [z; 14],
         resolve_op_id: z,
+        system_op_ids: [z; 3],
         px12_op_ids: [z; 5],
         px12_counter_op_ids: [z; 3],
         px12_timer_op_ids: [z; 4],
@@ -563,6 +569,8 @@ pub struct PreludeEnv {
     /// `PrivateResolveName` (spec 38 §1.13.3). Kept apart from
     /// `px11_op_ids`, which stays the fourteen Net constructors in code order.
     pub resolve_op_id: GlobalId,
+    /// Spec 38 §1.17, in code order: names, processors, identity.
+    pub system_op_ids: [GlobalId; 3],
     pub px12_op_ids: [GlobalId; 5],
     pub px12_counter_op_ids: [GlobalId; 3],
     pub px12_timer_op_ids: [GlobalId; 4],
@@ -979,6 +987,7 @@ struct PreludeOperationIds {
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
+    system_op_ids: [GlobalId; 3],
     px12_op_ids: [GlobalId; 5],
     px12_counter_op_ids: [GlobalId; 3],
     px12_timer_op_ids: [GlobalId; 4],
@@ -1007,6 +1016,7 @@ struct PreludeResourceIds {
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
+    system_op_ids: [GlobalId; 3],
     px12_kind_ids: [GlobalId; 4],
     px12_signal_ids: [GlobalId; 5],
     px12_signal_type_id: GlobalId,
@@ -2726,6 +2736,10 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![resource_buffer_t, int_t.clone(), bytes_t.clone()]),
                 // `ReadLink`: the capability and the path.
                 named(vec![cap_a(), bytes_t.clone()]),
+                // Spec 38 §1.17: the three facts have no operand.
+                named(vec![]),
+                named(vec![]),
+                named(vec![]),
             ]
         },
     })
@@ -2810,6 +2824,9 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateSignalClaimTake",
         "PrivateBufferThaw",
         "ReadLink",
+        "PrivateSystemNames",
+        "PrivateSystemProcessors",
+        "PrivateSystemIdentity",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2847,6 +2864,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetStreamOptionGet",
     ].map(|name| elab.globals[name]);
     let resolve_op_id = elab.globals["PrivateResolveName"];
+    let system_op_ids = ["PrivateSystemNames", "PrivateSystemProcessors", "PrivateSystemIdentity"]
+        .map(|name| elab.globals[name]);
     let px12_nonblocking_op_ids = [
         "PrivateNetAcceptNonblocking",
         "PrivateNetReceiveNonblocking",
@@ -2879,6 +2898,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         px10_op_ids,
         px11_op_ids,
         resolve_op_id,
+        system_op_ids,
         px12_op_ids,
         px12_counter_op_ids,
         px12_timer_op_ids,
@@ -2893,6 +2913,7 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
 
     let buffer = register_prelude_buffer_views(elab)?;
     readiness::register_types(elab)?;
+    system::register_types(elab)?;
 
     let op = register_prelude_fs_operation_carrier(elab, &seed)?;
 
@@ -2917,6 +2938,7 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         px10_op_ids: op.px10_op_ids,
         px11_op_ids: op.px11_op_ids,
         resolve_op_id: op.resolve_op_id,
+        system_op_ids: op.system_op_ids,
         px12_op_ids: op.px12_op_ids,
         px12_counter_op_ids: op.px12_counter_op_ids,
         px12_timer_op_ids: op.px12_timer_op_ids,
@@ -3041,7 +3063,10 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateSignalClaimOpen signals |-> Result ResourceError (Resource ResourceKind.SignalClaim); \
            PrivateSignalClaimTake claim |-> Result ResourceError (Nonblocking Signal); \
            PrivateBufferThaw buffer start bytes |-> Result ResourceError Unit; \
-           ReadLink cap path |-> Result FileError Bytes \
+           ReadLink cap path |-> Result FileError Bytes; \
+           PrivateSystemNames |-> Result IOError SystemNames; \
+           PrivateSystemProcessors |-> Result IOError SystemProcessors; \
+           PrivateSystemIdentity |-> Result IOError ProcessIdentity \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3523,6 +3548,7 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
     process::register_prelude_process(elab)?;
     net::register_prelude_net(elab)?;
     readiness::register_operations(elab)?;
+    system::register_operations(elab)?;
 
     // Scope both private families only after the checked buffer helpers have
     // used their original bare bindings, but before their IDs are hidden.
@@ -3605,6 +3631,9 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateSignalClaimOpen",
         "PrivateSignalClaimTake",
         "PrivateBufferThaw",
+        "PrivateSystemNames",
+        "PrivateSystemProcessors",
+        "PrivateSystemIdentity",
         "private_thaw_result",
         "private_thaw_refused",
         "private_net_error",
@@ -4061,6 +4090,7 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         px10_op_ids: fs_ids.px10_op_ids,
         px11_op_ids: fs_ids.px11_op_ids,
         resolve_op_id: fs_ids.resolve_op_id,
+        system_op_ids: fs_ids.system_op_ids,
         px12_op_ids: fs_ids.px12_op_ids,
         px12_counter_op_ids: fs_ids.px12_counter_op_ids,
         px12_timer_op_ids: fs_ids.px12_timer_op_ids,
@@ -4166,6 +4196,9 @@ pub fn register_prelude(elab: &mut ElabEnv) -> Result<PreludeEnv, ElabError> {
         "Instant",
         "MonotonicInstant",
         "Deadline",
+        "SystemNames",
+        "SystemProcessors",
+        "ProcessIdentity",
         "IOError",
         "CreatePolicy",
         "ResourceError",

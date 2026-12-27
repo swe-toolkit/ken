@@ -63,13 +63,16 @@ fn native_build(directory: &Path) -> Output {
 
 /// `exits` for no argument, one, two and so on, in both lanes.
 fn assert_exits(fold: &str, answer: &str, exits: &[i32]) {
-    let directory = program(fold, answer);
-    let built = native_build(directory.path());
+    assert_builds(program(fold, answer).path(), exits);
+}
+
+fn assert_builds(directory: &Path, exits: &[i32]) {
+    let built = native_build(directory);
     assert!(built.status.success(), "{built:?}");
-    assert_lane_exits("ken run", || interpreter(directory.path()), exits);
+    assert_lane_exits("ken run", || interpreter(directory), exits);
     assert_lane_exits(
         "native",
-        || Command::new(directory.path().join("native/ken-starter")),
+        || Command::new(directory.join("native/ken-starter")),
         exits,
     );
 }
@@ -575,6 +578,211 @@ fn go (t : T) : Nat = match t { Leaf k ↦ k; Node k b ↦ match b { End ↦ k; 
         r#"int_of (go (deep n))"#;
 }
 
+// The child lies behind two containers or more, so the inner container's results
+// come through the outer one's. MEASURED: both lanes end with the stated code for
+// no argument up to three. CLAIMED: the fold runs on each child it asks for, and
+// on nothing else: an inner container that is empty, or a child whose result is
+// not read, has no effect. THE GAP: the result for the rest of a list may be read
+// beside the match on the inner container, as in
+// `the_rest_read_beside_the_match_on_the_pair`, not inside it; see
+// `the_rest_read_inside_the_match_on_the_pair_does_not_build`.
+rows! {
+    a_list_of_labelled_children: [11, 12, 14, 17],
+        r#"data T = Leaf Int | Node (List (Prod Int T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Prod Int T) (MkProd Int T (int_of n) (deep m)) (Nil (Prod Int T))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ match p { MkProd label x ↦ add_int label (recursive result for x) } } }"#,
+        "add_int 10 (sum (deep n))";
+    a_list_of_optional_children: [11, 12, 13, 14],
+        r#"data T = Leaf Int | Node (List (Option T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Option T) (Some T (deep m)) (Nil (Option T))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons o more ↦ match o { None ↦ (5 : Int); Some x ↦ add_int (1 : Int) (recursive result for x) } } }"#,
+        "add_int 10 (sum (deep n))";
+    a_list_of_lists_reading_the_first_child: [11, 12, 13, 14],
+        r#"data T = Leaf Int | Node (List (List T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (List T) (Cons T (deep m) (Nil T)) (Nil (List T))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons l more ↦ match l { Nil ↦ (5 : Int); Cons x rest ↦ add_int (1 : Int) (recursive result for x) } } }"#,
+        "add_int 10 (sum (deep n))";
+    an_option_of_an_option: [11, 12, 13, 14],
+        r#"data T = Leaf Int | Node (Option (Option T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Some (Option T) (Some T (deep m))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { None ↦ (0 : Int); Some o ↦ match o { None ↦ (5 : Int); Some x ↦ add_int (1 : Int) (recursive result for x) } } }"#,
+        "add_int 10 (sum (deep n))";
+    an_inner_option_that_is_empty: [11, 15, 15, 15],
+        r#"data T = Leaf Int | Node (Option (Option T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Some (Option T) (None T)) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { None ↦ (0 : Int); Some o ↦ match o { None ↦ (5 : Int); Some x ↦ add_int (1 : Int) (recursive result for x) } } }"#,
+        "add_int 10 (sum (deep n))";
+    every_child_of_a_list_of_lists: [11, 46, 81, 116],
+        r#"data T = Leaf Int | Node (List (List T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (List T) (Cons T (deep m) (Cons T (Leaf (2 : Int)) (Nil T))) (Cons (List T) (Nil T) (Cons (List T) (Cons T (Leaf (3 : Int)) (Nil T)) (Nil (List T))))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons l more ↦ add_int (match l { Nil ↦ (10 : Int); Cons x rest ↦ add_int (recursive result for x) (recursive result for rest) }) (recursive result for more) } }"#,
+        "add_int 10 (sum (deep n))";
+    results_read_out_of_order: [11, 11, 12, 14],
+        r#"data T = Leaf Int | Node Int (List (Prod Int T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (int_of m) (Cons (Prod Int T) (MkProd Int T (2 : Int) (deep m)) (Cons (Prod Int T) (MkProd Int T (3 : Int) (deep m)) (Nil (Prod Int T)))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node base c ↦ add_int base (match c { Nil ↦ (0 : Int); Cons p more ↦ match p { MkProd label x ↦ sub_int (mul_int label (recursive result for x)) (match more { Nil ↦ (0 : Int); Cons q _ ↦ match q { MkProd _ y ↦ (recursive result for y) } }) } }) }"#,
+        "add_int 10 (sum (deep n))";
+    a_label_beside_each_child_is_enough: [11, 15, 16, 17],
+        r#"data T = Leaf Int | Node (List (Prod Int T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Prod Int T) (MkProd Int T (int_of n) (deep m)) (Cons (Prod Int T) (MkProd Int T (4 : Int) (deep m)) (Nil (Prod Int T)))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ add_int (match p { MkProd label _ ↦ label }) (recursive result for more) } }"#,
+        "add_int 10 (sum (deep n))";
+    three_containers: [11, 11, 12, 14],
+        r#"data T = Leaf Int | Node (Option (List (Prod Int T)))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Some (List (Prod Int T)) (Cons (Prod Int T) (MkProd Int T (int_of m) (deep m)) (Cons (Prod Int T) (MkProd Int T (2 : Int) (Leaf (3 : Int))) (Nil (Prod Int T))))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { None ↦ (0 : Int); Some l ↦ match l { Nil ↦ (0 : Int); Cons p more ↦ match p { MkProd label x ↦ add_int label (recursive result for x) } } } }"#,
+        "add_int 10 (sum (deep n))";
+    two_containers_of_the_program_itself: [11, 11, 13, 17],
+        r#"data Bag a = Empty | Put a (Bag a)
+data Pair2 a = Two a a
+data T = Leaf Int | Node (Bag (Pair2 T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Put (Pair2 T) (Two T (deep m) (Leaf (int_of m))) (Empty (Pair2 T))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Empty ↦ (0 : Int); Put p more ↦ match p { Two x y ↦ add_int (recursive result for x) (mul_int (2 : Int) (recursive result for y)) } } }"#,
+        "add_int 10 (sum (deep n))";
+    a_container_that_is_a_tree: [11, 26, 42, 59],
+        r#"data Tr a = E | B (Tr a) a (Tr a)
+data T = Leaf Int | Node (Tr (Prod Int T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (B (Prod Int T) (B (Prod Int T) (E (Prod Int T)) (MkProd Int T (3 : Int) (Leaf (2 : Int))) (E (Prod Int T))) (MkProd Int T (int_of n) (deep m)) (E (Prod Int T))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { E ↦ (4 : Int); B l p r ↦ add_int (sub_int (mul_int (2 : Int) (recursive result for l)) (recursive result for r)) (match p { MkProd label x ↦ add_int label (recursive result for x) }) } }"#,
+        "add_int 10 (sum (deep n))";
+    two_such_fields_in_one_node: [11, 19, 44, 120],
+        r#"data T = Leaf Int | Node (List (Prod Int T)) (Option (Option T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Prod Int T) (MkProd Int T (int_of n) (deep m)) (Nil (Prod Int T))) (Some (Option T) (Some T (Leaf (5 : Int)))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c o ↦ add_int (match c { Nil ↦ (0 : Int); Cons p more ↦ match p { MkProd label x ↦ add_int label (mul_int (3 : Int) (recursive result for x)) } }) (match o { None ↦ (9 : Int); Some i ↦ match i { None ↦ (8 : Int); Some x ↦ recursive result for x } }) }"#,
+        "add_int 10 (sum (deep n))";
+    a_fold_over_one_tree_inside_a_fold_over_another: [11, 13, 18, 30],
+        r#"data T = Leaf Int | Node (List (Prod Int T))
+data A = AL Int | AN (List (Prod T A))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Prod Int T) (MkProd Int T (int_of n) (deep m)) (Cons (Prod Int T) (MkProd Int T (4 : Int) (Leaf (7 : Int))) (Nil (Prod Int T)))) }
+fn sumt (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ match p { MkProd label x ↦ add_int label (recursive result for x) } } }
+fn deepa (n : Nat) : A =
+  match n { Zero ↦ AL (1 : Int); Suc m ↦ AN (Cons (Prod T A) (MkProd T A (deep m) (deepa m)) (Nil (Prod T A))) }
+fn sum (a : A) : Int =
+  match a { AL k ↦ k; AN c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ match p { MkProd t x ↦ add_int (sumt t) (mul_int (2 : Int) (recursive result for x)) } } }"#,
+        "add_int 10 (sum (deepa n))";
+    the_rest_read_beside_the_match_on_the_pair: [11, 67, 180],
+        r#"data T = Leaf Int | Node (List (Prod Int T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Prod Int T) (MkProd Int T (int_of n) (deep m)) (Cons (Prod Int T) (MkProd Int T (4 : Int) (Leaf (7 : Int))) (Nil (Prod Int T)))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ add_int (match p { MkProd label x ↦ add_int label (mul_int (2 : Int) (recursive result for x)) }) (mul_int (3 : Int) (recursive result for more)) } }"#,
+        "add_int 10 (sum (deep n))";
+    a_name_for_the_inner_container: [11, 12, 14, 17],
+        r#"const Row (a : Type) : Type = Prod Int a
+data T = Leaf Int | Node (List (Row T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Row T) (MkProd Int T (int_of n) (deep m)) (Nil (Row T))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ match p { MkProd label x ↦ add_int label (recursive result for x) } } }"#,
+        "add_int 10 (sum (deep n))";
+    a_name_for_the_child_itself: [11, 13, 15, 17],
+        r#"const Same (a : Type) : Type = a
+data T = Leaf Int | Node (List (Same T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Same T) (deep m) (Nil (Same T))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons x more ↦ add_int (2 : Int) (recursive result for x) } }"#,
+        "add_int 10 (sum (deep n))";
+    a_tree_with_a_parameter: [11, 12, 14, 17],
+        r#"data Rose a = Tip a | Fork (List (Prod Int (Rose a)))
+fn deep (n : Nat) : Rose Int =
+  match n { Zero ↦ Tip Int (1 : Int); Suc m ↦ Fork Int (Cons (Prod Int (Rose Int)) (MkProd Int (Rose Int) (int_of n) (deep m)) (Nil (Prod Int (Rose Int)))) }
+fn sum (t : Rose Int) : Int =
+  match t { Tip k ↦ k; Fork c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ match p { MkProd label x ↦ add_int label (recursive result for x) } } }"#,
+        "add_int 10 (sum (deep n))";
+    one_container_around_the_child: [11, 12, 13, 14],
+        r#"data T = Leaf Int | Node (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons T (deep m) (Nil T)) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons x more ↦ add_int (1 : Int) (recursive result for x) } }"#,
+        "add_int 10 (sum (deep n))";
+    one_pair_around_the_child: [11, 12, 14, 17],
+        r#"data T = Leaf Int | Node (Prod Int T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (MkProd Int T (int_of n) (deep m)) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { MkProd label x ↦ add_int label (recursive result for x) } }"#,
+        "add_int 10 (sum (deep n))";
+    a_child_that_is_not_folded: [11, 12, 12, 12],
+        r#"data T = Leaf Int | Node (Option (Option T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Some (Option T) (Some T (deep m))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { None ↦ (0 : Int); Some o ↦ match o { None ↦ (5 : Int); Some x ↦ add_int (1 : Int) (1 : Int) } } }"#,
+        "add_int 10 (sum (deep n))";
+    a_child_in_a_pair_type_that_is_not_folded: [11, 11, 12, 13],
+        r#"data T = Leaf Int | Node (List ((n : Int) × T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons ((n : Int) × T) (int_of n, deep m) (Nil ((n : Int) × T))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ add_int (p.1) (recursive result for more) } }"#,
+        "add_int 10 (sum (deep n))";
+    a_tree_that_is_written_out: [11, 12, 13, 14],
+        r#"data T = Leaf Int | Node (Option (Option T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Some (Option T) (Some T (deep m))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { None ↦ (0 : Int); Some o ↦ match o { None ↦ (5 : Int); Some x ↦ add_int (1 : Int) (recursive result for x) } } }"#,
+        "add_int 10 (sum (Node (Some (Option T) (Some T (Leaf (int_of n))))))";
+}
+
+/// The program's own arguments are matched inside the match on the pair. Only
+/// they may be read as the process input; the lists of the tree may not.
+#[test]
+fn the_arguments_matched_inside_the_match_on_the_pair() {
+    let directory = program(
+        r#"data T = Leaf Int | Node (List (Prod Int T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Prod Int T) (MkProd Int T (int_of n) (deep m)) (Cons (Prod Int T) (MkProd Int T (4 : Int) (Leaf (7 : Int))) (Nil (Prod Int T)))) }
+fn sumw (args : List Bytes) (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ match p { MkProd label x ↦ match args { Nil ↦ label; Cons w _ ↦ add_int (add_int label (bytes_length w)) (recursive result for x) } } } }"#,
+        "0",
+    );
+    let path = directory.path().join("program.ken");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let main = source.find("fn answer").unwrap();
+    let main = source[main..]
+        .replacen(
+            "(n : Nat) : Int = 0",
+            "(args : List Bytes) : Int = add_int 10 (sumw args (deep (len args)))",
+            1,
+        )
+        .replacen("(len (args_of input))", "(args_of input)", 1);
+    std::fs::write(
+        &path,
+        format!("{}{main}", &source[..source.find("fn answer").unwrap()]),
+    )
+    .unwrap();
+    assert_builds(directory.path(), &[11, 13, 16, 20]);
+}
+
 // Transition sentinel: `LANG-NATIVE-BIND-OVER-A-LISTED-RESULT` retires it, and
 // each program must then end as `ken run` does. MEASURED: three folds that call
 // themselves on a direct child inside the match on the list end with the stated
@@ -635,14 +843,23 @@ fn go (t : T) : Nat =
 /// The program is lawful and ends with `exits` under `ken run`, but its build is
 /// refused because of a recursive result inside another fold.
 fn assert_refused(fold: &str, answer: &str, exits: &[i32]) {
+    assert_refused_with(
+        fold,
+        answer,
+        exits,
+        "error[E0079]",
+        "a recursive result is used inside another match",
+    );
+}
+
+fn assert_refused_with(fold: &str, answer: &str, exits: &[i32], code: &str, text: &str) {
     let directory = program(fold, answer);
     assert_lane_exits("ken run", || interpreter(directory.path()), exits);
     let built = native_build(directory.path());
     let errors = String::from_utf8_lossy(&built.stderr);
     assert_eq!(built.status.code(), Some(1), "{fold}: {built:?}");
     assert!(
-        errors.starts_with("error[E0079]")
-            && errors.contains("a recursive result is used inside another match"),
+        errors.starts_with(code) && errors.contains(text),
         "{fold}: {built:?}"
     );
     assert!(
@@ -694,5 +911,43 @@ fn go (t : T) : Int =
   }"#,
         "go (deep n)",
         &[1, 5, 15, 18],
+    );
+}
+
+// Transition sentinel: a build that keeps the outer list's result readable in a
+// match on the inner container retires it. Promise and gap as above. The form
+// that builds reads the rest beside that match:
+// `the_rest_read_beside_the_match_on_the_pair`.
+#[test]
+fn the_rest_read_inside_the_match_on_the_pair_does_not_build() {
+    assert_refused(
+        r#"data T = Leaf Int | Node (List (Prod Int T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons (Prod Int T) (MkProd Int T (int_of n) (deep m)) (Cons (Prod Int T) (MkProd Int T (4 : Int) (Leaf (7 : Int))) (Nil (Prod Int T)))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ match p { MkProd label x ↦ add_int label (add_int (mul_int (2 : Int) (recursive result for x)) (recursive result for more)) } } }"#,
+        "add_int 10 (sum (deep n))",
+        &[11, 31, 72, 155],
+    );
+}
+
+// Transition sentinel: a lifted position that names a projection inside a field
+// retires it. MEASURED: the program ends with the stated codes under `ken run`
+// and is refused with a code. CLAIMED: a child
+// inside a pair type is never taken for a value of the pair; without the refusal
+// the fold runs on the pair and traps. THE GAP: one pair type, with the child as
+// its second part. `a_child_in_a_pair_type_that_is_not_folded` builds.
+#[test]
+fn the_result_for_a_child_in_a_pair_type_does_not_build() {
+    assert_refused_with(
+        r#"data T = Leaf Int | Node (List ((n : Int) × T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ Node (Cons ((n : Int) × T) (int_of n, deep m) (Nil ((n : Int) × T))) }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ add_int (p.1) (recursive result for p) } }"#,
+        "add_int 10 (sum (deep n))",
+        &[11, 12, 14, 17],
+        "error[E0074]",
+        "nested_lifted_ih_use",
     );
 }

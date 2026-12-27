@@ -7,7 +7,14 @@ use super::*;
 struct Evidence {
     constructor: StableSymbol,
     source: Option<(StableSymbol, usize)>,
-    host_match_ordinal: Option<u64>,
+    host: Option<Host>,
+}
+
+// The match whose recursive results the evidence holds, and the type it folds.
+#[derive(Clone)]
+struct Host {
+    match_ordinal: u64,
+    family: StableSymbol,
 }
 
 impl Evidence {
@@ -59,6 +66,15 @@ fn support_index(bytes: &[u8], semantic: &CheckedCoreSemanticInputs) -> Option<(
     let last = capture_canonical_term(&mut cursor).ok()?;
     (cursor.pos == bytes.len() - head_offset).then_some(())?;
     Some((family, canonical_variable(&last)?))
+}
+
+// Whether a field of this type is a child of the fold over `family`. A type
+// that this cannot decide is none.
+fn is_child(field_type: &[u8], family: &StableSymbol, semantic: &CheckedCoreSemanticInputs) -> bool {
+    matches!(
+        checked_type_whnf_head(semantic, field_type, family),
+        Ok(Some(CheckedTypeWhnfHead::Symbol(head))) if head == *family
+    )
 }
 
 pub(crate) fn project_lifted_ih_uses(
@@ -138,11 +154,15 @@ impl Projection<'_> {
             let mut rec = Vec::new();
             let mut leaves = Vec::new();
             let mut missing_evidence = Vec::new();
+            let mut field_types = Vec::new();
             let total_binders = original.argument_count + positions.len();
             for ordinal in 0..total_binders {
                 let CheckedCoreBodyTerm::Lambda { parameter_type, body, .. } = method else {
                     return Err(refusal(anchor));
                 };
+                if host_ctor.is_some() && ordinal < source_fields {
+                    field_types.push(parameter_type.clone());
+                }
                 let is_support_evidence = host_ctor.is_some() && (source_fields..original.argument_count).contains(&ordinal);
                 let lifted_field = ordinal.checked_sub(original.argument_count)
                     .and_then(|index| positions.get(index))
@@ -160,10 +180,33 @@ impl Projection<'_> {
                     {
                         return Err(refusal(anchor));
                     }
+                    // A field that is a container again has that container's
+                    // evidence here, not a result. The match on it is projected
+                    // like this one, for the same host.
+                    let nested = support_index(parameter_type, self.semantic)
+                        .filter(|(_, index)| ordinal.checked_sub(index + 1) == Some(entry.source_position));
+                    if let (true, Some((family, _))) = (entry.direct_leaf, nested) {
+                        self.scope.push(Some(Evidence {
+                            constructor: anchor.clone(),
+                            source: Some((family, start + entry.source_position)),
+                            host: evidence.as_ref().and_then(|ev| ev.host.clone()),
+                        }));
+                        method = body;
+                        continue;
+                    }
                     if entry.direct_leaf {
-                        let host_match_ordinal = evidence.as_ref()
-                            .and_then(|ev| ev.host_match_ordinal)
+                        let host = evidence.as_ref()
+                            .and_then(|ev| ev.host.as_ref())
                             .ok_or_else(|| refusal(anchor))?;
+                        // Only a child has a result that the fold can compute. A
+                        // child inside a pair type is none; its evidence may
+                        // stand here as long as nothing uses it.
+                        if !is_child(&field_types[entry.source_position], &host.family, self.semantic) {
+                            missing_evidence.push(ordinal);
+                            self.scope.push(None);
+                            method = body;
+                            continue;
+                        }
                         if original.recursive_positions.contains(&ordinal)
                             || !view.computational_recursive_hypotheses
                         {
@@ -172,7 +215,7 @@ impl Projection<'_> {
                         leaves.push(CheckedLiftedHostPosition {
                             evidence_binder: ordinal,
                             source_position: entry.source_position,
-                            host_match_ordinal,
+                            host_match_ordinal: host.match_ordinal,
                         });
                         self.scope.push(None);
                         method = body;
@@ -199,10 +242,10 @@ impl Projection<'_> {
                     Some(Evidence {
                         constructor: anchor.clone(),
                         source: source.map(|(family, position)| (family, start + position)),
-                        host_match_ordinal: if lifted_field.is_some() {
-                            Some(match_ordinal)
+                        host: if lifted_field.is_some() {
+                            Some(Host { match_ordinal, family: view.family_symbol.clone() })
                         } else {
-                            evidence.as_ref().and_then(|ev| ev.host_match_ordinal)
+                            evidence.as_ref().and_then(|ev| ev.host.clone())
                         },
                     })
                 } else {

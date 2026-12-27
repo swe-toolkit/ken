@@ -23587,7 +23587,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         "Console" => return Some(RowSummand::Console),
         "Clock" => return Some(RowSummand::Clock),
         "Entropy" => return Some(RowSummand::Entropy),
-        "FS" | "Process" | "Net" | "Resolve" => return Some(RowSummand::HostAuth),
+        "FS" | "Process" | "Net" | "Resolve" | "System" => return Some(RowSummand::HostAuth),
         _ => {}
     }
     let op = ken_host::HostOpV1::ALL
@@ -23613,6 +23613,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         | EventCounterOpen | EventCounterAdd | EventCounterTake
         | MonotonicTimerOpen | MonotonicTimerArm | MonotonicTimerDisarm | MonotonicTimerTake
         | SignalClaimOpen | SignalClaimTake | BufferThaw
+        | SystemNames | SystemProcessors | SystemIdentity
         | NetAcceptNonblocking | NetReceiveNonblocking | NetSendNonblocking | NetDatagramSendToNonblocking | NetDatagramReceiveFromNonblocking => RowSummand::HostAuth,
     })
 }

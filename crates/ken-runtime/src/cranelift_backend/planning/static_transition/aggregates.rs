@@ -4253,6 +4253,40 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         N::nullary(R::NonblockingWouldBlock),
     ]));
 
+    /// The answers of spec 38 §1.17.
+    const REPLY_TEXT: SynthesizedAggregateNode = N::HostResponseReferent {
+        class: BoundaryClass::Bytes,
+    };
+    const SYSTEM_NAMES: SynthesizedAggregateNode = N::Fixed {
+        role: R::SystemNames,
+        children: &[REPLY_TEXT, REPLY_TEXT, REPLY_TEXT, REPLY_TEXT, REPLY_TEXT],
+    };
+    const SYSTEM_PROCESSORS: SynthesizedAggregateNode = N::Fixed {
+        role: R::SystemProcessors,
+        children: INT2,
+    };
+    const GROUP_LIST: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::ListNil),
+            N::Fixed {
+                role: R::ListCons,
+                children: &[
+                    N::native_int(),
+                    N::RepeatedAggregateLink { class: BoundaryClass::Constructor },
+                ],
+            },
+        ]));
+    const PROCESS_IDENTITY: SynthesizedAggregateNode = N::Fixed {
+        role: R::ProcessIdentity,
+        children: &[
+            N::native_int(),
+            N::native_int(),
+            N::native_int(),
+            N::native_int(),
+            GROUP_LIST,
+        ],
+    };
+
     let (error, ok) = match operation {
         // Returns a `Bool` before any synthesized producer runs, so neither arm
         // exists. Not a gap: the early return is above the synthesis entirely.
@@ -4263,6 +4297,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::ClockMonotonicNow => (N::Absent, MONOTONIC_INSTANT),
         Op::ClockSleepUntil => (N::Absent, UNIT),
         Op::EntropyRandomBytes => (IO_ERRORS, N::Absent),
+        Op::SystemNames => (IO_ERRORS, SYSTEM_NAMES),
+        Op::SystemProcessors => (IO_ERRORS, SYSTEM_PROCESSORS),
+        Op::SystemIdentity => (IO_ERRORS, PROCESS_IDENTITY),
         Op::FsReadFile => (READ_FILE_ERROR, N::Absent),
         Op::FsOpen => (READ_FILE_ERROR, N::Absent),
         // ⚠ The `ok` arm here is the emitter's `else` branch, which is `Unit`.

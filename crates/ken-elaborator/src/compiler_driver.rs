@@ -1024,7 +1024,8 @@ fn collect_checked_perform_nodes(
                             crate::export::HostOpFamilyV1::Console => self.console_family.clone(),
                             crate::export::HostOpFamilyV1::Fs | crate::export::HostOpFamilyV1::Process
                             | crate::export::HostOpFamilyV1::Net
-                            | crate::export::HostOpFamilyV1::Resolve => self.fs_family.clone(),
+                            | crate::export::HostOpFamilyV1::Resolve
+                            | crate::export::HostOpFamilyV1::System => self.fs_family.clone(),
                             crate::export::HostOpFamilyV1::Entropy => self.entropy_family.clone(),
                         };
                         self.nodes.insert(CheckedPerformNodeV1::Host {
@@ -3840,6 +3841,9 @@ fn emit_native_program_preparation(
                 px12_signal_symbols: host_spine.px12_signal_symbols.clone().map(|symbol| symbol.to_string()),
                 utf8_invalid: host_spine.utf8_invalid.to_string(),
                 file_operation_read_link: host_spine.file_operation_read_link.to_string(),
+                system_names: host_spine.system_names.to_string(),
+                system_processors: host_spine.system_processors.to_string(),
+                process_identity: host_spine.process_identity.to_string(),
                 resource_kind_symbols: host_spine.resource_kind_symbols.clone().map(|symbol| symbol.to_string()),
                 io_errors: host_spine
                     .io_errors
@@ -5014,6 +5018,9 @@ fn checked_host_operation_pairs(
         (prelude.px11_op_ids[12], ken_host::HostOpV1::NetStreamOptionSet),
         (prelude.px11_op_ids[13], ken_host::HostOpV1::NetStreamOptionGet),
         (prelude.resolve_op_id, ken_host::HostOpV1::ResolveName),
+        (prelude.system_op_ids[0], ken_host::HostOpV1::SystemNames),
+        (prelude.system_op_ids[1], ken_host::HostOpV1::SystemProcessors),
+        (prelude.system_op_ids[2], ken_host::HostOpV1::SystemIdentity),
         (prelude.px12_op_ids[0], ken_host::HostOpV1::ReadinessOpen),
         (prelude.px12_op_ids[1], ken_host::HostOpV1::ReadinessRegister),
         (prelude.px12_op_ids[2], ken_host::HostOpV1::ReadinessDeregister),
@@ -5176,6 +5183,9 @@ fn checked_host_spine_v1(
         ],
         utf8_invalid: resolve_id(roles.utf8_invalid)?,
         file_operation_read_link: resolve_id(roles.file_operation_read_link)?,
+        system_names: resolve_id(roles.system_names)?,
+        system_processors: resolve_id(roles.system_processors)?,
+        process_identity: resolve_id(roles.process_identity)?,
         process_take_pipe_write_constructor: resolve_id(prelude.px10_op_ids[3])?,
         // Order is the contract — the roster documents it at the capture site.
         io_errors: [
@@ -5469,6 +5479,10 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         &spine.utf8_invalid,
         // `read_link` appends its operation.
         &spine.file_operation_read_link,
+        // Spec 38 §1.17: the answers of the `System` operations append in order.
+        &spine.system_names,
+        &spine.system_processors,
+        &spine.process_identity,
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());
@@ -11051,6 +11065,9 @@ mod d1b_role_c1_roster_identity {
                 "file_operation_read_link",
                 record.spine.file_operation_read_link.clone(),
             ),
+            ("system_names", record.spine.system_names.clone()),
+            ("system_processors", record.spine.system_processors.clone()),
+            ("process_identity", record.spine.process_identity.clone()),
             ("file_error", record.spine.file_error.clone()),
             (
                 "file_operation_read",

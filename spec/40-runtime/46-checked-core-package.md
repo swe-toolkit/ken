@@ -134,6 +134,233 @@ rejects before erasure/runtime IR. This section does not define runtime IR,
 evaluator behavior, ABI/layout, native backend lowering, coverage changes, or a
 raw-source fallback.
 
+### 1.3 Saved export, version 0
+
+A saved export is a separate artifact: one root and its checked declaration
+closure, sufficient for re-admission without the source. It is not a
+`CheckedCorePackage`, a checked body view, or a serialization of package
+metadata. This section does not change the package encoder or §3.1's
+fingerprints. The expected digest of a saved export is the 32 bytes of
+SHA-256 over the **entire file**, from kind through the last group. The
+caller supplies the expected digest separately. The root's declaration
+bytes alone name dependencies but do not bind their contents. Digest
+matching is neither a signature nor a substitute for re-admission.
+
+#### Octets and names
+
+All numerals below are unsigned 64-bit big-endian fields unless stated
+otherwise. A blob is its octet length followed by its octets; a string
+or tag is a blob of UTF-8 octets. A list is its entry count followed by
+its entries without separators. A symbol is the tag `symbol`, the
+namespace string, then the list of component strings. Namespace strings
+are `decl`, `ctor`, `prim`, `module`, `meta`, `obl`, `assume`, `dep`, and
+`unsupported`. Symbol order is namespace order as just listed, then
+lexicographic order of component sequences using UTF-8 octet order for
+strings (a proper prefix comes first). This is not sorting by the symbol's
+length-prefixed encoding. Local `GlobalId` numbers do not enter the file.
+
+The writer uses §3.2's declaration and constructor names, without the
+native primitive-symbol substitution. Its package component starts at
+`source`. It uses the captured pre-source spelling for prelude identities
+and the least current spelling for other named identities. A declaration
+without a spelling, or a source declaration displaced by a pre-source
+symbol, uses its recorded owner and owner-local ordinal (`owner#ordinal`).
+Split a declaration spelling on dots and omit empty parts. A constructor
+extends the family's components by its scoped leaf, otherwise its selected
+spelling, otherwise `ctor_` followed by its zero-based constructor position.
+The writer reserves pre-source names first and refuses duplicate declaration
+or constructor symbols. It then replaces the first component with `prelude`
+for identities in the pre-source snapshot. Prelude operation declarations
+use distinct names, not a shared primitive registry spelling.
+
+#### File layout
+
+The file is, in order:
+
+1. The string `KenSavedExport`, the version `0`, and the root symbol.
+2. The tag `prelude` and a list, strictly sorted by symbol, of pairs:
+   declaration symbol and a blob of 32 digest octets. Each digest is
+   SHA-256 of that declaration's canonical bytes in the saved naming scheme.
+   Reached prelude support families have their own entries. Prelude literals
+   do not appear in this section.
+3. The tag `literals` and a list of entries: type symbol, kind string, and
+   value blob. Entries are strictly sorted by their **derived** symbols,
+   not type symbols alone. Reached prelude literals also appear here.
+4. The tag `groups` and a list of source declaration groups in dependency
+   order. The group encodings are below. Nothing follows the last group.
+
+A group begins with a tag and has the following fields after it:
+
+| Tag | Fields in order |
+|---|---|
+| `data` | The host inductive declaration as a blob, then a list of support families. Each support entry is its parameter position, sort tag `type` or `omega`, and inductive declaration blob. |
+| `postulate` | One opaque declaration blob. |
+| `definitions` | Two lists of transparent declaration blobs, companions then members. Each list is strictly sorted by declaration symbol; members is nonempty. |
+
+Prelude entry names and source declaration names must be in `decl`, with
+at least two components and the matching first component (`prelude` or
+`source`). For a source inductive, each constructor name must be in `ctor`
+and have exactly the family components followed by one leaf. Declaration
+and constructor names introduced by the sections may not repeat. No group
+holds a primitive declaration.
+
+The writer follows the root's declaration dependencies as described under
+Reach below. For source groups it emits strongly connected components,
+dependencies first, visiting nodes and their outgoing references in symbol
+order. A component is a single inductive with its generated support families,
+a single postulate, or transparent definitions. In a definition component,
+those whose types mention no head of that component are companions; the
+others are members. If that leaves no members, all go in members instead.
+The reader checks admissibility in file order, not by recomputing the
+writer's component traversal.
+
+#### Canonical declaration payloads
+
+The blobs hold §3.2's canonical declaration encoding unchanged. Every
+payload begins with its kind tag and symbol. An `opaque` then carries the
+postulate label string. Next for every kind comes `level_params` and a list
+of level variable numbers. Variable numbers for levels must fit unsigned
+32 bits, including level variable occurrences. The remaining fields are:
+
+| Kind | Remaining fields |
+|---|---|
+| `transparent` | Type, then body. |
+| `opaque` | Type. |
+| `inductive` | Parameter term list, index term list, level, former type, tag `constructors`, then the constructor list in family order. Each entry is `constructor`, symbol, argument term list, target-index term list, constructor type, `recursive_positions`, and a list of numeric positions. |
+| `primitive` (prelude digest input only) | Type, then `opaque_type`, `literal`, or `op` followed by its registry string. |
+
+The core term grammar uses prefix tags. In this table, terms and levels are
+encoded inline, while lists carry counts. The field labels indicate order,
+not additional encoded strings.
+
+| Term tags | Fields |
+|---|---|
+| `type`, `omega` | Level. |
+| `var` | De Bruijn index. |
+| `int_lit` | Blob of signed integer octets. |
+| `const`, `ind_former`, `constructor_ref` | Symbol, level argument list. |
+| `elim` | Family symbol, level argument list, parameter list, motive, method list, index list, scrutinee. |
+| `pi`, `lam`, `app`, `sigma`, `pair`, `ascript`, `absurd` | Two terms in core order: domain/body for `pi` and `lam`, function/argument for `app`, first/second for `sigma` and `pair`, term/type for `ascript`, motive/proof for `absurd`. |
+| `proj1`, `proj2`, `refl`, `quot_class`, `trunc`, `trunc_proj` | One term. |
+| `let`, `eq`, `j`, `quot` | Three terms in core order: type/value/body, type/left/right, motive/method/evidence, and carrier/relation/equivalence, respectively. |
+| `cast`, `quot_elim` | Four terms: source type/target type/evidence/value for `cast`; motive/method/respect/scrutinee for `quot_elim`. |
+
+An encoded level is `level_zero`, `level_suc` followed by its level,
+`level_max` followed by its two levels, or `level_var` followed by its
+number. Canonical encoding uses kernel level normalization. At a join,
+flatten the normalized operands into atoms `suc^n a` with `a` zero or a
+variable; distribute any successors in those operands over their joins.
+Deduplicate and keep the greatest offset for each base; a variable at
+an equal or greater offset also absorbs a zero atom. Sort the surviving
+pairs by offset, then zero before variables, with variables in numeric
+order. Rebuild with successive binary maxima, associating to the left.
+Outside a join, a successor retains its normalized operand. The reader
+checks the unnormalized wire shape and compares reconstructed bytes later.
+Signed integer octets use the shortest nonempty big-endian two's-complement
+form, with `00` for zero.
+
+#### Literal payloads
+
+A literal's symbol is in `prim` with three components: `literal`, the
+printed type symbol (namespace followed by `:`, then components joined by
+`::`), and the lowercase two-digit-per-octet hex of the value blob. No
+literal symbol is stored in its entry. Equal type and value octets give
+one literal identity, including floating-point bit patterns.
+
+The type must resolve among the admitted prelude names to the reader's
+own checked carrier identity. The kind and canonical value bytes are:
+
+| Kind | Carrier and value bytes |
+|---|---|
+| `string` | `String`; valid UTF-8 already in NFC. |
+| `bytes` | `Bytes`; arbitrary octets. |
+| `float`, `float32` | `Float` and `Float32` respectively; exactly eight and four big-endian bit-pattern octets. |
+| `decimal` | `Decimal` or its checked pair carrier; four signed big-endian exponent octets, then the signed coefficient octets. |
+| `integer` | A prelude fixed-width integer literal carrier other than `UInt8`; signed integer octets as above, within that carrier's range. The supplied fixed-width carriers here are `Int8`, `Int16`, `Int32`, `Int64`, `UInt16`, `UInt32`, and `UInt64`. |
+
+No other carrier or kind is admitted. In particular, `Int`, `Char` and
+`UInt8` values appear in terms, not as additional literal carriers.
+
+#### Admission and refusal order
+
+The reader uses its own bare prelude and registrations. It works on a copy;
+refusal does not change the caller's environment. The Rust reader requires
+a 256 MiB thread stack. The wire depth limit is 512 nodes on any term path,
+counting a leaf as one, and separately 512 on any level path starting at
+its own root. It bounds the encoded shape, not kernel computation or the
+size of reductions. The writer also checks this structural limit.
+
+1. **Header.** An incomplete or malformed kind or version is `Structure`.
+   A decoded wrong kind is `Kind`; a different decoded version under the
+   known kind is `Version`. These checks precede the digest.
+2. **Digest.** Compare SHA-256 of all supplied octets to the expected value;
+   mismatch is `Digest`, before parsing the body.
+3. **Structure.** Decode all sections and payloads without resolving their
+   references. Refuse bad tags, UTF-8, section or constructor names, duplicate
+   or out-of-order entries where prohibited, malformed lengths, excess depth,
+   and trailing octets in a declaration or the file with `Structure`. Lengths
+   must fit the reader's index size; a blob cannot extend past its input,
+   and a list count cannot exceed the remaining octets at that point.
+4. **Prelude.** Construct the reader's name table. A declaration outside its
+   pre-source snapshot is `NotAPrelude`. Each listed prelude declaration must
+   exist and match its canonical digest, or the result is `Prelude`. Make
+   only those listed names and their constructor names available for decoding.
+   Failure to obtain or encode the required stable names is `Names`.
+5. **Literals.** Decode each value, check exact carrier and kind, and require
+   canonical value octets; otherwise return `Literal`. Reuse an identical
+   prelude literal when present, otherwise admit a checked string or a
+   literal declaration at the verified carrier. A kernel refusal here is
+   `Kernel`. Do not install a primitive registration from the file.
+6. **Groups.** In file order, resolve references against the admitted names
+   and the current staging described below. `const` can name a value
+   declaration (including a literal), `ind_former` and `elim` require an
+   inductive family, and `constructor_ref` requires a constructor. A missing
+   name or wrong reference role is `UnknownName`. Check raw well-formedness
+   of every input term to admission (`18 §4.2`), with `Scope` on failure.
+   Types and definition bodies use the empty context. Parameters extend
+   their telescope; indices extend a copy of the parameter telescope.
+   Constructor arguments extend the parameters, not the family indices;
+   targets use the completed argument context. Kernel refusal is `Kernel`.
+7. **Comparison.** Encode each admitted source declaration at its saved name
+   and require byte equality with its payload, or return `Compare`. This
+   checks derived fields, including former and constructor types, recursive
+   positions, normalized levels, and the generated support declarations. It
+   is not a comparison of a newly written whole file to the original.
+8. **Reach.** Resolve the root (`UnknownName` if absent). Traverse checked
+   types and transparent bodies, counting a constructor under its parent
+   and a generated support family under its host. For an inductive head,
+   traverse former and constructor types of both host and supports. Include
+   the generated support declarations of reached heads and all reached
+   literals in the final set. Compare it with the listed declarations and
+   literals (constructor names are not separate entries in that set).
+   A missing or unused entry is `Reach`; the error distinguishes whether
+   the discrepant symbol was listed.
+9. **Report.** Return the checked environment, root, admitted symbol bindings
+   (including constructors), literal values, and the assumptions reached
+   from the root. The report intersects the reached heads with the kernel's
+   `trusted_base()` and sorts by symbol. An entry gives its kind, postulate
+   label or primitive operation name where applicable, and its actual type,
+   also available as canonical statement bytes. It does not treat an assumed
+   type as a checked proof of that type.
+
+For a data group the host family name can resolve to its own former during
+admission. The kernel builds its constructors and support families. The
+reader binds the saved constructor names to the resulting constructors in
+family order, and each support to the generated family at its supplied
+parameter position and sort. Constructor count, support count, and missing
+support lookup mismatches give `Compare` at this stage. For a definition
+group, decode and stage companion types first, then member types; names
+within a list are not introduced until its types have been decoded and
+staged. Then decode member bodies, then companion bodies, against both
+staged lists, and admit them together. A postulate is admitted at its
+checked type with the recorded label.
+
+An open obligation that was represented by a reachable opaque declaration
+comes back as an ordinary postulate assumption, with its statement. The
+file has no obligation-status field; the reader neither reports it as open
+nor records that it has been discharged. Consumers must not infer a
+`proved` verdict from successful re-admission.
+
 ## 2. Relation to Existing Specs
 
 NC1 reuses the existing contracts below and defines only the checked-core

@@ -5558,11 +5558,7 @@ debug build:
 | 16 | 380 ms |
 
 The memory does not grow with the looks, but for a few levels of the loop, at
-most 54, and for one thing: the interpreter keeps 32 octets for each operation
-on a name, and a look at a name makes two. So `-F` and `--follow=name` keep 64
-octets for each file and look, about 5.5 MB a day for each file at one look a
-second. `RT-INTERP-ONE-ROOT-PER-CAPABILITY` repairs that and takes these
-sentences out.
+most 54.
 
 ## Authoring findings
 

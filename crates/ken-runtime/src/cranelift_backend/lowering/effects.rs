@@ -390,6 +390,9 @@ fn runtime_producible_constructors(
         px12_signal_symbols,
         utf8_invalid,
         file_operation_read_link,
+        system_names,
+        system_processors,
+        process_identity,
         resource_kind_symbols,
     } = symbols;
     // The program constructs the ITree/Coproduct spine and the sleep request
@@ -460,6 +463,9 @@ fn runtime_producible_constructors(
         resource_mapping_limit,
         utf8_invalid,
         file_operation_read_link,
+        system_names,
+        system_processors,
+        process_identity,
     ]
     .into_iter()
     .cloned()
@@ -4043,6 +4049,183 @@ impl<'a> Lowering<'a> {
         Ok(CarriedBoundaryWord { word: head })
     }
 
+    /// One number of a `System` reply. `ken-host` writes each in eight octets,
+    /// and the octets need not be aligned.
+    fn load_system_number(
+        builder: &mut FunctionBuilder<'_>,
+        address: cranelift_codegen::ir::Value,
+        offset: i32,
+    ) -> cranelift_codegen::ir::Value {
+        builder.ins().load(
+            types::I64,
+            MemFlags::new().with_endianness(cranelift_codegen::ir::Endianness::Little),
+            address,
+            offset,
+        )
+    }
+
+    /// The five lengths, then the five texts without a gap.
+    fn lower_system_names_reply(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        response: SafeByteSpan,
+        root: &SynthesizedAggregatePath,
+        static_origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        const TEXTS: i32 = 5;
+        let length = response.len();
+        let has_lengths =
+            builder.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, length, i64::from(TEXTS) * 8);
+        Self::require_nonzero(builder, has_lengths);
+        let mut address = builder.ins().iadd_imm(response.pointer(), i64::from(TEXTS) * 8);
+        let mut remaining = builder.ins().iadd_imm(length, -i64::from(TEXTS) * 8);
+        let mut fields = Vec::new();
+        for position in 0..TEXTS {
+            let text = Self::load_system_number(builder, response.pointer(), position * 8);
+            let fits = builder.ins().icmp(IntCC::UnsignedLessThanOrEqual, text, remaining);
+            Self::require_nonzero(builder, fits);
+            fields.push(SynthesizedArgument::HostResponseReferent {
+                class: BoundaryClass::Bytes,
+                value: Lowered::ResponseBytes(response.rebuild_from_collected(address, text)),
+            });
+            address = builder.ins().iadd(address, text);
+            remaining = builder.ins().isub(remaining, text);
+        }
+        Self::require_i64(builder, remaining, 0);
+        let names = self.synthesized_constructor(
+            static_origin,
+            root,
+            SynthesizedFixedConstructorRole::SystemNames,
+            self.process_symbols.system_names.clone(),
+            fields,
+            seats,
+        )?;
+        self.emit_carrier_transfer(builder, static_origin, &names)
+    }
+
+    /// The processors that the process may use, then those of the system.
+    fn lower_system_processors_reply(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        response: SafeByteSpan,
+        root: &SynthesizedAggregatePath,
+        static_origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        Self::require_i64(builder, response.len(), 16);
+        let mut fields = Vec::new();
+        for position in 0..2 {
+            let number = Self::load_system_number(builder, response.pointer(), position * 8);
+            let number = self.lower_dynamic_small_int(builder, number);
+            fields.push(SynthesizedArgument::Scalar(number));
+        }
+        let processors = self.synthesized_constructor(
+            static_origin,
+            root,
+            SynthesizedFixedConstructorRole::SystemProcessors,
+            self.process_symbols.system_processors.clone(),
+            fields,
+            seats,
+        )?;
+        self.emit_carrier_transfer(builder, static_origin, &processors)
+    }
+
+    /// The four numbers of the user and the group, then the further groups up
+    /// to the end of the octets.
+    fn lower_process_identity_reply(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        response: SafeByteSpan,
+        root: &SynthesizedAggregatePath,
+        static_origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        use super::aggregates::CarrierAllocationRequest;
+        use crate::cranelift_backend::planning::{
+            PlannedAggregateShape, SynthesizedAggregateNode,
+            SynthesizedFixedConstructorRole as R,
+        };
+        use cranelift_codegen::ir::condcodes::IntCC;
+        const NUMBERS: i32 = 4;
+        const FIRST_GROUP: i64 = NUMBERS as i64 * 8;
+
+        let owner = self.defining_emission_owner.ok_or_else(|| unsupported(
+            LoweringCause::PlannerInvariant, "SystemIdentity", "missing response emission owner"))?;
+        let list_path = root.field(NUMBERS as u32);
+        let cons_path = list_path.alternative(1);
+        let cons_role = SynthesizedConstructorRole::Fixed(R::ListCons);
+        let cons_fields = self.static_transition_plan
+            .synthesized_aggregate_children(owner, static_origin, &cons_path, cons_role)?;
+        if !matches!(cons_fields, [SynthesizedAggregateNode::Scalar { .. },
+            SynthesizedAggregateNode::RepeatedAggregateLink { class: BoundaryClass::Constructor }]) {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "SystemIdentity",
+                "the list of groups lacks its number and repeated link"));
+        }
+        let cons_occurrence = self.static_transition_plan
+            .synthesized_aggregate_occurrence(owner, static_origin, &cons_path, cons_role)?;
+        let cons_identity = self.synthesized_fixed_identity(R::ListCons)?.tag_abi_word()?;
+
+        let length = response.len();
+        let has_numbers =
+            builder.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, length, FIRST_GROUP);
+        Self::require_nonzero(builder, has_numbers);
+        let part = builder.ins().band_imm(length, 7);
+        Self::require_i64(builder, part, 0);
+
+        let nil = self.synthesized_constructor(static_origin, &list_path.alternative(0), R::ListNil,
+            self.process_symbols.list_nil.clone(), Vec::new(), seats)?;
+        let nil = self.emit_carrier_transfer(builder, static_origin, &nil)?;
+        // Backwards, so that every Cons already has a complete tail.
+        let build = builder.create_block();
+        builder.append_block_param(build, types::I64);
+        builder.append_block_param(build, types::I64);
+        let cons = builder.create_block();
+        let built = builder.create_block();
+        builder.ins().jump(build, &[length.into(), nil.word.into()]);
+
+        builder.switch_to_block(build);
+        let end = builder.block_params(build)[0];
+        let groups = CarriedBoundaryWord { word: builder.block_params(build)[1] };
+        let more = builder.ins().icmp_imm(IntCC::UnsignedGreaterThan, end, FIRST_GROUP);
+        builder.ins().brif(more, cons, &[], built, &[]);
+
+        builder.switch_to_block(cons);
+        let start = builder.ins().iadd_imm(end, -8);
+        let address = builder.ins().iadd(response.pointer(), start);
+        let group = Self::load_system_number(builder, address, 0);
+        let group = self.lower_dynamic_small_int(builder, group);
+        let group = self.emit_carrier_transfer(builder, static_origin, &group)?;
+        let node = self.emit_carrier_alloc(builder, CarrierAllocationRequest::PlannedAggregate {
+            occurrence: cons_occurrence, shape: PlannedAggregateShape::Constructor,
+        }, BoundaryClass::Constructor, 2)?;
+        self.emit_carrier_store_tag_id(builder, node, cons_identity)?;
+        self.emit_carrier_store_field(builder, node, 0, group)?;
+        self.emit_carrier_store_field(builder, node, 1, groups)?;
+        builder.ins().jump(build, &[start.into(), node.word.into()]);
+
+        builder.switch_to_block(built);
+        let role = SynthesizedConstructorRole::Fixed(R::ProcessIdentity);
+        let occurrence = self.static_transition_plan
+            .synthesized_aggregate_occurrence(owner, static_origin, root, role)?;
+        let identity = self.synthesized_fixed_identity(R::ProcessIdentity)?.tag_abi_word()?;
+        let mut numbers = Vec::new();
+        for position in 0..NUMBERS {
+            let number = Self::load_system_number(builder, response.pointer(), position * 8);
+            let number = self.lower_dynamic_small_int(builder, number);
+            numbers.push(self.emit_carrier_transfer(builder, static_origin, &number)?);
+        }
+        let value = self.emit_carrier_alloc(builder, CarrierAllocationRequest::PlannedAggregate {
+            occurrence, shape: PlannedAggregateShape::Constructor,
+        }, BoundaryClass::Constructor, NUMBERS as usize + 1)?;
+        self.emit_carrier_store_tag_id(builder, value, identity)?;
+        for (position, field) in numbers.into_iter().chain([groups]).enumerate() {
+            self.emit_carrier_store_field(builder, value, position, field)?;
+        }
+        Ok(value)
+    }
+
     fn lower_directory_entries_reply(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -4882,7 +5065,9 @@ impl<'a> Lowering<'a> {
                 builder.ins().stack_store(deadline, request, request_offset(0));
             }
             ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::EventCounterOpen
-            | ken_host::HostOpV1::MonotonicTimerOpen => {}
+            | ken_host::HostOpV1::MonotonicTimerOpen
+            | ken_host::HostOpV1::SystemNames | ken_host::HostOpV1::SystemProcessors
+            | ken_host::HostOpV1::SystemIdentity => {}
             ken_host::HostOpV1::MonotonicTimerArm | ken_host::HostOpV1::MonotonicTimerDisarm
             | ken_host::HostOpV1::MonotonicTimerTake => {
                 let timer = self.lower_resource_token_seat(
@@ -6064,6 +6249,9 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::NetLocalAddress | ken_host::HostOpV1::NetDatagramLocalAddress => wire.reply_socket_address_tag,
                 ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => wire.reply_datagram_receipt_tag,
                 ken_host::HostOpV1::ResolveName => wire.reply_socket_addresses_tag,
+                ken_host::HostOpV1::SystemNames => wire.reply_system_names_tag,
+                ken_host::HostOpV1::SystemProcessors => wire.reply_system_processors_tag,
+                ken_host::HostOpV1::SystemIdentity => wire.reply_process_identity_tag,
                 ken_host::HostOpV1::ReadinessWait => wire.reply_readiness_tag,
                 ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::SignalClaimOpen
                 | ken_host::HostOpV1::EventCounterOpen | ken_host::HostOpV1::MonotonicTimerOpen => wire.reply_resource_tag,
@@ -6717,7 +6905,9 @@ impl<'a> Lowering<'a> {
                     success_tag,
                 )
             };
-            if matches!(operation, ken_host::HostOpV1::ResolveName | ken_host::HostOpV1::ReadinessWait) {
+            if matches!(operation, ken_host::HostOpV1::ResolveName | ken_host::HostOpV1::ReadinessWait
+                | ken_host::HostOpV1::SystemNames | ken_host::HostOpV1::SystemProcessors
+                | ken_host::HostOpV1::SystemIdentity) {
                 let success_block = builder.create_block();
                 let error_block = builder.create_block();
                 let selected = builder.create_block();
@@ -6731,12 +6921,22 @@ impl<'a> Lowering<'a> {
                 ) else {
                     unreachable!("masked reply bytes always produce a SafeByteSpan")
                 };
-                let list = if operation == ken_host::HostOpV1::ResolveName {
-                    self.lower_socket_address_list_reply(builder, response, &ok_root, static_origin, &seats)?
-                } else {
-                    self.lower_readiness_outcome_reply(builder, response, &ok_root, static_origin, &seats)?
+                let answer = match operation {
+                    ken_host::HostOpV1::ResolveName => {
+                        self.lower_socket_address_list_reply(builder, response, &ok_root, static_origin, &seats)?
+                    }
+                    ken_host::HostOpV1::ReadinessWait => {
+                        self.lower_readiness_outcome_reply(builder, response, &ok_root, static_origin, &seats)?
+                    }
+                    ken_host::HostOpV1::SystemNames => {
+                        self.lower_system_names_reply(builder, response, &ok_root, static_origin, &seats)?
+                    }
+                    ken_host::HostOpV1::SystemProcessors => {
+                        self.lower_system_processors_reply(builder, response, &ok_root, static_origin, &seats)?
+                    }
+                    _ => self.lower_process_identity_reply(builder, response, &ok_root, static_origin, &seats)?,
                 };
-                builder.ins().jump(selected, &[list.word.into()]);
+                builder.ins().jump(selected, &[answer.word.into()]);
 
                 builder.switch_to_block(error_block);
                 let error = self.emit_carrier_transfer(builder, static_origin, &error)?;

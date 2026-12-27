@@ -9,7 +9,10 @@ use std::io;
 use std::path::Path;
 
 use ken_elaborator::capabilities::{self, Cap};
-use ken_host::{CreatePolicyV1, HostOpV1};
+use ken_host::{
+    CreatePolicyV1, HostOpV1, IoErrorIdentityV1, ProcessIdentityV1, SystemNamesV1,
+    SystemProcessorsV1,
+};
 use ken_interp::{
     CapabilityDenied, ConsoleStream, FsOpKind, FsTarget, HostCreatePolicy, HostFileMetadata,
     HostHandler, HostRead, PosixHost, Resolution, ResolveError,
@@ -29,6 +32,12 @@ pub struct AmbientScript {
     pub use_real_wall_clock: bool,
     pub monotonic_clock_nanoseconds: Vec<BigInt>,
     pub entropy_bytes: Vec<Vec<u8>>,
+    /// The answers to `system_names`, `system_processors` and
+    /// `process_identity`, one for each call. The scenario states them, so a
+    /// recorded run does not depend on the machine.
+    pub system_names: Vec<SystemNamesV1>,
+    pub system_processors: Vec<SystemProcessorsV1>,
+    pub process_identities: Vec<ProcessIdentityV1>,
     pub use_real_monotonic_clock: bool,
     pub use_real_sleep: bool,
     pub use_real_entropy: bool,
@@ -137,6 +146,9 @@ pub struct ScriptedPosixHost {
     use_real_wall_clock: bool,
     monotonic_clock_nanoseconds: VecDeque<BigInt>,
     entropy_bytes: VecDeque<Vec<u8>>,
+    system_names: VecDeque<SystemNamesV1>,
+    system_processors: VecDeque<SystemProcessorsV1>,
+    process_identities: VecDeque<ProcessIdentityV1>,
     use_real_monotonic_clock: bool,
     use_real_sleep: bool,
     use_real_entropy: bool,
@@ -167,6 +179,9 @@ impl ScriptedPosixHost {
             use_real_wall_clock: script.use_real_wall_clock,
             monotonic_clock_nanoseconds: script.monotonic_clock_nanoseconds.into(),
             entropy_bytes: script.entropy_bytes.into(),
+            system_names: script.system_names.into(),
+            system_processors: script.system_processors.into(),
+            process_identities: script.process_identities.into(),
             use_real_monotonic_clock: script.use_real_monotonic_clock,
             use_real_sleep: script.use_real_sleep,
             use_real_entropy: script.use_real_entropy,
@@ -232,6 +247,19 @@ impl ScriptedPosixHost {
         if self.assertion_error.is_none() {
             self.assertion_error = Some(message.into());
         }
+    }
+
+    /// An unscripted fact is a mistake in the scenario: the run fails at its end
+    /// and the program gets an error, never a value of this machine.
+    fn scripted_fact<T>(
+        &mut self,
+        operation: HostOpV1,
+        fact: Option<T>,
+    ) -> Result<T, IoErrorIdentityV1> {
+        fact.ok_or_else(|| {
+            self.fail_assertion(format!("{operation:?} requires an explicit scripted response"));
+            IoErrorIdentityV1::Unsupported
+        })
     }
 
     fn take_pending(&mut self, operation: HostOpV1) -> Option<ExpectedFsEffect> {
@@ -368,6 +396,21 @@ impl HostHandler for ScriptedPosixHost {
                 "ABI-S3 Entropy.RandomBytes requires an explicit scripted response",
             )
         })
+    }
+
+    fn system_names(&mut self) -> Result<SystemNamesV1, IoErrorIdentityV1> {
+        let fact = self.system_names.pop_front();
+        self.scripted_fact(HostOpV1::SystemNames, fact)
+    }
+
+    fn system_processors(&mut self) -> Result<SystemProcessorsV1, IoErrorIdentityV1> {
+        let fact = self.system_processors.pop_front();
+        self.scripted_fact(HostOpV1::SystemProcessors, fact)
+    }
+
+    fn process_identity(&mut self) -> Result<ProcessIdentityV1, IoErrorIdentityV1> {
+        let fact = self.process_identities.pop_front();
+        self.scripted_fact(HostOpV1::SystemIdentity, fact)
     }
 
     fn fs_denied(&mut self, denial: CapabilityDenied) {
@@ -681,6 +724,55 @@ mod tests {
         let roots = TwinRealRoots::create(&[]).expect("roots");
         let mut host = ScriptedPosixHost::new_at(roots.interpreter(), AmbientScript::default());
         let _ = host.clock_wall_now();
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.17).
+    ///
+    /// MEASURED: two different answers stated for each of the three facts of the
+    /// system, asked for in order, and then once more. CLAIMED: a scenario gets
+    /// the answers it states and never a fact of this machine; one that it did
+    /// not state fails the run. THE GAP: the native lane asks the real system.
+    #[test]
+    fn the_facts_of_the_system_are_the_stated_ones() {
+        let names = |node: &[u8]| SystemNamesV1 {
+            system: b"S".to_vec(),
+            node: node.to_vec(),
+            release: b"R".to_vec(),
+            version: b"V".to_vec(),
+            machine: b"M".to_vec(),
+        };
+        let processors = |usable| SystemProcessorsV1 { usable, installed: 1000 };
+        let identity = |effective_user| ProcessIdentityV1 {
+            real_user: 1,
+            effective_user,
+            real_group: 3,
+            effective_group: 4,
+            groups: vec![5],
+        };
+        let roots = TwinRealRoots::create(&[]).expect("roots");
+        let mut host = ScriptedPosixHost::new_at(
+            roots.interpreter(),
+            AmbientScript {
+                system_names: vec![names(b"a"), names(b"b")],
+                system_processors: vec![processors(7), processors(8)],
+                process_identities: vec![identity(9), identity(10)],
+                ..AmbientScript::default()
+            },
+        );
+        assert_eq!([host.system_names(), host.system_names()], [Ok(names(b"a")), Ok(names(b"b"))]);
+        assert_eq!(
+            [host.system_processors(), host.system_processors()],
+            [Ok(processors(7)), Ok(processors(8))]
+        );
+        assert_eq!(
+            [host.process_identity(), host.process_identity()],
+            [Ok(identity(9)), Ok(identity(10))]
+        );
+        host.finish_assertions().expect("every fact was stated");
+
+        assert_eq!(host.system_names(), Err(IoErrorIdentityV1::Unsupported));
+        let failed = host.finish_assertions().expect_err("this one was not");
+        assert!(failed.contains("SystemNames"), "{failed}");
     }
 
     /// Promise class: durable invariant (the scenario assertion compares the

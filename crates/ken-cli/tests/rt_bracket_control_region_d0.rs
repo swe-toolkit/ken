@@ -205,7 +205,10 @@ fn normalize_outcome(
                 | CanonicalReplyV1::WouldBlock
                 | CanonicalReplyV1::EventCount(_)
                 | CanonicalReplyV1::SignalReceived(_)
-                | CanonicalReplyV1::DatagramReceipt(_) => {
+                | CanonicalReplyV1::DatagramReceipt(_)
+                | CanonicalReplyV1::SystemNames(_)
+                | CanonicalReplyV1::SystemProcessors(_)
+                | CanonicalReplyV1::ProcessIdentity(_) => {
                     NormalizedReply::Other(reply.clone())
                 }
             })

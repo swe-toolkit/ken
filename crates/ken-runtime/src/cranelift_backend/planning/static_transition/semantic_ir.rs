@@ -201,6 +201,10 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     Utf8Invalid,
     /// `read_link`'s operation appends after every established role.
     FileOperationReadLink,
+    /// The answers of the `System` operations append after every earlier role.
+    SystemNames,
+    SystemProcessors,
+    ProcessIdentity,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -334,6 +338,9 @@ impl SynthesizedFixedConstructorRole {
         Self::ResultErr,
         Self::Utf8Invalid,
         Self::FileOperationReadLink,
+        Self::SystemNames,
+        Self::SystemProcessors,
+        Self::ProcessIdentity,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -439,6 +446,9 @@ impl SynthesizedFixedConstructorRole {
             Self::ResultErr => &symbols.result_err,
             Self::Utf8Invalid => &symbols.utf8_invalid,
             Self::FileOperationReadLink => &symbols.file_operation_read_link,
+            Self::SystemNames => &symbols.system_names,
+            Self::SystemProcessors => &symbols.system_processors,
+            Self::ProcessIdentity => &symbols.process_identity,
         }
     }
 }
@@ -1036,6 +1046,9 @@ pub(super) fn build_synthesized_constructor_inventory(
         SynthesizedFixedConstructorRole::ResultErr,
         SynthesizedFixedConstructorRole::Utf8Invalid,
         SynthesizedFixedConstructorRole::FileOperationReadLink,
+        SynthesizedFixedConstructorRole::SystemNames,
+        SynthesizedFixedConstructorRole::SystemProcessors,
+        SynthesizedFixedConstructorRole::ProcessIdentity,
     ];
 
     let mut identities = BTreeMap::new();

@@ -138,6 +138,9 @@ int main(void) {
     printf("REPLY_WOULD_BLOCK=%d\n", 14);
     printf("REPLY_SIGNAL=%d\n", 15);
     printf("REPLY_EVENT_COUNT=%d\n", 16);
+    printf("REPLY_SYSTEM_NAMES=%d\n", 17);
+    printf("REPLY_SYSTEM_PROCESSORS=%d\n", 18);
+    printf("REPLY_PROCESS_IDENTITY=%d\n", 19);
     printf("SIGNAL_HANGUP=%d\n", 0);
     printf("SIGNAL_INTERRUPT=%d\n", 1);
     printf("SIGNAL_USER1=%d\n", 2);

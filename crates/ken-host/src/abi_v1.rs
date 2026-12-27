@@ -637,6 +637,9 @@ const REPLY_READINESS: u64 = 13;
 const REPLY_WOULD_BLOCK: u64 = 14;
 const REPLY_SIGNAL: u64 = 15;
 const REPLY_EVENT_COUNT: u64 = 16;
+const REPLY_SYSTEM_NAMES: u64 = 17;
+const REPLY_SYSTEM_PROCESSORS: u64 = 18;
+const REPLY_PROCESS_IDENTITY: u64 = 19;
 
 struct ProcessContext {
     _posture: ProcessPostureV1,
@@ -944,6 +947,18 @@ impl HostEffectBackendV1 for ProcessHost {
 
     fn entropy_random_bytes(&mut self, count: u64) -> Result<Vec<u8>, IoErrorIdentityV1> {
         crate::kernel_entropy_v1(count)
+    }
+
+    fn system_names(&mut self) -> Result<crate::SystemNamesV1, IoErrorIdentityV1> {
+        crate::system_names_v1()
+    }
+
+    fn system_processors(&mut self) -> Result<crate::SystemProcessorsV1, IoErrorIdentityV1> {
+        crate::system_processors_v1()
+    }
+
+    fn process_identity(&mut self) -> Result<crate::ProcessIdentityV1, IoErrorIdentityV1> {
+        crate::process_identity_v1()
     }
 
     fn console_write(
@@ -1937,6 +1952,13 @@ fn socket_address_reply_v1(address: crate::SocketAddressV1, context: &mut Proces
     (family | (u64::from(port) << 8), SliceV1 { data: bytes.as_ptr(), len: bytes.len() })
 }
 
+fn set_encoded_reply(reply: &mut HostReplyV1, tag: u64, bytes: Vec<u8>, context: &mut ProcessContext) {
+    context.response_arena.push(bytes.into_boxed_slice());
+    let bytes = context.response_arena.last().expect("reply just stored");
+    reply.tag = tag;
+    reply.bytes = SliceV1 { data: bytes.as_ptr(), len: bytes.len() };
+}
+
 fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut ProcessContext) {
     reply.detail = 0;
     reply.effective_request = 0;
@@ -2094,6 +2116,39 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
             let bytes = context.response_arena.last().expect("reply just stored");
             reply.tag = REPLY_READINESS;
             reply.bytes = SliceV1 { data: bytes.as_ptr(), len: bytes.len() };
+        }
+        // The three facts of spec 38 §1.17 travel as octets, numbers in eight of
+        // them, so that the reply record keeps its size. Native code reads the
+        // same layout in `lower_system_reply`.
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::SystemNames(names)) => {
+            // The five lengths, then the five texts without a gap.
+            let texts = [names.system, names.node, names.release, names.version, names.machine];
+            let mut bytes = Vec::new();
+            for text in &texts {
+                bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
+            }
+            bytes.extend(texts.concat());
+            set_encoded_reply(reply, REPLY_SYSTEM_NAMES, bytes, context);
+        }
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::SystemProcessors(processors)) => {
+            let numbers = [processors.usable, processors.installed];
+            let bytes = numbers.iter().flat_map(|number| number.to_le_bytes()).collect();
+            set_encoded_reply(reply, REPLY_SYSTEM_PROCESSORS, bytes, context);
+        }
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::ProcessIdentity(identity)) => {
+            // The four numbers, then the further groups, up to the end.
+            let numbers = [
+                identity.real_user,
+                identity.effective_user,
+                identity.real_group,
+                identity.effective_group,
+            ];
+            let bytes = numbers
+                .iter()
+                .chain(&identity.groups)
+                .flat_map(|number| u64::from(*number).to_le_bytes())
+                .collect();
+            set_encoded_reply(reply, REPLY_PROCESS_IDENTITY, bytes, context);
         }
         CanonicalOutcomeV1::Success(CanonicalReplyV1::WouldBlock) => {
             reply.tag = REPLY_WOULD_BLOCK;
@@ -3072,6 +3127,19 @@ unsafe fn decode_native_request_v1(
                 CanonicalRequestV1::SignalClaimTake,
             )
         }
+        HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity
+            if request_size == std::mem::size_of::<UnitRequestV1>() =>
+        {
+            if !request.cast::<UnitRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let request = match op {
+                HostOpV1::SystemNames => CanonicalRequestV1::SystemNames,
+                HostOpV1::SystemProcessors => CanonicalRequestV1::SystemProcessors,
+                _ => CanonicalRequestV1::SystemIdentity,
+            };
+            (None, crate::ResourceInputsV1::None, request)
+        }
         HostOpV1::ReadinessOpen if request_size == std::mem::size_of::<UnitRequestV1>() => {
             if !request.cast::<UnitRequestV1>().is_aligned() {
                 return Err(-1);
@@ -4012,6 +4080,9 @@ mod tests {
         assert_eq!(effect_binding("tag", "reply.resource"), REPLY_RESOURCE);
         assert_eq!(effect_binding("tag", "reply.metadata"), REPLY_METADATA);
         assert_eq!(effect_binding("tag", "reply.event_count"), REPLY_EVENT_COUNT);
+        assert_eq!(effect_binding("tag", "reply.system_names"), REPLY_SYSTEM_NAMES);
+        assert_eq!(effect_binding("tag", "reply.system_processors"), REPLY_SYSTEM_PROCESSORS);
+        assert_eq!(effect_binding("tag", "reply.process_identity"), REPLY_PROCESS_IDENTITY);
         assert_eq!(
             effect_binding("tag", "metadata_present.mode"),
             METADATA_PRESENT_MODE

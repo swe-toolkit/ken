@@ -252,6 +252,9 @@ claim with no conformance case is a claim no one can rely on
   package-home import pairs, the two scoped clock floor families, process-local
   monotonic readings, deadline domain and same-clock behavior, exact entropy
   count bounds, and `Unsupported` when the kernel source is unavailable.
+- `surface/ffi-io/seed-system-host-facts.md` — RT-HOST-FACTS-OF-THE-SYSTEM
+  `38 §1.17`: ordered raw system names, fresh affinity counts, process IDs
+  and group order, exact `EPERM` mapping, and the `System` effect-row boundary.
 - `surface/ffi-io/seed-nonblocking-socket.md` — PX12 Inc A `38 §1.13.4`:
   receive, accept and datagram outcomes; stream and datagram send backpressure;
   stream EOF and datagram bounds for zero windows; blocking-socket behavior;
@@ -551,6 +554,9 @@ claim with no conformance case is a claim no one can rely on
   (the `Q`/`P`/`Σ`/`T`/`G` status→field projection: the no-over-claim pair,
   alphabet reuse, the no-measure seal, the one-way gate, content-hash
   reproducibility).
+- `behavioral/export/seed-saved-export-recheck.md` — AC-4 saved-export v0
+  reader: each reader refusal class, including the independent digest boundary,
+  plus an accepted export reporting a reachable ordinary assumption.
 - `behavioral/temporal/seed-temporal.md` — B2 `Temporal Σ` datatype + export
   flow (`72`): temporal/behavioral logic as deeply-embedded LTL/μ **data** over
   the B1 `Σ` (admitted by K1; first-order fixpoint binding load-bearing);

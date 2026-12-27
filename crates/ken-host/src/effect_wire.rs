@@ -354,6 +354,9 @@ fn put_request(
         CanonicalRequestV1::ResolveName { name, port } => {
             put_u8(out, 59); put_bytes(out, name)?; put_u16(out, *port);
         }
+        CanonicalRequestV1::SystemNames => put_u8(out, 81),
+        CanonicalRequestV1::SystemProcessors => put_u8(out, 82),
+        CanonicalRequestV1::SystemIdentity => put_u8(out, 83),
         CanonicalRequestV1::ReadinessOpen => put_u8(out, 60),
         CanonicalRequestV1::ReadinessRegister { kind, interest, mode, tag } => {
             put_u8(out, 61);
@@ -556,6 +559,32 @@ fn put_reply(out: &mut Vec<u8>, reply: &CanonicalReplyV1) -> Result<(), EffectTr
         CanonicalReplyV1::EventCount(count) => {
             put_u8(out, 22);
             put_u64(out, *count);
+        }
+        CanonicalReplyV1::SystemNames(names) => {
+            put_u8(out, 24);
+            for text in [&names.system, &names.node, &names.release, &names.version, &names.machine] {
+                put_bytes(out, text)?;
+            }
+        }
+        CanonicalReplyV1::SystemProcessors(processors) => {
+            put_u8(out, 25);
+            put_u64(out, processors.usable);
+            put_u64(out, processors.installed);
+        }
+        CanonicalReplyV1::ProcessIdentity(identity) => {
+            put_u8(out, 26);
+            for number in [
+                identity.real_user,
+                identity.effective_user,
+                identity.real_group,
+                identity.effective_group,
+            ] {
+                put_u64(out, u64::from(number));
+            }
+            put_u64(out, u64::try_from(identity.groups.len()).map_err(|_| EffectTraceWireError)?);
+            for group in &identity.groups {
+                put_u64(out, u64::from(*group));
+            }
         }
         CanonicalReplyV1::WouldBlock => put_u8(out, 21),
         CanonicalReplyV1::Readiness(outcome) => {
@@ -1206,6 +1235,9 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         77 => CanonicalRequestV1::SignalClaimOpen { signals: cursor.u8()? },
         78 => CanonicalRequestV1::SignalClaimTake,
         79 => CanonicalRequestV1::BufferThaw { start: cursor.u64()?, bytes: cursor.bytes()? },
+        81 => CanonicalRequestV1::SystemNames,
+        82 => CanonicalRequestV1::SystemProcessors,
+        83 => CanonicalRequestV1::SystemIdentity,
         _ => return Err(EffectTraceWireError),
     })
 }
@@ -1423,6 +1455,36 @@ fn get_reply(cursor: &mut Cursor<'_>) -> Result<CanonicalReplyV1, EffectTraceWir
         21 => CanonicalReplyV1::WouldBlock,
         22 => CanonicalReplyV1::EventCount(cursor.u64()?),
         23 => CanonicalReplyV1::SignalReceived(*crate::SignalV1::ALL.get(usize::from(cursor.u8()?)).ok_or(EffectTraceWireError)?),
+        24 => CanonicalReplyV1::SystemNames(crate::SystemNamesV1 {
+            system: cursor.bytes()?,
+            node: cursor.bytes()?,
+            release: cursor.bytes()?,
+            version: cursor.bytes()?,
+            machine: cursor.bytes()?,
+        }),
+        25 => CanonicalReplyV1::SystemProcessors(crate::SystemProcessorsV1 {
+            usable: cursor.u64()?,
+            installed: cursor.u64()?,
+        }),
+        26 => {
+            let number = |cursor: &mut Cursor<'_>| {
+                u32::try_from(cursor.u64()?).map_err(|_| EffectTraceWireError)
+            };
+            let (real_user, effective_user) = (number(cursor)?, number(cursor)?);
+            let (real_group, effective_group) = (number(cursor)?, number(cursor)?);
+            let count = usize::try_from(cursor.u64()?).map_err(|_| EffectTraceWireError)?;
+            if count > cursor.remaining() / 8 {
+                return Err(EffectTraceWireError);
+            }
+            let groups = (0..count).map(|_| number(cursor)).collect::<Result<_, _>>()?;
+            CanonicalReplyV1::ProcessIdentity(crate::ProcessIdentityV1 {
+                real_user,
+                effective_user,
+                real_group,
+                effective_group,
+                groups,
+            })
+        }
         20 => CanonicalReplyV1::Readiness(match cursor.u8()? {
             0 => crate::ReadinessOutcomeV1::Expired,
             1 => {
@@ -2943,6 +3005,62 @@ mod tests {
         assert!(validate_nonblocking_shape(Op::SignalClaimTake, &Request::SignalClaimTake, &blocked).is_ok());
         assert!(validate_nonblocking_shape(Op::SignalClaimOpen, &Request::SignalClaimOpen { signals: 4 }, &blocked).is_err());
         assert!(validate_nonblocking_shape(Op::SignalClaimTake, &Request::EventCounterTake, &blocked).is_err());
+    }
+
+    /// Normative compatibility vector. MEASURED: the three requests of spec 38
+    /// §1.17 and their answers round-trip under appended tags, with texts that
+    /// are not UTF-8, the largest numbers, and a list of groups that is empty or
+    /// repeats one. A group count beyond the payload and a number beyond 32 bits
+    /// fail closed. THE GAP: the values are written here, not read from a system.
+    #[test]
+    fn the_facts_of_the_system_round_trip_fail_closed() {
+        use crate::{ProcessIdentityV1, SystemNamesV1, SystemProcessorsV1};
+        for (tag, request) in [
+            (81, CanonicalRequestV1::SystemNames),
+            (82, CanonicalRequestV1::SystemProcessors),
+            (83, CanonicalRequestV1::SystemIdentity),
+        ] {
+            let mut bytes = Vec::new();
+            put_request(&mut bytes, &request).unwrap();
+            assert_eq!(bytes, [tag]);
+            assert_eq!(get_request(&mut Cursor { bytes: &bytes, position: 0 }), Ok(request));
+        }
+        let identity = |groups| ProcessIdentityV1 {
+            real_user: 1,
+            effective_user: u32::MAX,
+            real_group: 3,
+            effective_group: 4,
+            groups,
+        };
+        for (tag, reply) in [
+            (24, CanonicalReplyV1::SystemNames(SystemNamesV1 {
+                system: b"s".to_vec(),
+                node: b"\xff\xfe".to_vec(),
+                release: Vec::new(),
+                version: b"#1 v".to_vec(),
+                machine: b"m".to_vec(),
+            })),
+            (25, CanonicalReplyV1::SystemProcessors(SystemProcessorsV1 { usable: 2, installed: u64::MAX })),
+            (26, CanonicalReplyV1::ProcessIdentity(identity(Vec::new()))),
+            (26, CanonicalReplyV1::ProcessIdentity(identity(vec![9, u32::MAX, 9]))),
+        ] {
+            let mut bytes = Vec::new();
+            put_reply(&mut bytes, &reply).unwrap();
+            assert_eq!(bytes[0], tag);
+            let mut cursor = Cursor { bytes: &bytes, position: 0 };
+            assert_eq!(get_reply(&mut cursor), Ok(reply));
+            assert_eq!(cursor.remaining(), 0);
+        }
+        let mut good = Vec::new();
+        put_reply(&mut good, &CanonicalReplyV1::ProcessIdentity(identity(vec![7]))).unwrap();
+        // The count of groups is the fifth number after the tag.
+        let mut long = good.clone();
+        long[1 + 4 * 8] = 2;
+        let mut wide = good;
+        wide[1 + 4] = 1;
+        for bytes in [long, wide] {
+            assert_eq!(get_reply(&mut Cursor { bytes: &bytes, position: 0 }), Err(EffectTraceWireError));
+        }
     }
 
     /// Normative compatibility vector. MEASURED: readiness requests and a

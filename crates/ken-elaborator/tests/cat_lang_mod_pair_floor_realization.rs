@@ -11,7 +11,7 @@ use ken_kernel::{convert, Context, Decl, GlobalId, Term};
 
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
-const TYPE_FLOOR: [&str; 58] = [
+const TYPE_FLOOR: [&str; 61] = [
     "Auth",
     "Bool",
     "Bottom",
@@ -43,6 +43,7 @@ const TYPE_FLOOR: [&str; 58] = [
     "Nat",
     "Option",
     "Pair",
+    "ProcessIdentity",
     "ProcessInput",
     "Prod",
     "ProgramCaps",
@@ -57,6 +58,8 @@ const TYPE_FLOOR: [&str; 58] = [
     "Result",
     "SocketAddress",
     "StateOp",
+    "SystemNames",
+    "SystemProcessors",
     "Top",
     "TransferCount",
     "Unit",
@@ -73,7 +76,7 @@ const TYPE_FLOOR: [&str; 58] = [
 ];
 
 const COMPANIONS: [&str; 3] = ["mk_pair", "pair_fst", "pair_snd"];
-const INTERNAL_FLOOR: [&str; 50] = [
+const INTERNAL_FLOOR: [&str; 53] = [
     "Nat",
     "Pair",
     "Coproduct",
@@ -96,6 +99,7 @@ const INTERNAL_FLOOR: [&str; 50] = [
     "MappingProt",
     "MonotonicInstant",
     "Nonblocking",
+    "ProcessIdentity",
     "ProcessInput",
     "Prod",
     "ProgramCaps",
@@ -105,6 +109,8 @@ const INTERNAL_FLOOR: [&str; 50] = [
     "ResourceError",
     "ResourceOpenMode",
     "SocketAddress",
+    "SystemNames",
+    "SystemProcessors",
     "TransferCount",
     "Top",
     "WriteProgress",
