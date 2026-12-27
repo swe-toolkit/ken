@@ -196,6 +196,9 @@ fn run_plain_recursive_match_census() {
     // RT-NATIVE-EXITCODE-CHOSEN-FROM-CONSTANTS: `main` is not the root unit,
     // so each constant arm builds its exit code as a constructor and the root
     // decodes it. Every new allocation keeps the recorder and status branch.
+    // RT-NATIVE-LONG-TEXT-WRITTEN-IN-PLACE declares the object of the constant
+    // texts module-wide. Each of the two units gains one unused `gv0` line. No
+    // instruction, block or call changes. Capacity routing is unchanged.
     assert_eq!(emitted_ir.trim_end_matches('\n').as_bytes(),
         PLAIN_MATCH_CAPACITY_IR.trim_end_matches('\n').as_bytes(),
         "the measured zero-S native unit IR differs from reviewed capacity routing");

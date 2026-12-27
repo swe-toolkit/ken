@@ -19,6 +19,7 @@ function u2:49(i64, i64) -> i64 system_v {
     ss16 = explicit_slot 8, align = 8
     ss17 = explicit_slot 8, align = 8
     ss18 = explicit_slot 8, align = 8
+    gv0 = symbol colocated userextname0
     sig0 = (i64, i64, i64, i64, i64) -> i64 system_v
     sig1 = (i64, i64, i64, i64) -> i64 system_v
     sig2 = (i64, i64, i64, i64) -> i64 system_v
@@ -581,6 +582,7 @@ function u2:50(i64, i64) -> i64 system_v {
     ss33 = explicit_slot 32, align = 8
     ss34 = explicit_slot 8, align = 8
     ss35 = explicit_slot 8, align = 8
+    gv0 = symbol colocated userextname0
     sig0 = (i64, i64, i64, i64, i64) -> i64 system_v
     sig1 = (i64, i64, i64, i64) -> i64 system_v
     sig2 = (i64, i64, i64, i64) -> i64 system_v

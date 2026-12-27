@@ -31,7 +31,7 @@ pub(in crate::cranelift_backend::lowering::core) fn declare_text_nfc<M: Module>(
 #[derive(Clone, Copy)]
 pub(super) enum TextSource {
     Carried(CarriedBoundaryWord),
-    /// Host or process-input memory, which no claim moves.
+    /// Host or process-input memory, or a constant text. No claim moves them.
     Span { data: Value, len: Value },
 }
 
@@ -452,15 +452,14 @@ impl<'a> Lowering<'a> {
         let constructors = self.bytes_list_constructors(seat)?;
         match operand {
             LoweringOperand::Specialized(Lowered::String(text)) => {
-                let mut tail = self.emit_bytes_list_node(builder, constructors.nil, &[])?;
-                for scalar in text.chars().rev() {
-                    let value = builder.ins().iconst(types::I64, i64::from(u32::from(scalar)));
-                    tail = self.prepend_scalar(builder, seat, constructors, value, tail)?;
+                if text.is_empty() {
+                    return self.emit_bytes_list_node(builder, constructors.nil, &[]);
                 }
-                Ok(tail)
+                let (data, len) = self.constant_text(builder, text.as_bytes())?;
+                self.build_char_list_loop(builder, seat, constructors, TextSource::Span { data, len })
             }
             LoweringOperand::Carried(word) => {
-                self.build_char_list_loop(builder, seat, constructors, *word)
+                self.build_char_list_loop(builder, seat, constructors, TextSource::Carried(*word))
             }
             LoweringOperand::Residual(_) => {
                 Err(CraneliftBackendError::ResidualRepresentationRequired {
@@ -475,16 +474,16 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// Decode a carried String from its last byte, prepending one Cons for each
+    /// Decode the text of a String from its last byte, prepending one Cons for each
     /// scalar. A malformed sequence fails closed; it is never skipped.
     fn build_char_list_loop(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         seat: StaticOriginId,
         constructors: BytesListConstructors,
-        word: CarriedBoundaryWord,
+        source: TextSource,
     ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
-        let (_, length) = self.view_text(builder, TextSource::Carried(word))?;
+        let (_, length) = self.view_text(builder, source)?;
         let nil = self.emit_bytes_list_node(builder, constructors.nil, &[])?;
         // (bytes still to read, list so far)
         let test = builder.create_block();
@@ -500,7 +499,7 @@ impl<'a> Lowering<'a> {
 
         builder.switch_to_block(body);
         // Only the length survives the previous view: see `TextSource`.
-        let (data, _) = self.view_text(builder, TextSource::Carried(word))?;
+        let (data, _) = self.view_text(builder, source)?;
         // Step back over continuation bytes: (end of the unread part, bits so
         // far, their count).
         let back = builder.create_block();
