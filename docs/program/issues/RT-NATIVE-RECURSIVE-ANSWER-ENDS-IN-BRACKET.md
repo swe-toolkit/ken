@@ -36,9 +36,15 @@ Measured with the compilers of main `5ae3c283a` and of the batch
 | `q1_rec`, `q2_rec_say` | recursive, an arm ends in a bracket | E0079 |
 | `q3_arms`, `q4_arms_input` | the same arms, no recursion | builds, equal |
 | `q5_rec_settled` | recursive, the arm reads the bracket's result | builds, equal |
+| `br_bare`, `f_bd-both`, `e_bd-both3` | under a bind, one arm is a bracket alone, another calls a loop | E0079 |
 | `r3_212`, `219`, `220`, `222`, `225`, `230`, `237` | no recursion; the innermost action is a match whose arms are brackets | E0079 |
 
-- **The refusal** is `checked_bracket_marker_wrong_route` in all nine.
+- **The refusal** is `checked_bracket_marker_wrong_route` in all twelve. The three
+  under a bind say so only with the neighbour's guards off; with them on they say
+  `host_computation_as_data`. They are in `/workspaces/ken/tmp/language-arm/`,
+  measured by language-implementer (`evt_58m1vcbsywxnp`). When the bracket is
+  followed by its own bind the program builds with the guards off:
+  `RT-NATIVE-BRACKET-ARM-BESIDE-A-LOOP` has that kind.
 - **Not known:** whether the seven have the same cause as the two. For two of
   them language-implementer suspects the older reroute, `left_nested_ret`.
 - **A neighbour:** `RT-NATIVE-PERFORMED-CALL-BESIDE-BRACKET-ARM` has a bracket
@@ -51,7 +57,7 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 AC-0, to the Architect before code: the traced route of the bracket's release
 in `q1_rec` and in one of the seven, whether one repair serves both, and
-whether it also removes the reason for the neighbour's guard. Then the repair.
+whether it also builds the three under a bind. Then the repair.
 A second cause becomes its own package.
 
 ## Acceptance

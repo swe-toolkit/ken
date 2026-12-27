@@ -1,7 +1,7 @@
 ---
 id: KERNEL-RECHECK-SAVED-EXPORT
 title: "Checked terms can be written to octets but nothing reads them back, so a saved library cannot be checked again: read one export with everything it depends on, and have the kernel admit it"
-status: active
+status: merged
 owner: language
 size: L
 tier: T1
@@ -13,6 +13,8 @@ origin: "Architect evt_3hhgsymtqw5nb, DESIGN-REUSE-LIBRARY-CHECKS, package 2 (ch
 ---
 
 # Check one saved export again
+
+Merged as `592dee0eebf2130cd2adeb1349afa8060afddc40` (PR #6511).
 
 ## Objective
 

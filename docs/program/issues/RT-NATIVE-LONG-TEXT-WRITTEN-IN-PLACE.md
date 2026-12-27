@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LONG-TEXT-WRITTEN-IN-PLACE
 title: "The native compiler writes a constant text out octet by octet where a match joins its arms or a program turns it into a list: up to 54,000 instructions for one text"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
@@ -13,6 +13,8 @@ origin: "research evt_1zak9txpd8bap. Steward-framed 2026-12-26."
 ---
 
 # A constant text is data, not code
+
+Merged as `592dee0eebf2130cd2adeb1349afa8060afddc40` (PR #6511).
 
 ## Objective
 

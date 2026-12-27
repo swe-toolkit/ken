@@ -74,7 +74,10 @@ frames the parts.
 - **AC-3.** The second `ken check` of `wc` takes no more than 1.5 s of processor
   time in a release build. The handoff gives the table above again.
 - **AC-4.** A saved module cannot make the kernel admit what it refuses from
-  source: a row with a false proof in a file whose digest is right.
+  source: a row with a false proof in a file whose digest is right, and one with a
+  definition of type `Bottom` that only calls itself.
+- **AC-5.** The reader's error `SavedExportError::Names` gets its row; the other
+  errors have theirs.
 - **Mutation.** Each condition of AC-2 left out turns its own row red. CI is green.
 
 ## Stop
@@ -83,6 +86,6 @@ frames the parts.
 - A module from source and the same module loaded give different answers, and only
   a change to the language can repair it.
 
-Checks: 4 fired: the reader exists at `c4e9260f7` and is approved. 9 fired: the
+Checks: 4 fired: the reader is on main since `592dee0ee`. 9 fired: the
 imports were timed without the program, and an empty file without imports. 6 fired:
 the 385 declarations are what `main` reaches; the modules hold about 1,269.
