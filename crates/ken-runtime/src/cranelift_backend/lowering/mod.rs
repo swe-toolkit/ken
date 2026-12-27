@@ -3830,6 +3830,10 @@ struct Lowering<'a> {
     /// block handle scoped to this emitted function; D1 installs and validates
     /// it but has no result consumer.
     active_carried_computational_eliminations: Vec<ActiveCarriedComputationalElimination>,
+    /// The matches whose selected case is being lowered and whose frame a lifted
+    /// recursive result returns to, outermost first. A slot in a case below
+    /// takes its frame from here ([`Lowering::with_lifted_host`]).
+    lifted_hosts: Vec<std::rc::Rc<OwnedSelectedScope>>,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     consumed_join_sites: BTreeSet<u64>,
     root_terminal_authority: Option<RootTerminalAnswerAuthority>,
@@ -11119,7 +11123,10 @@ impl CarriedInvocationCoordinates {
     /// a different recursive field's binding.
     fn of(segment: &RecursorInvocationSegment) -> Result<Self, CraneliftBackendError> {
         Ok(Self {
-            continuation_origin: segment.selection.static_origin,
+            // The position is a field of the case that holds the slot, so a
+            // lifted slot is named by that case's match, not by its host.
+            continuation_origin: segment.selection.lifted_from
+                .map_or(segment.selection.static_origin, |seat| seat.static_origin),
             recursive_position: u32::try_from(segment.sibling_position).map_err(|_| {
                 unsupported(LoweringCause::Capacity,
                     "ContinuationSpecialization",
@@ -11232,6 +11239,22 @@ struct ComputationalRecursorLayer {
     checked_invocation_source: Option<InvocationTemplateRef>,
     checked_invocation_depth: usize,
     semantic_pending: bool,
+    /// Set when the layer is not the match whose case holds the slot: a lifted
+    /// recursive result runs the enclosing match again, and the call still
+    /// belongs to the inner one.
+    lifted_from: Option<LiftedSlotSeat>,
+}
+/// The match whose case holds a lifted slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct LiftedSlotSeat {
+    frame_id: u64,
+    static_origin: StaticOriginId,
+}
+impl ComputationalRecursorLayer {
+    /// The checked frame that encloses the call of this layer's slot.
+    fn calling_frame_id(&self) -> Option<u64> {
+        self.lifted_from.map(|seat| seat.frame_id).or(self.checked_frame_id)
+    }
 }
 #[derive(Clone)]
 struct RecursorInvocationSegment {
@@ -14549,7 +14572,7 @@ impl<'a> Lowering<'a> {
                     .iter(),
             )
             .filter(|layer| {
-                layer.semantic_pending && layer.checked_frame_id == Some(parent_frame_template_id)
+                layer.semantic_pending && layer.calling_frame_id() == Some(parent_frame_template_id)
             });
         let selected = parents.next().ok_or_else(|| {
             unsupported(LoweringCause::PlannerInvariant,
@@ -15011,6 +15034,64 @@ impl<'a> Lowering<'a> {
             .collect()
     }
 
+    /// The match that `slot`'s result returns to, when it is not the one whose
+    /// case holds the slot. Its case is being lowered around the slot.
+    fn lifted_host_of(
+        &self,
+        slot: Option<u64>,
+    ) -> Result<Option<std::rc::Rc<OwnedSelectedScope>>, CraneliftBackendError> {
+        let Some(slot) = slot.and_then(|id| {
+            self.oriented_subcontinuation_plan.as_ref()?.computational_ih_slot(id)
+        }) else {
+            return Ok(None);
+        };
+        match &slot.target {
+            crate::CheckedComputationalIHSlotTarget::SameFrame => return Ok(None),
+            crate::CheckedComputationalIHSlotTarget::LiftedHost { .. } => {}
+        }
+        let [host] = slot.frame_templates.as_slice() else {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "LiftedHostReentry", "a lifted slot does not name one host frame"));
+        };
+        self.lifted_hosts.iter().rev()
+            .find(|scope| scope.frame.checked_frame_id == Some(*host))
+            .map(|scope| Some(scope.clone()))
+            .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
+                "LiftedHostReentry", "a lifted slot stands outside the selected case of its host"))
+    }
+
+    fn enter_lifted_host(&mut self, scope: &OwnedSelectedScope) {
+        if self.is_lifted_host_target(scope.frame.checked_frame_id) {
+            self.lifted_hosts.push(std::rc::Rc::new(scope.clone()));
+        }
+    }
+
+    /// Whether `scope` was the innermost selected host, which is left now.
+    fn leave_lifted_host(&mut self, scope: &OwnedSelectedScope) -> bool {
+        let innermost = self.lifted_hosts.last()
+            .is_some_and(|host| host.scope_origin == scope.scope_origin);
+        if innermost {
+            self.lifted_hosts.pop();
+        }
+        innermost
+    }
+
+    /// Lower the selected case of `scope`, a lifted slot's host or not, and
+    /// leave the hosts as they were on every exit.
+    fn with_lifted_host<T>(
+        &mut self,
+        scope: Option<&OwnedSelectedScope>,
+        lower: impl FnOnce(&mut Self) -> Result<T, CraneliftBackendError>,
+    ) -> Result<T, CraneliftBackendError> {
+        let depth = self.lifted_hosts.len();
+        if let Some(scope) = scope {
+            self.enter_lifted_host(scope);
+        }
+        let lowered = lower(self);
+        self.lifted_hosts.truncate(depth);
+        lowered
+    }
+
     fn is_lifted_host_target(&self, checked_frame_id: Option<u64>) -> bool {
         checked_frame_id.and_then(|id| self.oriented_subcontinuation_plan.as_ref()?.frame(id))
             .is_some_and(|frame| frame.host_match_ordinal.is_some())
@@ -15057,17 +15138,24 @@ impl<'a> Lowering<'a> {
         )>,
         recursive_unit_body: Option<RecursiveUnitBodySelection>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        // A lifted slot runs the enclosing match again, so the layer takes that
+        // match's cases and environment, not those of the case it stands in.
+        let host = self.lifted_host_of(computational_ih_slot_template_id)?;
+        let lifted_from = host.as_ref().map(|_| {
+            checked_frame_id.map(|frame_id| LiftedSlotSeat { frame_id, static_origin: frame_at.static_origin })
+                .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
+                    "LiftedHostReentry", "a lifted slot stands in a match with no checked frame"))
+        }).transpose()?;
+        let (cases, default, outer_env, frame_at, provenance, checked_frame_id) = match host {
+            None => (cases, default, outer_env, frame_at, provenance, checked_frame_id),
+            Some(host) => {
+                let ComputationalRecursorFramePayload {
+                    cases, default, outer_env, static_origin, body_owner, provenance, checked_frame_id, ..
+                } = host.frame.clone();
+                (cases, default, outer_env, SourceParent { static_origin, body_owner }, provenance, checked_frame_id)
+            }
+        };
         let static_origin = frame_at.static_origin;
-        // The checked transport can describe this slot today; native
-        // execution of it is held behind the borrowed-selector prerequisite.
-        // Never treat it as an ordinary same-frame slot in the meantime.
-        let slot = computational_ih_slot_template_id.and_then(|id| {
-            self.oriented_subcontinuation_plan.as_ref()?.computational_ih_slot(id)
-        });
-        if slot.is_some_and(|slot| matches!(slot.target, crate::CheckedComputationalIHSlotTarget::LiftedHost { .. })) {
-            return Err(unsupported(LoweringCause::Fragment,
-                "LiftedHostReentry", "native lifted-host seating is not enabled"));
-        }
         // ---- `RT-LEXICAL-R3-FUSION-EMITTER` `D3` — THE CONSUMPTION POINT.
         //
         // This is where the splice's pending semantic edge becomes a layer of a
@@ -15132,6 +15220,7 @@ impl<'a> Lowering<'a> {
             checked_invocation_source: invocation_source,
             checked_invocation_depth: invocation_depth,
             semantic_pending: true,
+            lifted_from,
         };
         let segment_origin = payload
             .as_ref()
@@ -15240,6 +15329,7 @@ impl<'a> Lowering<'a> {
                                 checked_invocation_source: scope.frame.checked_invocation_source,
                                 checked_invocation_depth: scope.frame.checked_invocation_depth,
                                 semantic_pending: false,
+                                lifted_from: None,
                                 role: RecursorLayerRole::ExitsScope {
                                     origin: segment_origin,
                                     scope_origin: scope.scope_origin,

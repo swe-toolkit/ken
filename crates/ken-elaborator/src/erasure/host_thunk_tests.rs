@@ -639,9 +639,7 @@ proc rep (n : Nat) (act : HostIO AFull ExitCode) : HostIO AFull ExitCode visits 
 // open their own segment under the lift and never file under, or reach into,
 // the caller's frames (the unlifted body yielded
 // host_thunk_body_oriented_match or, with R5, oriented_segment_split). THE
-// GAP: measured on the plan; native emission of this program stops at the
-// backend's lifted-host seating (N0001 LiftedHostReentry), which is
-// independent of the lift and has no ken-cli row.
+// GAP: measured on the plan; no ken-cli row emits this program.
 #[test]
 fn r6_lifted_frames_open_their_own_segment() {
     let preparation = prepare("thunk_r6_c3", c3_source());

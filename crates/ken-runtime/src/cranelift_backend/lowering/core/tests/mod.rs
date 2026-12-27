@@ -1850,6 +1850,7 @@ fn oriented_test_layer(frame_id: u64, role: RecursorLayerRole) -> ComputationalR
         checked_invocation_source: None,
         checked_invocation_depth: 0,
         semantic_pending: true,
+        lifted_from: None,
     }
 }
 #[cfg(test)]

@@ -326,6 +326,7 @@ fn run_dynamic_constructor_dispatch_fixture(
         source_control_root: None,
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
+        lifted_hosts: Vec::new(),
         native_join_plan: None,
         consumed_join_sites: BTreeSet::new(),
         root_terminal_authority: None,
@@ -2416,6 +2417,7 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
         source_control_root: None,
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
+        lifted_hosts: Vec::new(),
         native_join_plan: None,
         consumed_join_sites: BTreeSet::new(),
         root_terminal_authority: None,
@@ -6510,6 +6512,7 @@ fn ac_c4_recursor_capsule(residual: LoweringOperand) -> Lowered {
                 checked_invocation_source: None,
                 checked_invocation_depth: 0,
                 semantic_pending: true,
+                lifted_from: None,
             },
             RecursorUnwindStack {
                 later_wrappers_in_construction_order: Vec::new(),

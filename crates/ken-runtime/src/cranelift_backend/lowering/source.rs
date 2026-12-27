@@ -1522,6 +1522,7 @@ impl<'a> Lowering<'a> {
         control: SourceControl<'b>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         let previous_source_root = self.source_control_root.replace(control.terminal_outer);
+        let hosts = self.lifted_hosts.clone();
         self.live_source_continuations = self
             .live_source_continuations
             .checked_add(1)
@@ -1530,10 +1531,15 @@ impl<'a> Lowering<'a> {
             match self.lower_source_machine_with_continuation_inner(builder, expr, env, control) {
                 Ok(SourceMachineExit::Complete(value)) => Ok(value),
                 Ok(SourceMachineExit::ResumeOuter { value, active }) => {
+                    // What is resumed is outside the case of `active`.
+                    if let Some(scope) = active.selected_scope {
+                        self.leave_lifted_host(scope);
+                    }
                     self.resume_active_continuation(builder, value, active)
                 }
                 Err(error) => Err(error),
             };
+        self.lifted_hosts = hosts;
         self.live_source_continuations = self
             .live_source_continuations
             .checked_sub(1)
@@ -1735,6 +1741,12 @@ impl<'a> Lowering<'a> {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "OrientedSubcontinuationPlanV1",
                         "selected-case return delimiter does not match its open occurrence",
+                    ));
+                }
+                if !self.leave_lifted_host(scope) && self.is_lifted_host_target(scope.frame.checked_frame_id) {
+                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                        "LiftedHostReentry",
+                        "a selected case returns, and another lifted slot's host is still open in it",
                     ));
                 }
                 let previous = control.selected_lineage.pop().ok_or_else(|| {
@@ -3002,6 +3014,7 @@ eliminated_origin: frame.static_origin,
                 checked_invocation_depth: frame.checked_invocation_depth,
             },
         };
+        self.enter_lifted_host(&selected_scope);
         #[cfg(test)]
         let selected_scope =
             (!PX8J_DELETE_OWNED_SELECTED_SCOPE.get()).then_some(selected_scope);
@@ -7744,6 +7757,7 @@ mod tests {
             checked_invocation_source: None,
             checked_invocation_depth: 0,
             semantic_pending: matches!(role, RecursorLayerRole::SelectsOccurrence { .. }),
+            lifted_from: None,
         };
         let selection = match malformation {
             Some(Px8jInstallMalformation::SelectionRole) => layer(RecursorLayerRole::ExitsScope {

@@ -8,8 +8,8 @@
 //! recursion runs, and admits only exit codes to an exit-status join. THE GAP:
 //! these are the shapes that were refused or stopped at run time, not every
 //! recursion over a selected value. A live result of an element that the
-//! container does hold is still refused by name; `r3in.ken` in
-//! `rt_native_nested_inductive_recursion_trap` is that row.
+//! container does hold is in `rt_native_nested_inductive_recursion_trap`
+//! (`r3in.ken`) and `rt_native_fold_over_a_runtime_tree`.
 
 #![cfg(target_os = "linux")]
 

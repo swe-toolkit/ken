@@ -254,17 +254,16 @@ impl StaticTransitionPlan<'_> {
         &self,
         oriented: &OrientedSubcontinuationPlanV1,
     ) -> Result<BTreeSet<CarriedRecursorKey>, CraneliftBackendError> {
-        // Outlining moves the whole checked match, not just the same-frame
-        // calls that motivated it. A mixed frame must still reach its existing
-        // inline lifted-host seating check, even when a sibling IH is callable.
-        let lifted_frames = oriented.computational_ih_slots.iter().filter_map(|slot| {
+        // A lifted slot runs its host match again from inside a case of the
+        // host, so the host must be able to return there.
+        let lifted_hosts = oriented.computational_ih_slots.iter().filter_map(|slot| {
             match slot.target {
                 crate::CheckedComputationalIHSlotTarget::SameFrame => None,
                 crate::CheckedComputationalIHSlotTarget::LiftedHost { .. } => {
-                    Some(slot.frame_template_id)
+                    Some(slot.frame_templates.iter().copied())
                 }
             }
-        }).collect::<BTreeSet<_>>();
+        }).flatten().collect::<BTreeSet<_>>();
         let mut candidates = BTreeSet::new();
         for occurrence in self.source_occurrences.iter().flatten() {
             let RuntimeExpr::CheckedSubcontinuationFrame { frame_id, body } = occurrence.expr else {
@@ -274,6 +273,9 @@ impl StaticTransitionPlan<'_> {
                 continue;
             };
             let origin = self.child_static_origin(occurrence.static_origin, 0)?;
+            if lifted_hosts.contains(frame_id) {
+                candidates.insert(CarriedRecursorKey { origin, frame: *frame_id });
+            }
             for case in cases {
                 let RuntimeExpr::CheckedComputationalIHSlots { slot_template_ids, body, .. } = &case.body else {
                     continue;
@@ -312,9 +314,7 @@ impl StaticTransitionPlan<'_> {
                             return Err(planner_error("carried recursor method has a stale checked slot binding"));
                         }
                     }
-                    if !lifted_frames.contains(frame_id) {
-                        candidates.insert(CarriedRecursorKey { origin, frame: *frame_id });
-                    }
+                    candidates.insert(CarriedRecursorKey { origin, frame: *frame_id });
                 }
             }
         }

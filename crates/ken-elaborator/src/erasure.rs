@@ -3842,28 +3842,14 @@ impl NativeLoweringPlanCollector {
 
     fn validate_total_computational_ih_seed_consumption(&self) -> Result<(), ErasureError> {
         if self.computational_ih_slots.len() != self.consumed_computational_ih_slots.len() {
-            let unconsumed = || {
-                self.computational_ih_slots.values().filter(|seed| {
+            let seed = self
+                .computational_ih_slots
+                .values()
+                .find(|seed| {
                     !self
                         .consumed_computational_ih_slots
                         .contains(&seed.slot_template_id)
                 })
-            };
-            // Native lowering refuses every lifted-host slot, consumed or not,
-            // so a program with one could not build anyway.
-            let lifted = unconsumed().find(|seed| {
-                matches!(seed.target, ken_runtime::CheckedComputationalIHSlotTarget::LiftedHost { .. })
-            });
-            if let Some(seed) = lifted {
-                return Err(expression_lowering_error(
-                    &seed.owner,
-                    "checked_computational_ih_slot_unconsumed",
-                    "the program reads a recursive result taken through a field of a nested type; \
-                     native lifted-host seating is not enabled (LiftedHostReentry)",
-                ));
-            }
-            let seed = unconsumed()
-                .next()
                 .or_else(|| self.computational_ih_slots.values().next())
                 .expect("a slot-count mismatch has at least one supplied slot");
             return Err(expression_lowering_error(

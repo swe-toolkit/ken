@@ -2759,6 +2759,7 @@ mod tests {
                     checked_invocation_source: None,
                     checked_invocation_depth: 0,
                     semantic_pending: true,
+                    lifted_from: None,
                 },
                 RecursorUnwindStack {
                     later_wrappers_in_construction_order: Vec::new(),
