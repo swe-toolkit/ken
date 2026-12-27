@@ -35,6 +35,17 @@ fn check_row(fixture: &str, expected: i32, refusal: Option<&str>) {
 }
 
 fn check_source(source: &Path, fixture: &str, expected: i32, refusal: Option<&str>) {
+    check_source_with(source, fixture, &[(&["abc"], expected)], refusal);
+}
+
+/// One build of `source`, run once for each list of arguments with the exit
+/// status `ken run` gives for the same list.
+fn check_source_with(
+    source: &Path,
+    fixture: &str,
+    runs: &[(&[&str], i32)],
+    refusal: Option<&str>,
+) {
     let root = tempfile::tempdir().unwrap();
     stage_inputs(fixture, root.path());
     let profile = root.path().join("profile.json");
@@ -45,7 +56,7 @@ fn check_source(source: &Path, fixture: &str, expected: i32, refusal: Option<&st
         cmd.current_dir(root.path()).env_remove("RUST_MIN_STACK");
         cmd
     };
-    let assert_reference = |interpreted: &Output| {
+    let assert_reference = |interpreted: &Output, expected: i32| {
         assert_eq!(
             interpreted.status.code(),
             Some(expected),
@@ -56,13 +67,20 @@ fn check_source(source: &Path, fixture: &str, expected: i32, refusal: Option<&st
             "{fixture}: {interpreted:?}"
         );
     };
-    let interpreted = ken()
-        .arg("run")
-        .arg(source)
-        .args(["--", "abc"])
-        .output()
-        .unwrap();
-    assert_reference(&interpreted);
+    let references = runs
+        .iter()
+        .map(|&(arguments, expected)| {
+            let interpreted = ken()
+                .arg("run")
+                .arg(source)
+                .arg("--")
+                .args(arguments)
+                .output()
+                .unwrap();
+            assert_reference(&interpreted, expected);
+            (arguments, interpreted)
+        })
+        .collect::<Vec<_>>();
     let built = ken()
         .arg("native-build")
         .arg(source)
@@ -103,18 +121,20 @@ fn check_source(source: &Path, fixture: &str, expected: i32, refusal: Option<&st
         executable.starts_with(build.path()) && executable.is_file(),
         "{fixture}: {executable:?}"
     );
-    let native = Command::new(executable)
-        .current_dir(root.path())
-        .arg("abc")
-        .output()
-        .unwrap();
-    assert_eq!(
-        native.status.code(),
-        interpreted.status.code(),
-        "{fixture}: {native:?}"
-    );
-    assert_eq!(native.stdout, interpreted.stdout, "{fixture}: stdout");
-    assert_eq!(native.stderr, interpreted.stderr, "{fixture}: stderr");
+    for (arguments, interpreted) in references {
+        let native = Command::new(&executable)
+            .current_dir(root.path())
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert_eq!(
+            native.status.code(),
+            interpreted.status.code(),
+            "{fixture} {arguments:?}: {native:?}"
+        );
+        assert_eq!(native.stdout, interpreted.stdout, "{fixture} {arguments:?}: stdout");
+        assert_eq!(native.stderr, interpreted.stderr, "{fixture} {arguments:?}: stderr");
+    }
 }
 
 /// Build `fixture` with the test-support arm marker and run it. Each executed
@@ -566,4 +586,35 @@ fn r32_flow_member_from_an_outer_scope_ignoring_the_formal_matches_interpreter()
 #[test]
 fn r33_flow_member_from_an_outer_scope_performs_a_read() {
     check_row("r33_flow_member_from_an_outer_scope_reads.ken", 16, None);
+}
+
+// SOURCE: spec/40-runtime/42-evaluation.md §3.3 (an arm receives a result for
+// each recursive argument, a nested one included) and
+// docs/program/issues/RT-NATIVE-PLANNER-COUNTS-CONTAINER-RESULTS.md, AC-1.
+// Promise class: durable invariant. MEASURED: two programs whose fold names a
+// function past a result that a list of children gives build, and end as
+// `ken run` does with no argument, one and two. CLAIMED: planning finds the
+// function a case names, whichever results the case binds before it. THE GAP:
+// no run enters the arm that names it. Native code cannot yet compute such a
+// result, so a program that enters the arm is refused for that reason.
+fn check_named_past_a_containers_result(fixture: &str, expected: [i32; 3]) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native_static_closure")
+        .join(fixture);
+    let runs: [(&[&str], i32); 3] =
+        [(&[], expected[0]), (&["a"], expected[1]), (&["a", "b"], expected[2])];
+    check_source_with(&source, fixture, &runs, None);
+}
+
+#[test]
+fn r34_function_named_past_a_containers_result_matches_interpreter() {
+    check_named_past_a_containers_result("r34_named_past_a_containers_result.ken", [1, 1, 2]);
+}
+
+#[test]
+fn r35_function_named_past_a_containers_result_in_a_loop_matches_interpreter() {
+    check_named_past_a_containers_result(
+        "r35_named_past_a_containers_result_in_a_loop.ken",
+        [2, 2, 8],
+    );
 }

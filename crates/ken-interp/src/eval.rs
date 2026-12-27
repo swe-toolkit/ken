@@ -352,6 +352,32 @@ impl NatVal {
     }
 }
 
+/// The function-valued field behind an [`EvalVal::IhClosure`]: how many
+/// arguments it takes, and what is done with its answer. One allocation, so
+/// that a value does not grow with it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IhField {
+    nb: usize,
+    /// `None` for an answer in the closure's own family, which is folded. Else
+    /// the answer is a container, whose children are.
+    lift: Option<IhLift>,
+}
+
+/// The lift of a container that a function-valued field answers.
+#[derive(Clone, Debug)]
+pub struct IhLift {
+    shape: Rc<RecursiveShape>,
+    sort: Option<AllSupportSort>,
+}
+
+/// Same recipe, by identity. A [`RecursiveShape`] holds terms that are equal
+/// only up to conversion, so it has no equality of its own.
+impl PartialEq for IhLift {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.shape, &other.shape) && self.sort == other.sort
+    }
+}
+
 /// Runtime value — the output type of `eval` (`spec/40-runtime/41`, `42 §3.1`).
 ///
 /// `Debug` is written out in `value.rs` so that printing a long constructor
@@ -406,7 +432,7 @@ pub enum EvalVal {
         code_id: u64,
     },
     /// K1.5 W-style (Π-bound) recursive-position IH, deferred until applied to
-    /// its `nb` branch arguments. The kernel's term-level IH for such a
+    /// its `field.nb` branch arguments. The kernel's term-level IH for such a
     /// position is `λb̄. elim_D … (a_j b̄)` (`ken-kernel/src/inductive.rs`
     /// `recursive_args`/`iota_reduct`) — a curried function of arity `nb`
     /// with no source `Term` at the value layer (`a_j` is already an
@@ -423,7 +449,7 @@ pub enum EvalVal {
         motive: Rc<Term>,
         methods: Rc<[Term]>,
         ih_env: Rc<Env>,
-        nb: usize,
+        field: Rc<IhField>,
         applied: Rc<Vec<EvalVal>>,
     },
 
@@ -2052,7 +2078,7 @@ fn is_function_value(value: &EvalVal) -> bool {
     match value {
         EvalVal::Closure { .. } => true,
         EvalVal::CtorPending { args, need, .. } => args.len() < *need,
-        EvalVal::IhClosure { applied, nb, .. } => applied.len() < *nb,
+        EvalVal::IhClosure { applied, field, .. } => applied.len() < field.nb,
         _ => false,
     }
 }

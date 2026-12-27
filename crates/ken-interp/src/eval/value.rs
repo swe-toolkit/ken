@@ -392,7 +392,7 @@ fn push_value<'v>(stack: &mut Vec<Task<'v>>, value: &'v EvalVal, pretty: bool) {
             motive,
             methods,
             ih_env,
-            nb,
+            field,
             applied,
         } => push_struct(
             stack,
@@ -405,7 +405,7 @@ fn push_value<'v>(stack: &mut Vec<Task<'v>>, value: &'v EvalVal, pretty: bool) {
                 ("motive", Leaf(motive)),
                 ("methods", Leaf(methods)),
                 ("ih_env", List(ih_env)),
-                ("nb", Leaf(nb)),
+                ("field", Leaf(field)),
                 ("applied", List(applied)),
             ],
             pretty,

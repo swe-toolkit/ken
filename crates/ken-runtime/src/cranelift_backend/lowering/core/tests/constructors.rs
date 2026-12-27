@@ -3604,9 +3604,12 @@ fn d1_compile_borrowed_word_producer() -> (cranelift_jit::JITModule, *const u8) 
     )
 }
 
-fn run_hostile_list_head(symbols: &crate::NativeProcessSymbols, head_reader: RuntimeExpr) -> i64 {
-    use super::effects::BorrowedFixtureValue;
-
+/// A match on a list whose one arm hands the head to `head_reader`, compiled for
+/// a list of the process input.
+fn compile_hostile_list_head(
+    symbols: &crate::NativeProcessSymbols,
+    head_reader: RuntimeExpr,
+) -> Result<(cranelift_jit::JITModule, *const u8), CraneliftBackendError> {
     let source = d1_match_expr(vec![RuntimeMatchCase {
         constructor: symbols.list_cons.clone(),
         binders: 2,
@@ -3621,7 +3624,7 @@ fn run_hostile_list_head(symbols: &crate::NativeProcessSymbols, head_reader: Run
     ).expect("the checked-shaped reader has a join plan");
     let origin = plan.root_static_origin().unwrap();
     let seed_env = NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
-    let (_module, consumer) = ac_c7_try_compile_edge_with_operands(&seed_env, plan, 1,
+    ac_c7_try_compile_edge_with_operands(&seed_env, plan, 1,
         |compiler, builder, operands| {
             compiler.process_symbols = symbols.clone();
             let arena = compiler.carrier_arena()?;
@@ -3645,7 +3648,14 @@ fn run_hostile_list_head(symbols: &crate::NativeProcessSymbols, head_reader: Run
                 _ => panic!("unexpected hostile-list reader result"),
             }
         },
-    ).expect("the borrowed leaf must compile with an explicit abort");
+    )
+}
+
+fn run_hostile_list_head(symbols: &crate::NativeProcessSymbols, head_reader: RuntimeExpr) -> i64 {
+    use super::effects::BorrowedFixtureValue;
+
+    let (_module, consumer) = compile_hostile_list_head(symbols, head_reader)
+        .expect("the borrowed leaf must compile with an explicit abort");
 
     let bytes = b"X";
     let fields = [
@@ -3661,10 +3671,10 @@ fn run_hostile_list_head(symbols: &crate::NativeProcessSymbols, head_reader: Run
     d1_run_carried_word(consumer, base, word)
 }
 
-/// Durable invariant. MEASURED: a borrowed Cons with a Bytes head produces
-/// -1, not a Bool. CLAIMED: the Int reader aborts instead of treating the
-/// unreachable placeholder as a value. GAP: drives has_nul's head predicate,
-/// not its recursion (the head must abort before recursion is possible).
+/// Durable invariant. MEASURED: an arm that reads the head of a process-input
+/// list as a UInt8 does not compile, and the refusal names the primitive.
+/// CLAIMED: no code reads a borrowed value as a number. GAP: erasure gives such
+/// an arm to no program known to us; this feeds it to lowering by hand.
 #[test]
 fn borrowed_list_bytes_head_cannot_be_read_as_uint8() {
     let symbols = crate::NativeProcessSymbols::legacy_prelude();
@@ -3679,7 +3689,14 @@ fn borrowed_list_bytes_head_cannot_be_read_as_uint8() {
         primitive("uint8_to_int", vec![RuntimeExpr::Var(0)]),
         RuntimeExpr::Value(RuntimeValue::Int(0.into())),
     ]);
-    assert_eq!(run_hostile_list_head(&symbols, reader), -1);
+    let Err(error) = compile_hostile_list_head(&symbols, reader) else {
+        panic!("a borrowed head was compiled as a number");
+    };
+    let error = format!("{error:?}");
+    assert!(
+        error.contains("uint8_to_int expects an Int-represented value"),
+        "{error}"
+    );
 }
 
 /// Durable invariant. MEASURED: the same Cons fails the Option reader before

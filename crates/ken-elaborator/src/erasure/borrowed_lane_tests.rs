@@ -161,8 +161,12 @@ impl Package {
     }
 }
 
-/// MEASURED: the lane that erasure emits for a primitive element, an alias and
-/// a pair, read from encoded declarations. CLAIMED: a match leaves the borrowed
+/// SOURCE: docs/program/issues/RT-NATIVE-CHARACTER-LIST-KEEPS-THE-INPUT-LANE.md,
+/// AC-2, for the sigma rows. No spec section names a compiler's lanes; a wrong
+/// one breaks spec 45 §4. Promise class: durable invariant.
+///
+/// MEASURED: the lane that erasure emits for a primitive element, a sigma, an
+/// alias and a pair, read from encoded declarations. CLAIMED: a match leaves the borrowed
 /// lane when its checked type cannot be one of the process input's lists or
 /// pairs. THE GAP: that the input holds no other list or pair is a fact about
 /// the native entry point, which the argv and env rows of ken-cli exercise.
@@ -186,6 +190,11 @@ fn ordinary_match_leaves_borrowed_lane_for_types_outside_the_process_input() {
     let raw = package.alias("Raw", bytes.clone());
     let raw_entry = pair(&raw, &bytes);
     let nested = pair(&pair(&bytes, &bytes), &bytes);
+    // The shape of `Char`: a value and a fact about it.
+    let int = package.primitive("Int", PrimReduction::OpaqueType);
+    let refined = Term::sigma(int, Term::var(0));
+    let character = package.alias("Char", refined.clone());
+    let marked = pair(&bytes, &character);
 
     let leaving = [
         ("String", &string),
@@ -194,6 +203,9 @@ fn ordinary_match_leaves_borrowed_lane_for_types_outside_the_process_input() {
         ("Prod Bytes String", &text_entry),
         ("an alias of Prod Bytes String", &entry_alias),
         ("Prod (Prod Bytes Bytes) Bytes", &nested),
+        ("a sigma", &refined),
+        ("an alias of a sigma", &character),
+        ("Prod Bytes of a sigma", &marked),
     ];
     let none: [&str; 0] = [];
     assert_eq!(

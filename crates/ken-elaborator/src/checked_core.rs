@@ -6405,15 +6405,22 @@ fn delivered_primitive_type(
     Ok(cursor.read_tag()? == "opaque_type")
 }
 
-/// The former at the head of a checked type and its arguments, with bare aliases
-/// unfolded first. None unless that head is an inductive former, `keep` or a
-/// primitive type: any other head may still become a different type. `keep` is
-/// never unfolded.
+/// A checked type whose head cannot change by unfolding.
+pub(crate) enum RigidCheckedType {
+    /// The former at the head, and its arguments.
+    Former(StableSymbol, Vec<Vec<u8>>),
+    /// A dependent pair or a refinement, such as `Char`.
+    Sigma,
+}
+
+/// The rigid head of a checked type, with bare aliases unfolded first. None
+/// unless that head is an inductive former, `keep`, a primitive type or a sigma:
+/// any other head may still become a different type. `keep` is never unfolded.
 pub(crate) fn checked_type_rigid_former(
     semantic: &CheckedCoreSemanticInputs,
     checked_type: &[u8],
     keep: &StableSymbol,
-) -> Result<Option<(StableSymbol, Vec<Vec<u8>>)>, String> {
+) -> Result<Option<RigidCheckedType>, String> {
     let mut current = checked_type.to_vec();
     let mut unfolded = BTreeSet::new();
     while let Some((symbol, body)) = unfold_bare_type_alias(semantic, &current, keep)? {
@@ -6429,6 +6436,9 @@ pub(crate) fn checked_type_rigid_former(
         applied += 1;
         tag = cursor.read_tag()?;
     }
+    if tag == "sigma" && applied == 0 {
+        return Ok(Some(RigidCheckedType::Sigma));
+    }
     if tag != "ind_former" && tag != "const" {
         return Ok(None);
     }
@@ -6441,7 +6451,7 @@ pub(crate) fn checked_type_rigid_former(
     for _ in 0..applied {
         arguments.push(capture_canonical_term(&mut cursor)?);
     }
-    Ok(Some((symbol, arguments)))
+    Ok(Some(RigidCheckedType::Former(symbol, arguments)))
 }
 
 /// `checked_pi_codomain`, seeing through bare transparent type aliases where a

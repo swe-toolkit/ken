@@ -173,9 +173,6 @@ impl<'a> Lowering<'a> {
     ) -> Result<SliceBound, CraneliftBackendError> {
         let bound = match operand {
             LoweringOperand::Carried(word) => self.decode_carried_int_operand(builder, *word)?,
-            LoweringOperand::Specialized(Lowered::BorrowedNativeValue { .. }) => {
-                self.abort_borrowed_scalar(builder)?
-            }
             LoweringOperand::Specialized(bound) => bound.clone(),
             LoweringOperand::Residual(_) => {
                 return Err(CraneliftBackendError::ResidualRepresentationRequired {

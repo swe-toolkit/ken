@@ -487,7 +487,7 @@ pub(super) fn derive_case_producer_fact(
                 };
                 let binders = case
                     .argument_binders
-                    .checked_add(case.recursive_positions.len())
+                    .checked_add(case.ih_binder_count())
                     .ok_or_else(|| {
                         planner_capacity_error("case producer binder count exhausted")
                     })?;
@@ -2746,7 +2746,7 @@ mod tests {
     use crate::{RuntimeMatchCase, RuntimeTrap, RuntimeTrapCode, RuntimeValue};
     use super::super::tests::{
         D2G_DECLARATION, b2o_retained_closure, b2o_transparent_declaration, b2o_two_closure_fixture,
-        census, contspec_complete_environment_fixture, contspec_open_tail, contspec_required_tail_fixture,
+        census, container_fold, contspec_complete_environment_fixture, contspec_open_tail, contspec_required_tail_fixture,
         contspec_two_source_tail,
         contsrc_d2_ih_and_argument_case_fixture, d2g_declaration, d2g_entry, d2g_oriented_plan,
         equal_shaped_atom_fixture, equal_shaped_child_fixture, fixture_witness,
@@ -7347,6 +7347,47 @@ mod tests {
             member_law(&error),
             "an omitted member must refuse in planning, never at the generic closure \
              diagnostic: {error:?}"
+        );
+    }
+
+    // SOURCE: spec/10-kernel/14-inductive.md §3.2 (a nested argument contributes
+    // a lifted hypothesis to its method) and
+    // spec/30-surface/34-data-match.md §3.1.1.
+    // Promise class: durable invariant. MEASURED: under two bindings, `Far` and
+    // then `Near`, a container's case matches on the nearest name outside it;
+    // the arm for `Near` is kept and the arm for `Far` is eliminated. CLAIMED:
+    // the walk that finds which arms no run can enter counts a container's
+    // result among the names its case binds. One name off, it would eliminate
+    // the arm that runs. THE GAP: no program is known whose object changes with
+    // this count, so the case is built here.
+    #[test]
+    fn a_containers_result_is_counted_where_dead_arms_are_found() {
+        let named = |name: &str| substrate_constructor(name);
+        let bind = |value, body| RuntimeExpr::Let {
+            value: Box::new(value),
+            body: Box::new(body),
+        };
+        let expr = bind(named("Far"), bind(named("Near"), container_fold(RuntimeExpr::Match {
+            scrutinee: Box::new(RuntimeExpr::Var(4)),
+            cases: ["Near", "Far"].into_iter().map(substrate_case).collect(),
+            default: trap("container dead arms"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+        })));
+        let plan = plan_static_transition_graph(&expr, &BTreeMap::new()).expect("plans");
+        let statuses = plan
+            .case_emissions
+            .iter()
+            .filter(|record| {
+                matches!(
+                    plan.planned_occurrence_expr(record.scrutinee_origin),
+                    Ok(RuntimeExpr::Var(4))
+                )
+            })
+            .map(|record| record.status)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            statuses,
+            [CaseEmissionStatus::Reachable, CaseEmissionStatus::Eliminated]
         );
     }
 }

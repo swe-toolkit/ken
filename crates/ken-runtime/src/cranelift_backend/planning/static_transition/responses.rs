@@ -2125,7 +2125,7 @@ fn response_tail_edge(parent: &RuntimeExpr, position: usize) -> Option<usize> {
         RuntimeExpr::If { .. } if position == 1 || position == 2 => Some(0),
         RuntimeExpr::ComputationalMatch { cases, .. } if position > 0 =>
             cases.get(position - 1).and_then(|case| {
-                case.argument_binders.checked_add(case.recursive_positions.len())
+                case.argument_binders.checked_add(case.ih_binder_count())
             }),
         RuntimeExpr::CheckedSubcontinuationFrame { .. }
         | RuntimeExpr::CheckedComputationalIHSlots { .. }
@@ -2676,7 +2676,7 @@ fn free_environment_indices(
             for case in cases {
                 let binders = case
                     .argument_binders
-                    .checked_add(case.recursive_positions.len())
+                    .checked_add(case.ih_binder_count())
                     .ok_or_else(|| {
                         planner_capacity_error("response computational binder depth exhausted")
                     })?;
@@ -3173,7 +3173,7 @@ fn count_deferred_response_parameter_uses(
             for case in cases {
                 let binders = case
                     .argument_binders
-                    .checked_add(case.recursive_positions.len())
+                    .checked_add(case.ih_binder_count())
                     .and_then(|count| u32::try_from(count).ok())
                     .ok_or_else(|| {
                         planner_capacity_error("response computational depth exhausted")
@@ -6892,6 +6892,33 @@ mod tests {
         let (&leaf, cases) = routes.iter().next().unwrap();
         assert_ne!(leaf, outer);
         assert!(cases.contains_key("ctor:fixture::FSOp::Allocate"));
+    }
+
+    // SOURCE: spec/10-kernel/14-inductive.md §3.2 (a nested argument contributes
+    // a lifted hypothesis to its method) and
+    // spec/30-surface/34-data-match.md §3.1.1.
+    // Promise class: durable invariant. MEASURED: over a container's case with
+    // two fields and two results, the tail edge into the case passes four names,
+    // `Var(4)` is the first name outside it and `Var(3)` is its own last field.
+    // CLAIMED: the three walks that place a response among the names around it
+    // count a container's result among the names its case binds.
+    // THE GAP: no source program is known that reaches this walk with such a
+    // case, so the case is built here.
+    #[test]
+    fn a_containers_result_is_counted_where_a_response_is_placed() {
+        use super::super::tests::container_fold;
+        let names = |indices: &[u32]| container_fold(RuntimeExpr::Construct {
+            constructor: "ctor:fixture::Container::Names".to_string(),
+            args: indices.iter().copied().map(RuntimeExpr::Var).collect(),
+        });
+        assert_eq!(response_tail_edge(&names(&[]), 1), Some(4));
+
+        let mut free = BTreeSet::new();
+        free_environment_indices(&names(&[3, 4]), 0, &mut free).unwrap();
+        assert_eq!(free, BTreeSet::from([0]));
+
+        let uses = |index| count_deferred_response_parameter_uses(&names(&[index]), 0).unwrap();
+        assert_eq!((uses(3), uses(4)), (0, 1));
     }
 
     fn two_leaf_response_fixture(nested: bool) -> RuntimeExpr {

@@ -8313,7 +8313,7 @@ impl<'a> Lowering<'a> {
                 ));
                 (
                     self.case_body_occurrence(eliminator.parent(), case_index, &case.body)?,
-                    case.recursive_positions.len(),
+                    case.ih_binder_count(),
                 )
             }
             EliminatorFrame::Ordinary(eliminator) => {
@@ -19650,9 +19650,9 @@ impl<'a> Lowering<'a> {
                         // ProcessInput/List/Prod constructors, never a record
                         // (Pair is a Sigma and erases to Record). A
                         // process-family match still binds a borrowed leaf for
-                        // a list whose element is a record; that leaf cannot run.
+                        // a list whose element type is open; that leaf cannot run.
                         // Fail closed in it rather than refusing the unit, as
-                        // primitive.rs and abort_borrowed_match already do.
+                        // abort_borrowed_match already does.
                         if matches!(lowered, Lowered::BorrowedNativeValue { .. }) {
                             let failure = builder.ins().iconst(types::I64, -1);
                             builder.ins().return_(&[failure]);
