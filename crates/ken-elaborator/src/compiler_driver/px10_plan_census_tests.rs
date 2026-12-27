@@ -315,7 +315,9 @@ fn px10_live_alternative_writer_returns_through_host_binder_fields() {
     // mode change in the FS dispatch ahead of the site (was 795/801).
     // RT-FS-TEXT-OF-A-LINK: +9, the arm of the two-operand `ReadLink` in the
     // same dispatch (was 796/802).
-    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 805, 811);
+    // RT-HOST-FACTS-OF-THE-SYSTEM: +21 planned nodes, the arms of three more
+    // operations in that dispatch (was 805/811).
+    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 826, 832);
 }
 
 /// Transition sentinel for the BC host-route population: three emitted copies
@@ -621,7 +623,9 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
             &owners,
             // RT-FS-CHANGE-MODE-OF-THE-ENTRY: +1 planned node, as above (was
             // 991/1026). RT-FS-TEXT-OF-A-LINK: +9, as above (was 992/1027).
-            &[(ReturnFold, 1001, 12), (ReturnedVisSettlement, 1001, 1036)],
+            // RT-HOST-FACTS-OF-THE-SYSTEM: +21, as above (was
+            // 1001/1036).
+            &[(ReturnFold, 1022, 12), (ReturnedVisSettlement, 1022, 1057)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -653,7 +657,9 @@ fn px10_g_erasure_argv_returns_through_host_binder_fields() {
     // dispatch twice ahead of the site, and the mode change in each has a third
     // operand (was 1688/1694). RT-FS-TEXT-OF-A-LINK: +18, the arm of the
     // two-operand `ReadLink` in each (was 1690/1696).
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1708, 1714);
+    // RT-HOST-FACTS-OF-THE-SYSTEM: +42, the arms of three more operations in
+    // each of the two (was 1708/1714).
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1750, 1756);
 }
 
 #[test]

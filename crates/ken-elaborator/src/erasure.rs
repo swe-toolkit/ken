@@ -3159,6 +3159,10 @@ pub(crate) struct CheckedHostSpineV1 {
     /// The error `bytes_decode` returns.
     pub utf8_invalid: StableSymbol,
     pub file_operation_read_link: StableSymbol,
+    /// The answers of the three `System` operations (spec 38 §1.17).
+    pub system_names: StableSymbol,
+    pub system_processors: StableSymbol,
+    pub process_identity: StableSymbol,
     pub resource_kind_symbols: [StableSymbol; ken_host::RESOURCE_KIND_COUNT_V1],
     /// Checked constructor for the parent write end of child stdin. Both take
     /// constructors share ProcessTakePipe but have different source arities.
@@ -8443,7 +8447,8 @@ fn decode_checked_host_operation<'a>(
         crate::export::HostOpFamilyV1::Console => &spine.console_family,
         crate::export::HostOpFamilyV1::Fs | crate::export::HostOpFamilyV1::Process
         | crate::export::HostOpFamilyV1::Net
-        | crate::export::HostOpFamilyV1::Resolve => &spine.fs_family,
+        | crate::export::HostOpFamilyV1::Resolve
+        | crate::export::HostOpFamilyV1::System => &spine.fs_family,
         crate::export::HostOpFamilyV1::Entropy => &spine.entropy_family,
     };
     if &constructor.family_symbol != expected_family {
@@ -8525,7 +8530,8 @@ fn lower_runtime_selected_host_operation(
                 crate::export::HostOpFamilyV1::Console => &spine.console_family,
                 crate::export::HostOpFamilyV1::Fs | crate::export::HostOpFamilyV1::Process
                 | crate::export::HostOpFamilyV1::Net
-                | crate::export::HostOpFamilyV1::Resolve => &spine.fs_family,
+                | crate::export::HostOpFamilyV1::Resolve
+        | crate::export::HostOpFamilyV1::System => &spine.fs_family,
                 crate::export::HostOpFamilyV1::Entropy => &spine.entropy_family,
             };
             if family != expected_family {
@@ -14185,6 +14191,9 @@ mod px7l_tests {
                 &family("FileOperation"),
                 "ReadLink",
             ),
+            system_names: StableSymbol::constructor(&family("SystemNames"), "MkSystemNames"),
+            system_processors: StableSymbol::constructor(&family("SystemProcessors"), "MkSystemProcessors"),
+            process_identity: StableSymbol::constructor(&family("ProcessIdentity"), "MkProcessIdentity"),
             process_take_pipe_write_constructor: StableSymbol::constructor(
                 &family("FSOp"),
                 "PrivateProcessTakePipeWrite",
@@ -15394,6 +15403,9 @@ mod d1b_role_b_decoder_alignment {
             px12_signal_symbols: std::array::from_fn(|i| sentinel(&format!("px12_signal_{i}"))),
             utf8_invalid: sentinel("utf8_invalid"),
             file_operation_read_link: sentinel("file_operation_read_link"),
+            system_names: sentinel("system_names"),
+            system_processors: sentinel("system_processors"),
+            process_identity: sentinel("process_identity"),
             process_take_pipe_write_constructor: sentinel("take_stdin"),
             io_errors: (0..13)
                 .map(|i| sentinel(&format!("io_error_{i}")))
@@ -15546,6 +15558,9 @@ mod d1b_role_b_decoder_alignment {
                 spine.file_operation_read_link.as_str(),
                 "file_operation_read_link",
             ),
+            (spine.system_names.as_str(), "system_names"),
+            (spine.system_processors.as_str(), "system_processors"),
+            (spine.process_identity.as_str(), "process_identity"),
         ];
         for (decoded_symbol, field) in pairs {
             assert_eq!(

@@ -6,8 +6,9 @@
 //!
 //! 1. **Substitution resistance.** Package constructors cannot redirect
 //!    captured Runtime roles. Bare prelude constructor collisions are
-//!    rejected, while bare leaves of scoped `DirectoryProgress` constructors
-//!    can be rebound without changing the captured prelude `GlobalId`s.
+//!    rejected, while bare leaves of the scoped constructors of
+//!    `DirectoryProgress` and of the three system facts can be rebound without
+//!    changing the captured prelude `GlobalId`s.
 //! 2. **Roster inventory.** Every role the canonical roster carries is either
 //!    covered by a shadow fixture or has structural floor protection. This
 //!    keeps the controls exhaustive over the roster as it changes.
@@ -44,8 +45,9 @@
 //! measurement — declare every shadow, then check that none redirected a stored
 //! role — is retired because its fixture is now unrepresentable; the first test
 //! below asserts the rejection directly (on a Runtime-role constructor spelling).
-//! Scoped `DirectoryProgress` is different: both bare leaves can be declared
-//! in a package, so a separate control checks their captured IDs after doing so.
+//! Scoped `DirectoryProgress` and the three system facts are different: their
+//! bare leaves can be declared in a package, so separate controls check their
+//! captured IDs after doing so.
 //! The roster-inventory test still measures coverage of the canonical role set.
 //!
 //! **CLAIMED.** No package declaration can capture a Runtime role. For
@@ -81,6 +83,9 @@ use ken_elaborator::{ElabEnv, ElabError};
 const PACKAGE: &str = "d1b_role_a_shadow_pkg";
 const SHADOW_DIRECTORY_PROGRESS: &str =
     "data ShadowDirectoryProgress = DirectoryEntries | DirectoryEnd";
+/// The answers of the three `System` operations (spec 38 §1.17), scoped too.
+const SHADOW_SYSTEM_FACTS: &str =
+    "data ShadowSystemFacts = MkSystemNames | MkSystemProcessors | MkProcessIdentity";
 
 /// A package that declares colliding names across every class of role the two
 /// producers resolve: the six former entry-plan roles, the ITree/coproduct
@@ -127,6 +132,9 @@ const two : Nat = Suc (Suc Zero)
 const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowDirectoryProgress", "DirectoryEntries"),
     ("ShadowDirectoryProgress", "DirectoryEnd"),
+    ("ShadowSystemFacts", "MkSystemNames"),
+    ("ShadowSystemFacts", "MkSystemProcessors"),
+    ("ShadowSystemFacts", "MkProcessIdentity"),
     ("ShadowPlan", "MkProd"),
     ("ShadowPlan", "MkProcessInput"),
     ("ShadowPlan", "MkProgramCaps"),
@@ -221,7 +229,7 @@ fn compile_shadowing_package() -> Result<(), CompilerDriverError> {
         &CompilerManifest::new(PACKAGE, Vec::new()),
         vec![CompilerSource::new(
             "src/main.ken",
-            format!("{SHADOW_DIRECTORY_PROGRESS}\n{SHADOWING_SOURCE}"),
+            format!("{SHADOW_DIRECTORY_PROGRESS}\n{SHADOW_SYSTEM_FACTS}\n{SHADOWING_SOURCE}"),
         )],
         TargetSelector::StableSymbol {
             package_identity: StableSymbol::new(SymbolNamespace::Module, vec![PACKAGE.to_string()]),
@@ -343,10 +351,41 @@ fn d1b_role_a_directory_roles_keep_their_prelude_ids_under_shadowing() {
     }
 }
 
+/// Promise class: durable invariant. As above, for the answers of the three
+/// `System` operations: each has a floor family of its own, and one package
+/// type can take all three bare leaves without moving a captured identity.
+#[test]
+fn d1b_role_a_system_roles_keep_their_prelude_ids_under_shadowing() {
+    let mut env = ElabEnv::new().expect("base environment");
+    let before = [
+        ("SystemNames", "MkSystemNames"),
+        ("SystemProcessors", "MkSystemProcessors"),
+        ("ProcessIdentity", "MkProcessIdentity"),
+    ]
+    .map(|(family, leaf)| {
+        assert!(PRELUDE_FLOOR_NAMES.contains(&family));
+        let constructor = env.globals[format!("{family}.{leaf}").as_str()];
+        let parent = env.env.constructor(constructor).unwrap().0.id;
+        assert_eq!(parent, env.globals[family], "{leaf} belongs to {family}");
+        (leaf, constructor)
+    });
+    let shadow_parent = env
+        .elaborate_decl(SHADOW_SYSTEM_FACTS)
+        .expect("the scoped prelude constructors leave these bare names available");
+    let roles = &env.prelude_env.runtime_roles;
+    let captured = [roles.system_names, roles.system_processors, roles.process_identity];
+    for ((leaf, expected), captured) in before.into_iter().zip(captured) {
+        let shadow = env.globals[leaf];
+        assert_eq!(env.env.constructor(shadow).unwrap().0.id, shadow_parent);
+        assert_ne!(shadow, expected, "{leaf} must be genuinely shadowed");
+        assert_eq!(captured, expected, "{leaf} must retain its prelude identity");
+    }
+}
+
 /// Roster inventory, stated as a **relation between two artifacts**.
 ///
 /// The controls above reject a collision with a bare prelude role and measure
-/// non-capture for the two scoped directory leaves. Their hand-written tables
+/// non-capture for the leaves of the scoped families. Their hand-written tables
 /// must track the shadowable roster, or an added role could silently escape.
 ///
 /// This keeps the two in step: the roster's spelling table is compared against

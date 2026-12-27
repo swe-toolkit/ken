@@ -327,6 +327,10 @@ runtime_host_spine_v1! {
     utf8_invalid,
     // The operation of `read_link` appends after it.
     file_operation_read_link,
+    // Spec 38 §1.17: the answers of the `System` operations append in order.
+    system_names,
+    system_processors,
+    process_identity,
 }
 
 /// The decoded, validated checked-runtime role record.

@@ -199,6 +199,7 @@ pub fn admit_selected_main(
             "Console".to_string(),
             "Clock".to_string(),
             "Entropy".to_string(),
+            "System".to_string(),
             "FS".to_string(),
         ]);
         if process_declared {

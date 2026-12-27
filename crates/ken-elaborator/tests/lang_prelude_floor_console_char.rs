@@ -344,6 +344,11 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
     // Transition sentinel: PX11-INJECTED-RESOLVER adds the checked resolver
     // home. A later deliberate home expansion must update this inventory.
     expected_added.insert(("Capability.Net.Resolve".to_string(), "resolve_name".to_string()));
+    // Transition sentinel: RT-HOST-FACTS-OF-THE-SYSTEM adds the checked home of
+    // the `System` operations. A later home expansion must update this inventory.
+    for name in ["system_names", "system_processors", "process_identity"] {
+        expected_added.insert(("Capability.System.Host".to_string(), name.to_string()));
+    }
     for name in [
         "ReadinessInterest",
         "ReadableInterest",

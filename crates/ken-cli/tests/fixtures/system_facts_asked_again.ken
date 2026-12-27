@@ -1,0 +1,151 @@
+program capabilities FS ANone, RootExecution Allow
+
+-- Asks for the facts of the system several times in one process: the processors,
+-- the names, the processors three times more, and the identity twice. Each
+-- answer is one line; a name is written as it is, with a line of its own.
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Host
+  (identity_effective_group,
+    identity_effective_user,
+    identity_groups,
+    identity_real_group,
+    identity_real_user,
+    names_node,
+    process_identity,
+    processors_installed,
+    processors_usable,
+    system_names,
+    system_processors)
+
+const Done : Type = Result IOError Unit
+
+fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
+
+fn then_word (number : Int) (rest : Bytes) : Bytes =
+  bytes_concat (decimal number) (bytes_concat (bytes_encode " ") rest)
+
+fn groups_text (groups : List Int) : Bytes =
+  match groups {
+    Nil ↦ bytes_encode "\n";
+    Cons group rest ↦ then_word group (groups_text rest)
+  }
+
+fn reason (error : IOError) : Bytes =
+  match error {
+    IOError.Unsupported ↦ bytes_encode "unsupported\n";
+    IOError.PermissionDenied ↦ bytes_encode "error\n";
+    IOError.Other _ ↦ bytes_encode "error\n";
+    IOError.NotFound ↦ bytes_encode "error\n";
+    IOError.CapabilityDenied ↦ bytes_encode "error\n";
+    IOError.BrokenPipe ↦ bytes_encode "error\n";
+    IOError.Interrupted ↦ bytes_encode "error\n";
+    IOError.AlreadyExists ↦ bytes_encode "error\n";
+    IOError.InvalidInput ↦ bytes_encode "error\n";
+    IOError.IsDirectory ↦ bytes_encode "error\n";
+    IOError.NotDirectory ↦ bytes_encode "error\n";
+    IOError.NotEmpty ↦ bytes_encode "error\n";
+    IOError.Revoked ↦ bytes_encode "error\n"
+  }
+
+fn processors_line (answer : Result IOError SystemProcessors) : Bytes =
+  match answer {
+    Err error ↦ reason error;
+    Ok processors ↦
+      then_word
+        (processors_usable processors)
+        (then_word (processors_installed processors) (bytes_encode "\n"))
+  }
+
+fn node_line (answer : Result IOError SystemNames) : Bytes =
+  match answer {
+    Err error ↦ reason error;
+    Ok names ↦ bytes_concat (names_node names) (bytes_encode "\n")
+  }
+
+fn identity_line (answer : Result IOError ProcessIdentity) : Bytes =
+  match answer {
+    Err error ↦ reason error;
+    Ok identity ↦
+      then_word
+        (identity_real_user identity)
+        (then_word
+          (identity_effective_user identity)
+          (then_word
+            (identity_real_group identity)
+            (then_word
+              (identity_effective_group identity)
+              (groups_text (identity_groups identity)))))
+  }
+
+proc written (text : Bytes) : HostIO ANone ExitCode visits [Console] =
+  host_bind
+    ANone
+    Done
+    ExitCode
+    (host_console ANone Done (write ConsoleStream.Stdout text))
+    (λanswer.
+      match answer {
+        Err _ ↦ host_pure ANone ExitCode (ExitCode.Failure (1 : UInt8));
+        Ok _ ↦ host_pure ANone ExitCode ExitCode.Success
+      })
+
+proc processors_then
+      (text : Bytes) (next : Bytes → HostIO ANone ExitCode)
+    : HostIO ANone ExitCode
+    visits [System, Console] =
+  host_bind
+    ANone
+    (Result IOError SystemProcessors)
+    ExitCode
+    (system_processors ANone)
+    (λanswer. next (bytes_concat text (processors_line answer)))
+
+proc names_then
+      (text : Bytes) (next : Bytes → HostIO ANone ExitCode)
+    : HostIO ANone ExitCode
+    visits [System, Console] =
+  host_bind
+    ANone
+    (Result IOError SystemNames)
+    ExitCode
+    (system_names ANone)
+    (λanswer. next (bytes_concat text (node_line answer)))
+
+proc identity_then
+      (text : Bytes) (next : Bytes → HostIO ANone ExitCode)
+    : HostIO ANone ExitCode
+    visits [System, Console] =
+  host_bind
+    ANone
+    (Result IOError ProcessIdentity)
+    ExitCode
+    (process_identity ANone)
+    (λanswer. next (bytes_concat text (identity_line answer)))
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps ANone)
+    : HostIO ANone ExitCode
+    visits [System, Console] =
+  processors_then
+    (bytes_encode "")
+    (λfirst.
+      names_then
+        first
+        (λnamed.
+          processors_then
+            named
+            (λsecond.
+              processors_then
+                second
+                (λthird.
+                  processors_then
+                    third
+                    (λfourth.
+                      identity_then
+                        fourth
+                        (λuser. identity_then user (λagain. written again)))))))

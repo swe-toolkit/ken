@@ -48,6 +48,8 @@ mod resolve_v1;
 #[cfg(target_os = "linux")]
 mod resource_close_v1;
 mod revocation_v1;
+#[cfg(target_os = "linux")]
+mod system_v1;
 
 pub use abi_v1::{
     EffectiveUidSnapshotV1, FileMetadataReplyV1, RootExecutionDeniedV1, admit_root_execution,
@@ -76,6 +78,11 @@ pub use resolve_v1::{
 pub use process_v1::{ChildExitV1, ChildProcessV1, ChildStdioV1, SpawnPlanV1};
 pub use effect_wire::*;
 pub use environment_v1::environment_pairs_v1;
+#[cfg(target_os = "linux")]
+pub use system_v1::{
+    ProcessIdentityV1, SystemNamesV1, SystemProcessorsV1, process_identity_v1, system_names_v1,
+    system_processors_v1,
+};
 pub use revocation_v1::RevocationDomain;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

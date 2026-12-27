@@ -753,6 +753,9 @@ fn native_process_symbols_from_record(
         ],
         utf8_invalid: spine.utf8_invalid.clone(),
         file_operation_read_link: spine.file_operation_read_link.clone(),
+        system_names: spine.system_names.clone(),
+        system_processors: spine.system_processors.clone(),
+        process_identity: spine.process_identity.clone(),
     }
 }
 

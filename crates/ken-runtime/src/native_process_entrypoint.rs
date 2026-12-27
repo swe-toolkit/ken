@@ -99,6 +99,10 @@ pub struct NativeProcessSymbols {
     /// The error `bytes_decode` returns.
     pub utf8_invalid: RuntimeSymbol,
     pub file_operation_read_link: RuntimeSymbol,
+    /// The answers of the three `System` operations (spec 38 §1.17).
+    pub system_names: RuntimeSymbol,
+    pub system_processors: RuntimeSymbol,
+    pub process_identity: RuntimeSymbol,
 }
 
 impl NativeProcessSymbols {
@@ -229,6 +233,9 @@ impl NativeProcessSymbols {
                 .map(|name| format!("ctor:prelude::Signal::{name}")),
             utf8_invalid: "ctor:prelude::Utf8Error::InvalidUtf8".to_string(),
             file_operation_read_link: "ctor:prelude::FileOperation::OpReadLink".to_string(),
+            system_names: "ctor:prelude::SystemNames::MkSystemNames".to_string(),
+            system_processors: "ctor:prelude::SystemProcessors::MkSystemProcessors".to_string(),
+            process_identity: "ctor:prelude::ProcessIdentity::MkProcessIdentity".to_string(),
         }
     }
 }

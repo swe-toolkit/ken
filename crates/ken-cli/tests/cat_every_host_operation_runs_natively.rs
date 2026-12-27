@@ -74,6 +74,7 @@ programs! {
     Counter => event_counter_operations,
     Timer => monotonic_timer_operations,
     SignalClaim => signal_claim_operations,
+    System => facts_of_the_system,
 }
 
 /// The program whose native run performs `operation`. There is no `_` arm, so
@@ -153,6 +154,9 @@ fn performed_by(operation: HostOpV1) -> Program {
         | HostOpV1::MonotonicTimerDisarm
         | HostOpV1::MonotonicTimerTake => Program::Timer,
         HostOpV1::SignalClaimOpen | HostOpV1::SignalClaimTake => Program::SignalClaim,
+        HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity => {
+            Program::System
+        }
     }
 }
 
@@ -213,6 +217,7 @@ fn case(program: Program) -> Case {
         Program::Counter => alone("px12_event_counter_sum.ken"),
         Program::Timer => alone("every_host_operation/timer.ken"),
         Program::SignalClaim => alone("every_host_operation/signal.ken"),
+        Program::System => alone("every_host_operation/system.ken"),
     }
 }
 

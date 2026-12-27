@@ -1,0 +1,155 @@
+program capabilities FS ANone, RootExecution Allow
+
+-- Writes every fact that `Capability.System.Host` gives: the five names, the two
+-- numbers of processors, the four numbers of the user and the group, each on a
+-- line of its own, and the further groups on one line. In place of the facts of
+-- a call that the system refuses stands one line with the error, and the program
+-- then ends with 1.
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Host
+  (identity_effective_group,
+    identity_effective_user,
+    identity_groups,
+    identity_real_group,
+    identity_real_user,
+    names_machine,
+    names_node,
+    names_release,
+    names_system,
+    names_version,
+    process_identity,
+    processors_installed,
+    processors_usable,
+    system_names,
+    system_processors)
+
+const Done : Type = Result IOError Unit
+
+data Report = MkReport Bytes Bool
+
+fn line (text : Bytes) : Bytes = bytes_concat text (bytes_encode "\n")
+
+fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
+
+fn reason (error : IOError) : Bytes =
+  match error {
+    IOError.PermissionDenied ↦ bytes_encode "permission denied";
+    IOError.Unsupported ↦ bytes_encode "unsupported";
+    IOError.Other number ↦ bytes_concat (bytes_encode "other ") (decimal number);
+    IOError.NotFound ↦ bytes_encode "another error";
+    IOError.CapabilityDenied ↦ bytes_encode "another error";
+    IOError.BrokenPipe ↦ bytes_encode "another error";
+    IOError.Interrupted ↦ bytes_encode "another error";
+    IOError.AlreadyExists ↦ bytes_encode "another error";
+    IOError.InvalidInput ↦ bytes_encode "another error";
+    IOError.IsDirectory ↦ bytes_encode "another error";
+    IOError.NotDirectory ↦ bytes_encode "another error";
+    IOError.NotEmpty ↦ bytes_encode "another error";
+    IOError.Revoked ↦ bytes_encode "another error"
+  }
+
+fn with_facts (facts : Bytes) (report : Report) : Report =
+  match report {
+    MkReport text complete ↦ MkReport (bytes_concat text facts) complete
+  }
+
+fn with_error (error : IOError) (report : Report) : Report =
+  match report {
+    MkReport text _ ↦ MkReport (bytes_concat text (line (reason error))) False
+  }
+
+fn names_text (names : SystemNames) : Bytes =
+  bytes_concat
+    (line (names_system names))
+    (bytes_concat
+      (line (names_node names))
+      (bytes_concat
+        (line (names_release names))
+        (bytes_concat (line (names_version names)) (line (names_machine names)))))
+
+fn processors_text (processors : SystemProcessors) : Bytes =
+  bytes_concat
+    (line (decimal (processors_usable processors)))
+    (line (decimal (processors_installed processors)))
+
+fn groups_text (groups : List Int) : Bytes =
+  match groups {
+    Nil ↦ bytes_encode "\n";
+    Cons group rest ↦
+      bytes_concat (decimal group) (bytes_concat (bytes_encode " ") (groups_text rest))
+  }
+
+fn identity_text (identity : ProcessIdentity) : Bytes =
+  bytes_concat
+    (line (decimal (identity_real_user identity)))
+    (bytes_concat
+      (line (decimal (identity_effective_user identity)))
+      (bytes_concat
+        (line (decimal (identity_real_group identity)))
+        (bytes_concat
+          (line (decimal (identity_effective_group identity)))
+          (groups_text (identity_groups identity)))))
+
+proc written (report : Report) : HostIO ANone ExitCode visits [Console] =
+  match report {
+    MkReport text complete ↦
+      host_bind
+        ANone
+        Done
+        ExitCode
+        (host_console ANone Done (write ConsoleStream.Stdout text))
+        (λanswer.
+          match answer {
+            Err _ ↦ host_pure ANone ExitCode (ExitCode.Failure (2 : UInt8));
+            Ok _ ↦
+              match complete {
+                True ↦ host_pure ANone ExitCode ExitCode.Success;
+                False ↦ host_pure ANone ExitCode (ExitCode.Failure (1 : UInt8))
+              }
+          })
+  }
+
+proc with_identity (report : Report) : HostIO ANone ExitCode visits [System, Console] =
+  host_bind
+    ANone
+    (Result IOError ProcessIdentity)
+    ExitCode
+    (process_identity ANone)
+    (λanswer.
+      match answer {
+        Err error ↦ written (with_error error report);
+        Ok identity ↦ written (with_facts (identity_text identity) report)
+      })
+
+proc with_processors (report : Report) : HostIO ANone ExitCode visits [System, Console] =
+  host_bind
+    ANone
+    (Result IOError SystemProcessors)
+    ExitCode
+    (system_processors ANone)
+    (λanswer.
+      match answer {
+        Err error ↦ with_identity (with_error error report);
+        Ok processors ↦ with_identity (with_facts (processors_text processors) report)
+      })
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps ANone)
+    : HostIO ANone ExitCode
+    visits [System, Console] =
+  host_bind
+    ANone
+    (Result IOError SystemNames)
+    ExitCode
+    (system_names ANone)
+    (λanswer.
+      match answer {
+        Err error ↦ with_processors (with_error error (MkReport (bytes_encode "") True));
+        Ok names ↦
+          with_processors (with_facts (names_text names) (MkReport (bytes_encode "") True))
+      })

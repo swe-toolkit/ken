@@ -144,6 +144,10 @@ pub enum HostOpV1 {
     SignalClaimOpen = 0x090D,
     SignalClaimTake = 0x090E,
     BufferThaw = 0x040A,
+    /// Spec 38 §1.17: the first operation of the `System` family.
+    SystemNames = 0x0A01,
+    SystemProcessors = 0x0A02,
+    SystemIdentity = 0x0A03,
 }
 
 impl HostOpV1 {
@@ -281,7 +285,10 @@ impl HostOpV1 {
             Self::MonotonicTimerTake => Some(Self::SignalClaimOpen),
             Self::SignalClaimOpen => Some(Self::SignalClaimTake),
             Self::SignalClaimTake => Some(Self::BufferThaw),
-            Self::BufferThaw => None,
+            Self::BufferThaw => Some(Self::SystemNames),
+            Self::SystemNames => Some(Self::SystemProcessors),
+            Self::SystemProcessors => Some(Self::SystemIdentity),
+            Self::SystemIdentity => None,
         }
     }
 
@@ -362,6 +369,9 @@ impl HostOpV1 {
             | Self::NetStreamOptionSet
             | Self::NetStreamOptionGet => HostOpAvailabilityV1::NativeTested,
             Self::ResolveName => HostOpAvailabilityV1::NativeTested,
+            Self::SystemNames | Self::SystemProcessors | Self::SystemIdentity => {
+                HostOpAvailabilityV1::NativeTested
+            }
             Self::ReadinessOpen
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
@@ -436,6 +446,7 @@ impl HostOpV1 {
             Self::MappingAcquireFile => false,
             Self::ResourceStreamRead | Self::ResourceStreamWrite => false,
             Self::EntropyRandomBytes => true,
+            Self::SystemNames | Self::SystemProcessors | Self::SystemIdentity => true,
             Self::ProcessPlanOpen | Self::ProcessPlanPush | Self::ProcessSpawn
             | Self::ProcessTakePipe | Self::ProcessWait | Self::ProcessSignal => false,
             Self::NetListen | Self::NetAccept | Self::NetConnect | Self::NetReceive
@@ -494,7 +505,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 76] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 79] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -571,6 +582,9 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 76] = [
     HostOpV1::SignalClaimOpen,
     HostOpV1::SignalClaimTake,
     HostOpV1::BufferThaw,
+    HostOpV1::SystemNames,
+    HostOpV1::SystemProcessors,
+    HostOpV1::SystemIdentity,
 ];
 
 pub const HOST_EFFECT_ABI_V1_SCHEMA_VERSION: u32 = 1;
@@ -646,6 +660,9 @@ pub struct HostEffectWireLayoutV1 {
     pub reply_would_block_tag: u64,
     pub reply_signal_tag: u64,
     pub reply_event_count_tag: u64,
+    pub reply_system_names_tag: u64,
+    pub reply_system_processors_tag: u64,
+    pub reply_process_identity_tag: u64,
     pub reply_datagram_received_offset: u32,
     pub reply_datagram_span_start_offset: u32,
     pub reply_datagram_fit_offset: u32,
@@ -1044,6 +1061,7 @@ pub fn host_effect_wire_layout_v1(
             vec![checked_u32(field("capability")?)?, name[0], name[1], checked_u32(field("port")?)?]
         }
         HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen => Vec::new(),
+        HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity => Vec::new(),
         HostOpV1::EventCounterAdd => vec![checked_u32(field("counter")?)?, checked_u32(field("amount")?)?],
         HostOpV1::EventCounterTake => vec![checked_u32(field("counter")?)?],
         HostOpV1::MonotonicTimerOpen => Vec::new(),
@@ -1116,6 +1134,9 @@ pub fn host_effect_wire_layout_v1(
         reply_would_block_tag: generated_binding("tag", "reply.would_block")?,
         reply_signal_tag: generated_binding("tag", "reply.signal")?,
         reply_event_count_tag: generated_binding("tag", "reply.event_count")?,
+        reply_system_names_tag: generated_binding("tag", "reply.system_names")?,
+        reply_system_processors_tag: generated_binding("tag", "reply.system_processors")?,
+        reply_process_identity_tag: generated_binding("tag", "reply.process_identity")?,
         reply_datagram_received_offset: checked_u32(reply_datagram + datagram_field("received")?)?,
         reply_datagram_span_start_offset: checked_u32(reply_datagram + datagram_field("span_start")?)?,
         reply_datagram_fit_offset: checked_u32(reply_datagram + datagram_field("fit")?)?,
@@ -3167,6 +3188,17 @@ pub trait HostEffectBackendV1 {
     fn entropy_random_bytes(&mut self, _count: u64) -> Result<Vec<u8>, IoErrorIdentityV1> {
         Err(IoErrorIdentityV1::Unsupported)
     }
+    /// The facts of spec 38 §1.17. As for the entropy source, a backend that
+    /// has no reading says so and gives no value.
+    fn system_names(&mut self) -> Result<crate::SystemNamesV1, IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
+    fn system_processors(&mut self) -> Result<crate::SystemProcessorsV1, IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
+    fn process_identity(&mut self) -> Result<crate::ProcessIdentityV1, IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
     fn fs_read_file(
         &mut self,
         grant: &CapabilityGrantV1,
@@ -3618,6 +3650,9 @@ impl HostOpV1 {
             | Self::NetSendNonblocking
             | Self::NetDatagramSendToNonblocking
             | Self::NetDatagramReceiveFromNonblocking
+            | Self::SystemNames
+            | Self::SystemProcessors
+            | Self::SystemIdentity
             | Self::EntropyRandomBytes => CapabilityRequirementV1::None,
         }
     }
@@ -3692,6 +3727,9 @@ impl HostOpV1 {
             | Self::SignalClaimOpen
             | Self::ResourceRelease
             | Self::BufferAllocate
+            | Self::SystemNames
+            | Self::SystemProcessors
+            | Self::SystemIdentity
             | Self::MappingAllocate => ResourceAdmissionRequirementV1::None,
         }
     }
@@ -3939,7 +3977,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::NetDatagramBind
                     | HostOpV1::NetListenReusable
                     | HostOpV1::ResolveName
-                    | HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen | HostOpV1::MonotonicTimerOpen | HostOpV1::SignalClaimOpen,
+                    | HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen | HostOpV1::MonotonicTimerOpen | HostOpV1::SignalClaimOpen
+                    | HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity,
                 ResourceInputsV1::None
             )
     );
@@ -4053,6 +4092,9 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::SignalClaimOpen, CanonicalRequestV1::SignalClaimOpen { .. })
             | (HostOpV1::SignalClaimTake, CanonicalRequestV1::SignalClaimTake)
             | (HostOpV1::BufferThaw, CanonicalRequestV1::BufferThaw { .. })
+            | (HostOpV1::SystemNames, CanonicalRequestV1::SystemNames)
+            | (HostOpV1::SystemProcessors, CanonicalRequestV1::SystemProcessors)
+            | (HostOpV1::SystemIdentity, CanonicalRequestV1::SystemIdentity)
             | (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { .. })
             | (
                 HostOpV1::FsHandleMetadata,
@@ -4177,6 +4219,18 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     .map_err(SemanticErrorV1::Io)
             }
         }
+        (HostOpV1::SystemNames, CanonicalRequestV1::SystemNames) => backend
+            .system_names()
+            .map(CanonicalReplyV1::SystemNames)
+            .map_err(SemanticErrorV1::Io),
+        (HostOpV1::SystemProcessors, CanonicalRequestV1::SystemProcessors) => backend
+            .system_processors()
+            .map(CanonicalReplyV1::SystemProcessors)
+            .map_err(SemanticErrorV1::Io),
+        (HostOpV1::SystemIdentity, CanonicalRequestV1::SystemIdentity) => backend
+            .process_identity()
+            .map(CanonicalReplyV1::ProcessIdentity)
+            .map_err(SemanticErrorV1::Io),
         (HostOpV1::FsReadFile, CanonicalRequestV1::FsReadFile { path }) => backend
             .fs_read_file(grant.expect("validated FS capability"), path)
             .map(CanonicalReplyV1::Bytes)
@@ -5553,6 +5607,9 @@ pub enum CanonicalRequestV1 {
     SignalClaimOpen { signals: u8 },
     SignalClaimTake,
     BufferThaw { start: u64, bytes: Vec<u8> },
+    SystemNames,
+    SystemProcessors,
+    SystemIdentity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -5677,6 +5734,9 @@ pub enum CanonicalReplyV1 {
     WouldBlock,
     EventCount(u64),
     SignalReceived(SignalV1),
+    SystemNames(crate::SystemNamesV1),
+    SystemProcessors(crate::SystemProcessorsV1),
+    ProcessIdentity(crate::ProcessIdentityV1),
 }
 
 /// One received datagram (spec 38 §1.13.1). A zero-length datagram is
@@ -5861,6 +5921,9 @@ impl CanonicalOutcomeV1 {
                 | CanonicalReplyV1::WouldBlock
                 | CanonicalReplyV1::EventCount(_)
                 | CanonicalReplyV1::SignalReceived(_)
+                | CanonicalReplyV1::SystemNames(_)
+                | CanonicalReplyV1::SystemProcessors(_)
+                | CanonicalReplyV1::ProcessIdentity(_)
                 | CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Empty { .. }) => None,
                 CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Received { transferred, .. }) => {
                     Some(TransferRequestBoundV1::ReadAt(*transferred))
@@ -6389,6 +6452,18 @@ mod tests {
                 return Err(IoErrorIdentityV1::Unsupported);
             }
             Ok((0..count).map(|index| index as u8).collect())
+        }
+        fn system_names(&mut self) -> Result<crate::SystemNamesV1, IoErrorIdentityV1> {
+            self.0.push(HostOpV1::SystemNames);
+            Err(IoErrorIdentityV1::Unsupported)
+        }
+        fn system_processors(&mut self) -> Result<crate::SystemProcessorsV1, IoErrorIdentityV1> {
+            self.0.push(HostOpV1::SystemProcessors);
+            Err(IoErrorIdentityV1::Unsupported)
+        }
+        fn process_identity(&mut self) -> Result<crate::ProcessIdentityV1, IoErrorIdentityV1> {
+            self.0.push(HostOpV1::SystemIdentity);
+            Err(IoErrorIdentityV1::Unsupported)
         }
         fn resource_map_anonymous(
             &mut self,
@@ -7166,6 +7241,9 @@ mod tests {
                 HostOpV1::EntropyRandomBytes,
                 CanonicalRequestV1::EntropyRandomBytes { count: 8 },
             ),
+            (HostOpV1::SystemNames, CanonicalRequestV1::SystemNames),
+            (HostOpV1::SystemProcessors, CanonicalRequestV1::SystemProcessors),
+            (HostOpV1::SystemIdentity, CanonicalRequestV1::SystemIdentity),
         ];
         // The explicit request inventory is independent of HostOpV1::ALL.
         // A newly native-tested pre-resource operation must gain a request

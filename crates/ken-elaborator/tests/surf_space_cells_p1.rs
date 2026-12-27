@@ -617,10 +617,12 @@ proc user_console (n : Int) : Int visits [Console] = let m : Int = Console.call 
 /// operation label, refuses even when nothing calls it.
 /// CLAIMED: the reserved set is every label the host inventory gives a
 /// meaning, not only the ambient three.
-/// THE GAP: six representative names, not all of HostOpV1::ALL.
+/// THE GAP: eight representative names, not all of HostOpV1::ALL.
 #[test]
 fn space_named_as_any_host_effect_label_refuses() {
-    for label in ["Console", "Clock", "Entropy", "FS", "Process", "FsOpen"] {
+    for label in
+        ["Console", "Clock", "Entropy", "FS", "Process", "FsOpen", "System", "SystemIdentity"]
+    {
         let source = label_program(&format!(
             "space {label} {{
   mut cell : Int = 0

@@ -36,6 +36,9 @@ tag|reply.readiness|13
 tag|reply.would_block|14
 tag|reply.signal|15
 tag|reply.event_count|16
+tag|reply.system_names|17
+tag|reply.system_processors|18
+tag|reply.process_identity|19
 tag|signal.Hangup|0
 tag|signal.Interrupt|1
 tag|signal.User1|2
@@ -182,3 +185,6 @@ operation|MonotonicTimerTake|090C|native|MonotonicTimerRequestV1|1|HostReplyV1|1
 operation|SignalClaimOpen|090D|native|SignalClaimOpenRequestV1|1|HostReplyV1|1
 operation|SignalClaimTake|090E|native|SignalClaimRequestV1|1|HostReplyV1|1
 operation|BufferThaw|040A|native|BufferThawRequestV1|3|HostReplyV1|1
+operation|SystemNames|0A01|native|UnitRequestV1|0|HostReplyV1|1
+operation|SystemProcessors|0A02|native|UnitRequestV1|0|HostReplyV1|1
+operation|SystemIdentity|0A03|native|UnitRequestV1|0|HostReplyV1|1

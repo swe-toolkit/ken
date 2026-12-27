@@ -516,7 +516,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 76] = [
+    [ken_host::HostOpV1; 79] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -593,6 +593,9 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::MonotonicTimerArm,
     ken_host::HostOpV1::MonotonicTimerDisarm,
     ken_host::HostOpV1::MonotonicTimerTake,
+    ken_host::HostOpV1::SystemNames,
+    ken_host::HostOpV1::SystemProcessors,
+    ken_host::HostOpV1::SystemIdentity,
 ];
 
 /// The seat contract of one admitted operation at one semantic ordinal.
@@ -685,7 +688,8 @@ fn host_effect_seat_contract(
                 | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
                 | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
         | Op::SignalClaimOpen | Op::SignalClaimTake | Op::BufferThaw
-                | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => None,
+                | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking
+                | Op::SystemNames | Op::SystemProcessors | Op::SystemIdentity => None,
             };
         }
         EffectSeatSlot::Argument(ordinal) => ordinal,
@@ -978,7 +982,8 @@ fn host_effect_seat_contract(
             | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
             | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
         | Op::SignalClaimOpen | Op::SignalClaimTake | Op::BufferThaw
-                | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking,
+                | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking
+            | Op::SystemNames | Op::SystemProcessors | Op::SystemIdentity,
             _,
         ) => None,
     }

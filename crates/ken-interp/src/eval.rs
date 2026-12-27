@@ -4330,6 +4330,24 @@ pub trait HostHandler {
     /// seeded generator, or a cached weak source (ABI-S3 D3).
     fn entropy_random_bytes(&mut self, count: u64) -> io::Result<Vec<u8>>;
 
+    /// The facts of spec 38 §1.17. A host without a reading says so and gives no
+    /// value. The error is Ken's own, so that no detail of it is lost.
+    fn system_names(&mut self) -> Result<ken_host::SystemNamesV1, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
+    fn system_processors(
+        &mut self,
+    ) -> Result<ken_host::SystemProcessorsV1, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
+    fn process_identity(
+        &mut self,
+    ) -> Result<ken_host::ProcessIdentityV1, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
     /// Observation hook for an exact pre-operation capability denial.
     fn fs_denied(&mut self, _denial: CapabilityDenied) {}
 
@@ -4762,6 +4780,22 @@ impl HostHandler for PosixHost {
 
     fn entropy_random_bytes(&mut self, count: u64) -> io::Result<Vec<u8>> {
         ken_host::kernel_entropy_v1(count).map_err(|_| io::ErrorKind::Unsupported.into())
+    }
+
+    fn system_names(&mut self) -> Result<ken_host::SystemNamesV1, ken_host::IoErrorIdentityV1> {
+        ken_host::system_names_v1()
+    }
+
+    fn system_processors(
+        &mut self,
+    ) -> Result<ken_host::SystemProcessorsV1, ken_host::IoErrorIdentityV1> {
+        ken_host::system_processors_v1()
+    }
+
+    fn process_identity(
+        &mut self,
+    ) -> Result<ken_host::ProcessIdentityV1, ken_host::IoErrorIdentityV1> {
+        ken_host::process_identity_v1()
     }
 
     fn clock_sleep_until(&mut self, deadline: BigInt) {
@@ -6073,6 +6107,10 @@ pub struct FSIds {
     pub px11_option_ids: [GlobalId; 2],
     /// `PrivateResolveName` (spec 38 §1.13.3), apart from the Net fourteen.
     pub resolve_op_id: GlobalId,
+    /// Spec 38 §1.17, in code order: names, processors, identity.
+    pub system_op_ids: [GlobalId; 3],
+    /// The constructors of their three answers, in the same order.
+    pub system_answer_ids: [GlobalId; 3],
     pub px12_op_ids: [GlobalId; 5],
     pub px12_counter_op_ids: [GlobalId; 3],
     pub px12_timer_op_ids: [GlobalId; 4],
@@ -6207,6 +6245,12 @@ impl FSIds {
             px11_datagram_ids: prelude.px11_datagram_ids,
             px11_option_ids: prelude.px11_option_ids,
             resolve_op_id: prelude.resolve_op_id,
+            system_op_ids: prelude.system_op_ids,
+            system_answer_ids: [
+                roles.system_names,
+                roles.system_processors,
+                roles.process_identity,
+            ],
             px12_op_ids: prelude.px12_op_ids,
             px12_counter_op_ids: prelude.px12_counter_op_ids,
             px12_timer_op_ids: prelude.px12_timer_op_ids,
@@ -6914,6 +6958,22 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         self.handler
             .entropy_random_bytes(count)
             .map_err(|error| ken_host::io_error_identity_v1(&error))
+    }
+
+    fn system_names(&mut self) -> Result<ken_host::SystemNamesV1, ken_host::IoErrorIdentityV1> {
+        self.handler.system_names()
+    }
+
+    fn system_processors(
+        &mut self,
+    ) -> Result<ken_host::SystemProcessorsV1, ken_host::IoErrorIdentityV1> {
+        self.handler.system_processors()
+    }
+
+    fn process_identity(
+        &mut self,
+    ) -> Result<ken_host::ProcessIdentityV1, ken_host::IoErrorIdentityV1> {
+        self.handler.process_identity()
     }
 
     fn fs_read_file(
@@ -8086,6 +8146,17 @@ fn fs_dispatch<H: HostHandler>(
             }
         };
         (operation, request, fs.op_metadata_id)
+    } else if let Some(index) = fs.system_op_ids.iter().position(|&id| id == op_id) {
+        let [_auth] = args else {
+            return Some(Err(()));
+        };
+        let (operation, request) = [
+            (ken_host::HostOpV1::SystemNames, ken_host::CanonicalRequestV1::SystemNames),
+            (ken_host::HostOpV1::SystemProcessors, ken_host::CanonicalRequestV1::SystemProcessors),
+            (ken_host::HostOpV1::SystemIdentity, ken_host::CanonicalRequestV1::SystemIdentity),
+        ][index]
+            .clone();
+        (operation, request, fs.op_metadata_id)
     } else if op_id == fs.px12_op_ids[0] {
         let [_auth] = args else {
             return Some(Err(()));
@@ -8322,6 +8393,9 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::MonotonicTimerDisarm
             | ken_host::HostOpV1::MonotonicTimerTake
             | ken_host::HostOpV1::SignalClaimTake
+            | ken_host::HostOpV1::SystemNames
+            | ken_host::HostOpV1::SystemProcessors
+            | ken_host::HostOpV1::SystemIdentity
             | ken_host::HostOpV1::ResourceRelease
     ) {
         None
@@ -8876,6 +8950,42 @@ fn reify_host_reply_v1(
             };
             make_ctor(ctor, vec![EvalVal::Int(i64::from(value))], store)
         }
+        Outcome::Success(Reply::SystemNames(names)) => make_ctor(
+            fs.system_answer_ids[0],
+            [names.system, names.node, names.release, names.version, names.machine]
+                .map(EvalVal::Bytes)
+                .to_vec(),
+            store,
+        ),
+        Outcome::Success(Reply::SystemProcessors(processors)) => make_ctor(
+            fs.system_answer_ids[1],
+            [processors.usable, processors.installed]
+                .map(|count| EvalVal::from(BigInt::from(count)))
+                .to_vec(),
+            store,
+        ),
+        Outcome::Success(Reply::ProcessIdentity(identity)) => {
+            let number = |number: u32| EvalVal::Int(i64::from(number));
+            let (family, index) = globals.constructor(fs.system_answer_ids[2]).ok_or(())?;
+            let Term::Pi(int, _) = &family.constructors.get(index).ok_or(())?.type_ else {
+                return Err(());
+            };
+            let int = checked_type_value(int, globals, store);
+            let groups = identity.groups.iter().rev().fold(
+                make_ctor(fs.nil_id, vec![int.clone()], store),
+                |tail, &group| make_ctor(fs.cons_id, vec![int.clone(), number(group), tail], store),
+            );
+            let mut fields = [
+                identity.real_user,
+                identity.effective_user,
+                identity.real_group,
+                identity.effective_group,
+            ]
+            .map(number)
+            .to_vec();
+            fields.push(groups);
+            make_ctor(fs.system_answer_ids[2], fields, store)
+        }
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::ResourceSettlement(
             _,
         )) => make_ctor(ids.unit_id, vec![], store),
@@ -8966,6 +9076,17 @@ fn reify_host_reply_v1(
                 store,
             );
             return Ok(make_result(false, file_error, reply_slots, ids, store));
+        }
+        // The facts of spec 38 §1.17 name no resource, so their error is the
+        // plain `IOError`.
+        Outcome::Error(ken_host::SemanticErrorV1::Io(error))
+            if matches!(
+                request,
+                Request::SystemNames | Request::SystemProcessors | Request::SystemIdentity
+            ) =>
+        {
+            let error = io_error_identity_value(error, ids, store);
+            return Ok(make_result(false, error, reply_slots, ids, store));
         }
         ken_host::CanonicalOutcomeV1::Error(ken_host::SemanticErrorV1::Io(error)) => {
             let io = io_error_identity_value(error, ids, store);
@@ -10047,6 +10168,8 @@ mod px5b_effect_observation_tests {
             px11_datagram_ids: std::array::from_fn(|_| id()),
             px11_option_ids: std::array::from_fn(|_| id()),
             resolve_op_id: id(),
+            system_op_ids: std::array::from_fn(|_| id()),
+            system_answer_ids: std::array::from_fn(|_| id()),
             px12_op_ids: std::array::from_fn(|_| id()),
             px12_counter_op_ids: std::array::from_fn(|_| id()),
             px12_timer_op_ids: std::array::from_fn(|_| id()),

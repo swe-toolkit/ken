@@ -591,6 +591,8 @@ pub(crate) enum HostOpFamilyV1 {
     Net,
     /// Spec 38 §1.13.3: name resolution, its own row label beside `Net`.
     Resolve,
+    /// Spec 38 §1.17: what the system says about itself and this process.
+    System,
 }
 
 pub(crate) const fn host_operation_family_v1(
@@ -656,6 +658,9 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::NetDatagramSendToNonblocking
         | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => HostOpFamilyV1::Net,
         ken_host::HostOpV1::ResolveName => HostOpFamilyV1::Resolve,
+        ken_host::HostOpV1::SystemNames
+        | ken_host::HostOpV1::SystemProcessors
+        | ken_host::HostOpV1::SystemIdentity => HostOpFamilyV1::System,
         ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::ReadinessRegister
         | ken_host::HostOpV1::ReadinessDeregister | ken_host::HostOpV1::ReadinessWait | ken_host::HostOpV1::ReadinessRearm
         | ken_host::HostOpV1::EventCounterOpen | ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake
@@ -673,6 +678,7 @@ fn host_operation_family(operation: ken_host::HostOpV1) -> (&'static str, &'stat
         HostOpFamilyV1::Process => ("FSOp", "Process"),
         HostOpFamilyV1::Net => ("FSOp", "Net"),
         HostOpFamilyV1::Resolve => ("FSOp", "Resolve"),
+        HostOpFamilyV1::System => ("FSOp", "System"),
     }
 }
 
@@ -777,6 +783,9 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::NetStreamOptionSet => "NetStreamOptionSet",
         ken_host::HostOpV1::NetStreamOptionGet => "NetStreamOptionGet",
         ken_host::HostOpV1::ResolveName => "ResolveName",
+        ken_host::HostOpV1::SystemNames => "SystemNames",
+        ken_host::HostOpV1::SystemProcessors => "SystemProcessors",
+        ken_host::HostOpV1::SystemIdentity => "SystemIdentity",
         ken_host::HostOpV1::ReadinessOpen => "ReadinessOpen",
         ken_host::HostOpV1::ReadinessRegister => "ReadinessRegister",
         ken_host::HostOpV1::ReadinessDeregister => "ReadinessDeregister",
