@@ -1,13 +1,13 @@
 ---
 id: RT-INTERP-EQUATION-SIDE-FAULTS
 title: "ken run stops with 'zero divisor' when a value is moved along an equation whose sides divide by zero, though no value computes the division. Native prints the proved answer. The sides of an equation must not fault"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
 gate: architect
 depends_on: [RT-INTERP-TYPE-ARGUMENT-FAULTS]
-blocks: []
+blocks: [RT-INTERP-STUCK-MATCH-IN-AN-EQUATION-SIDE]
 github: null
 origin: "foundation-implementer evt_5req5y62et7cy, point 4; the Architect asked for its own node (evt_aqrdt8jcz3tr, point 5). Steward-framed 2026-12-25."
 ---

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-KEPT-FUNCTION-MEASURED-WITHOUT-ITS-CONSTANTS
 title: "A native build that took 4 seconds does not end any more, or is refused for its size: a function is written out for every value of an argument that each caller gives as a constant"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
@@ -13,6 +13,8 @@ origin: "Adversary evt_10hpma4tt1q7f on UNION-24 (5fb93405b), a regression. Stew
 ---
 
 # Choosing what to compile once costs no more than the program
+
+Merged as `592dee0eebf2130cd2adeb1349afa8060afddc40` (PR #6511).
 
 ## Objective
 
