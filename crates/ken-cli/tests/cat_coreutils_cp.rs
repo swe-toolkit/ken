@@ -1162,6 +1162,88 @@ fn repeated_sources_match_gnu() {
             &["will not create hard link './d/s' to directory './s'"],
             &["s 700/", "s/j 644 J\n"],
         ),
+        // A link or a pipe that is named twice is one source, as a file is. A link of the
+        // same name in another folder is another source.
+        (
+            "-rn k/l k/l k",
+            "",
+            &["warning: source file 'k/l' specified more than once"],
+            &[],
+        ),
+        (
+            "-rnv k/l k/f k/l k",
+            "",
+            &["warning: source file 'k/l' specified more than once"],
+            &[],
+        ),
+        ("-rn k/l l k", "", &[], &[]),
+        (
+            "-rn ff ff .",
+            "",
+            &["warning: source file 'ff' specified more than once"],
+            &[],
+        ),
+        (
+            "-n ff ff .",
+            "",
+            &["warning: source file 'ff' specified more than once"],
+            &[],
+        ),
+        (
+            "-rn dl dl .",
+            "",
+            &["warning: source file 'dl' specified more than once"],
+            &[],
+        ),
+        // `d/.` puts `s` where the operand `d/s` went.
+        (
+            "-r d/s d/. e",
+            "",
+            &["warning: source directory 'd/.' specified more than once"],
+            &["e/i 644 I\n", "e/s 700/", "e/s/j 644 J\n"],
+        ),
+        (
+            "-rv d/s d/. e",
+            "'d/s' -> 'e/s'\n'd/s/j' -> 'e/s/j'\n'd/./i' -> 'e/./i'\n",
+            &["warning: source directory 'd/.' specified more than once"],
+            &["e/i 644 I\n", "e/s 700/", "e/s/j 644 J\n"],
+        ),
+        (
+            "-r d/s d/./ d/. e",
+            "",
+            &[
+                "warning: source directory 'd/./' specified more than once",
+                "warning: source directory 'd/.' specified more than once",
+            ],
+            &["e/i 644 I\n", "e/s 700/", "e/s/j 644 J\n"],
+        ),
+        (
+            "-r v/w/z v/. e",
+            "",
+            &["will not create hard link 'e/./w/z' to directory 'e/z'"],
+            &["e/w 755/", "e/z 755/", "e/z/f 644 V\n"],
+        ),
+        (
+            "-rn d/s d/. d",
+            "",
+            &["cannot copy a directory, 'd/.', into itself, 'd/.'"],
+            &[],
+        ),
+        (
+            "-rn d/s d/. ld",
+            "",
+            &["cannot copy a directory, 'd/.', into itself, 'ld/.'"],
+            &[],
+        ),
+        (
+            "-rn d/s d/. d/s d",
+            "",
+            &[
+                "cannot copy a directory, 'd/.', into itself, 'd/.'",
+                "cannot copy a directory, 'd/s', into itself, 'd/s'",
+            ],
+            &[],
+        ),
         // A link or a pipe is passed over where something has the name of its copy.
         ("-rn k .", "", &[], &[]),
         ("-rn g/lz g", "", &[], &[]),
@@ -2111,6 +2193,7 @@ fn each_divergence_is_as_stated() {
     let of = |args: &str, why: &[&str], changes: &[&str]| row(&words(args), "", why, changes);
     let link = |name: &str| format!("not copying symbolic link '{name}'");
     let pipe = "not copying special file 'ff'";
+    let again = |name: &str| format!("warning: source file '{name}' specified more than once");
     let inside =
         |from: &str, to: &str| format!("cannot copy a directory, '{from}', into itself, '{to}'");
     let denied = |name: &str| format!("cannot stat '{name}': Capability denied");
@@ -2130,6 +2213,10 @@ fn each_divergence_is_as_stated() {
         of("-rn ff e", &[pipe], &[]),
         of("-n ff e", &[pipe], &[]),
         of("-rn k n", &[&link("k/l")], &["n 755/", "n/f 644 1\n"]),
+        // GNU makes one of each, and gives the same warning.
+        of("-r l l e", &[&link("l"), &again("l")], &[]),
+        of("-rn l l e", &[&link("l"), &again("l")], &[]),
+        of("-r ff ff e", &[pipe, &again("ff")], &[]),
         // GNU reads the pipe, and writes to it.
         of("ff n", &[pipe], &[]),
         of("a ff", &["not writing to special file 'ff'"], &[]),
