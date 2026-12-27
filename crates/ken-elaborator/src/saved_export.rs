@@ -7,8 +7,9 @@
 //!
 //! - the prelude, with its registrations, is the reader's own; the file only
 //!   says which prelude declarations it was written against;
-//! - a literal may only have a type at which the elaborator makes literals,
-//!   because the kernel admits a literal at any type and does not report it;
+//! - a literal may only have a type and value that the elaborator makes, because
+//!   the kernel, which does not report literals, checks the type and not which
+//!   value belongs to it;
 //! - what is assumed is reported with its statement, not only with its name.
 //!
 //! The file, in the encoding of `46-checked-core-package.md`: kind, version,
@@ -1339,8 +1340,8 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// Admit the literals. The kernel takes a literal at any type and does not
-    /// report it, so the type comes from [`literal_octets`], never from the file.
+    /// Admit the literals. The kernel does not know which value belongs to which
+    /// type, so [`literal_octets`] decides that, never the file.
     fn literals(&mut self, entries: &[LiteralEntry]) -> Result<(), SavedExportError> {
         for entry in entries {
             let symbol = entry.symbol();

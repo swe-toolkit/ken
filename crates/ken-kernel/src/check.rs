@@ -2044,6 +2044,13 @@ pub fn declare_primitive(
     check_level_closure(&level_params, [&ty])?;
     let empty = Context::new();
     classify(env, &empty, &ty)?;
+    if reduction == crate::env::PrimReduction::Literal && !has_literals(env, &ty) {
+        return Err(KernelError::IllFormedDecl(
+            "a literal's type must be an opaque primitive type, or a data type whose \
+             one constructor takes only such values"
+                .into(),
+        ));
+    }
     let id = env.fresh_id();
     env.add_decl(Decl::Primitive {
         id,
@@ -2052,6 +2059,56 @@ pub fn declare_primitive(
         reduction,
     });
     Ok(id)
+}
+
+/// A monomorphic opaque primitive declared at `Type ℓ`: not a definition, an
+/// inductive family, an operation, or an opaque proposition.
+fn is_opaque_type(env: &GlobalEnv, id: GlobalId) -> bool {
+    matches!(
+        env.lookup(id),
+        Some(Decl::Primitive {
+            reduction: PrimReduction::OpaqueType,
+            level_params,
+            ty,
+            ..
+        }) if level_params.is_empty()
+            && matches!(whnf(env, &Context::new(), ty), Term::Type(_))
+    )
+}
+
+/// Whether a literal may stand at the closed type `ty` (`18 §4.2`).
+/// `trusted_base` leaves literals out, so none may add an assumption that the
+/// report does not show. The report shows an opaque primitive type, and that
+/// entry stands for its values too. A data type qualifies if it has one
+/// constructor, with at least one argument, and each argument's type is such an
+/// opaque type: the constructor applied to literals is then a value of it, and
+/// can replace the literal in every proof, since a literal has no reduction.
+fn has_literals(env: &GlobalEnv, ty: &Term) -> bool {
+    let opaque = |ctx: &Context, ty: &Term| match whnf(env, ctx, ty) {
+        Term::Const { id, .. } => is_opaque_type(env, id),
+        _ => false,
+    };
+    let mut ctx = Context::new();
+    if opaque(&ctx, ty) {
+        return true;
+    }
+    let Term::IndFormer { id, .. } = whnf(env, &ctx, ty) else {
+        return false;
+    };
+    let Some(family) = env.inductive(id) else {
+        return false;
+    };
+    let [only] = &family.constructors[..] else {
+        return false;
+    };
+    // A family with parameters or indices is no type until it is applied, and
+    // an application was refused above.
+    !only.args.is_empty()
+        && only.args.iter().all(|arg| {
+            let fits = opaque(&ctx, arg);
+            ctx.push(arg.clone());
+            fits
+        })
 }
 
 /// Designate the one `data` family that has Unit-η (`17 §2`). Every other
@@ -2102,18 +2159,7 @@ pub fn register_unit_type(env: &mut GlobalEnv, id: GlobalId) -> KernelResult<()>
 /// assert_eq!(env.int_lit_type(), Some(int));
 /// ```
 pub fn register_checked_int_lit_carrier(env: &mut GlobalEnv, id: GlobalId) -> KernelResult<()> {
-    if env.int_lit_type().is_some()
-        || !matches!(
-            env.lookup(id),
-            Some(Decl::Primitive {
-                reduction: PrimReduction::OpaqueType,
-                level_params,
-                ty,
-                ..
-            }) if level_params.is_empty()
-                && matches!(whnf(env, &Context::new(), ty), Term::Type(_))
-        )
-    {
+    if env.int_lit_type().is_some() || !is_opaque_type(env, id) {
         return Err(KernelError::Msg(
             "invalid or duplicate Int literal carrier".into(),
         ));
@@ -2638,6 +2684,133 @@ mod tests {
             )),
         );
         assert_eq!(env.checked_char_type(), None);
+    }
+
+    fn opaque_type(env: &mut GlobalEnv, ty: Term) -> Term {
+        let id = declare_primitive(env, vec![], ty, PrimReduction::OpaqueType).unwrap();
+        Term::const_(id, vec![])
+    }
+
+    /// A family without parameters or indices, by its constructors' arguments.
+    fn data_type(env: &mut GlobalEnv, args: impl FnOnce(Term) -> Vec<Vec<Term>>) -> Term {
+        let id = declare_inductive(env, |id| InductiveSpec {
+            level_params: vec![],
+            params: vec![],
+            indices: vec![],
+            level: Level::zero(),
+            constructors: args(Term::indformer(id, vec![]))
+                .into_iter()
+                .map(|args| CtorSpec {
+                    args,
+                    target_indices: vec![],
+                })
+                .collect(),
+        })
+        .unwrap();
+        Term::indformer(id, vec![])
+    }
+
+    /// Promise class: durable invariant (`18 §4.2`, `§5`).
+    ///
+    /// MEASURED: a literal at each type below, through `declare_primitive`: the
+    /// refusal, and an environment that is the same as before, its next identity
+    /// and its report included. CLAIMED: no literal is an assumption that
+    /// `trusted_base` leaves out. THE GAP: one type of each shape; no surface
+    /// program can ask for these, so they are built by hand.
+    #[test]
+    fn a_literal_is_refused_at_a_type_that_has_no_literals() {
+        let mut env = GlobalEnv::new();
+        let type0 = Term::ty(Level::zero());
+        let int = opaque_type(&mut env, type0.clone());
+        let int_id = match &int {
+            Term::Const { id, .. } => *id,
+            other => panic!("{other:?}"),
+        };
+        register_checked_int_lit_carrier(&mut env, int_id).unwrap();
+        let bottom = Term::const_(env.bottom_id(), vec![]);
+        let proposition = opaque_type(&mut env, Term::Omega(Level::zero()));
+        let operation = PrimReduction::Op { symbol: "a_type" };
+        let operation = declare_primitive(&mut env, vec![], type0.clone(), operation).unwrap();
+        let postulated =
+            declare_postulate(&mut env, "postulated".into(), vec![], type0.clone()).unwrap();
+        let u = LevelVar(0);
+        let every_level = declare_primitive(
+            &mut env,
+            vec![u],
+            Term::ty(Level::Var(u)),
+            PrimReduction::OpaqueType,
+        )
+        .unwrap();
+        let false_equation = Term::Eq(
+            Box::new(int.clone()),
+            Box::new(Term::IntLit(0.into())),
+            Box::new(Term::IntLit(1.into())),
+        );
+        let never = data_type(&mut env, |never| vec![vec![never]]);
+        let boxed = data_type(&mut env, |_| vec![vec![never.clone(), int.clone()]]);
+        let two = data_type(&mut env, |_| vec![vec![int.clone()], vec![int.clone()]]);
+        let boolean = data_type(&mut env, |_| vec![vec![], vec![]]);
+        let unit = data_type(&mut env, |_| vec![vec![]]);
+        let empty = data_type(&mut env, |_| vec![]);
+        for (name, ty) in [
+            ("Bottom", bottom.clone()),
+            ("a false equation", false_equation),
+            ("Int -> Bottom", Term::pi(int.clone(), bottom)),
+            ("Int -> Int", Term::pi(int.clone(), int.clone())),
+            ("a pair type", Term::sigma(int.clone(), int)),
+            ("an opaque proposition", proposition),
+            ("Type 0", type0),
+            ("an operation at Type 0", Term::const_(operation, vec![])),
+            ("a postulated type", Term::const_(postulated, vec![])),
+            (
+                "an opaque type at every level",
+                Term::const_(every_level, vec![Level::zero()]),
+            ),
+            ("no constructor", empty),
+            ("a constructor that needs itself", never),
+            ("an argument without a value", boxed),
+            ("two constructors", two),
+            ("Bool", boolean),
+            ("Unit", unit),
+        ] {
+            let before = env.clone();
+            let next = env.next_global_id();
+            let refused = declare_primitive(&mut env, vec![], ty, PrimReduction::Literal);
+            assert!(
+                matches!(refused, Err(KernelError::IllFormedDecl(_))),
+                "{name}: {refused:?}"
+            );
+            assert_eq!(env.next_global_id(), next, "{name}");
+            assert_eq!(env.trusted_base(), before.trusted_base(), "{name}");
+            assert!(env == before, "{name}");
+        }
+    }
+
+    /// Promise class: durable invariant (`18 §4.2`, `§5`).
+    ///
+    /// MEASURED: a literal at a data type whose one constructor takes two values
+    /// of an opaque type that has no literal yet, then at that opaque type, and
+    /// at a definition of each. CLAIMED: these are admitted, whether or not the
+    /// opaque type has a literal, and the report shows that type and no literal.
+    /// THE GAP: the types of Ken's own literals are in
+    /// `km_literal_trust_accounting`.
+    #[test]
+    fn a_literal_is_admitted_at_an_opaque_type_and_at_a_record_of_them() {
+        let mut env = GlobalEnv::new();
+        let type0 = Term::ty(Level::zero());
+        let int = opaque_type(&mut env, type0.clone());
+        let pair = data_type(&mut env, |_| vec![vec![int.clone(), int.clone()]]);
+        let [int_name, pair_name] = [&int, &pair].map(|ty| {
+            let id = declare_def(&mut env, vec![], type0.clone(), ty.clone()).unwrap();
+            Term::const_(id, vec![])
+        });
+        let report = env.trusted_base();
+        for ty in [pair, int, int_name, pair_name] {
+            let literal = declare_primitive(&mut env, vec![], ty.clone(), PrimReduction::Literal);
+            let literal = Term::const_(literal.unwrap_or_else(|e| panic!("{ty:?}: {e}")), vec![]);
+            check(&env, &Context::new(), &literal, &ty).unwrap();
+            assert_eq!(env.trusted_base(), report, "{ty:?}");
+        }
     }
 
     // The installed view reduces a checked String to List Char. The fixture
