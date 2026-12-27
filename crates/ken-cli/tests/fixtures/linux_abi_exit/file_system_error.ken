@@ -1,0 +1,113 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Filesystem.Authority (read_bytes)
+
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+
+import Capability.System.Error
+  (SystemError,
+    MkSystemError,
+    FilesystemOp,
+    FilesystemResource,
+    NoSafeContext,
+    Transient,
+    Permanent,
+    error_transience,
+    file_error_to_system)
+
+fn cause_text (cause : IOError) : String =
+  match cause {
+    IOError.NotFound ↦ "NotFound";
+    IOError.IsDirectory ↦ "IsDirectory";
+    IOError.PermissionDenied ↦ "PermissionDenied";
+    IOError.CapabilityDenied ↦ "another cause";
+    IOError.Revoked ↦ "another cause";
+    IOError.Unsupported ↦ "another cause";
+    IOError.NotEmpty ↦ "another cause";
+    IOError.NotDirectory ↦ "another cause";
+    IOError.InvalidInput ↦ "another cause";
+    IOError.AlreadyExists ↦ "another cause";
+    IOError.Interrupted ↦ "another cause";
+    IOError.BrokenPipe ↦ "another cause";
+    IOError.Other _ ↦ "another cause"
+  }
+
+fn class_text (cause : IOError) : String =
+  match error_transience cause {
+    Transient ↦ "transient";
+    Permanent ↦ "permanent"
+  }
+
+fn named (name : Option Bytes) : Bytes =
+  match name {
+    None ↦ bytes_encode "nothing";
+    Some bytes ↦ bytes
+  }
+
+fn t (text : String) : Bytes = bytes_encode text
+
+fn line (operation : String) (name : Option Bytes) (cause : IOError) : Bytes =
+  bytes_concat
+    (t operation)
+    (bytes_concat
+      (named name)
+      (bytes_concat
+        (t ": ")
+        (bytes_concat
+          (t (cause_text cause))
+          (bytes_concat (t ", ") (bytes_concat (t (class_text cause)) (t "\n"))))))
+
+-- What the program reads from the value, and not what it asked for.
+fn told (error : SystemError) : Bytes =
+  match error {
+    MkSystemError
+      (FilesystemOp FileOperation.OpReadFile)
+      (FilesystemResource name)
+      cause NoSafeContext ↦
+      line "read " name cause;
+    MkSystemError _ _ _ _ ↦ t "another error\n"
+  }
+
+proc say
+      (text : Bytes) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    ExitCode
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λanswer.
+      match answer {
+        Ok _ ↦ next MkUnit;
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 1)
+      })
+
+proc refused
+      (cap : Cap AFull) (path : String) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result FileError Bytes)
+    ExitCode
+    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap (t path)))
+    (λanswer.
+      match answer {
+        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+        Err error ↦ say (told (file_error_to_system error)) next
+      })
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      refused
+        cap
+        "missing"
+        (λ_. refused cap "folder" (λ_. host_pure AFull ExitCode ExitCode.Success))
+  }

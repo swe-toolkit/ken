@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 #[path = "support/native_frames.rs"]
 mod native_frames;
+#[path = "support/waiting_service.rs"]
+mod waiting_service;
 use ken_runtime::boundary_resource_profile::{
     BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
     RuntimeResourceLimitsV2,
@@ -389,6 +391,11 @@ fn shutdown(executor: Executor<'_>, signal: i32, two_children: bool, claim: bool
     let root = tempfile::tempdir().unwrap();
     let mut run = Run::launch(executor, root.path(), &argv);
     run.ready(count);
+    if let Executor::Native(..) = executor {
+        // Condition 1 of program section 6: while its children run, the
+        // supervisor waits, in one thread and without running.
+        waiting_service::assert_waits_for_an_event(run.cli.id());
+    }
     run.send(signal);
     let status = run.wait();
     if claim {

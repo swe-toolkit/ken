@@ -12,6 +12,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+#[path = "support/waiting_service.rs"]
+mod waiting_service;
+
 // Watchdogs fail the row; a timeout is never an EOF, reset, or reply.
 const START: Duration = Duration::from_secs(120);
 const IO: Duration = Duration::from_secs(20);
@@ -589,6 +592,14 @@ fn line_service_native_build_matches_the_interpreter() {
     assert_native_matches_interpreter("line limit", &executable, line_limit);
     assert_native_matches_interpreter("one write", &executable, requests_in_one_write);
     assert_native_matches_interpreter("budget", &executable, exhausted_budget);
+    // Condition 1 of program section 6: between two requests the service waits
+    // for the next one, in one thread and without running.
+    let mut waiting = Run::start_on(Executor::Native(&executable), "64");
+    let mut peer = waiting.client();
+    peer.ask(b"a\n", b"1 a\n", "the request before the wait");
+    waiting_service::assert_waits_for_an_event(waiting.cli.id());
+    peer.ask(b"b\n", b"2 b\n", "the request after the wait");
+    waiting.stop(libc::SIGTERM);
     let native = long_conversation(Executor::Native(&executable));
     let interpreted = interpreted.join().unwrap();
     assert_eq!(native, interpreted, "long conversation: native, then interpreted");

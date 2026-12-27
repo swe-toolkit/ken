@@ -15,8 +15,10 @@
 //! program ends with 0 only if each answer it got was right. **CLAIMED:** each
 //! operation of `HostOpV1::ALL` runs natively and agrees with the interpreter.
 //! **GAP:** one success of each operation; its refusals, and its answers one by
-//! one, are the rows of the operation's own files. A sync that reached the disk
-//! cannot be told from one that did not.
+//! one, are the rows of the operation's own files. Of a file's metadata only
+//! size, kind and permission bits are looked at, and four programs do not look at
+//! the number of octets moved. A sync that reached the disk cannot be told from
+//! one that did not.
 //!
 //! **Promise class:** durable invariant. A new operation is meant to break it.
 //! Architect `evt_6eeqzgwm2qsbx`, `evt_5d1m3wpja47fc`.
