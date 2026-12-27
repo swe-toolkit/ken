@@ -466,16 +466,19 @@ is a **surface error** (`24`) — it never reaches the kernel:
   CreatePolicy, Deadline, Decimal, DirEntry, DirectoryHandle,
   DirectoryProgress, Equal, ExitCode, FileError, FileKind, FileMetadata,
   FileOperation, HostIO, IOError, ITree, Instant, List, MappingProt,
-  MonotonicInstant, Nat, Nonblocking, Option, Pair, ProcessInput, Prod,
+  MonotonicInstant, Nat, Nonblocking, Option, Pair, ProcessIdentity,
+  ProcessInput, Prod,
   ProgramCaps, Prop, Proved, ReadProgress, ReadResult, ResourceError, ResourceKind,
-  ResourceOpenMode, Result, SocketAddress, StateOp, Top, TransferCount, Unit,
+  ResourceOpenMode, Result, SocketAddress, StateOp, SystemNames,
+  SystemProcessors, Top, TransferCount, Unit,
   Utf8Error, WriteProgress, console_resp, eqChar, itree_bind,
   resp_coproduct, resp_state, run_state, state_get, state_put}`.
-  This floor subset contains fifty-eight exact identities: the historical
+  This floor subset contains sixty-one exact identities: the historical
   Increment 3a fifty-one (the prior forty-seven plus `ConsoleOp`,
   `console_resp`, `itree_bind` and `resp_coproduct`), `Decimal`, `SocketAddress`,
   the two scoped directory types, the two scoped monotonic clock types,
-  and `Nonblocking` (`30-taxonomy §4`). `DirectoryHandle`
+  `Nonblocking`, and the three scoped host-fact types (`30-taxonomy §4`).
+  `DirectoryHandle`
   keeps its constructor private; `DirectoryProgress` exposes only qualified
   cases (§38 §1.14). This is the ambiently nameable checked-identity roster,
   not a roster of types. `Top`
@@ -511,6 +514,9 @@ is a **surface error** (`24`) — it never reaches the kernel:
   bare `InL`, `InR`, and `MkInstant` are not reserved by those families.
   `MonotonicInstant.MkMonotonicInstant` and `Deadline.MkDeadline` likewise
   resolve at their exact checked IDs, not as bare B names (§38 §1.15).
+  The same rule gives `SystemNames.MkSystemNames`,
+  `SystemProcessors.MkSystemProcessors`, and
+  `ProcessIdentity.MkProcessIdentity` (§38 §1.17).
   `ITree` is scoped: `ITree.Ret` and `ITree.Vis` resolve to the unchanged
   checked constructor IDs; bare `Ret` and `Vis` are not reserved and
   may be bound by other source declarations under ordinary non-B rules.

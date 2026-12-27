@@ -254,7 +254,7 @@ claim with no conformance case is a claim no one can rely on
   count bounds, and `Unsupported` when the kernel source is unavailable.
 - `surface/ffi-io/seed-system-host-facts.md` — RT-HOST-FACTS-OF-THE-SYSTEM
   `38 §1.17`: ordered raw system names, fresh affinity counts, process IDs
-  and group order, typed host refusal, and the `System` effect-row boundary.
+  and group order, exact `EPERM` mapping, and the `System` effect-row boundary.
 - `surface/ffi-io/seed-nonblocking-socket.md` — PX12 Inc A `38 §1.13.4`:
   receive, accept and datagram outcomes; stream and datagram send backpressure;
   stream EOF and datagram bounds for zero windows; blocking-socket behavior;

@@ -44,6 +44,13 @@ These are authored expectations, not execution results.
   The first count initially equals the original mask cardinality and then
   equals one. The second count equals the independently observed configured
   count on both calls and is greater than one.
+- controls: At the raw configured-count boundary, keep a successful
+  affinity read of one processor fixed and supply `2`, `0`, and `-1`
+  as separate `sysconf(_SC_NPROCESSORS_CONF)` results. Drive the actual
+  operation and check that `2` gives
+  `Ok (SystemProcessors.MkSystemProcessors 1 2)` and both values below one
+  give `Err IOError.Unsupported`, without a partial answer. The fixture
+  supplies raw readings, not a final reply.
 - why: a configured count used as the available count fails the second
   observation; a count cached across calls also fails it. An unaffected
   configured count controls that the change was to the calling thread.
@@ -65,22 +72,30 @@ These are authored expectations, not execution results.
 - controls: At the answer-construction boundary, supply three distinct
   values in `getresuid` order (real 101, effective 202, saved 303), three
   distinct group IDs in `getresgid` order (real 404, effective 505, saved
-  606), and supplementary IDs `[808, 707]` in that order. The answer has
-  fields `101`, `202`, `404`, `505`, `[808, 707]`. This control does not
-  require the test process to change its credentials.
+  606), and supplementary IDs `[808, 707]` in that order. In each lane,
+  drive two calls to the real operation in one process with these raw
+  readings supplied at the host boundary. After the first reply, change
+  only the effective user reading to 203; the second call must return
+  that value. Record that both calls read the user IDs, group IDs, and
+  supplementary list. The replies have fields
+  `101, 202, 404, 505, [808, 707]` and
+  `101, 203, 404, 505, [808, 707]`, respectively. Inject only the raw host
+  readings, not the constructed reply; no credential change is needed.
 - why: a live user's real and effective IDs can coincide. That live
   observation alone does not distinguish swapped IDs or the saved ID.
+  Reusing the first answer would report 202 rather than 203.
 
-### surface/ffi-io/system-names-propagates-host-permission-denial
+### surface/ffi-io/system-names-preserves-host-eperm
 
 - promise class: durable host-error invariant.
+- spec: §38 §1.8(4) and §1.17.
 - given: In each lane, run a client that calls `system_names` with a
   system-call filter scoped to the fixture that makes `uname` fail with
   `EPERM`. Observe the operation's reply, not a refusal of the program
   by the launcher. Compare with the identical client without that denial.
-- expect: The filtered call returns `Err IOError.PermissionDenied`, not
-  `Ok` with empty, partial or default fields. The unfiltered call returns
-  the five host fields as in the names case.
+- expect: The filtered call returns `Err (IOError.Other 1)`, not
+  `PermissionDenied` or `Ok` with empty, partial or default fields. The
+  unfiltered call returns the five host fields as in the names case.
 - why: a host denial is an error for the whole operation, not a value
   for one field or a reason to fabricate a successful answer.
 

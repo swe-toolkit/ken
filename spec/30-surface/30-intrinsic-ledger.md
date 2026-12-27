@@ -1,7 +1,7 @@
 # Open intrinsic and package-surface ledger
 
 > Status: **open evidence ledger, not a floor-membership witness**. The
-> normative fifty-eight-identity prelude and its exact
+> normative sixty-one-identity prelude and its exact
 > constructor/companion closure are `30-taxonomy §4`; resolution and
 > protected names are `33 §3.3`.
 > This ledger alone cannot admit another member or change `trusted_base()`.
@@ -106,6 +106,7 @@ constructor still has the same checked parent and `GlobalId`.
 | `ResourceBodyResult`, `ResourceBracketResult` (package) | Yes if later admitted | Both are source-promised and unkeyed: they stay outside B; qualification here is not an admission. |
 | `Instant` (current floor) | Yes | `Instant.MkInstant` names the exact checked clock constructor without reserving bare `MkInstant`. |
 | `MonotonicInstant` (floor) | Yes | The checked reading constructor resolves only as `MonotonicInstant.MkMonotonicInstant`, not bare `MkMonotonicInstant`. |
+| `SystemNames`, `SystemProcessors`, `ProcessIdentity` (floor) | Yes | Their constructors resolve only as the exact qualified paths in §38 §1.17; the operation names require package imports. |
 | `Deadline` (floor) | Yes | The checked deadline constructor resolves only as `Deadline.MkDeadline`, not bare `MkDeadline`. |
 | `ITree` (current floor) | Yes | The whole checked `Ret`/`Vis` family is reachable as `ITree.Ret`/`ITree.Vis`; bare `Ret`/`Vis` are free for source declarations, not reserved or renamed. |
 | `ConsoleStream` (floor) | Yes | The complete checked console-selector family uses only `ConsoleStream.Stdin`, `ConsoleStream.Stdout` and `ConsoleStream.Stderr` in source; bare leaves and generic `Stream` are not reserved. |
@@ -237,6 +238,9 @@ alone reserves a name.
 | `Instant` (floor, scoped) | Source names the canonical clock-response result (`36 §1.1`); the native clock response keys its checked `MkInstant` constructor and exact `Instant` parent. |
 | `MkInstant` (qualified floor constructor) | `CanonicalRuntimeRoles::mk_instant` selects the checked `Instant` constructor; only `Instant.MkInstant` resolves, not bare `MkInstant`. |
 | `MonotonicInstant` (floor, scoped) | Source names and inspects the reading (§38 §1.15). Native response construction and the deadline operand reader key the exact checked `MonotonicInstant.MkMonotonicInstant` and its parent. |
+| `SystemNames`, `SystemProcessors`, `ProcessIdentity` (floor, scoped) | Replies use the exact checked constructors; source names and inspects the results (§38 §1.17). |
+| `MkSystemNames`, `MkSystemProcessors`, `MkProcessIdentity` (qualified floor constructors) | Exact response constructor IDs under `SystemNames`, `SystemProcessors`, and `ProcessIdentity`, respectively. |
+| `system_names`, `system_processors`, `process_identity` (package) | `Capability.System.Host` exports the checked operations, not bare floor names (§38 §1.17). |
 | `Deadline` (floor, scoped) | Source constructs the sleep operand (§38 §1.15). Native seat lowering keys the exact checked `Deadline.MkDeadline` and its parent. |
 | `CreatePolicy` (floor, scoped) | Source selects public `WriteFile` creation semantics (`38 §1.3.1`); the native interpreter reads its three exact constructor IDs. Source cases use `CreatePolicy.C`, with no type rename. |
 | `CreateNew` (qualified floor constructor) | Exact-ID native policy reader; source `CreatePolicy.CreateNew`, not bare. The native suffix reader still sees the unchanged `CreatePolicy::CreateNew` artifact leaf. |
@@ -335,7 +339,8 @@ fifty-one, giving fifty-two counted identities; PX11's `SocketAddress`
 (`38 §1.13`) then gives fifty-three. ABI-S2's `DirectoryHandle` and
 `DirectoryProgress` (`38 §1.14`) give fifty-five. `MonotonicInstant` and
 `Deadline` (`38 §1.15`) give fifty-seven. PX12-NONBLOCKING Inc A adds
-`Nonblocking` (`38 §1.13.4`), giving fifty-eight. Their floor spellings
+`Nonblocking` (`38 §1.13.4`), giving fifty-eight. The three scoped host-fact
+types (§38 §1.17) give sixty-one. Their floor spellings
 are protected; scoped case leaves and bare `get`, `put` and `bind` do not
 enter B through the checked operations. The package-home roster's
 Increment 3a target has ninety-six rows: the eighty-one at its base,

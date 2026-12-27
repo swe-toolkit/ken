@@ -359,22 +359,24 @@ These four admissions allocate no new checked identity and add no
 checked `host_bind` and related wrappers without admitting their
 `FSOp`, `AmbientOp`, `fs_resp` or `ambient_resp` internals.
 
-Thus the closed **floor-identity roster** has fifty-eight names: the exact
+Thus the closed **floor-identity roster** has sixty-one names: the exact
 checked identities source may name without an import, not a type
 roster. **`{Auth, Bool, Bottom, BufferSpan, Char, ChildExit,
 ConsoleOp, ConsoleStream, Coproduct, CreatePolicy, Deadline, Decimal,
 DirEntry, DirectoryHandle, DirectoryProgress, Equal, ExitCode, FileError, FileKind,
 FileMetadata, FileOperation, HostIO,
 IOError, ITree, Instant, List, MappingProt, MonotonicInstant, Nat, Nonblocking,
-Option, Pair, ProcessInput, Prod, ProgramCaps, Prop, Proved, ReadProgress,
+Option, Pair, ProcessIdentity, ProcessInput, Prod, ProgramCaps, Prop,
+Proved, ReadProgress,
 ReadResult, ResourceError, ResourceKind, ResourceOpenMode, Result,
-SocketAddress, StateOp, Top, TransferCount, Unit, Utf8Error, WriteProgress,
+SocketAddress, StateOp, SystemNames, SystemProcessors, Top, TransferCount,
+Unit, Utf8Error, WriteProgress,
 console_resp, eqChar, itree_bind, resp_coproduct, resp_state,
 run_state, state_get, state_put}`**. The prior forty-seven identities,
 `ConsoleOp`, `console_resp`, `itree_bind` and `resp_coproduct` are
 re-checked; floor admission alone adds no postulate or `trusted_base()`
 entry. Their qualified constructors and the Pair companions are
-separate from this 58-name count. These identities are not all types:
+separate from this 61-name count. These identities are not all types:
 `Top` and `Bottom` are proposition constants, `Proved` is a proof
 binding, `HostIO` a type-level function, and `console_resp`, `eqChar`,
 `itree_bind`, `resp_coproduct`, `resp_state`, `run_state`, `state_get`
@@ -425,7 +427,10 @@ their exact checked constructor IDs, whereas bare `InL`, `InR` and
 `MkInstant` do not enter B. `MonotonicInstant` and `Deadline` likewise
 admit only `MonotonicInstant.MkMonotonicInstant` and `Deadline.MkDeadline`
 at their exact checked IDs; bare `MkMonotonicInstant` and `MkDeadline`
-do not enter B. `ITree` is scoped as a complete family:
+do not enter B. The three host-fact types likewise expose only
+`SystemNames.MkSystemNames`, `SystemProcessors.MkSystemProcessors`, and
+`ProcessIdentity.MkProcessIdentity` (§38 §1.17), not the bare leaves.
+`ITree` is scoped as a complete family:
 `ITree.Ret` and `ITree.Vis` retain their exact constructor IDs, while
 bare `Ret` and `Vis` do not enter B and may be bound by source.
 `ConsoleStream` is scoped as a complete family: only the type name
@@ -553,9 +558,10 @@ PX12-NONBLOCKING Inc A admits `Nonblocking` by the same two-witness rule
 constructors by ID, and source independently needs the family to name
 the result and distinguish completion from would-block. The Stream and
 Datagram package re-exports carry that same scoped identity; neither
-adds a floor name. With this admission alongside `Decimal`,
-`SocketAddress`, the two directory families and the two monotonic clock
-types, the floor is the fifty-eight-identity set above.
+adds a floor name. `SystemNames`, `SystemProcessors`, and `ProcessIdentity`
+meet the same two-witness rule (§38 §1.17): host replies select their exact
+checked constructors, and source needs the types to name and inspect the
+answers. They bring the floor to the sixty-one-identity set above.
 Until D0 proves both witness clauses for another candidate, that candidate
 has no new ambient availability.
 `BufferWindow`, `ResourceBodyResult`, `ResourceBracketResult`, the `FS`
@@ -658,6 +664,9 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `resp_state` | B | Checked `(s : Type) → StateOp s → Type` response operation, not a constructor; no H row. |
 | `ReadResult` | B | Scoped checked Console-read reply family, no H row. |
 | `host_clock` | H | `Capability.Process.Exit` with HostIO lifts. |
+| `system_names` | H | Import from `Capability.System.Host` (§38 §1.17). |
+| `system_processors` | H | Import from `Capability.System.Host` (§38 §1.17). |
+| `process_identity` | H | Import from `Capability.System.Host` (§38 §1.17). |
 | `read` | H | `Capability.Console.Text` with `write`. |
 | `wall_now` | H | `Capability.Time.WallClock` with clock helpers. |
 | `writeAll` | H | `Capability.System.IO` with positioned transfer operations. |
@@ -816,7 +825,10 @@ PX11 then adds `SocketAddress` (`38 §1.13`), yielding fifty-three.
 ABI-S2 adds the two directory families (`38 §1.14`), yielding fifty-five.
 RT-CLOCK-OP-NATIVE-PROMOTION adds `MonotonicInstant` and `Deadline`
 (`38 §1.15`), yielding fifty-seven. PX12-NONBLOCKING Inc A adds
-`Nonblocking` (`38 §1.13.4`), yielding fifty-eight.
+`Nonblocking` (`38 §1.13.4`), yielding fifty-eight. Host system facts
+(§38 §1.17) add three scoped types, yielding sixty-one, and three separate
+H operation rows in `Capability.System.Host`; the historical H counts
+above do not include them.
 The prior forty were delivered before Increment 3a; `ReadResult`,
 `FileMetadata`, `FileKind`, `DirEntry`, `FileOperation`, `StateOp` and
 `ConsoleOp` require complete scoped constructor families and source-path

@@ -6,7 +6,8 @@ that includes a host-family label and a host-operation label. Since rows compare
 labels by name, accepting a same-named space would charge or discharge its
 operations as the host effect. The space declaration is refused instead.
 
-The host-family labels are `Console`, `Clock`, `Entropy`, `FS`, and `Process`.
+The host-family labels covered here are `Console`, `Clock`, `Entropy`, `FS`,
+`Process`, and `System`.
 Host-operation labels come from the host operation inventory; `FsOpen` and
 `ResourceRelease` are representative values. The conformance population for
 that arm is the inventory's operation-label set, not a second hand-maintained
@@ -33,8 +34,9 @@ Architect's AC-0 ruling. No official conformance runner result is claimed.
   ```
 
   For the refusal arms, use the same declarations and body, changing `Other`
-  consistently to one of `Console`, `Clock`, `Entropy`, `FS`, or `Process`.
-  The space need not be called by another declaration.
+  consistently to one of `Console`, `Clock`, `Entropy`, `FS`, `Process`,
+  or `System`. The `space System` variant keeps the same ordinary-space
+  control. The space need not be called by another declaration.
 - expect: the `Other` control accepts. Each host-family-name variant refuses
   at the `space` declaration with `SpaceNameIsEffectLabel` (`E0088`), naming
   the reserved label. This holds even when the space is otherwise unused.

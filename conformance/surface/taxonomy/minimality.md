@@ -25,7 +25,7 @@ table proves nothing):
 **Method and evidence boundary.** The historical primitive, Pair, and early
 floor claims retain their grounded witnesses against landed code
 (`prelude.rs`/`numbers.rs`/`bytes.rs` @ `b97ca5c`, the kernel). The exact
-current floor is a normative 58-name target with source-resolution
+current floor is a normative 61-name target with source-resolution
 expectations; its newer identities and `trusted_base()` relation are not
 measured by this authored, unexecuted seed. The full *elaboration* witness (each
 demoted definition kernel-checks in the stated sort and `trusted_base()`
@@ -34,8 +34,8 @@ shrinks by exactly the named ids) is **ES2's build-verification**, a separate
 historical evidence, not a substitute for that execution.
 
 PX12-SIGNALFD adds `ResourceKind.SignalClaim` as the fourteenth scoped
-constructor path; it does not change the 58-name floor-identity count, because
-constructor paths are separate from that roster. This follows Architect AC-0
+constructor path; it did not change the then-current 58-name floor count,
+because constructor paths are separate from that roster. This follows Architect AC-0
 `evt_3rtqj6cb0hpae` and reviewed Spec child
 `b15902e210af1a050c6dfeb558b8f0538d56b254` (`evt_4r87enpyvd1aj`) on the
 assigned base. It is not a measurement of this authored seed.
@@ -126,13 +126,14 @@ Neither arm is a catch-all (`64 §1`).
 | **`console_resp`** | internal provision: dependent Console response required by direct trees (`36 §2.1`) | exact checked operation with four constructor-specific reductions. |
 | **`itree_bind`** | internal provision: direct State and composed-tree sequencing (`36 §4.5`) | the specific floor spelling resolves to the captured checked sequencing identity; Strict bare `bind` stays unreserved. |
 | **`resp_coproduct`** | internal provision: direct composed-effect response (`36 §2.3`, §4.5.7) | exact checked response operation for both coproduct injections. |
+| **`SystemNames`, `SystemProcessors`, `ProcessIdentity`** | internal provision: host reifies the exact checked replies; source names and inspects the three answers (`38 §1.17`) | each type has one qualified constructor, with no bare leaf reserved. |
 | **`Ω` (kernel-only)** | kernel syntax: no-overflow propositions land in `Ω₀` | **kernel-provided** (the strict-prop universe, `16 §1`) — a kernel built-in referenced directly, not a surface prelude binding. |
 
 The signature arm closes to exactly **`{Auth, Bool, Char, List, Option,
-ResourceKind, Result, Utf8Error}`**. The current 58-name target has these eight
-signature identities and 50 internally provisioned identities, including
+ResourceKind, Result, Utf8Error}`**. The current 61-name target has these eight
+signature identities and 53 internally provisioned identities, including
 `DirectoryHandle`, `DirectoryProgress`, `SocketAddress`, `MonotonicInstant`,
-`Deadline`, `Nonblocking`, operations and scoped families; the exact roster
+`Deadline`, `Nonblocking`, and the three host-fact types; the exact roster
 and membership witnesses are listed in the AC2 case below. The earlier
 32-name table is a superseded snapshot, not a current
 measurement. Its milestones remain historical: the original fifteen were
@@ -187,11 +188,11 @@ possession.
   the public primitive-signature and internal-provision contract, including the
   `eqChar` comparator operation
 - spec: `30-taxonomy §4`; `33 §3.3`; `39 §2.0`; `38 §1.11.1–§1.11.2`,
-  `§1.13.4`; `37 §2.5`
+  `§1.13.4`, `§1.17`; `37 §2.5`
 - given: in a fresh `ElabEnv`, walk the type term of **every**
   `Decl::Primitive`, collecting each referenced `GlobalId` whose declaration is
   `Decl::Inductive` or checked `Decl::Transparent`. Independently record the
-  `GlobalId` and actual declaration kind for each name in the 58-name
+  `GlobalId` and actual declaration kind for each name in the 61-name
   floor-identity roster, keeping type-forming identities distinct from the
   `Top`/`Bottom` proposition constants, the `Proved : Top` proof binding, and
   the `eqChar` comparator operation. Record `eqChar`'s exact ID and checked
@@ -235,8 +236,9 @@ possession.
   ResourceOpenMode,
   StateOp, Top, TransferCount, Unit, WriteProgress, console_resp, eqChar,
   itree_bind, resp_coproduct, resp_state, run_state, state_get, state_put,
-  DirectoryHandle, DirectoryProgress, MonotonicInstant, Deadline}
-  closes the exact 58-name floor roster. `ConsoleStream` is an inductive
+  DirectoryHandle, DirectoryProgress, MonotonicInstant, Deadline,
+  SystemNames, SystemProcessors, ProcessIdentity}
+  closes the exact 61-name floor roster. `ConsoleStream` is an inductive
   type; `eqChar` is an operation, and `Decimal` is a checked transparent
   compiler-bootstrap type. None is a primitive-signature type. `Proved` has
   type `Top` and is a proof binding, not a type former.
@@ -249,8 +251,11 @@ possession.
   `DirectoryProgress.DirectoryEnd`; `DirectoryHandle`'s constructor and
   raw-resource projection remain private. `MonotonicInstant.MkMonotonicInstant`
   and `Deadline.MkDeadline` are the full constructor paths for their types;
-  bare `MkMonotonicInstant` and `MkDeadline` are not reserved.
-  `ReadProgress.ReadSome`,
+  bare `MkMonotonicInstant` and `MkDeadline` are not reserved. The three
+  host-fact types expose exactly `SystemNames.MkSystemNames`,
+  `SystemProcessors.MkSystemProcessors`, and
+  `ProcessIdentity.MkProcessIdentity`, each with its exact parent and no
+  bare reservation. `ReadProgress.ReadSome`,
   `ReadProgress.ReadEof`, `WriteProgress.Wrote`,
   `Nonblocking.Completed`, `Nonblocking.WouldBlock`,
   `ResourceOpenMode.ResourceRead`, `ResourceOpenMode.ResourceMetadata`,
@@ -291,7 +296,7 @@ possession.
   `ConsoleStream.Stderr`; each bare leaf is refused against its qualified
   control, and only the `ConsoleStream` type name enters the roster.
   Unqualified `SpawnPlan` remains the separate pure plan type, outside the
-  58-name floor roster and not a bare constructor. Its type use accepts on all
+  61-name floor roster and not a bare constructor. Its type use accepts on all
   roots entrypoints only through the explicit selective `SpawnPlan` import;
   omitting it while retaining the qualified module import refuses with
   `UnboundName(SpawnPlan)`. The value-position pair in
@@ -304,7 +309,7 @@ possession.
   parent qualifies. The separate companion set is exactly
   `{mk_pair, pair_fst, pair_snd}`, and every companion type references the exact
   Pair id. Installing the floor changes neither the declaration count nor
-  allocator position. None of the 58 roster identities, constructor identities,
+  allocator position. None of the 61 roster identities, constructor identities,
   or Pair-companion identities enters `trusted_base()`. The two directory
   types and two clock types reuse their exact checked pre-source identities.
 - controls: prove both equality directions with compile-preserving mutations.
@@ -321,7 +326,7 @@ possession.
   source-need witness; a selected `reg_*` grep omits primitive signatures
   registered by another helper, and spelling cannot establish constructor
   parentage.
-- **TARGET, not measured here:** the current floor is the exact 58-name set
+- **TARGET, not measured here:** the current floor is the exact 61-name set
   above with its complete parent-derived constructor closure. The later floor
   additions, including PX12, have authored companion seeds; this artifact
   makes no local test or official conformance-runner claim for them.
@@ -452,15 +457,16 @@ ordinary data representation.
   hidden-built-in (§C, none found; the floor named).
 - **AC2** (prelude closed by the two-arm rule): §B specifies the traversal of
   every primitive type and the exact identity/origin witnesses. Its current
-  roster has eight signature identities and 50 internal-provision identities:
+  roster has eight signature identities and 53 internal-provision identities:
   `{Nat, Pair, Decimal}`, five proposition/equality names,
   five entrypoint-ABI names, three effect/clock names, `ITree`,
   `ConsoleStream`, `eqChar`, six original FS/resource names, `SocketAddress`,
   five earlier scoped families, three State operations, seven additional scoped
   families, four checked operations, `DirectoryHandle`, `DirectoryProgress`,
-  `MonotonicInstant`, `Deadline`, and `Nonblocking`. This is the 58-name target,
-  including Pair's separate three companion bindings and the full
-  constructor closure.
+  `MonotonicInstant`, `Deadline`, `Nonblocking`, `SystemNames`,
+  `SystemProcessors`, and `ProcessIdentity`. This is the 61-name target,
+  with Pair's three companion bindings and the full constructor closure
+  accounted for separately.
   These are corpus expectations, not execution results for the later floor
   additions, including PX12; source-route controls are specified
   in `seed-modules.md` and `seed-strict-package-homes.md`. The `OrdResult`
