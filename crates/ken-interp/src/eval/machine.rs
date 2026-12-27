@@ -258,7 +258,7 @@ impl<'a> ElimCx<'a> {
     }
 
     /// The deferred W-style IH for a Π-shaped recursive position.
-    fn ih_closure(&self, rec_field: EvalVal, nb: usize) -> EvalVal {
+    fn ih_closure(&self, rec_field: EvalVal, nb: usize, lift: Option<IhLift>) -> EvalVal {
         let (level_args, params, motive, methods) = match &self.source {
             ElimSource::Ih(spec) => (
                 spec.level_args.clone(),
@@ -284,7 +284,7 @@ impl<'a> ElimCx<'a> {
             motive,
             methods,
             ih_env: self.env.clone(),
-            nb,
+            field: Rc::new(IhField { nb, lift }),
             applied: Rc::new(Vec::new()),
         }
     }
@@ -387,6 +387,8 @@ enum Kont<'a> {
     LetBody(Rc<Env>, TermRef<'a>),
     /// The value is the scrutinee of this eliminator.
     Elim(ElimCx<'a>),
+    /// The value is what a function-valued recursive field answered.
+    Lift(ElimCx<'a>, IhLift),
     Refl,
     /// The value is a type. With it, whether a type was being evaluated
     /// around it.
@@ -889,12 +891,12 @@ fn apply_step<'a>(
             motive,
             methods,
             ih_env,
-            nb,
+            field,
             applied,
         } => {
             let mut applied2 = (*applied).clone();
             applied2.push(arg);
-            if applied2.len() >= nb {
+            if applied2.len() >= field.nb {
                 let cx = ElimCx {
                     env: ih_env,
                     fam,
@@ -905,8 +907,12 @@ fn apply_step<'a>(
                         methods,
                     })),
                 };
-                // Thread the branch arguments into the field, then fold.
-                stack.push(Kont::Elim(cx));
+                // Thread the branch arguments into the field, then fold what
+                // it answers, or the children in it.
+                stack.push(match &field.lift {
+                    None => Kont::Elim(cx),
+                    Some(lift) => Kont::Lift(cx, lift.clone()),
+                });
                 stack.push(Kont::ApplyEach(applied2.into_iter()));
                 return Ctl::Return((*rec_field).clone());
             }
@@ -918,7 +924,7 @@ fn apply_step<'a>(
                 motive,
                 methods,
                 ih_env,
-                nb,
+                field,
                 applied: Rc::new(applied2),
             }
         }
@@ -1214,11 +1220,14 @@ fn lift_step<'a>(
             Ctl::Elim(cx, value)
         }
         RecursiveShape::Pi { domains, body } => {
-            if matches!(body.as_ref(), RecursiveShape::Direct { .. }) {
-                Ctl::Return(cx.ih_closure(value, domains.len()))
-            } else {
-                Ctl::Return(EvalVal::Neutral)
-            }
+            let lift = match body.as_ref() {
+                RecursiveShape::Direct { .. } => None,
+                body => Some(IhLift {
+                    shape: Rc::new(body.clone()),
+                    sort,
+                }),
+            };
+            Ctl::Return(cx.ih_closure(value, domains.len(), lift))
         }
         RecursiveShape::Sigma { domain, codomain } => {
             let EvalVal::Pair { fst, snd } = value else {
@@ -1278,6 +1287,29 @@ fn lift_step<'a>(
             )
         }
     }
+}
+
+/// `host`, the shape of a container's own recursive field, with `leaf` in place
+/// of each occurrence of the container. The kernel's evidence for such a field
+/// is the container's own recursive result (`single_all_lift_term`): for
+/// `Nat → L a` a function that lifts the `L a` it is answered. `None` for a
+/// container inside a container: the kernel admits no host with such a field.
+/// The terms in `leaf` are not moved under the binders of a `Pi`: the lift reads
+/// which positions recur, never those terms.
+fn with_leaf(host: &RecursiveShape, leaf: &RecursiveShape) -> Option<RecursiveShape> {
+    let boxed = |shape: &RecursiveShape| with_leaf(shape, leaf).map(Box::new);
+    Some(match host {
+        RecursiveShape::Direct { .. } => leaf.clone(),
+        RecursiveShape::Pi { domains, body } => RecursiveShape::Pi {
+            domains: domains.clone(),
+            body: boxed(body)?,
+        },
+        RecursiveShape::Sigma { domain, codomain } => RecursiveShape::Sigma {
+            domain: match domain { Some(shape) => Some(boxed(shape)?), None => None },
+            codomain: match codomain { Some(shape) => Some(boxed(shape)?), None => None },
+        },
+        RecursiveShape::Former { .. } => return None,
+    })
 }
 
 /// The `Former` lift's work, in the recursive evaluator's order. The first
@@ -1342,10 +1374,13 @@ fn former_plan(
                 Some(recursive) if matches!(&recursive.shape, RecursiveShape::Direct { .. }) => {
                     whole.get_or_insert_with(|| Rc::new(shape.clone())).clone()
                 }
-                Some(_) => {
-                    ops.push(FormerOp::Abort);
-                    return ops;
-                }
+                Some(recursive) => match with_leaf(&recursive.shape, shape) {
+                    Some(evidence) => Rc::new(evidence),
+                    None => {
+                        ops.push(FormerOp::Abort);
+                        return ops;
+                    }
+                },
                 None => argument_rc
                     .get_or_insert_with(|| Rc::new(argument_shape.clone()))
                     .clone(),
@@ -1460,6 +1495,7 @@ fn resume<'a>(
         }
         Kont::LetBody(env, body) => Ctl::Eval(extend(&env, value), body),
         Kont::Elim(cx) => Ctl::Elim(cx, value),
+        Kont::Lift(cx, IhLift { shape, sort }) => Ctl::Lift(cx, shape, value, sort),
         Kont::Refl => Ctl::Return(EvalVal::ReflVal {
             ty: Rc::new(value.clone()),
             val: Rc::new(value),

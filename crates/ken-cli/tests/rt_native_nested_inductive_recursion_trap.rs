@@ -211,3 +211,27 @@ fn te_nonrecursive_tree_control_executes() {
 fn tf_nonnested_recursion_control_executes() {
     assert_native_parity("tf.ken", 12);
 }
+
+// SOURCE: spec/40-runtime/42-evaluation.md §3.3 (an arm receives a lifted result
+// for each nested argument) and spec/10-kernel/14-inductive.md §3.2.
+// Promise class: durable invariant. MEASURED: one program folds five trees whose
+// container answers the rest of itself from a function field before the child,
+// after it, from two such fields, or holds it in a pair; the fifth also reads
+// the result of the rest that the function answers. `ken run` and the native
+// program end with the same five numbers. CLAIMED: a child's result does not
+// depend on the shape of the other recursive fields beside it. THE GAP: the
+// trees are written in the program; native code cannot yet compute such a
+// result for a tree built from the input.
+#[test]
+fn a_childs_result_beside_a_function_field_matches_native() {
+    assert_native_parity_with(
+        "function_field.ken",
+        &[
+            (&[], 1),
+            (&["a"], 2),
+            (&["a", "b"], 3),
+            (&["a", "b", "c"], 4),
+            (&["a", "b", "c", "d"], 5),
+        ],
+    );
+}

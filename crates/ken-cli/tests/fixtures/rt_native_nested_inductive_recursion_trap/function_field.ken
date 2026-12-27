@@ -1,0 +1,74 @@
+program capabilities FS APartial
+
+import Capability.Process.Exit (host_pure)
+
+-- A tree whose node holds a container, and the container's cell holds a child
+-- beside the rest of the container. The rest is not a plain field here: it is
+-- answered by a function, or it stands in a pair. Each fold reads the result of
+-- the child, and the last one also the result of the rest that is answered.
+fn plus (a : Nat) (b : Nat) : Nat = match a { Zero ↦ b; Suc m ↦ Suc (plus m b) }
+
+data Before a = BeforeEnd | BeforeCell (Nat → Before a) a
+data Early = EarlyLeaf Nat | EarlyNode (Before Early)
+
+fn early (t : Early) : Nat =
+  match t { EarlyLeaf n ↦ n; EarlyNode c ↦ match c { BeforeEnd ↦ Zero; BeforeCell next x ↦ recursive result for x } }
+
+data After a = AfterEnd | AfterCell a (Nat → After a)
+data Late = LateLeaf Nat | LateNode (After Late)
+
+fn late (t : Late) : Nat =
+  match t { LateLeaf n ↦ n; LateNode c ↦ match c { AfterEnd ↦ Zero; AfterCell x next ↦ recursive result for x } }
+
+data Twice a = TwiceEnd | TwiceCell (Nat → Twice a) (Nat → Bool → Twice a) a
+data Two = TwoLeaf Nat | TwoNode (Twice Two)
+
+fn two (t : Two) : Nat =
+  match t { TwoLeaf n ↦ n; TwoNode c ↦ match c { TwiceEnd ↦ Zero; TwiceCell f g x ↦ recursive result for x } }
+
+data Paired a = PairedEnd | PairedCell ((n : Nat) × Paired a) a
+data Joined = PairLeaf Nat | PairNode (Paired Joined)
+
+fn pair (t : Joined) : Nat =
+  match t { PairLeaf n ↦ n; PairNode c ↦ match c { PairedEnd ↦ Zero; PairedCell p x ↦ recursive result for x } }
+
+fn along (t : Early) : Nat =
+  match t {
+    EarlyLeaf n ↦ n;
+    EarlyNode c ↦
+      match c {
+        BeforeEnd ↦ Zero;
+        BeforeCell next x ↦ plus (recursive result for x) ((recursive result for next) (Suc Zero))
+      }
+  }
+
+const three : Nat = Suc (Suc (Suc Zero))
+
+-- The rest of the container is one more cell, but only for the argument one.
+fn rest (n : Nat) : Before Early =
+  match n { Zero ↦ BeforeEnd Early; Suc _ ↦ BeforeCell Early (λ_. BeforeEnd Early) (EarlyLeaf (Suc Zero)) }
+
+fn row (n : Nat) : Nat =
+  match n {
+    Zero ↦ early (EarlyNode (BeforeCell Early (λ_. BeforeEnd Early) (EarlyLeaf (Suc Zero))));
+    Suc a ↦ match a {
+      Zero ↦ late (LateNode (AfterCell Late (LateLeaf (Suc (Suc Zero))) (λ_. AfterEnd Late)));
+      Suc b ↦ match b {
+        Zero ↦ two (TwoNode (TwiceCell Two (λ_. TwiceEnd Two) (λ_. λ_. TwiceEnd Two) (TwoLeaf three)));
+        Suc c ↦ match c {
+          Zero ↦ pair (PairNode (PairedCell Joined (Zero, PairedEnd Joined) (PairLeaf (Suc three))));
+          Suc _ ↦ along (EarlyNode (BeforeCell Early rest (EarlyLeaf (Suc three))))
+        }
+      }
+    }
+  }
+
+fn int_of (n : Nat) : Int = match n { Zero ↦ 0; Suc m ↦ add_int (int_of m) 1 }
+
+fn count (args : List Bytes) : Nat = match args { Nil ↦ Zero; Cons _ more ↦ Suc (count more) }
+
+fn main (input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
+  match input {
+    MkProcessInput args _ _ ↦
+      host_pure APartial ExitCode (ExitCode.Failure (int_to_uint8_raw (int_of (row (count args)))))
+  }
