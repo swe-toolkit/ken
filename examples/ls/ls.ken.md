@@ -662,6 +662,8 @@ proc write_failed (cause : IOError) : HostIO APartial ExitCode visits [Console] 
   these two apart, but it does not follow a link, so it succeeds on a link that
   leads through a file. Opening the operand with
   `ResourceOpenMode.ResourceMetadata` follows the link and fails on both.
-- **The native build.** `ken native-build` was stopped after 20 minutes, with no
-  program and no refusal, as with `examples/head` and `examples/wc`. The cause is
-  not known. The tool runs under `ken run` and makes no native claim.
+- **The tool builds natively.** `ken native-build` took 29 s of processor time. The
+  program equals `ken run` in exit status and output for 10 command lines: no
+  operand, `.`, one and two directories, an empty one, files, both together, a
+  link, a missing name and an option. The rows of this tool's test run it under
+  `ken run` only.

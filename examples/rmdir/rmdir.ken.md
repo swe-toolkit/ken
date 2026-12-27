@@ -759,6 +759,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row.
   and the owner are in the metadata, but not who runs the program. The tool asks for
   a name inside, since only `Permission denied` is about the directory. Looking at
   `d/.` would do as well.
-- **The native build.** `ken native-build` was stopped after 20 minutes, with no
-  program and no refusal, as with `examples/ls` and `examples/chmod`. The cause is
-  not known. The tool runs under `ken run` and makes no native claim.
+- **The tool builds natively.** `ken native-build` took 27 s of processor time. The
+  program equals `ken run` in exit status and output, and in what it leaves behind,
+  for 8 command lines: `-p`, `-v`, a directory that is not empty, a missing one, a
+  file, no operand and two options it does not know. The rows of this tool's test
+  run it under `ken run` only.
