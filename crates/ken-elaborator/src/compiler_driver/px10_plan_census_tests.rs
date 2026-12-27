@@ -311,9 +311,9 @@ fn px10_argv_alternative_writer_fixture_emits_binder_field_artifacts() {
 
 #[test]
 fn px10_live_alternative_writer_returns_through_host_binder_fields() {
-    // KERNEL-UINT8: +4 planned nodes from canonical UInt8 literals in the
-    // imported catalog ahead of the site (was 791/797).
-    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 795, 801);
+    // RT-FS-CHANGE-MODE-OF-THE-ENTRY: +1 planned node, the third operand of the
+    // mode change in the FS dispatch ahead of the site (was 795/801).
+    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 796, 802);
 }
 
 /// Transition sentinel for the BC host-route population: three emitted copies
@@ -617,8 +617,9 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
         assert_region_exit_owners(
             "smoke",
             &owners,
-            // KERNEL-UINT8: +4 planned nodes, as above (was 987/1022).
-            &[(ReturnFold, 991, 12), (ReturnedVisSettlement, 991, 1026)],
+            // RT-FS-CHANGE-MODE-OF-THE-ENTRY: +1 planned node, as above (was
+            // 991/1026).
+            &[(ReturnFold, 992, 12), (ReturnedVisSettlement, 992, 1027)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -646,9 +647,10 @@ fn px10_argv_below_process_gate_emits_binder_field_artifacts() {
 
 #[test]
 fn px10_g_erasure_argv_returns_through_host_binder_fields() {
-    // LANG-NATIVE-ARGUMENT-EVALUATED-ONCE: -20 planned nodes ahead of the site,
-    // a repeated argument that is no longer copied (was 1708/1714).
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1688, 1694);
+    // RT-FS-CHANGE-MODE-OF-THE-ENTRY: +2 planned nodes. This plan has the FS
+    // dispatch twice ahead of the site, and the mode change in each has a third
+    // operand (was 1688/1694).
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1690, 1696);
 }
 
 #[test]
