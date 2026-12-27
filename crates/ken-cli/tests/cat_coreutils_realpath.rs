@@ -600,6 +600,7 @@ fn each_divergence_is_as_stated() {
     let mut rows = vec![
         // GNU looks at each of these names.
         row("/usr").refuses("/usr"),
+        row("///d").refuses("///d"),
         row("/usr/bin/.. d").refuses("/usr/bin/..").prints("<W>/d"),
         row("d ../other ld")
             .refuses("../other")
@@ -619,6 +620,7 @@ fn each_divergence_is_as_stated() {
         row("--relative-to=/usr d").refuses("/usr"),
         row("--relative-base=../other d").refuses("../other"),
         // No name is looked at here, so nothing is refused.
+        row("-ms ///d").prints("/d"),
         row("-ms /usr/../lib/x away")
             .prints("/lib/x")
             .prints("<W>/away"),
