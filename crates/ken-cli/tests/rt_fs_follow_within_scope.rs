@@ -1029,6 +1029,142 @@ fn an_injected_error_of_the_text_is_the_answer() {
     }
 }
 
+/// A tree with two directories that a link's text steps back out of: `shut`,
+/// which may not be searched, and `search`, which may be searched and not read.
+/// The links to try are named after them. When dropped, both get their mode
+/// back, so that the tree can be removed.
+struct SteppedBack {
+    tree: tempfile::TempDir,
+}
+
+impl SteppedBack {
+    fn new() -> Self {
+        let made = Self {
+            tree: tempfile::tempdir().unwrap(),
+        };
+        let root = made.tree.path();
+        std::fs::write(root.join("f"), "f").unwrap();
+        for directory in ["shut", "search"] {
+            std::fs::create_dir_all(root.join(directory).join("sub")).unwrap();
+            for (link, text) in [
+                ("file", "../f"),
+                ("above", ".."),
+                ("deep", "sub/../../f"),
+                ("lost", "../gone"),
+                ("leaves", "../.."),
+            ] {
+                symlink(
+                    format!("{directory}/{text}"),
+                    root.join(format!("{directory}-{link}")),
+                )
+                .unwrap();
+            }
+        }
+        made.set_modes([0, 0o100]).unwrap();
+        made
+    }
+
+    fn set_modes(&self, modes: [u32; 2]) -> std::io::Result<()> {
+        let set = |(name, mode)| {
+            std::fs::set_permissions(self.tree.path().join(name), PermissionsExt::from_mode(mode))
+        };
+        ["shut", "search"].into_iter().zip(modes).try_for_each(set)
+    }
+}
+
+impl Drop for SteppedBack {
+    fn drop(&mut self) {
+        let back = self.set_modes([0o700; 2]);
+        assert!(back.is_ok() || std::thread::panicking(), "{back:?}");
+    }
+}
+
+/// AC-1. Promise class: durable invariant (POSIX: a `..` is looked up in the
+/// directory before it).
+///
+/// MEASURED: in both lanes, a read, the metadata of an entry, an open for metadata,
+/// the text of a link, and a write, an append and a removal, each through a link
+/// whose text steps back out of a directory that may not be searched and out of one
+/// that may. The kernel's answers to the same reads are checked first. CLAIMED: the
+/// step needs the right to search the directory it leaves, and no other right on it;
+/// the refusal comes before what follows the step, and nothing is changed. THE GAP:
+/// no mode changes while a row runs.
+#[test]
+fn a_step_back_needs_the_right_to_search_the_directory_it_leaves() {
+    const DENIED: &str = "PermissionDenied";
+    let stepped = SteppedBack::new();
+    let root = stepped.tree.path();
+    // The kernel does not stop at the root of the grant, so `leaves` is not asked.
+    for (path, expected) in [
+        ("shut-file", Err(std::io::ErrorKind::PermissionDenied)),
+        ("shut-above/f", Err(std::io::ErrorKind::PermissionDenied)),
+        ("shut-lost", Err(std::io::ErrorKind::PermissionDenied)),
+        ("search-file", Ok("f".to_owned())),
+        ("search-above/f", Ok("f".to_owned())),
+        ("search-lost", Err(std::io::ErrorKind::NotFound)),
+    ] {
+        let found = std::fs::read_to_string(root.join(path)).map_err(|error| error.kind());
+        assert_eq!(
+            found, expected,
+            "{path}: the kernel's answer; run this as an ordinary user"
+        );
+    }
+    let changed = [DENIED, " "].concat().repeat(3);
+    let programs = [
+        (
+            "read",
+            read(),
+            vec![
+                ("shut-file", DENIED),
+                ("shut-above/f", DENIED),
+                ("shut-deep", DENIED),
+                ("shut-lost", DENIED),
+                ("shut-leaves", DENIED),
+                ("search-file", "f"),
+                ("search-above/f", "f"),
+                ("search-deep", "f"),
+                ("search-lost", "NotFound"),
+                ("search-leaves", "CapabilityDenied"),
+            ],
+        ),
+        (
+            "describe",
+            describe(),
+            vec![
+                ("shut-above", "KSymlink"),
+                ("shut-above/", DENIED),
+                ("shut-above/f", DENIED),
+                ("search-above/", "KDirectory"),
+                ("search-above/f", "KFile"),
+            ],
+        ),
+        (
+            "open",
+            open_describe(),
+            vec![("shut-above", DENIED), ("search-above", "KDirectory")],
+        ),
+        (
+            "text",
+            link_text(),
+            vec![
+                ("shut-above/shut-file", DENIED),
+                ("search-above/shut-file", "shut/../f"),
+            ],
+        ),
+        (
+            "change",
+            change(),
+            vec![
+                ("shut-above/new", changed.as_str()),
+                ("search-above/new", "done done done "),
+            ],
+        ),
+    ]
+    .map(|(name, program, rows)| (name, ASKS, program, rows));
+    check_at(root, &programs);
+    assert!(!root.join("new").exists(), "a refused write made the file");
+}
+
 /// How deep the deep tree is, and how many descriptors its rows may use.
 const DEEP: usize = 1100;
 const DESCRIPTORS: libc::rlim_t = 64;

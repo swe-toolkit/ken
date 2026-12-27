@@ -122,7 +122,8 @@ pub trait LinkTreeV1 {
     fn enter(&self, directory: &Self::Dir, name: &[u8]) -> Result<Self::Dir, FileErrorCauseV1>;
 
     /// Look up `.` in `directory`, as the kernel does for a last `/.`. It
-    /// follows nothing and needs the right to search the directory.
+    /// follows nothing and needs the right to search the directory, as a `..`
+    /// that is looked up there does.
     fn own_entry(&self, directory: &Self::Dir) -> Result<Self::Dir, FileErrorCauseV1>;
 }
 
@@ -168,11 +169,17 @@ impl<D: Clone> EnteredV1<D> {
     }
 
     /// Go back for one `..`. At the root there is no way back, and the answer
-    /// is `false`. Nothing is opened until `here` needs a directory, so a run
-    /// of `..` costs one way down at most.
-    fn up(&mut self) -> bool {
-        self.open.pop_back();
-        self.names.pop().is_some()
+    /// is `false`.
+    ///
+    /// The kernel looks `..` up in the directory that is left, so that one must
+    /// be searchable. Only the directory entered last can refuse: in every
+    /// other the walk has looked up a name. So one that is no longer open is
+    /// not asked again, and a run of `..` costs one way down at most.
+    fn up<T: LinkTreeV1<Dir = D>>(&mut self, tree: &T) -> Result<bool, FileErrorCauseV1> {
+        if let Some(left) = self.open.pop_back() {
+            tree.own_entry(&left)?;
+        }
+        Ok(self.names.pop().is_some())
     }
 
     /// The directory where the walk stands. If it is no longer open, every
@@ -220,7 +227,7 @@ pub fn walk_scoped_v1<T: LinkTreeV1>(
     let mut links = 0;
     while let Some(step) = steps.pop_front() {
         let Step::Name(name) = step else {
-            if !entered.up() {
+            if !entered.up(tree)? {
                 return denied(CapabilityDeniedV1::ScopeEscape);
             }
             continue;
@@ -425,6 +432,10 @@ mod tests {
                 ("/shut", link("closed", true)),
                 ("/shut-slash", link("closed/", true)),
                 ("/shut-dot", link("closed/.//", true)),
+                ("/back", link("closed/../d/f", true)),
+                ("/above", link("closed/..", true)),
+                ("/leaves", link("closed/../..", true)),
+                ("/beside", link("d/../closed", true)),
             ]),
             sealed: "/sealed",
             files: &["/d/f"],
@@ -692,6 +703,41 @@ mod tests {
             assert_eq!(
                 walk(name, Dot, Entry, SymlinkPolicy::FollowWithinScope),
                 Ok(named("", name, true))
+            );
+        }
+    }
+
+    /// Promise class: durable invariant (POSIX: a `..` is looked up in the
+    /// directory before it).
+    ///
+    /// MEASURED: for each rule, a text that steps back out of a directory that
+    /// may not be searched, with something after it, with nothing, and with one
+    /// more `..` than there are directories, and a text that ends at that
+    /// directory. CLAIMED: the step is refused before anything after it is
+    /// looked at, and to name the directory is no step. THE GAP: the refusal is
+    /// scripted; `rt_fs_follow_within_scope` in `ken-cli` has real ones.
+    #[test]
+    fn a_step_back_looks_into_the_directory_it_leaves() {
+        use LastLinkV1::{Describe, Entry, HoldEntry, Open, OpenDescribe};
+        let refused = || Err(FileErrorCauseV1::Io(IoErrorIdentityV1::PermissionDenied));
+        for last in [Entry, HoldEntry, Describe, OpenDescribe, Open] {
+            let end = |path, suffix| walk(path, suffix, last, SymlinkPolicy::FollowWithinScope);
+            assert_eq!(end("above/d", LeafSuffixV1::None), refused(), "{last:?}");
+            assert_eq!(
+                end("beside/x", LeafSuffixV1::None),
+                Ok(named("/closed", "x", false)),
+                "{last:?}"
+            );
+            if matches!(last, Entry | HoldEntry) {
+                continue;
+            }
+            for link in ["back", "above", "leaves"] {
+                assert_eq!(end(link, LeafSuffixV1::Slash), refused(), "{last:?} {link}");
+            }
+            assert_eq!(
+                end("beside", LeafSuffixV1::Slash),
+                Ok(named("", "closed", true)),
+                "{last:?}"
             );
         }
     }
