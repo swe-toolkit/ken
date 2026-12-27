@@ -280,6 +280,33 @@ mod tests {
         assert_eq!((denied.unwrap_err().raw_os_error(), calls), (Some(libc::EPERM), 1));
     }
 
+    /// Leaves this thread with the first of its processors. The mask grows until
+    /// the kernel takes it, so any number of processors will do.
+    fn keep_one_processor() {
+        let bits = libc::c_ulong::BITS as usize;
+        let mut mask: Vec<libc::c_ulong> = vec![0; FIRST_AFFINITY_BYTES / (bits / 8)];
+        // SAFETY: the mask is writable for the length that is given.
+        while unsafe {
+            let size = std::mem::size_of_val(&mask[..]);
+            libc::sched_getaffinity(0, size, mask.as_mut_ptr().cast()) != 0
+        } {
+            let error = io::Error::last_os_error();
+            assert_eq!(error.raw_os_error(), Some(libc::EINVAL), "{error}");
+            assert!(std::mem::size_of_val(&mask[..]) < MAX_AFFINITY_BYTES, "{error}");
+            mask = vec![0; mask.len() * 2];
+        }
+        let word = mask.iter().position(|&word| word != 0).unwrap();
+        let first = mask[word] & mask[word].wrapping_neg();
+        mask.fill(0);
+        mask[word] = first;
+        // SAFETY: the mask is readable for the length that is given, and the call
+        // changes only this thread.
+        let status = unsafe {
+            libc::sched_setaffinity(0, std::mem::size_of_val(&mask[..]), mask.as_ptr().cast())
+        };
+        assert_eq!(status, 0, "{}", io::Error::last_os_error());
+    }
+
     /// Promise class: durable invariant. MEASURED: the answer before and after
     /// this thread gives up all its processors but one. CLAIMED: the system is
     /// asked at every call and nothing is kept, and the first number is that of
@@ -289,19 +316,7 @@ mod tests {
     fn a_change_of_the_processors_shows_in_the_next_answer() {
         let answers = std::thread::spawn(|| {
             let before = system_processors_v1().unwrap();
-            // SAFETY: all zeros is an empty set, and each call gets a pointer to
-            // one with its size. Only this thread is changed, and it ends here.
-            unsafe {
-                let mut set: libc::cpu_set_t = std::mem::zeroed();
-                let size = std::mem::size_of_val(&set);
-                assert_eq!(libc::sched_getaffinity(0, size, &mut set), 0);
-                let kept = (0..libc::CPU_SETSIZE as usize)
-                    .find(|&processor| libc::CPU_ISSET(processor, &set))
-                    .unwrap();
-                libc::CPU_ZERO(&mut set);
-                libc::CPU_SET(kept, &mut set);
-                assert_eq!(libc::sched_setaffinity(0, size, &set), 0);
-            }
+            keep_one_processor();
             (before, system_processors_v1().unwrap())
         });
         let (before, after) = answers.join().unwrap();

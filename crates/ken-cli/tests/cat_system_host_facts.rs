@@ -37,8 +37,8 @@ fn bounded(program: &Path, seconds: u64) -> Command {
     command
 }
 
-/// What a tool of the system prints, without the last newline.
-fn told(program: &str, argument: &str) -> String {
+/// What a tool of the system prints, octet by octet.
+fn told_octets(program: &str, argument: &str) -> Vec<u8> {
     let output = Command::new(program)
         .arg(argument)
         .env("LC_ALL", "C")
@@ -48,8 +48,19 @@ fn told(program: &str, argument: &str) -> String {
         .output()
         .unwrap();
     assert!(output.status.success(), "{program} {argument}: {output:?}");
-    let text = String::from_utf8(output.stdout).unwrap();
+    output.stdout
+}
+
+/// The numbers that a tool of the system prints, without the last newline.
+fn told(program: &str, argument: &str) -> String {
+    let text = String::from_utf8(told_octets(program, argument)).unwrap();
     text.strip_suffix('\n').unwrap().to_string()
+}
+
+/// The five names as the program writes them. `uname` too ends each one with a
+/// newline. They are octets, and a name may have a newline of its own.
+fn told_names() -> Vec<u8> {
+    ["-s", "-n", "-r", "-v", "-m"].map(|option| told_octets("uname", option)).concat()
 }
 
 /// The processors that this thread may use, by number, as the kernel lists them.
@@ -108,11 +119,15 @@ impl Lanes {
     }
 }
 
-/// The report of a run in which every call is answered.
-fn lines(output: Output) -> Vec<String> {
+/// The report of a run in which every call is answered: it must begin with these
+/// names. What follows them are lines of numbers.
+fn lines_after(names: &[u8], output: &Output) -> Vec<String> {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
-    let text = String::from_utf8(output.stdout).unwrap();
+    let rest = output.stdout.strip_prefix(names).unwrap_or_else(|| {
+        panic!("not {}: {}", names.escape_ascii(), output.stdout.escape_ascii())
+    });
+    let text = std::str::from_utf8(rest).unwrap();
     text.lines().map(str::to_string).collect()
 }
 
@@ -128,48 +143,53 @@ fn as_id_lists(effective: &str, further: &str) -> String {
 
 /// Durable invariant. MEASURED: the report of both lanes beside `uname`, `nproc`,
 /// `id` and `/proc/thread-self/status`, with the processors that this test has and
-/// again with one of them. CLAIMED: each fact is the system's, in its own place,
-/// and the first number of processors is that of the process. THE GAP: this
-/// process has equal real and effective numbers, so an exchange of those shows
-/// in the row with stated readings and not here.
+/// again with one of them, and a report with stated readings that all differ.
+/// CLAIMED: each fact is the system's, in its own place, and the first number of
+/// processors is that of the process. The machine may give two facts that are
+/// equal: the stated ones show their places all the same.
 #[test]
 fn both_lanes_report_what_the_tools_of_the_system_say() {
     let lanes = Lanes::new(REPORT);
     let usable = usable_processors();
     let installed = told("nproc", "--all");
-    // On a machine with one processor the two numbers could change places.
-    assert!(
-        usable.len() > 1 && installed.parse::<usize>().unwrap() > 1,
-        "this row needs a machine with more than one processor: {usable:?} of {installed}"
-    );
+    // With one processor, a report for the system and one for the process are equal.
+    assert!(usable.len() > 1, "this row needs more than one processor: {usable:?}");
 
-    let report = lines(lanes.agree(|_| {}));
-    let names = ["-s", "-n", "-r", "-v", "-m"].map(|option| told("uname", option));
-    let distinct: BTreeSet<_> = names.iter().collect();
-    assert_eq!(distinct.len(), names.len(), "equal names could change places: {names:?}");
-    assert_eq!(report[..5], names);
-    assert_eq!(report[5..7], [usable.len().to_string(), installed.clone()]);
+    let names = told_names();
+    let report = lines_after(&names, &lanes.agree(|_| {}));
+    assert_eq!(report[..2], [usable.len().to_string(), installed.clone()]);
     let identity = ["-ru", "-u", "-rg", "-g"].map(|option| told("id", option));
-    assert_eq!(report[7..11], identity);
-    assert_eq!(as_id_lists(&report[10], &report[11]), told("id", "-G"));
-    // One line for each name, processor count and identity, and one for the groups.
-    assert_eq!(report.len(), names.len() + 2 + identity.len() + 1);
+    assert_eq!(report[2..6], identity);
+    assert_eq!(as_id_lists(&report[5], &report[6]), told("id", "-G"));
+    // Two numbers of processors, the identity, and one line for the groups.
+    assert_eq!(report.len(), 2 + identity.len() + 1);
 
     let one = *usable.last().unwrap();
-    let restricted = lines(lanes.agree(|command| on_processor(command, one)));
-    assert_eq!(restricted[5..7], ["1".to_string(), installed]);
-    assert_eq!(restricted[..5], report[..5]);
-    assert_eq!(restricted[7..], report[7..]);
+    let restricted = lines_after(&names, &lanes.agree(|command| on_processor(command, one)));
+    assert_eq!(restricted[..2], ["1".to_string(), installed]);
+    assert_eq!(restricted[2..], report[2..]);
+
+    let readings = Readings::new(&lanes);
+    let stated = lanes.agree(|command| {
+        readings.stand_before(command, "stated");
+        on_processor(command, one);
+    });
+    let stated = lines_after(b"system\nn\xff\n\nrelease\nversion\nmachine\n", &stated);
+    assert_eq!(stated, ["1", "2", "101", "202", "404", "505", "808 707 "]);
 }
 
-/// Lets the program run on this processor alone.
+/// Lets the program run on this processor alone. The mask is as long as the number
+/// of the processor needs. The kernel takes a processor beyond it as left out.
 fn on_processor(command: &mut Command, processor: usize) {
-    // SAFETY: the closure makes one system call and allocates nothing.
+    const BITS: usize = libc::c_ulong::BITS as usize;
+    let mut mask: Vec<libc::c_ulong> = vec![0; processor / BITS + 1];
+    mask[processor / BITS] = 1 << (processor % BITS);
+    // SAFETY: the closure makes one system call and allocates nothing. The mask
+    // belongs to it and is readable for the length that is given.
     unsafe {
         command.pre_exec(move || {
-            let mut set: libc::cpu_set_t = std::mem::zeroed();
-            libc::CPU_SET(processor, &mut set);
-            match libc::sched_setaffinity(0, std::mem::size_of_val(&set), &set) {
+            let size = std::mem::size_of_val(&mask[..]);
+            match libc::sched_setaffinity(0, size, mask.as_ptr().cast()) {
                 0 => Ok(()),
                 _ => Err(std::io::Error::last_os_error()),
             }
@@ -214,24 +234,30 @@ fn refuse(command: &mut Command, call: libc::c_long, errno: i32) {
 #[test]
 fn a_refused_call_is_an_error_and_not_an_answer() {
     let lanes = Lanes::new(REPORT);
-    let all = lines(lanes.agree(|_| {}));
-    // The lines that the error stands for, by the call that is refused.
+    let names = told_names();
+    let numbers = lines_after(&names, &lanes.agree(|_| {}));
+    let block = |lines: &[String]| -> Vec<u8> {
+        lines.iter().flat_map(|line| format!("{line}\n").into_bytes()).collect()
+    };
+    let all = [names, block(&numbers[..2]), block(&numbers[2..])];
+    // Which of the three answers the error stands for, by the call that is refused.
     let rows = [
-        ("uname", libc::SYS_uname, libc::EPERM, "other 1", 0..5),
-        ("uname", libc::SYS_uname, libc::EACCES, "permission denied", 0..5),
-        ("sched_getaffinity", libc::SYS_sched_getaffinity, libc::EPERM, "other 1", 5..7),
-        ("getresuid", libc::SYS_getresuid, libc::EPERM, "other 1", 7..12),
-        ("getresgid", libc::SYS_getresgid, libc::EPERM, "other 1", 7..12),
-        ("getgroups", libc::SYS_getgroups, libc::EPERM, "other 1", 7..12),
+        ("uname", libc::SYS_uname, libc::EPERM, "other 1", 0),
+        ("uname", libc::SYS_uname, libc::EACCES, "permission denied", 0),
+        ("sched_getaffinity", libc::SYS_sched_getaffinity, libc::EPERM, "other 1", 1),
+        ("getresuid", libc::SYS_getresuid, libc::EPERM, "other 1", 2),
+        ("getresgid", libc::SYS_getresgid, libc::EPERM, "other 1", 2),
+        ("getgroups", libc::SYS_getgroups, libc::EPERM, "other 1", 2),
     ];
     let mut wrong = Vec::new();
     for (name, call, errno, error, replaced) in rows {
         let output = lanes.agree(|command| refuse(command, call, errno));
         let mut expected = all.clone();
-        expected.splice(replaced, [error.to_string()]);
-        let found = String::from_utf8(output.stdout).unwrap();
-        if output.status.code() != Some(1) || !found.lines().eq(expected.iter()) {
-            wrong.push(format!("{name} {errno}: {:?} {found:?}, not {expected:?}", output.status));
+        expected[replaced] = format!("{error}\n").into_bytes();
+        let expected = expected.concat();
+        if output.status.code() != Some(1) || output.stdout != expected {
+            let (found, expected) = (output.stdout.escape_ascii(), expected.escape_ascii());
+            wrong.push(format!("{name} {errno}: {:?} {found}, not {expected}", output.status));
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
@@ -265,19 +291,38 @@ static void note(const char *what) {
   if (file < 0 || write(file, what, 1) != 1 || close(file)) _exit(99);
 }
 
+/* The kernel refuses a mask that is too small for it with EINVAL. */
+static void keep_last_processor(void) {
+  size_t bits = 8 * sizeof(unsigned long);
+  for (size_t size = 128; size <= 1 << 20; size *= 2) {
+    unsigned long *mask = calloc(1, size);
+    if (!mask) _exit(98);
+    if (!sched_getaffinity(0, size, (cpu_set_t *)mask)) {
+      size_t last = 8 * size - 1;
+      while (last && !(mask[last / bits] >> last % bits & 1)) last--;
+      memset(mask, 0, size);
+      mask[last / bits] = 1UL << last % bits;
+      if (sched_setaffinity(0, size, (cpu_set_t *)mask)) _exit(97);
+      free(mask);
+      return;
+    }
+    free(mask);
+    if (errno != EINVAL) _exit(96);
+  }
+  _exit(95);
+}
+
 int uname(struct utsname *names) {
   int (*real)(struct utsname *) = dlsym(RTLD_NEXT, "uname");
   int status = real(names);
-  if (is("stated")) memcpy(names->nodename, "n\xff\n\0x", 6);
-  if (is("live")) {
-    cpu_set_t set;
-    if (sched_getaffinity(0, sizeof set, &set)) _exit(98);
-    int last = CPU_SETSIZE - 1;
-    while (!CPU_ISSET(last, &set)) last--;
-    CPU_ZERO(&set);
-    CPU_SET(last, &set);
-    if (sched_setaffinity(0, sizeof set, &set)) _exit(97);
+  if (is("stated")) {
+    strcpy(names->sysname, "system");
+    memcpy(names->nodename, "n\xff\n\0x", 6);
+    strcpy(names->release, "release");
+    strcpy(names->version, "version");
+    strcpy(names->machine, "machine");
   }
+  if (is("live")) keep_last_processor();
   note("n");
   return status;
 }
@@ -318,6 +363,31 @@ int getgroups(int size, gid_t *list) {
 }
 "#;
 
+/// The library, compiled, and its record.
+struct Readings {
+    library: PathBuf,
+    record: PathBuf,
+}
+
+impl Readings {
+    fn new(lanes: &Lanes) -> Self {
+        let library = lanes.work.path().join("readings.so");
+        let source = library.with_extension("c");
+        std::fs::write(&source, READINGS).unwrap();
+        let mut cc = Command::new("cc");
+        cc.args(["-shared", "-fPIC", "-o"]).args([&library, &source]).arg("-ldl");
+        assert!(cc.status().unwrap().success(), "compile readings.c");
+        Self { library, record: lanes.work.path().join("record") }
+    }
+
+    fn stand_before(&self, command: &mut Command, mode: &str) {
+        command
+            .env("LD_PRELOAD", &self.library)
+            .env("FACTS", mode)
+            .env("FACTS_RECORD", &self.record);
+    }
+}
+
 /// Durable invariant. MEASURED: seven questions in one process, by both lanes:
 /// the processors, the names, the processors three times more, the identity twice.
 /// Once with the system's readings, where the thread loses its processors but one
@@ -330,18 +400,11 @@ int getgroups(int size, gid_t *list) {
 #[test]
 fn every_question_reads_the_system_again() {
     let lanes = Lanes::new(ASKED_AGAIN);
-    let library = lanes.work.path().join("readings.so");
-    let source = library.with_extension("c");
-    std::fs::write(&source, READINGS).unwrap();
-    let mut cc = Command::new("cc");
-    cc.args(["-shared", "-fPIC", "-o"]).args([&library, &source]).arg("-ldl");
-    assert!(cc.status().unwrap().success(), "compile readings.c");
-
-    let record = lanes.work.path().join("record");
+    let readings = Readings::new(&lanes);
     let ask = |mode: &str, processor: Option<usize>| {
-        std::fs::write(&record, "").unwrap();
+        std::fs::write(&readings.record, "").unwrap();
         let output = lanes.agree(|command| {
-            command.env("LD_PRELOAD", &library).env("FACTS", mode).env("FACTS_RECORD", &record);
+            readings.stand_before(command, mode);
             if let Some(processor) = processor {
                 on_processor(command, processor);
             }
@@ -349,25 +412,28 @@ fn every_question_reads_the_system_again() {
         assert_eq!(output.status.code(), Some(0), "{mode}: {output:?}");
         // One reading for each question, in the order of the questions, by one
         // lane after the other. The list is asked for its length and then read.
-        let readings = "cncccugllugll".repeat(2);
-        assert_eq!(std::fs::read_to_string(&record).unwrap(), readings, "{mode}");
+        let expected = "cncccugllugll".repeat(2);
+        assert_eq!(std::fs::read_to_string(&readings.record).unwrap(), expected, "{mode}");
         output.stdout
     };
 
     let usable = usable_processors();
     let installed = told("nproc", "--all");
     assert!(usable.len() > 1, "this row needs more than one processor: {usable:?}");
-    let live = String::from_utf8(ask("live", None)).unwrap();
-    let one = format!("1 {installed} ");
-    let expected = [&format!("{} {installed} ", usable.len()), &told("uname", "-n"), &one, &one, &one];
-    let live: Vec<_> = live.lines().collect();
-    assert_eq!(live[..5], expected);
-    assert_eq!(live[5], live[6]);
+    let live = ask("live", None);
+    let mut expected = format!("{} {installed} \n", usable.len()).into_bytes();
+    expected.extend(told_octets("uname", "-n"));
+    expected.extend(format!("1 {installed} \n").repeat(3).bytes());
+    let identity = live.strip_prefix(&expected[..]).unwrap_or_else(|| {
+        panic!("not {}: {}", expected.escape_ascii(), live.escape_ascii())
+    });
+    let (first, second) = identity.split_at(identity.len() / 2);
+    assert_eq!(first, second, "two answers about one identity");
 
     let mut expected = b"1 2 \nn\xff\n\n1 3 \nunsupported\nunsupported\n".to_vec();
     expected.extend(b"101 202 404 505 808 707 \n101 203 404 505 808 707 \n");
     let stated = ask("stated", usable.last().copied());
-    assert_eq!(stated, expected, "{}", String::from_utf8_lossy(&stated));
+    assert_eq!(stated, expected, "{}", stated.escape_ascii());
 }
 
 /// Durable invariant. MEASURED: three functions that ask, each with the label and
