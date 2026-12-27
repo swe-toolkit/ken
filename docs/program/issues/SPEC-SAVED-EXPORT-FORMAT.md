@@ -1,13 +1,13 @@
 ---
 id: SPEC-SAVED-EXPORT-FORMAT
 title: "The format of a saved export has no text in the specification: write it before a second program reads it"
-status: draft
+status: active
 owner: spec
 size: S
 tier: T1
 gate: architect
 depends_on: [KERNEL-RECHECK-SAVED-EXPORT]
-blocks: [LANG-NATIVE-LIBRARY-CHECKED-IMPORT]
+blocks: [LANG-NATIVE-LIBRARY-CHECKED-IMPORT, LANG-CHECK-LOADS-SAVED-MODULES]
 github: null
 origin: "Architect evt_t6x2wt45kcw5 section 6.2, ruling KERNEL-RECHECK-SAVED-EXPORT. Steward-framed 2026-12-27."
 ---

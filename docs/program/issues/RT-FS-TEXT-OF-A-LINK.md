@@ -1,7 +1,7 @@
 ---
 id: RT-FS-TEXT-OF-A-LINK
 title: "A Ken program can see that a name is a symbolic link but cannot read where it points: realpath, readlink, stat %N and a copy of a link cannot be written"
-status: active
+status: merged
 owner: foundation
 size: M
 tier: T1
@@ -13,6 +13,8 @@ origin: "Steward, framing APP-COREUTILS-REALPATH 2026-12-27 (coreutils cycle 13)
 ---
 
 # Read where a link points
+
+Merged as `4107e6c0f03fc5348e5acd5443f413345087cc1f` (PR #6510).
 
 ## Objective
 

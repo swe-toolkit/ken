@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-DD-APPEND-KEEPS-OTHER-WRITES
 title: "dd oflag=append overwrites what another program appends to the file while dd runs, and reports success"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2
@@ -13,6 +13,8 @@ origin: "Adversary evt_4e7gsfmy4tgc5 on UNION-25 (806f68478). Steward-framed 202
 ---
 
 # `dd oflag=append` keeps what others append
+
+Merged as `4107e6c0f03fc5348e5acd5443f413345087cc1f` (PR #6510).
 
 ## Objective
 

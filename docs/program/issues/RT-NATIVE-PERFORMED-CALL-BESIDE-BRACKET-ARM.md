@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PERFORMED-CALL-BESIDE-BRACKET-ARM
-title: "native-build refuses host_bind (match c { A ↦ a recursive I/O function; B ↦ withBuffer ... }) next with E0079, though each arm alone builds. This is the first native refusal of examples/cat: read standard input, or open a file"
-status: ready
+title: "native-build refuses host_bind (match c { A ↦ one write; B ↦ a recursive I/O function }) next with E0079, though two writes or two recursive functions build: with no operands print a line, otherwise walk over them"
+status: active
 owner: language
 size: M
 tier: T1
@@ -9,47 +9,46 @@ gate: architect
 depends_on: []
 blocks: []
 github: null
-origin: "Authoring finding of APP-COREUTILS-CAT-DROP-IN (examples/cat/cat.ken.md, native section). Reduced and measured by the Steward 2026-12-23. L1b. Steward-framed 2026-12-23."
+origin: "Authoring finding of APP-COREUTILS-CAT-DROP-IN; Steward-framed 2026-12-23. Widened 2026-12-27: the Architect's a5c.ken shows the same refusal without a bracket, and cat now builds with RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP."
 ---
 
-# A bracket in one arm, a performing call in the other
+# One arm performs a step, the other calls a recursive function
 
 ## Objective
 
 A program that binds the result of a match, where one arm calls a recursive
-function that performs I/O and another arm opens a resource, builds natively
-and equals `ken run`.
+function that performs I/O and another arm performs one step or opens a resource,
+builds natively and equals `ken run`.
 
-## Fixed inputs (measured on `ab9bf8aa5` with the FUNCTION-PARAMETER-FORWARDED change)
+## Fixed inputs (measured on `c0167dec3` and on the UNION-27 trial, the same)
 
-Programs, logs and the runner `probe.sh` are in
-`/workspaces/ken/tmp/cat-native-eta/`. `go` is a recursive function on `Nat`
-fuel that prints and then calls its function parameter.
+Programs, logs and the runner `one.sh KEN LIB_A TAG NAME` are in
+`/workspaces/ken/tmp/stw-a5c.5kG1/`. `turns` and `steps` are recursive functions
+that write, `say` writes once.
 
 | Program | Arms of the match under the bind | Native |
 |---|---|---|
-| `bd-both` | `go`; `withBuffer` | E0079 |
-| `bd-call` | `go`; a pure result | builds, equal |
-| `bd-brk` | a pure result; `withBuffer` | builds, equal |
-| `bd-tail` | `go`; `withBuffer`, with the bind copied into each arm | builds, equal |
-| `br-noclos` | a recursive function without a function parameter; a bracket | E0079 |
+| `a5c` | `say`; `turns` | E0079 |
+| `v_steps` | `say`; `steps` | E0079 |
+| `v_flush` | one flush; `turns` | E0079 |
+| `v_out` | as `a5c`, the match on the input outside the bind | E0079 |
+| `v_nilpure` | a pure result; `turns` | builds, equal |
+| `v_conly` | `say`; `say` | builds |
+| `v_tworec` | `steps`; `turns` | builds |
+| `bd-both` | a bracket; `go`, which takes a function | E0079 |
+| `br-noclos` | a bracket; a recursive function without a function parameter | E0079 |
 
-- **The refusal** of `bd-both` is `[host_answer_member_not_performed]`, "`go`
-  requires a host-lowered closure at formal parameter 3". That text misleads:
-  the argument is a lambda. `br-noclos` refuses with
-  `[performed_call_scrutinee_not_direct]`.
-- **`cat` stops here.** `cat_each` binds `cat_operand`, whose arms are
-  `read_stdin` and `cat_file`. Its refusal names `read_stdin`, formal
-  parameter 4. Writing the arguments as lambdas does not change it.
-- **Behind the refusal, `cat` is slow to build.** With its file arm replaced by
-  a pure result, erasure passes, and the build then runs past 1500 s of wall
-  time on a loaded machine without finishing. Which pass takes the time is not
-  measured. `RT-NATIVE-TREE-MIRROR-K-CAPTURE-STATIC-SOURCE` removes one slow
-  pass, so measure on a base that has it.
-- **The likely site:** rule two, `performed_split_bind_ret`
-  (`crates/ken-elaborator/src/erasure.rs`), does not apply when
-  `reaches_bracket_node` finds a bracket anywhere in the scrutinee. The value
-  route then lowers the call without certifying it.
+- **The refusal** is `[host_computation_as_data]`, "performs a HostIO computation
+  where it is built". `bd-both` says `[host_answer_member_not_performed]`, "`go`
+  requires a host-lowered closure at formal parameter 3". That text misleads: the
+  argument is a lambda.
+- **More rows on brackets** are in `/workspaces/ken/tmp/cat-native-eta/`: with the
+  bind copied into each arm, `bd-tail` builds.
+- **Not checked:** whether the rows with a bracket and the rows without have one
+  cause. For the bracket rows the likely site is `performed_split_bind_ret`
+  (`crates/ken-elaborator/src/erasure.rs`), which does not apply when
+  `reaches_bracket_node` finds a bracket in the scrutinee. That guard cannot be
+  what refuses `a5c`.
 - **Why the guard is there:** `RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE`
   records trials that reached `checked_bracket_marker_wrong_route`.
 
@@ -58,31 +57,27 @@ stop and report the mismatch.
 
 ## Deliverable
 
-AC-0, to the Architect before code: how the split is lowered when an arm
-reaches a bracket, and what tells a safe split from the ones the guard was
-written for. Then the repair.
+AC-0, to the Architect before code: which arms the split accepts today, why a
+single step beside a recursive call is not one of them, and whether the bracket
+rows have the same cause. Then the repair. If the causes differ, repair the rows
+without a bracket first. The bracket rows come back to the Steward as a package
+of their own.
 
 ## Acceptance
 
-- **AC-1.** `bd-both` builds natively and equals `ken run`, and so does the
-  same program with a recursive function that has no function parameter. Each
-  has a row for each arm.
-- **AC-2.** In the bracket arm the buffer is released before the outer
-  continuation runs; a row shows the order. The rows that
-  `RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE` pinned do not move.
-- **AC-3.** `examples/cat` is built once and its next first refusal is quoted
-  verbatim, or it builds. If it does not finish in 30 CPU minutes, name the
-  pass it is in.
-- **Mutation.** Restoring the guard turns AC-1 red with the text above.
+- **AC-1.** `a5c`, `v_steps`, `v_flush` and `v_out` build natively and equal
+  `ken run`, output and exit code, with 0, 1 and 3 operands. The four rows that
+  build still do. With one cause, `bd-both` and `br-noclos` do too.
+- **AC-2.** An arm that is not chosen performs nothing: a row for each arm shows
+  it. In a bracket arm the buffer is released before the outer continuation runs.
+  The rows that `RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE` pinned do not move.
+- **Mutation.** The repair undone turns AC-1 red with the text above. CI is green.
 
 ## Stop
 
 - The repair copies the outer continuation into each arm. That is quadratic
   or worse in nested splits, so it goes to the Architect first.
-- A program refuses with "a carried recursive hypothesis is an eliminated
-  value": that is `RT-NATIVE-LEFT-NESTED-BIND-OVER-BRACKET`, which `cat` is
-  likely to need as well.
 
-Checks: 9 fired: each arm builds alone and only the pair refuses. 8 fired:
-`br-lam` and `br-bare` refuse alike, so passing the function by name is not
-the cause.
+Checks: 9 fired: the first arm was varied alone (a write, a flush, a pure result,
+a recursive function), and so was the second. 7 fired: every row was built here on
+the UNION-27 trial compiler; `a5c`, `bd-both` and `br-noclos` on `c0167dec3` too.

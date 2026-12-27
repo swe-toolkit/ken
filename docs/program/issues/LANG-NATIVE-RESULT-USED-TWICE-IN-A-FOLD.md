@@ -36,20 +36,39 @@ Programs and `run.sh`:
   "constructor/recursive-position binding is stale: checked ctor:…List::Cons
   position 0, erased ctor:…List::Cons position 0"
   (`consume_computational_ih_slots`, `crates/ken-elaborator/src/erasure.rs`).
-- Both sides of the message are the same. The field that differs, the target, is not
-  printed.
-- `add_int x (add_int x rest)` is refused in the same way, so the comparison does not
-  matter. It is refused when both results are used and at least one of them is used
-  twice; one result used twice without the other builds (`evt_14zjhe2gwxycm`).
+- Both sides of the message are the same. The field that differs, the target, is
+  not printed.
+- `add_int x (add_int x rest)` is refused in the same way, so the comparison does
+  not matter. It is refused when both results are used and at least one of them is
+  used twice; one result used twice without the other builds
+  (`evt_14zjhe2gwxycm`).
+- **A second program with the same text,** outside a fold (`bound-once`; programs
+  and `run.sh` in
+  `/workspaces/ken/tmp/adversary-scratch/one-fold-answer-in-two-arms/`, Adversary
+  `evt_4ha6gx86wznd6`). A `let` names a fold's answer, a match uses it in both
+  arms, and a second fold decides the match:
+
+```text
+let whole : Bytes = text t in
+match leq_int (leaves t) 2 { True ↦ whole; False ↦ bytes_concat whole b" (long)" }
+```
+
+  It builds with the fold written out in each arm, with the answer used in one arm
+  only, and with a match that no second fold decides. Whether the cause is the
+  same is not checked.
 - It was refused before UNION-25 too. It is never a wrong answer.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-1.** `max-two` and the form with `add_int x (add_int x rest)` equal `ken run`
-  for 0 to 3 arguments, and so does a node with three such children. The four
-  neighbours still do.
+- **AC-0.** Say whether `max-two` and `bound-once` have one cause, and take the
+  repair to the Architect before code. If they have two, `bound-once` comes back
+  to the Steward as a package of its own.
+- **AC-1.** `max-two` and the form with `add_int x (add_int x rest)` equal
+  `ken run` for 0 to 3 arguments, and so does a node with three such children. The
+  four neighbours still do. With one cause, `bound-once` and
+  `bound-once-other-order` equal `ken run` too.
 - **AC-2.** The recursive result is computed once for each child: a row counts the
   work, or shows the time for a tree 20 deep.
 - **AC-3.** The message prints the field that differs.
@@ -59,6 +78,6 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - The recursive result would be computed once for each use.
 
-Checks: 7 fired: `max-two` was built and refused here with these words. 9 fired: the
-number of children, when they are known, how the list is built and how often the
-result is used each have a program that differs in it alone.
+Checks: 7 fired: `max-two` was built and refused here with these words. 9 fired:
+the number of children, when they are known, how the list is built and how often
+the result is used each have a program that differs in it alone.
