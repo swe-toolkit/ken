@@ -1758,6 +1758,10 @@ that opens, describes, or changes the mode of what the path names also
 requires permission to search that directory; without it the answer is
 `PermissionDenied`.
 
+A `..` in the text of a followed link requires permission to search the
+directory it leaves; without that permission the answer is `PermissionDenied`,
+as for a last `/.`, before checking whether the step would leave the FS root.
+
 The operand `.` and a followed link that resolves to the FS root name the
 same directory. Once the usual authority and access checks pass, opening it
 for read or listing succeeds, and metadata describes the root directory.
