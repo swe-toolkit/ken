@@ -159,7 +159,7 @@ fn show_leaf(v: &EvalVal) -> String {
         EvalVal::IndTypeApp { id, .. } => format!("<inductive {} applied>", id),
         EvalVal::ReflVal { .. } => "<refl>".to_owned(),
         EvalVal::Unknown => "<unknown>".to_owned(),
-        EvalVal::Neutral => "<neutral>".to_owned(),
+        EvalVal::Neutral | EvalVal::StuckPrim { .. } => "<neutral>".to_owned(),
         EvalVal::Bytes(bs) => format!("{:?}", bs),
         EvalVal::Str(s) => format!("{:?}", s),
         EvalVal::BigInt(n) => format!("{}", n),
