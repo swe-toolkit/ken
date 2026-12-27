@@ -84,7 +84,9 @@ change.
   them:
   - d1b role-b on the liftSize target, with the executable set exactly
     {liftAdd, liftSize}, plus its halves 2 and 3;
-  - the D5 package's single StructuralNat carried-arm arrival;
+  - the D5 functions run natively at `ken run`'s value on trees from input
+    (reworded by the Architect, `evt_ssv0kmw9hzvz`: the joins are boundary words
+    now, so no scalar arrival is expected);
   - the D4 ABI vector [(1,2,true),(1,2,true)], with the D5
     SourceMachineSelector / ComputationalRecursorClosure refusal and
     the Match "scrutinee is not a constructor value" emission refusal
@@ -109,7 +111,7 @@ change.
   to the Architect. The seating increment, after
   `RT-NATIVE-SOURCE-SELECTOR-BORROWED-PARITY`, takes as acceptance the D4
   ABI vector [(1,2,true),(1,2,true)], liftrose emission and forwarding,
-  the D5 single StructuralNat arrival, and the nc14 native runs at the
+  the D5 functions run natively on trees from input, and the nc14 native runs at the
   interpreter's value. Its D0 must first measure whether r3in's plan
   carries a LiftedHost slot. If it does, BORROWED-PARITY's AC-1 (r3in at
   17 and 99) cannot pass on selector parity alone.

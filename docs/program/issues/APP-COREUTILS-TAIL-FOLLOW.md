@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TAIL-FOLLOW
 title: "tail follows growing files as GNU tail does: -f, -F, --follow, --retry and -s, with a file that is replaced, removed, shortened or created while it runs"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

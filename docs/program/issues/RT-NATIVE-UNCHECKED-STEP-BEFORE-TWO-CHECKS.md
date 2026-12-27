@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-UNCHECKED-STEP-BEFORE-TWO-CHECKS
 title: "A regression of UNION-20: with a resource open, a program that writes once without looking at the answer, then checks two writes, then performs two more steps, is refused by native-build. It built before"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T1

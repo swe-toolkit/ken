@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-NO-CLOBBER-REPEATED-CHILD
 title: "cp -rn says nothing and exits 0 where GNU reports a directory that was already copied, if that directory is a child of the one named"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2
