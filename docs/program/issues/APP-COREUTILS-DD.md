@@ -6,7 +6,7 @@ owner: ergo
 size: M
 tier: T2
 gate: qa
-depends_on: []
+depends_on: [RT-CONSOLE-READ-TAKES-NO-MORE-THAN-IT-RETURNS]
 blocks: []
 github: null
 origin: "Filesystem slot (operator 2026-12-18): cycle 13 if RT-FS-TEXT-OF-A-LINK holds up realpath, else cycle 14. Steward-framed 2026-12-27; GNU 9.7 measured the same day."
