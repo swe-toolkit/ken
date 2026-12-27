@@ -399,3 +399,118 @@ fn a_small_function_is_written_out() {
     assert!(!program.declares("next"));
     program.ends(&[("ab", Exit("", "", 7))]);
 }
+
+/// A large function of `parameters` that answers `special` for `n` = 2 and for
+/// `n` = 4 a number of its own.
+fn chooses(name: &str, parameters: &str, special: &str) -> String {
+    ladder(
+        &format!("{name} ({parameters}) (n : Int) : Int"),
+        |i| match i {
+            2 => special.to_string(),
+            _ => format!("add_int (mul_int n ({} : Int)) ({i} : Int)", i + 2),
+        },
+    )
+}
+
+/// Native code has no value for what a match in these functions answers while
+/// `s` is not known. Written out where `s` is a constant, they build. `applied`
+/// and `nested` apply the chosen function at once, which needs no value of it, and
+/// every match in them answers a number: they are kept.
+#[test]
+fn a_large_function_whose_match_answers_no_plain_data_is_written_out() {
+    let small = "\
+data Style = Plain | Double
+fn weight (s : Style) : Int → Int = match s { Plain ↦ (λx. x); Double ↦ (λx. add_int x x) }
+fn found (s : Style) : Option (Int → Int) =
+  match s { Plain ↦ None (Int → Int); Double ↦ Some (Int → Int) (λx. add_int x x) }
+fn Item (s : Style) : Type = match s { Plain ↦ Int; Double ↦ Bytes }
+fn item (s : Style) (n : Int) : Item s = match s { Plain ↦ n; Double ↦ b\"abc\" }
+fn width (s : Style) : Item s → Int =
+  match s { Plain ↦ (λx. x); Double ↦ (λx. bytes_length x) }
+fn both (s : Style) (n : Int) : (x : Int) × Int =
+  match s { Plain ↦ (n, (1 : Int)); Double ↦ (add_int n (1 : Int), (2 : Int)) }
+data Kind = One Int | Two Int Int
+fn kind (n : Int) : Option Kind = match leq_int n (3 : Int) {
+  True ↦ Some Kind (Two n (2 : Int));
+  False ↦ match leq_int n (5 : Int) { True ↦ None Kind; False ↦ Some Kind (One n) } }
+";
+    let written_out = [
+        ("function", "sum (weight s) (Suc (Suc Zero)) n"),
+        ("handed_on", "function s n"),
+        (
+            "option",
+            "match found s { None ↦ (1 : Int); Some each ↦ sum each (Suc (Suc Zero)) n }",
+        ),
+        ("dependent", "width s (item s n)"),
+        ("pair", "let p = both s n in add_int (p.1) (p.2)"),
+    ];
+    let mut functions = SUM.to_string() + small;
+    let mut status = "add_int (applied Double n) (nested Double n)".to_string();
+    for (name, special) in written_out {
+        functions += &chooses(name, "s : Style", special);
+        status = format!("add_int ({name} Double n) ({status})");
+    }
+    functions += &chooses("applied", "s : Style", "weight s n");
+    functions += &chooses(
+        "nested",
+        "s : Style",
+        "match kind n { None ↦ (5 : Int); Some k ↦ match k { One a ↦ weight s a; \
+         Two a b ↦ add_int b (sum (λx. weight s x) (Suc (Suc Zero)) a) } }",
+    );
+    let program = Program::new(exits(&functions, &status));
+    for (name, _) in written_out {
+        assert!(!program.declares(name), "{name}");
+    }
+    assert!(program.declares("applied"));
+    assert!(program.declares("nested"));
+    // 10 + 10 + 10 + 3 + 5 + 4 + 12, and seven times 28.
+    program.ends(&[("ab", Exit("", "", 54)), ("abcd", Exit("", "", 196))]);
+}
+
+/// Native code does not take every fold over a tree that is made while the
+/// program runs.
+#[test]
+fn a_large_function_that_folds_a_tree_is_written_out() {
+    let small = "\
+data Tree = Leaf Int | Node Int Tree (List Tree)
+data Bush = Tip Int | Fork (List Bush)
+fn heavy (t : Tree) : Int = match t {
+  Leaf k ↦ k;
+  Node k first others ↦ match others {
+    Nil ↦ (0 : Int);
+    Cons _ rest ↦ add_int (heavy first) (add_int k (recursive result for rest)) } }
+fn tips (t : Bush) : Int = match t {
+  Tip k ↦ k;
+  Fork kids ↦ match kids {
+    Nil ↦ (0 : Int);
+    Cons x rest ↦ add_int (recursive result for x) (recursive result for rest) } }
+";
+    let functions = small.to_string()
+        + &chooses("weighed", "t : Tree", "add_int n (heavy t)")
+        + &chooses("counted", "t : Bush", "add_int n (tips t)");
+    let tree = "(Node (1 : Int) (Leaf (2 : Int)) (Cons Tree (Leaf (3 : Int)) (Nil Tree)))";
+    let bush = "(Fork (Cons Bush (Tip (2 : Int)) (Cons Bush (Tip (3 : Int)) (Nil Bush))))";
+    let program = Program::new(exits(
+        &functions,
+        &format!("add_int (weighed {tree} n) (counted {bush} n)"),
+    ));
+    assert!(!program.declares("weighed"));
+    assert!(!program.declares("counted"));
+    // 2 + 3 and 2 + 5, and twice 28.
+    program.ends(&[("ab", Exit("", "", 12)), ("abcd", Exit("", "", 56))]);
+}
+
+/// Native code has no value for a `Float`, so none may be left in a call.
+#[test]
+fn a_large_function_that_takes_a_float_is_written_out() {
+    let functions = "const half : Float = 1.5\n".to_string()
+        + &chooses("weighed", "unused : Float", "n")
+        + &chooses("narrow", "unused : Float32", "n");
+    let program = Program::new(exits(
+        &functions,
+        "add_int (weighed (1.5 : Float) n) (add_int (weighed half n) (narrow 1.5f32 n))",
+    ));
+    assert!(!program.declares("weighed"));
+    assert!(!program.declares("narrow"));
+    program.ends(&[("ab", Exit("", "", 6)), ("abcd", Exit("", "", 84))]);
+}
