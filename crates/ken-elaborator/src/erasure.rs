@@ -11122,6 +11122,11 @@ fn checked_match_borrowed_lane(
     };
     let list = StableSymbol::declaration(package, &[], "List");
     let prod = StableSymbol::declaration(package, &[], "Prod");
+    // A projected match takes a container of a fold's children apart. The process
+    // input holds only Bytes.
+    if view.support_elimination.as_ref().is_some_and(|s| s.family == list || s.family == prod) {
+        return Ok(BorrowedLaneAdmission::ExcludedByCheckedType);
+    }
     let parameter_count = if view.family_symbol == list {
         1
     } else if view.family_symbol == prod {
