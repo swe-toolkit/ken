@@ -20553,23 +20553,19 @@ impl<'a> Lowering<'a> {
                         ))));
                     }
                 }
-                // Transfer contract: when the planner records a Transfer
-                // resumption for this Vis and owner, K runs at the transfer
-                // target and returns its raw result, which is performed
-                // there. This Construct is that result, so it is built, not
-                // driven. A missing record (the unit-less P1 route) keeps the
-                // drive, and an AtHandler record keeps its path and refusal.
-                let transfer_performs_elsewhere = match self.defining_emission_owner {
+                // This Construct is the answer of the function being emitted, so
+                // no eliminator is at hand to take K's answer from a drive. A
+                // step with a planned resumption is built here, whichever kind
+                // it is, and the caller performs it. Only the unit-less P1 has
+                // no record; its K runs here.
+                let performed_by_the_caller = match self.defining_emission_owner {
                     Some(owner) => self
                         .static_transition_plan
                         .handler_resumption_at_vis(static_origin, owner)?
-                        .is_some_and(|record| {
-                            record.execution
-                                == crate::cranelift_backend::planning::PlannedResumptionExecution::Transfer
-                        }),
+                        .is_some(),
                     None => false,
                 };
-                if !transfer_performs_elsewhere
+                if !performed_by_the_caller
                     && !handler_owned_deferred_response_mutation_applies(
                         HandlerOwnedDeferredResponseMutation::SuppressLocalContinuationDrive,
                     )
