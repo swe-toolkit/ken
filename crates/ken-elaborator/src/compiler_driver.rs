@@ -3235,7 +3235,7 @@ fn prepare_native_program_from_elaborated(
     }
     // Read membership from the checked environment, not the barrier view.
     let type_level = native_body_type_level_folds(&env.env);
-    let (kept, normalization_env) = crate::omega_erasure::kept_functions(
+    let (kept_functions, normalization_env) = crate::omega_erasure::kept_functions(
         &env.env,
         barrier_ids,
         &reachable_ids,
@@ -3255,7 +3255,7 @@ fn prepare_native_program_from_elaborated(
         })
     })?;
     let mut normalized = package.clone();
-    let kept = kept.iter().map(|id| symbols[id].clone()).collect::<Vec<_>>();
+    let kept = kept_functions.ids().map(|id| symbols[id].clone()).collect::<Vec<_>>();
     add_kept_function_metadata(&package_name, &kept, &mut normalized.artifact.semantic);
     executable_declarations.extend(kept);
     closure.reachable_declarations = executable_declarations.clone();
@@ -3309,7 +3309,8 @@ fn prepare_native_program_from_elaborated(
         &bodies,
         &type_level,
         env.prelude_env.itree_id,
-    );
+    )
+    .with_kept_functions(kept_functions);
     // Recursive barriers give this normalization its own immutable environment.
     let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
     // The view decides what unfolds; the checked environment decides what is

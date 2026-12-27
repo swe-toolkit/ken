@@ -22,11 +22,14 @@ const STEPS_PER_NODE_OPEN: usize = 8;
 /// `answers` are the primitive types a kept function may answer, `absent` those
 /// native code has no value for.
 ///
-/// A function is not kept if its body needs to know an argument while it is
-/// compiled (`needs_a_form`). Written out at each call, it knows a constant one.
-/// Nor is it kept if it grows past its [`room`] and each call gives it a constant:
-/// that may be what keeps the call small. A call without one is written out whole,
-/// so keeping the function costs no more. No measurement goes on without end.
+/// A function is not kept if it grows past its [`room`] and each call gives it a
+/// constant: that may be what keeps the call small. A call without one is written
+/// out whole, so keeping the function costs no more. No measurement goes on
+/// without end.
+///
+/// The body of a kept function may [`need`](Need) to know an argument while it is
+/// compiled. A call that gives a constant is then written out if that leaves less
+/// (`written_out`).
 ///
 /// A function is measured after every candidate it reaches, in the view where
 /// the kept ones among them are opaque. So it counts as large by what is left
@@ -40,7 +43,7 @@ pub(crate) fn kept_functions(
     answers: &[GlobalId],
     absent: &[GlobalId],
     folds: &BTreeSet<GlobalId>,
-) -> KernelResult<(Vec<GlobalId>, BarrierEnv)> {
+) -> KernelResult<(KeptFunctions, BarrierEnv)> {
     let bodies: BTreeMap<_, _> = reachable
         .iter()
         .filter_map(|id| match env.lookup(*id)? {
@@ -62,9 +65,12 @@ pub(crate) fn kept_functions(
         })
         .map(|(id, _)| (*id, reached(&bodies, *id)))
         .collect();
-    let mut memo = ClassifyMemo::new();
+    let mut memo = ClassifyMemo::measuring();
     let mut view = env.with_recursion_barriers(&barriers)?;
-    let mut kept = Vec::new();
+    let mut work = KeptWork::default().with_kept_functions(KeptFunctions {
+        absent: absent.to_vec(),
+        ..KeptFunctions::default()
+    });
     while !waiting.is_empty() {
         let ready: Vec<_> = waiting
             .iter()
@@ -75,10 +81,10 @@ pub(crate) fn kept_functions(
         waiting.retain(|id, _| !ready.contains(id));
         let large: Vec<_> = ready
             .into_iter()
-            .filter(|id| {
-                let (ctx, work) = (&mut Context::new(), KeptWork::default());
-                let room = room(&bodies, *id);
-                let open = uses.open.contains(id);
+            .filter_map(|id| {
+                let ctx = &mut Context::new();
+                let room = room(&bodies, id);
+                let open = uses.open.contains(&id);
                 let steps = if open {
                     STEPS_PER_NODE_OPEN
                 } else {
@@ -86,22 +92,27 @@ pub(crate) fn kept_functions(
                 };
                 memo.steps = Some(steps * room);
                 let normal =
-                    normalize_runtime_body(&view, env, ctx, bodies[id], folds, &work, &mut memo);
+                    normalize_runtime_body(&view, env, ctx, bodies[&id], folds, &work, &mut memo);
                 let nodes = nodes_that_run(&normal);
-                memo.steps != Some(0)
+                let large = memo.steps != Some(0)
                     && nodes >= KEPT_FUNCTION_NODES
-                    && (open || nodes <= room)
-                    && !needs_a_form(env, &mut Context::new(), &normal, absent)
+                    && (open || nodes <= room);
+                large.then(|| {
+                    let function = KeptFunction {
+                        needs: needs_of_function(env, &work.kept, &normal),
+                        steps: STEPS_PER_NODE * room,
+                    };
+                    (id, function)
+                })
             })
             .collect();
         if !large.is_empty() {
-            barriers.extend(&large);
-            kept.extend(large);
+            barriers.extend(large.iter().map(|(id, _)| *id));
+            work.kept.functions.extend(large);
             view = env.with_recursion_barriers(&barriers)?;
         }
     }
-    kept.sort();
-    Ok((kept, view))
+    Ok((work.kept, view))
 }
 
 /// Every constant that the body of `id` names where it runs, or that the body
@@ -151,82 +162,240 @@ fn nodes_that_run(t: &Term) -> usize {
     }
 }
 
-/// Whether native code refuses `t`, a normal form, because of a value that only
-/// a known argument decides:
-///
-/// - a match that answers anything but plain data. It has no value for a chosen
-///   function, needs the package's own name for a pair's type, and cannot match
-///   where the type of the answer depends on what is matched;
-/// - a match that recurs, a fold. It does not take every fold over a tree that
-///   is made while the program runs;
-/// - a transport or a match on a quotient.
-///
-/// A match that answers a type or a proof does not run. `t` may be refused for
-/// one of these where no argument is a constant; then the function is written
-/// out at each call as well, and refused there.
-fn needs_a_form(env: &GlobalEnv, ctx: &mut Context, t: &Term, absent: &[GlobalId]) -> bool {
-    match t {
-        Term::App(..) => {
-            let (args, _) = application_arguments(env, t);
-            match_needs_a_form(env, ctx, application_head(t), args.len(), absent)
-                || args.iter().any(|a| needs_a_form(env, ctx, a, absent))
-        }
-        Term::Elim { .. } => match_needs_a_form(env, ctx, t, 0, absent),
-        Term::Lam(domain, x) => under(ctx, domain, |ctx| needs_a_form(env, ctx, x, absent)),
-        Term::Let { ty, val, body } => {
-            needs_a_form(env, ctx, val, absent)
-                || under(ctx, ty, |ctx| needs_a_form(env, ctx, body, absent))
-        }
-        Term::Pair(a, b) => needs_a_form(env, ctx, a, absent) || needs_a_form(env, ctx, b, absent),
-        Term::Ascript(x, _)
-        | Term::Proj1(x)
-        | Term::Proj2(x)
-        | Term::QuotClass(x)
-        | Term::TruncProj(x) => needs_a_form(env, ctx, x, absent),
-        Term::Cast(..) | Term::J(..) | Term::QuotElim { .. } => {
-            let proof = infer_node(env, ctx, t).and_then(|ty| is_omega_classified(env, ctx, &ty));
-            !matches!(proof, Ok(true))
-        }
-        _ => false,
+/// What a function that is compiled once may lack while an argument is not known.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Need {
+    #[default]
+    Nothing,
+    /// It holds a fold or a match on a quotient. Native code takes some of these
+    /// where the value is made while the program runs.
+    Perhaps,
+    /// It holds a match that answers a function, a pair or a type that a match
+    /// computes, or a transport. Native code refuses each of these.
+    Constant,
+}
+
+pub(crate) struct KeptFunction {
+    pub(super) needs: Needs,
+    /// The steps that one attempt may take while the functions are chosen.
+    pub(super) steps: usize,
+}
+
+/// The functions that native code compiles once.
+#[derive(Default)]
+pub(crate) struct KeptFunctions {
+    pub(super) functions: BTreeMap<GlobalId, KeptFunction>,
+    /// Primitive types that native code has no value for.
+    pub(super) absent: Vec<GlobalId>,
+    /// Whether a call is written out, by function and the constants it gives.
+    pub(super) verdicts: RefCell<HashMap<(GlobalId, Vec<Term>), bool>>,
+}
+
+impl KeptFunctions {
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &GlobalId> {
+        self.functions.keys()
     }
 }
 
-fn under<T>(ctx: &mut Context, domain: &Term, f: impl FnOnce(&mut Context) -> T) -> T {
-    ctx.push(domain.clone());
-    let found = f(ctx);
-    ctx.pop();
-    found
+/// What a function needs, for each of its parameters: the greatest [`Need`] of the
+/// matches that look at something made from it. `always` is that of the matches
+/// that look at nothing of the caller's.
+#[derive(Clone, Default)]
+pub(super) struct Needs {
+    pub(super) of: Vec<Need>,
+    pub(super) always: Need,
 }
 
-/// [`needs_a_form`] for `t` with `applied` arguments.
-fn match_needs_a_form(
+impl Needs {
+    pub(super) fn none(parameters: usize) -> Self {
+        Self {
+            of: vec![Need::Nothing; parameters],
+            always: Need::Nothing,
+        }
+    }
+
+    /// A match that needs `need` looks at something made from `parameters`.
+    pub(super) fn add(&mut self, need: Need, parameters: &BTreeSet<usize>) {
+        if parameters.is_empty() {
+            self.always = self.always.max(need);
+        }
+        for parameter in parameters {
+            self.of[*parameter] = self.of[*parameter].max(need);
+        }
+    }
+
+    /// The sum over the parameters. A call is written out if that lowers it: a
+    /// constant has then decided a match, whatever another argument still needs.
+    pub(super) fn total(&self) -> usize {
+        self.of
+            .iter()
+            .chain([&self.always])
+            .map(|need| *need as usize)
+            .sum()
+    }
+}
+
+/// The [`Needs`] of a function whose normal form is `body`.
+fn needs_of_function(env: &GlobalEnv, kept: &KeptFunctions, body: &Term) -> Needs {
+    let parameters = leading_lambdas(body);
+    let mut ctx = Context::new();
+    let mut body = body;
+    while let Term::Lam(domain, inner) = body {
+        ctx.push((**domain).clone());
+        body = inner;
+    }
+    needs(
+        env,
+        kept,
+        &mut ctx,
+        (0..parameters).collect(),
+        parameters,
+        body,
+    )
+}
+
+/// The [`Needs`] of anything that runs in `t`, a normal form. `origin` names the
+/// parameter that each variable of `ctx` belongs to, by level. A call of a kept
+/// function needs what that function does. A match that answers a type or a proof
+/// does not run.
+pub(super) fn needs(
     env: &GlobalEnv,
+    kept: &KeptFunctions,
     ctx: &mut Context,
+    origin: Vec<usize>,
+    parameters: usize,
     t: &Term,
-    applied: usize,
-    absent: &[GlobalId],
-) -> bool {
-    let Term::Elim {
-        fam,
-        motive,
-        methods,
-        indices,
-        scrut,
-        ..
-    } = t
-    else {
-        return needs_a_form(env, ctx, t, absent);
+) -> Needs {
+    let mut walk = NeedsWalk {
+        env,
+        kept,
+        made_from: origin
+            .into_iter()
+            .map(|parameter| [parameter].into())
+            .collect(),
+        found: Needs::none(parameters),
     };
-    let depth = ctx.len();
-    let answer = match_answer(env, ctx, motive, indices.len() + 1, applied, absent);
-    ctx.truncate(depth);
-    match answer {
-        MatchAnswer::NotRun => false,
-        MatchAnswer::Other => true,
-        MatchAnswer::Plain => {
-            uses_induction(env, *fam, methods)
-                || needs_a_form(env, ctx, scrut, absent)
-                || methods.iter().any(|m| needs_a_form(env, ctx, m, absent))
+    walk.term(ctx, t);
+    walk.found
+}
+
+struct NeedsWalk<'a> {
+    env: &'a GlobalEnv,
+    kept: &'a KeptFunctions,
+    /// The parameters that each variable in scope is made from, by level.
+    made_from: Vec<BTreeSet<usize>>,
+    found: Needs,
+}
+
+impl NeedsWalk<'_> {
+    /// The parameters that `t` is made from.
+    fn parameters(&self, t: &Term) -> BTreeSet<usize> {
+        let mut variables = BTreeSet::new();
+        runtime_variables(t, 0, &mut variables);
+        let level = |i| self.made_from.len() - 1 - i;
+        variables
+            .into_iter()
+            .flat_map(|i| self.made_from[level(i)].iter().copied())
+            .collect()
+    }
+
+    fn under(&mut self, ctx: &mut Context, domain: &Term, from: BTreeSet<usize>, body: &Term) {
+        ctx.push(domain.clone());
+        self.made_from.push(from);
+        self.term(ctx, body);
+        self.made_from.pop();
+        ctx.pop();
+    }
+
+    /// An arm: each of its binders is made from what the match looks at.
+    fn arm(&mut self, ctx: &mut Context, from: &BTreeSet<usize>, arm: &Term) {
+        let depth = ctx.len();
+        let mut body = arm;
+        while let Term::Lam(domain, inner) = body {
+            ctx.push((**domain).clone());
+            self.made_from.push(from.clone());
+            body = inner;
+        }
+        self.term(ctx, body);
+        self.made_from.truncate(depth);
+        ctx.truncate(depth);
+    }
+
+    fn term(&mut self, ctx: &mut Context, t: &Term) {
+        let (env, kept) = (self.env, self.kept);
+        match t {
+            Term::Const { .. } | Term::App(..) | Term::Elim { .. } => {
+                let (args, _) = application_arguments(env, t);
+                match application_head(t) {
+                    Term::Const { id, .. } => {
+                        if let Some(function) = kept.functions.get(id) {
+                            self.found.add(function.needs.always, &BTreeSet::new());
+                            for (need, a) in function.needs.of.iter().zip(&args) {
+                                self.found.add(*need, &self.parameters(a));
+                            }
+                        }
+                    }
+                    Term::Elim {
+                        fam,
+                        motive,
+                        methods,
+                        indices,
+                        scrut,
+                        ..
+                    } => {
+                        let depth = ctx.len();
+                        let binders = indices.len() + 1;
+                        let answer =
+                            match_answer(env, ctx, motive, binders, args.len(), &kept.absent);
+                        ctx.truncate(depth);
+                        let need = match answer {
+                            MatchAnswer::NotRun => return,
+                            MatchAnswer::Other => Need::Constant,
+                            MatchAnswer::Plain if uses_induction(env, *fam, methods) => {
+                                Need::Perhaps
+                            }
+                            MatchAnswer::Plain => Need::Nothing,
+                        };
+                        let mut from = self.parameters(scrut);
+                        self.found.add(need, &from);
+                        self.term(ctx, scrut);
+                        args.iter().for_each(|a| from.extend(self.parameters(a)));
+                        methods
+                            .iter()
+                            .for_each(|method| self.arm(ctx, &from, method));
+                    }
+                    head => self.term(ctx, head),
+                }
+                args.iter().for_each(|a| self.term(ctx, a));
+            }
+            Term::Lam(domain, x) => self.under(ctx, domain, BTreeSet::new(), x),
+            Term::Let { ty, val, body } => {
+                self.term(ctx, val);
+                self.under(ctx, ty, self.parameters(val), body);
+            }
+            Term::Pair(a, b) => {
+                self.term(ctx, a);
+                self.term(ctx, b);
+            }
+            Term::Ascript(x, _)
+            | Term::Proj1(x)
+            | Term::Proj2(x)
+            | Term::QuotClass(x)
+            | Term::TruncProj(x) => self.term(ctx, x),
+            Term::Cast(..) | Term::J(..) | Term::QuotElim { .. } => {
+                let proof =
+                    infer_node(env, ctx, t).and_then(|ty| is_omega_classified(env, ctx, &ty));
+                match t {
+                    _ if matches!(proof, Ok(true)) => {}
+                    Term::QuotElim { method, scrut, .. } => {
+                        self.found.add(Need::Perhaps, &self.parameters(scrut));
+                        self.term(ctx, scrut);
+                        self.arm(ctx, &self.parameters(scrut), method);
+                    }
+                    _ => self.found.add(Need::Constant, &self.parameters(t)),
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -268,7 +437,7 @@ fn match_answer(
         let Term::Pi(domain, codomain) = answer else {
             return MatchAnswer::Other;
         };
-        if !is_proof(ctx, &domain) && !plain(env, ctx, &domain, &mut Vec::new(), absent) {
+        if !is_proof(ctx, &domain) && !plain(env, ctx, &domain, &mut Vec::new(), absent, false) {
             return MatchAnswer::Other;
         }
         ctx.push(*domain);
@@ -276,7 +445,7 @@ fn match_answer(
     }
     if matches!(answer, Term::Type(_) | Term::Omega(_)) || is_proof(ctx, &answer) {
         MatchAnswer::NotRun
-    } else if plain(env, ctx, &answer, &mut Vec::new(), absent) {
+    } else if plain(env, ctx, &answer, &mut Vec::new(), absent, true) {
         MatchAnswer::Plain
     } else {
         MatchAnswer::Other
@@ -342,7 +511,7 @@ impl Uses {
 
 /// Whether a match on `t` or a comparison with it can be decided from how `t` is
 /// written: a literal, a constructor whatever its fields are, or a constant.
-fn is_constant(t: &Term) -> bool {
+pub(super) fn is_constant(t: &Term) -> bool {
     match t {
         Term::Ascript(x, _) => is_constant(x),
         Term::App(..) => matches!(application_head(t), Term::Constructor { .. }),
@@ -371,7 +540,7 @@ fn plain_signature(
     let ctx = Context::new();
     let mut rest = &ty;
     while let Term::Pi(domain, codomain) = rest {
-        if has_free_var(domain, 0) || !plain(env, &ctx, domain, &mut Vec::new(), absent) {
+        if has_free_var(domain, 0) || !plain(env, &ctx, domain, &mut Vec::new(), absent, false) {
             return false;
         }
         rest = codomain;
@@ -385,13 +554,14 @@ fn plain_signature(
 /// because one of its fields is a function. `within` are the families around
 /// `ty`, whose own fields are being asked about already. A type in `absent` is not
 /// plain: native code has no value for it, so a constant of it must not be left
-/// in a call.
+/// in a call. `indexed`: a family may have indices, which are not data.
 fn plain(
     env: &GlobalEnv,
     ctx: &Context,
     ty: &Term,
     within: &mut Vec<GlobalId>,
     absent: &[GlobalId],
+    indexed: bool,
 ) -> bool {
     let (head, args) = peel_app(&whnf(env, ctx, ty));
     let id = match head {
@@ -413,10 +583,16 @@ fn plain(
     let Some(family) = env.inductive(id) else {
         return false;
     };
-    if !family.indices.is_empty() || !matches!(is_omega_classified(env, ctx, ty), Ok(false)) {
+    if !(indexed || family.indices.is_empty())
+        || !matches!(is_omega_classified(env, ctx, ty), Ok(false))
+    {
         return false;
     }
-    if !args.iter().all(|arg| plain(env, ctx, arg, within, absent)) {
+    let parameters = &args[..family.params.len().min(args.len())];
+    if !parameters
+        .iter()
+        .all(|arg| plain(env, ctx, arg, within, absent, indexed))
+    {
         return false;
     }
     if within.contains(&id) {
@@ -430,7 +606,7 @@ fn plain(
             .iter()
             .for_each(|param| ctx.push(param.clone()));
         constructor.args.iter().all(|field| {
-            let is_plain = plain(env, &ctx, field, within, absent);
+            let is_plain = plain(env, &ctx, field, within, absent, indexed);
             ctx.push(field.clone());
             is_plain
         })
