@@ -492,6 +492,10 @@ pub(crate) struct ClassifyMemo {
     application_types: HashMap<usize, (Term, Term)>,
     /// Whether the term being normalized is part of a type, which never runs.
     in_type: bool,
+    /// How many more subterms are normalized before the rest is left as it is, or
+    /// `None` for all of them. Only a measurement has a limit (`kept_functions`):
+    /// what it leaves half done is thrown away.
+    steps: Option<usize>,
 }
 
 pub(crate) fn has_free_var(term: &Term, bound: usize) -> bool {
@@ -516,6 +520,18 @@ impl ClassifyMemo {
             scoped: vec![HashMap::new()],
             scoped_levels: vec![HashMap::new()],
             ..Self::default()
+        }
+    }
+
+    /// Takes one step. Answers `false` if none is left.
+    fn step(&mut self) -> bool {
+        match &mut self.steps {
+            None => true,
+            Some(0) => false,
+            Some(left) => {
+                *left -= 1;
+                true
+            }
         }
     }
 
@@ -2556,6 +2572,9 @@ fn normalize_in(
     work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
+    if !memo.step() {
+        return t.clone();
+    }
     let ty = infer_node(checked, ctx, t);
     // A term without a type would be taken for data that runs. The kernel infers
     // none for a bare λ, pair or `refl`, and those compute nothing themselves.

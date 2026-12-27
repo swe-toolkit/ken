@@ -3233,6 +3233,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     // symbols a unit captures would add an `origin -> expression` lookup, and
     // `AC-4` holds that count at exactly one.
     let seed_material = super::seed_material::mint_seed_material(&mut module, seed_env)?;
+    let constant_texts = super::constant_text::ConstantTexts::declare(&mut module)?;
     let mut ctx = module.make_context();
     ctx.func = Function::with_name_signature(UserFuncName::user(0, func_id.as_u32()), sig);
     // ⭐ `RT-FNSPLIT-B2F` `S6` — the module-level identities, gathered under one
@@ -3247,6 +3248,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     // boundary-carrier helpers are.
     let helpers = ArtifactHelpers {
         seed_material: &seed_material,
+        constant_texts,
         host_dispatch,
         selected_call_issue,
         control_stack,
@@ -3382,6 +3384,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
         lifted_hosts: Vec::new(),
+        constant_texts: Some(Default::default()),
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
         forced_carrier_joins: forced_carrier_joins.clone(),
@@ -3609,6 +3612,11 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
             project_public_scalar_root,
         )?;
         compiler.tail_calls.define_held_functions(&mut module)?;
+        compiler
+            .constant_texts
+            .take()
+            .expect("the constant texts are defined once")
+            .define(&mut module, constant_texts)?;
         compiler.recursive_call_markers.close()?;
         // Every generated `Function` that can own a causal token now exists
         // and has recorded itself, so the composite closeout runs here.

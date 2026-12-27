@@ -44,8 +44,8 @@ use crate::cranelift_backend::surface::CraneliftBackendError;
 use cranelift_codegen::cursor::{Cursor, FuncCursor};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
-    types, Block, Function, Inst, InstBuilder, InstructionData, MemFlags, Opcode, StackSlot, Value,
-    ValueDef,
+    types, Block, Function, GlobalValueData, Inst, InstBuilder, InstructionData, MemFlags, Opcode,
+    StackSlot, Value, ValueDef,
 };
 use cranelift_module::{FuncId, Module};
 use std::collections::{BTreeMap, BTreeSet};
@@ -854,6 +854,14 @@ impl<'f, 'g> StackAddressPin<'f, 'g> {
                     ..
                 } => {
                     let address = pin.address_sources(*address)?;
+                    if let Some(object) = address
+                        .unresolved
+                        .iter()
+                        .find(|source| is_data_address(func, **source))
+                    {
+                        pin.scalars = Err(format!("a store can write a data object: {object}"));
+                        return Ok(pin);
+                    }
                     for slot in address.slots {
                         pin.stores.entry(slot).or_default().push(*stored);
                     }
@@ -959,7 +967,7 @@ impl<'f, 'g> StackAddressPin<'f, 'g> {
                 }
                 | InstructionData::UnaryIeee32 { .. }
                 | InstructionData::UnaryIeee64 { .. } => {}
-                _ if is_comparison(func, inst) => {}
+                _ if is_comparison(func, inst) || is_data_address(func, value) => {}
                 InstructionData::StackLoad {
                     opcode: Opcode::StackLoad,
                     stack_slot,
@@ -1098,6 +1106,29 @@ fn forwarded_operands(func: &Function, inst: Inst) -> Option<Vec<Value>> {
     (!operands.is_empty()).then(|| operands.to_vec())
 }
 
+/// Whether `value` is the address of a data object of the module. The linker
+/// places such an object, so it is in no stack frame, and the lowering declares
+/// every one of them read-only (`constant_text.rs`, `seed_material.rs`), so a
+/// word loaded from one is no stack address either. `new` refuses a store into
+/// one, which keeps the second half true. Any other kind of global value can
+/// be, or can load, an address this walk knows nothing about.
+fn is_data_address(func: &Function, value: Value) -> bool {
+    let ValueDef::Result(inst, 0) = func.dfg.value_def(func.dfg.resolve_aliases(value)) else {
+        return false;
+    };
+    let InstructionData::UnaryGlobalValue {
+        opcode: Opcode::GlobalValue,
+        global_value,
+    } = func.dfg.insts[inst]
+    else {
+        return false;
+    };
+    matches!(
+        func.global_values[global_value],
+        GlobalValueData::Symbol { tls: false, .. }
+    )
+}
+
 fn is_comparison(func: &Function, inst: Inst) -> bool {
     matches!(
         func.dfg.insts[inst],
@@ -1213,7 +1244,10 @@ mod tests {
     use super::*;
     use crate::activation_services::UNIT_CALL_FRAME_BYTES;
     use crate::cranelift_backend::artifact::new_jit_module_for_lowering_tests;
-    use cranelift_codegen::ir::{AbiParam, FuncRef, StackSlotData, StackSlotKind, UserFuncName};
+    use cranelift_codegen::ir::{
+        AbiParam, ArgumentPurpose, ExternalName, FuncRef, StackSlotData, StackSlotKind,
+        UserFuncName,
+    };
     use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
     use cranelift_jit::JITModule;
     use cranelift_module::{Linkage, Module};
@@ -1264,6 +1298,13 @@ mod tests {
         ShiftedArgument,
         ShiftedStackAddressArgument,
         StackPointerArgument,
+        /// The word passed is an address in a data object of the module.
+        DataAddressArgument,
+        /// The word passed is read from such an object.
+        WordLoadedFromData,
+        WordStoredIntoData,
+        ThreadLocalAddressArgument,
+        VmContextArgument,
         StackAddressStoredThroughLoadedAddress,
         StackAddressLoadedThroughLoadedAddress,
         StackAddressStoredThroughStackPointer,
@@ -1363,6 +1404,10 @@ mod tests {
             .params
             .extend([AbiParam::new(types::I64), AbiParam::new(types::I64)]);
         signature.returns.push(AbiParam::new(types::I64));
+        if shape == Shape::VmContextArgument {
+            // A function without such a parameter may not name the context.
+            signature.params[1].purpose = ArgumentPurpose::VMContext;
+        }
         let unit = module
             .declare_function("unit", Linkage::Local, &signature)
             .expect("declares");
@@ -1467,6 +1512,31 @@ mod tests {
             Shape::ShiftedArgument => builder.ins().sshr_imm(second, 32),
             Shape::ShiftedStackAddressArgument => builder.ins().sshr_imm(scratch_address, 32),
             Shape::StackPointerArgument => builder.ins().get_stack_pointer(types::I64),
+            Shape::DataAddressArgument
+            | Shape::WordLoadedFromData
+            | Shape::WordStoredIntoData
+            | Shape::ThreadLocalAddressArgument => {
+                let object = builder.func.create_global_value(GlobalValueData::Symbol {
+                    name: ExternalName::testcase("text"),
+                    offset: 0.into(),
+                    colocated: true,
+                    tls: shape == Shape::ThreadLocalAddressArgument,
+                });
+                let object = builder.ins().global_value(types::I64, object);
+                let address = builder.ins().iadd_imm(object, 8);
+                match shape {
+                    Shape::WordLoadedFromData => builder.ins().load(types::I64, flags, address, 0),
+                    Shape::WordStoredIntoData => {
+                        builder.ins().store(flags, first, address, 0);
+                        second
+                    }
+                    _ => address,
+                }
+            }
+            Shape::VmContextArgument => {
+                let context = builder.func.create_global_value(GlobalValueData::VMContext);
+                builder.ins().global_value(types::I64, context)
+            }
             Shape::StackAddressStoredThroughLoadedAddress => {
                 let pointer = slot(&mut builder, 8);
                 let cell_address = builder.ins().stack_addr(types::I64, cell, 0);
@@ -1659,8 +1729,15 @@ mod tests {
                 writers,
                 release,
             } = fixture_with(Shape::TailCall, release);
-            rewrite(&mut module, &mut ctx, unit, &layout(), &writers, Some(release))
-                .expect("rewrites");
+            rewrite(
+                &mut module,
+                &mut ctx,
+                unit,
+                &layout(),
+                &writers,
+                Some(release),
+            )
+            .expect("rewrites");
             module
                 .define_function(unit, &mut ctx)
                 .expect("the loop defines");
@@ -1708,8 +1785,15 @@ mod tests {
             1,
             "the fixture calls itself"
         );
-        let kept = rewrite(&mut module, &mut ctx, unit, &layout(), &writers, Some(release))
-            .expect("rewrites");
+        let kept = rewrite(
+            &mut module,
+            &mut ctx,
+            unit,
+            &layout(),
+            &writers,
+            Some(release),
+        )
+        .expect("rewrites");
         assert_eq!(kept, Vec::<String>::new());
         assert_eq!(calls_of(&ctx.func, unit), Vec::new());
         module
@@ -1740,8 +1824,15 @@ mod tests {
                 release,
             } = fixture(shape);
             let layout = layout_of(shape);
-            let kept = rewrite(&mut module, &mut ctx, unit, &layout, &writers, Some(release))
-                .expect("rewrites");
+            let kept = rewrite(
+                &mut module,
+                &mut ctx,
+                unit,
+                &layout,
+                &writers,
+                Some(release),
+            )
+            .expect("rewrites");
             assert_eq!(kept, Vec::<String>::new(), "{shape:?}");
             assert_eq!(calls_of(&ctx.func, unit), Vec::new(), "{shape:?}");
             module
@@ -1762,17 +1853,24 @@ mod tests {
     }
 
     /// Durable invariant (Architect evt_727qvgvd3ra56). MEASURED: the matching
-    /// unit still becomes a loop when the word it passes is shifted first, and
-    /// when it is stored and loaded through an address a call returned.
-    /// CLAIMED: the pin follows a word through an instruction that computes
-    /// from its operands alone, and takes a call's result as no address of
-    /// this unit's slots, so host-reply arithmetic and node fields do not stop
-    /// the rewrite. THE GAP: one such opcode; the units below that shift a
-    /// stack address, and that use the stack pointer as the address, are the
+    /// unit still becomes a loop when the word it passes is shifted first, when
+    /// it is stored and loaded through an address a call returned, and when it is
+    /// an address in a data object of the module or a word of one. CLAIMED: the
+    /// pin follows a word through an instruction that computes from its operands
+    /// alone, and takes neither a call's result nor a data object for an address
+    /// of this unit's slots, so host-reply arithmetic, node fields and constant
+    /// texts do not stop the rewrite. THE GAP: one such opcode; the units below
+    /// that shift a stack address, that use the stack pointer as the address, and
+    /// that pass another kind of global value or write a data object, are the
     /// refused pairs.
     #[test]
     fn a_word_computed_from_admitted_words_is_admitted() {
-        for shape in [Shape::ShiftedArgument, Shape::WordLoadedThroughCallResult] {
+        for shape in [
+            Shape::ShiftedArgument,
+            Shape::WordLoadedThroughCallResult,
+            Shape::DataAddressArgument,
+            Shape::WordLoadedFromData,
+        ] {
             let Fixture {
                 mut module,
                 mut ctx,
@@ -1780,8 +1878,15 @@ mod tests {
                 writers,
                 release,
             } = fixture(shape);
-            let kept = rewrite(&mut module, &mut ctx, unit, &layout(), &writers, Some(release))
-                .expect("rewrites");
+            let kept = rewrite(
+                &mut module,
+                &mut ctx,
+                unit,
+                &layout(),
+                &writers,
+                Some(release),
+            )
+            .expect("rewrites");
             assert_eq!(kept, Vec::<String>::new(), "{shape:?}");
             assert_eq!(calls_of(&ctx.func, unit), Vec::new(), "{shape:?}");
         }
@@ -1855,6 +1960,15 @@ mod tests {
                 Shape::StackPointerArgument,
                 "an argument can hold a stack address",
             ),
+            (
+                Shape::ThreadLocalAddressArgument,
+                "an argument can hold a stack address",
+            ),
+            (
+                Shape::VmContextArgument,
+                "an argument can hold a stack address",
+            ),
+            (Shape::WordStoredIntoData, "a store can write a data object"),
             (
                 Shape::StackAddressStoredThroughLoadedAddress,
                 "a store can write a stack slot the walk cannot name",

@@ -7,6 +7,16 @@ use ken_kernel::{BarrierEnv, KernelResult};
 /// and called. A call costs about 70 instructions, a node about 25.
 const KEPT_FUNCTION_NODES: usize = 64;
 
+/// A function whose normal form has more nodes than this has grown, unless its
+/// source accounts for them: see [`room`].
+const GROWN_FUNCTION_NODES: usize = 512;
+
+/// The steps that the measurement of a function may take for each node of its
+/// [`room`]. A step is a subterm normalized, in a type too. A function with an
+/// open call (`Uses::open`) may be kept with more nodes than its room.
+const STEPS_PER_NODE: usize = 3;
+const STEPS_PER_NODE_OPEN: usize = 8;
+
 /// The functions beside the recursive ones that native code compiles once, and
 /// the view in which they and `barriers`, the recursive ones, are opaque.
 /// `answers` are the primitive types a kept function may answer, `absent` those
@@ -14,6 +24,9 @@ const KEPT_FUNCTION_NODES: usize = 64;
 ///
 /// A function is not kept if its body needs to know an argument while it is
 /// compiled (`needs_a_form`). Written out at each call, it knows a constant one.
+/// Nor is it kept if it grows past its [`room`] and each call gives it a constant:
+/// that may be what keeps the call small. A call without one is written out whole,
+/// so keeping the function costs no more. No measurement goes on without end.
 ///
 /// A function is measured after every candidate it reaches, in the view where
 /// the kept ones among them are opaque. So it counts as large by what is left
@@ -35,16 +48,16 @@ pub(crate) fn kept_functions(
             _ => None,
         })
         .collect();
-    let mut as_value = BTreeSet::new();
+    let mut uses = Uses::default();
     for body in bodies.values() {
-        named_without_call(env, body, &mut as_value);
+        uses.add(env, body);
     }
     let mut waiting: BTreeMap<_, _> = bodies
         .iter()
         .filter(|(id, body)| {
             **id != main
                 && !env.is_recursive_transparent(**id)
-                && !as_value.contains(id)
+                && !uses.as_value.contains(id)
                 && plain_signature(env, **id, body, answers, absent)
         })
         .map(|(id, _)| (*id, reached(&bodies, *id)))
@@ -64,9 +77,20 @@ pub(crate) fn kept_functions(
             .into_iter()
             .filter(|id| {
                 let (ctx, work) = (&mut Context::new(), KeptWork::default());
+                let room = room(&bodies, *id);
+                let open = uses.open.contains(id);
+                let steps = if open {
+                    STEPS_PER_NODE_OPEN
+                } else {
+                    STEPS_PER_NODE
+                };
+                memo.steps = Some(steps * room);
                 let normal =
                     normalize_runtime_body(&view, env, ctx, bodies[id], folds, &work, &mut memo);
-                nodes_that_run(&normal) >= KEPT_FUNCTION_NODES
+                let nodes = nodes_that_run(&normal);
+                memo.steps != Some(0)
+                    && nodes >= KEPT_FUNCTION_NODES
+                    && (open || nodes <= room)
                     && !needs_a_form(env, &mut Context::new(), &normal, absent)
             })
             .collect();
@@ -93,6 +117,17 @@ fn reached(bodies: &BTreeMap<GlobalId, &Term>, id: GlobalId) -> BTreeSet<GlobalI
         open.extend(named.into_iter().filter(|name| found.insert(*name)));
     }
     found
+}
+
+/// The nodes that the normal form of `id` may have before it counts as grown:
+/// twice what `id` and all it reaches are written with, each definition counted
+/// once. A function that calls others from many of its arms grows by a factor
+/// with each one in a chain, and is past this after a few.
+fn room(bodies: &BTreeMap<GlobalId, &Term>, id: GlobalId) -> usize {
+    let below = reached(bodies, id);
+    let written = below.iter().chain([&id]).filter_map(|id| bodies.get(id));
+    let nodes: usize = written.map(|body| nodes_that_run(body)).sum();
+    GROWN_FUNCTION_NODES.max(2 * nodes)
 }
 
 /// The nodes of `t` outside types, motives and equations.
@@ -248,48 +283,71 @@ fn match_answer(
     }
 }
 
-/// Every constant that `t` names, where it runs, with fewer arguments than its
-/// type takes. Native code has no value for a function that it only calls.
-fn named_without_call(env: &GlobalEnv, t: &Term, found: &mut BTreeSet<GlobalId>) {
-    match t {
-        Term::Const { .. } | Term::App(..) => {
-            let (args, waits) = application_arguments(env, t);
-            match application_head(t) {
-                Term::Const { id, .. } if waits => {
-                    found.insert(*id);
+/// How the program uses its functions, where it runs.
+#[derive(Default)]
+struct Uses {
+    /// Those named with fewer arguments than their type takes. Native code has no
+    /// value for a function that it only calls.
+    as_value: BTreeSet<GlobalId>,
+    /// Those with a call that gives no constant for any argument.
+    open: BTreeSet<GlobalId>,
+}
+
+impl Uses {
+    /// Adds what `t` uses.
+    fn add(&mut self, env: &GlobalEnv, t: &Term) {
+        match t {
+            Term::Const { .. } | Term::App(..) => {
+                let (args, waits) = application_arguments(env, t);
+                match application_head(t) {
+                    Term::Const { id, .. } => {
+                        if waits {
+                            self.as_value.insert(*id);
+                        } else if !args.iter().any(|a| is_constant(a)) {
+                            self.open.insert(*id);
+                        }
+                    }
+                    head => self.add(env, head),
                 }
-                Term::Const { .. } => {}
-                head => named_without_call(env, head, found),
+                args.iter().for_each(|a| self.add(env, a));
             }
-            args.iter().for_each(|a| named_without_call(env, a, found));
+            Term::Lam(_, x)
+            | Term::Ascript(x, _)
+            | Term::Cast(_, _, _, x)
+            | Term::J(_, x, _)
+            | Term::Proj1(x)
+            | Term::Proj2(x)
+            | Term::QuotClass(x)
+            | Term::TruncProj(x) => self.add(env, x),
+            Term::Pair(a, b) => {
+                self.add(env, a);
+                self.add(env, b);
+            }
+            Term::Let { val, body, .. } => {
+                self.add(env, val);
+                self.add(env, body);
+            }
+            Term::Elim { methods, scrut, .. } => {
+                self.add(env, scrut);
+                methods.iter().for_each(|m| self.add(env, m));
+            }
+            Term::QuotElim { method, scrut, .. } => {
+                self.add(env, method);
+                self.add(env, scrut);
+            }
+            _ => {}
         }
-        Term::Lam(_, x)
-        | Term::Ascript(x, _)
-        | Term::Cast(_, _, _, x)
-        | Term::J(_, x, _)
-        | Term::Proj1(x)
-        | Term::Proj2(x)
-        | Term::QuotClass(x)
-        | Term::TruncProj(x) => named_without_call(env, x, found),
-        Term::Pair(a, b) => {
-            named_without_call(env, a, found);
-            named_without_call(env, b, found);
-        }
-        Term::Let { val, body, .. } => {
-            named_without_call(env, val, found);
-            named_without_call(env, body, found);
-        }
-        Term::Elim { methods, scrut, .. } => {
-            named_without_call(env, scrut, found);
-            methods
-                .iter()
-                .for_each(|m| named_without_call(env, m, found));
-        }
-        Term::QuotElim { method, scrut, .. } => {
-            named_without_call(env, method, found);
-            named_without_call(env, scrut, found);
-        }
-        _ => {}
+    }
+}
+
+/// Whether a match on `t` or a comparison with it can be decided from how `t` is
+/// written: a literal, a constructor whatever its fields are, or a constant.
+fn is_constant(t: &Term) -> bool {
+    match t {
+        Term::Ascript(x, _) => is_constant(x),
+        Term::App(..) => matches!(application_head(t), Term::Constructor { .. }),
+        Term::IntLit(_) | Term::Constructor { .. } | Term::Const { .. } | Term::Pair(..) => true,
+        _ => false,
     }
 }
 

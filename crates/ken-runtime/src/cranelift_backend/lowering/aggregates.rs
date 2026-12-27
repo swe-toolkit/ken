@@ -3105,17 +3105,11 @@ impl<'a> Lowering<'a> {
         /// **MEASURED:** the emitted body allocates a node of the declared class,
         /// claims a span of the literal's length, and writes every byte of it.
         /// **CLAIMED:** a byte-bodied literal crosses the boundary with its content.
-        /// **THE GAP:** ⚠ the content is a **compile-time literal**, so this arm says
-        /// nothing about a runtime source. ⛔ Do not read it as coverage of the
-        /// byte-bodied class in general.
         ///
-        /// ⚠ **The former wording of that gap — *"there is no `Lowered` variant
-        /// that carries one"* — is FALSE since `RT-CARRIER-BYTESPAN-OBSERVE` `D2`,
-        /// and it was the sentence a reader would have built on.**
-        /// [`Lowered::ResponseBytes`] carries a runtime `{pointer, len}` and is
-        /// copied by [`Self::emit_carrier_bytes_runtime_span`], which is the
-        /// separate control the old wording asked for. The gap this arm still has
-        /// is real and narrower: **it is the LITERAL arm, and it covers literals.**
+        /// A literal is a constant text (`constant_text.rs`): it is copied from the
+        /// artifact's data by [`Self::emit_carrier_bytes_runtime_span`], as a
+        /// [`Lowered::ResponseBytes`] is from the host's. So the size of the code
+        /// does not depend on its length. An empty one is only claimed.
         fn emit_carrier_bytes(
             &mut self,
             builder: &mut FunctionBuilder<'_>,
@@ -3123,48 +3117,12 @@ impl<'a> Lowering<'a> {
             class: BoundaryClass,
             content: &[u8],
         ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
-            let refs = self.carrier_refs()?;
-            let arena = self.carrier_arena()?;
-            let pointer_type = builder.func.dfg.value_type(arena);
-            let word = self.emit_carrier_alloc(
-                builder,
-                CarrierAllocationRequest::NonAggregate { tag },
-                class,
-                0,
-            )?;
-            let (_span_slot, span) = self.carrier_out_slot(builder, pointer_type);
-            let length = builder.ins().iconst(
-                types::I64,
-                i64::try_from(content.len()).map_err(|_| {
-                    unsupported(LoweringCause::Capacity,
-                        "BoundaryCarrier",
-                        "a transferred literal is longer than the ABI can name",
-                    )
-                })?,
-            );
-            let claim = builder
-                .ins()
-                .call(refs.store_bytes_len, &[arena, word.word, length, span]);
-            let tag = builder.ins().band_imm(
-                word.word,
-                crate::boundary_value::BOUNDARY_TAG_MASK as i64,
-            );
-            self.require_boundary_ok_or_capacity(
-                builder,
-                builder.inst_results(claim)[0],
-                tag,
-                crate::activation_abi::KEN_REGION_CAPACITY_BYTES,
-                length,
-            )?;
-            for (index, byte) in content.iter().enumerate() {
-                let position = Self::carrier_position_immediate(builder, index)?;
-                let byte = builder.ins().iconst(types::I64, i64::from(*byte));
-                let write = builder
-                    .ins()
-                    .call(refs.store_byte, &[arena, word.word, position, byte]);
-                Self::require_i64(builder, builder.inst_results(write)[0], BOUNDARY_OK);
+            if content.is_empty() {
+                let length = builder.ins().iconst(types::I64, 0);
+                return self.emit_carrier_bytes_claim(builder, tag, class, length);
             }
-            Ok(word)
+            let (pointer, length) = self.constant_text(builder, content)?;
+            self.emit_carrier_bytes_runtime_span(builder, tag, class, pointer, length)
         }
 }
 
@@ -3172,11 +3130,10 @@ impl<'a> Lowering<'a> {
         /// **`RT-CARRIER-BYTESPAN-OBSERVE` `D2` — the RUNTIME-SPAN analogue of
         /// [`Self::emit_carrier_bytes`]**, under Architect `dec_6qmstfn6tjqdt`.
         ///
-        /// Same claim-then-fill shape and the same two guarded helpers; the only
-        /// difference is where the content comes from. The literal arm unrolls over
-        /// a `&[u8]` the compiler holds; this one emits a loop that copies `len`
-        /// bytes from a runtime `pointer` **while the host span is still valid**,
-        /// which is what makes the result outlive the invocation.
+        /// Claims, then fills: a loop copies `len` bytes from a runtime `pointer`
+        /// **while the span is still valid**, which is what makes the result
+        /// outlive the invocation. The span is the host's, or a constant text of
+        /// the artifact, which is always valid.
         ///
         /// ⭐ **Normalization by COPY, never a retag.** The word this returns names
         /// region storage the copy filled, not the caller's buffer. That is the

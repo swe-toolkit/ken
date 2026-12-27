@@ -55,6 +55,7 @@ pub(in crate::cranelift_backend) mod units;
 // data (`Theta(|seed environment|)`, independent of the program). ⛔ Folding
 // them into one file would put two growth axes behind one census row, which is
 // the population conflation this node has already had to repair three times.
+pub(in crate::cranelift_backend) mod constant_text;
 pub(in crate::cranelift_backend) mod seed_material;
 
 // `RT-LOWERING-VALUES-BOUNDARY-SPLIT` `D1` — the values-boundary domain's
@@ -1318,6 +1319,7 @@ impl OwnedSourceOccurrence {
 #[derive(Clone, Copy)]
 struct ArtifactHelpers<'h> {
     seed_material: &'h seed_material::SeedMaterial,
+    constant_texts: cranelift_module::DataId,
     host_dispatch: Option<FuncId>,
     selected_call_issue: FuncId,
     control_stack: ControlStackHelpers<FuncId>,
@@ -1356,6 +1358,10 @@ impl ArtifactHelpers<'_> {
             grafted_spine_call_source: None,
             grafted_spine_call_kind: GraftedSpineEntryKind::Dispatch,
             seed_material: self.seed_material.declare_in_func(module, func),
+            constant_texts: Some((
+                module.declare_data_in_func(self.constant_texts, func),
+                module.target_config().pointer_type(),
+            )),
             host_dispatch: self
                 .host_dispatch
                 .map(|id| module.declare_func_in_func(id, func)),
@@ -1598,6 +1604,8 @@ struct FunctionLocalRefs {
     /// re-fold the value into the instruction stream (which is the authority
     /// `D3` removes).
     seed_material: seed_material::SeedMaterialRefs,
+    /// The object that holds the constant texts, and the type of its address.
+    constant_texts: Option<(cranelift_codegen::ir::GlobalValue, types::Type)>,
     host_dispatch: Option<FuncRef>,
     /// Checked imported FFI helpers, resolved per generated function.
     selected_call_issue: Option<FuncRef>,
@@ -3742,6 +3750,9 @@ struct Lowering<'a> {
     /// pins exactly that, by requiring `CompiledModule: 'static`; give the
     /// artifact a borrowed field and the pin stops compiling.
     static_transition_plan: StaticTransitionPlan<'a>,
+    /// The constant texts that the functions written so far read. `None` once
+    /// their object is defined.
+    constant_texts: Option<constant_text::ConstantTexts>,
     /// The sole scalar-admission refusal flag; reset for each scalar operand.
     scalar_operand_refused: bool,
     /// The run-time branches whose arms are being lowered with the code after

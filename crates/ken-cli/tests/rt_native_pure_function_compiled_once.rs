@@ -20,10 +20,15 @@
 
 #![cfg(target_os = "linux")]
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
+
+/// The processor time that a build may take. The builds of the long chains and
+/// of the long source take 6 s at most.
+const BUILD_SECONDS: libc::rlim_t = 120;
 
 struct Program {
     directory: tempfile::TempDir,
@@ -47,7 +52,24 @@ impl Program {
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let program = Self { directory, text };
         std::fs::write(program.path("program.ken"), &program.text).unwrap();
-        let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+        let mut build = Command::new(env!("CARGO_BIN_EXE_ken"));
+        let limits = [(libc::RLIMIT_CPU, BUILD_SECONDS), (libc::RLIMIT_CORE, 0)];
+        // SAFETY: `setrlimit` may be called between fork and exec.
+        unsafe {
+            build.pre_exec(move || {
+                for (resource, limit) in limits {
+                    let limit = libc::rlimit {
+                        rlim_cur: limit,
+                        rlim_max: limit,
+                    };
+                    if libc::setrlimit(resource, &limit) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        let built = build
             .arg("native-build")
             .arg(program.path("program.ken"))
             .arg(program.path("artifact"))
@@ -513,4 +535,100 @@ fn a_large_function_that_takes_a_float_is_written_out() {
     assert!(!program.declares("weighed"));
     assert!(!program.declares("narrow"));
     program.ends(&[("ab", Exit("", "", 6)), ("abcd", Exit("", "", 84))]);
+}
+
+/// `links` functions that hand `m` down, and `top`, which turns the last answer
+/// into a number. Each link is one line where `m` is known, and three times the
+/// one below it where it is not. Its answer for `Fast` is `n + links`, and 0 for
+/// `Slow`.
+fn chain(links: usize) -> String {
+    let mut functions = "\
+data Mode = Fast | Slow
+fn c0 (m : Mode) (n : Int) : Option Int = match m { Fast ↦ Some Int n; Slow ↦ None Int }
+"
+    .to_string();
+    for link in 1..=links {
+        let below = link - 1;
+        functions += &format!(
+            "fn c{link} (m : Mode) (n : Int) : Option Int = match m {{ \
+             Fast ↦ c{below} m (add_int n (1 : Int)); \
+             Slow ↦ match leq_int n ({link} : Int) {{ \
+             True ↦ c{below} m (add_int n (2 : Int)); False ↦ c{below} m n }} }}\n"
+        );
+    }
+    functions
+        + &format!(
+            "fn top (m : Mode) (n : Int) : Int = \
+             match c{links} m n {{ None ↦ (0 : Int); Some x ↦ x }}\n"
+        )
+}
+
+/// The control of the rows below: a chain that stays small is kept.
+#[test]
+fn a_short_chain_that_hands_a_constant_down_is_kept() {
+    let program = Program::new(exits(&chain(2), "top Fast n"));
+    assert!(program.declares("top"));
+    program.ends(&[("ab", Exit("", "", 4)), ("abcd", Exit("", "", 6))]);
+}
+
+/// `top` has 652 nodes here, more than its source accounts for, and its only call
+/// gives it a constant.
+#[test]
+fn a_chain_that_grows_past_its_source_is_written_out() {
+    let program = Program::new(exits(&chain(3), "top Fast n"));
+    assert!(!program.declares("top"));
+    program.ends(&[("ab", Exit("", "", 5)), ("abcd", Exit("", "", 7))]);
+}
+
+/// With `m` unknown, `top` more than triples with each link, so the measurement has
+/// to stop.
+#[test]
+fn a_long_chain_builds() {
+    let program = Program::new(exits(&chain(20), "top Fast n"));
+    // Only now: this prepares the program in the test's own process, which has
+    // no limit.
+    assert!(!program.declares("top"));
+    program.ends(&[("ab", Exit("", "", 22)), ("abcd", Exit("", "", 24))]);
+}
+
+/// The other constant takes the arm with two calls in every link.
+#[test]
+fn a_chain_with_two_calls_in_each_link_builds() {
+    let program = Program::new(exits(&chain(8), "add_int (top Slow n) (7 : Int)"));
+    program.ends(&[("ab", Exit("", "", 7)), ("abcdefghi", Exit("", "", 7))]);
+}
+
+/// The same chain with one more call, which gives `top` a value of the run. That
+/// call is as large as `top` itself, so keeping `top` costs no more.
+#[test]
+fn a_chain_that_is_also_given_a_value_of_the_run_is_kept() {
+    let mode = "\
+fn mode (n : Int) : Mode = match leq_int n (3 : Int) { True ↦ Fast; False ↦ Slow }
+";
+    let program = Program::new(exits(
+        &(chain(3) + mode),
+        "add_int (add_int (top Fast n) (top (mode n) n)) (7 : Int)",
+    ));
+    assert!(program.declares("top"));
+    program.ends(&[("ab", Exit("", "", 17)), ("abcd", Exit("", "", 14))]);
+}
+
+/// Its source accounts for its 767 nodes. Each call gives it a constant, so that
+/// the limit on nodes holds for it.
+#[test]
+fn a_function_with_a_long_source_is_kept() {
+    let long = (0..40).rev().fold("add_int n d".to_string(), |rest, i| {
+        format!(
+            "match eq_int n ({i} : Int) {{ \
+             True ↦ add_int (mul_int n ({} : Int)) (add_int n ({} : Int)); False ↦ {rest} }}",
+            i % 5 + 2,
+            i % 7
+        )
+    });
+    let program = Program::new(exits(
+        &format!("fn long (n : Int) (d : Int) : Int = {long}\n"),
+        "add_int (long n (3 : Int)) (long (2 : Int) n)",
+    ));
+    assert!(program.declares("long"));
+    program.ends(&[("ab", Exit("", "", 24)), ("abcdefgh", Exit("", "", 61))]);
 }
