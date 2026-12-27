@@ -380,6 +380,9 @@ fn turn (left : List UInt8) (last : UInt8) : List UInt8 = match left {
         .arg(program.path("program.ken"))
         .arg("--");
     let mut native = Command::new(program.path("artifact/ken-starter"));
+    // With this stack, Linux gives the arguments and the environment 128 KiB
+    // together, and CI's environment alone can take half of that.
+    native.env_clear();
     let limits = [(libc::RLIMIT_STACK, STACK_BYTES), (libc::RLIMIT_CORE, 0)];
     // SAFETY: `setrlimit` may be called between fork and exec.
     unsafe {
