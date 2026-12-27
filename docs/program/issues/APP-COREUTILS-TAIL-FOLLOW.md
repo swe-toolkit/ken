@@ -38,10 +38,12 @@ follow a file. It completes the parity that `APP-COREUTILS-TAIL-DROP-IN` began.
 | It comes back | nothing | `tail: 'f' has appeared;  following new file`, then all of it | |
 | It was missing from the start | gives up on it | says so, and waits for it | gives up on it |
 
-- With two files, a header is printed when the file whose octets come next is
-  not the last one printed. With `-f`, standard input is followed if it is a
-  file and read to its end if it is a pipe; `-F -` is `tail: cannot follow '-'
-  by name`.
+- With two files, a header is printed when the file whose octets come next is not
+  the last one printed. With `-f`, GNU follows standard input if it is a file and
+  reads it to its end if it is a pipe. Ken cannot tell them apart yet, so the tool
+  prints it to its end, says that it cannot be followed and gives the name up
+  (`evt_1qhgxf7r8k7fs`; `RT-CONSOLE-STANDARD-INPUT-METADATA`); `-F -` is `tail:
+  cannot follow '-' by name`.
 - **What Ken has:** `metadata_device_major`, `metadata_device_minor` and
   `metadata_inode` tell whether a name still means the open file;
   `monotonic_now` and `sleep_until`; `readRange` at an offset; `turns` for a
