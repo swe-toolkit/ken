@@ -8313,7 +8313,7 @@ impl<'a> Lowering<'a> {
                 ));
                 (
                     self.case_body_occurrence(eliminator.parent(), case_index, &case.body)?,
-                    case.recursive_positions.len(),
+                    case.ih_binder_count(),
                 )
             }
             EliminatorFrame::Ordinary(eliminator) => {

@@ -426,13 +426,13 @@ fn summarize_result_phase(
             for (index, case) in cases.iter().enumerate() {
                 let case_binders = case
                     .argument_binders
-                    .checked_add(case.recursive_positions.len())
+                    .checked_add(case.ih_binder_count())
                     .ok_or_else(|| planner_capacity_error("phase-plan case arity exhausted"))?;
                 let mut case_environment = Vec::with_capacity(case_binders + environment.len());
                 // Lowering installs `[IHs, argument binders, outer env]`.
                 // Functionized IHs are declared-unit results; argument binders
                 // preserve the scrutinee's representation.
-                case_environment.extend(case.recursive_positions.iter().map(|_| {
+                case_environment.extend(case.ih_positions().map(|_| {
                     if functionized_units {
                         ResultPhaseSummary::carrier()
                     } else {
@@ -1267,7 +1267,7 @@ impl<'src> StaticTransitionPlan<'src> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::super::tests::trap;
+    use super::super::tests::{container_fold, trap};
     use super::super::{
         governed_nested_resource_bracket, plan_static_transition_graph_with_symbols, AbiRootIngress,
     };
@@ -1743,6 +1743,55 @@ mod tests {
         assert_eq!(
             missing.validate_join_result_plan().unwrap_err(),
             planner_error("source join occurrence has no result representation")
+        );
+    }
+
+    // SOURCE: spec/10-kernel/14-inductive.md §3.2 (a nested argument contributes
+    // a lifted hypothesis to its method) and
+    // spec/30-surface/34-data-match.md §3.1.1.
+    // Promise class: durable invariant. MEASURED: under a binding that holds a
+    // written number and then one that holds a call's result, a match in a
+    // container's case answers with the nearest name outside the case; the join
+    // of that match carries a word, as a call's result does. CLAIMED: the walk
+    // that chooses how a join passes its value counts a container's result among
+    // the names its case binds.
+    // THE GAP: no source program is known that reaches this walk with such a
+    // case, so the case is built here.
+    #[test]
+    fn a_containers_result_is_counted_where_a_join_is_represented() {
+        let number = |value: i64| RuntimeExpr::Value(RuntimeValue::Int(value.into()));
+        let case = |name: &str, body| RuntimeMatchCase {
+            constructor: format!("ctor:fixture::Bool::{name}"),
+            binders: 0,
+            body,
+        };
+        let joined = RuntimeExpr::Match {
+            scrutinee: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(true))),
+            cases: vec![case("True", RuntimeExpr::Var(4)), case("False", number(7))],
+            default: trap("container join default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+        };
+        let expr = RuntimeExpr::Let {
+            value: Box::new(number(5)),
+            body: Box::new(RuntimeExpr::Let {
+                value: Box::new(RuntimeExpr::Call {
+                    callee: Box::new(RuntimeExpr::LexicalClosure {
+                        captures: Vec::new(),
+                        params: Vec::new(),
+                        body: Box::new(number(11)),
+                    }),
+                    args: Vec::new(),
+                }),
+                body: Box::new(container_fold(joined)),
+            }),
+        };
+        let plan = d8_functionized_plan(&expr).expect("plans");
+        let child = |origin, position| plan.semantic.child_origin(origin, position).unwrap();
+        let root = plan.root_static_origin().unwrap();
+        let join = child(child(child(root, 1), 1), 1);
+        assert_eq!(
+            plan.join_plan_token(join).expect("the match joins").representation,
+            JoinResultRepresentation::CarrierWord,
         );
     }
 }

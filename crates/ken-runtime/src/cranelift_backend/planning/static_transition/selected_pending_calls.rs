@@ -1071,7 +1071,7 @@ fn pending_free_indices(
         RuntimeExpr::ComputationalMatch { scrutinee, cases, .. } => {
             visit(scrutinee, depth, free)?;
             for case in cases {
-                let binders = case.argument_binders.checked_add(case.recursive_positions.len())
+                let binders = case.argument_binders.checked_add(case.ih_binder_count())
                     .ok_or_else(|| planner_capacity_error("pending computational binder count overflow"))?;
                 visit(&case.body, increase(depth, binders)?, free)?;
             }
@@ -2206,5 +2206,26 @@ mod tests {
             ).unwrap_err(),
             PendingRefusal::RouteLeavesDefiningFunction,
         );
+    }
+
+    // SOURCE: spec/10-kernel/14-inductive.md §3.2 (a nested argument contributes
+    // a lifted hypothesis to its method) and
+    // spec/30-surface/34-data-match.md §3.1.1.
+    // Promise class: durable invariant. MEASURED: over a container's case with
+    // two fields and two results, `Var(4)` is free as the first name outside the
+    // case, and `Var(3)`, its own last field, is not free. CLAIMED: the walk that
+    // collects what a pending call reads counts a container's result among the
+    // names its case binds.
+    // THE GAP: no source program is known that reaches this walk with such a
+    // case, so the case is built here.
+    #[test]
+    fn a_containers_result_is_counted_where_a_pending_call_reads() {
+        let expr = super::super::tests::container_fold(RuntimeExpr::Construct {
+            constructor: "ctor:fixture::Container::Names".to_string(),
+            args: vec![RuntimeExpr::Var(3), RuntimeExpr::Var(4)],
+        });
+        let mut free = BTreeSet::new();
+        pending_free_indices(&expr, 0, &mut free).unwrap();
+        assert_eq!(free, BTreeSet::from([0]));
     }
 }

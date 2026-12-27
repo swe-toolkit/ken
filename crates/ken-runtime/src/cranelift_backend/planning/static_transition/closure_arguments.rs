@@ -828,7 +828,7 @@ fn walk_declaration(
                         plan.semantic.child_origin(origin, position + 1)?,
                         deeper(
                             deeper(depth, case.argument_binders)?,
-                            case.recursive_positions.len(),
+                            case.ih_binder_count(),
                         )?,
                         Use::Other,
                         scope.clone(),
@@ -1662,7 +1662,7 @@ fn resolve_lexical_argument(
             }
             RuntimeExpr::ComputationalMatch { cases, .. } if position > 0 => {
                 let case = &cases[position - 1];
-                let binders = deeper(case.argument_binders, case.recursive_positions.len())?;
+                let binders = deeper(case.argument_binders, case.ih_binder_count())?;
                 let Some(outer) = index.checked_sub(binders) else {
                     return Ok(None);
                 };
@@ -3315,5 +3315,49 @@ mod static_index_tests {
         let error = plan.closure_argument_static_index(ambiguous, parameters)
             .expect_err("two static arguments at one capture ordinal");
         assert!(format!("{error:?}").contains("names two static arguments"), "{error:?}");
+    }
+}
+
+#[cfg(test)]
+mod container_result_tests {
+    use super::super::tests::{b2r_plan, container_fold, unit};
+    use super::*;
+
+    // SOURCE: spec/10-kernel/14-inductive.md §3.2 (a nested argument contributes
+    // a lifted hypothesis to its method) and
+    // spec/30-surface/34-data-match.md §3.1.1.
+    // Promise class: durable invariant. MEASURED: under two bindings that hold a
+    // function each, a container's case passes the nearest name outside it, and
+    // the search answers with the nearest function. CLAIMED: the search for the
+    // function behind a name counts a container's result among the names a case
+    // binds. One name off, it would answer with another function.
+    // THE GAP: no source program is known that reaches this walk with such a
+    // case, so the case is built here.
+    #[test]
+    fn a_containers_result_is_counted_where_a_named_function_is_looked_up() {
+        let function = || RuntimeExpr::LexicalClosure {
+            captures: Vec::new(),
+            params: vec!["x".to_string()],
+            body: Box::new(unit()),
+        };
+        let expr = RuntimeExpr::Let {
+            value: Box::new(function()),
+            body: Box::new(RuntimeExpr::Let {
+                value: Box::new(function()),
+                body: Box::new(container_fold(RuntimeExpr::Var(4))),
+            }),
+        };
+        let plan = b2r_plan(&expr);
+        let child = |origin, position| plan.semantic.child_origin(origin, position).unwrap();
+        let inner = child(plan.root_static_origin().unwrap(), 1);
+        let name = child(child(inner, 1), 1);
+        assert!(matches!(plan.planned_occurrence_expr(name), Ok(RuntimeExpr::Var(4))));
+        let parents = source_parents(&plan).unwrap();
+        assert_eq!(
+            resolve_lexical_argument(&plan, &parents, name).unwrap(),
+            Some(child(inner, 0)),
+            "the nearest function, not {:?}",
+            child(plan.root_static_origin().unwrap(), 0),
+        );
     }
 }

@@ -1,0 +1,47 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+-- As r34, with `total` called from a loop that is also given a function. The
+-- loop passes its own function on unchanged, and `total` takes another.
+data Tree = Leaf Nat | Node Nat (List Tree)
+
+fn total (g : Nat → Nat) (t : Tree) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids { Nil ↦ g k; Cons x rest ↦ g (recursive result for x) }
+  }
+
+fn several (args : List Bytes) : Bool =
+  match args { Nil ↦ False; Cons _ rest ↦ match rest { Nil ↦ False; Cons _ _ ↦ True } }
+
+fn pick (b : Bool) : Tree = match b { False ↦ Leaf (Suc Zero); True ↦ Node (Suc (Suc Zero)) (Nil Tree) }
+
+fn int_of (n : Nat) : Int = match n { Zero ↦ (0 : Int); Suc m ↦ add_int (int_of m) (1 : Int) }
+
+fn status (n : Nat) : ExitCode =
+  match n {
+    Zero ↦ ExitCode.Success;
+    Suc m ↦ ExitCode.Failure (int_to_uint8_raw (add_int (int_of m) (1 : Int)))
+  }
+
+data Held = Hold (Nat → Nat)
+
+fn hold (n : Nat) : Held = match n { Zero ↦ Hold (λv. Suc v); Suc m ↦ Hold (λv. Suc (Suc v)) }
+
+fn count (args : List Bytes) : Nat = match args { Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }
+
+fn args_of (input : ProcessInput) : List Bytes = match input { MkProcessInput args _ _ ↦ args }
+
+fn twice (n : Nat) : Nat = match n { Zero ↦ Zero; Suc m ↦ Suc (Suc (twice m)) }
+
+fn turns (f : Nat → HostIO AFull Nat) (left : Nat) (input : ProcessInput) (acc : Nat) : HostIO AFull Nat =
+  match left {
+    Zero ↦ match hold acc { Hold g ↦ f (total g (pick (several (args_of input)))) };
+    Suc m ↦ host_bind AFull Nat Nat (f acc) (λv. turns f m input v)
+  }
+
+fn main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+  host_bind AFull Nat ExitCode
+    (turns (λv. host_pure AFull Nat (twice v)) (Suc (Suc Zero)) input (count (args_of input)))
+    (λv. host_pure AFull ExitCode (status v))

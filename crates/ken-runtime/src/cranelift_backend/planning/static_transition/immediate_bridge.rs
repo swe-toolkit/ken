@@ -503,7 +503,7 @@ fn derive_immediate_bridge_realizations(
             })?,
         )?;
         let Some(selection) =
-            classify_immediate_bridge(&case.body, args, case.recursive_positions.len())
+            classify_immediate_bridge(&case.body, args, case.ih_binder_count())
         else {
             continue;
         };
@@ -1169,6 +1169,35 @@ mod tests {
         }
     }
 
+    /// The fixture above with a third field, a child inside a container. Its
+    /// result is one more name of the case, so the bridged field moves from
+    /// `Var(2)` to `Var(3)`.
+    fn heterogeneous_bridge_beside_a_container() -> RuntimeExpr {
+        let mut expr = heterogeneous_bridge_plan_fixture();
+        let RuntimeExpr::LexicalClosure { body, .. } = &mut expr else {
+            panic!("the fixture is a closure");
+        };
+        let RuntimeExpr::ComputationalMatch { scrutinee, cases, .. } = body.as_mut() else {
+            panic!("the closure holds the frame");
+        };
+        let RuntimeExpr::Construct { args, .. } = scrutinee.as_mut() else {
+            panic!("the frame reads its producer");
+        };
+        args.push(construct("ctor:fixture::Bridge::Leaf", Vec::new()));
+        let node = &mut cases[0];
+        node.argument_binders = 3;
+        node.lifted_host_positions.push(crate::RuntimeLiftedHostPosition {
+            source_position: 2,
+            owner: "decl:fixture::bridge".to_string(),
+            host_match_ordinal: 0,
+        });
+        let RuntimeExpr::ComputationalMatch { scrutinee, .. } = &mut node.body else {
+            panic!("the case bridges");
+        };
+        *scrutinee.as_mut() = RuntimeExpr::Var(3);
+        expr
+    }
+
     /// The derivation reads one row off a real plan, and every recorded
     /// coordinate is checked rather than the count alone.
     ///
@@ -1515,5 +1544,22 @@ mod tests {
         assert!(dropped.expect("publishes").is_empty());
         let after = publish_immediate_bridge_realization_plan(&plan).expect("publishes");
         assert_eq!(after, expected, "the mutation outlived its scope");
+    }
+
+    // SOURCE: spec/10-kernel/14-inductive.md §3.2 (a nested argument contributes
+    // a lifted hypothesis to its method) and
+    // spec/30-surface/34-data-match.md §3.1.1.
+    // Promise class: durable invariant. MEASURED: a case with one function field,
+    // one bridged field and one child inside a container bridges field 1, which
+    // it names past its two results. CLAIMED: the first field of a case follows
+    // all of its results, a container's included. THE GAP: the checker gives no
+    // case both a container's result and a function field, and only a function
+    // field makes the call that this walk starts from, so the case is built here.
+    #[test]
+    fn a_containers_result_is_counted_where_a_case_bridges_its_field() {
+        let expr = heterogeneous_bridge_beside_a_container();
+        let plan = crate::cranelift_backend::planning::static_transition::tests::b2r_plan(&expr);
+        let rows = derive_immediate_bridge_realizations(&plan).expect("derives");
+        assert_eq!(rows.iter().map(|row| row.selected_field()).collect::<Vec<_>>(), [1]);
     }
 }

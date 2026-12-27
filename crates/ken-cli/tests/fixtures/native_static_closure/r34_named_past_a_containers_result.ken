@@ -1,0 +1,38 @@
+program capabilities FS APartial
+
+import Capability.Process.Exit (host_pure)
+
+-- `total` folds a tree whose nodes hold a list of children. Its last arm names
+-- the function `g` past the four names the arm binds: `x`, `rest`, and a result
+-- for each. A count that leaves out the result for `x` finds no parameter of
+-- `total` under that name, so the call of `total` was refused.
+data Tree = Leaf Nat | Node Nat (List Tree)
+
+fn total (g : Nat → Nat) (t : Tree) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids { Nil ↦ k; Cons x rest ↦ g (recursive result for x) }
+  }
+
+fn several (args : List Bytes) : Bool =
+  match args { Nil ↦ False; Cons _ rest ↦ match rest { Nil ↦ False; Cons _ _ ↦ True } }
+
+fn pick (b : Bool) : Tree = match b { False ↦ Leaf (Suc Zero); True ↦ Node (Suc (Suc Zero)) (Nil Tree) }
+
+fn status (n : Nat) : ExitCode =
+  match n {
+    Zero ↦ ExitCode.Success;
+    Suc m ↦ match m { Zero ↦ ExitCode.Failure 1; Suc _ ↦ ExitCode.Failure 2 }
+  }
+
+data Held = Hold (Nat → Nat)
+
+fn hold (n : Nat) : Held = match n { Zero ↦ Hold (λv. Suc v); Suc m ↦ Hold (λv. Suc (Suc v)) }
+
+fn count (args : List Bytes) : Nat = match args { Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }
+
+fn args_of (input : ProcessInput) : List Bytes = match input { MkProcessInput args _ _ ↦ args }
+
+fn main (input : ProcessInput) (_caps : ProgramCaps APartial) : HostIO APartial ExitCode =
+  host_pure APartial ExitCode
+    (status (match hold (count (args_of input)) { Hold g ↦ total g (pick (several (args_of input))) }))

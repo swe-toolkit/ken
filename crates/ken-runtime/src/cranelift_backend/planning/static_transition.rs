@@ -3108,6 +3108,34 @@ mod tests {
         }
     }
 
+    /// A fold over one cell of a container of children, `Cell child rest`.
+    ///
+    /// The case binds four names: the result for `rest`, the result the
+    /// container gives for `child`, and the two fields. So `Var(4)` in `body` is
+    /// the nearest name outside the case. A count that leaves out the
+    /// container's result makes it the second nearest.
+    pub(in crate::cranelift_backend) fn container_fold(body: RuntimeExpr) -> RuntimeExpr {
+        let cell = "ctor:fixture::Container::Cell";
+        RuntimeExpr::ComputationalMatch {
+            scrutinee: Box::new(RuntimeExpr::Construct {
+                constructor: cell.to_string(),
+                args: vec![unit(), unit()],
+            }),
+            cases: vec![RuntimeComputationalMatchCase {
+                constructor: cell.to_string(),
+                argument_binders: 2,
+                recursive_positions: vec![1],
+                lifted_host_positions: vec![crate::RuntimeLiftedHostPosition {
+                    source_position: 0,
+                    owner: "decl:fixture::container_fold".to_string(),
+                    host_match_ordinal: 0,
+                }],
+                body,
+            }],
+            default: trap("container fold default"),
+        }
+    }
+
     pub(in crate::cranelift_backend) fn nested_resource_bracket(depth: usize) -> RuntimeExpr {
         governed_nested_resource_bracket(depth)
     }

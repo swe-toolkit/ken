@@ -688,6 +688,55 @@ fn d8m_unmarked_witness() -> RuntimeExpr {
     strip_bridge_marker(&d8m_witness(7), false)
 }
 
+// SOURCE: spec/10-kernel/14-inductive.md §3.2 (a nested argument contributes a
+// lifted hypothesis to its method) and spec/30-surface/34-data-match.md §3.1.1.
+// Promise class: durable invariant. MEASURED: a constructor meets its case
+// directly, and the case matches at once on its first field; lowering bridges
+// that field, both in the bare witness and with a child inside a container as a
+// further field, whose result is one more name before the fields. CLAIMED: the
+// first field of a case follows all of its results. THE GAP: the arm is read
+// where it is taken. Such a case then carries no slot marker, which lowering
+// refuses, and a checked case with a container's result always has the marker
+// around its body, where no bridge is looked for.
+#[test]
+fn a_containers_result_is_counted_where_lowering_bridges_a_field() {
+    use crate::cranelift_backend::lowering::{
+        d8m_bridge_arms, reset_d8n_observations, D8mBridgeArm,
+    };
+    let arms = |expr: &RuntimeExpr| {
+        reset_d8n_observations();
+        let refusal = d8m_compile_without_plan(expr);
+        let arms = d8m_bridge_arms().into_iter().map(|(_, arm)| arm).collect::<Vec<_>>();
+        (arms, refusal)
+    };
+    let bare = d8m_unmarked_witness();
+    let (taken, refusal) = arms(&bare);
+    assert_eq!(taken, [D8mBridgeArm::Computational], "{refusal:?}");
+
+    let mut beside = bare;
+    let RuntimeExpr::Let { value, .. } = &mut beside else { panic!("let") };
+    let RuntimeExpr::ComputationalMatch { scrutinee, cases, .. } = value.as_mut() else {
+        panic!("eliminator")
+    };
+    let RuntimeExpr::Construct { args, .. } = scrutinee.as_mut() else { panic!("construct") };
+    args.push(RuntimeExpr::Construct {
+        constructor: "ctor:fixture::D8M::Done".to_string(),
+        args: Vec::new(),
+    });
+    cases[0].argument_binders = 3;
+    cases[0].lifted_host_positions.push(crate::RuntimeLiftedHostPosition {
+        source_position: 2,
+        owner: "decl:fixture::d8m".to_string(),
+        host_match_ordinal: 0,
+    });
+    let RuntimeExpr::ComputationalMatch { scrutinee, .. } = &mut cases[0].body else {
+        panic!("bridge")
+    };
+    *scrutinee.as_mut() = RuntimeExpr::Var(2);
+    let (taken, refusal) = arms(&beside);
+    assert_eq!(taken, [D8mBridgeArm::Computational], "{refusal:?}");
+}
+
 /// The `D8m` witness with the marker moved onto a non-`ComputationalMatch`,
 /// which the closed descriptor must not accept as a bridge.
 #[cfg(test)]
