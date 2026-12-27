@@ -618,8 +618,9 @@ fn host_formal_application(
 ///
 /// `ends_continuation` says that `term` ends the continuation of a host
 /// operation. A named member's call there runs when the continuation does, and
-/// the fold over the operation reads its answer as the payload, so it is
-/// lawful. A formal's call has no such reading and stays refused.
+/// the fold over the operation reads its answer as the payload. So it is lawful
+/// for a member that performs, and refused for one that returns the computation
+/// as data. A formal's call has no such reading and stays refused.
 #[allow(clippy::too_many_arguments)]
 fn refuse_host_call_as_data(
     term: &CheckedCoreBodyTerm,
@@ -669,6 +670,17 @@ fn refuse_host_call_as_data(
                      built; native code cannot keep the computation as data"
                 ),
             ));
+        }
+        // `term` ends a host operation's continuation, so its type is a
+        // computation, whatever the declared answer type shows. The fold over the
+        // operation reads the answer as the payload, which only a member that
+        // performs gives.
+        if ends_continuation {
+            if let Some((symbol, _)) = declaration_application(term) {
+                if emitted_member(semantic, symbol) && !authority.members.contains(symbol) {
+                    return Err(unperformed_host_answer(root, symbol));
+                }
+            }
         }
         Ok(())
     };
@@ -6725,17 +6737,21 @@ fn refuse_unperformed_host_answer(
         None => None,
     };
     if head.as_ref() == Some(&spine.host_io) {
-        return Err(expression_lowering_error(
-            root,
-            "host_answer_member_not_performed",
-            format!(
-                "{callee} answers a HostIO computation, but its native emission is not \
-                 direct-style; it returns the computation as data, which this call would \
-                 read as its answer"
-            ),
-        ));
+        return Err(unperformed_host_answer(root, callee));
     }
     Ok(())
+}
+
+fn unperformed_host_answer(root: &StableSymbol, callee: &StableSymbol) -> ErasureError {
+    expression_lowering_error(
+        root,
+        "host_answer_member_not_performed",
+        format!(
+            "{callee} answers a HostIO computation, but its native emission is not \
+             direct-style; it returns the computation as data, which this call would \
+             read as its answer"
+        ),
+    )
 }
 
 /// The Ret branch of a left-nested host bind `bind (bind m k) f` whose
