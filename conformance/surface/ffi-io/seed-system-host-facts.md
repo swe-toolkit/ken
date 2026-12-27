@@ -44,16 +44,18 @@ These are authored expectations, not execution results.
   The first count initially equals the original mask cardinality and then
   equals one. The second count equals the independently observed configured
   count on both calls and is greater than one.
-- controls: At the raw configured-count boundary, keep a successful
-  affinity read of one processor fixed and supply `2`, `0`, and `-1`
-  as separate `sysconf(_SC_NPROCESSORS_CONF)` results. Drive the actual
-  operation and check that `2` gives
-  `Ok (SystemProcessors.MkSystemProcessors 1 2)` and both values below one
-  give `Err IOError.Unsupported`, without a partial answer. The fixture
-  supplies raw readings, not a final reply.
-- why: a configured count used as the available count fails the second
-  observation; a count cached across calls also fails it. An unaffected
-  configured count controls that the change was to the calling thread.
+- controls: In each lane, call the actual `system_processors` operation
+  four times in one process, keeping the affinity count fixed at one.
+  At the raw `sysconf(_SC_NPROCESSORS_CONF)` boundary, supply `2`, `3`,
+  `0`, and `-1` for the four calls in that order. Record a fresh raw
+  reading on each call; the fixture supplies no final replies. The first
+  two replies must be `Ok (SystemProcessors.MkSystemProcessors 1 2)` and
+  `Ok (SystemProcessors.MkSystemProcessors 1 3)`, respectively. The last
+  two must both be `Err IOError.Unsupported`, without a partial answer.
+- why: using the configured count as the available count or caching the
+  affinity count fails the live affinity-change case. Caching a successful
+  configured count would instead make the second control report `2` rather
+  than `3`, even if both nonpositive results were handled correctly.
 
 ### surface/ffi-io/process-identity-keeps-real-effective-and-group-order
 
