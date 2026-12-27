@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-RESULT-READ-THROUGH-A-FUNCTION-FIELD
 title: "ken run ends with 'entrypoint returned a malformed ExitCode' when a fold reads the result of a child whose container also has a function-valued recursive field; ken check accepts the program and native gives the right value"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1

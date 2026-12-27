@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CHARACTER-LIST-KEEPS-THE-INPUT-LANE
 title: "A native program that takes a character out of a list before a host call in a bracket is refused. The compiler keeps the lane of the process input for the list, though the input holds no characters"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1

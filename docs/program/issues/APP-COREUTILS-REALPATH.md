@@ -9,7 +9,7 @@ gate: qa
 depends_on: [RT-FS-TEXT-OF-A-LINK]
 blocks: []
 github: null
-origin: "Cycle 13, filesystem slot (operator 2026-12-18). Steward-framed 2026-12-27; GNU 9.7 measured the same day."
+origin: "Filesystem slot (operator 2026-12-18), after dd, which took cycle 13. Steward-framed 2026-12-27; GNU 9.7 measured the same day."
 ---
 
 # The realpath client

@@ -3,7 +3,7 @@ id: LINUX-ABI-EXIT-SERVICE-SUPERVISOR
 title: "The Linux ABI program ends when its four exit programs run natively with the interpreter's observations and every condition of program section 6 has a named test. The four programs build and match; this package proves the remaining conditions and closes the program"
 status: ready
 owner: verify
-size: S
+size: M
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT, RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-PLAN-OWNERSHIP, RT-NATIVE-CLOSURE-ARGUMENT-AGGREGATE-FAMILY-OWNERSHIP, LINUX-ABI-EXIT-NETWORK-SERVICE, LINUX-ABI-EXIT-SUPERVISOR, RT-NATIVE-SUPERVISOR-PERFORMED-SCRUTINEE-DIRECT, RT-NATIVE-SELF-RECURSIVE-PERFORMED-BRACKET-BODY, LINUX-ABI-EXIT-TREE-MIRROR, LINUX-ABI-EXIT-DATAGRAM-PROBE, RT-NATIVE-EVENT-COUNTER-TIMER-PARITY, PX12-NATIVE-REARM-NONBLOCKING-PARITY, RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE, RT-NATIVE-BRACKET-NESTED-OUTCOME-MATCH, RT-NATIVE-DYNAMIC-MATCH-NONSCALAR-ARMS, RT-NATIVE-PENDING-CALL-ROUTE-EDGE, RT-NATIVE-BRACKET-REGION-IN-DIRECT-STYLE-HOST-COMPUTATION, RT-NATIVE-PARTIAL-RECURSIVE-INVOCATION, RT-NATIVE-BUILD-DECISION-NORMALIZATION-COST, RT-NATIVE-IH-PAIR-PROJECTION-TRAVERSAL, RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING, RT-NATIVE-CLOSURE-ARGUMENT-PENDING-ADMISSION-OWNERSHIP, RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER, RT-NATIVE-CLOSURE-ARGUMENT-WORKER-DISPOSITION, PX12-NATIVE-NONBLOCKING-SOCKET-PARITY, RT-NATIVE-PENDING-VIS-WORKER-CAPSULE, RT-NATIVE-TAIL-CALL-CYCLE-CONSTANT-STACK, RT-NATIVE-UNIT-FRAME-SIZE, RT-NATIVE-PER-ITERATION-NODE-RELEASE, RT-NATIVE-RUNTIME-STRING-FROM-CHARS, RT-NATIVE-FUNCTION-PARAMETER-FORWARDED, RT-NATIVE-RELAY-RESUME-ROW-NAMES-SPECIALIZATION, RT-NATIVE-PLANNER-REPEATED-WORK, RT-NATIVE-SERVICE-LOOP-THROUGH-A-STEP-CONSTANT-STACK]
@@ -27,9 +27,8 @@ closes.
   `supervisor_native_build_matches_the_interpreter`,
   `datagram_probe_native_build_matches_the_interpreter` and
   `tree_mirror_native_build_matches_the_interpreter`, in the test files
-  `cat_linux_abi_exit_*`. The last two land with
-  `RT-NATIVE-PLANNER-REPEATED-WORK`, whose repairs make both builds fit CI: 286
-  s and 144 s of processor time (`evt_2b26nwsebkevv`).
+  `cat_linux_abi_exit_*`. All four run in CI since
+  `29b707f86`.
 - **The proofs exist:** `Capability.Process.Supervisor`,
   `Capability.Net.LineService`, `Capability.Net.DatagramProbe`,
   `Capability.Filesystem.TreeMirror` and `Capability.Filesystem.MirrorManifest`.
@@ -66,9 +65,30 @@ handoff. Where no test holds a condition, a row that does. The conditions:
 
 ## Acceptance
 
-- **AC-0 (Architect).** Rule how conditions 2 and 8 are observed without
-  asserting facts about repository text. If the type system already excludes an
-  unsafe pointer, the row is a program that tries one and is refused.
+- **AC-0, ruled: `evt_4s8bxnfssxaaf`.** The ruling names the tests that exist and
+  the mutation for each new row. In short:
+
+| Condition | Held today by | New row |
+|---|---|---|
+| 1 | the four native rows | while a native service waits for its next request, `/proc/<pid>/task` has one entry and its processor time does not grow; mutation: the wait returns at once |
+| 2 | `lang_qualified_constructor_privacy`, for a forged handle | a program that uses the result of `foreign strlen` is refused by `native-build` and ends `ken run` with `X0002`; a control that declares and never uses it runs |
+| 3 | a test for each of the five packages that compares the trusted base before and after loading | none |
+| 4 | `imported_catalog_partition_is_exact_and_closed`, which shows that the label is complete, not that it is true | see 5 and 6 |
+| 5, 6 | all 75 operations have a test that compares both lanes (`evt_13h16kkc6sbaz`), but nothing breaks when a new one has none: it can be labelled `NativeTested` without a native run | `cat_every_host_operation_runs_natively`, AC-0b |
+| 7 | `px9_system_error_classification`, for the type | two: a file error and a process error that came from the host are turned into a `System.Error` by a running program on both lanes; sockets have `w1_carried_wrong_grant_takes_denied_arm` |
+| 8 | the rows named in the ruling | the export of each of the four programs has exactly one `resource-lifetime` entry, with status `delegated` |
+
+- **AC-0b, ruled: `evt_6eeqzgwm2qsbx`,** after the list `evt_13h16kkc6sbaz`. The new
+  file `crates/ken-cli/tests/cat_every_host_operation_runs_natively.rs` matches on
+  all operations without a `_` arm and gives each a program. A test runs each
+  program on both lanes and requires every operation given to it, with the outcome
+  `Success`, in the record of the native run. The ruling has the code, the rules for
+  the programs and when to come back. Its mutations: one arm removed does not
+  compile (`E0004`); `FsSync` given to the console program turns the console test
+  red; a file left open turns the test with `ResourceRelease` red.
+- **AC-0c.** The two rows for `System.Error` start from
+  `/workspaces/ken/.scratch/arch-exit8/se/`, which run on both lanes. Mutation:
+  `file_error_to_system` gives no resource; the same for the process row.
 - **AC-1.** Each condition has its test by name, and for each a mutation that
   turns that test red. A test that exists already is named, not copied.
 - **AC-2.** For each of the four programs, a mutation in the native lowering of
@@ -77,6 +97,10 @@ handoff. Where no test holds a condition, a row that does. The conditions:
 
 ## Stop
 
+- An operation that no program can perform natively with `Success`, or one missing
+  from the record of a program that ends with 0 on both lanes: to the Architect.
+- The new file needs more than five minutes of processor time.
+- One of the four programs has no checked export. That goes to the Architect.
 - A condition does not hold. Its repair is a package of its own; name the first
   error and report.
 - Native and interpreter disagree on an observation, and the program is at fault
