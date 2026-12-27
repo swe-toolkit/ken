@@ -1527,20 +1527,16 @@ fn what_was_written_does_not_add_up() {
     assert!(grown < LEVELS, "{grown}");
 }
 
-/// AC-3. Promise class: transition sentinel. `RT-INTERP-ONE-ROOT-PER-CAPABILITY` takes
-/// `nodes` out.
+/// AC-3. Promise class: durable invariant.
 ///
-/// MEASURED: the same for a file that is followed by name and does not change. CLAIMED: the
-/// tool keeps nothing for a look at a name. The interpreter keeps a node of 32 octets for
-/// each operation that carries the capability, and a look at a name makes two. THE GAP: the
-/// list of nodes doubles its space when it is full, so up to one doubling is allowed.
+/// MEASURED: the same for a file that is followed by name and does not change. CLAIMED:
+/// neither the tool nor the interpreter keeps anything for a look at a name, which makes
+/// two operations that carry the capability. THE GAP: as above.
 #[test]
 fn looking_at_a_name_does_not_add_up() {
     let (grown, written) = grown_while_looking("-F", false);
     assert_eq!(written, 2);
-    // A look more for the start, in which the file is opened.
-    let nodes = 32 * (2 * (MANY + 1)).next_power_of_two();
-    assert!(grown < LEVELS + nodes, "{grown}");
+    assert!(grown < LEVELS, "{grown}");
 }
 
 /// Promise class: normative compatibility vector. The time to the first deadline.
