@@ -418,6 +418,9 @@ claim with no conformance case is a claim no one can rely on
   corpus: the interpreter half is landed (`crates/ken-interp`), the backend half
   is `(oracle)`/X3-build-deferred; target-agnostic (`OQ-backend-target` stays
   operator-open).
+- `runtime/evaluation/seed-j-endpoint-comparison.md` — `J` with stuck
+  type-level endpoints: matching and differing operands under a dependent
+  motive, plus the index-independent regular-motive control (`42 §3.2`).
 - `runtime/evaluation/seed-strict-faults.md` — unread/read strict
   zero-divisor faults, strict `bool_and`/`bool_or` argument faults, and the
   fault-before-effect observation (`42 §2`).
