@@ -3478,7 +3478,12 @@ struct CarriedResumeTransfer {
 #[derive(Default)]
 struct CarriedResumeWiring {
     transfers: Vec<CarriedResumeTransfer>,
+    /// From the block that tests a carried return to the code after its match.
     dispatched_exits: BTreeMap<Block, Block>,
+    /// For each header, the block that tests its carried return.
+    exits: BTreeMap<Block, Block>,
+    /// The jumps that enter a header again without a record: source and header.
+    tail_jumps: Vec<(Block, Block)>,
 }
 
 /// One move-only compiler proof joining the selected planner member to the

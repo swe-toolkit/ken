@@ -17669,6 +17669,7 @@ impl<'a> Lowering<'a> {
                 }
                 return Ok(result);
             }
+            self.record_carried_tail_jump(builder, header)?;
             builder.ins().jump(header, &[scrutinee.word, route_control]);
             let unreachable = builder.create_block();
             builder.switch_to_block(unreachable);
@@ -17821,6 +17822,7 @@ impl<'a> Lowering<'a> {
             let header_width = builder.block_params(header).len();
             let mut arguments = vec![scrutinee.word, route_control];
             arguments.extend((2..header_width).map(|_| builder.ins().iconst(types::I64, 0)));
+            self.record_carried_tail_jump(builder, header)?;
             builder.ins().jump(header, &arguments);
             let unreachable = builder.create_block();
             builder.switch_to_block(unreachable);
@@ -17847,6 +17849,20 @@ impl<'a> Lowering<'a> {
             builder, scrutinee, route_control, eliminator,
             &[EliminatorFrame::InvocationReturn(boundary)], &[], CarriedRetSinkAuthority::Assessed,
         )
+    }
+
+    /// The next instruction jumps back to `header` and ends this turn for good.
+    fn record_carried_tail_jump(
+        &mut self,
+        builder: &FunctionBuilder<'_>,
+        header: Block,
+    ) -> Result<(), CraneliftBackendError> {
+        let from = builder.current_block().ok_or_else(|| {
+            backend_module(LoweringCause::PlannerInvariant,
+                "a jump back to a carried header has no block".to_string())
+        })?;
+        self.function_local.carried_resume_wiring.tail_jumps.push((from, header));
+        Ok(())
     }
 
     fn lower_carried_resume_site(
@@ -17937,6 +17953,7 @@ impl<'a> Lowering<'a> {
         builder.ins().return_(&[trap]);
         self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
         self.function_local.carried_resume_wiring.dispatched_exits.insert(dispatch_exit, suffix);
+        self.function_local.carried_resume_wiring.exits.insert(header, dispatch_exit);
         builder.switch_to_block(suffix);
         Ok(())
     }
