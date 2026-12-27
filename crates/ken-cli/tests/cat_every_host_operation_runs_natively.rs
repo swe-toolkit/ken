@@ -10,15 +10,16 @@
 //!
 //! **MEASURED:** for each program, exit status, stdout and stderr of `ken run`
 //! and of the native executable, each in a folder of its own; and the operations
-//! that the native run recorded as answered with success. Every program ends
-//! with 0 only if each answer it got was right. **CLAIMED:** each operation of
-//! `HostOpV1::ALL` runs natively and agrees with the interpreter. **GAP:** one
-//! success of each operation; its refusals, and its answers one by one, are the
-//! rows of the operation's own files. A sync that reached the disk cannot be
-//! told from one that did not.
+//! that the native run recorded as answered with success. "Would block" is
+//! recorded as a success too, but it does not count: nothing was done. Every
+//! program ends with 0 only if each answer it got was right. **CLAIMED:** each
+//! operation of `HostOpV1::ALL` runs natively and agrees with the interpreter.
+//! **GAP:** one success of each operation; its refusals, and its answers one by
+//! one, are the rows of the operation's own files. A sync that reached the disk
+//! cannot be told from one that did not.
 //!
 //! **Promise class:** durable invariant. A new operation is meant to break it.
-//! Architect `evt_6eeqzgwm2qsbx`.
+//! Architect `evt_6eeqzgwm2qsbx`, `evt_5d1m3wpja47fc`.
 
 #![cfg(target_os = "linux")]
 
@@ -26,7 +27,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use ken_host::{CanonicalOutcomeV1, EffectEvent, HostOpV1};
+use ken_host::{CanonicalOutcomeV1, CanonicalReplyV1, EffectEvent, HostOpV1};
 
 const KEN: &str = env!("CARGO_BIN_EXE_ken");
 const PROFILE: &str = include_str!("fixtures/rt_native_result_join_phase/profile.json");
@@ -199,8 +200,8 @@ fn case(program: Program) -> Case {
             ..alone("px12_readiness_modes.ken")
         },
         Program::Counter => alone("px12_event_counter_sum.ken"),
-        Program::Timer => alone("px12_monotonic_timer_only.ken"),
-        Program::SignalClaim => alone("px12_signal_claim_only.ken"),
+        Program::Timer => alone("every_host_operation/timer.ken"),
+        Program::SignalClaim => alone("every_host_operation/signal.ken"),
     }
 }
 
@@ -308,7 +309,10 @@ fn a_native_run_performs(program: Program) {
         .filter(|operation| {
             !within(&runs.trace, *operation).iter().any(|event| {
                 event.operation == *operation
-                    && matches!(event.outcome, CanonicalOutcomeV1::Success(_))
+                    && matches!(
+                        &event.outcome,
+                        CanonicalOutcomeV1::Success(reply) if *reply != CanonicalReplyV1::WouldBlock
+                    )
             })
         })
         .collect();
