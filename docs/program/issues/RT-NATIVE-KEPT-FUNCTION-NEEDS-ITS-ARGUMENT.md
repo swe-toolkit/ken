@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-KEPT-FUNCTION-NEEDS-ITS-ARGUMENT
 title: "A native build that worked is refused: a large pure function is compiled once, and its body needs to know a constant argument, or the argument is a Float constant"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
@@ -13,6 +13,8 @@ origin: "Adversary evt_7a1f82njpzqk0 on UNION-24 (5fb93405b), a regression. Stew
 ---
 
 # A function compiled once still builds with a constant argument
+
+Merged as `c0167dec38ed725eeea77b3506871e0c7b263eb9` (PR #6508).
 
 ## Objective
 

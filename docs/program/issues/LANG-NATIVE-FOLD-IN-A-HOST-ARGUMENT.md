@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-FOLD-IN-A-HOST-ARGUMENT
 title: "A program that writes the answer of a tree fold directly, write Stdout (go tree), is refused natively, though the same fold bound by a let builds"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1
@@ -13,6 +13,8 @@ origin: "language-implementer evt_1hcgxtsn2hrbq, handing off RT-NATIVE-FOLD-OVER
 ---
 
 # A fold as the argument of a host operation
+
+Merged as `c0167dec38ed725eeea77b3506871e0c7b263eb9` (PR #6508).
 
 ## Objective
 

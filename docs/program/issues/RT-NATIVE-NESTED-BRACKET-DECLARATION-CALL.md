@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-NESTED-BRACKET-DECLARATION-CALL
 title: "native-build refuses a bracket inside a bracket when the inner body answers with an ordinary recursive function's result, and calls it a compiler bug (N0003)"
-status: ready
+status: closed
 owner: verify
 size: S
 tier: T1
@@ -13,6 +13,11 @@ origin: "Adversary evt_4b6nq4h47x2rx on aa6c3ec65; older than that landing. Repr
 ---
 
 # A nested bracket may answer with a call's result
+
+**Closed 2026-12-27 without a change of its own.** The compiler at `5fb93405b`
+builds `a`, `file`, `write_first` and `c`, and each equals `ken run`. An earlier
+package removed the refusal. `RT-NATIVE-ARM-BRACKET-THEN-MORE-WORK` carries a row
+for `file.ken`.
 
 ## Objective
 
