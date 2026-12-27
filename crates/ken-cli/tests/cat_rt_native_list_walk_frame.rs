@@ -37,6 +37,7 @@ impl Program {
             .arg("native-build")
             .args(["program.ken", "artifact"].map(|name| program.path(name)))
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
+            .env_remove("RUST_MIN_STACK")
             .output()
             .unwrap();
         assert!(built.status.success(), "native build: {built:?}");
@@ -74,7 +75,11 @@ impl Program {
             });
         }
         for (lane, mut command) in [("ken run", interpreter), ("native", native)] {
-            let run = command.arg(OsStr::from_bytes(argument)).output().unwrap();
+            let run = command
+                .arg(OsStr::from_bytes(argument))
+                .env_remove("RUST_MIN_STACK")
+                .output()
+                .unwrap();
             assert!(
                 run.status.success() && run.stderr.is_empty(),
                 "{lane}, {label}: {:?} {:?}",
