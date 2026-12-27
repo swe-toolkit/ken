@@ -2613,6 +2613,8 @@ fn checked_computational_ih_templates(
     let Some(first_owner) = bodies.keys().next() else {
         return Ok((Vec::new(), Vec::new()));
     };
+    #[cfg(test)]
+    let _checks = crate::checked_core::TraversalChecks::start("collector");
     // The package does not change during the walk, so one check covers every
     // body read below.
     let validated = validated_checked_core_package(checked_package)

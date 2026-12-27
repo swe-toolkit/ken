@@ -45,9 +45,18 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
     .unwrap_or_else(|error| panic!("{members} members prepare natively: {error}"))
 }
 
-/// The package checks made while preparing a program of `members` functions,
-/// and how many of those functions the program emits.
-fn checks_and_members(members: usize) -> (usize, usize) {
+/// What preparing a program of `members` functions did.
+struct Preparation {
+    /// How often a package was checked in all.
+    checks: usize,
+    /// How often it was checked within each traversal of its declarations.
+    traversals: Vec<(&'static str, usize)>,
+    /// How many of the functions the program emits.
+    emitted: usize,
+}
+
+fn preparation(members: usize) -> Preparation {
+    checked_core::TraversalChecks::take();
     let before = checked_core::package_checks_for_test();
     let prepared = program(members);
     let checks = checked_core::package_checks_for_test() - before;
@@ -61,24 +70,28 @@ fn checks_and_members(members: usize) -> (usize, usize) {
             })
         })
         .count();
-    (checks, emitted)
+    Preparation { checks, traversals: checked_core::TraversalChecks::take(), emitted }
 }
 
 // SOURCE: docs/program/issues/RT-CHECKED-PACKAGE-VALIDATE-ONCE.md, AC-1. No spec
 // section states a compiler's cost.
-// Promise class: durable invariant. MEASURED: preparing a program checks its
-// packages equally often with three recursive functions and with nine, and all
-// of them are emitted. CLAIMED: the collector of computational results and
-// erasure each check the package once, however many declarations they read.
-// THE GAP: the count is over the whole preparation, so a check that is made a
-// fixed number of times too often is not seen.
+// Promise class: durable invariant. MEASURED: preparing a program with three
+// recursive functions and one with nine, all of them emitted, runs the
+// collector of computational results once and erasure once, and the package is
+// checked exactly once within each. All checks of the preparation together are
+// equally many for both. CLAIMED: each traversal checks its package once,
+// however many declarations it reads. THE GAP: erasure is counted from its start
+// to the end of lowering. Its check of the selected targets comes after that and
+// is counted only in the total, as are the checks outside both traversals.
 #[test]
-fn package_checks_do_not_grow_with_the_declarations_read() {
-    let (few, few_emitted) = checks_and_members(3);
-    let (many, many_emitted) = checks_and_members(9);
-    assert_eq!((few_emitted, many_emitted), (3, 9), "every member is a declaration read");
-    assert!(few > 0, "the preparation checks on this thread");
-    assert_eq!(few, many, "the checks grow with the declarations");
+fn each_traversal_checks_its_package_once() {
+    let few = preparation(3);
+    let many = preparation(9);
+    assert_eq!((few.emitted, many.emitted), (3, 9), "every member is a declaration read");
+    for preparation in [&few, &many] {
+        assert_eq!(preparation.traversals, [("collector", 1), ("erasure", 1)]);
+    }
+    assert_eq!(few.checks, many.checks, "the checks grow with the declarations");
 }
 
 // SOURCE: docs/program/issues/RT-CHECKED-PACKAGE-VALIDATE-ONCE.md, AC-1 and AC-2.

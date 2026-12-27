@@ -1560,12 +1560,39 @@ pub fn emit_checked_core_package(
 #[cfg(test)]
 thread_local! {
     static PACKAGE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TRAVERSAL_CHECKS: std::cell::RefCell<Vec<(&'static str, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// How often this thread has checked a package.
 #[cfg(test)]
 pub(crate) fn package_checks_for_test() -> usize {
     PACKAGE_CHECKS.with(std::cell::Cell::get)
+}
+
+/// One traversal of a package's declarations, from its start to the drop of
+/// this value. The drop records how often the package was checked in between.
+#[cfg(test)]
+pub(crate) struct TraversalChecks(&'static str, usize);
+
+#[cfg(test)]
+impl TraversalChecks {
+    pub(crate) fn start(traversal: &'static str) -> Self {
+        Self(traversal, package_checks_for_test())
+    }
+
+    /// The traversals this thread has ended since the last call, in order.
+    pub(crate) fn take() -> Vec<(&'static str, usize)> {
+        TRAVERSAL_CHECKS.with(std::cell::RefCell::take)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TraversalChecks {
+    fn drop(&mut self) {
+        let checks = package_checks_for_test() - self.1;
+        TRAVERSAL_CHECKS.with(|ended| ended.borrow_mut().push((self.0, checks)));
+    }
 }
 
 pub fn validate_checked_core_package(

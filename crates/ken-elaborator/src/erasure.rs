@@ -102,6 +102,8 @@ fn erase_checked_package_with_host_root(
     host_root: Option<(&StableSymbol, &CheckedHostSpineV1)>,
     mut native_plans: Option<&mut NativeLoweringPlanCollector>,
 ) -> Result<RuntimeProgram, ErasureError> {
+    #[cfg(test)]
+    let checks = checked_core::TraversalChecks::start("erasure");
     // Erasure only reads the package, so this one check covers every body that
     // the lowering below reads from it.
     let validated = checked_core::validated_checked_core_package(package)?;
@@ -198,6 +200,8 @@ fn erase_checked_package_with_host_root(
         }
         targets = executable.into_iter().collect();
     }
+    #[cfg(test)]
+    drop(checks);
     consume_checked_core_package_for_target(package, targets.iter())?;
     reject_reachable_unsupported(package, &targets)?;
 
