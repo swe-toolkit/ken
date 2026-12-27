@@ -1489,4 +1489,40 @@ mod tests {
             assert!(!units.define(), "{shape:?}: the units became a loop");
         }
     }
+
+    /// Durable invariant (Architect evt_25s9zy445vvzg). MEASURED: the observation
+    /// reports both calls of two units that are kept for the size of their
+    /// records, the one kept call beside a call that became a turn, and nothing
+    /// for a loop without a kept call. CLAIMED: where it reports nothing, no call
+    /// between units keeps a loop from being one. THE GAP: hand-built units; a
+    /// unit's calls of itself are `with_self_tail_call_observations`' to report.
+    #[cfg(feature = "px8-ds-test-support")]
+    #[test]
+    fn a_kept_call_between_units_of_a_loop_is_reported() {
+        let size = "the callee's record of a returned step has another size than this unit's";
+        let used = "an exit does something other than pass the outcome through";
+        for (shape, loops, expected) in [
+            (
+                Shape::RecordOfAnotherSize,
+                false,
+                vec![(true, size), (false, size)],
+            ),
+            (Shape::FirstUsesTheResult, true, vec![(true, used)]),
+            (Shape::Cycle, true, vec![]),
+        ] {
+            let mut units = units(shape);
+            let (first, second) = (units.first.as_u32(), units.second.as_u32());
+            let (defined, kept) = with_kept_loop_call_observations(|| units.define());
+            assert_eq!(defined, loops, "{shape:?}");
+            let expected: Vec<_> = expected
+                .into_iter()
+                .map(|(from_first, reason)| CycleCallObservation {
+                    caller: if from_first { first } else { second },
+                    callee: if from_first { second } else { first },
+                    kept: Some(reason.to_string()),
+                })
+                .collect();
+            assert_eq!(kept, expected, "{shape:?}");
+        }
+    }
 }
