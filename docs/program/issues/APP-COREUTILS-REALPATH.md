@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-REALPATH
 title: "The coreutils realpath tool does not exist: print a path without links, without . and .., and relative to a directory"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T2

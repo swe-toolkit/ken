@@ -1,7 +1,7 @@
 ---
 id: RT-FS-PARENT-STEP-NEEDS-SEARCH-RIGHT
 title: "A .. in a link's text steps back without a look-up, so ken run reads l -> d/../f although d may not be searched, where the kernel answers Permission denied. Look .. up in its directory, as a last /. now is"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T2
