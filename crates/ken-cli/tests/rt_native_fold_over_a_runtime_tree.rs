@@ -7,7 +7,8 @@
 //!
 //! Durable invariant for every row here. MEASURED: both lanes end with the
 //! stated exit code, for no argument up to three. CLAIMED: a match may run again
-//! with another match in its case.
+//! with another match in its case, and a fold may stand in an argument of a
+//! primitive.
 //! THE GAP: no fold here reads the result of a child in its list; native code
 //! refuses one that does, by name.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -24,14 +25,14 @@ import Capability.Process.Exit (host_pure)
 fn len (args : List Bytes) : Nat = match args { Nil ↦ Zero; Cons _ rest ↦ Suc (len rest) }
 fn args_of (input : ProcessInput) : List Bytes = match input { MkProcessInput args _ _ ↦ args }
 fn plus (a : Nat) (b : Nat) : Nat = match a { Zero ↦ b; Suc m ↦ Suc (plus m b) }
+fn int_of (n : Nat) : Int = match n { Zero ↦ 0; Suc m ↦ add_int (int_of m) 1 }
 "#;
 
 const MAIN: &str = r#"
-fn code (n : Nat) : UInt8 =
-  match n { Zero ↦ (0 : UInt8); Suc a ↦ match a { Zero ↦ (1 : UInt8); Suc b ↦ match b { Zero ↦ (2 : UInt8); Suc c ↦ match c { Zero ↦ (3 : UInt8); Suc d ↦ match d { Zero ↦ (4 : UInt8); Suc e ↦ match e { Zero ↦ (5 : UInt8); Suc f ↦ match f { Zero ↦ (6 : UInt8); Suc g ↦ match g { Zero ↦ (7 : UInt8); Suc h ↦ (8 : UInt8) } } } } } } } }
+fn answer (n : Nat) : Int = ANSWER
 
 proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
-  let n : Nat = len (args_of input) in host_pure AFull ExitCode (ExitCode.Failure (code (ANSWER)))
+  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (len (args_of input)))))
 "#;
 
 fn ken() -> Command {
@@ -108,7 +109,7 @@ fn go (t : T) : Nat =
     Leaf k ↦ k;
     Node l kids ↦ plus (go l) (match kids { Nil ↦ Zero; Cons x rest ↦ Suc (recursive result for rest) })
   }"#,
-        r#"go (deep n)"#;
+        r#"int_of (go (deep n))"#;
     the_same_below_a_node_that_is_written_out: [1, 3, 5, 7],
         r#"data T = Leaf Nat | Node T (List T)
 fn deep (n : Nat) : T =
@@ -118,5 +119,21 @@ fn go (t : T) : Nat =
     Leaf k ↦ k;
     Node l kids ↦ plus (go l) (match kids { Nil ↦ Zero; Cons x rest ↦ Suc (recursive result for rest) })
   }"#,
-        r#"go (Node (deep n) (Nil T))"#;
+        r#"int_of (go (Node (deep n) (Nil T)))"#;
+}
+
+// The fold stands in an argument of a primitive; no lifted result.
+rows! {
+    a_fold_under_an_addition: [1, 3, 5, 7],
+        r#"data T = Leaf Int | Node (List T)
+fn kids (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf 7) (kids m) }
+fn go (t : T) : Int =
+  match t { Leaf k ↦ k; Node l ↦ match l { Nil ↦ 0; Cons _ rest ↦ add_int 2 (recursive result for rest) } }"#,
+        r#"add_int (go (Node (kids n))) 1"#;
+    a_fold_under_a_comparison: [9, 9, 8, 9],
+        r#"data T = Leaf Int | Node (List T)
+fn kids (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf 7) (kids m) }
+fn go (t : T) : Int =
+  match t { Leaf k ↦ k; Node l ↦ match l { Nil ↦ 0; Cons _ rest ↦ add_int 2 (recursive result for rest) } }"#,
+        r#"match eq_int (go (Node (kids n))) 4 { True ↦ 8; False ↦ 9 }"#;
 }

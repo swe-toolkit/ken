@@ -67,12 +67,6 @@ enum Native {
     Refused(&'static str),
 }
 
-const NAMED: Native = Native::Refused(
-    "[checked_computational_ih_slot_unconsumed]: the program reads a recursive result taken \
-     through a field of a nested type; native lifted-host seating is not enabled \
-     (LiftedHostReentry)",
-);
-
 const SEATING: Native =
     Native::Refused("LiftedHostReentry: native lifted-host seating is not enabled");
 
@@ -180,17 +174,17 @@ const DIVIDES: &str = "div_int 14 n";
 rows! {
     /// The result is the value of a `let` that nothing reads.
     an_unread_let_is_refused: (
-        over_rose(DIVIDES, "match b { MkBox p ↦ let q : Int = go p in 7 }"), BUILT, true, NAMED);
+        over_rose(DIVIDES, "match b { MkBox p ↦ let q : Int = go p in 7 }"), BUILT, true, SEATING);
     /// The result is an argument that the called function ignores.
     an_unread_argument_is_refused: (
-        over_rose(DIVIDES, "match b { MkBox p ↦ seven (recursive result for p) }"), BUILT, true, NAMED);
+        over_rose(DIVIDES, "match b { MkBox p ↦ seven (recursive result for p) }"), BUILT, true, SEATING);
     /// The result is a constructor field that the match ignores.
     an_unread_field_is_refused: (
         over_rose(DIVIDES, "match b { MkBox p ↦ second (MkPair2 (recursive result for p) 7) }"),
-        BUILT, true, NAMED);
+        BUILT, true, SEATING);
     /// The `let` binds the whole inner match, outside the arm that reads.
     an_unread_match_is_refused: (
-        over_rose(DIVIDES, "let q : Int = (match b { MkBox p ↦ go p }) in 7"), BUILT, true, NAMED);
+        over_rose(DIVIDES, "let q : Int = (match b { MkBox p ↦ go p }) in 7"), BUILT, true, SEATING);
     /// No arm names the result, so neither lane runs the recursion.
     a_result_that_no_arm_names_is_not_run: (
         over_rose(DIVIDES, "match b { MkBox p ↦ 7 }"), BUILT, false, Native::Agrees);

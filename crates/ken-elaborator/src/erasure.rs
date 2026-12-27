@@ -6688,6 +6688,35 @@ fn lower_body_term_with_plans(
                 }),
             )
         }
+        // A fold may stand in an argument, so each is lowered with the plans.
+        CheckedCoreBodyTerm::PrimitiveApplication(view) => {
+            refuse_host_call_as_data(
+                term, true, false, &owner, declarations, semantic, root, context_depth,
+                branch_remap, path, native_plans,
+            )?;
+            require_primitive_operation(root, view)?;
+            let mut args = Vec::with_capacity(view.arguments.len());
+            for (index, argument) in view.arguments.iter().enumerate() {
+                let mut child_path = path.to_vec();
+                child_path.extend([14, index as u64]);
+                args.push(lower_body_term_with_plans(
+                    argument,
+                    declarations,
+                    semantic,
+                    stack,
+                    root,
+                    context_depth,
+                    branch_remap,
+                    &child_path,
+                    native_plans,
+                    parent_oriented_frame,
+                )?);
+            }
+            Ok(RuntimeExpr::PrimitiveCall {
+                primitive: runtime_primitive_from_view(root, &view.primitive),
+                args,
+            })
+        }
         _ => lower_data_without_plans(
             term,
             declarations,
@@ -10787,6 +10816,32 @@ fn lower_primitive_application(
     context_depth: usize,
     branch_remap: Option<&BranchBinderRemap>,
 ) -> Result<RuntimeExpr, ErasureError> {
+    require_primitive_operation(root_symbol, view)?;
+    let mut args = Vec::with_capacity(view.arguments.len());
+    for argument in &view.arguments {
+        args.push(lower_body_term_inner(
+            argument,
+            declarations,
+            semantic,
+            stack,
+            root_symbol,
+            context_depth,
+            branch_remap,
+        )?);
+    }
+
+    Ok(RuntimeExpr::PrimitiveCall {
+        primitive: runtime_primitive_from_view(root_symbol, &view.primitive),
+        args,
+    })
+}
+
+/// A primitive applied to its arguments lowers only as an operation that
+/// native code supports.
+fn require_primitive_operation(
+    root_symbol: &StableSymbol,
+    view: &checked_core::CheckedCorePrimitiveApplicationView,
+) -> Result<(), ErasureError> {
     require_expression_supported(
         root_symbol,
         &view.primitive.symbol,
@@ -10806,24 +10861,7 @@ fn lower_primitive_application(
             ),
         ));
     }
-
-    let mut args = Vec::with_capacity(view.arguments.len());
-    for argument in &view.arguments {
-        args.push(lower_body_term_inner(
-            argument,
-            declarations,
-            semantic,
-            stack,
-            root_symbol,
-            context_depth,
-            branch_remap,
-        )?);
-    }
-
-    Ok(RuntimeExpr::PrimitiveCall {
-        primitive: runtime_primitive_from_view(root_symbol, &view.primitive),
-        args,
-    })
+    Ok(())
 }
 
 fn primitive_literal_value(registry_symbol: &str) -> Option<RuntimeValue> {
