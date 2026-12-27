@@ -180,7 +180,25 @@ impl End<'_> {
                 command.arg("run").arg(app()).arg("--");
                 command
             }
-            End::Native(executable) => Command::new(executable),
+            End::Native(executable) => {
+                let mut command = Command::new(executable);
+                // SAFETY: the forked process alone gets the stated stack, through
+                // two async-signal-safe calls.
+                unsafe {
+                    command.pre_exec(|| {
+                        let mut limit = std::mem::zeroed::<libc::rlimit>();
+                        if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                        limit.rlim_cur = NATIVE_STACK_BYTES;
+                        if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+                command
+            }
         };
         command
             .current_dir(root)
@@ -254,21 +272,23 @@ fn masked(output: &[u8]) -> String {
     text
 }
 
-/// Runs a client against a responder in `mode` and returns the client's masked
-/// output. Both must exit 0 and write nothing to stderr, and the responder must
-/// stop on `signal` with "stopped" as its last line.
-fn exchange(
-    responder: End<'_>,
-    client: End<'_>,
-    mode: &str,
-    arguments: [&str; 4],
-    signal: libc::c_int,
-) -> String {
-    let case = format!("{mode}: {responder:?} asked by {client:?}");
-    let root = hosts();
-    let port = reserve_pair().port().to_string();
-    let errors = root.path().join("responder.stderr");
-    let mut command = responder.command(root.path());
+/// Linux's default soft limit, stated so that no native end depends on the shell
+/// it starts from.
+const NATIVE_STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+
+/// A responder that has printed its first line.
+struct Listening {
+    case: String,
+    running: Running,
+    stdout: BufReader<std::process::ChildStdout>,
+    errors: PathBuf,
+}
+
+fn listen(responder: End<'_>, root: &Path, address: SocketAddr, mode: &str) -> Listening {
+    let case = format!("{mode}: {responder:?}");
+    let port = address.port().to_string();
+    let errors = root.join("responder.stderr");
+    let mut command = responder.command(root);
     command
         .args(["responder", &port, mode, "4096"])
         .process_group(0)
@@ -290,37 +310,110 @@ fn exchange(
     let mut first = String::new();
     stdout.read_line(&mut first).unwrap();
     assert_eq!(first, format!("listening {port}\n"), "{case}");
+    Listening {
+        case,
+        running,
+        stdout,
+        errors,
+    }
+}
 
+impl Listening {
+    /// The responder must stop on `signal` with "stopped" as its last line, exit
+    /// 0 and have written nothing to stderr.
+    fn stop(mut self, signal: libc::c_int) {
+        let case = &self.case;
+        // SAFETY: the PID is the child of `listen`, which is not reaped yet.
+        assert_eq!(
+            unsafe { libc::kill(self.running.0.id() as libc::pid_t, signal) },
+            0
+        );
+        let mut rest = String::new();
+        self.stdout.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, "stopped\n", "{case}");
+        assert_eq!(self.running.0.wait().unwrap().code(), Some(0), "{case}");
+        assert_eq!(std::fs::read_to_string(&self.errors).unwrap(), "", "{case}");
+    }
+
+    /// The most stack the responder has used so far, in KiB.
+    fn peak_stack(&self) -> u64 {
+        let status = format!("/proc/{}/status", self.running.0.id());
+        let status = std::fs::read_to_string(status).unwrap();
+        let line = status.lines().find(|line| line.starts_with("VmStk:"));
+        let words = line.expect("a live process").split_whitespace();
+        words.rev().nth(1).unwrap().parse().unwrap()
+    }
+}
+
+/// Runs a client against a responder in `mode` and returns the client's masked
+/// output. Both must exit 0 and write nothing to stderr, and the responder must
+/// stop on `signal`.
+fn exchange(
+    responder: End<'_>,
+    client: End<'_>,
+    mode: &str,
+    arguments: [&str; 4],
+    signal: libc::c_int,
+) -> String {
+    let root = hosts();
+    let address = reserve_pair();
+    let listening = listen(responder, root.path(), address, mode);
+    let case = format!("{} asked by {client:?}", listening.case);
     let asked = client
         .command(root.path())
-        .args(["client", "probe", &port])
+        .args(["client", "probe", &address.port().to_string()])
         .args(arguments)
         .output()
         .unwrap();
     assert_eq!(asked.status.code(), Some(0), "{case}: {asked:?}");
     assert!(asked.stderr.is_empty(), "{case}: {asked:?}");
-
-    // SAFETY: the PID is the child launched above, which is not reaped yet.
-    assert_eq!(
-        unsafe { libc::kill(running.0.id() as libc::pid_t, signal) },
-        0
-    );
-    let mut rest = String::new();
-    stdout.read_to_string(&mut rest).unwrap();
-    assert_eq!(rest, "stopped\n", "{case}");
-    assert_eq!(running.0.wait().unwrap().code(), Some(0), "{case}");
-    assert_eq!(std::fs::read_to_string(&errors).unwrap(), "", "{case}");
+    listening.stop(signal);
     masked(&asked.stdout)
+}
+
+/// Asks the native responder `ANSWERS` times. Each answer used to leave 87,472
+/// bytes on its stack, and it died after 92.
+fn native_responder_keeps_its_stack(native: End<'_>) {
+    const EARLY: u32 = 20;
+    const ANSWERS: u32 = 150;
+    let root = hosts();
+    let address = reserve_pair();
+    let listening = listen(native, root.path(), address, "answer");
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    udp.set_read_timeout(Some(IO_LIMIT)).unwrap();
+    let mut early = 0;
+    for number in 1..=ANSWERS {
+        let id = format!("{number:08}");
+        udp.send_to(format!("Q{id}").as_bytes(), address).unwrap();
+        let mut answer = [0; 64];
+        let received = udp
+            .recv(&mut answer)
+            .unwrap_or_else(|error| panic!("no answer to request {number} of {ANSWERS}: {error}"));
+        assert_eq!(&answer[..received], format!("A{id}").as_bytes());
+        if number == EARLY {
+            early = listening.peak_stack();
+        }
+    }
+    let late = listening.peak_stack();
+    assert!(
+        late < early + 85,
+        "{early} KiB after {EARLY} answers, {late} KiB after {ANSWERS}: \
+         no answer may leave its frames"
+    );
+    listening.stop(libc::SIGTERM);
 }
 
 /// Durable invariant. MEASURED: for one native build of the example, a client's
 /// output, with IDs and times masked, and both ends' exit, stderr and stop line,
 /// in the four responder modes. Native and interpreted programs stand on each
-/// end in turn. Four calls that cannot start give the same exit and output.
+/// end in turn. Four calls that cannot start give the same exit and output. On an
+/// 8 MiB stack the native client makes 150 exchanges with the native responder,
+/// and the responder's peak stack after 150 answers is what it was after 20, but
+/// for less than one answer used to leave there.
 /// CLAIMED: the probe builds natively and matches the interpreter on these
-/// exchanges, over datagrams and over the stream. GAP: one client at a time, three
-/// exchanges at most; a native responder dies after about 90. The wake budget is
-/// not used up; effect traces and memory are not compared.
+/// exchanges, over datagrams and over the stream, and serves on without growing.
+/// GAP: one client at a time; the interpreter makes three exchanges at most. The
+/// wake budget is not used up; effect traces and the nodes are not compared.
 #[test]
 fn datagram_probe_native_build_matches_the_interpreter() {
     let directory = tempfile::tempdir().unwrap();
@@ -363,6 +456,15 @@ fn datagram_probe_native_build_matches_the_interpreter() {
             );
         }
     }
+    let many = (1..=150)
+        .map(|n| format!("send {n} 1 #{n}\naccept {n} datagram 1 #{n}\n"))
+        .collect::<String>();
+    let arguments = ["150", "3", "3000", "1"];
+    assert_eq!(
+        exchange(native, native, "answer", arguments, libc::SIGTERM),
+        format!("{many}{times}")
+    );
+    native_responder_keeps_its_stack(native);
     for (arguments, status) in [
         (&[][..], 2),
         (&["client"], 2),
