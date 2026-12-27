@@ -131,6 +131,7 @@ operation|FsSetLength|0310|native|FsSetLengthRequestV1|2|HostReplyV1|1
 operation|FsSync|0311|native|FsSyncRequestV1|2|HostReplyV1|1
 operation|FsOpenDirectory|0315|native|FsPathRequestV1|2|HostReplyV1|1
 operation|FsReadDirectoryBatch|0316|native|ResourceRequestV1|1|HostReplyV1|1
+operation|FsReadLink|0317|native|FsPathRequestV1|2|HostReplyV1|1
 operation|ResourceRelease|0401|native|ResourceRequestV1|1|HostReplyV1|1
 operation|BufferAllocate|0402|native|BufferAllocateRequestV1|1|HostReplyV1|1
 operation|BufferFreeze|0403|native|BufferFreezeRequestV1|4|HostReplyV1|1

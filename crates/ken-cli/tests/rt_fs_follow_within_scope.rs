@@ -968,6 +968,67 @@ fn an_injected_error_of_a_link_look_is_the_answer() {
     assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");
 }
 
+/// The text of the link that the operand names.
+fn link_text() -> String {
+    performing(
+        "Capability.Filesystem.Authority (read_link)",
+        "Bytes",
+        &on_fs("Bytes", "read_link AFull cap path"),
+        "found",
+    )
+}
+
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: in both lanes, and whether or not the program asks to follow, what
+/// `read_link` answers for four links that the user may see and not read.
+/// CLAIMED: the kernel's refusal of the text is the answer, and neither the policy
+/// nor a missing name takes its place. THE GAP: the metadata of the same links has
+/// its rows in `an_open_for_metadata_refuses_a_link_that_cannot_be_read`.
+#[test]
+fn the_text_of_a_link_that_cannot_be_read_is_refused() {
+    let refused = UNREADABLE.map(|path| (path, "PermissionDenied"));
+    check_in_proc(&[
+        ("text", ASKS, link_text(), refused.to_vec()),
+        ("text-unasked", DOES_NOT_ASK, link_text(), refused.to_vec()),
+    ]);
+}
+
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: in both lanes, and whether or not the program asks to follow, what
+/// `read_link` answers for `link` when the kernel gives `EIO` or `ENOENT` for its
+/// text, and what it answers without that failure. No link is on the way, so the
+/// one text that is read is the last name's. CLAIMED: whatever the error is, it is
+/// the answer. THE GAP: the failures are injected.
+#[test]
+fn an_injected_error_of_the_text_is_the_answer() {
+    let cases = [
+        (None, "gone"),
+        (Some(FailingLook::text(libc::EIO)), "EIO"),
+        (Some(FailingLook::text(libc::ENOENT)), "NotFound"),
+    ];
+    for (name, header) in [("text", ASKS), ("text-unasked", DOES_NOT_ASK)] {
+        let built = build(name, header, &link_text());
+        let tree = tempfile::tempdir().unwrap();
+        symlink("gone", tree.path().join("link")).unwrap();
+        for lane in ["interpreted", "native"] {
+            for (look, expected) in cases {
+                let (command, limit) = built.command(lane, "link");
+                let command = match look {
+                    Some(look) => look.in_program(command),
+                    None => command,
+                };
+                assert_eq!(
+                    answer(command, tree.path(), limit),
+                    expected,
+                    "{lane} {name}"
+                );
+            }
+        }
+    }
+}
+
 /// How deep the deep tree is, and how many descriptors its rows may use.
 const DEEP: usize = 1100;
 const DESCRIPTORS: libc::rlim_t = 64;

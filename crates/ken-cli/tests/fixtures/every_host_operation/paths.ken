@@ -6,6 +6,7 @@ import Capability.Filesystem.Authority
     create_directory,
     file_metadata,
     read_bytes,
+    read_link,
     remove_directory,
     remove_file,
     rename_file,
@@ -77,6 +78,23 @@ proc cleaned (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
         (9 : UInt8)
         (λ_. host_pure AFull ExitCode ExitCode.Success))
 
+-- The link points at nothing, so only its own text can be the answer.
+proc link_read (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+  host_bind
+    AFull
+    (Result FileError Bytes)
+    ExitCode
+    (host_fs AFull (Result FileError Bytes) (read_link AFull cap (t "link")))
+    (λanswer.
+      match answer {
+        Err _ ↦ leave (10 : UInt8);
+        Ok text ↦
+          match bytes_deceq_eq text (t "no/such file") {
+            True ↦ cleaned cap;
+            False ↦ leave (10 : UInt8)
+          }
+      })
+
 proc described (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
   host_bind
     AFull
@@ -88,7 +106,7 @@ proc described (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
         Err _ ↦ leave (7 : UInt8);
         Ok found ↦
           match is_described found {
-            True ↦ cleaned cap;
+            True ↦ link_read cap;
             False ↦ leave (7 : UInt8)
           }
       })

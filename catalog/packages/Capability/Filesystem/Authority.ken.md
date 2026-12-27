@@ -19,7 +19,8 @@ export FS,
   remove_directory,
   remove_file,
   rename_file,
-  file_metadata
+  file_metadata,
+  read_link
 
 proc capability_read
       (a : Auth) (cap : Cap a) (path : Bytes)

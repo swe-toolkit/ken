@@ -3933,6 +3933,11 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         SOME_SITE_PATH,
         IO_ERRORS,
     ];
+    const READ_LINK_ERROR_CHILDREN: &[SynthesizedAggregateNode] = &[
+        N::nullary(R::FileOperationReadLink),
+        SOME_SITE_PATH,
+        IO_ERRORS,
+    ];
     const READ_FILE_ERROR: SynthesizedAggregateNode = N::Fixed {
         role: R::FileError,
         children: READ_FILE_ERROR_CHILDREN,
@@ -3972,6 +3977,10 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
     const CHANGE_MODE_ERROR: SynthesizedAggregateNode = N::Fixed {
         role: R::FileError,
         children: CHANGE_MODE_ERROR_CHILDREN,
+    };
+    const READ_LINK_ERROR: SynthesizedAggregateNode = N::Fixed {
+        role: R::FileError,
+        children: READ_LINK_ERROR_CHILDREN,
     };
 
     /// The `FsReadAt` success value: `ReadEof` or `ReadSome(span, transferred)`.
@@ -4264,6 +4273,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::FsWriteFile => (WRITE_FILE_ERROR, UNIT),
         Op::FsAppendFile => (APPEND_FILE_ERROR, UNIT),
         Op::FsMetadata => (METADATA_ERROR, FILE_METADATA),
+        Op::FsReadLink => (READ_LINK_ERROR, N::Absent),
         Op::FsOpenDirectory => (READ_DIRECTORY_ERROR, N::Absent),
         Op::FsReadDirectoryBatch => (RESOURCE_SURFACE, DIRECTORY_PROGRESS),
         Op::FsCreateDirectory => (CREATE_DIRECTORY_ERROR, UNIT),
@@ -14558,6 +14568,7 @@ mod tests {
             ),
             (Op::FsReadFile, file_error(R::FileOperationRead)),
             (Op::FsOpen, file_error(R::FileOperationRead)),
+            (Op::FsReadLink, file_error(R::FileOperationReadLink)),
             // The `Unit` row is the emitter's `else` branch, which the flat
             // use table this tree replaced had missed.
             (
@@ -15464,6 +15475,7 @@ mod tests {
             Op::FsWriteFile,
             Op::FsAppendFile,
             Op::FsMetadata,
+            Op::FsReadLink,
             Op::FsOpenDirectory,
             Op::FsReadDirectoryBatch,
             Op::FsCreateDirectory,

@@ -1289,9 +1289,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 ## Authoring findings
 
-- **No operation reads a symbolic link's text.** `rename_file` and
-  `file_metadata` both work on the link itself, so a DEST that is a link has to
-  be refused here until a program can learn where a link leads.
+- **A DEST that is a symbolic link is refused.** `rename_file` and
+  `file_metadata` both work on the link itself, and no operation told where a link
+  leads when this tool was written. `read_link` does now, and the tool does not use
+  it yet.
 - **No rename that refuses to replace.** Linux has one, and `-n` needs it to be
   safe beside another process.
 - **The tool builds natively.** `ken native-build` took 43 s of processor time. The

@@ -207,6 +207,10 @@ fn put_request(
             put_bytes(out, path)?;
         }
         CanonicalRequestV1::FsReadDirectoryBatch => put_u8(out, 51),
+        CanonicalRequestV1::FsReadLink { path } => {
+            put_u8(out, 80);
+            put_bytes(out, path)?;
+        }
         CanonicalRequestV1::FsCreateDirectory { path } => {
             put_u8(out, 10);
             put_bytes(out, path)?;
@@ -687,6 +691,7 @@ fn fs_operation_tag(operation: FsCapabilityOperationV1) -> u8 {
         FsCapabilityOperationV1::Sync => 13,
         FsCapabilityOperationV1::Spawn => 17,
         FsCapabilityOperationV1::WriteExisting => 18,
+        FsCapabilityOperationV1::ReadLink => 19,
     }
 }
 
@@ -1069,6 +1074,7 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         // Request tag 9 retired with the whole-directory operation.
         50 => CanonicalRequestV1::FsOpenDirectory { path: cursor.bytes()? },
         51 => CanonicalRequestV1::FsReadDirectoryBatch,
+        80 => CanonicalRequestV1::FsReadLink { path: cursor.bytes()? },
         10 => CanonicalRequestV1::FsCreateDirectory {
             path: cursor.bytes()?,
         },
@@ -1528,6 +1534,7 @@ fn get_fs_operation(
         13 => Ok(FsCapabilityOperationV1::Sync),
         17 => Ok(FsCapabilityOperationV1::Spawn),
         18 => Ok(FsCapabilityOperationV1::WriteExisting),
+        19 => Ok(FsCapabilityOperationV1::ReadLink),
         _ => Err(EffectTraceWireError),
     }
 }
@@ -2550,6 +2557,7 @@ mod tests {
             (13, FsCapabilityOperationV1::Sync),
             (17, FsCapabilityOperationV1::Spawn),
             (18, FsCapabilityOperationV1::WriteExisting),
+            (19, FsCapabilityOperationV1::ReadLink),
         ] {
             let denial = CapabilityDeniedV1::RightNotHeld { operation, held_rights: 0x55 };
             let mut encoded = Vec::new();
@@ -2559,6 +2567,26 @@ mod tests {
             assert_eq!(get_denial(&mut cursor).unwrap(), denial);
             assert_eq!(cursor.position, encoded.len());
         }
+    }
+
+    /// Promise class: normative compatibility vector. MEASURED: the request to
+    /// read a link's text has its own wire tag and comes back with the same
+    /// octets, and without a path it is rejected. CLAIMED: an observed read names
+    /// its operand exactly at the canonical wire boundary. THE GAP: the codec
+    /// does not read a link.
+    #[test]
+    fn a_link_text_request_round_trips() {
+        let request = CanonicalRequestV1::FsReadLink {
+            path: vec![b'l', 0xff],
+        };
+        let mut encoded = Vec::new();
+        put_request(&mut encoded, &request).unwrap();
+        assert_eq!(encoded, [80, 2, 0, 0, 0, 0, 0, 0, 0, b'l', 0xff]);
+        let mut cursor = Cursor { bytes: &encoded, position: 0 };
+        assert_eq!(get_request(&mut cursor), Ok(request));
+        assert_eq!(cursor.position, encoded.len());
+        let mut cursor = Cursor { bytes: &[80], position: 0 };
+        assert_eq!(get_request(&mut cursor), Err(EffectTraceWireError));
     }
 
     /// Promise class: normative compatibility vector. MEASURED: every open mode

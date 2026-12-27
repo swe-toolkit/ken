@@ -51,6 +51,9 @@ pub enum ExpectedFsEffect {
     Metadata {
         path: Vec<u8>,
     },
+    ReadLink {
+        path: Vec<u8>,
+    },
     CreateDirectory {
         path: Vec<u8>,
     },
@@ -78,6 +81,7 @@ impl ExpectedFsEffect {
             Self::WriteFile { .. } => HostOpV1::FsWriteFile,
             Self::AppendFile { .. } => HostOpV1::FsAppendFile,
             Self::Metadata { .. } => HostOpV1::FsMetadata,
+            Self::ReadLink { .. } => HostOpV1::FsReadLink,
             Self::CreateDirectory { .. } => HostOpV1::FsCreateDirectory,
             Self::RemoveFile { .. } => HostOpV1::FsRemoveFile,
             Self::RemoveDirectory { .. } => HostOpV1::FsRemoveDirectory,
@@ -92,6 +96,7 @@ impl ExpectedFsEffect {
             | (Self::WriteFile { path, .. }, FsOpKind::Write)
             | (Self::AppendFile { path, .. }, FsOpKind::Append)
             | (Self::Metadata { path }, FsOpKind::Metadata)
+            | (Self::ReadLink { path }, FsOpKind::ReadLink)
             | (Self::CreateDirectory { path }, FsOpKind::CreateDirectory)
             | (Self::RemoveFile { path }, FsOpKind::RemoveFile)
             | (Self::RemoveDirectory { path, .. }, FsOpKind::RemoveDirectory)
@@ -478,6 +483,11 @@ impl HostHandler for ScriptedPosixHost {
     fn fs_metadata_at(&mut self, handle: &Self::Handle) -> io::Result<HostFileMetadata> {
         self.take_pending(HostOpV1::FsMetadata);
         self.inner.fs_metadata_at(handle)
+    }
+
+    fn fs_read_link_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<Vec<u8>> {
+        self.take_pending(HostOpV1::FsReadLink);
+        self.inner.fs_read_link_at(parent, leaf)
     }
 
     fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {

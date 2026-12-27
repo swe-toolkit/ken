@@ -23599,7 +23599,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         ClockWallNow | ClockMonotonicNow | ClockSleepUntil => RowSummand::Clock,
         EntropyRandomBytes => RowSummand::Entropy,
         FsReadFile | FsWriteFile | FsAppendFile | FsMetadata | FsOpenDirectory | FsReadDirectoryBatch
-        | FsCreateDirectory | FsRemoveFile | FsRemoveDirectory | FsRename | FsChangeMode
+        | FsCreateDirectory | FsRemoveFile | FsRemoveDirectory | FsRename | FsChangeMode | FsReadLink
         | FsOpen | FsHandleMetadata | FsReadAt | FsWriteAt | FsSetLength | FsSync
         | ResourceRelease
         | BufferAllocate | BufferFreeze | MappingAllocate | MappingReadView

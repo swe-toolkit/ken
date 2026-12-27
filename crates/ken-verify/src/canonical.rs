@@ -480,6 +480,7 @@ fn request_path_mut(request: &mut CanonicalRequestV1) -> Option<&mut Vec<u8>> {
         | CanonicalRequestV1::FsWriteFile { path, .. }
         | CanonicalRequestV1::FsAppendFile { path, .. }
         | CanonicalRequestV1::FsMetadata { path }
+        | CanonicalRequestV1::FsReadLink { path }
         | CanonicalRequestV1::FsOpenDirectory { path }
         | CanonicalRequestV1::FsCreateDirectory { path }
         | CanonicalRequestV1::FsRemoveFile { path }
@@ -529,6 +530,7 @@ fn is_fs_operation(operation: HostOpV1) -> bool {
             | HostOpV1::FsAppendFile
             | HostOpV1::FsMetadata
             | HostOpV1::FsOpenDirectory
+            | HostOpV1::FsReadLink
             | HostOpV1::FsReadDirectoryBatch
             | HostOpV1::FsCreateDirectory
             | HostOpV1::FsRemoveFile

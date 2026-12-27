@@ -96,7 +96,8 @@ fn performed_by(operation: HostOpV1) -> Program {
         | HostOpV1::FsRemoveFile
         | HostOpV1::FsRemoveDirectory
         | HostOpV1::FsRename
-        | HostOpV1::FsChangeMode => Program::Paths,
+        | HostOpV1::FsChangeMode
+        | HostOpV1::FsReadLink => Program::Paths,
         HostOpV1::FsOpen
         | HostOpV1::FsHandleMetadata
         | HostOpV1::FsReadAt
@@ -155,12 +156,13 @@ fn performed_by(operation: HostOpV1) -> Program {
     }
 }
 
-/// A program's source below `tests/fixtures`, the files it finds in its folder,
-/// and its arguments. `%` in an argument stands for that folder, and `#` for
+/// A program's source below `tests/fixtures`, the files and the symbolic links
+/// (name, text) it finds in its folder, and its arguments. `%` in an argument stands for that folder, and `#` for
 /// the port, in five digits, at which the test listens on 127.0.0.1.
 struct Case {
     source: &'static str,
     files: &'static [(&'static str, &'static [u8])],
+    links: &'static [(&'static str, &'static str)],
     arguments: &'static [&'static str],
 }
 
@@ -168,11 +170,15 @@ fn case(program: Program) -> Case {
     let alone = |source| Case {
         source,
         files: &[],
+        links: &[],
         arguments: &[],
     };
     match program {
         Program::ConsoleAndClock => alone("every_host_operation/console_and_clock.ken"),
-        Program::Paths => alone("every_host_operation/paths.ken"),
+        Program::Paths => Case {
+            links: &[("link", "no/such file")],
+            ..alone("every_host_operation/paths.ken")
+        },
         Program::OpenFiles => alone("every_host_operation/open_files.ken"),
         Program::Release => alone("every_host_operation/release.ken"),
         Program::Mappings => Case {
@@ -247,6 +253,9 @@ fn run(mut command: Command, case: &Case) -> Output {
         .unwrap();
     for (name, contents) in case.files {
         std::fs::write(folder.path().join(name), contents).unwrap();
+    }
+    for (name, text) in case.links {
+        std::os::unix::fs::symlink(text, folder.path().join(name)).unwrap();
     }
     let input = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(input.path(), INPUT).unwrap();

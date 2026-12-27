@@ -179,6 +179,10 @@ impl HostHandler for ScriptedHost {
             .fs_rename_at(from_parent, from_leaf, to_parent, to_leaf)
     }
 
+    fn fs_read_link_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<Vec<u8>> {
+        self.posix.fs_read_link_at(parent, leaf)
+    }
+
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()> {
         self.posix.fs_change_mode_at(handle, mode)
     }

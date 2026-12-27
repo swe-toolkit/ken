@@ -199,6 +199,8 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     ResultOk,
     ResultErr,
     Utf8Invalid,
+    /// `read_link`'s operation appends after every established role.
+    FileOperationReadLink,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -331,6 +333,7 @@ impl SynthesizedFixedConstructorRole {
         Self::ResultOk,
         Self::ResultErr,
         Self::Utf8Invalid,
+        Self::FileOperationReadLink,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -435,6 +438,7 @@ impl SynthesizedFixedConstructorRole {
             Self::ResultOk => &symbols.result_ok,
             Self::ResultErr => &symbols.result_err,
             Self::Utf8Invalid => &symbols.utf8_invalid,
+            Self::FileOperationReadLink => &symbols.file_operation_read_link,
         }
     }
 }
@@ -1031,6 +1035,7 @@ pub(super) fn build_synthesized_constructor_inventory(
         SynthesizedFixedConstructorRole::ResultOk,
         SynthesizedFixedConstructorRole::ResultErr,
         SynthesizedFixedConstructorRole::Utf8Invalid,
+        SynthesizedFixedConstructorRole::FileOperationReadLink,
     ];
 
     let mut identities = BTreeMap::new();

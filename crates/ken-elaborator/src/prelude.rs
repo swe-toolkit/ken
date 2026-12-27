@@ -269,6 +269,8 @@ canonical_runtime_roles! {
     file_kind_block_device => "KBlockDevice",
     file_kind_char_device => "KCharDevice",
     utf8_invalid => "InvalidUtf8",
+    file_operation_read_link => "OpReadLink",
+    op_fs_read_link => "ReadLink",
 }
 
 /// A zeroed placeholder `PreludeEnv` for `ElabEnv` construction. `GlobalId(0)`
@@ -1155,7 +1157,7 @@ fn register_prelude_inductives(elab: &mut ElabEnv) -> Result<(), ElabError> {
     )
     .map_err(|e| ElabError::Internal(format!("prelude IOError failed: {}", e)))?;
     elab.elaborate_decl(
-        "data FileOperation = OpReadFile | OpWriteFile | OpAppendFile | OpMetadata | OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpRename | OpChangeMode",
+        "data FileOperation = OpReadFile | OpWriteFile | OpAppendFile | OpMetadata | OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpRename | OpChangeMode | OpReadLink",
     )
     .map_err(|e| ElabError::Internal(format!("prelude FileOperation failed: {}", e)))?;
     elab.elaborate_decl("data FileError = MkFileError FileOperation (Option Bytes) IOError")
@@ -2722,6 +2724,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![signals_t]),
                 named(vec![signal_claim_t]),
                 named(vec![resource_buffer_t, int_t.clone(), bytes_t.clone()]),
+                // `ReadLink`: the capability and the path.
+                named(vec![cap_a(), bytes_t.clone()]),
             ]
         },
     })
@@ -2805,6 +2809,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateSignalClaimOpen",
         "PrivateSignalClaimTake",
         "PrivateBufferThaw",
+        "ReadLink",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -3035,7 +3040,8 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateMonotonicTimerTake timer |-> Result ResourceError (Nonblocking UInt64); \
            PrivateSignalClaimOpen signals |-> Result ResourceError (Resource ResourceKind.SignalClaim); \
            PrivateSignalClaimTake claim |-> Result ResourceError (Nonblocking Signal); \
-           PrivateBufferThaw buffer start bytes |-> Result ResourceError Unit \
+           PrivateBufferThaw buffer start bytes |-> Result ResourceError Unit; \
+           ReadLink cap path |-> Result FileError Bytes \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3092,6 +3098,12 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            (\\r. Ret (FSOp a) (fs_resp a) (Result FileError FileMetadata) r)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude file_metadata failed: {}", e)))?;
+    elab.elaborate_decl(
+        "proc read_link (a : Auth) (cap : Cap a) (path : Bytes) : FS a (Result FileError Bytes) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Bytes) (ReadLink a cap path) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Bytes) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude read_link failed: {}", e)))?;
     elab.elaborate_decl(
         "proc create_directory (a : Auth) (cap : Cap a) (path : Bytes) : FS a (Result FileError Unit) visits [FS] = \
          Vis (FSOp a) (fs_resp a) (Result FileError Unit) (CreateDirectory a cap path) \

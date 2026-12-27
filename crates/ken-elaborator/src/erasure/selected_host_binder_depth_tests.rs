@@ -203,6 +203,7 @@ fn selected_host_fixture() -> SelectedHostFixture {
         px12_nonblocking_symbols: std::array::from_fn(|_| unused.clone()),
         px12_signal_symbols: std::array::from_fn(|_| unused.clone()),
         utf8_invalid: unused.clone(),
+        file_operation_read_link: unused.clone(),
         process_take_pipe_write_constructor: unused.clone(),
         bracket_finalizer_constructor: None,
         operations,

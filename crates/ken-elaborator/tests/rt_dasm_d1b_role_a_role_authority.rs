@@ -111,9 +111,9 @@ data ShadowCreatePolicy = CreateNew | CreateOrTruncate | CreateOrKeep
 data ShadowProgress = ReadSome | ReadEof | Wrote
 data ShadowFileOps =
   MkFileError | OpReadFile | OpWriteFile | OpChangeMode | OpAppendFile | OpMetadata | OpRename |
-  OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory
+  OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpReadLink
 data ShadowMetadata = MkFileMetadata | MkDirEntry | KFile | KDirectory | KSymlink | KOther | KFifo | KSocket | KBlockDevice | KCharDevice
-data ShadowOps = Read | Write | Flush | IsTerminal | WallNow | MonotonicNow | SleepUntil | RandomBytes | ReadFile | WriteFile | AppendFile | Metadata | CreateDirectory | RemoveFile | RemoveDirectory | Rename | ChangeMode
+data ShadowOps = Read | Write | Flush | IsTerminal | WallNow | MonotonicNow | SleepUntil | RandomBytes | ReadFile | WriteFile | AppendFile | Metadata | CreateDirectory | RemoveFile | RemoveDirectory | Rename | ChangeMode | ReadLink
 
 const two : Nat = Suc (Suc Zero)
 "#;
@@ -185,6 +185,7 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowFileOps", "OpCreateDirectory"),
     ("ShadowFileOps", "OpRemoveFile"),
     ("ShadowFileOps", "OpRemoveDirectory"),
+    ("ShadowFileOps", "OpReadLink"),
     ("ShadowMetadata", "MkFileMetadata"),
     ("ShadowMetadata", "MkDirEntry"),
     ("ShadowMetadata", "KFile"),
@@ -212,6 +213,7 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowOps", "RemoveDirectory"),
     ("ShadowOps", "Rename"),
     ("ShadowOps", "ChangeMode"),
+    ("ShadowOps", "ReadLink"),
 ];
 
 fn compile_shadowing_package() -> Result<(), CompilerDriverError> {

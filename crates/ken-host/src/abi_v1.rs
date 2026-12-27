@@ -1046,6 +1046,24 @@ impl HostEffectBackendV1 for ProcessHost {
         crate::file_metadata_v1(&handle).map_err(host_error)
     }
 
+    fn fs_read_link(
+        &mut self,
+        grant: &CapabilityGrantV1,
+        path: &[u8],
+    ) -> Result<Vec<u8>, FileErrorCauseV1> {
+        let no_link = FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput);
+        let ScopedTarget::Leaf(target) = Self::target(grant, path, LastLinkV1::Describe)? else {
+            return Err(no_link);
+        };
+        if target.directory_leaf {
+            // The walk has followed every link here, so this is a directory or
+            // an error.
+            crate::probe_directory_at(&target.parent, &target.leaf).map_err(host_error)?;
+            return Err(no_link);
+        }
+        crate::readlink_at(&target.parent, &target.leaf).map_err(host_error)
+    }
+
     fn fs_open_directory(
         &mut self,
         grant: &CapabilityGrantV1,
@@ -2493,6 +2511,22 @@ unsafe fn decode_native_request_v1(
                 Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
                 crate::ResourceInputsV1::None,
                 CanonicalRequestV1::FsMetadata {
+                    path: path.to_vec(),
+                },
+            )
+        }
+        HostOpV1::FsReadLink if request_size == std::mem::size_of::<FsPathRequestV1>() => {
+            if !request.cast::<FsPathRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*(request.cast::<FsPathRequestV1>()) };
+            let Some(path) = (unsafe { borrowed_slice(&wire.path) }) else {
+                return Err(-1);
+            };
+            (
+                Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
+                crate::ResourceInputsV1::None,
+                CanonicalRequestV1::FsReadLink {
                     path: path.to_vec(),
                 },
             )
@@ -6250,6 +6284,93 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "wrong rows: {wrong:#?}");
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12; ADR 0017 §4 step 4).
+    ///
+    /// MEASURED: through the typed dispatcher into `ProcessHost`, with a grant that
+    /// has the metadata right alone, the answers for a link in `/tmp` to a directory
+    /// there, with and without a last `/`, under both policies, for the link's owner
+    /// and for a scripted other user. CLAIMED: the text of a link in a shared sticky
+    /// directory is given to anyone, and only following it needs a trusted owner.
+    /// THE GAP: the other user is scripted, so no second account is involved.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_text_of_a_link_needs_no_other_right_and_no_trusted_owner() {
+        use std::os::unix::fs::MetadataExt;
+        struct Planted([std::path::PathBuf; 2]);
+        impl Drop for Planted {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0[0]);
+                let _ = std::fs::remove_dir(&self.0[1]);
+            }
+        }
+        let named = |kind: &str| format!("ken-link-text-{kind}-{}", std::process::id());
+        let (link, target) = (named("link"), named("target"));
+        let tmp = std::path::Path::new("/tmp");
+        let planted = Planted([tmp.join(&link), tmp.join(&target)]);
+        std::fs::create_dir(&planted.0[1]).unwrap();
+        std::os::unix::fs::symlink(&target, &planted.0[0]).unwrap();
+        let about = std::fs::metadata(tmp).unwrap();
+        let owner = std::fs::symlink_metadata(&planted.0[0]).unwrap().uid();
+        assert!(
+            about.mode() & 0o1002 == 0o1002 && about.uid() != owner,
+            "precondition: /tmp is sticky, world-writable and another user's"
+        );
+        let text = Ok(target.clone().into_bytes());
+        let denied = FileErrorCauseV1::Capability(crate::CapabilityDeniedV1::SymlinkDenied);
+        let slashed = format!("{link}/");
+        for (policy, owners_answer, others_answer) in [
+            (SymlinkPolicy::NoFollow, denied.clone(), denied),
+            (
+                SymlinkPolicy::FollowWithinScope,
+                FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput),
+                FileErrorCauseV1::Io(IoErrorIdentityV1::PermissionDenied),
+            ),
+        ] {
+            let root = crate::open_root(&crate::RootPath::new("/tmp").unwrap()).unwrap();
+            let identity = crate::metadata(&root).unwrap().identity;
+            let scope = crate::FsScope::root(
+                crate::RightSet::METADATA,
+                FsHandle::Posix(root),
+                crate::FsIdentity::Posix {
+                    device: identity.device,
+                    inode: identity.inode,
+                },
+                policy,
+            );
+            let mut revocation = crate::RevocationDomain::default();
+            let mut capabilities = CapabilityTableV1::default();
+            let token = capabilities.insert(CapabilityGrantV1::mint_root(
+                crate::program_caps_fs_trace_identity_v1(),
+                Cap::mint_scoped(crate::AUTH_PARTIAL, "FS", scope),
+                &mut revocation,
+            ));
+            for (user, followed) in [(owner, owners_answer), (owner + 1, others_answer)] {
+                for (path, expected) in [(&link, text.clone()), (&slashed, Err(followed))] {
+                    let reply = with_scripted_effective_uid_v1(user, || {
+                        dispatch_host_op_v1(
+                            &mut ProcessHost,
+                            &capabilities,
+                            &revocation,
+                            &mut crate::ResourceTableV1::default(),
+                            HostOpV1::FsReadLink,
+                            Some(token),
+                            crate::ResourceInputsV1::None,
+                            &CanonicalRequestV1::FsReadLink {
+                                path: path.clone().into_bytes(),
+                            },
+                        )
+                    })
+                    .expect("a typed host reply");
+                    let found = match reply.outcome {
+                        CanonicalOutcomeV1::Success(CanonicalReplyV1::Bytes(text)) => Ok(text),
+                        ref other => Err(file_error_cause(other).expect("a file error")),
+                    };
+                    assert_eq!(found, expected, "{policy:?}, user {user}, {path}");
+                }
+            }
+        }
     }
 
     /// Promise class: durable invariant (POSIX: a trailing slash on a

@@ -389,6 +389,7 @@ fn runtime_producible_constructors(
         px12_nonblocking_symbols,
         px12_signal_symbols,
         utf8_invalid,
+        file_operation_read_link,
         resource_kind_symbols,
     } = symbols;
     // The program constructs the ITree/Coproduct spine and the sleep request
@@ -458,6 +459,7 @@ fn runtime_producible_constructors(
         directory_end,
         resource_mapping_limit,
         utf8_invalid,
+        file_operation_read_link,
     ]
     .into_iter()
     .cloned()
@@ -5086,6 +5088,7 @@ impl<'a> Lowering<'a> {
             | ken_host::HostOpV1::FsAppendFile
             | ken_host::HostOpV1::FsMetadata
             | ken_host::HostOpV1::FsRename
+            | ken_host::HostOpV1::FsReadLink
             | ken_host::HostOpV1::FsChangeMode
             | ken_host::HostOpV1::FsOpen
             | ken_host::HostOpV1::FsOpenDirectory
@@ -6043,7 +6046,9 @@ impl<'a> Lowering<'a> {
             // The blocking counterpart's completed tag, for a nonblocking one.
             let success_tag = match operation {
                 ken_host::HostOpV1::ConsoleRead | ken_host::HostOpV1::EntropyRandomBytes => wire.reply_bytes_tag,
-                ken_host::HostOpV1::FsReadFile | ken_host::HostOpV1::FsReadDirectoryBatch => {
+                ken_host::HostOpV1::FsReadFile
+                | ken_host::HostOpV1::FsReadLink
+                | ken_host::HostOpV1::FsReadDirectoryBatch => {
                     wire.reply_bytes_tag
                 }
                 ken_host::HostOpV1::FsOpen
@@ -6319,6 +6324,7 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::FsAppendFile
                     | ken_host::HostOpV1::FsMetadata
                     | ken_host::HostOpV1::FsOpenDirectory
+                    | ken_host::HostOpV1::FsReadLink
                     | ken_host::HostOpV1::FsCreateDirectory
                     | ken_host::HostOpV1::FsRemoveFile
                     | ken_host::HostOpV1::FsRemoveDirectory
@@ -6372,6 +6378,10 @@ impl<'a> Lowering<'a> {
                     ken_host::HostOpV1::FsChangeMode => (
                         SynthesizedFixedConstructorRole::FileOperationChangeMode,
                         self.process_symbols.file_operation_change_mode.clone(),
+                    ),
+                    ken_host::HostOpV1::FsReadLink => (
+                        SynthesizedFixedConstructorRole::FileOperationReadLink,
+                        self.process_symbols.file_operation_read_link.clone(),
                     ),
                     _ => unreachable!("validated FS result operation"),
                 };
@@ -6920,7 +6930,12 @@ impl<'a> Lowering<'a> {
                         )?,
                     ],
                 })
-            } else if matches!(operation, ken_host::HostOpV1::FsReadFile | ken_host::HostOpV1::EntropyRandomBytes) {
+            } else if matches!(
+                operation,
+                ken_host::HostOpV1::FsReadFile
+                    | ken_host::HostOpV1::FsReadLink
+                    | ken_host::HostOpV1::EntropyRandomBytes
+            ) {
                 // `D2` — self-validating span; see `masked_reply_response_bytes`.
                 masked_reply_response_bytes(
                     builder,

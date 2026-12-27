@@ -148,7 +148,7 @@ fn expected_host_trees(op: ken_host::HostOpV1) -> (HostTree, HostTree) {
         ClockWallNow | ClockMonotonicNow | ClockSleepUntil => (HostTree::Clock, HostTree::Console),
         EntropyRandomBytes => (HostTree::Entropy, HostTree::Console),
         FsReadFile | FsWriteFile | FsAppendFile | FsMetadata | FsOpenDirectory | FsReadDirectoryBatch
-        | FsCreateDirectory | FsRemoveFile | FsRemoveDirectory | FsRename | FsChangeMode
+        | FsCreateDirectory | FsRemoveFile | FsRemoveDirectory | FsRename | FsChangeMode | FsReadLink
         | FsOpen | FsHandleMetadata | FsReadAt | FsWriteAt | FsSetLength | FsSync
         | ResourceRelease | BufferAllocate | BufferFreeze | MappingAllocate | MappingReadView | MappingWriteView
         | MappingAcquireFile | ResourceStreamRead | ResourceStreamWrite | ProcessPlanOpen

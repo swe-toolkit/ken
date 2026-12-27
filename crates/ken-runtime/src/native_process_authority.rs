@@ -752,6 +752,7 @@ fn native_process_symbols_from_record(
             spine.px12_signal_4.clone(),
         ],
         utf8_invalid: spine.utf8_invalid.clone(),
+        file_operation_read_link: spine.file_operation_read_link.clone(),
     }
 }
 

@@ -42,6 +42,7 @@ fn ruled_h_names_import_at_the_original_checked_ids_only() {
                 "remove_file",
                 "rename_file",
                 "file_metadata",
+                "read_link",
             ],
         ),
         ("Capability.System.IO", &["writeAt", "writeAll", "setLength", "sync"]),
@@ -214,6 +215,7 @@ fn admitted_scoped_families_expose_only_qualified_checked_constructors() {
             "FileOperation.OpChangeMode",
             roles.file_operation_change_mode,
         ),
+        ("FileOperation.OpReadLink", roles.file_operation_read_link),
     ] {
         assert_eq!(
             baseline.globals[path], native_id,
@@ -253,6 +255,7 @@ fn admitted_scoped_families_expose_only_qualified_checked_constructors() {
                 "OpRemoveDirectory",
                 "OpRename",
                 "OpChangeMode",
+                "OpReadLink",
             ],
         ),
     ] {
@@ -365,7 +368,7 @@ const RETIRED_FILE_OPERATIONS: [&str; 6] = [
 /// client constructing `FileOperation.<case>` refuses as an unbound name, and
 /// the same client with only the case replaced by `OpChangeMode` accepts.
 /// CLAIMED: no source can construct a retired case. THE GAP: construction is
-/// measured; matching on a retired case is covered by the ten-arm row below.
+/// measured; matching on a retired case is covered by the row below.
 #[test]
 fn retired_file_operation_cases_are_unbound_at_strict_entry() {
     for case in RETIRED_FILE_OPERATIONS {
@@ -382,13 +385,13 @@ fn retired_file_operation_cases_are_unbound_at_strict_entry() {
     }
 }
 
-/// Promise class: durable invariant. MEASURED: a top-level match naming the ten
+/// Promise class: durable invariant. MEASURED: a top-level match naming the
 /// path cases, with no wildcard, accepts at strict entry. CLAIMED:
-/// FileOperation is exactly the ten path operations, since a further case
+/// FileOperation is exactly these path operations, since a further case
 /// fails exhaustiveness and a missing one is unbound. THE GAP: the order of
 /// the cases is pinned by the scoped-family snapshot above, not here.
 #[test]
-fn ten_path_operation_cases_match_exhaustively_at_strict_entry() {
+fn the_path_operation_cases_match_exhaustively_at_strict_entry() {
     let arms = [
         "OpReadFile",
         "OpWriteFile",
@@ -400,11 +403,12 @@ fn ten_path_operation_cases_match_exhaustively_at_strict_entry() {
         "OpRemoveDirectory",
         "OpRename",
         "OpChangeMode",
+        "OpReadLink",
     ]
     .map(|case| format!("FileOperation.{case} |-> True"))
     .join(" ; ");
     let source = format!("fn path_operation (o : FileOperation) : Bool = match o {{ {arms} }}\n");
-    strict(&source).unwrap_or_else(|err| panic!("ten-arm match: {err:?}"));
+    strict(&source).unwrap_or_else(|err| panic!("match on every path operation: {err:?}"));
 }
 
 /// Promise class: durable invariant. MEASURED: the imported `Not` is a

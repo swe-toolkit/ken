@@ -353,6 +353,8 @@ pub enum FsCapabilityOperation {
     Spawn,
     /// Open a file that is there for writing.
     WriteExisting,
+    /// Read the text of a link.
+    ReadLink,
 }
 
 impl FsCapabilityOperation {
@@ -360,7 +362,7 @@ impl FsCapabilityOperation {
         match self {
             Self::Read => RightSet::READ,
             Self::Write | Self::Append => RightSet::WRITE.union(RightSet::CREATE),
-            Self::Metadata => RightSet::METADATA,
+            Self::Metadata | Self::ReadLink => RightSet::METADATA,
             Self::Enumerate => RightSet::ENUMERATE,
             Self::CreateDirectory => RightSet::CREATE,
             Self::RemoveFile | Self::RemoveDirectory => RightSet::DELETE,
@@ -378,6 +380,7 @@ impl FsCapabilityOperation {
                 | Self::RemoveDirectory
                 | Self::RenameSource
                 | Self::RenameDestination
+                | Self::ReadLink
         )
     }
 }

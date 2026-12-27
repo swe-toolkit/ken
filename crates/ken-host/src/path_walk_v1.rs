@@ -48,8 +48,8 @@ pub enum LastLinkV1 {
     Entry,
     /// `change_entry_mode`: it holds the entry itself and never follows.
     HoldEntry,
-    /// The operation describes the entry: `file_metadata`. It follows only
-    /// when the path asks for a directory (`x/`, `x/.`).
+    /// The operation describes the entry: `file_metadata` and `read_link`. It
+    /// follows only when the path asks for a directory (`x/`, `x/.`).
     Describe,
     /// An open for metadata. Under `NoFollow` it holds the link itself.
     OpenDescribe,
