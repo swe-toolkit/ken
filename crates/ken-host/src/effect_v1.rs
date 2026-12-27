@@ -1244,6 +1244,24 @@ impl CapabilityGrantV1 {
         }
     }
 
+    /// The grant for one use of `capability`. Every copy of one mint has the
+    /// same node; the rights are those of the value given here.
+    ///
+    /// A capability that was attenuated outside a domain is a mint of its own,
+    /// so it gets a root here, not a child node. `attenuate` makes a child.
+    pub fn of_capability(
+        identity: CapabilityTraceIdentity,
+        capability: crate::Cap,
+        revocation: &mut crate::RevocationDomain,
+    ) -> Self {
+        let revocation_node = revocation.root_of(capability.mint_mark());
+        Self {
+            identity,
+            capability,
+            revocation_node,
+        }
+    }
+
     pub fn attenuate(
         &self,
         identity: CapabilityTraceIdentity,

@@ -2,7 +2,7 @@
 //!
 //! This is trusted Rust, exercised by both executors. It is not a Ken proof.
 
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 use crate::RootedHandle;
 
@@ -262,10 +262,17 @@ impl NetScopeV1 {
     }
 }
 
+/// What one mint of a capability made. Copies of the capability share it and
+/// two mints never do, so its address tells which mint a value comes from.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CapMint {
+    effect: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cap {
     authority: Authority,
-    effect: String,
+    mint: Arc<CapMint>,
     scope: FsScope,
     net: NetScopeV1,
     /// Spec 38 §1.13.3: the resolver table, or its load failure, fixed when
@@ -290,7 +297,9 @@ impl Cap {
     pub fn mint_scoped(authority: Authority, effect: impl Into<String>, scope: FsScope) -> Self {
         Self {
             authority,
-            effect: effect.into(),
+            mint: Arc::new(CapMint {
+                effect: effect.into(),
+            }),
             scope,
             net: NetScopeV1::default(),
             resolver: None,
@@ -328,7 +337,10 @@ impl Cap {
         self.authority
     }
     pub fn effect(&self) -> &str {
-        &self.effect
+        &self.mint.effect
+    }
+    pub(crate) fn mint_mark(&self) -> &Arc<CapMint> {
+        &self.mint
     }
     pub fn scope(&self) -> &FsScope {
         &self.scope

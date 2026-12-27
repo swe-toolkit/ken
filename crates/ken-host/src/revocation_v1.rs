@@ -4,6 +4,9 @@
 //! liveness is computed by walking the addressed node and every ancestor; no
 //! validity cell, pointer, or reference crosses the host boundary.
 
+use crate::capability::CapMint;
+use std::sync::Arc;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct RevocationNodeId(u64);
 
@@ -23,6 +26,7 @@ struct RevocationNode {
 pub struct RevocationDomain {
     nodes: Vec<RevocationNode>,
     next_node_id: u64,
+    roots: Vec<(Arc<CapMint>, RevocationNodeId)>,
 }
 
 pub(crate) struct RevocationAdmissionLease {
@@ -32,6 +36,27 @@ pub(crate) struct RevocationAdmissionLease {
 impl RevocationDomain {
     pub(crate) fn mint_root(&mut self) -> RevocationNodeId {
         self.mint_node(None)
+    }
+
+    /// The root node of the capability that `mint` made. It is minted at the
+    /// first question, and a closed one is still the answer. The list holds the
+    /// mark, so no later mint can have its address.
+    pub(crate) fn root_of(&mut self, mint: &Arc<CapMint>) -> RevocationNodeId {
+        let known = self
+            .roots
+            .iter()
+            .find(|(known, _)| Arc::ptr_eq(known, mint));
+        if let Some((_, node)) = known {
+            return *node;
+        }
+        let node = self.mint_root();
+        self.roots.push((Arc::clone(mint), node));
+        node
+    }
+
+    /// How many nodes the domain holds.
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
     }
 
     pub(crate) fn attenuate(&mut self, parent: RevocationNodeId) -> Option<RevocationNodeId> {
@@ -154,6 +179,32 @@ mod tests {
         );
         assert!(!domain.is_admissible(branch));
         assert!(!domain.is_admissible(leaf));
+    }
+
+    /// Promise class: durable invariant (ADR 0022: copying a capability
+    /// preserves the node identity). MEASURED: the roots of a capability, of
+    /// its copy, and of a second mint with equal contents, before and after the
+    /// first is revoked, and the number of nodes. CLAIMED: a domain has one root
+    /// for each mint that it was asked about, and keeps it when it is closed.
+    /// THE GAP: which operations ask is not seen here.
+    #[test]
+    fn copies_of_one_mint_share_a_root_and_two_mints_do_not() {
+        let mint = || crate::Cap::mint(crate::AUTH_FULL, "FS");
+        let (first, second) = (mint(), mint());
+        assert_eq!(first, second, "the control requires equal contents");
+        let mut domain = RevocationDomain::default();
+
+        let root = domain.root_of(first.mint_mark());
+        assert!(domain.root_of(first.clone().mint_mark()) == root);
+        assert_eq!(domain.node_count(), 1);
+        let other = domain.root_of(second.mint_mark());
+        assert!(other != root);
+
+        assert!(domain.revoke(root));
+        assert!(domain.root_of(first.clone().mint_mark()) == root);
+        assert!(!domain.is_admissible(root));
+        assert!(domain.is_admissible(other));
+        assert_eq!(domain.node_count(), 2);
     }
 
     /// Promise class: durable invariant. MEASURED: root and child identities
