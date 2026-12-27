@@ -1,0 +1,134 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Mapping
+  (Anonymous, FileBacked, MappingHandle, MkMappingWindow, mapBytes, mapWrite)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withMapping,
+    withResource)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+fn t (text : String) : Bytes = bytes_encode text
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+fn failed (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+proc expect
+      (mapping : MappingHandle) (text : String) (code : UInt8)
+    : HostIO AFull Body
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Bytes)
+    Body
+    (mapBytes AFull mapping (MkMappingWindow (0 : Int) (8 : Int)))
+    (λanswer.
+      match answer {
+        Err _ ↦ failed code;
+        Ok bytes ↦
+          match bytes_deceq_eq bytes (t text) {
+            True ↦ passed;
+            False ↦ failed code
+          }
+      })
+
+proc fresh (mapping : MappingHandle) : HostIO AFull Body visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    Body
+    (mapWrite AFull mapping (0 : Int) (t "12345678"))
+    (λanswer.
+      match answer {
+        Ok _ ↦ expect mapping "12345678" (31 : UInt8);
+        Err _ ↦ failed (30 : UInt8)
+      })
+
+proc of_file (file : Resource ResourceKind.FsHandle) : HostIO AFull Body visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Bracket)
+    Body
+    (withMapping
+      AFull
+      UInt8
+      Unit
+      (FileBacked file (8 : Int))
+      MappingProt.ReadOnly
+      (λmapping. expect mapping "KENFILE!" (32 : UInt8)))
+    (λended.
+      match ended {
+        Ok (ResourceBracketOk _) ↦ passed;
+        Ok (ResourceBracketBodyError code) ↦ failed code;
+        Ok (ResourceBracketReleaseError _) ↦ failed (33 : UInt8);
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed (33 : UInt8);
+        Err _ ↦ failed (34 : UInt8)
+      })
+
+fn status (ended : ResourceBracketResult UInt8 Unit) : ExitCode =
+  match ended {
+    ResourceBracketOk _ ↦ ExitCode.Success;
+    ResourceBracketBodyError code ↦ ExitCode.Failure code;
+    ResourceBracketReleaseError _ ↦ ExitCode.Failure 35;
+    ResourceBracketBodyAndReleaseError _ _ ↦ ExitCode.Failure 35
+  }
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result ResourceError Bracket)
+        ExitCode
+        (withMapping AFull UInt8 Unit (Anonymous (8 : Int)) MappingProt.ReadWrite fresh)
+        (λended.
+          match ended {
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 36);
+            Ok (ResourceBracketOk _) ↦
+              host_bind
+                AFull
+                (Result FileError Bracket)
+                ExitCode
+                (withResource
+                  AFull
+                  UInt8
+                  Unit
+                  cap
+                  (t "mapped.bin")
+                  ResourceOpenMode.ResourceRead
+                  of_file)
+                (λfile_ended.
+                  host_pure
+                    AFull
+                    ExitCode
+                    (match file_ended {
+                      Ok bracket ↦ status bracket;
+                      Err _ ↦ ExitCode.Failure 37
+                    }));
+            Ok (ResourceBracketBodyError code) ↦
+              host_pure AFull ExitCode (ExitCode.Failure code);
+            Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 35);
+            Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+              host_pure AFull ExitCode (ExitCode.Failure 35)
+          })
+  }

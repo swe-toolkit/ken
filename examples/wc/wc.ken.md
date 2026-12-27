@@ -1556,11 +1556,11 @@ ms with `-l`, 0.32 ms with `-w` or `-L`, and 0.39 ms with no option.
 
 ## Authoring findings
 
-- **The native build gave no answer.** `ken native-build` was stopped after 51
-  minutes of processor time, with no program and no diagnostic. Its memory stayed
-  at 370 MB. Without the option loop this tool still had no answer after 10
-  minutes. The cause is not known. The tool runs in the interpreter and makes no
-  native claim.
+- **The tool builds natively.** `ken native-build` took 60 s of processor time. The
+  program equals `ken run` in exit status and output for 10 command lines: one and
+  two FILEs, `-l`, `-w -L`, `-c`, `--total=only`, standard input, a missing FILE, a
+  directory and an option it does not know. The rows of this tool's test run it
+  under `ken run` only.
 - **`Data.Text.Lines.Counts` does not fit.** Its separators do not include 0xA0
   and it has no line width, so the scans are written here. For
   `POSIXLY_CORRECT` they count what `count_bytes` counts.

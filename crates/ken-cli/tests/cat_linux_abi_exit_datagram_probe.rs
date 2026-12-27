@@ -11,6 +11,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "support/waiting_service.rs"]
+mod waiting_service;
+
 const RESPONDER: [u8; 4] = [127, 0, 0, 3];
 const START_LIMIT: Duration = Duration::from_secs(60);
 const IO_LIMIT: Duration = Duration::from_secs(10);
@@ -400,6 +403,9 @@ fn native_responder_keeps_its_stack(native: End<'_>) {
         "{early} KiB after {EARLY} answers, {late} KiB after {ANSWERS}: \
          no answer may leave its frames"
     );
+    // Condition 1 of program section 6: between two requests the responder
+    // waits for the next one, in one thread and without running.
+    waiting_service::assert_waits_for_an_event(listening.running.0.id());
     listening.stop(libc::SIGTERM);
 }
 

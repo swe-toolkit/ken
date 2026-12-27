@@ -1,0 +1,268 @@
+program capabilities FS AFull, Net Loopback, RootExecution Allow
+
+import Capability.Net.Datagram
+  (SocketAddress,
+    socket_ipv4,
+    Nonblocking,
+    DatagramFit,
+    DatagramReceipt,
+    datagram_local_address,
+    receive_datagram,
+    receive_datagram_nonblocking,
+    send_datagram,
+    send_datagram_nonblocking,
+    with_datagram_socket)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw, transfer_count_int)
+
+import Capability.System.IO (spanBytes)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withBuffer)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+import Data.Vector.Vector (VCons, VNil)
+
+const Socket : Type = Resource ResourceKind.SocketDatagram
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+fn failed (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+const any_port : SocketAddress =
+  socket_ipv4
+    (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
+    (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
+    (VCons UInt8 (Suc Zero) (0 : UInt8)
+    (VCons UInt8 Zero (1 : UInt8)
+    (VNil UInt8)))))
+    (0 : UInt16)
+
+proc checked
+      (r : Type)
+      (action : HostIO AFull (Result ResourceError r))
+      (code : UInt8)
+      (next : r → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError r)
+    Body
+    action
+    (λanswer.
+      match answer {
+        Ok value ↦ next value;
+        Err _ ↦ failed code
+      })
+
+-- A program cannot look into an address, so it answers the one that the
+-- receipt names. The answer must be with `sender` at once.
+proc answered
+      (receiver : Socket)
+      (sender : Socket)
+      (buffer : BufferHandle)
+      (span : BufferSpan)
+      (named : Option SocketAddress)
+      (code : UInt8)
+      (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  match named {
+    None ↦ failed code;
+    Some address ↦
+      checked
+        Unit
+        (send_datagram AFull receiver address buffer span)
+        code
+        (λ_.
+          checked
+            (Nonblocking DatagramReceipt)
+            (receive_datagram_nonblocking
+              AFull
+              sender
+              buffer
+              (MkBufferWindow (0 : Int) (16 : Int)))
+            code
+            (λreceived.
+              match received {
+                Nonblocking.WouldBlock ↦ failed code;
+                Nonblocking.Completed _ ↦ next
+              }))
+  }
+
+-- The receipt holds the whole of `text`, and `sender` sent it.
+proc holds
+      (receiver : Socket)
+      (sender : Socket)
+      (buffer : BufferHandle)
+      (text : String)
+      (code : UInt8)
+      (receipt : DatagramReceipt)
+      (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  match receipt {
+    DatagramReceipt.EmptyDatagram _ ↦ failed code;
+    DatagramReceipt.ReceivedDatagram span count fit named ↦
+      match fit {
+        DatagramFit.TruncatedDatagram ↦ failed code;
+        DatagramFit.WholeDatagram ↦
+          match eq_int (transfer_count_int count) (bytes_length (bytes_encode text)) {
+            False ↦ failed code;
+            True ↦
+              checked
+                Bytes
+                (spanBytes AFull buffer span)
+                code
+                (λbytes.
+                  match bytes_deceq_eq bytes (bytes_encode text) {
+                    True ↦ answered receiver sender buffer span named code next;
+                    False ↦ failed code
+                  })
+          }
+      }
+  }
+
+proc without_waiting
+      (receiver : Socket) (sender : Socket) (peer : SocketAddress) (buffer : BufferHandle)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  checked
+    BufferSpan
+    (thaw AFull buffer (0 : Int) (bytes_encode "later"))
+    (21 : UInt8)
+    (λspan.
+      checked
+        (Nonblocking Unit)
+        (send_datagram_nonblocking AFull sender peer buffer span)
+        (22 : UInt8)
+        (λsent.
+          match sent {
+            Nonblocking.WouldBlock ↦ failed (23 : UInt8);
+            Nonblocking.Completed _ ↦
+              checked
+                (Nonblocking DatagramReceipt)
+                (receive_datagram_nonblocking
+                  AFull
+                  receiver
+                  buffer
+                  (MkBufferWindow (0 : Int) (16 : Int)))
+                (24 : UInt8)
+                (λreceived.
+                  match received {
+                    Nonblocking.WouldBlock ↦ failed (25 : UInt8);
+                    Nonblocking.Completed receipt ↦
+                      holds receiver sender buffer "later" (26 : UInt8) receipt passed
+                  })
+          }))
+
+proc exchanged
+      (receiver : Socket) (sender : Socket) (buffer : BufferHandle)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  checked
+    SocketAddress
+    (datagram_local_address AFull receiver)
+    (11 : UInt8)
+    (λpeer.
+      checked
+        BufferSpan
+        (thaw AFull buffer (0 : Int) (bytes_encode "first"))
+        (12 : UInt8)
+        (λspan.
+          checked
+            Unit
+            (send_datagram AFull sender peer buffer span)
+            (13 : UInt8)
+            (λ_.
+              checked
+                DatagramReceipt
+                (receive_datagram AFull receiver buffer (MkBufferWindow (0 : Int) (16 : Int)))
+                (14 : UInt8)
+                (λreceipt.
+                  holds
+                    receiver
+                    sender
+                    buffer
+                    "first"
+                    (15 : UInt8)
+                    receipt
+                    (without_waiting receiver sender peer buffer)))))
+
+fn settled (outcome : Result ResourceError Bracket) : HostIO AFull Body =
+  match outcome {
+    Ok (ResourceBracketOk _) ↦ passed;
+    Ok (ResourceBracketBodyError code) ↦ failed code;
+    Ok (ResourceBracketReleaseError _) ↦ failed (1 : UInt8);
+    Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed (1 : UInt8);
+    Err _ ↦ failed (2 : UInt8)
+  }
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result ResourceError Bracket)
+        ExitCode
+        (with_datagram_socket
+          AFull
+          UInt8
+          Unit
+          cap
+          any_port
+          (λreceiver.
+            host_bind
+              AFull
+              (Result ResourceError Bracket)
+              Body
+              (with_datagram_socket
+                AFull
+                UInt8
+                Unit
+                cap
+                any_port
+                (λsender.
+                  host_bind
+                    AFull
+                    (Result ResourceError Bracket)
+                    Body
+                    (withBuffer
+                      AFull
+                      UInt8
+                      Unit
+                      (16 : Int)
+                      (λbuffer. exchanged receiver sender buffer))
+                    settled))
+              settled))
+        (λoutcome.
+          match outcome {
+            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok (ResourceBracketBodyError code) ↦
+              host_pure AFull ExitCode (ExitCode.Failure code);
+            Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+            Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+              host_pure AFull ExitCode (ExitCode.Failure 1);
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2)
+          })
+  }

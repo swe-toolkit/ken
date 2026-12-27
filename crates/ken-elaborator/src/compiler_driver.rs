@@ -3187,13 +3187,17 @@ fn prepare_native_program_from_elaborated(
         .cloned()
         .collect::<BTreeSet<_>>();
     executable_declarations.insert(plan.main.clone());
-    closure.reachable_declarations = executable_declarations.clone();
-    closure.report.reachable_declarations = executable_declarations.clone();
+    let reachable_ids = symbols
+        .iter()
+        .filter(|(_, symbol)| closure.reachable_declarations.contains(*symbol))
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>();
 
     // Normalize only after replacing every selected SCT-admitted recursive
-    // member with an opaque barrier in a private compiler environment. The
-    // acyclic helper graph still deforests, while recursive edges remain exact
-    // declaration references and therefore cannot unfold without bound.
+    // member, and every kept function, with an opaque barrier in a private
+    // compiler environment. The other acyclic helpers still deforest, while
+    // recursive edges remain exact declaration references and therefore cannot
+    // unfold without bound.
     let mut barrier_ids = Vec::with_capacity(reachable_recursive.len());
     for symbol in &reachable_recursive {
         let id = symbols
@@ -3228,7 +3232,17 @@ fn prepare_native_program_from_elaborated(
             }
         }
     }
-    let normalization_env = env.env.with_recursion_barriers(&barrier_ids).map_err(|_| {
+    // Read membership from the checked environment, not the barrier view.
+    let type_level = native_body_type_level_folds(&env.env);
+    let (kept, normalization_env) = crate::omega_erasure::kept_functions(
+        &env.env,
+        barrier_ids,
+        &reachable_ids,
+        checked.main,
+        &[env.numeric_env.int_id, env.numeric_env.uint8_id, env.bytes_env.bytes_id],
+        &type_level,
+    )
+    .map_err(|_| {
         NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
             section: "transparent recursive declaration",
             symbol: reachable_recursive
@@ -3239,6 +3253,11 @@ fn prepare_native_program_from_elaborated(
         })
     })?;
     let mut normalized = package.clone();
+    let kept = kept.iter().map(|id| symbols[id].clone()).collect::<Vec<_>>();
+    add_kept_function_metadata(&package_name, &kept, &mut normalized.artifact.semantic);
+    executable_declarations.extend(kept);
+    closure.reachable_declarations = executable_declarations.clone();
+    closure.report.reachable_declarations = executable_declarations.clone();
     // A body version owns only the plan written with it. Drop the original
     // version's plans for rewritten declarations: a skipped write must refuse
     // as missing, never consume a stale plan keyed to old preorder positions.
@@ -3271,8 +3290,6 @@ fn prepare_native_program_from_elaborated(
         (method == 0 && family.constructors.len() == 2 && family.constructors[1].id == would_block)
             .then_some(family.id)
     });
-    // Read membership from the checked environment, not the barrier view.
-    let type_level = native_body_type_level_folds(&env.env);
     let bodies: Vec<_> = env
         .env
         .decls()
@@ -4739,6 +4756,35 @@ fn add_admitted_recursion_metadata(
             },
         );
         scc_index += 1;
+    }
+}
+
+/// A group of its own for each kept function: it has one emission, as a
+/// recursive member has, and no call inside its own group.
+fn add_kept_function_metadata(
+    package_name: &str,
+    kept: &[StableSymbol],
+    semantic: &mut CheckedCoreSemanticInputs,
+) {
+    let first = semantic.recursion_metadata.len();
+    for (index, symbol) in kept.iter().enumerate() {
+        let group = StableSymbol::new(
+            SymbolNamespace::Metadata,
+            vec![package_name.to_string(), format!("KeptFunction{index}")],
+        );
+        semantic.symbols.insert(group.clone());
+        semantic
+            .lowerability
+            .insert(group.clone(), LowerabilityStatus::Supported);
+        semantic.recursion_metadata.insert(
+            group,
+            RecursionMetadata {
+                group_members: vec![symbol.clone()],
+                admission: RecursionAdmission::NonRecursive,
+                scc_index: first + index,
+                lowerability: LowerabilityStatus::Supported,
+            },
+        );
     }
 }
 

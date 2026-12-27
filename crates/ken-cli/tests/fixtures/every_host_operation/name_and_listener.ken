@@ -1,0 +1,137 @@
+program capabilities FS AFull, Net Loopback, Resolve Table "./hosts.table", RootExecution Allow
+
+import Capability.Net.Option (with_reusable_socket_listener)
+
+import Capability.Net.Resolve (resolve_name)
+
+import Capability.Net.Stream (SocketAddress, socket_ipv4, with_socket_connection)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+import Data.Numeric.FixedWidth (intToUInt16)
+
+import Data.Vector.Vector (VCons, VNil)
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+const Answer : Type = Result ResourceError (List SocketAddress)
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+fn failed (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+fn digit (found : Option UInt8) (weight : Int) : Int =
+  match found {
+    None ↦ (0 : Int);
+    Some byte ↦ mul_int weight (sub_int (uint8_to_int byte) (48 : Int))
+  }
+
+fn five_digits (digits : Bytes) : Int =
+  add_int
+    (digit (bytes_at digits (0 : Int)) (10000 : Int))
+    (add_int
+      (digit (bytes_at digits (1 : Int)) (1000 : Int))
+      (add_int
+        (digit (bytes_at digits (2 : Int)) (100 : Int))
+        (add_int
+          (digit (bytes_at digits (3 : Int)) (10 : Int))
+          (digit (bytes_at digits (4 : Int)) (1 : Int)))))
+
+const any_port : SocketAddress =
+  socket_ipv4
+    (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
+    (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
+    (VCons UInt8 (Suc Zero) (0 : UInt8)
+    (VCons UInt8 Zero (1 : UInt8)
+    (VNil UInt8)))))
+    (0 : UInt16)
+
+fn status (outcome : Result ResourceError Bracket) (refused : UInt8) : HostIO AFull Body =
+  match outcome {
+    Ok (ResourceBracketOk _) ↦ passed;
+    Ok (ResourceBracketBodyError code) ↦ failed code;
+    Ok (ResourceBracketReleaseError _) ↦ failed (9 : UInt8);
+    Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed (9 : UInt8);
+    Err _ ↦ failed refused
+  }
+
+-- A program cannot look into an address, so this one connects to it. Somebody
+-- listens at 127.0.0.1, which is what the table says, and at the port that the
+-- program asks for. No other address leads there.
+proc looked_up (cap : Cap AFull) (port : UInt16) : HostIO AFull Body visits [FS, Net, Resolve] =
+  host_bind
+    AFull
+    Answer
+    Body
+    (resolve_name AFull cap (bytes_encode "here") port)
+    (λanswer.
+      match answer {
+        Err _ ↦ failed (1 : UInt8);
+        Ok addresses ↦
+          match addresses {
+            Nil ↦ failed (2 : UInt8);
+            Cons address others ↦
+              match others {
+                Cons _ _ ↦ failed (3 : UInt8);
+                Nil ↦
+                  host_bind
+                    AFull
+                    (Result ResourceError Bracket)
+                    Body
+                    (with_socket_connection AFull UInt8 Unit cap address (λ_. passed))
+                    (λended. status ended (4 : UInt8))
+              }
+          }
+      })
+
+proc listened
+      (cap : Cap AFull) (port : UInt16)
+    : HostIO AFull ExitCode
+    visits [FS, Net, Resolve] =
+  host_bind
+    AFull
+    (Result ResourceError Bracket)
+    ExitCode
+    (with_reusable_socket_listener AFull UInt8 Unit cap any_port (λ_. looked_up cap port))
+    (λended.
+      match ended {
+        Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+        Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
+        Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+          host_pure AFull ExitCode (ExitCode.Failure 9);
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 5)
+      })
+
+-- The argument is the port, five digits long.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net, Resolve] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match caps {
+        ProgramCaps.MkProgramCaps cap ↦
+          match arguments {
+            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 6);
+            Cons digits _ ↦
+              match intToUInt16 (five_digits digits) {
+                None ↦ host_pure AFull ExitCode (ExitCode.Failure 7);
+                Some port ↦ listened cap port
+              }
+          }
+      }
+  }

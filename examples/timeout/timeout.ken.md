@@ -38,8 +38,9 @@ grant needs the full filesystem grant beside it
 (`spec/30-surface/38-ffi-io.md` section 1.11.2). The child runs outside
 Ken's capability confinement; the declaration acknowledges that. The
 readiness set that watches the child visits `FS`, and the deadline reads
-the monotonic clock, which visits `Clock`. The tool runs in the
-interpreter and makes no native parity claim.
+the monotonic clock, which visits `Clock`. The tool's test runs it in
+the interpreter only; the [authoring findings](#authoring-findings) say
+what was seen of the native program.
 
 `main` reads the options, then the two operands it needs, then checks that
 the signal is one the tool can send. Any refusal ends the run with exit
@@ -938,6 +939,11 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
 
 ## Authoring findings
 
+- **The tool builds natively.** `ken native-build` took 69 s of processor
+  time. The program equals `ken run` in exit status and output for 8
+  command lines: a command that ends in time, one that fails, one that is
+  not found, one that is stopped with `TERM`, with `KILL` and with `-k`, an
+  interval that is no number, and no operand.
 - **The second client of two conversions.** The nanosecond conversion of a
   `DecimalSeconds` is `examples/sleep`'s, and the PATH search is
   `examples/env`'s, each copied. Both are now written twice. The first

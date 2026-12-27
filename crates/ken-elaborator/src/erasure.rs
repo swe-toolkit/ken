@@ -602,7 +602,7 @@ fn host_formal_application(
 ) -> Result<bool, ErasureError> {
     let (Some((index, arguments)), Some(declaration)) =
         (variable_application(term), declarations.get(owner)) else { return Ok(false) };
-    if !admitted_recursive_member(semantic, owner) {
+    if !emitted_member(semantic, owner) {
         return Ok(false);
     }
     let (formals, _) = checked_host_formals(declaration)?;
@@ -805,7 +805,7 @@ fn thunk_host_formals(
     declaration: &checked_core::CheckedCoreDeclarationBodyView,
     host_io: &StableSymbol,
 ) -> Result<BTreeSet<usize>, ErasureError> {
-    if !admitted_recursive_member(semantic, member) {
+    if !emitted_member(semantic, member) {
         return Ok(BTreeSet::new());
     }
     let (formals, _) = checked_host_formals(declaration)?;
@@ -1598,7 +1598,7 @@ impl ThunkEscapeWalk<'_> {
         let callee = match head {
             CheckedCoreBodyTerm::RecursiveDeclarationCall(view) => Some(&view.symbol),
             CheckedCoreBodyTerm::DirectDeclarationCall { symbol, .. }
-                if admitted_recursive_member(self.semantic, symbol) =>
+                if emitted_member(self.semantic, symbol) =>
             {
                 Some(symbol)
             }
@@ -1953,14 +1953,18 @@ fn try_walk_checked_body<E>(
     Ok(())
 }
 
-fn admitted_recursive_member(
+/// Whether `symbol` is a declaration with one emission of its own, which its
+/// callers call: an admitted recursive function, or a kept one that does not
+/// recur.
+fn emitted_member(
     semantic: &checked_core::CheckedCoreSemanticInputs,
     symbol: &StableSymbol,
 ) -> bool {
     semantic.recursion_metadata.values().any(|metadata| {
         matches!(
             metadata.admission,
-            checked_core::RecursionAdmission::AcceptedStructural
+            checked_core::RecursionAdmission::NonRecursive
+                | checked_core::RecursionAdmission::AcceptedStructural
                 | checked_core::RecursionAdmission::AcceptedSizeChange
         ) && metadata.group_members.contains(symbol)
     })
@@ -1991,7 +1995,7 @@ fn lower_emitted_member_call(
     let Some((symbol, level_args, arguments)) = direct_application_spine(term) else {
         return Ok(None);
     };
-    if !admitted_recursive_member(semantic, symbol) {
+    if !emitted_member(semantic, symbol) {
         return Ok(None);
     }
     let Some(declaration) = declarations.get(symbol) else {
@@ -2158,7 +2162,7 @@ impl PerformedScrutinee<'_> {
         // The discovery pass has not emitted the member yet. Route only a
         // checked HostIO call to an admitted member; the real pass must use
         // the discovered performing authority, never this provisional shape.
-        if !admitted_recursive_member(self.semantic, symbol) {
+        if !emitted_member(self.semantic, symbol) {
             return Ok(false);
         }
         // The answer type classifies in this trial exactly as the real pass's
@@ -2173,7 +2177,7 @@ impl PerformedScrutinee<'_> {
     fn owner_is_performing_member(&self) -> bool {
         match &self.plans.performed_members {
             Some(authority) => authority.members.contains(self.owner),
-            None => admitted_recursive_member(self.semantic, self.owner),
+            None => emitted_member(self.semantic, self.owner),
         }
     }
 
@@ -2855,7 +2859,7 @@ fn lower_host_closure(
                     .iter()
                     .find(|symbol| {
                         symbol.to_string() == reference
-                            && admitted_recursive_member(&package.artifact.semantic, symbol)
+                            && emitted_member(&package.artifact.semantic, symbol)
                     })
                     .cloned()
             })
@@ -6045,7 +6049,7 @@ fn lower_body_term_with_plans(
             // whether it owns an IH template or this walk carries plans. A
             // template-owning callee also keeps its separate emission so its
             // affine Runtime markers do not move into the caller.
-            let recursive_callee = admitted_recursive_member(semantic, symbol);
+            let recursive_callee = emitted_member(semantic, symbol);
             if erased_parameters.len() == arguments.len()
                 && (recursive_callee || native_plans.owner_has_computational_ih(symbol))
             {
@@ -6988,7 +6992,7 @@ fn lower_checked_host_computation(
             }
             if erased_parameters.len() == arguments.len()
                 && !stack.contains(symbol)
-                && !admitted_recursive_member(semantic, symbol)
+                && !emitted_member(semantic, symbol)
             {
                 let required =
                     member_host_arguments(semantic, symbol, declarations, Some(&spine.host_io))?;
@@ -7070,7 +7074,7 @@ fn lower_checked_host_computation(
                 return Ok(lowered);
             }
         }
-        if admitted_recursive_member(semantic, symbol) {
+        if emitted_member(semantic, symbol) {
             if let Some(plans) = native_plans.as_deref_mut() {
                 if let Some(call) = lower_emitted_member_call(
                     term,
@@ -9387,7 +9391,7 @@ fn lower_body_term_inner(
                 body = inner;
             }
             if erased_parameters.len() == arguments.len() {
-                let recursive_callee = admitted_recursive_member(semantic, symbol);
+                let recursive_callee = emitted_member(semantic, symbol);
                 if !recursive_callee && stack.contains(symbol) {
                     return Err(expression_lowering_error(
                         root_symbol,
@@ -9500,7 +9504,7 @@ fn lower_body_term_inner(
         ))),
         CheckedCoreBodyTerm::DirectDeclarationCall { symbol, level_args } => {
             reject_level_args(root_symbol, level_args)?;
-            if admitted_recursive_member(semantic, symbol) && declarations.contains_key(symbol) {
+            if emitted_member(semantic, symbol) && declarations.contains_key(symbol) {
                 return Ok(RuntimeExpr::DeclarationRef {
                     symbol: symbol.to_string(),
                 });

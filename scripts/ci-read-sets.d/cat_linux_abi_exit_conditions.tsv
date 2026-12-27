@@ -1,0 +1,2 @@
+crates/ken-cli/tests/cat_linux_abi_exit_conditions.rs	catalog/packages/	ken-cli::cat_linux_abi_exit_conditions
+crates/ken-cli/tests/cat_linux_abi_exit_conditions.rs	examples/	ken-cli::cat_linux_abi_exit_conditions

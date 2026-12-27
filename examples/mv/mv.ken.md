@@ -1294,11 +1294,11 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   be refused here until a program can learn where a link leads.
 - **No rename that refuses to replace.** Linux has one, and `-n` needs it to be
   safe beside another process.
-- **The native build gave no answer.** `ken native-build` was stopped after 25
-  minutes, with no program and no diagnostic. The same compiler refused
-  `examples/cat` after 158 s, with `E0079` at `read_stdin`. Without the option
-  reading this tool still had no answer after 10 minutes. The cause is not
-  known. The tool runs in the interpreter and makes no native claim.
+- **The tool builds natively.** `ken native-build` took 43 s of processor time. The
+  program equals `ken run` in exit status and output, and in the files it leaves,
+  for 9 command lines: a new name, one and two SOURCEs into a directory, `-n`, `-v`,
+  and four errors. No move between two file systems was tried. The rows of this
+  tool's test run it under `ken run` only.
 - **Copied code.** The option loop follows `examples/cat`. No catalog package holds
   an option parser, or a way to take a path apart and keep its spelling:
   `Capability.Filesystem.Path.Posix` renders `d//a` as `d/a`.

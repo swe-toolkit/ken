@@ -1,0 +1,401 @@
+//! RT-NATIVE-PURE-FUNCTION-COMPILED-AT-EVERY-CALL: a large function on plain
+//! data is compiled once in a native program, and each call of it is a call.
+//!
+//! **Source.** `docs/program/issues/RT-NATIVE-PURE-FUNCTION-COMPILED-AT-EVERY-CALL.md`
+//! for the size and for what is kept: no spec section states a compiler's cost.
+//! `spec/40-runtime/42-evaluation.md` §2 for the faults, and
+//! `spec/40-runtime/45-native-backend.md` §4 for the agreement of the lanes.
+//!
+//! **Promise classes.** That both lanes agree is a durable invariant, and so is
+//! the bound on what one more call adds. Which functions have a declaration of
+//! their own is a normative vector of the ruling: it changes only with the rule
+//! (`ken_elaborator::omega_erasure::kept_functions`).
+//!
+//! **MEASURED:** exit status and both outputs of `ken run` and of the native
+//! program, the size of the program's object file, and the names of the prepared
+//! program's declarations. **CLAIMED:** the size of a program grows by a call
+//! where it calls such a function once more, and faults stay where the
+//! interpreter has them. **GAP:** answers other than `Int` and `Bytes`; the
+//! number at which a function counts as large.
+
+#![cfg(target_os = "linux")]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
+
+struct Program {
+    directory: tempfile::TempDir,
+    text: String,
+}
+
+/// How a run ends.
+enum End<'a> {
+    /// Standard output, standard error and exit status.
+    Exit(&'a str, &'a str, i32),
+    /// The interpreter names the zero divisor; the native program traps.
+    Fault,
+}
+use End::{Exit, Fault};
+
+impl Program {
+    /// Builds `text` natively.
+    #[track_caller]
+    fn new(text: String) -> Self {
+        // Under the workspace, so the program finds `catalog/packages` above it.
+        let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let program = Self { directory, text };
+        std::fs::write(program.path("program.ken"), &program.text).unwrap();
+        let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+            .arg("native-build")
+            .arg(program.path("program.ken"))
+            .arg(program.path("artifact"))
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "native build: {built:?}");
+        program
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    /// The octets of the object file that holds the program's own code.
+    fn object_size(&self) -> u64 {
+        std::fs::metadata(self.path("artifact/ken-entrypoint.o"))
+            .unwrap()
+            .len()
+    }
+
+    /// Whether the prepared program has a declaration for `function`.
+    fn declares(&self, function: &str) -> bool {
+        use ken_elaborator::compiler_driver::{prepare_native_program_sources, CompilerSource};
+        let catalog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+        let source =
+            CompilerSource::new("src/main.ken", self.text.as_str()).with_roots(vec![catalog]);
+        let prepared = prepare_native_program_sources("ken_program", vec![source]).unwrap();
+        let declarations = &prepared.runtime_program().declarations;
+        let named = |name: &str| {
+            let end = format!("::{name}");
+            declarations
+                .iter()
+                .any(|declaration| declaration.symbol.ends_with(&end))
+        };
+        assert!(named("main"), "the symbols end in the function's name");
+        named(function)
+    }
+
+    /// Both lanes end as stated for each argument.
+    #[track_caller]
+    fn ends(&self, rows: &[(&str, End)]) {
+        for (argument, end) in rows {
+            let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
+            interpreter
+                .arg("run")
+                .arg(self.path("program.ken"))
+                .arg("--");
+            let native = Command::new(self.path("artifact/ken-starter"));
+            for (lane, fault, mut command) in [
+                ("ken run", (101, "div_int has zero divisor"), interpreter),
+                ("native", (1, "ken native trap: "), native),
+            ] {
+                let run = command.arg(argument).output().unwrap();
+                let written = String::from_utf8_lossy(&run.stdout);
+                let error = String::from_utf8_lossy(&run.stderr);
+                let holds = match end {
+                    Exit(stdout, stderr, status) => {
+                        written == *stdout && error == *stderr && run.status.code() == Some(*status)
+                    }
+                    Fault => run.status.code() == Some(fault.0) && error.contains(fault.1),
+                };
+                assert!(holds, "{lane}, {argument:?}: {run:?}");
+            }
+        }
+    }
+}
+
+/// The first `arms` errors of `kind` ask `words` for their text. The error comes
+/// from the length of the argument, after a bracket, as in `env`.
+fn asks(arms: usize) -> String {
+    let names = [
+        "NotFound",
+        "PermissionDenied",
+        "CapabilityDenied",
+        "BrokenPipe",
+        "Interrupted",
+        "AlreadyExists",
+        "InvalidInput",
+        "IsDirectory",
+        "NotDirectory",
+        "NotEmpty",
+        "Unsupported",
+        "Revoked",
+    ];
+    let numbers: String = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| format!("IOError.{name} ↦ Some Int {}; ", i + 1))
+        .collect();
+    let kinds: String = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| match i < arms {
+            true => format!("IOError.{name} ↦ Bad (words cause); "),
+            false => format!("IOError.{name} ↦ Good; "),
+        })
+        .collect();
+    format!(
+        r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, withBuffer)
+
+data Kind = Good | Bad Bytes
+
+proc put (to : ConsoleStream) (text : Bytes) : HostIO AFull (Result IOError Unit) visits [FS, Console] =
+  host_console AFull (Result IOError Unit) (write to text)
+
+fn number (e : IOError) : Option Int =
+  match e {{ {numbers}IOError.Other n ↦ Some Int n }}
+
+fn table (n : Int) : Bytes =
+  match leq_int n (1 : Int) {{
+    True ↦ b"one";
+    False ↦ match leq_int n (4 : Int) {{ True ↦ b"up to four"; False ↦ b"more" }}
+  }}
+
+fn words (e : IOError) : Bytes = match number e {{ Some n ↦ table n; None ↦ b"none" }}
+
+fn kind (cause : IOError) : Kind = match cause {{ {kinds}IOError.Other _ ↦ Good }}
+
+fn cause_of (path : Bytes) : IOError =
+  match eq_int (bytes_length path) (1 : Int) {{
+    True ↦ IOError.NotFound;
+    False ↦ match eq_int (bytes_length path) (2 : Int) {{
+      True ↦ IOError.PermissionDenied;
+      False ↦ match eq_int (bytes_length path) (5 : Int) {{
+        True ↦ IOError.Interrupted;
+        False ↦ IOError.Other (bytes_length path)
+      }}
+    }}
+  }}
+
+proc attempt (path : Bytes) : HostIO AFull Kind visits [FS, Console] =
+  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Kind
+    (withBuffer AFull Unit Unit (8 : Int) (λ_. host_bind AFull (Result IOError Unit) (ResourceBodyResult Unit Unit) (put ConsoleStream.Stdout path) (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
+    (λo. host_pure AFull Kind (match o {{ Ok _ ↦ kind (cause_of path); Err _ ↦ Good }}))
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match input {{ MkProcessInput arguments _ _ ↦ match arguments {{
+    Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+    Cons path _ ↦ host_bind AFull Kind ExitCode (attempt path) (λk. match k {{
+      Good ↦ host_pure AFull ExitCode ExitCode.Success;
+      Bad reason ↦ host_bind AFull (Result IOError Unit) ExitCode (put ConsoleStream.Stderr reason) (λ_. host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8)))
+    }})
+  }} }}
+"#
+    )
+}
+
+/// More than one more call takes: 1,954 octets were measured. A copy of `words`
+/// takes 100 times that.
+const CALL: u64 = 5_000;
+
+#[test]
+fn one_more_arm_that_asks_for_a_text_adds_a_call() {
+    let mut last = None;
+    for arms in 1..=5 {
+        let program = Program::new(asks(arms));
+        let asked = |needed: usize, text: &'static str| match arms >= needed {
+            true => (text, 1),
+            false => ("", 0),
+        };
+        let (second, fifth) = (asked(2, "up to four"), asked(5, "more"));
+        program.ends(&[
+            ("a", Exit("a", "one", 1)),
+            ("ab", Exit("ab", second.0, second.1)),
+            ("abcde", Exit("abcde", fifth.0, fifth.1)),
+            ("abc", Exit("abc", "", 0)),
+        ]);
+        let size = program.object_size();
+        if let Some(last) = last {
+            let step = size.saturating_sub(last);
+            assert!(step < CALL, "arm {arms} adds {step} octets");
+        }
+        last = Some(size);
+    }
+}
+
+/// A function of `parameters` that compares its parameter `n` seven times and
+/// answers `answer(i)` in the arm of number `i`.
+fn ladder(head: &str, answer: impl Fn(usize) -> String) -> String {
+    let arms = (0..7).rev().fold(answer(7), |rest, i| {
+        format!(
+            "match leq_int n ({i} : Int) {{ True ↦ {}; False ↦ {rest} }}",
+            answer(i)
+        )
+    });
+    format!("fn {head} = {arms}\n")
+}
+
+/// The program exits with `status`, over the length `n` of its argument.
+fn exits(functions: &str, status: &str) -> String {
+    format!(
+        "program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+{functions}
+fn status (n : Int) : Int = {status}
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+  match input {{
+    MkProcessInput arguments _ _ ↦ match arguments {{
+      Nil ↦ host_pure AFull ExitCode ExitCode.Success;
+      Cons text _ ↦
+        host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (status (bytes_length text))))
+    }}
+  }}
+"
+    )
+}
+
+fn share() -> String {
+    ladder("share (n : Int) (d : Int) : Int", |i| {
+        format!("add_int (div_int ({} : Int) d) ({i} : Int)", 60 + i)
+    })
+}
+
+#[test]
+fn a_fault_inside_a_kept_function() {
+    let program = Program::new(exits(&share(), "share n (sub_int n (3 : Int))"));
+    assert!(program.declares("share"));
+    program.ends(&[
+        ("abcd", Exit("", "", 68)),
+        ("abcde", Exit("", "", 37)),
+        ("abc", Fault),
+    ]);
+}
+
+#[test]
+fn a_faulting_argument_that_a_kept_function_does_not_use() {
+    let weigh = ladder("weigh (n : Int) (unused : Int) : Int", |i| {
+        format!("add_int (add_int n ({} : Int)) ({i} : Int)", 20 + i)
+    });
+    let program = Program::new(exits(
+        &weigh,
+        "weigh n (div_int (6 : Int) (sub_int n (3 : Int)))",
+    ));
+    assert!(program.declares("weigh"));
+    program.ends(&[
+        ("ab", Exit("", "", 26)),
+        ("abcd", Exit("", "", 32)),
+        ("abc", Fault),
+    ]);
+}
+
+#[test]
+fn a_kept_function_that_faults_under_a_branch_not_taken() {
+    let program = Program::new(exits(
+        &share(),
+        "match leq_int n (2 : Int) { True ↦ share (4 : Int) (sub_int n (2 : Int)); \
+         False ↦ share (2 : Int) (5 : Int) }",
+    ));
+    assert!(program.declares("share"));
+    program.ends(&[("abc", Exit("", "", 14)), ("ab", Fault)]);
+}
+
+fn weigh() -> String {
+    ladder("weigh (n : Int) : Int", |i| {
+        format!("add_int (add_int n ({} : Int)) ({i} : Int)", 20 + i)
+    })
+}
+
+/// A function counts by what is left of it when the kept functions below it are
+/// calls.
+#[test]
+fn a_thin_wrapper_of_a_kept_function_is_written_out() {
+    let thin = "fn thin (n : Int) : Int = add_int (weigh n) (1 : Int)\n";
+    let program = Program::new(exits(
+        &(weigh() + thin),
+        "add_int (thin n) (thin (2 : Int))",
+    ));
+    assert!(program.declares("weigh"));
+    assert!(!program.declares("thin"));
+    program.ends(&[("ab", Exit("", "", 54)), ("abcd", Exit("", "", 60))]);
+}
+
+#[test]
+fn a_large_caller_of_a_kept_function_is_kept() {
+    let caller = ladder("caller (n : Int) : Int", |i| {
+        format!("add_int (weigh ({i} : Int)) n")
+    });
+    let program = Program::new(exits(&(weigh() + &caller), "caller n"));
+    assert!(program.declares("weigh"));
+    assert!(program.declares("caller"));
+    program.ends(&[("ab", Exit("", "", 28)), ("abcd", Exit("", "", 36))]);
+}
+
+/// Adds what `each` answers for `n` and the numbers that follow it.
+const SUM: &str = "fn sum (each : Int → Int) (steps : Nat) (n : Int) : Int = \
+     match steps { Zero ↦ (0 : Int); \
+     Suc fewer ↦ add_int (each n) (sum each fewer (add_int n (1 : Int))) }\n";
+
+/// Native code has no value for a function that it only calls.
+#[test]
+fn a_large_function_given_to_another_is_written_out() {
+    let program = Program::new(exits(&(weigh() + SUM), "sum weigh (Suc (Suc Zero)) n"));
+    assert!(!program.declares("weigh"));
+    program.ends(&[("a", Exit("", "", 49)), ("abc", Exit("", "", 61))]);
+}
+
+/// Nor has it one for a function that still waits for an argument.
+#[test]
+fn a_large_function_given_with_one_of_two_arguments_is_written_out() {
+    let weigh = ladder("weigh (n : Int) (more : Int) : Int", |i| {
+        format!("add_int (add_int n ({} : Int)) more", 20 + i)
+    });
+    let program = Program::new(exits(&(weigh + SUM), "sum (weigh n) (Suc (Suc Zero)) n"));
+    assert!(!program.declares("weigh"));
+    program.ends(&[("a", Exit("", "", 47)), ("abc", Exit("", "", 59))]);
+}
+
+#[test]
+fn a_large_function_that_takes_a_function_is_written_out() {
+    let apply = ladder("apply (each : Int → Int) (n : Int) : Int", |i| {
+        format!("add_int (each (add_int n ({} : Int))) ({i} : Int)", 20 + i)
+    });
+    let program = Program::new(exits(&apply, "apply (λm. mul_int m (2 : Int)) n"));
+    assert!(!program.declares("apply"));
+    program.ends(&[("ab", Exit("", "", 50)), ("abc", Exit("", "", 55))]);
+}
+
+#[test]
+fn a_large_function_that_answers_an_option_is_written_out() {
+    let find = ladder("find (n : Int) : Option Int", |i| match i % 2 {
+        0 => format!(
+            "Some Int (add_int (add_int n ({} : Int)) ({i} : Int))",
+            20 + i
+        ),
+        _ => "None Int".to_string(),
+    });
+    let program = Program::new(exits(
+        &find,
+        "match find n { Some found ↦ found; None ↦ (9 : Int) }",
+    ));
+    assert!(!program.declares("find"));
+    program.ends(&[("ab", Exit("", "", 26)), ("abc", Exit("", "", 9))]);
+}
+
+#[test]
+fn a_small_function_is_written_out() {
+    let next = "fn next (n : Int) : Int = add_int n (1 : Int)\n";
+    let program = Program::new(exits(next, "add_int (next n) (next (next n))"));
+    assert!(!program.declares("next"));
+    program.ends(&[("ab", Exit("", "", 7))]);
+}

@@ -1310,9 +1310,11 @@ otherwise.
 - **An open that creates cannot be told not to wait.** Without `-c` the tool has to
   look at a FILE first, to refuse a pipe that nobody reads. GNU opens it without
   waiting and gets an error, as the tool does with `-c`.
-- **The native build is refused.** `ken native-build` ends with `E0079` at
-  `change_files`: `computational IH call slot/arity binding is stale`. The tool runs
-  in the interpreter and makes no native claim.
+- **The tool builds natively.** `ken native-build` took 42 s of processor time. The
+  program equals `ken run` in exit status and output, and in the files it leaves,
+  for 8 command lines: a size, a change of size, a new FILE, `-c`, `-r`, a size that
+  is no number, a directory and no operand. The rows of this tool's test run it
+  under `ken run` only.
 - **A `match` in a proof does not refine a hypothesis bound before it.** So
   `checked_length_in_range` takes its hypotheses after the `match`, in its result.
 - **Copied code.** The option loop follows `examples/shuf`. No catalog package holds
