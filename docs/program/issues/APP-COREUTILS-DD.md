@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-DD
 title: "The coreutils dd tool does not exist: copy in blocks of a chosen size, from and to a chosen place in a file, with conversions"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

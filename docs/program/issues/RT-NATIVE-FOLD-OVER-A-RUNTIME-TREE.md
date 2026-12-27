@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE
 title: "A fold over a tree whose nodes hold a list of children is refused natively when the tree is built from input: native lifted-host seating is not enabled"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

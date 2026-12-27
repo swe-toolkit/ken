@@ -1,7 +1,7 @@
 ---
 id: RT-FS-TEXT-OF-A-LINK
 title: "A Ken program can see that a name is a symbolic link but cannot read where it points: realpath, readlink, stat %N and a copy of a link cannot be written"
-status: ready
+status: active
 owner: foundation
 size: M
 tier: T1

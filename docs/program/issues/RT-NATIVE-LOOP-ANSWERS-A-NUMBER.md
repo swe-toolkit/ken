@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LOOP-ANSWERS-A-NUMBER
 title: "Two steps and then a loop whose answer is a number or a text are refused natively with an internal error; the same program with a constructor as its answer builds"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1

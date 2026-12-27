@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TAIL-PLUS-STAYS
 title: "tail forgets the + of an earlier -n or -c, so tail -n +3 -n 2 f writes the wrong lines with exit 0. It also does not read a first argument -c or - the old way when _POSIX2_VERSION asks for it"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2

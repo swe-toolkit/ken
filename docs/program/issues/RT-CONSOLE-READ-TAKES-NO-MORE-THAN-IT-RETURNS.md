@@ -1,7 +1,7 @@
 ---
 id: RT-CONSOLE-READ-TAKES-NO-MORE-THAN-IT-RETURNS
 title: "A console read takes 8,192 octets from standard input and hands out only what was asked, so a program loses input that belongs to the next command, and gets a short read where more is there. dd then writes other octets than GNU with exit 0"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2
