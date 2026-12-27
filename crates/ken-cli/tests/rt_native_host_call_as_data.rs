@@ -3,11 +3,11 @@
 //!
 //! Durable invariant for every row here. MEASURED: `ken run` prints the stated
 //! text and exits as stated; `ken native-build` refuses the program by the lane
-//! `host_computation_as_data`, or builds it and the binary answers as `ken run`
-//! does. CLAIMED: native code never performs such a call at the point where the
-//! computation is only built. THE GAP: two inputs a row; the refused programs
-//! are lawful Ken, so a package that can keep the computation turns their rows
-//! into answers.
+//! `host_computation_as_data`, or in one row `host_answer_member_not_performed`,
+//! or builds it and the binary answers as `ken run` does. CLAIMED: native code
+//! never performs such a call at the point where the computation is only built.
+//! THE GAP: two inputs a row; the refused programs are lawful Ken, so a package
+//! that can keep the computation turns their rows into answers.
 //!
 //! Unguarded, most of these programs built and then trapped, wrote the call's
 //! output early, or answered with another value.
@@ -84,6 +84,17 @@ fn tally_keeps(name: &str, expected: Answers) {
     refused_with(name, expected, &kept_parameter_of("tally"));
 }
 
+/// Refused at the call, because `probe`'s own type says that its step performs.
+/// That call is met before the body of `loop` is judged.
+fn probe_needs_a_closure(name: &str, expected: Answers) {
+    refused_with(
+        name,
+        expected,
+        "[host_answer_member_not_performed]: decl:native-program::probe requires a host-lowered \
+         closure at formal parameter 3",
+    );
+}
+
 fn kept_parameter_of(owner: &str) -> String {
     format!(
         "[host_computation_as_data]: a function parameter of decl:native-program::{owner} performs \
@@ -156,7 +167,8 @@ rows! {
     loop_keeps a_step_handed_on_under_an_alias_type: "handed_on_alias_type.ken", [("", 40), ("", 41)];
     loop_keeps a_step_handed_on_under_a_computed_type: "handed_on_computed_type.ken", [("", 40), ("", 41)];
     loop_keeps a_step_handed_on_in_an_operand: "handed_on_in_operand.ken", [("s\n", 8), ("p\n", 4)];
-    loop_keeps a_step_handed_on_in_an_operand_of_a_condition: "handed_on_in_condition_operand.ken", [("s\n", 8), ("p\n", 3)];
+    probe_needs_a_closure a_step_handed_on_in_an_operand_of_a_condition: "handed_on_in_condition_operand.ken", [("s\n", 8), ("p\n", 3)];
+    loop_keeps a_step_of_any_type_handed_on_in_an_operand_of_a_condition: "handed_on_in_condition_operand_of_any_type.ken", [("s\n", 8), ("p\n", 3)];
     loop_keeps the_call_of_a_step_handed_on: "handed_on_call_as_argument.ken", [("s\n", 8), ("p\n", 3)];
     loop_keeps a_step_handed_on_in_an_answer: "handed_on_in_answer.ken", [("s\n", 8), ("p\n", 3)];
     loop_keeps a_step_handed_on_in_a_write: "handed_on_in_write.ken", [("s\n", 8), ("p\n", 1)];

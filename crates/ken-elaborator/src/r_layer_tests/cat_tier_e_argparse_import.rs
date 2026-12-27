@@ -477,7 +477,7 @@ fn argparse_checked_provider_and_schema_closure_is_exact() {
         "Capability.Parsing.Decoder.decoder_bind",
         "Capability.Parsing.Decoder.decoder_pure",
         "Capability.Parsing.Decoder.decoder_satisfy",
-        "Data.Collections.Derived.list_append",
+        "Data.Collections.List.list_append",
         "Data.Collections.Derived.map",
         "Data.Collections.NonEmpty.NonEmpty",
         "Data.Collections.NonEmpty.nonempty_append::list_view",

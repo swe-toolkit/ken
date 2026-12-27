@@ -78,10 +78,9 @@
 //! self call, a replaced self argument and a pure or effectful argument, all
 //! through one Nat-fuel recursion. A thunk body whose own nested-inductive
 //! match uses a computational IH is lifted with its frames (an erasure unit
-//! test), but its native emission stops at the backend's lifted-host seating,
-//! so it has no row here. Mutual recursion through a live position and a live formal
-//! passed to another member are refused before lowering and have no row
-//! here.
+//! test), and has no row here. Mutual recursion through a live position and a
+//! live formal passed to another member are refused before lowering and have no
+//! row here.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

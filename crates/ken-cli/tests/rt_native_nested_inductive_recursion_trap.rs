@@ -102,56 +102,42 @@ fn closed_nested_motive_with_unused_ih_still_matches_native() {
     assert_native_parity("c5.ken", 33);
 }
 
-// Transition sentinel: retire when native lifted-host seating lands.
-// MEASURED: both unchanged fixtures reach the exact seating refusal and
-// emit nothing. CLAIMED: ordinary Match is no longer the first refusal.
-// THE GAP: this is a boundary pin, not native/interpreter selector parity.
+// Durable invariant (42 §3.3). MEASURED: both lanes end with the same code for
+// no argument, one and two; only the last run picks a bag that holds a child.
+// CLAIMED: a child that is chosen at run time has the result of its own fold,
+// in both orders of the arms. THE GAP: the container is `Bag`; folds over a
+// list are in `rt_native_fold_over_a_runtime_tree`.
 #[test]
-fn r3in_pair_reaches_disabled_lifted_host_seating() {
+fn r3in_pair_folds_a_child_chosen_at_run_time() {
     for file in ["r3in.ken", "r3in-swap.ken"] {
-        assert_lifted_host_seating_refused(file);
+        assert_native_parity_with(file, &[(&[], 99), (&["x"], 33), (&["x", "y"], 17)]);
     }
 }
 
-// Transition sentinel: retire when native lifted-host seating lands; the
-// program must then exit 99, 33 and 33 with no argument, one and two.
-// MEASURED: r3in with an Empty bag in its last arm is refused by the same
-// name. CLAIMED: arms chosen at run time are joined before a frame that a
-// lifted recursive result returns to. THE GAP: with each arm lowered beneath
-// that frame, this one builds and stops at run time with a malformed ExitCode.
+// Durable invariant. MEASURED: r3in with an Empty bag in its last arm ends
+// alike in both lanes. CLAIMED: arms chosen at run time are joined before a
+// frame that a lifted recursive result returns to. THE GAP: with each arm
+// lowered beneath that frame, this one built and stopped at run time with a
+// malformed ExitCode.
 #[test]
-fn a_run_time_arm_under_a_lifted_host_frame_is_refused() {
-    assert_lifted_host_seating_refused("r3in-empty.ken");
+fn a_run_time_arm_under_a_lifted_host_frame_matches_native() {
+    assert_native_parity_with(
+        "r3in-empty.ken",
+        &[(&[], 99), (&["x"], 33), (&["x", "y"], 33)],
+    );
 }
 
 // Durable invariant. MEASURED: r3in-empty builds and agrees with the
 // interpreter when its lifted recursive result is absent (`One x |-> acc`),
 // and when the match using it stands in a branch settled while compiling.
-// CLAIMED: a recursive frame alone is no reason to refuse. THE GAP: both
+// CLAIMED: a match whose lifted result is not used needs no host. THE GAP: both
 // frames lose their lifted-host mark before lowering, so this row does not
-// tell joining the arms from refusing a marked frame outright.
+// reach the lowering of a lifted slot.
 #[test]
 fn a_run_time_arm_whose_lifted_result_is_not_used_matches_native() {
     for file in ["r3in-empty-no-lift.ken", "r3in-dead-lift.ken"] {
         assert_native_parity_with(file, &[(&[], 99), (&["x"], 33), (&["x", "y"], 33)]);
     }
-}
-
-fn assert_lifted_host_seating_refused(file: &str) {
-    const DIAGNOSTIC: &str = "error[N0001]: ken native-build: ObjectEmission/checked_process_object: \
-        unsupported runtime-IR lowering: LiftedHostReentry: native lifted-host seating is not enabled";
-    let out = tempfile::tempdir().unwrap();
-    let built = build(&fixture(file), out.path());
-    assert_eq!(built.status.code(), Some(1), "{file}: {built:?}");
-    assert!(built.stdout.is_empty(), "{file}: {built:?}");
-    // Planner informational records may precede the sole build error.
-    let stderr = std::str::from_utf8(&built.stderr).unwrap();
-    let errors: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.starts_with("error["))
-        .collect();
-    assert_eq!(errors, [DIAGNOSTIC], "{file}: stderr={stderr}");
-    assert!(out.path().read_dir().unwrap().next().is_none(), "{file}");
 }
 
 #[test]

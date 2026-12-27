@@ -284,8 +284,6 @@ mod capacity_profile_tests {
     }
 }
 
-// The borrowed-selector refusal sentinel was retired by SOURCE-SELECTOR.
-// `r3in_pair_reaches_disabled_lifted_host_seating` pins the new boundary.
 fn native_build_file(
     path: Option<&OsStr>,
     output_dir: Option<&OsStr>,

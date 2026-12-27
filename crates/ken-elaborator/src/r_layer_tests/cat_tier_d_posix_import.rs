@@ -15,6 +15,8 @@ const COMPARE: &str = "Core.Logic.Compare";
 const LAWFUL: &str = "Core.Classes.LawfulClasses";
 
 const DERIVED: &str = "Data.Collections.Derived";
+/// The home of `list_append`, whose laws Derived attaches and re-exports.
+const LIST: &str = "Data.Collections.List";
 
 const TRANSPORT: &str = "Core.Logic.Transport";
 
@@ -334,11 +336,14 @@ fn filesystem_path_posix_imports_are_exact_canonical_and_internals_private() {
     );
     assert_eq!(
         provider_names(&loaded, DERIVED, &loaded.derived, &referenced),
+        names(&["map"])
+    );
+    assert_eq!(
+        provider_names(&loaded, LIST, &module_ids(&loaded.env, LIST), &referenced),
         names(&[
             "list_append",
             "list_append::assoc",
             "list_append::right_unit",
-            "map",
         ])
     );
 

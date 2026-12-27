@@ -19,6 +19,7 @@ use super::responses::{CandidateRows, StaticResponseContinuation, StaticResponse
 use super::units::{EmittableCallEdge, EmittableCallKind, EmittableUnit, PredeclaredFunctionId};
 use super::effects::{represented_unavailable_lane, CRANELIFT_HOST_EFFECT_CONSUMERS_V1};
 use super::{planner_capacity_error, planner_error, CraneliftBackendError, StaticTransitionPlan};
+use crate::cranelift_backend::surface::{LoweringCause, UnsupportedLowering};
 use crate::RuntimeExpr;
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -266,6 +267,24 @@ impl PendingVisRecordProtocol {
             frame_bytes,
         }))
     }
+}
+
+/// The refusal of a result that is not followed to the Vis it may hold.
+fn unlisted_result(expr: &RuntimeExpr) -> CraneliftBackendError {
+    let form = match expr {
+        RuntimeExpr::Var(_) => "a variable",
+        RuntimeExpr::Project { .. } => "a field",
+        RuntimeExpr::Effect { .. } => "the answer of an operation",
+        _ => "a value",
+    };
+    CraneliftBackendError::Unsupported(UnsupportedLowering {
+        construct: "HostIO continuation",
+        reason: format!(
+            "the continuation returns {form} that may hold a computation; native code cannot \
+             list the steps in it"
+        ),
+        cause: LoweringCause::Fragment,
+    })
 }
 
 impl StaticTransitionPlan<'_> {
@@ -658,6 +677,11 @@ impl StaticTransitionPlan<'_> {
     /// A monotone walk of terminal source occurrences and forwarded generated
     /// results. Vis origins are minted at their actual Construct occurrence,
     /// never recovered from a merged ResultWord or its constructor tag.
+    ///
+    /// `unit_answer` marks an occurrence inside a unit whose call the emitter
+    /// wraps in `Ret` (`k_context_own_unit_calls`). What such a unit returns is
+    /// its own answer, so every form is accepted there. In the context's own code
+    /// a variable or a field may hold a computation with a Vis not listed here.
     fn returned_vis_in_context(
         &self,
         body: StaticOriginId,
@@ -666,22 +690,24 @@ impl StaticTransitionPlan<'_> {
         binders: &BTreeMap<StaticOriginId, CheckedBinderResolution>,
     ) -> Result<(BTreeSet<StaticOriginId>, BTreeSet<PredeclaredFunctionId>), CraneliftBackendError>
     {
-        let mut pending = vec![body];
+        let wrapped = self.k_context_own_unit_calls(body, edges, binders)?;
+        let mut pending = vec![(body, false)];
         let mut seen = BTreeSet::new();
         let mut returned = BTreeSet::new();
         let mut returning_units = BTreeSet::new();
         let mut continuation_origins = None;
-        while let Some(origin) = pending.pop() {
-            if !seen.insert(origin) {
+        while let Some((origin, unit_answer)) = pending.pop() {
+            if !seen.insert((origin, unit_answer)) {
                 continue;
             }
             let child = |position| self.child_static_origin(origin, position);
-            match self.source_occurrence(origin)? {
+            let expr = self.source_occurrence(origin)?;
+            match expr {
                 RuntimeExpr::CheckedBracketFinalizer { .. }
                 | RuntimeExpr::CheckedJoinSite { .. }
                 | RuntimeExpr::CheckedSubcontinuationFrame { .. }
                 | RuntimeExpr::CheckedRecursiveInvocation { .. }
-                | RuntimeExpr::CheckedComputationalIHSlots { .. } => pending.push(child(0)?),
+                | RuntimeExpr::CheckedComputationalIHSlots { .. } => pending.push((child(0)?, unit_answer)),
                 RuntimeExpr::CheckedComputationalIHInvocation { .. } => {
                     // A computational IH is a recursor value in the
                     // invocation's environment, not an emitted call: lowering
@@ -706,7 +732,7 @@ impl StaticTransitionPlan<'_> {
                         _ => None,
                     };
                     let Some(binding) = binding else {
-                        pending.push(call);
+                        pending.push((call, unit_answer));
                         continue;
                     };
                     let frame = binding.frame_origin();
@@ -718,24 +744,24 @@ impl StaticTransitionPlan<'_> {
                         )));
                     };
                     for index in 0..cases.len() {
-                        pending.push(self.child_static_origin(frame, 1 + index)?);
+                        pending.push((self.child_static_origin(frame, 1 + index)?, unit_answer));
                     }
                 }
-                RuntimeExpr::Let { .. } => pending.push(child(1)?),
+                RuntimeExpr::Let { .. } => pending.push((child(1)?, unit_answer)),
                 RuntimeExpr::If { .. } => {
-                    pending.push(child(1)?);
-                    pending.push(child(2)?);
+                    pending.push((child(1)?, unit_answer));
+                    pending.push((child(2)?, unit_answer));
                 }
                 RuntimeExpr::Match { cases, .. } => {
                     for index in 0..cases.len() {
-                        pending.push(child(1 + index)?);
+                        pending.push((child(1 + index)?, unit_answer));
                     }
                 }
                 RuntimeExpr::ComputationalMatch { cases, .. } => {
                     for index in self.returned_vis_reachable_cases(
                         origin, cases, &mut continuation_origins,
                     )? {
-                        pending.push(child(1 + index)?);
+                        pending.push((child(1 + index)?, unit_answer));
                     }
                 }
                 RuntimeExpr::Construct { constructor, .. }
@@ -789,7 +815,7 @@ impl StaticTransitionPlan<'_> {
                             .ok_or_else(|| planner_error(format!(
                                 "returned-Vis Call at {origin:?} has no generated target {target:?}",
                             )))?.body_occurrence();
-                        pending.push(body);
+                        pending.push((body, unit_answer || wrapped.contains(&origin)));
                     }
                 }
                 RuntimeExpr::Construct { .. } | RuntimeExpr::Trap(_) => {}
@@ -803,9 +829,13 @@ impl StaticTransitionPlan<'_> {
                 | RuntimeExpr::LexicalClosure { .. }
                 | RuntimeExpr::DeclarationRef { .. }
                 | RuntimeExpr::ImportedDeclarationRef { .. } => {
-                    return Err(planner_error(format!(
-                        "returned-Vis context has an unclassified result at {origin:?}",
-                    )));
+                    // The answer of a unit whose call the emitter wraps in `Ret`
+                    // is no `Vis` of this context: the elaborator lets only a
+                    // unit that performs its computation end a continuation
+                    // (`refuse_host_call_as_data`).
+                    if !unit_answer {
+                        return Err(unlisted_result(expr));
+                    }
                 }
             }
         }

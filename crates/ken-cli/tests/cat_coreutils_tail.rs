@@ -993,6 +993,20 @@ fn numbers_match_gnu() {
     check_groups("numbers_match_gnu", &["numbers"]);
 }
 
+/// APP-COREUTILS-TAIL-PLUS-STAYS, AC-1. Promise class: normative compatibility vector.
+/// Several amounts, one of them with a `+`.
+#[test]
+fn an_amount_after_a_plus_matches_gnu() {
+    check_groups("an_amount_after_a_plus_matches_gnu", &["plus"]);
+}
+
+/// APP-COREUTILS-TAIL-PLUS-STAYS, AC-1. Promise class: normative compatibility vector. The
+/// first arguments that are read in the old way or not, by `_POSIX2_VERSION`.
+#[test]
+fn old_forms_by_version_match_gnu() {
+    check_groups("old_forms_by_version_match_gnu", &["version"]);
+}
+
 /// AC-1. Promise class: normative compatibility vector. Warnings, the values of the
 /// options for following, and every option that is refused.
 #[test]
@@ -1530,6 +1544,8 @@ fn looking_at_a_name_does_not_add_up() {
 fn the_time_between_looks_is_as_asked() {
     // 2^64 - 1, the last moment of the clock.
     let last = "18446744073709551615";
+    // Every digit after the point is worth 4 binary ones, so these come to 2^18.
+    let long = format!("-s 0x1000.{} -f f", "0".repeat(1 << 16));
     let rows = [
         ("-f f", "1000000000"),
         ("-s 0 -f f", "0"),
@@ -1543,6 +1559,7 @@ fn the_time_between_looks_is_as_asked() {
         ("-s 1e5000 -f f", last),
         ("-s inf -f f", last),
         ("-s 2 -s 3 -f f", "3000000000"),
+        (long.as_str(), "4096000000000"),
     ];
     let failures: Vec<String> = on_a_large_stack(|| {
         let mut program = Some(checked_tool());
@@ -1551,7 +1568,7 @@ fn the_time_between_looks_is_as_asked() {
             let seen = run_in_place(&mut program, &row, Path::new("/"));
             let (interval, deadline) = seen.interval.split_once(' ').unwrap_or_default();
             let given = if *wanted == last { deadline } else { interval };
-            (given != *wanted).then(|| format!("{args}: {:?} {}", seen.interval, seen.failure))
+            (given != *wanted).then(|| format!("{args:.40}: {:?} {}", seen.interval, seen.failure))
         };
         rows.iter().filter_map(run).collect()
     });

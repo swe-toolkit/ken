@@ -128,7 +128,7 @@ fn seven_public_proofs_and_provider_identities_are_kernel_checked() {
         format!("{LAWFUL}.bool_or"),
         format!("{LAWFUL}.bool_not"),
         format!("{TRANSPORT}.cong"),
-        format!("{DERIVED}.list_append"),
+        "Data.Collections.List.list_append".to_owned(),
     ] {
         assert!(env.globals.contains_key(&provider), "missing {provider}");
         assert!(

@@ -56,6 +56,8 @@ import Capability.System.IO
 
 import Core.Classes.LawfulClasses (leq_nat)
 
+import Data.Collections.Derived (reverse)
+
 import Data.Numeric.Binary (BinNat, bin_of_digits, bin_width)
 
 import Data.Numeric.Nat.Arithmetic (mul)
@@ -307,19 +309,12 @@ fn scale_chunk
       match eq_int (uint8_to_int c) (10 : Int) {
         False ↦ scale_chunk scale output (Cons UInt8 c line) rest;
         True ↦
-          match number (in_order line (Nil UInt8)) {
-            None ↦ Stopped output (in_order line (Nil UInt8));
+          match number (reverse UInt8 line) {
+            None ↦ Stopped output (reverse UInt8 line);
             Some value ↦
               scale_chunk scale (with_line output (human_size scale value)) (Nil UInt8) rest
           }
       }
-  }
-
--- The octets of `line`, which holds them newest first, in front of `later`.
-fn in_order (line : List UInt8) (later : List UInt8) : List UInt8 =
-  match line {
-    Nil ↦ later;
-    Cons c earlier ↦ in_order earlier (Cons UInt8 c later)
   }
 
 fn with_line (output : Bytes) (scaled : Bytes) : Bytes =
@@ -367,7 +362,7 @@ proc read_chunk
     (λchunk.
       match chunk {
         InputFailed e ↦ stop (read_failed (resource_reason e));
-        InputEnd ↦ stop (last_line scale (in_order line (Nil UInt8)));
+        InputEnd ↦ stop (last_line scale (reverse UInt8 line));
         InputOctets octets ↦ report (scale_chunk scale (t "") line (bytes_to_list octets))
       })
 
@@ -545,10 +540,8 @@ fn t (text : String) : Bytes = bytes_encode text
 
 ## Authoring findings
 
-- **Reversing a line is local.** An unfinished line is kept newest first, so
-  that adding an octet does not copy it. The catalog's `reverse` in
-  `Data.Collections.Derived` appends at every step, which takes time
-  quadratic in the line, so `in_order` reverses it with an accumulator.
+- **An unfinished line is kept newest first,** so that adding an octet does not
+  copy it. `reverse` turns it round once, at its end.
 - **Argument spelling is compared here.** `after` and `equals` compare an
   argument with a literal one octet at a time, as the other tools' option
   readers do for theirs.

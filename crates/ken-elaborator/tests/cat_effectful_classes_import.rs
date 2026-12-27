@@ -203,17 +203,17 @@ fn effectful_classes_import_closure_is_exact_and_identity_preserving() {
         ),
         (
             local_global(&env, "concat_map_append_distrib"),
-            global(&env, &format!("{DERIVED}.list_append")),
+            global(&env, "Data.Collections.List.list_append"),
             "list_append",
         ),
         (
             local_global(&env, "concat_map_append_distrib"),
-            global(&env, &format!("{DERIVED}.list_append::assoc")),
+            global(&env, "Data.Collections.List.list_append::assoc"),
             "list_append::assoc",
         ),
         (
             local_global(&env, "list_bind_lid"),
-            global(&env, &format!("{DERIVED}.list_append::right_unit")),
+            global(&env, "Data.Collections.List.list_append::right_unit"),
             "list_append::right_unit",
         ),
         (

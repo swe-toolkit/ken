@@ -155,7 +155,8 @@ fn all_five_combinators_and_their_laws_are_real_globals() {
     let (env, owned) = base_env_with_derived_owned();
     for name in [
         "reverse",
-        "reverse_snoc",
+        "reverse::append",
+        "reverse::cons",
         "reverse::involutive",
         "reverse_length",
         "zip",
@@ -169,12 +170,15 @@ fn all_five_combinators_and_their_laws_are_real_globals() {
         catalog_or::provider_owned_id(&env, &owned, "Data.Collections.Derived", name)
             .unwrap_or_else(|error| panic!("{name} must be owned by Derived: {error}"));
     }
-    // `Data.Collections.List` defines the left fold, and Derived re-exports it.
-    let fold = env.globals["Data.Collections.List.foldl"];
-    assert!(
-        env.env.transparent_body(fold).is_some(),
-        "foldl must be a checked definition"
-    );
+    // `Data.Collections.List` defines the left fold and the reversal that
+    // `reverse` uses, and Derived re-exports both.
+    for name in ["foldl", "reverse_onto"] {
+        let id = env.globals[&format!("Data.Collections.List.{name}")];
+        assert!(
+            env.env.transparent_body(id).is_some(),
+            "{name} must be a checked definition"
+        );
+    }
 }
 
 // Zero-Axiom acceptance bar over the Ken code extracted from this literate

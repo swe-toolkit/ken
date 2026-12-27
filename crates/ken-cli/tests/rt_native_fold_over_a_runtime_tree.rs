@@ -1,0 +1,639 @@
+//! A fold over a tree whose nodes hold their children in a list or in another
+//! container, where the tree is built from the program's input. Each program runs
+//! through the interpreter and as a linked native binary.
+//!
+//! SOURCE: `spec/40-runtime/42-evaluation.md` §3.3 (an arm receives a lifted
+//! result for each nested argument) and `spec/10-kernel/14-inductive.md` §3.2.
+//!
+//! Durable invariant for every row that builds. The one test of refused programs,
+//! at the end, is a transition sentinel instead. MEASURED: both lanes end with
+//! the stated exit code, for no argument up to three or five. CLAIMED: the
+//! result of a child is the fold of that child, in whichever order the results
+//! are read, and the values of a node are still its own after a child ran. THE
+//! GAP: each fold is pure; a fold that performs an effect at each node is not
+//! built yet.
+#![cfg(all(target_os = "linux", target_env = "gnu"))]
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
+
+const HEAD: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+
+fn len (args : List Bytes) : Nat = match args { Nil ↦ Zero; Cons _ rest ↦ Suc (len rest) }
+fn args_of (input : ProcessInput) : List Bytes = match input { MkProcessInput args _ _ ↦ args }
+fn plus (a : Nat) (b : Nat) : Nat = match a { Zero ↦ b; Suc m ↦ Suc (plus m b) }
+fn int_of (n : Nat) : Int = match n { Zero ↦ 0; Suc m ↦ add_int (int_of m) 1 }
+"#;
+
+const MAIN: &str = r#"
+fn answer (n : Nat) : Int = ANSWER
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (answer (len (args_of input)))))
+"#;
+
+fn ken() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_ken"))
+}
+
+/// The program in a directory inside the checkout, so it finds the catalog.
+fn program(fold: &str, answer: &str) -> tempfile::TempDir {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let main = MAIN.replace("ANSWER", answer);
+    std::fs::write(
+        directory.path().join("program.ken"),
+        format!("{HEAD}{fold}\n{main}"),
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("profile.json"), PROFILE).unwrap();
+    directory
+}
+
+fn native_build(directory: &Path) -> Output {
+    ken()
+        .arg("native-build")
+        .args(["program.ken", "native", "profile.json"].map(|name| directory.join(name)))
+        .output()
+        .unwrap()
+}
+
+/// `exits` for no argument, one, two and so on, in both lanes.
+fn assert_exits(fold: &str, answer: &str, exits: &[i32]) {
+    let directory = program(fold, answer);
+    let built = native_build(directory.path());
+    assert!(built.status.success(), "{built:?}");
+    assert_lane_exits("ken run", || interpreter(directory.path()), exits);
+    assert_lane_exits(
+        "native",
+        || Command::new(directory.path().join("native/ken-starter")),
+        exits,
+    );
+}
+
+fn interpreter(directory: &Path) -> Command {
+    let mut command = ken();
+    command
+        .arg("run")
+        .arg(directory.join("program.ken"))
+        .arg("--");
+    command
+}
+
+fn assert_lane_exits(lane: &str, command: impl Fn() -> Command, exits: &[i32]) {
+    for (count, &exit) in exits.iter().enumerate() {
+        let ended = command().args(vec!["x"; count]).output().unwrap();
+        assert_eq!(
+            ended.status.code(),
+            Some(exit),
+            "{lane}, {count} arguments: {ended:?}"
+        );
+        // A trap also ends with 1, and says so.
+        assert!(
+            ended.stderr.is_empty(),
+            "{lane}, {count} arguments: {ended:?}"
+        );
+    }
+}
+
+macro_rules! rows {
+    ($($name:ident: $exits:expr, $fold:literal, $answer:literal;)*) => {$(
+        #[test]
+        fn $name() {
+            assert_exits($fold, $answer, &$exits);
+        }
+    )*};
+}
+
+// A tree whose shape depends on the number of arguments.
+rows! {
+    as_many_children_as_arguments: [1, 2, 5, 9, 14, 20],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ plus (recursive result for x) (recursive result for rest)
+    }
+  }"#,
+        r#"int_of (go (Node n (row n)))"#;
+    nested_as_deep_as_arguments: [1, 2, 6, 12, 20, 30],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn small (n : Nat) : T = match n { Zero ↦ Leaf Zero; Suc m ↦ Node n (Cons T (small m) (Cons T (Leaf n) (Nil T))) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ plus (recursive result for x) (recursive result for rest)
+    }
+  }"#,
+        r#"int_of (go (small n))"#;
+}
+
+// The node's own number is read where its list ends, after its children ran.
+rows! {
+    the_nodes_number_at_the_end_of_its_list: [1, 4, 12, 30],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ plus (recursive result for x) (recursive result for rest)
+    }
+  }"#,
+        r#"int_of (go (deep n))"#;
+    below_a_node_that_is_written_out: [4, 8, 18, 39],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ plus (recursive result for x) (recursive result for rest)
+    }
+  }"#,
+        r#"int_of (go (Node (Suc (Suc (Suc Zero))) (Cons T (deep n) (row n))))"#;
+    over_a_list_of_trees_from_input: [5, 6, 10, 21],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn many (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (deep n) (many m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ Zero;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ plus (recursive result for x) (recursive result for rest)
+    }
+  }"#,
+        r#"int_of (go (Node (Suc (Suc (Suc (Suc (Suc Zero))))) (many n)))"#;
+    over_the_list_of_another_tree: [1, 5, 7, 13],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ Zero;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ plus (recursive result for x) (recursive result for rest)
+    }
+  }"#,
+        r#"int_of ((match deep n { Leaf k ↦ Zero; Node k kids ↦ go (Node (Suc (Suc (Suc (Suc (Suc Zero))))) kids) }))"#;
+}
+
+// The rest of the list runs before the child, and `k` is read in between or after.
+rows! {
+    rest_then_the_number_then_the_child: [2, 8, 23, 56],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ Zero;
+      Cons x rest ↦ plus (plus (recursive result for rest) k) (recursive result for x)
+    }
+  }"#,
+        r#"int_of (go (Node (Suc n) (Cons T (deep n) (Nil T))))"#;
+    rest_then_the_child_then_the_number: [2, 8, 23, 56],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ Zero;
+      Cons x rest ↦ plus (recursive result for rest) (plus k (recursive result for x))
+    }
+  }"#,
+        r#"int_of (go (Node (Suc n) (Cons T (deep n) (Nil T))))"#;
+    the_order_depends_on_the_child: [2, 8, 23, 56],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ Zero;
+      Cons x rest ↦ match x { Leaf j ↦ plus (plus (recursive result for rest) k) (recursive result for x); Node i more ↦ plus (recursive result for x) (plus k (recursive result for rest)) }
+    }
+  }"#,
+        r#"int_of (go (Node (Suc n) (Cons T (deep n) (Nil T))))"#;
+    the_rest_decides_and_the_number_is_added_last: [1, 3, 10, 27],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ Zero;
+      Cons x rest ↦ match (recursive result for rest) { Zero ↦ (recursive result for x); Suc m ↦ plus (recursive result for x) (plus k m) }
+    }
+  }"#,
+        r#"int_of (go (Node (Suc n) (Cons T (deep n) (Nil T))))"#;
+    the_shape_of_the_rest_decides: [1, 5, 16, 41],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ match rest { Nil ↦ (recursive result for x); Cons y more ↦ plus (plus (recursive result for rest) k) (recursive result for x) }
+    }
+  }"#,
+        r#"int_of (go (Node (Suc n) (Cons T (deep n) (Nil T))))"#;
+    one_result_of_the_two_by_the_shape_of_the_child: [2, 4, 4, 4],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ match x { Leaf j ↦ plus j (recursive result for rest); Node i more ↦ (recursive result for x) }
+    }
+  }"#,
+        r#"int_of (go (Node (Suc n) (Cons T (deep n) (Nil T))))"#;
+    a_number_made_from_the_nodes_own: [3, 12, 33, 78],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ let d : Nat = plus k (Suc Zero) in match kids {
+      Nil ↦ Zero;
+      Cons x rest ↦ plus (plus (recursive result for rest) d) (recursive result for x)
+    }
+  }"#,
+        r#"int_of (go (Node (Suc n) (Cons T (deep n) (Nil T))))"#;
+    nested_choices_over_both_results: [2, 6, 16, 38],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ Zero;
+      Cons x rest ↦ match x { Leaf j ↦ plus (recursive result for x) (plus k (recursive result for rest)); Node i more ↦ match (recursive result for rest) { Zero ↦ (recursive result for x); Suc m ↦ match k { Zero ↦ (recursive result for x); Suc h ↦ plus (recursive result for x) (Suc m) } } }
+    }
+  }"#,
+        r#"int_of (go (Node (Suc n) (Cons T (deep n) (Nil T))))"#;
+    the_rest_decides_and_the_child_is_added: [2, 4, 7, 11],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ match (recursive result for rest) { Zero ↦ (recursive result for x); Suc m ↦ plus k (recursive result for x) }
+    }
+  }"#,
+        r#"int_of (go (Node (Suc n) (Cons T (deep n) (Nil T))))"#;
+    the_child_decides_and_runs_again: [1, 2, 3, 4],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ Zero;
+      Cons x rest ↦ match (recursive result for x) { Zero ↦ (recursive result for rest); Suc m ↦ match (recursive result for rest) { Zero ↦ k; Suc h ↦ plus (recursive result for x) (plus m k) } }
+    }
+  }"#,
+        r#"int_of (go (Node (Suc n) (Cons T (deep n) (Nil T))))"#;
+}
+
+// Other answers, and values held over a child's run.
+rows! {
+    an_int_answer: [2, 8, 23, 56],
+        r#"data T = Leaf Int | Node Int (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf 1; Suc m ↦ Node (int_of n) (Cons T (deep m) (Cons T (Leaf (int_of n)) (Cons T (deep m) (Nil T)))) }
+fn go (t : T) : Int =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ 0;
+      Cons x rest ↦ add_int (recursive result for x) (add_int k (recursive result for rest))
+    }
+  }"#,
+        r#"go (Node (int_of (Suc n)) (Cons T (deep n) (Nil T)))"#;
+    an_int_answer_rest_first: [2, 8, 23, 56],
+        r#"data T = Leaf Int | Node Int (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf 1; Suc m ↦ Node (int_of n) (Cons T (deep m) (Cons T (Leaf (int_of n)) (Cons T (deep m) (Nil T)))) }
+fn go (t : T) : Int =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ 0;
+      Cons x rest ↦ add_int (add_int (recursive result for rest) k) (recursive result for x)
+    }
+  }"#,
+        r#"go (Node (int_of (Suc n)) (Cons T (deep n) (Nil T)))"#;
+    a_bytes_answer: [4, 19, 55, 133],
+        r#"data T = Leaf Bytes | Node Bytes (List T)
+fn tag (n : Nat) : Bytes = match n { Zero ↦ b"z"; Suc m ↦ bytes_concat b"yy" (tag m) }
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf b"a"; Suc m ↦ Node (tag n) (Cons T (deep m) (Cons T (Leaf (tag n)) (Cons T (deep m) (Nil T)))) }
+fn go (t : T) : Bytes =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ b"";
+      Cons x rest ↦ bytes_concat (recursive result for x) (bytes_concat k (recursive result for rest))
+    }
+  }"#,
+        r#"bytes_length (go (Node (tag (Suc n)) (Cons T (deep n) (Nil T))))"#;
+}
+
+// Names and a function from outside the fold, and results used in other ways.
+rows! {
+    names_from_outside_in_both_arms: [3, 18, 57, 148],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (p : Nat) (t : T) (q : Nat) : Nat =
+  match t {
+    Leaf k ↦ plus k p;
+    Node k kids ↦ match kids {
+      Nil ↦ plus k q;
+      Cons x rest ↦ plus q (plus (recursive result for x) (recursive result for rest))
+    }
+  }"#,
+        r#"int_of (plus (go (Suc n) (deep n) Zero) (go Zero (deep n) (Suc Zero)))"#;
+    a_function_from_outside: [2, 18, 50, 116],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+data Fn = MkFn (Nat → Nat)
+fn boxed (n : Nat) : Fn = match n { Zero ↦ MkFn (λv. Suc v); Suc m ↦ MkFn (λv. Suc (Suc v)) }
+fn go (g : Nat → Nat) (t : T) : Nat =
+  match t {
+    Leaf k ↦ g k;
+    Node k kids ↦ match kids {
+      Nil ↦ g k;
+      Cons x rest ↦ g (plus (recursive result for x) (recursive result for rest))
+    }
+  }"#,
+        r#"int_of (match boxed n { MkFn g ↦ go g (deep n) })"#;
+    the_childs_result_is_the_answer: [1, 1, 1, 1],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ (recursive result for x)
+    }
+  }"#,
+        r#"int_of (go (Node n (Cons T (deep n) (Nil T))))"#;
+    the_childs_result_is_matched: [1, 7, 21, 51],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k kids ↦ match kids {
+      Nil ↦ k;
+      Cons x rest ↦ match (recursive result for x) { Zero ↦ (recursive result for rest); Suc m ↦ plus (recursive result for rest) (Suc (Suc m)) }
+    }
+  }"#,
+        r#"int_of (go (deep n))"#;
+    only_a_child_reaches_the_leaf_arm: [4, 11, 28, 65],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+data Two = Small Nat | Big Nat Nat
+fn size (r : Two) : Nat = match r { Small a ↦ a; Big a b ↦ plus a b }
+fn go (t : T) : Two =
+  match t {
+    Leaf k ↦ Big k (Suc k);
+    Node k kids ↦ match kids {
+      Nil ↦ Small k;
+      Cons x rest ↦ Small (plus (size (recursive result for x)) (size (recursive result for rest)))
+    }
+  }"#,
+        r#"int_of (size (go (Node (Suc Zero) (Cons T (deep n) (Nil T)))))"#;
+    the_leaf_arm_builds_the_answer: [1, 3, 5, 7],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+data Two = Small Nat | Big Nat Nat
+fn size (r : Two) : Nat = match r { Small a ↦ a; Big a b ↦ plus a b }
+fn go (t : T) : Two =
+  match t {
+    Leaf k ↦ Big k (Suc k);
+    Node k kids ↦ match kids {
+      Nil ↦ Small k;
+      Cons x rest ↦ (recursive result for x)
+    }
+  }"#,
+        r#"int_of (size (go (Node (Suc Zero) (Cons T (Leaf n) (Nil T)))))"#;
+    a_list_that_the_leaf_arm_builds: [3, 3, 3, 3],
+        r#"data T = Leaf Nat | Node Nat (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Cons T (deep m) (Cons T (Leaf n) (Cons T (deep m) (Nil T)))) }
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn total (l : List Nat) : Nat = match l { Nil ↦ Zero; Cons a r ↦ plus a (total r) }
+fn go (t : T) : List Nat =
+  match t {
+    Leaf k ↦ Cons Nat k (Cons Nat (Suc k) (Nil Nat));
+    Node k kids ↦ match kids {
+      Nil ↦ Nil Nat;
+      Cons x rest ↦ (recursive result for x)
+    }
+  }"#,
+        r#"int_of (total (go (Node (Suc Zero) (Cons T (deep n) (Nil T)))))"#;
+}
+
+// A match inside the case of another one that runs again; no lifted result.
+rows! {
+    an_inner_list_beside_a_direct_child: [1, 3, 5, 7],
+        r#"data T = Leaf Nat | Node T (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node (deep m) (Cons T (Leaf n) (Cons T (Leaf m) (Nil T))) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node l kids ↦ plus (go l) (match kids { Nil ↦ Zero; Cons x rest ↦ Suc (recursive result for rest) })
+  }"#,
+        r#"int_of (go (deep n))"#;
+    the_same_below_a_node_that_is_written_out: [1, 3, 5, 7],
+        r#"data T = Leaf Nat | Node T (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node (deep m) (Cons T (Leaf n) (Cons T (Leaf m) (Nil T))) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node l kids ↦ plus (go l) (match kids { Nil ↦ Zero; Cons x rest ↦ Suc (recursive result for rest) })
+  }"#,
+        r#"int_of (go (Node (deep n) (Nil T)))"#;
+    a_direct_child_and_the_children_of_a_list: [1, 2, 5, 10],
+        r#"data T = Leaf Nat | Node T (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node (deep m) (Cons T (Leaf n) (Cons T (Leaf m) (Nil T))) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node l kids ↦ plus (go l) (match kids { Nil ↦ Zero; Cons x rest ↦ plus (recursive result for x) (recursive result for rest) })
+  }"#,
+        r#"int_of (go (deep n))"#;
+}
+
+// The fold stands in an argument of a primitive; no lifted result.
+rows! {
+    a_fold_under_an_addition: [1, 3, 5, 7],
+        r#"data T = Leaf Int | Node (List T)
+fn kids (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf 7) (kids m) }
+fn go (t : T) : Int =
+  match t { Leaf k ↦ k; Node l ↦ match l { Nil ↦ 0; Cons _ rest ↦ add_int 2 (recursive result for rest) } }"#,
+        r#"add_int (go (Node (kids n))) 1"#;
+    a_fold_under_a_comparison: [9, 9, 8, 9],
+        r#"data T = Leaf Int | Node (List T)
+fn kids (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf 7) (kids m) }
+fn go (t : T) : Int =
+  match t { Leaf k ↦ k; Node l ↦ match l { Nil ↦ 0; Cons _ rest ↦ add_int 2 (recursive result for rest) } }"#,
+        r#"match eq_int (go (Node (kids n))) 4 { True ↦ 8; False ↦ 9 }"#;
+}
+
+// A case of the container that holds more than one child.
+rows! {
+    two_children_in_one_case: [1, 4, 10, 22],
+        r#"data Bag (a : Type) : Type where { Empty : Bag a; One : a → Bag a; Join : a → a → Bag a }
+data T = Leaf | Node (Bag T)
+fn deep (n : Nat) : T = match n { Zero ↦ Leaf; Suc m ↦ Node (Join T (deep m) (Node (One T (deep m)))) }
+fn go (r : T) : Nat = match r { Leaf ↦ Suc Zero; Node b ↦ match b { Empty ↦ Suc Zero; One x ↦ Suc (go x); Join x y ↦ Suc (plus (go x) (go y)) } }"#,
+        r#"int_of (go (deep n))"#;
+    // With the two results exchanged, two arguments give 7.
+    two_children_in_one_case_not_exchangeable: [1, 3, 11, 31],
+        r#"data Bag (a : Type) : Type where { Empty : Bag a; One : a → Bag a; Join : a → a → Bag a }
+data T = Leaf Int | Node Int (Bag T)
+fn deep (n : Nat) : T = match n { Zero ↦ Leaf 1; Suc m ↦ Node (int_of n) (Join T (deep m) (Node (int_of m) (One T (deep m)))) }
+fn go (t : T) : Int = match t { Leaf k ↦ k; Node k b ↦ match b { Empty ↦ k; One x ↦ add_int (go x) k; Join x y ↦ sub_int (add_int (mul_int 3 (go y)) k) (go x) } }"#,
+        r#"go (deep n)"#;
+    three_children_in_one_case: [1, 4, 12, 30],
+        r#"data Tri (a : Type) : Type where { None3 : Tri a; Three : a → a → a → Tri a }
+data T = Leaf Nat | Node Nat (Tri T)
+fn deep (n : Nat) : T = match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Three T (deep m) (Leaf n) (deep m)) }
+fn go (t : T) : Nat = match t { Leaf k ↦ k; Node k b ↦ match b { None3 ↦ k; Three x y z ↦ plus (go z) (plus (go x) (plus k (go y))) } }"#,
+        r#"int_of (go (deep n))"#;
+    a_container_between_two_children: [1, 6, 17, 34],
+        r#"data Seq (a : Type) : Type where { End : Seq a; Mid : a → Seq a → a → Seq a }
+data T = Leaf Nat | Node Nat (Seq T)
+fn deep (n : Nat) : T = match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (Mid T (deep m) (Mid T (Leaf n) (End T) (Leaf m)) (Leaf n)) }
+fn go (t : T) : Nat = match t { Leaf k ↦ k; Node k b ↦ match b { End ↦ k; Mid x s y ↦ plus (recursive result for y) (plus (recursive result for s) (plus k (recursive result for x))) } }"#,
+        r#"int_of (go (deep n))"#;
+}
+
+// Transition sentinel: `LANG-NATIVE-BIND-OVER-A-LISTED-RESULT` retires it, and
+// each program must then end as `ken run` does. MEASURED: three folds that call
+// themselves on a direct child inside the match on the list end with the stated
+// codes under `ken run`, do not build, and leave no program behind. CLAIMED: none of them runs natively with a wrong
+// number. THE GAP: how they are refused is not part of the promise.
+#[test]
+fn a_direct_call_inside_the_match_on_the_list_does_not_build() {
+    for (fold, exits) in [
+        (
+            r#"data T = Leaf Nat | Node Nat T (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (deep m) (Cons T (Leaf n) (Cons T (Leaf m) (Nil T))) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k l kids ↦ match kids {
+      Nil ↦ Zero;
+      Cons x rest ↦ match (recursive result for rest) { Zero ↦ go l; Suc m ↦ plus (go l) (plus k m) }
+    }
+  }"#,
+            [1, 2, 5, 12],
+        ),
+        (
+            r#"data T = Leaf Nat | Node Nat T (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (deep m) (Cons T (Leaf n) (Cons T (Leaf m) (Nil T))) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k l kids ↦ match kids {
+      Nil ↦ Zero;
+      Cons x rest ↦ plus (plus (recursive result for rest) k) (go l)
+    }
+  }"#,
+            [1, 4, 12, 30],
+        ),
+        (
+            r#"data T = Leaf Nat | Node Nat T (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (deep m) (Cons T (Leaf n) (Cons T (Leaf m) (Nil T))) }
+fn go (t : T) : Nat =
+  match t {
+    Leaf k ↦ k;
+    Node k l kids ↦ match kids {
+      Nil ↦ Zero;
+      Cons x rest ↦ plus (go l) (plus k (recursive result for rest))
+    }
+  }"#,
+            [1, 4, 12, 30],
+        ),
+    ] {
+        let directory = program(fold, "int_of (go (deep n))");
+        // The program is lawful: it is the native build that refuses it.
+        assert_lane_exits("ken run", || interpreter(directory.path()), &exits);
+        let built = native_build(directory.path());
+        assert!(!built.status.success(), "{fold}: {built:?}");
+        assert!(
+            !directory.path().join("native/ken-starter").exists(),
+            "{fold}"
+        );
+    }
+}

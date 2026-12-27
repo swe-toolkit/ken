@@ -1,13 +1,13 @@
 //! CAT-DERIVED-PUB-EXPORT acceptance controls.
 //!
 //! Promise class: durable invariants. The structural collection operations
-//! retain their checked identities: length and foldl come from
-//! `Data.Collections.List` through Derived's re-export; the remaining
-//! operations are Derived-owned.
+//! retain their checked identities: length, foldl, list_append, list_concat
+//! and reverse_onto come from `Data.Collections.List` through Derived's
+//! re-export; the remaining operations are Derived-owned.
 //! The two `nth` bound
 //! proofs, five `list_append` attached proofs (the three monoid laws,
 //! `list_append::length`, and `list_append::count`), the `map::{id, fusion, append}`
-//! proofs, and the checked `reverse::involutive` and `reverse::perm` proofs
+//! proofs, and the checked `reverse::{append, cons, involutive, perm}` proofs
 //! are published beside
 //! their subjects.
 //! Generic `Perm`, `insert`, `sort`, public `take`, and `zip`, with their
@@ -76,7 +76,7 @@ fn assert_transparent_body_mentions(env: &ElabEnv, wrapper: &str, provider: Glob
 
 /// MEASURED: real selective imports accept the public collection operations, and
 /// each consumer wrapper retains its checked provider identity, including
-/// `length` and `foldl`, which the base List package owns. CLAIMED: visibility
+/// the five that the base List package owns. CLAIMED: visibility
 /// changes only the interface, never identity or computation. THE GAP: existing
 /// package tests own the operations' behavior.
 #[test]
@@ -97,6 +97,7 @@ fn derived_exports_all_authorized_operation_identities() {
         ("length", "cat_derived_pub_length"),
         ("foldl", "cat_derived_pub_foldl"),
         ("reverse", "cat_derived_pub_reverse"),
+        ("reverse_onto", "cat_derived_pub_reverse_onto"),
         ("concat_map", "cat_derived_pub_concat_map"),
         ("eq_from_ord", "cat_derived_pub_eq_from_ord"),
         ("count", "cat_derived_pub_count"),
@@ -106,7 +107,10 @@ fn derived_exports_all_authorized_operation_identities() {
         ("bytes_nat_length", "cat_derived_pub_bytes_nat_length"),
     ]
     .map(|(name, wrapper)| {
-        let qualified = if matches!(name, "length" | "foldl") {
+        let qualified = if matches!(
+            name,
+            "length" | "foldl" | "list_append" | "list_concat" | "reverse_onto"
+        ) {
             format!("Data.Collections.List.{name}")
         } else {
             format!("{DERIVED}.{name}")
@@ -126,7 +130,7 @@ fn derived_exports_all_authorized_operation_identities() {
     );
     env.elaborate_file(
         "import Data.Collections.Derived \
-           (map, filter, is_sorted as catalog_is_sorted, list_append, list_concat, list_all, nth, take, length, foldl, reverse, concat_map, eq_from_ord, count, Perm, insert, sort, bytes_nat_length)\n\
+           (map, filter, is_sorted as catalog_is_sorted, list_append, list_concat, list_all, nth, take, length, foldl, reverse, reverse_onto, concat_map, eq_from_ord, count, Perm, insert, sort, bytes_nat_length)\n\
          import Core.Function.Combinators (comp, idf)\n\
          fn cat_derived_pub_map (xs : List Bool) : List Bool = \
            map Bool Bool (\\x. x) xs\n\
@@ -158,6 +162,8 @@ fn derived_exports_all_authorized_operation_identities() {
          fn cat_derived_pub_foldl (xs : List Bool) : Bool = \
            foldl Bool Bool (\\seen x. x) True xs\n\
          fn cat_derived_pub_reverse (xs : List Bool) : List Bool = reverse Bool xs\n\
+         fn cat_derived_pub_reverse_onto (xs : List Bool) (ys : List Bool) : List Bool = \
+           reverse_onto Bool xs ys\n\
          fn cat_derived_pub_singleton (x : Bool) : List Bool = Cons Bool x (Nil Bool)\n\
          fn cat_derived_pub_concat_map (xs : List Bool) : List Bool = \
            concat_map Bool Bool cat_derived_pub_singleton xs\n\
@@ -294,7 +300,9 @@ fn top_level_publication_queries() -> Vec<PublicationQuery> {
                 "import Data.Collections.Derived (count)\n\
                  import Data.Numeric.Nat.Arithmetic (add)\n"
             }
-            "filter::append" => "import Data.Collections.Derived (list_append)\n",
+            "filter::append" | "reverse::append" | "reverse::cons" => {
+                "import Data.Collections.Derived (list_append)\n"
+            }
             "filter::length" => "import Data.Collections.Derived (length)\n",
             "insert::count" => "import Data.Collections.Derived (count)\n",
             "sort::perm" => "import Data.Collections.Derived (Perm)\n",
@@ -355,9 +363,9 @@ fn top_level_publication_queries() -> Vec<PublicationQuery> {
 /// compared with an independent literal contract set. CLAIMED: Derived's
 /// complete loader-visible export surface is exactly the authorized
 /// collection operations (including list_concat, list_all and the re-exported
-/// foldl), two `nth`
+/// foldl and reverse_onto), two `nth`
 /// bound proofs, five `list_append` attached
-/// proofs, three `map` proofs, `reverse::involutive`, `reverse::perm`,
+/// proofs, three `map` proofs, `reverse::{append, cons, involutive, perm}`,
 /// the `reverse_length` theorem and the `concat_map_append` theorem,
 /// three generic sort operations (`Perm`, `insert`, `sort`), the attached
 /// insert laws and ten attached sort proofs, structural `is_sorted`, public
@@ -500,9 +508,12 @@ fn derived_loader_publishes_exactly_its_authorized_export_surface() {
             "list_sorted_tail".to_owned(),
             "starts_after".to_owned(),
             "reverse".to_owned(),
+            "reverse::append".to_owned(),
+            "reverse::cons".to_owned(),
             "reverse::involutive".to_owned(),
             "reverse::perm".to_owned(),
             "reverse_length".to_owned(),
+            "reverse_onto".to_owned(),
             "concat_map_append".to_owned(),
         ]),
         "the roots loader must publish exactly Derived's authorized export surface: \

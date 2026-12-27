@@ -82,6 +82,8 @@ import Capability.System.Resource
 import Core.Classes.LawfulClasses
   (IsTrue, and_true, bool_and, bool_eq, bool_not, bool_or, bytes_deceq_eq)
 
+import Data.Collections.Derived (reverse)
+
 import Data.Filesystem.Metadata (metadata_kind, metadata_mode)
 
 import Data.Filesystem.ModeText
@@ -1608,8 +1610,7 @@ proc read_names
             Err problem ↦ as_error Listing (Unread (resource_reason problem));
             Ok progress ↦
               match progress {
-                DirectoryProgress.DirectoryEnd ↦
-                  as_error Listing (Names (in_order names (Nil Bytes)));
+                DirectoryProgress.DirectoryEnd ↦ as_error Listing (Names (reverse Bytes names));
                 DirectoryProgress.DirectoryEntries entries ↦
                   read_names dir limit rounds fewer (with_names entries names)
               }
@@ -1623,12 +1624,6 @@ fn with_names (entries : List DirEntry) (names : List Bytes) : List Bytes =
       match entry {
         DirEntry.MkDirEntry name _ ↦ with_names rest (Cons Bytes name names)
       }
-  }
-
-fn in_order (newest : List Bytes) (later : List Bytes) : List Bytes =
-  match newest {
-    Nil ↦ later;
-    Cons name older ↦ in_order older (Cons Bytes name later)
   }
 
 fn resource_reason (problem : ResourceError) : Bytes =

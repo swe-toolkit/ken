@@ -529,7 +529,7 @@ fn cat_map_dependency_closure_roots_loads_declared_imports() {
         .collect();
 
     for provider_name in [
-        "Data.Collections.Derived.list_append",
+        "Data.Collections.List.list_append",
         "Data.Numeric.Nat.Arithmetic.add",
         "Core.Logic.Transport.cong",
         "Core.Logic.Transport.sym",

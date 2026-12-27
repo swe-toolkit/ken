@@ -3,12 +3,12 @@
 //! Liveness follows the ordinary call/return graph: an issue edge continues
 //! at its own resume block, and a carried exit continues at its host suffix.
 //! The actual CFG instead jumps back to the header and resumes by dispatch.
+//! What the header reads is live at the issue edge too: the match runs again
+//! in the same cells, and an outer match may have written them in between.
 
-use super::{backend_module, CarriedResumeWiring, Lowering, LoweringCause};
+use super::{backend_module, CarriedResumeTransfer, CarriedResumeWiring, Lowering, LoweringCause};
 use crate::cranelift_backend::surface::CraneliftBackendError;
 use cranelift_codegen::cursor::{Cursor, FuncCursor};
-use cranelift_codegen::dominator_tree::DominatorTree;
-use cranelift_codegen::flowgraph::ControlFlowGraph;
 use cranelift_codegen::ir::{
     types, Block, Function, Inst, InstBuilder, StackSlot, StackSlotData, StackSlotKind, Value,
     ValueDef,
@@ -19,27 +19,111 @@ fn invariant(message: &str) -> CraneliftBackendError {
     backend_module(LoweringCause::PlannerInvariant, message.to_string())
 }
 
+/// The blocks of one activation of each carried match. A push goes on at its own
+/// resume block, and a return at the code after its match. An edge that enters a
+/// header again starts another activation, so it is kept apart.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ActivationGraph {
+    pub successors: BTreeMap<Block, Vec<Block>>,
+    /// Source block, header, and whether the source pushed a record first.
+    pub reentries: Vec<(Block, Block, bool)>,
+    /// For each header, the block that leaves its match for good.
+    pub exits: BTreeMap<Block, Block>,
+}
+
+impl ActivationGraph {
+    fn new(func: &Function, wiring: &CarriedResumeWiring) -> Self {
+        let mut successors = func.layout.blocks().map(|block| {
+            let edges = func.layout.last_inst(block).into_iter().flat_map(|terminator| {
+                func.dfg.insts[terminator].branch_destination(&func.dfg.jump_tables)
+                    .iter().map(|target| target.block(&func.dfg.value_lists))
+            }).collect();
+            (block, edges)
+        }).collect::<BTreeMap<_, Vec<_>>>();
+        let mut reentries = Vec::new();
+        for site in &wiring.transfers {
+            successors.insert(site.issue_next, vec![site.resume]);
+            reentries.push((site.issue_next, site.header, true));
+        }
+        for &(from, header) in &wiring.tail_jumps {
+            successors.insert(from, Vec::new());
+            reentries.push((from, header, false));
+        }
+        for (&exit, &suffix) in &wiring.dispatched_exits {
+            successors.insert(exit, vec![suffix]);
+        }
+        Self { successors, reentries, exits: wiring.exits.clone() }
+    }
+
+    /// Every block that can run between a jump to `header` and its return.
+    pub(super) fn runs(&self, header: Block) -> BTreeSet<Block> {
+        let mut runs = BTreeSet::new();
+        let mut headers = BTreeSet::new();
+        let mut entered = vec![header];
+        while let Some(header) = entered.pop() {
+            if !headers.insert(header) {
+                continue;
+            }
+            // One set for each header: a block of an inner match belongs to both.
+            let mut own = BTreeSet::new();
+            let mut pending = vec![header];
+            while let Some(block) = pending.pop() {
+                if !own.insert(block) {
+                    continue;
+                }
+                entered.extend(self.reentries.iter()
+                    .filter(|(from, _, _)| *from == block).map(|(_, to, _)| *to));
+                if self.exits.get(&header) != Some(&block) {
+                    pending.extend(self.successors.get(&block).into_iter().flatten().copied());
+                }
+            }
+            runs.extend(own);
+        }
+        runs
+    }
+}
+
 impl Lowering<'_> {
+    /// Also hands the activation graph to the checks that read the finished
+    /// Function: a second turn of a loop is not a second use on one path.
     pub(super) fn finish_carried_resumptions(
         &mut self,
         func: &mut Function,
     ) -> Result<(), CraneliftBackendError> {
         let wiring = std::mem::take(&mut self.function_local.carried_resume_wiring);
-        if wiring.transfers.is_empty() {
+        if wiring.transfers.is_empty() && wiring.tail_jumps.is_empty()
+            && wiring.dispatched_exits.is_empty()
+        {
             return Ok(());
         }
-        finish(func, wiring)
+        let graph = ActivationGraph::new(func, &wiring);
+        if !wiring.transfers.is_empty() {
+            finish(func, wiring.transfers, &graph)?;
+        }
+        let graph = std::rc::Rc::new(graph);
+        if let Some(events) = self.checked_frame_events.as_mut() {
+            events.activations = Some(graph.clone());
+        }
+        if let Some(events) = self.checked_call_token_events.as_mut() {
+            events.activations = Some(graph);
+        }
+        Ok(())
     }
 }
 
-fn finish(func: &mut Function, wiring: CarriedResumeWiring) -> Result<(), CraneliftBackendError> {
+fn finish(
+    func: &mut Function,
+    sites: Vec<CarriedResumeTransfer>,
+    graph: &ActivationGraph,
+) -> Result<(), CraneliftBackendError> {
     // Block uses exclude the block's own parameters and exclude locals that
     // are defined before their use. Branch argument uses belong to the source
     // block, not to the destination parameter's definition.
     let blocks = func.layout.blocks().collect::<Vec<_>>();
-    let issues = wiring.transfers.iter().map(|site| (site.issue_next, site.resume))
-        .collect::<BTreeMap<_, _>>();
-    let mut successors = BTreeMap::<Block, Vec<Block>>::new();
+    let mut successors = graph.successors.clone();
+    for &(from, header, _) in &graph.reentries {
+        successors.entry(from).or_default().push(header);
+    }
     let mut uses = BTreeMap::<Block, BTreeSet<Value>>::new();
     let mut defs = BTreeMap::<Block, BTreeSet<Value>>::new();
     let mut all_insts = Vec::<Inst>::new();
@@ -60,15 +144,6 @@ fn finish(func: &mut Function, wiring: CarriedResumeWiring) -> Result<(), Cranel
             block_defs.extend(func.dfg.inst_results(inst).iter().copied());
             inst_uses.insert(inst, inputs);
         }
-        let edges = if let Some(target) = issues.get(&block).or_else(|| wiring.dispatched_exits.get(&block)) {
-            vec![*target]
-        } else {
-            func.layout.last_inst(block).into_iter().flat_map(|terminator| {
-                func.dfg.insts[terminator].branch_destination(&func.dfg.jump_tables)
-                    .iter().map(|target| target.block(&func.dfg.value_lists))
-            }).collect()
-        };
-        successors.insert(block, edges);
         uses.insert(block, block_uses);
         defs.insert(block, block_defs);
     }
@@ -90,14 +165,15 @@ fn finish(func: &mut Function, wiring: CarriedResumeWiring) -> Result<(), Cranel
         if !changed { break; }
     }
 
-    // Values defined strictly before the active header have not been
-    // overwritten by jumping back to it. Only values redefined across the
-    // loop need to be in a dynamic record.
-    let cfg = ControlFlowGraph::with_function(func);
-    let dom = DominatorTree::with_function(func, &cfg);
+    // A push saves every value that is live at its resume block and is defined
+    // in a block that can run before the return. That is more than the loop of
+    // the match that pushes: while it runs again, it may enter an outer match,
+    // which writes its own values anew.
+    let mut runs = BTreeMap::<Block, BTreeSet<Block>>::new();
     let mut slots = BTreeMap::<Value, StackSlot>::new();
     let mut transfers = Vec::new();
-    for site in wiring.transfers {
+    for site in sites {
+        let runs = runs.entry(site.header).or_insert_with(|| graph.runs(site.header));
         let mut payload = Vec::new();
         for &value in &live[&site.resume] {
             let defined = match func.dfg.value_def(value) {
@@ -106,7 +182,7 @@ fn finish(func: &mut Function, wiring: CarriedResumeWiring) -> Result<(), Cranel
                     .ok_or_else(|| invariant("resume value was not defined in the host CFG"))?,
                 ValueDef::Union(..) => return Err(invariant("resume value is an optimized union")),
             };
-            if defined != site.header && dom.dominates(defined, site.header, &func.layout) {
+            if !runs.contains(&defined) {
                 continue;
             }
             let ty = func.dfg.value_type(value);
@@ -192,4 +268,83 @@ fn finish(func: &mut Function, wiring: CarriedResumeWiring) -> Result<(), Cranel
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ENTRY: usize = 0;
+    /// The outer match: its header, the block that writes its case's values.
+    const OUTER: usize = 1;
+    const CASE: usize = 2;
+    /// The inner match, in the outer one's case.
+    const INNER: usize = 3;
+    const ARM: usize = 4;
+    /// The arm runs the inner match again, goes on, and may run the outer one.
+    const AGAIN: usize = 5;
+    const AFTER: usize = 6;
+    const CHILD: usize = 7;
+    const DONE: usize = 8;
+    const INNER_EXIT: usize = 9;
+    const INNER_SUFFIX: usize = 10;
+    const OUTER_EXIT: usize = 11;
+    const OUTER_SUFFIX: usize = 12;
+
+    fn block(index: usize) -> Block {
+        Block::from_u32(index as u32)
+    }
+
+    /// Two matches, one in a case of the other. With `child`, the inner match's
+    /// arm also enters the outer header again.
+    fn nested(child: bool) -> ActivationGraph {
+        let after = if child { CHILD } else { DONE };
+        let successors = [
+            (ENTRY, vec![OUTER]),
+            (OUTER, vec![CASE, OUTER_EXIT]),
+            (CASE, vec![INNER]),
+            (INNER, vec![ARM, INNER_EXIT]),
+            (ARM, vec![AGAIN]),
+            (AGAIN, vec![AFTER]),
+            (AFTER, vec![after]),
+            (CHILD, vec![DONE]),
+            (DONE, vec![INNER_EXIT]),
+            (INNER_EXIT, vec![INNER_SUFFIX]),
+            (INNER_SUFFIX, vec![OUTER_EXIT]),
+            (OUTER_EXIT, vec![OUTER_SUFFIX]),
+            (OUTER_SUFFIX, vec![]),
+        ];
+        let mut reentries = vec![(block(AGAIN), block(INNER), true)];
+        if child {
+            reentries.push((block(CHILD), block(OUTER), true));
+        }
+        ActivationGraph {
+            successors: successors
+                .into_iter()
+                .map(|(from, to)| (block(from), to.into_iter().map(block).collect()))
+                .collect(),
+            reentries,
+            exits: BTreeMap::from([
+                (block(INNER), block(INNER_EXIT)),
+                (block(OUTER), block(OUTER_EXIT)),
+            ]),
+        }
+    }
+
+    // SOURCE: Architect ruling evt_x94t23meqccb, section 1 (a push saves every
+    // live value defined in a block that can run before the return). Promise
+    // class: durable invariant. MEASURED: the blocks that can run between a jump
+    // to the inner header and its return, in two hand-built graphs that differ
+    // in one jump. CLAIMED: the outer case's values are among those saved
+    // exactly when the inner match can enter the outer one. THE GAP: no value is
+    // saved here; the programs that read one natively are rows of `ken-cli`.
+    #[test]
+    fn an_inner_match_that_enters_the_outer_one_runs_its_case() {
+        let runs = |child| nested(child).runs(block(INNER));
+        let own = [INNER, ARM, AGAIN, AFTER, DONE, INNER_EXIT];
+        assert_eq!(runs(false), own.into_iter().map(block).collect());
+        let both = own.into_iter()
+            .chain([CHILD, OUTER, CASE, INNER_SUFFIX, OUTER_EXIT]);
+        assert_eq!(runs(true), both.map(block).collect());
+    }
 }

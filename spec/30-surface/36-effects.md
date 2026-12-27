@@ -518,6 +518,9 @@ response is `Unit`. A direct Console tree has the checked type
 `ITree ConsoleOp console_resp R`; the optional `IO R` package alias
 names that same type but does not replace either exact floor identity.
 
+A host `ConsoleOp.Read` on standard input consumes no octet it does not
+return and may return fewer octets than requested even before end of input.
+
 For a host `ConsoleOp.Write`, `Ok` means the host has accepted every byte
 before returning. The exception is standard output or standard error that
 is closed or not open for writing: a write to it returns `Ok` without

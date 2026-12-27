@@ -1706,12 +1706,9 @@ impl<'a> Lowering<'a> {
     /// Splits the suffix of a borrowed match when its arms must join first.
     ///
     /// Which arm runs is known only at run time. A computational frame that a
-    /// lifted recursive result returns to needs that result seated for a
-    /// run-time value, which `make_computational_recursor` refuses by name.
-    /// Lowered beneath the frame, each arm selects one of its cases while
-    /// compiling and can miss that refusal: the program then builds and stops
-    /// at run time. So the frame receives the joined value, and that function
-    /// decides.
+    /// lifted recursive result returns to runs again on values that are built at
+    /// run time. So it receives the joined value and is lowered once, for every
+    /// case, and not beneath each arm for the one case that the arm selects.
     fn borrowed_arm_suffix<'s, 'f>(
         &self,
         cases: &[crate::RuntimeMatchCase],

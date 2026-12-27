@@ -7246,7 +7246,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
 
 /// An initial scrutinee fact excludes cases only on first entry. Re-entry
 /// through a reachable recursive case or a planned continuation supplies a
-/// different scrutinee. Keep the initial value fact itself unchanged.
+/// different scrutinee. So does a lifted recursive result in a reachable case:
+/// it enters an enclosing match again, and the cases do not say which one, so
+/// every match around it counts. Keep the initial value fact itself unchanged.
 pub(super) fn computational_match_can_reenter(
     plan: &StaticTransitionPlan<'_>,
     origin: StaticOriginId,
@@ -7258,7 +7260,7 @@ pub(super) fn computational_match_can_reenter(
         return Ok(false);
     }
     if cases.iter().zip(initially_reachable).any(|(case, reachable)| {
-        *reachable && !case.recursive_positions.is_empty()
+        *reachable && (!case.recursive_positions.is_empty() || holds_lifted_slot(&case.body))
     }) {
         return Ok(true);
     }
@@ -7267,6 +7269,20 @@ pub(super) fn computational_match_can_reenter(
             .map(|call| call.continuation_origin()).collect());
     }
     Ok(continuation_origins.as_ref().is_some_and(|origins| origins.contains(&origin)))
+}
+
+/// Whether a match in `body` has a case with a lifted recursive result.
+fn holds_lifted_slot(body: &RuntimeExpr) -> bool {
+    let mut pending = vec![body];
+    while let Some(expr) = pending.pop() {
+        if let RuntimeExpr::ComputationalMatch { cases, .. } = expr {
+            if cases.iter().any(|case| !case.lifted_host_positions.is_empty()) {
+                return true;
+            }
+        }
+        pending.extend(super::brackets::direct_children(expr));
+    }
+    false
 }
 
 /// Whether an occurrence is reachable from one emitted body without entering

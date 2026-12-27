@@ -3381,6 +3381,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         source_control_root: None,
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
+        lifted_hosts: Vec::new(),
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
         forced_carrier_joins: forced_carrier_joins.clone(),
@@ -6274,7 +6275,9 @@ impl<'a> Lowering<'a> {
                     None => None,
                 };
                 let lowered = if case.ih_binder_count() != 0 || self.is_lifted_host_target(eliminator.checked_frame_id) {
-                    self.lower_source_machine(builder, case_body, &case_env, &active_state)
+                    self.with_lifted_host(selected_scope.as_ref(), |this| {
+                        this.lower_source_machine(builder, case_body, &case_env, &active_state)
+                    })
                 } else if remaining_eliminators.is_empty() {
                     let invocation_return = EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary());
                     self.lower_computational_producer_expr(
@@ -17571,7 +17574,7 @@ impl<'a> Lowering<'a> {
         // its IH over the carried child, still puts it in `case_env`, and still
         // eliminates — everything below runs. Only re-entering *this same*
         // eliminator refuses.
-        if let Some((header, entry_pending)) = self.reenter_active_carried_match(eliminator) {
+        if let Some((header, entry_pending)) = self.reenter_active_carried_match(eliminator)? {
             const CARRIED_BINDER_FIELD_TRAP_CODE: u8 = 77;
             match self_resumption {
                 CarriedSelfResumption::LiveSuffix { frame } => {
@@ -17669,6 +17672,7 @@ impl<'a> Lowering<'a> {
                 }
                 return Ok(result);
             }
+            self.record_carried_tail_jump(builder, header)?;
             builder.ins().jump(header, &[scrutinee.word, route_control]);
             let unreachable = builder.create_block();
             builder.switch_to_block(unreachable);
@@ -17733,12 +17737,47 @@ impl<'a> Lowering<'a> {
     fn reenter_active_carried_match(
         &mut self,
         eliminator: ComputationalEliminatorFrame<'_>,
-    ) -> Option<(Block, Vec<PendingFrameKey>)> {
-        let active = self.active_carried_computational_eliminations.iter_mut().rev()
-            .find(|active| active.active_frame_origin == eliminator.static_origin
-                && active.checked_frame_id == eliminator.checked_frame_id)?;
+    ) -> Result<Option<(Block, Vec<PendingFrameKey>)>, CraneliftBackendError> {
+        let Some(found) = self.active_carried_computational_eliminations.iter()
+            .rposition(|active| active.active_frame_origin == eliminator.static_origin
+                && active.checked_frame_id == eliminator.checked_frame_id)
+        else {
+            return Ok(None);
+        };
+        // The header's code reads the values of the enclosing case it was lowered
+        // in. An enclosing match that became active since then has its own.
+        if self.active_carried_computational_eliminations[found + 1..].iter()
+            .any(|active| self.checked_frame_encloses(active.checked_frame_id, eliminator.checked_frame_id))
+        {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
+                "a nested match would resume the loop of another activation of its enclosing match"));
+        }
+        let active = &mut self.active_carried_computational_eliminations[found];
         active.reentered = true;
-        Some((active.header, active.entry_pending.clone()))
+        Ok(Some((active.header, active.entry_pending.clone())))
+    }
+
+    /// Whether `outer` is a checked parent of `inner`, at any distance.
+    fn checked_frame_encloses(&self, outer: Option<u64>, inner: Option<u64>) -> bool {
+        let (Some(plan), Some(outer), Some(inner)) =
+            (&self.oriented_subcontinuation_plan, outer, inner)
+        else {
+            return false;
+        };
+        let mut seen = BTreeSet::from([inner]);
+        let mut frame = plan.frame(inner);
+        while let Some(crate::OrientedControlWitnessV1::ParentFrame(parent)) =
+            frame.map(|frame| &frame.control_witness)
+        {
+            if *parent == outer {
+                return true;
+            }
+            if !seen.insert(*parent) {
+                return false;
+            }
+            frame = plan.frame(*parent);
+        }
+        false
     }
 
     fn lower_carried_computational_header(
@@ -17811,7 +17850,7 @@ impl<'a> Lowering<'a> {
         remaining_eliminators: &[EliminatorFrame<'_>],
         sink_authority: CarriedRetSinkAuthority,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        if let Some((header, entry_pending)) = self.reenter_active_carried_match(eliminator) {
+        if let Some((header, entry_pending)) = self.reenter_active_carried_match(eliminator)? {
             if self.has_carried_recursor(eliminator)
                 && carried_entry_pending(remaining_eliminators, &[])? != entry_pending
             {
@@ -17821,6 +17860,7 @@ impl<'a> Lowering<'a> {
             let header_width = builder.block_params(header).len();
             let mut arguments = vec![scrutinee.word, route_control];
             arguments.extend((2..header_width).map(|_| builder.ins().iconst(types::I64, 0)));
+            self.record_carried_tail_jump(builder, header)?;
             builder.ins().jump(header, &arguments);
             let unreachable = builder.create_block();
             builder.switch_to_block(unreachable);
@@ -17847,6 +17887,20 @@ impl<'a> Lowering<'a> {
             builder, scrutinee, route_control, eliminator,
             &[EliminatorFrame::InvocationReturn(boundary)], &[], CarriedRetSinkAuthority::Assessed,
         )
+    }
+
+    /// The next instruction jumps back to `header` and ends this turn for good.
+    fn record_carried_tail_jump(
+        &mut self,
+        builder: &FunctionBuilder<'_>,
+        header: Block,
+    ) -> Result<(), CraneliftBackendError> {
+        let from = builder.current_block().ok_or_else(|| {
+            backend_module(LoweringCause::PlannerInvariant,
+                "a jump back to a carried header has no block".to_string())
+        })?;
+        self.function_local.carried_resume_wiring.tail_jumps.push((from, header));
+        Ok(())
     }
 
     fn lower_carried_resume_site(
@@ -17937,6 +17991,7 @@ impl<'a> Lowering<'a> {
         builder.ins().return_(&[trap]);
         self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
         self.function_local.carried_resume_wiring.dispatched_exits.insert(dispatch_exit, suffix);
+        self.function_local.carried_resume_wiring.exits.insert(header, dispatch_exit);
         builder.switch_to_block(suffix);
         Ok(())
     }
@@ -18218,9 +18273,13 @@ impl<'a> Lowering<'a> {
                     let slot_template_id = ih_slots[slot_index];
                     // ⭐ Clause 1 — the CARRIED arm passes its projected operand
                     // **directly**. ⛔ No wrap, no `specialized_at`, no template.
-                    let selected_body = if pending_owner_ret_only {
+                    let selected_body = if pending_owner_ret_only
+                        || slot_index >= case.recursive_positions.len()
+                    {
                         // This IH is not consumed by the reachable Ret arm;
                         // the Vis arm terminates above before any IH is built.
+                        // A lifted slot runs its host match, never a unit of
+                        // this one's fields.
                         None
                     } else {
                         self.recursive_position_unit_body(
@@ -18386,7 +18445,9 @@ impl<'a> Lowering<'a> {
                             .and_then(|active| active.source_selected_cursor),
                         selected_scope: Some(&selected_scope),
                     };
-                    self.lower_source_machine(builder, body, &case_env, &active_state)?
+                    self.with_lifted_host(Some(&selected_scope), |this| {
+                        this.lower_source_machine(builder, body, &case_env, &active_state)
+                    })?
                 } else if remaining_eliminators.is_empty() {
                     self.lower_expr(builder, body, &case_env)?
                 } else {

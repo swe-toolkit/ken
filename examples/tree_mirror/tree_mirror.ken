@@ -75,7 +75,7 @@ import Capability.System.Resource
 
 import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
 
-import Data.Collections.Derived (list_append, map)
+import Data.Collections.Derived (list_append, map, reverse)
 
 import Data.Filesystem.Metadata (metadata_kind, metadata_mode, metadata_size)
 
@@ -95,17 +95,6 @@ const walk_batch_budget : Nat = mul four (mul four four)
 
 const exclusion_read_budget : Nat =
   Suc (mul four (mul four (mul four (mul four (mul four four)))))
-
-fn reverse_into
-      (element : Type) (items : List element) (reversed : List element)
-    : List element =
-  match items {
-    Nil ↦ reversed;
-    Cons item rest ↦ reverse_into element rest (Cons element item reversed)
-  }
-
-fn reverse (element : Type) (items : List element) : List element =
-  reverse_into element items (Nil element)
 
 fn text (value : String) : Bytes = bytes_encode value
 

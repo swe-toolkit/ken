@@ -110,6 +110,8 @@ import Capability.System.Resource
 
 import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or, bytes_deceq_eq)
 
+import Data.Collections.Derived (reverse)
+
 import Data.Filesystem.Metadata
   (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind, metadata_mode)
 
@@ -314,15 +316,9 @@ proc cp_settled
                   True ↦
                     complain
                       b"cannot combine --target-directory (-t) and --no-target-directory (-T)";
-                  False ↦
-                    cp_into
-                      cap
-                      manner
-                      b"target directory "
-                      into
-                      (turned Bytes operands (Nil Bytes))
+                  False ↦ cp_into cap manner b"target directory " into (reverse Bytes operands)
                 };
-              None ↦ cp_onto_last cap manner exact last (turned Bytes earlier (Nil Bytes))
+              None ↦ cp_onto_last cap manner exact last (reverse Bytes earlier)
             }
         }
   }
@@ -2555,10 +2551,7 @@ proc described_children
     visits [FS] =
   match entries {
     Nil ↦
-      host_pure
-        AFull
-        Listing
-        (Children (merge_sort Child earlier_inode (turned Child seen (Nil Child))));
+      host_pure AFull Listing (Children (merge_sort Child earlier_inode (reverse Child seen)));
     Cons first rest ↦
       match first {
         DirEntry.MkDirEntry name _ ↦
@@ -2605,7 +2598,7 @@ fn inside (directory : Bytes) (name : Bytes) : Bytes =
   }
 
 fn without_final_slashes (path : Bytes) : Bytes =
-  list_to_bytes (turned UInt8 (skip_slashes (backwards path)) (Nil UInt8))
+  list_to_bytes (reverse UInt8 (skip_slashes (backwards path)))
 
 -- The last component, or nothing for a path of slashes only.
 fn base_name (path : Bytes) : Bytes =
@@ -2615,10 +2608,10 @@ fn base_name (path : Bytes) : Bytes =
 fn parent_of (path : Bytes) : Bytes =
   match skip_component (skip_slashes (backwards path)) {
     Nil ↦ b".";
-    Cons slash rest ↦ list_to_bytes (turned UInt8 rest (Nil UInt8))
+    Cons slash rest ↦ list_to_bytes (reverse UInt8 rest)
   }
 
-fn backwards (path : Bytes) : List UInt8 = turned UInt8 (bytes_to_list path) (Nil UInt8)
+fn backwards (path : Bytes) : List UInt8 = reverse UInt8 (bytes_to_list path)
 
 fn skip_slashes (octets : List UInt8) : List UInt8 =
   match octets {
@@ -2661,7 +2654,7 @@ fn ways (octets : List UInt8) (before : List UInt8) : List Bytes =
         47 ↦
           Cons
             Bytes
-            (list_to_bytes (turned UInt8 before (Nil UInt8)))
+            (list_to_bytes (reverse UInt8 before))
             (ways rest (Cons UInt8 first before));
         _ ↦ ways rest (Cons UInt8 first before)
       }
@@ -2682,13 +2675,6 @@ fn names_itself (path : Bytes) : Bool =
     b"" ↦ True;
     b"." ↦ True;
     _ ↦ False
-  }
-
--- The items in reverse order, and then the later ones.
-fn turned (a : Type) (items : List a) (later : List a) : List a =
-  match items {
-    Nil ↦ later;
-    Cons first rest ↦ turned a rest (Cons a first later)
   }
 ```
 

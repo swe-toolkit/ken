@@ -72,7 +72,9 @@ import Core.Classes.LawfulClasses
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.Derived (map)
+import Data.Collections.Derived (map, reverse)
+
+import Data.Collections.List (reverse_onto)
 
 import Data.Filesystem.ApparentUsage
   (Walk,
@@ -176,11 +178,11 @@ fn invocation (argv : List Bytes) : Invocation = scan argv no_choices (Nil Bytes
 -- `operands` holds the operands so far, newest first.
 fn scan (arguments : List Bytes) (chosen : Choices) (operands : List Bytes) : Invocation =
   match arguments {
-    Nil ↦ settled chosen (in_order Bytes operands (Nil Bytes));
+    Nil ↦ settled chosen (reverse Bytes operands);
     Cons first rest ↦
       match argument (bytes_to_list first) {
         Operand ↦ scan rest chosen (Cons Bytes first operands);
-        EndOfOptions ↦ settled chosen (in_order Bytes operands rest);
+        EndOfOptions ↦ settled chosen (reverse_onto Bytes operands rest);
         Bundle letters ↦
           match with_letters letters chosen {
             None ↦ Usage;
@@ -307,13 +309,6 @@ fn or_here (operands : List Bytes) : List Bytes =
   match operands {
     Nil ↦ Cons Bytes (t ".") (Nil Bytes);
     Cons _ _ ↦ operands
-  }
-
--- The items of `newest`, which holds them newest first, in front of `later`.
-fn in_order (a : Type) (newest : List a) (later : List a) : List a =
-  match newest {
-    Nil ↦ later;
-    Cons item older ↦ in_order a older (Cons a item later)
   }
 ```
 
@@ -1363,9 +1358,7 @@ entries (`spec/50-stdlib/91-apparent-usage.md` section 5). `-l` skips it.
   a file of zero bytes without hiding anything or being hidden.
 - **Children are gathered newest first.** `Walk` holds the next sibling in
   each entry, so it is built from the last entry back. The gathered list is
-  already in that order, and `forest` needs no reversal. The operands do, and
-  the catalog's `reverse` appends at every step, so `in_order` reverses with
-  an accumulator.
+  already in that order, and `forest` needs no reversal. Only the operands do.
 - **`file_metadata` decides, not `DirEntry`.** The kind in a `DirEntry` would
   save nothing: every entry needs its size and identity, and an operand has
   no `DirEntry`.
