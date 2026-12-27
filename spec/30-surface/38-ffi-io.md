@@ -3847,6 +3847,55 @@ or postulate.
 [native signal lowering]:
   ../../crates/ken-runtime/src/cranelift_backend/lowering/effects.rs
 
+### 1.17 Host system facts
+
+`Capability.System.Host` provides three independent operations for reading
+facts about the host system and the calling process:
+
+```text
+proc system_names (a : Auth)
+  : HostIO a (Result IOError SystemNames) visits [System]
+proc system_processors (a : Auth)
+  : HostIO a (Result IOError SystemProcessors) visits [System]
+proc process_identity (a : Auth)
+  : HostIO a (Result IOError ProcessIdentity) visits [System]
+```
+
+Each successful answer has one scoped constructor. The table lists the
+fields in constructor order, including their types.
+
+| Answer constructor | Fields, in order |
+|---|---|
+| `SystemNames.MkSystemNames` | System name, node name, release, version, machine; five `Bytes` fields. |
+| `SystemProcessors.MkSystemProcessors` | Processors the calling thread may run on, then processors configured on the system; two `Int` counts. |
+| `ProcessIdentity.MkProcessIdentity` | Real user ID, effective user ID, real group ID, effective group ID (four `Int` values), then supplementary group IDs (`List Int`) in the order supplied by the system. |
+
+The three types are checked floor families; source names their constructors
+only through the qualified paths above. The catalog module has one reader
+per field with a checked law that the reader returns that field.
+
+The names come from `uname`. Each field contains the octets up to, but not
+including, the first zero; the host does not decode them. Processor counts
+come from the calling thread's affinity mask and the configured processor
+count (`sysconf(_SC_NPROCESSORS_CONF)` on Linux), respectively. A configured
+count below one gives `Err IOError.Unsupported`. The identity fields are
+numeric IDs, not names resolved from them; saved user and group IDs are
+not part of the answer.
+
+Each call reads its own fact anew. Neither lane keeps answers across calls
+or substitutes values collected at admission. A system call failure gives
+`Err` with the system's error mapped to `IOError`; it never gives a partial
+answer or a fabricated value in `Ok`. These operations take no path or
+resource and return neither `FileError` nor `ResourceError`.
+
+The `System` family is ambient (§36 §2.5). Its host operations are
+`SystemNames` (`0x0A01`), `SystemProcessors` (`0x0A02`) and `SystemIdentity`
+(`0x0A03`), in that order. Their constructors are appended to `FSOp` but
+carry no `Cap` argument; the `System` label uses that existing carrier
+without extending `AmbientOp` or granting filesystem authority. The label
+shows that a program asks for a system fact, not what the program does with
+the answer. Neither the operation nor its reply grants a capability.
+
 ## 2. The FFI surface — the `foreign` declaration
 
 A **`foreign`** declaration binds a Ken name to an external (C-ABI) symbol,

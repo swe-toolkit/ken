@@ -697,6 +697,11 @@ The source `using c : Cap E` (§3), or another written capability parameter,
 names the authority; an effect action without authority in scope is refused
 (§7.3). The elaborated telescope retains the written parameter order.
 
+`System` is an ambient host effect label (§38 §1.17). Host admission grants
+it alongside `Clock` without a capability declaration. Its operations take
+no `Cap` argument, but calls still contribute `System` to the effect row
+and are subject to the escape check (§1.4).
+
 The result translation distinguishes the declared result type **after weak-head
 normalization**. The following are denotations, not new kernel forms:
 
@@ -765,9 +770,10 @@ proc g (x : A) : B visits [FS, Console] ⤳  g↓ : ⟦A⟧ → IO ⟦B⟧
 ```
 
 Both rows remain declared upper bounds. In a free proc without that
-capability, returning or sequencing an FS-family action is refused; the
-row alone cannot license it. This leaves the measured `[FS]`-only
-non-tree procs' core types unchanged. The mixed `[FS, Clock]` `setup`
+capability, returning or sequencing an action that requires an FS
+capability is refused; the row alone cannot license it. This leaves the
+measured `[FS]`-only non-tree procs' core types unchanged. The mixed
+`[FS, Clock]` `setup`
 gains a Clock tree in the separate FS-row-and-arrow build, not in this
 Spec child. The authority
 and result rules use ordinary Π and the existing `ITree` eliminator;
@@ -944,11 +950,11 @@ A `space` with cells `(c₁ : T₁) … (c_m : T_m)` desugars to:
   `State S`.
 
 A space name must not be a host effect label, whether a host-family label
-(`Console`, `Clock`, `Entropy`, `FS`, `Process`) or a host-operation label
-(such as `FsOpen`). Because rows compare labels by name, such a space
-would be charged or discharged as that host effect; the declaration is
-refused, keeping §1.1's declared effects and space labels disjoint by
-construction.
+(`Console`, `Clock`, `Entropy`, `FS`, `Process`, `System`) or a
+host-operation label (such as `FsOpen`). Because rows compare labels by
+name, such a space would be charged or discharged as that host effect;
+the declaration is refused, keeping §1.1's declared effects and space
+labels disjoint by construction.
 
 Cell access elaborates (cell `cᵢ` is component `i` of `S`):
 
