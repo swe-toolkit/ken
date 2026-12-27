@@ -1,0 +1,2412 @@
+# What GNU cut 9.7 gave with LC_ALL=C, in a folder with these files. `file NAME TIMES TEXT` is TEXT
+# so many times. `d` is a folder, `loop` a link to itself and `link` one to `f`.
+file f 1 a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2
+file b 1 abcdefgh\nij\n\nklmnop
+file t 1 a\tb\tc\n1\t2\n
+file z 1 a:b\x00c:d\x00e
+file g 1 x:y:z\n
+file u 1 \xc3\xa9\xc3\xa8:u\n
+file c 1 :\n
+file e 1 
+file n 1 a:b
+file m 1 a::b:::c\n
+file one 1 a\n
+file two 1 a\nb\n
+file bare 1 a\nb
+file gap 1 a\n\nb\n\n
+file empty 1 \n
+file cr 1 a:\x0d\nb\x0d\n
+file sp\sace 1 q\n
+file it's 1 q\n
+file no\nline 1 q\n
+file -x 1 q:r\n
+file lines4000 1000 abc\n
+file lines4096 1024 abc\n
+file lines4100 1025 abc\n
+file lines200 50 abc\n
+file long 2000 ab:c
+== fields
+$ -d: -f 1 f
+out a\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ -d: -f 2 f
+out b\nno\sdelimiter\nx\n\n1\n
+exit 0
+$ -d: -f 1,3 f
+out a:c\nno\sdelimiter\n:\n\nlast:2\n
+exit 0
+$ -d: -f 3,1 f
+out a:c\nno\sdelimiter\n:\n\nlast:2\n
+exit 0
+$ -d: -f 1- f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d: -f 2- f
+out b:c:d\nno\sdelimiter\nx::y:\n\n1:2\n
+exit 0
+$ -d: -f -2 f
+out a:b\nno\sdelimiter\n:x\n\nlast:1\n
+exit 0
+$ -d: -f 2-3 f
+out b:c\nno\sdelimiter\nx:\n\n1:2\n
+exit 0
+$ -d: -f 1-2,2-3 f
+out a:b:c\nno\sdelimiter\n:x:\n\nlast:1:2\n
+exit 0
+$ -d: -f 5 f
+out \nno\sdelimiter\n\n\n\n
+exit 0
+$ -d: -f 99 f
+out \nno\sdelimiter\n\n\n\n
+exit 0
+$ -d: -f 1,1 f
+out a\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ -d: -f 1\s3 f
+out a:c\nno\sdelimiter\n:\n\nlast:2\n
+exit 0
+$ -d: -f 1\t2 f
+out a:b\nno\sdelimiter\n:x\n\nlast:1\n
+exit 0
+$ -d: -f 2-,1 f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d: -f 3-,2- f
+out b:c:d\nno\sdelimiter\nx::y:\n\n1:2\n
+exit 0
+$ -d: -f 1-1 f
+out a\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ -d: -f 4294967296 f
+out \nno\sdelimiter\n\n\n\n
+exit 0
+$ -d: -f 18446744073709551614 f
+out \nno\sdelimiter\n\n\n\n
+exit 0
+$ -d: -f 18446744073709551614- f
+out \nno\sdelimiter\n\n\n\n
+exit 0
+$ -d: -f 1-18446744073709551614 f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d: -f -18446744073709551614 f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d: -f 0001 f
+out a\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ -d: -f 01-02 f
+out a:b\nno\sdelimiter\n:x\n\nlast:1\n
+exit 0
+$ -d: -f 000000000000000000000000003 f
+out c\nno\sdelimiter\n\n\n2\n
+exit 0
+$ -d: -f 1-3\s5 f
+out a:b:c\nno\sdelimiter\n:x::\n\nlast:1:2\n
+exit 0
+$ -d: -f 1,2,3- f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d: -f 1\s-2 f
+out a:b\nno\sdelimiter\n:x\n\nlast:1\n
+exit 0
+$ -d: -f 4,2,3,1,2 f
+out a:b:c:d\nno\sdelimiter\n:x::y\n\nlast:1:2\n
+exit 0
+$ -d: -s -f1 f
+out a\n\nlast\n
+exit 0
+$ -d: -s -f 9 f
+out \n\n\n
+exit 0
+$ -d: --complement -f 2 f
+out a:c:d\nno\sdelimiter\n::y:\n\nlast:2\n
+exit 0
+$ -d: --complement -s -f 1- f
+out \n\n\n
+exit 0
+$ -d: --complement -f 1- f
+out \nno\sdelimiter\n\n\n\n
+exit 0
+$ -d: --complement -f 1,3 f
+out b:d\nno\sdelimiter\nx:y:\n\n1\n
+exit 0
+$ -d: --output-delimiter=XY -f 1,3 f
+out aXYc\nno\sdelimiter\nXY\n\nlastXY2\n
+exit 0
+$ -d: --output-delimiter= -f 1,3 f
+out a\x00c\nno\sdelimiter\n\x00\n\nlast\x002\n
+exit 0
+$ -d: --output-delimiter XY -f 1-3 f
+out aXYbXYc\nno\sdelimiter\nXYxXY\n\nlastXY1XY2\n
+exit 0
+$ -d: --output-d=+ -f 1,2 f
+out a+b\nno\sdelimiter\n+x\n\nlast+1\n
+exit 0
+$ -d: --complement --output-delimiter=-- -f 2 f
+out a--c--d\nno\sdelimiter\n----y--\n\nlast--2\n
+exit 0
+$ -d: -s --output-delimiter=\n -f 1- f
+out a\nb\nc\nd\n\nx\n\ny\n\nlast\n1\n2\n
+exit 0
+$ -f 1 t
+out a\n1\n
+exit 0
+$ -f 2- t
+out b\tc\n2\n
+exit 0
+$ -f 1 f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d "" -f 1 f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d "" -f1 z
+out a:b\n
+exit 0
+$ -d "" -f2 z
+out c:d\n
+exit 0
+$ -d: -d, -f1 f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d, -d: -f1 f
+out a\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ -d: -f 2 c
+out \n
+exit 0
+$ -d: -f 1,2 c
+out :\n
+exit 0
+$ -d: -f 1 e
+exit 0
+$ -d: -f1 n
+out a\n
+exit 0
+$ -d: -f3 n
+out \n
+exit 0
+$ -d: -f 2,4 m
+out :\n
+exit 0
+$ -d: -f1- m
+out a::b:::c\n
+exit 0
+$ -d: -f3,5,6 m
+out b::c\n
+exit 0
+$ -d \s -f 1 f
+out a:b:c:d\nno\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d\s -f2 f
+out a:b:c:d\ndelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d ' -f1 f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d: -f1,2 cr
+out a:\x0d\nb\x0d\n
+exit 0
+$ -d: -s -f2 cr
+out \x0d\n
+exit 0
+$ -d \xc3 -f1,2 u
+out \xc3\xa9\n
+exit 0
+$ -d\\ -f1 f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -da -f2 f
+out :b:c:d\nno\sdelimiter\n:x::y:\n\nst:1:2\n
+exit 0
+$ -d: -f1
+in a
+out a\n
+exit 0
+$ -d: -sf2
+in a
+exit 0
+$ -d: -f1,2
+in a
+out a\n
+exit 0
+$ -d: -f3
+in a
+out a\n
+exit 0
+$ -d: -f1
+in a:
+out a\n
+exit 0
+$ -d: -sf2
+in a:
+out \n
+exit 0
+$ -d: -f1,2
+in a:
+out a:\n
+exit 0
+$ -d: -f3
+in a:
+out \n
+exit 0
+$ -d: -f1
+in :
+out \n
+exit 0
+$ -d: -sf2
+in :
+out \n
+exit 0
+$ -d: -f1,2
+in :
+out :\n
+exit 0
+$ -d: -f3
+in :
+out \n
+exit 0
+$ -d: -f1
+in a:b
+out a\n
+exit 0
+$ -d: -sf2
+in a:b
+out b\n
+exit 0
+$ -d: -f1,2
+in a:b
+out a:b\n
+exit 0
+$ -d: -f3
+in a:b
+out \n
+exit 0
+$ -d: -f1
+in a:\n
+out a\n
+exit 0
+$ -d: -sf2
+in a:\n
+out \n
+exit 0
+$ -d: -f1,2
+in a:\n
+out a:\n
+exit 0
+$ -d: -f3
+in a:\n
+out \n
+exit 0
+$ -d: -f1
+in :\n
+out \n
+exit 0
+$ -d: -sf2
+in :\n
+out \n
+exit 0
+$ -d: -f1,2
+in :\n
+out :\n
+exit 0
+$ -d: -f3
+in :\n
+out \n
+exit 0
+$ -d: -f1
+in :b
+out \n
+exit 0
+$ -d: -sf2
+in :b
+out b\n
+exit 0
+$ -d: -f1,2
+in :b
+out :b\n
+exit 0
+$ -d: -f3
+in :b
+out \n
+exit 0
+$ -d: -f1
+in \n:
+out \n\n
+exit 0
+$ -d: -sf2
+in \n:
+out \n
+exit 0
+$ -d: -f1,2
+in \n:
+out \n:\n
+exit 0
+$ -d: -f3
+in \n:
+out \n\n
+exit 0
+$ -d: -f1
+in a\n
+out a\n
+exit 0
+$ -d: -sf2
+in a\n
+exit 0
+$ -d: -f1,2
+in a\n
+out a\n
+exit 0
+$ -d: -f3
+in a\n
+out a\n
+exit 0
+$ -d: -f1
+in ::
+out \n
+exit 0
+$ -d: -sf2
+in ::
+out \n
+exit 0
+$ -d: -f1,2
+in ::
+out :\n
+exit 0
+$ -d: -f3
+in ::
+out \n
+exit 0
+$ -d: -f1
+in a\n\n
+out a\n\n
+exit 0
+$ -d: -sf2
+in a\n\n
+exit 0
+$ -d: -f1,2
+in a\n\n
+out a\n\n
+exit 0
+$ -d: -f3
+in a\n\n
+out a\n\n
+exit 0
+$ -d: -f1
+in \n\n
+out \n\n
+exit 0
+$ -d: -sf2
+in \n\n
+exit 0
+$ -d: -f1,2
+in \n\n
+out \n\n
+exit 0
+$ -d: -f3
+in \n\n
+out \n\n
+exit 0
+== lines as fields
+$ -d \n -f1 e
+exit 0
+$ -d \n -f2 e
+exit 0
+$ -d \n -f1- e
+exit 0
+$ -d \n -sf1 e
+exit 0
+$ -d \n -sf2 e
+exit 0
+$ -d \n -sf3 e
+exit 0
+$ -d \n -sf2- --output-delimiter=X e
+exit 0
+$ -d \n -s --complement -f1 e
+exit 0
+$ -d \n --complement -f2 e
+exit 0
+$ -d \n -f1 empty
+out \n
+exit 0
+$ -d \n -f2 empty
+out \n
+exit 0
+$ -d \n -f1- empty
+out \n
+exit 0
+$ -d \n -sf1 empty
+out \n
+exit 0
+$ -d \n -sf2 empty
+exit 0
+$ -d \n -sf3 empty
+exit 0
+$ -d \n -sf2- --output-delimiter=X empty
+exit 0
+$ -d \n -s --complement -f1 empty
+exit 0
+$ -d \n --complement -f2 empty
+out \n
+exit 0
+$ -d \n -f1 one
+out a\n
+exit 0
+$ -d \n -f2 one
+out \n
+exit 0
+$ -d \n -f1- one
+out a\n
+exit 0
+$ -d \n -sf1 one
+out a\n
+exit 0
+$ -d \n -sf2 one
+exit 0
+$ -d \n -sf3 one
+exit 0
+$ -d \n -sf2- --output-delimiter=X one
+exit 0
+$ -d \n -s --complement -f1 one
+exit 0
+$ -d \n --complement -f2 one
+out a\n
+exit 0
+$ -d \n -f1 two
+out a\n
+exit 0
+$ -d \n -f2 two
+out b\n
+exit 0
+$ -d \n -f1- two
+out a\nb\n
+exit 0
+$ -d \n -sf1 two
+out a\n
+exit 0
+$ -d \n -sf2 two
+out b\n
+exit 0
+$ -d \n -sf3 two
+out \n
+exit 0
+$ -d \n -sf2- --output-delimiter=X two
+out b\n
+exit 0
+$ -d \n -s --complement -f1 two
+out b\n
+exit 0
+$ -d \n --complement -f2 two
+out a\n
+exit 0
+$ -d \n -f1 bare
+out a\n
+exit 0
+$ -d \n -f2 bare
+out b\n
+exit 0
+$ -d \n -f1- bare
+out a\nb\n
+exit 0
+$ -d \n -sf1 bare
+out a\n
+exit 0
+$ -d \n -sf2 bare
+out b\n
+exit 0
+$ -d \n -sf3 bare
+out \n
+exit 0
+$ -d \n -sf2- --output-delimiter=X bare
+out b\n
+exit 0
+$ -d \n -s --complement -f1 bare
+out b\n
+exit 0
+$ -d \n --complement -f2 bare
+out a\n
+exit 0
+$ -d \n -f1 gap
+out a\n
+exit 0
+$ -d \n -f2 gap
+out \n
+exit 0
+$ -d \n -f1- gap
+out a\n\nb\n\n
+exit 0
+$ -d \n -sf1 gap
+out a\n
+exit 0
+$ -d \n -sf2 gap
+out \n
+exit 0
+$ -d \n -sf3 gap
+out b\n
+exit 0
+$ -d \n -sf2- --output-delimiter=X gap
+out XbX\n
+exit 0
+$ -d \n -s --complement -f1 gap
+out \nb\n\n
+exit 0
+$ -d \n --complement -f2 gap
+out a\nb\n\n
+exit 0
+$ -d \n -f1 f
+out a:b:c:d\n
+exit 0
+$ -d \n -f2 f
+out no\sdelimiter\n
+exit 0
+$ -d \n -f1- f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d \n -sf1 f
+out a:b:c:d\n
+exit 0
+$ -d \n -sf2 f
+out no\sdelimiter\n
+exit 0
+$ -d \n -sf3 f
+out :x::y:\n
+exit 0
+$ -d \n -sf2- --output-delimiter=X f
+out no\sdelimiterX:x::y:XXlast:1:2\n
+exit 0
+$ -d \n -s --complement -f1 f
+out no\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d \n --complement -f2 f
+out a:b:c:d\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d \n -f1 g
+out x:y:z\n
+exit 0
+$ -d \n -f2 g
+out \n
+exit 0
+$ -d \n -f1- g
+out x:y:z\n
+exit 0
+$ -d \n -sf1 g
+out x:y:z\n
+exit 0
+$ -d \n -sf2 g
+exit 0
+$ -d \n -sf3 g
+exit 0
+$ -d \n -sf2- --output-delimiter=X g
+exit 0
+$ -d \n -s --complement -f1 g
+exit 0
+$ -d \n --complement -f2 g
+out x:y:z\n
+exit 0
+$ -d \n -f 1 one two
+out a\na\n
+exit 0
+$ -d \n -sf 2 one two
+out b\n
+exit 0
+$ -d \n -f2- two gap one
+out b\n\nb\n\n\n
+exit 0
+$ -d \n -z -f 1 f
+out a:b:c:d\x00
+exit 0
+$ -d \n -z -f 2 f
+out no\sdelimiter\x00
+exit 0
+$ -d \n --output-delimiter= -f1,2 two
+out a\x00b\n
+exit 0
+$ -d \n -f3,1 f
+out a:b:c:d\n:x::y:\n
+exit 0
+$ -z -d "" -f1
+in a\x00b\x00
+out a\x00
+exit 0
+$ -z -d "" -sf2
+in a\x00b\x00
+out b\x00
+exit 0
+$ -z -d "" -f1-
+in a\x00b\x00
+out a\x00b\x00
+exit 0
+$ -z -d "" -sf3
+in a\x00b\x00
+out \x00
+exit 0
+$ -z -d "" -f1
+in a\x00b
+out a\x00
+exit 0
+$ -z -d "" -sf2
+in a\x00b
+out b\x00
+exit 0
+$ -z -d "" -f1-
+in a\x00b
+out a\x00b\x00
+exit 0
+$ -z -d "" -sf3
+in a\x00b
+out \x00
+exit 0
+$ -z -d "" -f1
+in a\x00
+out a\x00
+exit 0
+$ -z -d "" -sf2
+in a\x00
+exit 0
+$ -z -d "" -f1-
+in a\x00
+out a\x00
+exit 0
+$ -z -d "" -sf3
+in a\x00
+exit 0
+$ -z -d "" -f1
+in a
+out a\x00
+exit 0
+$ -z -d "" -sf2
+in a
+exit 0
+$ -z -d "" -f1-
+in a
+out a\x00
+exit 0
+$ -z -d "" -sf3
+in a
+exit 0
+$ -z -d "" -f1
+in \x00
+out \x00
+exit 0
+$ -z -d "" -sf2
+in \x00
+exit 0
+$ -z -d "" -f1-
+in \x00
+out \x00
+exit 0
+$ -z -d "" -sf3
+in \x00
+exit 0
+$ -z -d "" -f1
+in 
+exit 0
+$ -z -d "" -sf2
+in 
+exit 0
+$ -z -d "" -f1-
+in 
+exit 0
+$ -z -d "" -sf3
+in 
+exit 0
+== octets
+$ -b 1 b
+out a\ni\n\nk\n
+exit 0
+$ -b 2-3 b
+out bc\nj\n\nlm\n
+exit 0
+$ -b 3- b
+out cdefgh\n\n\nmnop\n
+exit 0
+$ -b 1,3 b
+out ac\ni\n\nkm\n
+exit 0
+$ -b 3,1 b
+out ac\ni\n\nkm\n
+exit 0
+$ -b 100 b
+out \n\n\n\n
+exit 0
+$ -b -2 b
+out ab\nij\n\nkl\n
+exit 0
+$ -b 1- b
+out abcdefgh\nij\n\nklmnop\n
+exit 0
+$ -b 18446744073709551614 b
+out \n\n\n\n
+exit 0
+$ -b 1-2,4-5 b
+out abde\nij\n\nklno\n
+exit 0
+$ -b 8 b
+out h\n\n\n\n
+exit 0
+$ -b 9 b
+out \n\n\n\n
+exit 0
+$ -b 1-18446744073709551614 b
+out abcdefgh\nij\n\nklmnop\n
+exit 0
+$ -b 2\s4\t6 b
+out bdf\nj\n\nlnp\n
+exit 0
+$ -c 1,3 b
+out ac\ni\n\nkm\n
+exit 0
+$ -c 3- b
+out cdefgh\n\n\nmnop\n
+exit 0
+$ -c 2-3,1 b
+out abc\nij\n\nklm\n
+exit 0
+$ -n -b 1-2 u
+out \xc3\xa9\n
+exit 0
+$ -b 1 u
+out \xc3\n
+exit 0
+$ -c 1 u
+out \xc3\n
+exit 0
+$ -c 2-4 u
+out \xa9\xc3\xa8\n
+exit 0
+$ --complement -b 2-3 b
+out adefgh\ni\n\nknop\n
+exit 0
+$ --complement -c 1- b
+out \n\n\n\n
+exit 0
+$ --complement -b 100 b
+out abcdefgh\nij\n\nklmnop\n
+exit 0
+$ -b1-2 b
+out ab\nij\n\nkl\n
+exit 0
+$ -b 1 e
+exit 0
+$ -b 1- n
+out a:b\n
+exit 0
+$ -nb1 b
+out a\ni\n\nk\n
+exit 0
+$ -b1 cr
+out a\nb\n
+exit 0
+$ -b2 f f
+out :\no\nx\n\na\n:\no\nx\n\na\n
+exit 0
+$ -b 1 b n b
+out a\ni\n\nk\na\na\ni\n\nk\n
+exit 0
+$ --output-delimiter=- -b 1,3 b
+out a-c\ni\n\nk-m\n
+exit 0
+$ --output-delimiter=- -b 1-2,4-5 b
+out ab-de\nij\n\nkl-no\n
+exit 0
+$ --output-delimiter=- -b 1-3,2-5 b
+out abcde\nij\n\nklmno\n
+exit 0
+$ --output-delimiter=- -b 1-2,3-4 b
+out ab-cd\nij\n\nkl-mn\n
+exit 0
+$ --output-delimiter=- -b 3-4,1-2 b
+out ab-cd\nij\n\nkl-mn\n
+exit 0
+$ --output-delimiter=- -b 1-2,3-4,2-3 b
+out abcd\nij\n\nklmn\n
+exit 0
+$ --output-delimiter=- -b 3-,1 b
+out a-cdefgh\ni\n\nk-mnop\n
+exit 0
+$ --output-delimiter=- -b 1-1,2 b
+out a-b\ni-j\n\nk-l\n
+exit 0
+$ --output-delimiter=- -b 1,2,3 b
+out a-b-c\ni-j\n\nk-l-m\n
+exit 0
+$ --output-delimiter=- -b 2,2 b
+out b\nj\n\nl\n
+exit 0
+$ --output-delimiter=- -b 1-4,2-3,5 b
+out abcd-e\nij\n\nklmn-o\n
+exit 0
+$ --output-delimiter=- -b 5-,4 b
+out d-efgh\n\n\nn-op\n
+exit 0
+$ --output-delimiter=- -b 1-2,2-3,3-4 b
+out abcd\nij\n\nklmn\n
+exit 0
+$ --output-delimiter=- -b -3,6- b
+out abc-fgh\nij\n\nklm-p\n
+exit 0
+$ --output-delimiter=XY -b 1,3 b
+out aXYc\ni\n\nkXYm\n
+exit 0
+$ --output-delimiter=XY -b 1-2,3-4 b
+out abXYcd\nij\n\nklXYmn\n
+exit 0
+$ --output-delimiter= -b 1,3 b
+out a\x00c\ni\n\nk\x00m\n
+exit 0
+$ --output-delimiter= -b 1-2,3-4 b
+out ab\x00cd\nij\n\nkl\x00mn\n
+exit 0
+$ --output-delimiter=- --complement -c 3 b
+out ab-defgh\nij\n\nkl-nop\n
+exit 0
+$ --output-delimiter=- --complement -c 2-3,5 b
+out a-d-fgh\ni\n\nk-n-p\n
+exit 0
+$ --output-delimiter=- --complement -c 1 b
+out bcdefgh\nj\n\nlmnop\n
+exit 0
+$ --output-delimiter=- --complement -c 2,4 b
+out a-c-efgh\ni\n\nk-m-op\n
+exit 0
+$ --output-delimiter=- --complement -c 1-2,3-4 b
+out efgh\n\n\nop\n
+exit 0
+$ --output-delimiter=- --complement -c 3- b
+out ab\nij\n\nkl\n
+exit 0
+$ --output-delimiter=- --complement -c 8,1 b
+out bcdefg\nj\n\nlmnop\n
+exit 0
+$ --output-delimiter=- --complement -c 5-6,2 b
+out a-cd-gh\ni\n\nk-mn\n
+exit 0
+$ --output-delimiter=a --output-delimiter=b -b1,2 f
+out ab:\nnbo\n:bx\n\nlba\n
+exit 0
+$ --output-delimiter=\n -b1,2 f
+out a\n:\nn\no\n:\nx\n\nl\na\n
+exit 0
+$ -b1
+in a
+out a\n
+exit 0
+$ -b2
+in a
+out \n
+exit 0
+$ -b1
+in a\n
+out a\n
+exit 0
+$ -b2
+in a\n
+out \n
+exit 0
+$ -b1
+in ab\n\ncd
+out a\n\nc\n
+exit 0
+$ -b2
+in ab\n\ncd
+out b\n\nd\n
+exit 0
+$ -b1
+in \n
+out \n
+exit 0
+$ -b2
+in \n
+out \n
+exit 0
+== zero
+$ -z -d: -f 1 z
+out a\x00c\x00e\x00
+exit 0
+$ -z -d: -f 2 z
+out b\x00d\x00e\x00
+exit 0
+$ -z -b 1 z
+out a\x00c\x00e\x00
+exit 0
+$ -z -d: -f1 f
+out a\x00
+exit 0
+$ -zd "" -f1 z
+out a:b\x00
+exit 0
+$ --zero-terminated -d: -s -f1 z
+out a\x00c\x00
+exit 0
+$ -z -z -f1 f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\x00
+exit 0
+$ -zb1,3 --output-delimiter=_ z
+out a_b\x00c_d\x00e\x00
+exit 0
+$ -z -f1 e
+exit 0
+$ -szf1 -d: z z
+out a\x00c\x00a\x00c\x00
+exit 0
+$ --complement -zb1 f
+out :b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\x00
+exit 0
+$ -z -d: -f1
+in a:
+out a\x00
+exit 0
+$ -z -d: -f2
+in a:
+exit 0
+$ -z -d: -f1,2
+in a:
+out a:\x00
+exit 0
+$ -z -d: -sf1
+in a:
+out a
+exit 0
+$ -z -d: -sf2
+in a:
+out \x00
+exit 0
+$ -z -d: -sf1,2
+in a:
+out a:
+exit 0
+$ -z -d: -s --complement -f1
+in a:
+out \x00
+exit 0
+$ -z -d: -f1
+in :
+out \x00
+exit 0
+$ -z -d: -f2
+in :
+exit 0
+$ -z -d: -f1,2
+in :
+out :\x00
+exit 0
+$ -z -d: -sf1
+in :
+exit 0
+$ -z -d: -sf2
+in :
+out \x00
+exit 0
+$ -z -d: -sf1,2
+in :
+out :
+exit 0
+$ -z -d: -s --complement -f1
+in :
+out \x00
+exit 0
+$ -z -d: -f1
+in a:b:
+out a\x00
+exit 0
+$ -z -d: -f2
+in a:b:
+out b\x00
+exit 0
+$ -z -d: -f1,2
+in a:b:
+out a:b\x00
+exit 0
+$ -z -d: -sf1
+in a:b:
+out a\x00
+exit 0
+$ -z -d: -sf2
+in a:b:
+out b\x00
+exit 0
+$ -z -d: -sf1,2
+in a:b:
+out a:b\x00
+exit 0
+$ -z -d: -s --complement -f1
+in a:b:
+out b:\x00
+exit 0
+$ -z -d: -f1
+in x\x00a:
+out x\x00a\x00
+exit 0
+$ -z -d: -f2
+in x\x00a:
+out x\x00
+exit 0
+$ -z -d: -f1,2
+in x\x00a:
+out x\x00a:\x00
+exit 0
+$ -z -d: -sf1
+in x\x00a:
+out a
+exit 0
+$ -z -d: -sf2
+in x\x00a:
+out \x00
+exit 0
+$ -z -d: -sf1,2
+in x\x00a:
+out a:
+exit 0
+$ -z -d: -s --complement -f1
+in x\x00a:
+out \x00
+exit 0
+$ -z -d: -f1
+in x:y\x00a:
+out x\x00a\x00
+exit 0
+$ -z -d: -f2
+in x:y\x00a:
+out y\x00
+exit 0
+$ -z -d: -f1,2
+in x:y\x00a:
+out x:y\x00a:\x00
+exit 0
+$ -z -d: -sf1
+in x:y\x00a:
+out x\x00a
+exit 0
+$ -z -d: -sf2
+in x:y\x00a:
+out y\x00\x00
+exit 0
+$ -z -d: -sf1,2
+in x:y\x00a:
+out x:y\x00a:
+exit 0
+$ -z -d: -s --complement -f1
+in x:y\x00a:
+out y\x00\x00
+exit 0
+$ -z -d: -f1
+in a:\x00
+out a\x00
+exit 0
+$ -z -d: -f2
+in a:\x00
+out \x00
+exit 0
+$ -z -d: -f1,2
+in a:\x00
+out a:\x00
+exit 0
+$ -z -d: -sf1
+in a:\x00
+out a\x00
+exit 0
+$ -z -d: -sf2
+in a:\x00
+out \x00
+exit 0
+$ -z -d: -sf1,2
+in a:\x00
+out a:\x00
+exit 0
+$ -z -d: -s --complement -f1
+in a:\x00
+out \x00
+exit 0
+== operands
+$ -d: -f1 f g
+out a\nno\sdelimiter\n\n\nlast\nx\n
+exit 0
+$ -d: -f1 nofile f
+out a\nno\sdelimiter\n\n\nlast\n
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+$ -d: -f1 d f
+out a\nno\sdelimiter\n\n\nlast\n
+! cut:\sd:\sIs\sa\sdirectory
+exit 1
+$ -d: -f1 f nofile g
+out a\nno\sdelimiter\n\n\nlast\nx\n
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+$ -b1 d
+! cut:\sd:\sIs\sa\sdirectory
+exit 1
+$ -d: -f1 n g
+out a\nx\n
+exit 0
+$ -d: -f1 it's nofile's
+out q\n
+! cut:\s"nofile's":\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+$ -d: -f1 ""
+! cut:\s'':\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+$ -d: -f1 g/x
+! cut:\sg/x:\sNot\sa\sdirectory
+exit 1
+$ -d: -f1 g -
+out x\n
+exit 0
+$ -f1 loop f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+! cut:\sloop:\sToo\smany\slevels\sof\ssymbolic\slinks
+exit 1
+$ -f1 sp\sace no\ssuch no\nline no\nfile a"b x\\y a$b
+out q\nq\n
+! cut:\s'no\ssuch':\sNo\ssuch\sfile\sor\sdirectory
+! cut:\s'no'$'\\n''file':\sNo\ssuch\sfile\sor\sdirectory
+! cut:\s'a"b':\sNo\ssuch\sfile\sor\sdirectory
+! cut:\s'x\\y':\sNo\ssuch\sfile\sor\sdirectory
+! cut:\s'a$b':\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+$ -f1 d/
+! cut:\sd/:\sIs\sa\sdirectory
+exit 1
+$ -f1 f/
+! cut:\sf/:\sNot\sa\sdirectory
+exit 1
+$ -f1 ./f -d:
+out a\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ -f1 link
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -f1 -- -x
+out q:r\n
+exit 0
+$ -f1 -- nofile
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+$ -f1 -- -- -x
+out q:r\n
+! cut:\s--:\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+$ -f1 -x
+! cut:\sinvalid\soption\s--\s'x'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f1 f - f d f
+out a\nno\sdelimiter\n\n\nlast\na\nno\sdelimiter\n\n\nlast\na\nno\sdelimiter\n\n\nlast\n
+! cut:\sd:\sIs\sa\sdirectory
+exit 1
+$ -b1 nofile/x d/nofile f
+out a\nn\n:\n\nl\n
+! cut:\snofile/x:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\sd/nofile:\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+$ -d: -f1
+in p:q\nr:s
+out p\nr\n
+exit 0
+$ -d: -f1 -
+in p:q\nr:s
+out p\nr\n
+exit 0
+$ -d: -f1 g - f
+in p:q\nr:s
+out x\np\nr\na\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ -d: -f1 - -
+in p:q\nr:s
+out p\nr\n
+exit 0
+$ -b2
+in p:q\nr:s
+out :\n:\n
+exit 0
+$ -d: -f2 - n -
+in p:q\nr:s
+out q\ns\nb\n
+exit 0
+$ -d: -f1 -- - g
+in p:q\nr:s
+out p\nr\nx\n
+exit 0
+$ -b1
+in a\x0d\nb\x0d\n
+out a\nb\n
+exit 0
+$ -b2
+in x
+out \n
+exit 0
+$ -f1
+in 
+exit 0
+$ -f1
+in \n\n
+out \n\n
+exit 0
+$ -s -f1
+in \n\n
+exit 0
+$ -b1
+folder
+! cut:\s-:\sIs\sa\sdirectory
+exit 1
+$ -b1 - f
+folder
+out a\nn\n:\n\nl\n
+! cut:\s-:\sIs\sa\sdirectory
+exit 1
+$ -b1 - -
+folder
+! cut:\s-:\sIs\sa\sdirectory
+! cut:\s-:\sIs\sa\sdirectory
+exit 1
+$ -sf1 f -
+folder
+! cut:\s-:\sIs\sa\sdirectory
+exit 1
+$ -b1
+reset a:b\nc:d
+out a\nc\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -f1
+reset a:b\nc:d
+out a:b\nc:d\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -sf1
+reset a:b\nc:d
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -d: -f1
+reset a:b\nc:d
+out a\nc\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -d: -f1,2
+reset a:b\nc:d
+out a:b\nc:d\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -d \n -f1-
+reset a:b\nc:d
+out a:b\nc:d\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -d: -f1 - g
+reset a:b\nc:d
+out a\nc\nx\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -d: --complement -f1
+reset a:b\nc:d
+out b\nd\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -d: -f1,2
+reset a:
+out a:\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -b1
+reset a\n
+out a\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -b1 - -
+reset ab
+out a\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+$ -d \n -sf2
+reset a\n
+! cut:\s-:\sConnection\sreset\sby\speer
+exit 1
+== lists
+$ -d: -f 1\s\s3 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f \s1 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1, f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f ,1 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f "" f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f , f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f - f
+! cut:\sinvalid\srange\swith\sno\sendpoint:\s-
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 0 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 0-2 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 3-2 f
+! cut:\sinvalid\sdecreasing\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 2-1 f
+! cut:\sinvalid\sdecreasing\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-2-3 f
+! cut:\sinvalid\sfield\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f a f
+! cut:\sinvalid\sfield\svalue\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1a f
+! cut:\sinvalid\sfield\svalue\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f a1 f
+! cut:\sinvalid\sfield\svalue\s'a1'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1,a f
+! cut:\sinvalid\sfield\svalue\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-a f
+! cut:\sinvalid\sfield\svalue\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f -- f
+! cut:\sinvalid\sfield\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f -0 f
+! cut:\sinvalid\sdecreasing\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f +1 f
+! cut:\sinvalid\sfield\svalue\s'+1'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1.5 f
+! cut:\sinvalid\sfield\svalue\s'.5'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 99999999999999999999 f
+! cut:\sfield\snumber\s'99999999999999999999'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-99999999999999999999 f
+! cut:\sfield\snumber\s'99999999999999999999'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 18446744073709551615 f
+! cut:\sfield\snumber\s'18446744073709551615'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 18446744073709551616 f
+! cut:\sfield\snumber\s'18446744073709551616'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-18446744073709551615 f
+! cut:\sfield\snumber\s'18446744073709551615'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1,,2 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1,\s2 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f -1-2 f
+! cut:\sinvalid\sfield\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 00 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 0-0 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-0 f
+! cut:\sinvalid\sdecreasing\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 99999999999999999999,3 f
+! cut:\sfield\snumber\s'99999999999999999999'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-99999999999999999999x f
+! cut:\sfield\snumber\s'99999999999999999999'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 99999999999999999999x f
+! cut:\sfield\snumber\s'99999999999999999999'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1,a,b f
+! cut:\sinvalid\sfield\svalue\s'a,b'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1,2x3 f
+! cut:\sinvalid\sfield\svalue\s'x3'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1x,0 f
+! cut:\sinvalid\sfield\svalue\s'x,0'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 0,x f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1\s f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1\n2 f
+! cut:\sinvalid\sfield\svalue\s'\\n2'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f \t1 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-, f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-2- f
+! cut:\sinvalid\sfield\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1--2 f
+! cut:\sinvalid\sfield\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f --1 f
+! cut:\sinvalid\sfield\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-\s f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f -\s f
+! cut:\sinvalid\srange\swith\sno\sendpoint:\s-
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f -,1 f
+! cut:\sinvalid\srange\swith\sno\sendpoint:\s-
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1,- f
+! cut:\sinvalid\srange\swith\sno\sendpoint:\s-
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-a- f
+! cut:\sinvalid\sfield\svalue\s'a-'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f a- f
+! cut:\sinvalid\sfield\svalue\s'a-'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 3-2,x f
+! cut:\sinvalid\sdecreasing\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 5-3- f
+! cut:\sinvalid\sfield\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 2-1,99999999999999999999 f
+! cut:\sinvalid\sdecreasing\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1\xc3\xa9 f
+! cut:\sinvalid\sfield\svalue\s'\\303\\251'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1" f
+! cut:\sinvalid\sfield\svalue\s'"'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1\\ f
+! cut:\sinvalid\sfield\svalue\s'\\\\'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1\x0d f
+! cut:\sinvalid\sfield\svalue\s'\\r'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1a\sb f
+! cut:\sinvalid\sfield\svalue\s'a\sb'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 0a f
+! cut:\sinvalid\sfield\svalue\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-0a f
+! cut:\sinvalid\sfield\svalue\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 2\s- f
+! cut:\sinvalid\srange\swith\sno\sendpoint:\s-
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f -2- f
+! cut:\sinvalid\sfield\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1\s-\s3 f
+! cut:\sinvalid\srange\swith\sno\sendpoint:\s-
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1,-,x f
+! cut:\sinvalid\srange\swith\sno\sendpoint:\s-
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 0-x f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 0-- f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 0- f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 0-99999999999999999999 f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1,0-x f
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f --0 f
+! cut:\sinvalid\sfield\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1' f
+! cut:\sinvalid\sfield\svalue\s'\\''
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1\n f
+! cut:\sinvalid\sfield\svalue\s'\\n'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f \x01 f
+! cut:\sinvalid\sfield\svalue\s'\\001'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f =1 f
+! cut:\sinvalid\sfield\svalue\s'=1'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 0000099999999999999999999 f
+! cut:\sfield\snumber\s'0000099999999999999999999'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 1-0,2 f
+! cut:\sinvalid\sdecreasing\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f -18446744073709551615 f
+! cut:\sfield\snumber\s'18446744073709551615'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f 3-00001 f
+! cut:\sinvalid\sdecreasing\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 0 b
+! cut:\sbyte/character\spositions\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 1-2- b
+! cut:\sinvalid\sbyte\sor\scharacter\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 99999999999999999999,3 b
+! cut:\sbyte/character\soffset\s'99999999999999999999'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b - b
+! cut:\sinvalid\srange\swith\sno\sendpoint:\s-
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 2-1 b
+! cut:\sinvalid\sdecreasing\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b x'y b
+! cut:\sinvalid\sbyte/character\sposition\s'x\\'y'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 1x b
+! cut:\sinvalid\sbyte/character\sposition\s'x'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 1\sa b
+! cut:\sinvalid\sbyte/character\sposition\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b "" b
+! cut:\sbyte/character\spositions\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b \s b
+! cut:\sbyte/character\spositions\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 1\n b
+! cut:\sinvalid\sbyte/character\sposition\s'\\n'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 1-x b
+! cut:\sinvalid\sbyte/character\sposition\s'x'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 0-5 b
+! cut:\sbyte/character\spositions\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -c 0 b
+! cut:\sbyte/character\spositions\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -c 1--2 b
+! cut:\sinvalid\sbyte\sor\scharacter\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -c 18446744073709551615 b
+! cut:\sbyte/character\soffset\s'18446744073709551615'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -c a b
+! cut:\sinvalid\sbyte/character\sposition\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+== options
+$ f
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: f
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -s f
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -z f
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --complement f
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -b 1 f
+! cut:\san\sinput\sdelimiter\smay\sbe\sspecified\sonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -s -b1 f
+! cut:\ssuppressing\snon-delimited\slines\smakes\ssense
+! \tonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -s -c1 f
+! cut:\ssuppressing\snon-delimited\slines\smakes\ssense
+! \tonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b1 -f1 f
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f1 -c1 f
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b1 -c1 f
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f
+! cut:\soption\srequires\san\sargument\s--\s'f'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d
+! cut:\soption\srequires\san\sargument\s--\s'd'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b
+! cut:\soption\srequires\san\sargument\s--\s'b'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -c
+! cut:\soption\srequires\san\sargument\s--\s'c'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -sf
+! cut:\soption\srequires\san\sargument\s--\s'f'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --fields
+! cut:\soption\s'--fields'\srequires\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --fields=1 t
+out a\n1\n
+exit 0
+$ --field=1 t
+out a\n1\n
+exit 0
+$ --f=1 t
+out a\n1\n
+exit 0
+$ --f 1 t
+out a\n1\n
+exit 0
+$ --bytes=1 b
+out a\ni\n\nk\n
+exit 0
+$ --characters=1 b
+out a\ni\n\nk\n
+exit 0
+$ --c 1 b
+! cut:\soption\s'--c'\sis\sambiguous;\spossibilities:\s'--characters'\s'--complement'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --co -b1 b
+out bcdefgh\nj\n\nlmnop\n
+exit 0
+$ --ch=1 b
+out a\ni\n\nk\n
+exit 0
+$ --delimiter=: -f1 f
+out a\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ --delimiter : -f1 f
+out a\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ --d=: -f1 f
+out a\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ --only-delimited -d: -f1 f
+out a\n\nlast\n
+exit 0
+$ --only -d: -f1 f
+out a\n\nlast\n
+exit 0
+$ --only=1 -d: -f1 f
+! cut:\soption\s'--only-delimited'\sdoesn't\sallow\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -x f
+! cut:\sinvalid\soption\s--\s'x'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -xf1 f
+! cut:\sinvalid\soption\s--\s'x'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --nope
+! cut:\sunrecognized\soption\s'--nope'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --complement=1 -f1 f
+! cut:\soption\s'--complement'\sdoesn't\sallow\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -sd: -f1 f
+out a\n\nlast\n
+exit 0
+$ -sf1 -d: f
+out a\n\nlast\n
+exit 0
+$ -d: -f1 f -s
+out a\n\nlast\n
+exit 0
+$ -d: f -f1
+out a\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ -w -f1 f
+! cut:\sinvalid\soption\s--\s'w'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -F1 f
+! cut:\sinvalid\soption\s--\s'F'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -O: -f1 f
+! cut:\sinvalid\soption\s--\s'O'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d=: -f1 f
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f=1 f
+! cut:\sinvalid\sfield\svalue\s'=1'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --output-delimiter
+! cut:\soption\s'--output-delimiter'\srequires\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --z -b1 z
+out a\x00c\x00e\x00
+exit 0
+$ -1 f
+! cut:\sinvalid\soption\s--\s'1'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f1 -9 f
+! cut:\sinvalid\soption\s--\s'9'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f 1,2 -d: --output-delimiter=\n f
+out a\nb\nno\sdelimiter\n\nx\n\nlast\n1\n
+exit 0
+$ -f a -x
+! cut:\sinvalid\soption\s--\s'x'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f a -d ab
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d ab -f a
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b1 -f1 -x
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b a -f1
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f1 -b a
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f1 -d ab -b1
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -s -b a
+! cut:\ssuppressing\snon-delimited\slines\smakes\ssense
+! \tonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -b a
+! cut:\san\sinput\sdelimiter\smay\sbe\sspecified\sonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -s -d: -b1
+! cut:\san\sinput\sdelimiter\smay\sbe\sspecified\sonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -s -b 0
+! cut:\san\sinput\sdelimiter\smay\sbe\sspecified\sonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -s
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -s -d ab
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f a nofile
+! cut:\sinvalid\sfield\svalue\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b1 -b1 -d ab
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f "" -f 1
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -x -f
+! cut:\sinvalid\soption\s--\s'x'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --nope -x
+! cut:\sunrecognized\soption\s'--nope'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f1 --help=1
+! cut:\soption\s'--help'\sdoesn't\sallow\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --help=
+! cut:\soption\s'--help'\sdoesn't\sallow\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --version=1
+! cut:\soption\s'--version'\sdoesn't\sallow\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f1 -f1 --version
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d ab --help
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b1 -d: --complement
+! cut:\san\sinput\sdelimiter\smay\sbe\sspecified\sonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --complement -s -b1
+! cut:\ssuppressing\snon-delimited\slines\smakes\ssense
+! \tonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -n
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -n1 -b1
+! cut:\sinvalid\soption\s--\s'1'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -nn -b1 b
+out a\ni\n\nk\n
+exit 0
+$ -d "" -b1
+! cut:\san\sinput\sdelimiter\smay\sbe\sspecified\sonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --= -f1
+! cut:\soption\s'--='\sis\sambiguous;\spossibilities:\s'--bytes'\s'--characters'\s'--fields'\s'--delimiter'\s'--only-delimited'\s'--output-delimiter'\s'--complement'\s'--zero-terminated'\s'--help'\s'--version'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --=x
+! cut:\soption\s'--=x'\sis\sambiguous;\spossibilities:\s'--bytes'\s'--characters'\s'--fields'\s'--delimiter'\s'--only-delimited'\s'--output-delimiter'\s'--complement'\s'--zero-terminated'\s'--help'\s'--version'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --f=
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --fields=
+! cut:\sfields\sare\snumbered\sfrom\s1
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --delimiter= -f1 f
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ --delimiter -f1
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --del
+! cut:\soption\s'--delimiter'\srequires\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --output= -b1 b
+out a\ni\n\nk\n
+exit 0
+$ --o=x -b1
+! cut:\soption\s'--o=x'\sis\sambiguous;\spossibilities:\s'--only-delimited'\s'--output-delimiter'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --o
+! cut:\soption\s'--o'\sis\sambiguous;\spossibilities:\s'--only-delimited'\s'--output-delimiter'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --out -b1
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --only -b1
+! cut:\ssuppressing\snon-delimited\slines\smakes\ssense
+! \tonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --on=2
+! cut:\soption\s'--only-delimited'\sdoesn't\sallow\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f -- f
+! cut:\sinvalid\sfield\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --complement= -f1
+! cut:\soption\s'--complement'\sdoesn't\sallow\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --c
+! cut:\soption\s'--c'\sis\sambiguous;\spossibilities:\s'--characters'\s'--complement'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --b=1 b
+out a\ni\n\nk\n
+exit 0
+$ --by
+! cut:\soption\s'--bytes'\srequires\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --ch
+! cut:\soption\s'--characters'\srequires\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --ver=1
+! cut:\soption\s'--version'\sdoesn't\sallow\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --zero=1 -b1
+! cut:\soption\s'--zero-terminated'\sdoesn't\sallow\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --z=
+! cut:\soption\s'--zero-terminated'\sdoesn't\sallow\san\sargument
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -zf1 -d: z
+out a\x00c\x00e\x00
+exit 0
+$ -f1d:
+! cut:\sinvalid\sfield\svalue\s'd:'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d:f1
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d -f1
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -\n
+! cut:\sinvalid\soption\s--\s'
+! '
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -\xc3
+! cut:\sinvalid\soption\s--\s'\xc3'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --\xc3
+! cut:\sunrecognized\soption\s'--\xc3'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --a'b
+! cut:\sunrecognized\soption\s'--a'b'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --f\n=1
+! cut:\sunrecognized\soption\s'--f
+! =1'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -W -f1
+! cut:\sinvalid\soption\s--\s'W'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ ---f=1
+! cut:\sunrecognized\soption\s'---f=1'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ "" -f1
+! cut:\s'':\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+$ --onlyy
+! cut:\sunrecognized\soption\s'--onlyy'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --chars=1
+! cut:\sunrecognized\soption\s'--chars=1'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --comp -b1 b
+out bcdefgh\nj\n\nlmnop\n
+exit 0
+$ --output-delimiter=ab
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d \xc3\xa9 -f1 u
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d ab -f1 f
+! cut:\sthe\sdelimiter\smust\sbe\sa\ssingle\scharacter
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ --comple --output-del + -b2 b
+out a+cdefgh\ni\n\nk+mnop\n
+exit 0
+$ 
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f1 f -s
+posix
+out a\nno\sdelimiter\n\n\nlast\n
+! cut:\s-s:\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+$ -d: -f1 -s f
+posix
+out a\n\nlast\n
+exit 0
+$ f -f1
+posix
+! cut:\syou\smust\sspecify\sa\slist\sof\sbytes,\scharacters,\sor\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -f1 -- f
+posix
+out a:b:c:d\nno\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d: -sf1 f -- -z
+posix
+out a\n\nlast\n
+! cut:\s--:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\s-z:\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+== more of the frame
+$ -d: -f 9 f
+out \nno\sdelimiter\n\n\n\n
+exit 0
+$ --output-delimiter=- -c 3-,1 b
+out a-cdefgh\ni\n\nk-mnop\n
+exit 0
+$ --output-delimiter=- --complement -b 3 b
+out ab-defgh\nij\n\nkl-nop\n
+exit 0
+$ -d \n -f2- f
+out no\sdelimiter\n:x::y:\n\nlast:1:2\n
+exit 0
+$ -d \n -f1,3 f
+out a:b:c:d\n:x::y:\n
+exit 0
+$ -d \n -s -f1 f
+out a:b:c:d\n
+exit 0
+$ -d \n -s -f 9 f
+out \n
+exit 0
+$ -d \n -f 1 e
+exit 0
+$ -d \n -f 1 g
+out x:y:z\n
+exit 0
+$ -d \n -s -f 1 g
+out x:y:z\n
+exit 0
+$ -d: -f1 -f3 f
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -c 3,1 b
+out ac\ni\n\nkm\n
+exit 0
+$ -b 3-2 b
+! cut:\sinvalid\sdecreasing\srange
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b a b
+! cut:\sinvalid\sbyte/character\sposition\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 99999999999999999999 b
+! cut:\sbyte/character\soffset\s'99999999999999999999'\sis\stoo\slarge
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -b 1 -b 3 b
+! cut:\sonly\sone\slist\smay\sbe\sspecified
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -s -b 1 b
+! cut:\ssuppressing\snon-delimited\slines\smakes\ssense
+! \tonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -b 1 b
+! cut:\san\sinput\sdelimiter\smay\sbe\sspecified\sonly\swhen\soperating\son\sfields
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -z -d \n -f 1 f
+out a:b:c:d\x00
+exit 0
+$ -z -d \n -f 2 f
+out no\sdelimiter\x00
+exit 0
+$ -d: -f1 it's
+out q\n
+exit 0
+$ -d: -f 1\sa f
+! cut:\sinvalid\sfield\svalue\s'a'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
+$ -d: -f1
+in p:q\n
+out p\n
+exit 0
+$ -d: -f1 -
+in p:q\n
+out p\n
+exit 0
+$ -d: -f1 g - f
+in p:q\n
+out x\np\na\nno\sdelimiter\n\n\nlast\n
+exit 0
+$ -d: -f1 - -
+in p:q\n
+out p\n
+exit 0
+$ -d: -f2
+in p:q
+out q\n
+exit 0
+$ -d\s -f2
+in a\sb\n
+out b\n
+exit 0
+$ -f1 -- nofile
+in a\n
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+exit 1
+== lost output
+$ -b1 f
+full
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -b1 nofile f
+full
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -b1 f nofile
+full
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\swrite\serror
+exit 1
+$ -b1- lines4100 nofile f
+full
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -b1- lines4096 nofile
+full
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\swrite\serror
+exit 1
+$ -b1- lines4000 nofile
+full
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\swrite\serror
+exit 1
+$ -f1 lines4096 nofile
+full
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\swrite\serror
+exit 1
+$ -f1 lines4100 nofile
+full
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -b1- lines4000 nofile lines4000 nofile
+full
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\swrite\serror
+exit 1
+$ -b1- lines4000 nofile lines4100 nofile
+full
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -b1- lines4000 nofile lines200
+full
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -b1- lines4000 lines200 nofile
+full
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -b1- nofile lines4100 nofile
+full
+! cut:\snofile:\sNo\ssuch\sfile\sor\sdirectory
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -b9 f
+full
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -b1 e
+full
+exit 0
+$ -sf1 f
+full
+exit 0
+$ -b1- d
+full
+! cut:\sd:\sIs\sa\sdirectory
+exit 1
+$ -d: -f2 long
+full
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -d: -f2- long nofile
+full
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -b1- long nofile
+full
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -f1 d f
+full
+! cut:\sd:\sIs\sa\sdirectory
+! cut:\swrite\serror:\sNo\sspace\sleft\son\sdevice
+exit 1
+$ -x
+full
+! cut:\sinvalid\soption\s--\s'x'
+! Try\s'cut\s--help'\sfor\smore\sinformation.
+exit 1
