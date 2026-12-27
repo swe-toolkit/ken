@@ -1,7 +1,7 @@
 ---
 id: LINUX-ABI-EXIT-SERVICE-SUPERVISOR
 title: "The Linux ABI program ends when its four exit programs run natively with the interpreter's observations and every condition of program section 6 has a named test. The four programs build and match; this package proves the remaining conditions and closes the program"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

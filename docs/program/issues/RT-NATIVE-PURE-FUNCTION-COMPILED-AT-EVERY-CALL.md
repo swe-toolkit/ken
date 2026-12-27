@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PURE-FUNCTION-COMPILED-AT-EVERY-CALL
 title: "The native compiler writes a pure function out again at every call, however large it is: the error text of the catalog stands 80 times in one function of env, which is then refused for its size"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1
