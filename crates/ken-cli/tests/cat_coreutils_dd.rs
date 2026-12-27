@@ -25,11 +25,13 @@ use std::time::{Duration, Instant};
 
 use ken_elaborator::capabilities;
 use ken_elaborator::modules::{discover_source_path, SourcePathKind};
-use ken_elaborator::{ElabEnv, ElabResult};
+use ken_elaborator::{ElabEnv, ElabResult, NumericLitVal};
 use ken_interp::eval::{
-    CapabilityDenied, ConsoleStream, FsOpKind, FsTarget, HostCreatePolicy, HostFileMetadata,
-    HostHandler, HostRead, PosixHost, Resolution, ResolveError,
+    eval_checked, CapabilityDenied, ConsoleStream, EvalStore, EvalVal, FsOpKind, FsTarget,
+    HostCreatePolicy, HostFileMetadata, HostHandler, HostRead, ListCharIds, PosixHost, Resolution,
+    ResolveError,
 };
+use ken_kernel::Decl;
 use num_bigint::BigInt;
 
 // Counts the memory that this process holds, so that a row can tell what its run held
@@ -990,12 +992,35 @@ fn a_read_that_fails_matches_gnu() {
     check_rows("a_read_that_fails_matches_gnu", &rows);
 }
 
+/// What `ken run` gives the evaluator of a checked program: its literals.
+fn store(env: &ElabEnv) -> EvalStore {
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
+    for (id, literal) in &env.num_values {
+        let value = match literal {
+            NumericLitVal::Int(n) => EvalVal::from(n.clone()),
+            NumericLitVal::Float(f) => EvalVal::Float(*f),
+            NumericLitVal::Float32(f) => EvalVal::Float32(*f),
+            NumericLitVal::Decimal { coeff, exp } => {
+                ken_interp::decimal_value(env.prelude_env.mkdecimalpair_id, coeff.clone(), *exp)
+            }
+            NumericLitVal::Str(s) => EvalVal::Str(s.clone()),
+            NumericLitVal::Bytes(b) => EvalVal::Bytes(b.clone()),
+        };
+        store.num_values.insert(*id, value);
+    }
+    store.list_char_ids = Some(ListCharIds {
+        nil_id: env.prelude_env.nil_id,
+        cons_id: env.prelude_env.cons_id,
+    });
+    store
+}
+
 /// AC-1. Promise class: normative compatibility vector.
 ///
-/// MEASURED: `transfer_line`, called by a `main` of this test's own in the tool's text, on
-/// the octets and nanoseconds of every line of the fixture. CLAIMED: the last line of the
-/// tool is GNU's for each amount and time. THE GAP: the amounts and times of the fixture
-/// were chosen around the places where the form changes.
+/// MEASURED: the tool's `transfer_line`, evaluated on the octets and nanoseconds of every
+/// line of the fixture. CLAIMED: the last line of the tool is GNU's for each amount and
+/// time. THE GAP: the amounts and times of the fixture were chosen around the places where
+/// the form changes.
 #[test]
 fn the_last_line_matches_gnu() {
     let lines: Vec<Vec<&str>> = RATES
@@ -1003,39 +1028,36 @@ fn the_last_line_matches_gnu() {
         .filter(|line| !line.starts_with('#'))
         .map(|line| line.split('\t').collect())
         .collect();
-    let mut text = std::fs::read_to_string(tool()).unwrap();
-    assert_eq!(text.matches("\nproc main\n").count(), 1);
-    text = text.replace("\nproc main\n", "\nproc the_tool\n");
-    let mut parts = String::new();
-    for (at, chunk) in lines.chunks(30).enumerate() {
-        text += &format!("\n```ken\nconst part_{at} : List Bytes =\n");
-        for line in chunk {
-            let (octets, nanoseconds) = (line[0], line[1]);
-            text += &format!(
-                "  Cons Bytes (bytes_concat (transfer_line {octets} {nanoseconds}) b\"\\n\")\n  ("
-            );
-        }
-        text += &format!("Nil Bytes{}\n```\n", ")".repeat(chunk.len()));
-        parts += &format!("(list_append Bytes part_{at} ");
-    }
-    let ends = ")".repeat(lines.chunks(30).len());
-    text += &format!(
-        "\n```ken\nproc main (_input : ProcessInput) (_caps : ProgramCaps AFull)\n    : HostIO AFull ExitCode\n    visits [Console] =\n  print_text (bytes_join {parts}(Nil Bytes){ends})\n```\n"
-    );
-    let ran = on_a_large_stack(|| {
-        let SourcePathKind::Isolated(root) = discover_source_path(&tool()).unwrap().kind else {
-            panic!("the tool is not a catalog package");
+    let part = |at: usize, chunk: &[Vec<&str>]| {
+        let ends = ")".repeat(2 * chunk.len());
+        let calls = chunk.iter().map(|line| {
+            let call = format!("transfer_line {} {}", line[0], line[1]);
+            format!("(bytes_concat ({call}) (bytes_concat b\"\\n\" ")
+        });
+        let calls: String = calls.collect();
+        format!("const part_{at} : Bytes = {calls}b\"\"{ends}\n")
+    };
+    let chunks = || lines.chunks(30).enumerate();
+    let questions: String = chunks().map(|(at, chunk)| part(at, chunk)).collect();
+    let given: String = on_a_large_stack(|| {
+        let (mut env, _) = checked_tool();
+        env.elaborate_file(&questions).expect("the questions check");
+        let mut store = store(&env);
+        let mut answer = |at: usize| {
+            let name = format!("part_{at}");
+            let Some(Decl::Transparent { body, ty, .. }) = env.env.lookup(env.globals[&name])
+            else {
+                panic!("{name} has no body");
+            };
+            match eval_checked(body, ty, &env.env, &mut store) {
+                Ok(EvalVal::Bytes(answer)) => String::from_utf8(answer).unwrap(),
+                other => panic!("{name}: {other:?}"),
+            }
         };
-        let roots: Vec<PathBuf> = root.into_iter().collect();
-        let mut env = ElabEnv::new().expect("elaborator starts");
-        let results = env
-            .elaborate_isolated_ken_md_file_strict_v1(&roots, &text)
-            .unwrap_or_else(|error| panic!("the test's text does not check: {error:?}"));
-        run_in_child(&mut Some((env, results)), &Row::new("", ""))
+        chunks().map(|(at, _)| answer(at)).collect()
     });
-    let given = String::from_utf8(ran.output).unwrap();
     let given: Vec<&str> = given.lines().collect();
-    assert_eq!(given.len(), lines.len(), "{}", ran.failure);
+    assert_eq!(given.len(), lines.len());
     let differ: Vec<String> = lines
         .iter()
         .zip(given)
