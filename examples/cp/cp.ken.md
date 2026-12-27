@@ -480,8 +480,8 @@ there. It looks at them only when the name and the file are the same.
 
 A directory is known by its identity alone, and is remembered only once its copy
 has begun. If that was refused, the same operand is refused again. With `-n` a
-directory that is its own copy is left alone the first time, and after that it is
-refused as a copy into itself. For that the tool looks at the directory of the
+directory that is its own copy is not changed the first time, and after that it
+is refused as a copy into itself. For that the tool looks at the directory of the
 source, again without following a link, and at the one that the copy goes into.
 
 ```ken
@@ -524,7 +524,11 @@ proc cp_source
         Err cause ↦ fail (bytes_concat b"cannot stat " (because source cause)) progress;
         Ok entry ↦
           match omitted tools source entry {
-            Some problem ↦ fail problem progress;
+            Some problem ↦
+              match is_directory (entry_kind entry) {
+                True ↦ fail problem progress;
+                False ↦ not_made tools source entry (name_in target source) progress
+              };
             None ↦
               match target {
                 OntoName name ↦ cp_operand tools source entry name progress;
@@ -546,6 +550,12 @@ proc cp_source
               }
           }
       })
+
+fn name_in (target : Target) (source : Bytes) : Bytes =
+  match target {
+    OntoName name ↦ name;
+    IntoDirectory directory ↦ inside directory (base_name source)
+  }
 
 -- With -r a link is a thing to copy, and else the way to one.
 proc source_entry
@@ -601,6 +611,29 @@ fn uncopied (entry : Entry) (source : Bytes) : Bytes =
       Special ↦ b"not copying special file "
     })
     (shell_escape_always_bytes source)
+
+-- With -n nothing is left uncopied where the name of the copy is taken.
+proc not_made
+      (tools : Tools) (source : Bytes) (entry : Entry) (name : Bytes) (progress : Progress)
+    : HostIO AFull Progress
+    visits [FS, Console] =
+  match keeps tools {
+    False ↦ fail (uncopied entry source) progress;
+    True ↦
+      match tools {
+        MkTools cap _ _ _ ↦
+          host_bind
+            AFull
+            (Result IOError Entry)
+            Progress
+            (look cap name)
+            (λfound.
+              match found {
+                Ok _ ↦ host_pure AFull Progress progress;
+                Err _ ↦ fail (uncopied entry source) progress
+              })
+      }
+  }
 
 fn named_again (source : Bytes) (entry : Entry) : Bytes =
   around
@@ -766,8 +799,8 @@ proc cp_entry
     : HostIO AFull Progress
     visits [FS, Console] =
   match entry_kind entry {
-    Link ↦ fail (uncopied entry source) progress;
-    Special ↦ fail (uncopied entry source) progress;
+    Link ↦ not_made tools source entry name progress;
+    Special ↦ not_made tools source entry name progress;
     Regular ↦
       host_bind
         AFull
@@ -1038,7 +1071,8 @@ link that leads back to itself is replaced, as GNU does.
 
 ```ken
 -- What to do with a file: refuse at once or when the source is open, do nothing,
--- make a new file, write into the one that is there, or replace it at once.
+-- make a new file, write into the one that is there, or replace it at once. For a
+-- directory, to do nothing is to change nothing and look at what is in it.
 data Plan = Refuse Bytes | RefuseOpened Bytes | Skip | Create | Overwrite Identity | Replace
 
 proc cp_file
@@ -1882,6 +1916,11 @@ A directory is made first and filled then. It gets the mode that the tool needs 
 fill it before anything goes in, and its own at the end. That also happens if the
 source cannot be read. A directory that exists is filled as it is.
 
+With `-n` a directory can be its own copy. Then everything in it is its own copy
+too, so nothing is written. The tool still goes through it, as GNU does, because
+a directory in it may have been copied under another name before, or may not be
+readable.
+
 An entry that cannot be copied is reported, and the others still are.
 
 ```ken
@@ -1900,7 +1939,15 @@ proc cp_directory
   match directory_problem tools tree source entry name place progress {
     Refuse problem ↦ fail problem progress;
     RefuseOpened problem ↦ fail problem progress;
-    Skip ↦ host_pure AFull Progress (with_taken tree source entry name progress);
+    Skip ↦
+      fill
+        tools
+        rounds
+        levels
+        (below tree source name (entry_identity entry))
+        source
+        name
+        (with_taken tree source entry name progress);
     Replace ↦ host_pure AFull Progress progress;
     Create ↦
       unless_inside
@@ -2847,8 +2894,9 @@ it says otherwise:
 
 - **Links and special files under `-r`.** A symbolic link, a named pipe, a socket
   or a device is reported by name and not copied, whether it is an operand or in
-  the tree, and the exit is 1. GNU makes another one. The rows have links and
-  pipes.
+  the tree, and the exit is 1. GNU makes another one. With `-n` it is passed over
+  without a message if something has the name of its copy, as in GNU. The rows have
+  links and pipes.
 - **Special files without `-r`** are not read and not written to. GNU does both,
   and waits for the other end of a pipe.
 - **A directory in itself.** `cp -r d d/n` copies nothing. GNU copies a part first

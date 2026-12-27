@@ -56,7 +56,7 @@ fn tool() -> PathBuf {
 
 /// The files of every row: a name, the mode, and the text. A name that ends in a
 /// slash is a folder. `n` and `no` are never there.
-const FILES: [(&str, u32, &str); 34] = [
+const FILES: [(&str, u32, &str); 38] = [
     ("a", 0o644, "A\n"),
     ("b", 0o644, "B\n"),
     ("x", 0o755, "X\n"),
@@ -91,6 +91,10 @@ const FILES: [(&str, u32, &str); 34] = [
     ("c/i", 0o644, "C\n"),
     ("c/s/", 0o755, ""),
     ("c/s/j", 0o644, "J\n"),
+    ("v/", 0o755, ""),
+    ("v/w/", 0o755, ""),
+    ("v/w/z/", 0o755, ""),
+    ("v/w/z/f", 0o644, "V\n"),
 ];
 
 /// What each link leads to, and its name.
@@ -1132,6 +1136,46 @@ fn repeated_sources_match_gnu() {
             &[],
         ),
         ("-rn d .", "", &[], &[]),
+        // A folder that is its own target stays as it is, but GNU still goes through it.
+        (
+            "-rn v/w/z v/w v",
+            "",
+            &["will not create hard link 'v/w/z' to directory 'v/z'"],
+            &["v/z 755/", "v/z/f 644 V\n"],
+        ),
+        (
+            "-r v/w/z v/w v",
+            "",
+            &["'v/w' and 'v/w' are the same file"],
+            &["v/z 755/", "v/z/f 644 V\n"],
+        ),
+        ("-rn v/w v", "", &[], &[]),
+        (
+            "-rn v/w/z v .",
+            "",
+            &["will not create hard link './v/w/z' to directory './z'"],
+            &["z 755/", "z/f 644 V\n"],
+        ),
+        (
+            "-rn d/s d .",
+            "",
+            &["will not create hard link './d/s' to directory './s'"],
+            &["s 700/", "s/j 644 J\n"],
+        ),
+        // A link or a pipe is passed over where something has the name of its copy.
+        ("-rn k .", "", &[], &[]),
+        ("-rn g/lz g", "", &[], &[]),
+        ("-rn l k", "", &[], &[]),
+        ("-rnT l a", "", &[], &[]),
+        ("-rnT ff d", "", &[], &[]),
+        ("-rnT ff dl", "", &[], &[]),
+        ("-nT ff a", "", &[], &[]),
+        (
+            "-rn u .",
+            "",
+            &["cannot access 'u/z': Permission denied"],
+            &[],
+        ),
         (
             "-rnv d d/s .",
             "'d/s' -> './s'\n'd/s/j' -> './s/j'\n",
