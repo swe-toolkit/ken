@@ -613,22 +613,21 @@ fn mode (n : Int) : Mode = match leq_int n (3 : Int) { True ↦ Fast; False ↦ 
     program.ends(&[("ab", Exit("", "", 17)), ("abcd", Exit("", "", 14))]);
 }
 
-/// Its source accounts for its 766 nodes.
+/// Its source accounts for its 767 nodes. Each call gives it a constant, so that
+/// the limit on nodes holds for it.
 #[test]
 fn a_function_with_a_long_source_is_kept() {
-    let long = (0..40)
-        .rev()
-        .fold("add_int n (3 : Int)".to_string(), |rest, i| {
-            format!(
-                "match eq_int n ({i} : Int) {{ \
+    let long = (0..40).rev().fold("add_int n d".to_string(), |rest, i| {
+        format!(
+            "match eq_int n ({i} : Int) {{ \
              True ↦ add_int (mul_int n ({} : Int)) (add_int n ({} : Int)); False ↦ {rest} }}",
-                i % 5 + 2,
-                i % 7
-            )
-        });
+            i % 5 + 2,
+            i % 7
+        )
+    });
     let program = Program::new(exits(
-        &format!("fn long (n : Int) : Int = {long}\n"),
-        "add_int (long n) (long (2 : Int))",
+        &format!("fn long (n : Int) (d : Int) : Int = {long}\n"),
+        "add_int (long n (3 : Int)) (long (2 : Int) n)",
     ));
     assert!(program.declares("long"));
     program.ends(&[("ab", Exit("", "", 24)), ("abcdefgh", Exit("", "", 61))]);
