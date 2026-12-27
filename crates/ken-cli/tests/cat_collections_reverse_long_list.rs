@@ -3,10 +3,14 @@
 //!
 //! **MEASURED:** the output, stderr and exit status of one program on one argument
 //! of 20,000 octets, by `ken run` and as a native program, each on a stated stack
-//! of 8 MiB, and the interpreted run within a limit. **CLAIMED:** `reverse` takes
-//! one step for each element and no stack for it. **THE GAP:** one length, with
-//! one element type. A `reverse` that appends at every step has given no answer in
-//! `ken run` after 118 s of processor time, and exits 1 natively.
+//! of 8 MiB, and the interpreted run within a limit. The native program gets its
+//! stack from `RLIMIT_STACK`. `ken run` works on a thread of its own, whose size
+//! `KEN_CLI_DEBUG_WORKER_STACK_KIB` states; the same run on a small one ends with
+//! C0023. **CLAIMED:** `reverse` takes one step for each element and no stack for
+//! it. **THE GAP:** one length, with one element type. A release build has no such
+//! variable, so the row of `ken run` is in debug builds alone. A `reverse` that
+//! appends at every step has given no answer in `ken run` after 83 s of processor
+//! time on this stack, and exits 1 natively.
 //!
 //! **Promise class:** durable invariant. The expected output is computed from the
 //! argument.
@@ -15,7 +19,7 @@
 
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const PROGRAM: &str = r#"program capabilities FS APartial
@@ -73,11 +77,14 @@ fn source() -> (tempfile::TempDir, PathBuf) {
     (scratch, source)
 }
 
-/// Runs `command` on the long argument and compares what it writes.
-fn turns_the_argument_round(mut command: Command) {
-    // No two neighbours are equal, and the ends differ.
-    let text: Vec<u8> = (0..ELEMENTS).map(|i| b'a' + (i % 23) as u8).collect();
-    let turned: Vec<u8> = text.iter().rev().copied().collect();
+/// The long argument. No two neighbours are equal, and the ends differ.
+fn text() -> Vec<u8> {
+    (0..ELEMENTS).map(|i| b'a' + (i % 23) as u8).collect()
+}
+
+/// Runs `command` on the long argument, with the stated stack for its first thread.
+fn run(mut command: Command) -> Output {
+    let text = text();
     command
         .arg(std::str::from_utf8(&text).unwrap())
         .env_remove("RUST_MIN_STACK")
@@ -113,19 +120,39 @@ fn turns_the_argument_round(mut command: Command) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let output = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// Runs `command` on the long argument and compares what it writes.
+fn turns_the_argument_round(command: Command) {
+    let output = run(command);
+    let turned: Vec<u8> = text().iter().rev().copied().collect();
     let complaint = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{}: {complaint}", output.status);
     assert!(output.stderr.is_empty(), "{complaint}");
     assert!(output.stdout == turned, "{} octets", output.stdout.len());
 }
 
+#[cfg(debug_assertions)]
 #[test]
 fn ken_run_reverses_a_long_list() {
     let (_scratch, source) = source();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
-    command.arg("run").arg(&source).arg("--");
-    turns_the_argument_round(command);
+    let on_a_worker_of = |bytes: libc::rlim_t| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+        command
+            .env("KEN_CLI_DEBUG_WORKER_STACK_KIB", (bytes / 1024).to_string())
+            .args(["run".as_ref(), source.as_os_str(), "--".as_ref()]);
+        command
+    };
+    turns_the_argument_round(on_a_worker_of(STACK_BYTES));
+    // The variable is what sets the stack: this one is too small to check anything.
+    let refused = run(on_a_worker_of(64 * 1024));
+    let complaint = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && complaint.contains("error[C0023]"),
+        "{}: {complaint}",
+        refused.status
+    );
 }
 
 #[test]
