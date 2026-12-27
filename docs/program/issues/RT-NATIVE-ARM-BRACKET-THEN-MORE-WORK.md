@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-ARM-BRACKET-THEN-MORE-WORK
 title: "native-build stops with an internal error when one arm of a match opens a resource, does I/O with it, and then does more I/O, and the program goes on after the match"
-status: ready
+status: active
 owner: verify
 size: M
 tier: T1
@@ -67,7 +67,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   the two packages comes first.
 - **AC-1.** Rows for `x_noouter`, `v_onlynil`, `w_cons_body_say`, `l_both` and `m04`
   build and equal `ken run`, with and without an argument. The rows that build today
-  still do.
+  still do. So does `file.ken`, a buffer opened inside an open file, in
+  `/workspaces/ken/tmp/adversary-scratch/nested-bracket-call-answer/`.
 - **AC-2.** One row opens a file in the arm, reads it, and writes after it is closed;
   another runs the shape on each turn of a recursive function. Each resource is
   released once, before what follows it runs.

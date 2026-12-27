@@ -1,13 +1,13 @@
 ---
 id: KERNEL-RECHECK-SAVED-EXPORT
 title: "Checked terms can be written to octets but nothing reads them back, so a saved library cannot be checked again: read one export with everything it depends on, and have the kernel admit it"
-status: ready
+status: active
 owner: language
 size: L
 tier: T1
 gate: architect
 depends_on: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
-blocks: [LANG-NATIVE-LIBRARY-CHECKED-IMPORT]
+blocks: [LANG-NATIVE-LIBRARY-CHECKED-IMPORT, SPEC-SAVED-EXPORT-FORMAT]
 github: null
 origin: "Architect evt_3hhgsymtqw5nb, DESIGN-REUSE-LIBRARY-CHECKS, package 2 (choice B, part 1). Operator 2026-12-23: \"yes, start A now and wait on B\"; B follows the Linux ABI exit, with the native libraries of 2026-12-05. Steward-framed 2026-12-27."
 ---
@@ -42,6 +42,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   hold today (declarations, data types, levels, postulates, primitives), how the
   reader names what an export depends on, and where the reader stands. Any change
   to `ken-kernel` is named here with its reason.
+  **Ruled:** `evt_t6x2wt45kcw5`. `ken-kernel` stays unchanged, the prelude and
+  its registrations are the reader's own, and the digest covers the whole export.
 - **AC-1.** For at least three exports of the catalog, one with a data type of its
   own, one with a proof, and one that depends on a postulate: written, read in a
   new process that has not seen the source, and admitted. The types and
@@ -51,6 +53,7 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-3.** Refused, each by its own row: octets cut short, a term changed so that
   it no longer has its type, a proof put in the place of another, a dependency
   left out, and an unknown version. None of them panics.
+  The table of the ruling (section 4) replaces this list.
 - **AC-4.** The time to read and admit everything that `wc` reaches is measured
   and stated. It decides whether the next package is worth doing.
 

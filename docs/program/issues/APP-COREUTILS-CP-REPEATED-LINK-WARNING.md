@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-REPEATED-LINK-WARNING
 title: "cp -rn says nothing about a link or a pipe that is named twice, gives another reason than GNU for a directory that is its own target, and tail -f writes no header for an emptied file"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2
@@ -13,6 +13,8 @@ origin: "Adversary evt_437snp7ww3fk2 on UNION-23 (e83cf08a1). Steward-framed 202
 ---
 
 # Three small differences from GNU in `cp -rn` and `tail -f`
+
+Merged as `c0167dec38ed725eeea77b3506871e0c7b263eb9` (PR #6508).
 
 ## Objective
 

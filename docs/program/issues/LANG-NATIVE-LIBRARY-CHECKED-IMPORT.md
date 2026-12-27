@@ -6,7 +6,7 @@ owner: language
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-LIBRARY-EMIT, KERNEL-RECHECK-SAVED-EXPORT]
+depends_on: [RT-NATIVE-LIBRARY-EMIT, KERNEL-RECHECK-SAVED-EXPORT, SPEC-SAVED-EXPORT-FORMAT]
 blocks: []
 github: null
 origin: "Native libraries Stage 2, consumer half (operator 2026-12-05, approving the post-Linux-ABI roadmap: \"yes to all three\"). Stage 1 landed ddee00d42. Sequenced after RT-NATIVE-LIBRARY-EMIT lands and after the Linux ABI exit WPs. Steward-filed per COORDINATION section 2."

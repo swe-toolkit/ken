@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-ONE-ROOT-PER-CAPABILITY
-title: "ken run keeps a new revocation node for every file operation that carries a capability, and searches them all at the next one: a program with many such operations grows without bound and slows down as it runs"
-status: ready
+title: "ken run keeps a new revocation node for every file operation that carries a capability: a program with many such operations grows without bound"
+status: active
 owner: foundation
 size: S
 tier: T1
@@ -16,8 +16,8 @@ origin: "ergo-implementer evt_273sdn48x7b9g, measuring tail -F. Steward-framed 2
 
 ## Objective
 
-In `ken run`, a file operation costs the same whether it is the first or the
-millionth, and the run's `RevocationDomain` does not grow with their number.
+In `ken run`, the run's `RevocationDomain` does not grow with the number of file
+operations.
 
 ## Fixed inputs
 
@@ -29,7 +29,8 @@ millionth, and the run's `RevocationDomain` does not grow with their number.
   of 32 octets. `tail -f`, which makes no such operation, does not have it.
 - **Time, from reading:** `RevocationDomain::node` searches the list from the front,
   and the node just made is the last. So n operations do work in the order of n
-  squared. Not measured.
+  squared. Measured (`evt_3kbqyvyk759fz`): small. One operation at 20,000 costs 1.08
+  times one at 200; a debug run reaches a factor of 2 at some 300,000 operations.
 - **The native starter** mints one root (`object_linker_packaging.rs`, from reading),
   so this is the interpreter's own difference.
 - No Ken program can revoke or attenuate a capability itself. Host tests can.
@@ -43,8 +44,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   what ADR 0022 says it reaches.
 - **AC-1.** A row: a program that asks for the metadata of one path 200 and 20,000
   times holds the same number of nodes, counted in the domain.
-- **AC-2.** The time for each operation at 20,000 is within a factor of 2 of that at
-  200. The handoff gives both, and those of the base.
+- **AC-2.** The handoff gives the time of one operation at 200 and at 20,000, before
+  and after. This is a report without a limit: the base meets any sensible one.
 - **AC-3.** The landed revocation tests of `ken-host` and `ken-interp` stay green
   without a change to what they claim.
 - **AC-4.** The allowance for these nodes in the `-F` row of `tail` and the sentence

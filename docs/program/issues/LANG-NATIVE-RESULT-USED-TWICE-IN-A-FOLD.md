@@ -1,0 +1,64 @@
+---
+id: LANG-NATIVE-RESULT-USED-TWICE-IN-A-FOLD
+title: "The maximum over a written-out node with two children made at run time is refused natively: a fold uses one recursive result twice, and the compiler calls the slot stale (E0079)"
+status: ready
+owner: language
+size: S
+tier: T1
+gate: architect
+depends_on: [RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE]
+blocks: []
+github: null
+origin: "Adversary evt_6je37nbky76np, case 2, on UNION-25 (806f68478). Reproduced by the Steward on the UNION-27 trial 2026-12-27. Steward-framed 2026-12-27."
+---
+
+# A recursive result that is used twice
+
+## Objective
+
+A fold whose arm uses a recursive result more than once, such as a maximum, builds
+natively over a node that is written out and has children made at run time.
+
+## Fixed inputs
+
+Programs and `run.sh`:
+`/workspaces/ken/tmp/adversary-scratch/max-over-two-run-time-children/`.
+
+| Program | Native |
+|---|---|
+| `max-two`: `top (Node 0 [deep n, deep n])`, `max (recursive result for x) (recursive result for rest)` | refused |
+| `sum-two`: the sum in place of the maximum | equal |
+| `max-one`: one such child | equal |
+| `max-two-known`: both children known at build time | equal |
+| `max-built-by-a-loop`: the same list, built by a loop | equal |
+
+- **The refusal** is E0079, `checked_computational_ih_slot_mismatch`:
+  "constructor/recursive-position binding is stale: checked ctor:…List::Cons
+  position 0, erased ctor:…List::Cons position 0"
+  (`consume_computational_ih_slots`, `crates/ken-elaborator/src/erasure.rs`).
+- Both sides of the message are the same. The field that differs, the target, is not
+  printed.
+- `add_int x (add_int x rest)` is refused in the same way, so the comparison does not
+  matter. It is refused when both results are used and at least one of them is used
+  twice; one result used twice without the other builds (`evt_14zjhe2gwxycm`).
+- It was refused before UNION-25 too. It is never a wrong answer.
+
+If a fixed input is false on the landed base, stop and report the mismatch.
+
+## Acceptance
+
+- **AC-1.** `max-two` and the form with `add_int x (add_int x rest)` equal `ken run`
+  for 0 to 3 arguments, and so does a node with three such children. The four
+  neighbours still do.
+- **AC-2.** The recursive result is computed once for each child: a row counts the
+  work, or shows the time for a tree 20 deep.
+- **AC-3.** The message prints the field that differs.
+- **Mutation.** The repair undone brings the refusal back. CI is green.
+
+## Stop
+
+- The recursive result would be computed once for each use.
+
+Checks: 7 fired: `max-two` was built and refused here with these words. 9 fired: the
+number of children, when they are known, how the list is built and how often the
+result is used each have a program that differs in it alone.
