@@ -551,6 +551,9 @@ claim with no conformance case is a claim no one can rely on
   (the `Q`/`P`/`Σ`/`T`/`G` status→field projection: the no-over-claim pair,
   alphabet reuse, the no-measure seal, the one-way gate, content-hash
   reproducibility).
+- `behavioral/export/seed-saved-export-recheck.md` — AC-4 saved-export v0
+  reader: each reader refusal class, including the independent digest boundary,
+  plus an accepted export reporting a reachable ordinary assumption.
 - `behavioral/temporal/seed-temporal.md` — B2 `Temporal Σ` datatype + export
   flow (`72`): temporal/behavioral logic as deeply-embedded LTL/μ **data** over
   the B1 `Σ` (admitted by K1; first-order fixpoint binding load-bearing);
