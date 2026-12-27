@@ -292,6 +292,7 @@ specified check, not an earlier malformed header or stale envelope digest.
 | Difference from the corresponding valid fixture | Required refusal |
 |---|---|
 | Supply a coherent archive and companion from another build of L with different checked meaning, while retaining C's original provider pin | Step 2: provider identity mismatch |
+| Supply a companion, valid in itself, that records another saved-export digest for the same export, together with the file that has that digest, while retaining C's original pins | Step 2: export identity mismatch |
 | Supply a different saved export of valid kind and version for the same root symbol, leaving the companion and pins unchanged | Step 3: saved-export digest mismatch |
 | Change one archive byte, leaving the companion unchanged | Step 6: archive digest mismatch |
 | The companion's recorded semantic hash for dependency D differs from C's D, with the provider pin and re-check valid | Step 4: dependency mismatch |
