@@ -27,25 +27,26 @@ Spec: `spec/40-runtime/42-evaluation.md` §3.2 and §4;
   fn seven_via_sum (k : Int) : Int = div_int (add_int 3 4) k
 
   const one : Nat = Suc Zero
+  const nought : Int = 0
 
   axiom matching_stuck_sides :
-    Equal Int (six_over 0) (six_via_sum 0)
+    Equal Int (six_over nought) (six_via_sum nought)
 
   axiom differing_stuck_sides :
-    Equal Int (six_over 0) (seven_via_sum 0)
+    Equal Int (six_over nought) (seven_via_sum nought)
 
   const dependent_matching : Nat =
-    kept (Whole (six_via_sum 0))
+    kept (Whole (six_via_sum nought))
       (J
         (λz _. Kept (Whole z))
-        (MkKept (Whole (six_over 0)) one)
+        (MkKept (Whole (six_over nought)) one)
         matching_stuck_sides)
 
   const dependent_differing : Nat =
-    kept (Whole (seven_via_sum 0))
+    kept (Whole (seven_via_sum nought))
       (J
         (λz _. Kept (Whole z))
-        (MkKept (Whole (six_over 0)) one)
+        (MkKept (Whole (six_over nought)) one)
         differing_stuck_sides)
 
   const regular_motive_control : Nat =
@@ -59,9 +60,10 @@ Spec: `spec/40-runtime/42-evaluation.md` §3.2 and §4;
   pinned.
 
 - controls: Both dependent rows use the same index-dependent motive and
-  base. Their endpoint syntax differs in each row. `six_over 0` and
-  `six_via_sum 0` evaluate to the same stuck `div_int` with operands `6`
-  and `0`; `seven_via_sum 0` evaluates to that operation with operand `7`.
+  base. Their endpoint syntax differs in each row. `six_over nought` and
+  `six_via_sum nought` evaluate to the same stuck `div_int` with operands `6`
+  and `0`; `seven_via_sum nought` evaluates to that operation with operand
+  `7`.
   The regular-motive control reuses the differing equation and base, changing
   only to an index-independent motive.
 - why: Endpoint comparison is required for the dependent motive. Stuckness
