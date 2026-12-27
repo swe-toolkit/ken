@@ -79,6 +79,7 @@ use ken_kernel::env::{AllSupportSort, Decl, GlobalEnv, PrimReduction};
 use ken_kernel::inductive::{
     all_support_evidence_positions, peel_app, recursive_shapes, RecursiveShape,
 };
+use ken_kernel::subst::{subst_levels, subst_outer};
 use ken_kernel::term::{GlobalId, Level, Term};
 use ken_runtime::{InternResult, Sign as RtSign, Store, Value as RtValue};
 use num_bigint::{BigInt, BigUint, Sign as NumSign};

@@ -1249,7 +1249,9 @@ fn lift_step<'a>(
             }
         }
         RecursiveShape::Former {
-            former, arguments, ..
+            former,
+            level_args,
+            arguments,
         } => {
             let Some(sort) = sort else {
                 return Ctl::Return(EvalVal::Neutral);
@@ -1267,7 +1269,9 @@ fn lift_step<'a>(
             let ops = former_plan(
                 shape,
                 *former,
+                level_args,
                 arguments,
+                cx.fam,
                 host,
                 ordinal,
                 &source_args,
@@ -1294,8 +1298,9 @@ fn lift_step<'a>(
 /// is the container's own recursive result (`single_all_lift_term`): for
 /// `Nat → L a` a function that lifts the `L a` it is answered. `None` for a
 /// container inside a container: the kernel admits no host with such a field.
-/// The terms in `leaf` are not moved under the binders of a `Pi`: the lift reads
-/// which positions recur, never those terms.
+/// The terms in `leaf` are not moved under the binders of a `Pi`: of a term the
+/// lift reads only which families stand at its heads ([`guest_shape`]), and
+/// moving it changes no family.
 fn with_leaf(host: &RecursiveShape, leaf: &RecursiveShape) -> Option<RecursiveShape> {
     let boxed = |shape: &RecursiveShape| with_leaf(shape, leaf).map(Box::new);
     Some(match host {
@@ -1305,11 +1310,45 @@ fn with_leaf(host: &RecursiveShape, leaf: &RecursiveShape) -> Option<RecursiveSh
             body: boxed(body)?,
         },
         RecursiveShape::Sigma { domain, codomain } => RecursiveShape::Sigma {
-            domain: match domain { Some(shape) => Some(boxed(shape)?), None => None },
-            codomain: match codomain { Some(shape) => Some(boxed(shape)?), None => None },
+            domain: match domain {
+                Some(shape) => Some(boxed(shape)?),
+                None => None,
+            },
+            codomain: match codomain {
+                Some(shape) => Some(boxed(shape)?),
+                None => None,
+            },
         },
         RecursiveShape::Former { .. } => return None,
     })
+}
+
+/// How a container's field recurs in `guest`, the family that fills the
+/// container: `List a` at `a := T` is a list whose elements recur. The kernel
+/// takes its evidence from the same type (`single_all_lift_term`).
+fn guest_shape(
+    globals: &GlobalEnv,
+    host: &ken_kernel::env::InductiveDecl,
+    constructor: &ken_kernel::env::ConstructorDecl,
+    position: usize,
+    level_args: &[Level],
+    arguments: &[ken_kernel::inductive::RecursiveFormerArgument],
+    guest: GlobalId,
+) -> Option<RecursiveShape> {
+    let count = host.params.len();
+    let params: Vec<_> = arguments
+        .get(..count)?
+        .iter()
+        .map(|argument| argument.term.clone())
+        .collect();
+    let field = subst_outer(constructor.args.get(position)?, count, &params, position);
+    let field = ken_kernel::env::ConstructorDecl {
+        args: vec![subst_levels(&field, &host.level_params, level_args)],
+        ..constructor.clone()
+    };
+    let guest_params = globals.inductive(guest)?.params.len();
+    let mut shapes = recursive_shapes(globals, &field, guest, guest_params).ok()?;
+    Some(shapes.pop()?.shape)
 }
 
 /// The `Former` lift's work, in the recursive evaluator's order. The first
@@ -1318,7 +1357,9 @@ fn with_leaf(host: &RecursiveShape, leaf: &RecursiveShape) -> Option<RecursiveSh
 fn former_plan(
     shape: &RecursiveShape,
     former: GlobalId,
+    level_args: &[Level],
     arguments: &[ken_kernel::inductive::RecursiveFormerArgument],
+    guest: GlobalId,
     host: &ken_kernel::env::InductiveDecl,
     ordinal: usize,
     source_args: &[EvalVal],
@@ -1326,6 +1367,7 @@ fn former_plan(
     globals: &GlobalEnv,
 ) -> Vec<FormerOp> {
     let mut ops = Vec::new();
+    let constructor = &host.constructors[ordinal];
     let source_fields = &source_args[host.params.len().min(source_args.len())..];
     let mut whole: Option<Rc<RecursiveShape>> = None;
     for (parameter, argument) in arguments.iter().enumerate() {
@@ -1344,12 +1386,8 @@ fn former_plan(
             ops.push(FormerOp::Abort);
             return ops;
         };
-        let Ok(host_recursive) = recursive_shapes(
-            globals,
-            &host.constructors[ordinal],
-            former,
-            host.params.len(),
-        ) else {
+        let Ok(host_recursive) = recursive_shapes(globals, constructor, former, host.params.len())
+        else {
             ops.push(FormerOp::Abort);
             return ops;
         };
@@ -1381,9 +1419,29 @@ fn former_plan(
                         return ops;
                     }
                 },
-                None => argument_rc
-                    .get_or_insert_with(|| Rc::new(argument_shape.clone()))
-                    .clone(),
+                // The parameter itself, as in a plain list's cell.
+                None if constructor.args[position]
+                    == Term::Var(position + host.params.len() - 1 - parameter) =>
+                {
+                    argument_rc
+                        .get_or_insert_with(|| Rc::new(argument_shape.clone()))
+                        .clone()
+                }
+                None => match guest_shape(
+                    globals,
+                    host,
+                    constructor,
+                    position,
+                    level_args,
+                    arguments,
+                    guest,
+                ) {
+                    Some(evidence) => Rc::new(evidence),
+                    None => {
+                        ops.push(FormerOp::Abort);
+                        return ops;
+                    }
+                },
             };
             ops.push(FormerOp::Lift(evidence_shape, field.clone()));
         }
