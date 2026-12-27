@@ -19,7 +19,7 @@ crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/sort/sort.ken.md	ken
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/split/split.ken.md	ken-cli::cat_coreutils_follow_links
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/sum/sum.ken	ken-cli::cat_coreutils_follow_links
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/tac/tac.ken	ken-cli::cat_coreutils_follow_links
-crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/tail/tail.ken	ken-cli::cat_coreutils_follow_links
+crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/tail/tail.ken.md	ken-cli::cat_coreutils_follow_links
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/tee/tee.ken.md	ken-cli::cat_coreutils_follow_links
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/tsort/tsort.ken	ken-cli::cat_coreutils_follow_links
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/unexpand/unexpand.ken.md	ken-cli::cat_coreutils_follow_links
