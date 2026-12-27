@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-COLLECTIONS-REVERSE-CONSTANT-STACK
 title: "The public reverse takes stack for every element and quadratic time, so programs carry their own. Give the list package one reversal that runs in constant stack, with its laws, move it with append and concat to the small List module, and remove the copies"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2

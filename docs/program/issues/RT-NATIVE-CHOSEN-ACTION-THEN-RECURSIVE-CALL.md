@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CHOSEN-ACTION-THEN-RECURSIVE-CALL
 title: "An action taken out of a constructor that a match chose, performed before a recursive call, is lost: the native build succeeds and the program traps or dies of signal 4"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

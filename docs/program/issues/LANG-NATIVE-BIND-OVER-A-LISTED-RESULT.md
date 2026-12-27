@@ -34,6 +34,8 @@ Node k kids ↦ match kids {
 - **The panic:** `crates/ken-elaborator/src/erasure.rs:4750` on `69039e4e6`, "checked
   computational IH call is not enclosed by its slot frame". It comes before the
   native planner.
+- **A refusal since `LANG-NATIVE-FOLD-IN-A-HOST-ARGUMENT`:** E0079,
+  `checked_computational_ih_outside_its_frame`, in place of the panic.
 - The same walk over a plain list, written as a direct call, builds (`c1`, in
   `/workspaces/ken/tmp/research-ihcount.ofBC/p/`).
 
@@ -55,7 +57,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-1c.** `two_nested` in `/workspaces/ken/.scratch/arch-tree/v/`, where a match
   on a second list, inside an arm of the match on the first, reads the first list's
   result for the rest, equals `ken run` for 0 to 3 arguments (`evt_365jkxhq8f21a`).
-- **AC-2.** The repair undone brings back the panic on `c3`. CI is green.
+  `pn_opaque.ken` in `/workspaces/ken/tmp/keptarg/p/` has the shape of `b1` without a
+  host operation, and equals `ken run` too.
+- **AC-2.** The repair undone brings back the refusal on `c3`. CI is green.
 
 ## Stop
 
