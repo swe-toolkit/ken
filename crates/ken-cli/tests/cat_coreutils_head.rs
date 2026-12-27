@@ -1218,7 +1218,9 @@ fn each_divergence_is_as_stated() {
     let refused = |name: &str| of(name, "").reports(&[&denied(name)]);
     let whole = |args: &str, out: &str| of(args, out).reads(Pieces(vec![b"a\nb\nc".to_vec()]));
     let mut left = of("-n 1", "1\n").reads(Regular(numbers(3000)));
-    // GNU leaves it at 2, after the line.
+    // GNU leaves it at 2, after the line. This position is a compatibility vector (Linux):
+    // the tool asks for 4096 octets, and the language allows a read to give fewer. It holds
+    // because all of the file is there before the tool starts.
     left.position = Some(4096);
     let text = numbers(3000);
     let written = std::str::from_utf8(&text[..text.len() - 7]).unwrap();

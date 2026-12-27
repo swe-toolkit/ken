@@ -100,10 +100,12 @@ fn parts(lengths: &[usize]) -> String {
     written
 }
 
-/// Promise class: durable invariant.
+/// Promise class: compatibility vector (Linux).
 ///
 /// MEASURED: in both lanes, two runs that share a file or a pipe and read 7 octets each.
-/// CLAIMED: the second gets what follows what the first got. THE GAP: the runs follow each
+/// CLAIMED: the second gets what follows what the first got. THE GAP: the language allows a
+/// read to give fewer octets. The counts hold because all of the input is there before a
+/// program starts, and Linux then gives as many as were asked for. The runs follow each
 /// other; no two read at the same time.
 #[test]
 fn a_program_leaves_the_next_one_what_it_did_not_read() {
@@ -115,11 +117,12 @@ fn a_program_leaves_the_next_one_what_it_did_not_read() {
     }
 }
 
-/// Promise class: durable invariant.
+/// Promise class: compatibility vector (Linux).
 ///
 /// MEASURED: in both lanes, a program that reads 3 and 7 octets of a file or a pipe and then
-/// starts `cat` with the same input. CLAIMED: the child gets all the rest. THE GAP: one kind
-/// of child.
+/// starts `cat` with the same input. CLAIMED: the child gets all the rest. THE GAP: the
+/// language allows a read to give fewer octets. The counts hold because all of the input is
+/// there before the program starts. One kind of child.
 #[test]
 fn a_child_reads_on_where_the_program_stopped() {
     for name in LANES {
@@ -131,11 +134,13 @@ fn a_child_reads_on_where_the_program_stopped() {
     }
 }
 
-/// Promise class: durable invariant.
+/// Promise class: compatibility vector (Linux).
 ///
 /// MEASURED: in both lanes, reads of 3000 octets over octet 8192 of a file and of a full
-/// pipe, and one of 40,000 of what is left. CLAIMED: a read is short only where the system
-/// has no more. THE GAP: that Linux gives all it has is no promise of the language.
+/// pipe, and one of 40,000 of what is left. CLAIMED: on Linux a read is short only where the
+/// system has no more. THE GAP: the language allows a read to give fewer octets, so a reader
+/// that stops at octet 8192 keeps its rules, and only these counts show it. They hold because
+/// all of the input is there before the program starts.
 #[test]
 fn a_read_is_not_cut_at_a_buffer() {
     let limits = [3000, 3000, 3000, 3000, 40_000, 5];
