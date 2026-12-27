@@ -2124,6 +2124,12 @@ fn each_divergence_is_as_stated() {
         // GNU makes a pipe.
         of("-r ff n", &[pipe], &[]),
         of("-r ff a e", &[pipe], &["e/a 644 A\n"]),
+        // With -n too, where the name is free. GNU makes the link and the pipe with -r,
+        // and reads the pipe without it.
+        of("-rn l e", &[&link("l")], &[]),
+        of("-rn ff e", &[pipe], &[]),
+        of("-n ff e", &[pipe], &[]),
+        of("-rn k n", &[&link("k/l")], &["n 755/", "n/f 644 1\n"]),
         // GNU reads the pipe, and writes to it.
         of("ff n", &[pipe], &[]),
         of("a ff", &["not writing to special file 'ff'"], &[]),
