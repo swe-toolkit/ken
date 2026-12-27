@@ -5,11 +5,13 @@
 //! SOURCE: `spec/40-runtime/42-evaluation.md` §3.3 (an arm receives a lifted
 //! result for each nested argument) and `spec/10-kernel/14-inductive.md` §3.2.
 //!
-//! Durable invariant for every row here. MEASURED: both lanes end with the
-//! stated exit code, for no argument up to three or five. CLAIMED: the result of
-//! a child is the fold of that child, in whichever order the results are read,
-//! and the values of a node are still its own after a child ran. THE GAP: each
-//! fold is pure; a fold that performs an effect at each node is not built yet.
+//! Durable invariant for every row that builds. The one test of refused programs,
+//! at the end, is a transition sentinel instead. MEASURED: both lanes end with
+//! the stated exit code, for no argument up to three or five. CLAIMED: the
+//! result of a child is the fold of that child, in whichever order the results
+//! are read, and the values of a node are still its own after a child ran. THE
+//! GAP: each fold is pure; a fold that performs an effect at each node is not
+//! built yet.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 use std::path::Path;
@@ -59,32 +61,41 @@ fn native_build(directory: &Path) -> Output {
         .unwrap()
 }
 
-/// `exits` for no argument, one, two and so on.
+/// `exits` for no argument, one, two and so on, in both lanes.
 fn assert_exits(fold: &str, answer: &str, exits: &[i32]) {
     let directory = program(fold, answer);
     let built = native_build(directory.path());
     assert!(built.status.success(), "{built:?}");
+    assert_lane_exits("ken run", || interpreter(directory.path()), exits);
+    assert_lane_exits(
+        "native",
+        || Command::new(directory.path().join("native/ken-starter")),
+        exits,
+    );
+}
+
+fn interpreter(directory: &Path) -> Command {
+    let mut command = ken();
+    command
+        .arg("run")
+        .arg(directory.join("program.ken"))
+        .arg("--");
+    command
+}
+
+fn assert_lane_exits(lane: &str, command: impl Fn() -> Command, exits: &[i32]) {
     for (count, &exit) in exits.iter().enumerate() {
-        let arguments = vec!["x"; count];
-        let mut interpreter = ken();
-        interpreter
-            .arg("run")
-            .arg(directory.path().join("program.ken"))
-            .arg("--");
-        let mut native = Command::new(directory.path().join("native/ken-starter"));
-        for (lane, command) in [("ken run", &mut interpreter), ("native", &mut native)] {
-            let ended = command.args(&arguments).output().unwrap();
-            assert_eq!(
-                ended.status.code(),
-                Some(exit),
-                "{lane}, {count} arguments: {ended:?}"
-            );
-            // A trap also ends with 1, and says so.
-            assert!(
-                ended.stderr.is_empty(),
-                "{lane}, {count} arguments: {ended:?}"
-            );
-        }
+        let ended = command().args(vec!["x"; count]).output().unwrap();
+        assert_eq!(
+            ended.status.code(),
+            Some(exit),
+            "{lane}, {count} arguments: {ended:?}"
+        );
+        // A trap also ends with 1, and says so.
+        assert!(
+            ended.stderr.is_empty(),
+            "{lane}, {count} arguments: {ended:?}"
+        );
     }
 }
 
@@ -566,13 +577,14 @@ fn go (t : T) : Nat = match t { Leaf k ↦ k; Node k b ↦ match b { End ↦ k; 
 
 // Transition sentinel: `LANG-NATIVE-BIND-OVER-A-LISTED-RESULT` retires it, and
 // each program must then end as `ken run` does. MEASURED: three folds that call
-// themselves on a direct child inside the match on the list do not build, and
-// leave no program behind. CLAIMED: none of them runs natively with a wrong
+// themselves on a direct child inside the match on the list end with the stated
+// codes under `ken run`, do not build, and leave no program behind. CLAIMED: none of them runs natively with a wrong
 // number. THE GAP: how they are refused is not part of the promise.
 #[test]
 fn a_direct_call_inside_the_match_on_the_list_does_not_build() {
-    for fold in [
-        r#"data T = Leaf Nat | Node Nat T (List T)
+    for (fold, exits) in [
+        (
+            r#"data T = Leaf Nat | Node Nat T (List T)
 fn deep (n : Nat) : T =
   match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (deep m) (Cons T (Leaf n) (Cons T (Leaf m) (Nil T))) }
 fn go (t : T) : Nat =
@@ -583,7 +595,10 @@ fn go (t : T) : Nat =
       Cons x rest ↦ match (recursive result for rest) { Zero ↦ go l; Suc m ↦ plus (go l) (plus k m) }
     }
   }"#,
-        r#"data T = Leaf Nat | Node Nat T (List T)
+            [1, 2, 5, 12],
+        ),
+        (
+            r#"data T = Leaf Nat | Node Nat T (List T)
 fn deep (n : Nat) : T =
   match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (deep m) (Cons T (Leaf n) (Cons T (Leaf m) (Nil T))) }
 fn go (t : T) : Nat =
@@ -594,7 +609,10 @@ fn go (t : T) : Nat =
       Cons x rest ↦ plus (plus (recursive result for rest) k) (go l)
     }
   }"#,
-        r#"data T = Leaf Nat | Node Nat T (List T)
+            [1, 4, 12, 30],
+        ),
+        (
+            r#"data T = Leaf Nat | Node Nat T (List T)
 fn deep (n : Nat) : T =
   match n { Zero ↦ Leaf (Suc Zero); Suc m ↦ Node n (deep m) (Cons T (Leaf n) (Cons T (Leaf m) (Nil T))) }
 fn go (t : T) : Nat =
@@ -605,8 +623,12 @@ fn go (t : T) : Nat =
       Cons x rest ↦ plus (go l) (plus k (recursive result for rest))
     }
   }"#,
+            [1, 4, 12, 30],
+        ),
     ] {
         let directory = program(fold, "int_of (go (deep n))");
+        // The program is lawful: it is the native build that refuses it.
+        assert_lane_exits("ken run", || interpreter(directory.path()), &exits);
         let built = native_build(directory.path());
         assert!(!built.status.success(), "{fold}: {built:?}");
         assert!(
