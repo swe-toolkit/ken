@@ -358,7 +358,7 @@ The generator may consume an earlier admitted host's support declaration and
 its checked polarity only while checking another generated support
 declaration. The `build` closure receives the family's fresh `GlobalId` so
 constructor signatures can self-reference `D` (e.g. `suc : Nat → Nat`).
-`PrimReduction` is `OpaqueType | Op { symbol }`.
+`PrimReduction` is `OpaqueType | Op { symbol } | Literal`.
 `KernelResult<T> = Result<T, KernelError>` (§4.4).
 
 ### 4.2 Per-entry contract
@@ -374,7 +374,7 @@ entry may return.
 | `declare_recursive_group` | one `(level_params, ty)` per member; `bodies_fn` returns one body per member, in order | each `ty` checked; all members pre-admitted opaque; each body checked; **SCT on the whole group**; accept ⇒ all transparent; **reject ⇒ the whole group rolled back** | as `declare_def`; `NotTerminating` rolls back every member |
 | `declare_inductive` | `build(id)` yields a well-formed host `InductiveSpec` self-referencing `id`; callers cannot mark a spec as terminal support | the host signatures, universes, **strict positivity** (`14 §8`), **W-style boundary** (`14 §8.4`), and **nested-positive boundary** (`14 §8.5`) check. If the host has `p` checked positive carriers, exactly `2p` first-order `All^Type` / `All^Omega` families then pass ordinary indexed-inductive checks (`14 §1`/`§3.2`). Kernel provenance classifies them as terminal support: each stored `InductiveDecl` carries its constructor records, its generic `Term::Elim { fam, … }` form checks ordinarily, and it triggers neither support generation nor general enclosing-former registration. Success atomically appends the host and fixed support set as `Decl::Inductive` entries; no eliminator declaration or `GlobalId` is created. Nested method types and ι use those same family applications (`14 §7.8`). Any failure rolls the entire transaction back, so `Σ` is unchanged. The admission subset is landed; only the independently marked nested completeness residuals remain gated on `KERNEL-NESTED-IND` | `PositivityViolation`, `IllFormedDecl`, `ConstructorUniverseViolation`, `LevelArityMismatch` |
 | `declare_postulate` | `name` is a non-positional audit label; `ty` raw-well-formed over `·` | `· ⊢ ty type`; `id` admitted **opaque** with `name`; **recorded in the trusted base** (appears as a named entry in `trusted_base()`). A postulate of an empty type is admitted but **visible** as an assumption | `TypeMismatch`, `UniverseInconsistency`, `IllFormedDecl` (level closure, `12 §4`; `Σ` unchanged) |
-| `declare_primitive` | `ty` raw-well-formed; `reduction` the registered operation descriptor | `· ⊢ ty type`; `id` admitted opaque + descriptor **registered in the trusted-base ledger**. `Literal` records a value class; `Op` names interpreter dispatch (§5). Kernel WHNF uses the registered Int and UInt8 literal rules (`16 §2.2`) and the registered `string_to_list_char` view on a checked `String` literal (`17 §1`); other Ops remain opaque to conversion | `TypeMismatch`, `UniverseInconsistency`, `IllFormedDecl` (level closure, `12 §4`; `Σ` unchanged) |
+| `declare_primitive` | `ty` raw-well-formed; `reduction` the primitive descriptor | `· ⊢ ty type`; `id` admitted opaque with its descriptor; non-literals are recorded in the trusted-base ledger. `Literal` is admitted only at a type that reduces to a monomorphic opaque primitive type at `Type ℓ`, or to a data type whose one constructor has at least one argument, each of such an opaque type. `Op` names interpreter dispatch (§5). Kernel WHNF uses the registered Int and UInt8 literal rules (`16 §2.2`) and the registered `string_to_list_char` view on a checked `String` literal (`17 §1`); other Ops remain opaque to conversion | `TypeMismatch`, `UniverseInconsistency`, `IllFormedDecl` (level closure, `12 §4`, or `Literal` at any other type; `Σ` unchanged) |
 | `infer` | `ctx` well-formed; `t` raw-well-formed | returns the **unique** `A` with `ctx ⊢ t ⇒ A` (§3.1); for `Let`, classifies its annotation, checks its RHS, infers the body under the local definition, and transports the result type out of the binder | `VarOutOfScope`, `NotAFunction`, `NotASigma`, `LevelArityMismatch`, `TypeMismatch`; a non-inferable head (including a `Let` body under its local definition) ⇒ error |
 | `check` | `ctx` well-formed; `t` raw-well-formed; **`ty` a well-formed type** | `ctx ⊢ t ⇐ ty` (§3.2); `Let` checks its body under the local definition at the weakened `ty`; unmatched heads use the infer-then-convert mode switch | `TypeMismatch` (including wrong `Let` RHS or result), plus errors from recursive checks or `infer` |
 | `convert` | `a`, `b` both check at `ty` | `true` ⇔ `ctx ⊢ a ≡ b : ty` (`17`); **total + decidable**. Threads `ty` for η + the Ω-PI shortcut (`16 §8.2`) | none — returns `bool`; the caller manufactures the error |
@@ -383,7 +383,7 @@ entry may return.
 | `whnf` | `t` raw-well-formed | **weak-head normal form**: head is not a redex. **Infallible** — an ι arity mismatch leaves the eliminator stuck/neutral, which is sound (`14 §7.6`). Defined local variables unfold at the head; global δ is enabled at the head (`17 §3.2`) | none — total |
 | `normalize` | `t` well-typed | **full normal form** (NbE): whnf then normalize under binders. Total on well-typed terms | none — total |
 | `raw_well_formed` | — | `Ok` ⇒ `t`'s de Bruijn indices are in scope under `ctx` and it uses no reserved former — the **elaborator precondition** before `infer`/`check` | `VarOutOfScope`, `IllFormedDecl` |
-| `GlobalEnv::trusted_base` | — | enumerates **exactly** the postulates + primitives (as `GlobalId`s), excluding the prelude (`Top`/`Bottom`/`tt`) and excluding definitions/inductives (re-checked, not trusted); every postulate id resolves to its audit label — §5 | none — total |
+| `GlobalEnv::trusted_base` | — | enumerates **exactly** the postulates and the primitives other than literals (as `GlobalId`s), excluding the prelude (`Top`/`Bottom`/`tt`) and excluding definitions/inductives (re-checked, not trusted); every postulate id resolves to its audit label — §5 | none — total |
 | `postulates_reachable` (W4 target) | `term` is a checked core term in `env` (possibly under a checked context) | returns the exact set of postulate `GlobalId`s reached from `term` through its term substructure and transparent declaration bodies, following δ dependencies transitively; primitives are not postulates — §5. Read-only and off `check`/`convert` | none — total on checked input |
 
 The required `String` is an audit label stored on the opaque declaration, not a
@@ -445,6 +445,7 @@ and enclosing-registration steps.
 | Intrinsic lift generation | `declare_inductive` host transaction | a host with `p` checked strictly-positive carrier parameters generates exactly `2p` first-order source-indexed `All` families; each checks as terminal support, triggers no `All`-of-`All`, and is excluded from the general enclosing-former lookup; host plus fixed support set commit all-or-none | `14 §1`/`§3.2`/`§7.8` | ordinary inductive-declaration error; `Σ` unchanged |
 | Nested-positive admission | `declare_inductive` | every nested occurrence follows checked strictly-positive parameter positions; unknown/non-positive positions reject; the method binder names the previously generated source-indexed `All` application and nested ι constructs an inhabitant of that same type | `14 §8.5` (gate) + `§3.2`/`§7.8` (lift/ι) | `PositivityViolation` |
 | Level closure | `declare_def`, `declare_recursive_group`, `declare_inductive` (host and generated support), `declare_postulate`, `declare_primitive` | `level_params` are pairwise distinct and every level variable in the declaration's level-bearing terms (type, body, inductive telescopes and family level, constructor fields, explicit `level_args`) is one of them | `12 §4` | `IllFormedDecl`; `Σ` unchanged |
+| Literal type | `declare_primitive` | a `Literal` has one of the admitted type shapes | §4.2 | `IllFormedDecl`; `Σ` unchanged |
 | SCT (δ-termination) | `declare_def`, `declare_recursive_group` | every idempotent self-loop has ≥1 strict descent (`↓`) on the diagonal | `17 §4` | `NotTerminating` |
 | Quotient respect (K2c-s2) | `infer`/`check` on `QuotElim` | Ω-target motive: respect-free; **Type-target motive: the respect proof checks against the `cong`/`cast` respect schema** | `16 §5.1` | `BadEliminator` |
 
@@ -537,26 +538,26 @@ relies on the interpreter semantics named by (2):
    *trusted-as-code* but **re-run on every input**: nothing is admitted without
    passing, so the gates add no per-program assumption.
 2. **The primitive declarations and operation registrations** admitted via
-   `declare_primitive` (`14 §5`) — opaque constants enumerated for audit. Their
-   declared types are part of the proof-soundness TCB. In the landed system an
-   `Op` symbol dispatches the interpreter's `prim_reduce`; that implementation
-   is not executed by kernel conversion. The kernel-WHNF `Op` exceptions are
-   the registered Int and UInt8 literal rules (`16 §2.2`) and the registered
-   `string_to_list_char` view on a checked `String` literal (`17 §1`). That
-   kernel code is trusted for proof soundness. The
-   interpreter's specified partial functions must be correct for runtime
-   semantic correctness; an incorrect runtime result alone is not a kernel
-   proof.
+   `declare_primitive` (`14 §5`) — opaque constants, enumerated for audit
+   except for literals. Their declared types are part of the proof-soundness
+   TCB. In the landed system an `Op` symbol dispatches the interpreter's
+   `prim_reduce`; that implementation is not executed by kernel conversion.
+   The kernel-WHNF `Op` exceptions are the registered Int and UInt8 literal
+   rules (`16 §2.2`) and the registered `string_to_list_char` view on a
+   checked `String` literal (`17 §1`). That kernel code is trusted for
+   proof soundness. The interpreter's specified partial functions must be
+   correct for runtime semantic correctness; an incorrect runtime result
+   alone is not a kernel proof.
 3. **Any postulates** admitted via `declare_postulate` — each is an *assumed*
    axiom carrying the stable audit label required by §4.2; a postulate of an
    empty type would make the system inconsistent.
 
 Nothing else is trusted for proof soundness: not the elaborator, the prover,
 Z3, the surface compiler, or the runtime. The kernel MUST be able to
-**enumerate (2) and (3)**
+**enumerate the audited declarations in (2) and (3)**
 on request via the method `GlobalEnv::trusted_base() -> Vec<GlobalId>` (§4.1),
-which returns **exactly** the registered primitives + admitted postulates —
-excluding the prelude (`Top`/`Bottom`/`tt`) and excluding
+which returns **exactly** the postulates and the primitives other than
+literals — excluding the prelude (`Top`/`Bottom`/`tt`) and excluding
 definitions/inductives, which are re-checked rather than trusted. Every returned
 postulate id resolves to the label stored by `declare_postulate`, so a reviewer
 or agent sees names rather than an allocation-order-only list. This includes
@@ -564,6 +565,10 @@ postulates minted internally by the elaborator or its Rust support, not only
 surface `Axiom` expressions. Idiomatic Ken adds **no** postulates; classical
 axioms, if used, appear here and are visible (`16 §1.3` — Ω is
 intuitionistic, excluded middle is not assumed).
+
+Literals are not listed. An entry for an opaque primitive type stands for
+its values too. A literal at a data type adds no assumption: the constructor
+applied to literals has the same type and can replace it.
 
 For a checked certificate `p`, `postulates_reachable(env,p)` traverses
 its core term and the transitive δ-closure of referenced **transparent**
@@ -592,9 +597,9 @@ operation, **adversarially** re-adjudicated against the surface chapters
 **postulate-only**, and its
 differential-oracle net — is the **primitive-operation registry**
 (`18a-primitive-registry.md`, BUILTINS Phase 1). It is the auditable surface
-behind clause (2)'s runtime semantic contract: `trusted_base()` enumerates
-exactly the ops it ratifies `NATIVE`, plus the admitted postulates. Where a
-native op meets an input outside its total domain the registry pins an
+behind clause (2)'s runtime semantic contract: the operation entries in
+`trusted_base()` are exactly the ops it ratifies `NATIVE`. Where a native op
+meets an input outside its total domain the registry pins an
 **obligation-emitting / error-surfacing** interpreter result — never a silent
 wrong value (the partiality discipline, `18a §2`). This oracle checks runtime
 values; it is not evidence of kernel conversion.
@@ -611,7 +616,7 @@ The kernel's soundness commitments (`README.md §5`) and their current status:
 | Confluence / unique normal forms | **Argued** (standard for this calculus). |
 | Strong normalization of the core | **Argued** (β/Σ-β/`let`/ι/η/obs; the **prim** rules join by algebraic conservation, `17 §5`). W-style and nested lifted ι terminate by **finiteness and structural descent** (`14 §9.4`/`§9.5`), not by stuckness; the hard metatheorem overall. |
 | δ-termination → decidable checking | **By the SCT admission gate plus the finite δ-retry boundary** (`17 §3.5`, §4–§5): size change bounds recursive re-entry within one admitted group; distinct recursive identities do not gain cyclic symbolic equality. Tested. |
-| Canonicity (closed terms compute) | **Required + tested** (`16 §9`, observational). The observational reductions are now **complete** (K2c series-1+2): the three formerly sound-but-stuck seams all compute (`16 §3.2`, `§4.1`, `§5.1`). |
+| Canonicity (closed terms compute) | **Required + tested** (`16 §9`, observational). The observational reductions are now **complete** (K2c series-1+2): the three formerly sound-but-stuck seams all compute (`16 §3.2`, `§4.1`, `§5.1`). A literal at a data type (`Decimal`) is a closed constant that does not reduce to the constructor. |
 | Decidable conversion | **Proven** for OTT (`TTobs`/`CICobs`, ADR 0005); Ken follows. **K2c delivers operational decidability**: `convert` is total via SCT-bounded intra-group recursion and the finite cross-identity retry discipline (`17 §3.5`, §4–§5), so the (Conv) mode switch (§3) always halts. |
 | Consistency (no closed `· ⊢ p : ⊥`) | **Argued** from SN + canonicity. |
 
