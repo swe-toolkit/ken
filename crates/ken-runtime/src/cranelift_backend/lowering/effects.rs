@@ -1505,21 +1505,7 @@ impl<'a> Lowering<'a> {
                         builder.ins().iconst(types::I64, 0),
                     ));
                 }
-                let size = u32::try_from(bytes.len())
-                    .map_err(|_| unsupported(LoweringCause::Capacity, "Effect", "Bytes exceed native stack slot"))?;
-                let slot = builder.create_sized_stack_slot(StackSlotData::new(
-                    StackSlotKind::ExplicitSlot,
-                    size,
-                    0,
-                ));
-                for (offset, byte) in bytes.iter().enumerate() {
-                    let byte = builder.ins().iconst(types::I8, i64::from(*byte));
-                    builder.ins().stack_store(byte, slot, offset as i32);
-                }
-                Ok((
-                    builder.ins().stack_addr(pointer_type, slot, 0),
-                    builder.ins().iconst(types::I64, bytes.len() as i64),
-                ))
+                self.constant_text(builder, bytes)
             }
             _ => Err(unsupported(LoweringCause::Fragment, "Effect", "operand is not a Bytes value")),
         }

@@ -47,6 +47,7 @@ fn run_checked_bounded_nat_fixture(
         Function::with_name_signature(UserFuncName::user(0, func_id.as_u32()), signature);
     let seed_env = NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
     let mut compiler = Lowering {
+        constant_texts: None,
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
         forced_carrier_joins: Default::default(),
@@ -155,6 +156,7 @@ fn run_checked_bounded_nat_fixture(
             statically_unselected_calls: BTreeSet::new(),
             unselected_calls_settled: false,
             seed_material: crate::cranelift_backend::lowering::seed_material::SeedMaterialRefs::none_for_tests(),
+            constant_texts: None,
             host_dispatch: None,
             selected_call_issue: None,
             control_stack: None,

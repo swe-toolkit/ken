@@ -10,13 +10,6 @@ use super::*;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::Value;
 
-/// Where the octets come from.
-enum SliceSource<'b> {
-    /// Known to the compiler, and in no memory at run time.
-    Literal(&'b [u8]),
-    Memory(TextSource),
-}
-
 /// An exact Int: its Small or Big tag, and the payload that tag gives a meaning.
 #[derive(Clone, Copy)]
 struct SliceBound {
@@ -56,31 +49,22 @@ impl<'a> Lowering<'a> {
             ));
         };
         let source = match bytes {
-            LoweringOperand::Specialized(Lowered::Bytes(bytes)) => SliceSource::Literal(bytes),
-            bytes => SliceSource::Memory(Self::run_time_bytes(
+            LoweringOperand::Specialized(Lowered::Bytes(bytes)) => {
+                let (data, len) = self.constant_text(builder, bytes)?;
+                TextSource::Span { data, len }
+            }
+            bytes => Self::run_time_bytes(
                 builder,
                 bytes,
                 "bytes_slice requires an ordinary bytes value",
                 "bytes_slice only supports Bytes arguments in native lowering",
-            )?),
+            )?,
         };
         let start = self.slice_bound(builder, start)?;
         let length = self.slice_bound(builder, length)?;
         let [none_node, some_node] = self.sliced_constructors(seat)?;
 
-        let size = match &source {
-            SliceSource::Literal(bytes) => {
-                let size = i64::try_from(bytes.len()).map_err(|_| {
-                    unsupported(
-                        LoweringCause::Capacity,
-                        "PrimitiveCall",
-                        "a bytes_slice literal is longer than the ABI can name",
-                    )
-                })?;
-                builder.ins().iconst(types::I64, size)
-            }
-            SliceSource::Memory(source) => self.view_text(builder, *source)?.1,
-        };
+        let (_, size) = self.view_text(builder, source)?;
         let inside = Self::emit_slice_is_inside(builder, start, length, size);
         let (start, length) = (start.payload, length.payload);
         let found = builder.create_block();
@@ -96,17 +80,10 @@ impl<'a> Lowering<'a> {
         builder.switch_to_block(found);
         let (tag, class) = Self::carrier_handle_disposition(&Lowered::Bytes(Vec::new()))?;
         let slice = self.emit_carrier_bytes_claim(builder, tag, class, length)?;
-        match source {
-            SliceSource::Literal(bytes) => {
-                self.store_literal_window(builder, slice, bytes, start, length)?;
-            }
-            SliceSource::Memory(source) => {
-                // Viewed again, because the claim may end the first view.
-                let (data, _) = self.view_text(builder, source)?;
-                let from = builder.ins().iadd(data, start);
-                self.emit_carrier_bytes_copy(builder, slice, from, length, None)?;
-            }
-        }
+        // Viewed again, because the claim may end the first view.
+        let (data, _) = self.view_text(builder, source)?;
+        let from = builder.ins().iadd(data, start);
+        self.emit_carrier_bytes_copy(builder, slice, from, length, None)?;
         let answer = self.emit_bytes_list_node(builder, some_node, &[slice])?;
         builder.ins().jump(done, &[answer.word.into()]);
 
@@ -138,32 +115,6 @@ impl<'a> Lowering<'a> {
         let small = builder.ins().band(start_is_small, length_is_small);
         let fits = builder.ins().band(start_fits, length_fits);
         builder.ins().band(small, fits)
-    }
-
-    /// Write the literal octets the window `start..start + length` selects.
-    /// Those before `start` wrap to a large position and are skipped.
-    fn store_literal_window(
-        &mut self,
-        builder: &mut FunctionBuilder<'_>,
-        slice: CarriedBoundaryWord,
-        bytes: &[u8],
-        start: Value,
-        length: Value,
-    ) -> Result<(), CraneliftBackendError> {
-        for (index, byte) in (0_i64..).zip(bytes) {
-            let index = builder.ins().iconst(types::I64, index);
-            let at = builder.ins().isub(index, start);
-            let wanted = builder.ins().icmp(IntCC::UnsignedLessThan, at, length);
-            let store = builder.create_block();
-            let next = builder.create_block();
-            builder.ins().brif(wanted, store, &[], next, &[]);
-            builder.switch_to_block(store);
-            let byte = builder.ins().iconst(types::I64, i64::from(*byte));
-            self.store_text_byte(builder, slice, at, byte)?;
-            builder.ins().jump(next, &[]);
-            builder.switch_to_block(next);
-        }
-        Ok(())
     }
 
     fn slice_bound(

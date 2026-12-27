@@ -592,6 +592,7 @@ pub(in crate::cranelift_backend::lowering) enum Px8dsEdgeMutation {
 /// lower a fixture builds its own `Lowering` with that fixture's plan.
 pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(seed_env: &'a NativeSeedEnvironment) -> Lowering<'a> {
     Lowering {
+        constant_texts: None,
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
         forced_carrier_joins: Default::default(),
@@ -703,6 +704,7 @@ pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(s
             statically_unselected_calls: BTreeSet::new(),
             unselected_calls_settled: false,
             seed_material: crate::cranelift_backend::lowering::seed_material::SeedMaterialRefs::none_for_tests(),
+            constant_texts: None,
             host_dispatch: None,
             selected_call_issue: None,
             control_stack: None,
@@ -826,6 +828,7 @@ fn run_px8j_malformed_recursor_consumer(
     };
     let (static_transition_plan, fixture_origin) = planned_root_occurrence(lowered_fixture);
     let mut compiler = Lowering {
+        constant_texts: None,
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
         forced_carrier_joins: Default::default(),
@@ -934,6 +937,7 @@ fn run_px8j_malformed_recursor_consumer(
             statically_unselected_calls: BTreeSet::new(),
             unselected_calls_settled: false,
             seed_material: crate::cranelift_backend::lowering::seed_material::SeedMaterialRefs::none_for_tests(),
+            constant_texts: None,
             host_dispatch: None,
             selected_call_issue: None,
             control_stack: None,
@@ -2942,6 +2946,7 @@ fn nested_computational_outer_missing_selects_exact_outer_default() {
 fn distinguished_root_cannot_discharge_missing_match_site_marker() {
     let seed_env = NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
     let mut lowering = Lowering {
+        constant_texts: None,
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
         forced_carrier_joins: Default::default(),
@@ -3053,6 +3058,7 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
             statically_unselected_calls: BTreeSet::new(),
             unselected_calls_settled: false,
             seed_material: crate::cranelift_backend::lowering::seed_material::SeedMaterialRefs::none_for_tests(),
+            constant_texts: None,
             host_dispatch: None,
             selected_call_issue: None,
             control_stack: None,
@@ -3453,8 +3459,9 @@ fn rt_census_declared_inventory<M: Module>(
 /// these compilations, the two counters at their emitting paths, and the
 /// finalized JIT definitions for each declared non-import symbol.
 /// CLAIMED: one caller-named root, one definition per counted unit and seed
-/// object, and only the independently pinned native-Int and boundary-value
-/// helper graphs beyond them. Imports have their own exact linkage inventory.
+/// object, one object for the constant texts, and only the independently pinned
+/// native-Int and boundary-value helper graphs beyond them. Imports have their
+/// own exact linkage inventory.
 /// THE GAP: finalization does not prove each body has the intended instructions
 /// or bytes. The existing unit, seed and helper-graph controls test those
 /// contents; the accounting pin guards an *extra* emitter.
@@ -3561,10 +3568,11 @@ fn compiled_module_declarations_account_for_every_fixture_emitter() {
         let mut expected_data = (0..seed.0)
             .map(|n| (format!("ken_seed_{n}"), Linkage::Local))
             .collect::<Vec<_>>();
+        expected_data.push(("ken_constant_texts".to_string(), Linkage::Local));
         expected_data.sort_by(|left, right| left.0.cmp(&right.0));
         assert_eq!(
             data, expected_data,
-            "a module data declaration is not one of the counted seed objects"
+            "the module's data is not the counted seed objects and one object of constant texts"
         );
 
         // ModuleDeclarations reports declarations, not whether their bodies

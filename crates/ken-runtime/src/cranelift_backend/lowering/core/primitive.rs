@@ -887,12 +887,11 @@ impl<'a> Lowering<'a> {
                 self.build_bytes_list_loop(builder, seat, constructors, len, |_, _| Ok(data))
             }
             LoweringOperand::Specialized(Lowered::Bytes(bytes)) => {
-                let mut tail = self.emit_bytes_list_node(builder, constructors.nil, &[])?;
-                for byte in bytes.iter().rev() {
-                    let byte = builder.ins().iconst(types::I8, i64::from(*byte));
-                    tail = self.prepend_bytes_list_byte(builder, seat, constructors, byte, tail)?;
+                if bytes.is_empty() {
+                    return self.emit_bytes_list_node(builder, constructors.nil, &[]);
                 }
-                Ok(tail)
+                let (data, len) = self.constant_text(builder, bytes)?;
+                self.build_bytes_list_loop(builder, seat, constructors, len, |_, _| Ok(data))
             }
             LoweringOperand::Carried(word) => {
                 // Entry 18: the one carried-Bytes class dispatch, shared with the
@@ -1466,27 +1465,11 @@ impl<'a> Lowering<'a> {
         use cranelift_codegen::ir::condcodes::IntCC;
         match operand {
             LoweringOperand::Specialized(Lowered::Bytes(bytes)) => {
-                let refs = self.carrier_refs()?;
-                let arena = self.carrier_arena()?;
-                for (index, byte) in bytes.iter().enumerate() {
-                    let index = i64::try_from(index).map_err(|_| {
-                        unsupported(
-                            LoweringCause::Capacity,
-                            "PrimitiveCall",
-                            "a bytes_concat literal is longer than the ABI can name",
-                        )
-                    })?;
-                    let position = match offset {
-                        Some(offset) => builder.ins().iadd_imm(offset, index),
-                        None => builder.ins().iconst(types::I64, index),
-                    };
-                    let byte = builder.ins().iconst(types::I64, i64::from(*byte));
-                    let write = builder
-                        .ins()
-                        .call(refs.store_byte, &[arena, word.word, position, byte]);
-                    Self::require_i64(builder, builder.inst_results(write)[0], BOUNDARY_OK);
+                if bytes.is_empty() {
+                    return Ok(());
                 }
-                Ok(())
+                let (data, _) = self.constant_text(builder, bytes)?;
+                self.emit_carrier_bytes_copy(builder, word, data, len, offset)
             }
             LoweringOperand::Specialized(Lowered::ResponseBytes(span)) => {
                 self.emit_carrier_bytes_copy(builder, word, span.pointer(), len, offset)

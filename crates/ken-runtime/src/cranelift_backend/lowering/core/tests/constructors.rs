@@ -294,6 +294,7 @@ fn run_dynamic_constructor_dispatch_fixture(
         borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let mut compiler = Lowering {
+        constant_texts: None,
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
         forced_carrier_joins: Default::default(),
@@ -402,6 +403,7 @@ fn run_dynamic_constructor_dispatch_fixture(
             statically_unselected_calls: BTreeSet::new(),
             unselected_calls_settled: false,
             seed_material: crate::cranelift_backend::lowering::seed_material::SeedMaterialRefs::none_for_tests(),
+            constant_texts: None,
             host_dispatch: None,
             selected_call_issue: None,
             control_stack: None,
@@ -2385,6 +2387,7 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
     plan: StaticTransitionPlan<'src>,
 ) -> Lowering<'src> {
     Lowering {
+        constant_texts: None,
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
         forced_carrier_joins: Default::default(),
@@ -2490,6 +2493,7 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
             statically_unselected_calls: BTreeSet::new(),
             unselected_calls_settled: false,
             seed_material: crate::cranelift_backend::lowering::seed_material::SeedMaterialRefs::none_for_tests(),
+            constant_texts: None,
             host_dispatch: None,
             selected_call_issue: None,
             control_stack: None,
@@ -2935,6 +2939,14 @@ pub(in crate::cranelift_backend::lowering) fn ac_c7_try_compile_edge_with_operan
     let text_nfc = super::super::primitive::declare_text_nfc(&mut module)?;
     compiler.function_local.text_nfc =
         Some(module.declare_func_in_func(text_nfc, &mut context.func));
+    // The rows of this rig carry texts, so it has the object that holds them.
+    let constant_texts =
+        super::super::super::constant_text::ConstantTexts::declare(&mut module)?;
+    compiler.constant_texts = Some(Default::default());
+    compiler.function_local.constant_texts = Some((
+        module.declare_data_in_func(constant_texts, &mut context.func),
+        pointer,
+    ));
 
     let mut function_context = FunctionBuilderContext::new();
     let refused = {
@@ -2991,6 +3003,11 @@ pub(in crate::cranelift_backend::lowering) fn ac_c7_try_compile_edge_with_operan
     module
         .define_function(func_id, &mut context)
         .expect("edge probe defines");
+    compiler
+        .constant_texts
+        .take()
+        .expect("the constant texts are defined once")
+        .define(&mut module, constant_texts)?;
     module.finalize_definitions().expect("jit finalizes");
     let code = module.get_finalized_function(func_id);
     Ok((module, code))
