@@ -3,13 +3,15 @@
 Format: `../../README.md`.
 Spec: `spec/30-surface/38-ffi-io.md` §1.12.
 
-Run the public cases in the checked interpreter and a native artifact on
-Linux, with `NoFollow` and `FollowWithinScope` grants rooted at `R`. Import
-`read_link` from `Capability.Filesystem.Authority`. Compare returned `Bytes`
-by octet and compare errors as `MkFileError` with `FileOperation.OpReadLink`,
-`Some` of the original operand, and the named `IOError` cause. A diagnostic
-or process exit status alone is not a verdict. The rights case is at the
-host dispatcher, not a source program with a fabricated capability.
+Run the public host-behavior cases in the checked interpreter and a native
+artifact on Linux, with `NoFollow` and `FollowWithinScope` grants rooted at
+`R`. Import `read_link` from `Capability.Filesystem.Authority`. Compare
+returned `Bytes` by octet and compare errors as `MkFileError` with
+`FileOperation.OpReadLink`, `Some` of the original operand, and the named
+`IOError` cause. A diagnostic or process exit status alone is not a verdict
+for these cases. The effect-row case checks source without running it. The
+rights case is at the host dispatcher, not a source program with a
+fabricated capability.
 
 ## surface/ffi-io/filesystem-link-text-is-raw-and-not-followed
 
@@ -34,6 +36,22 @@ host dispatcher, not a source program with a fabricated capability.
 - controls: The file's contents differ from the link text. The dangling and
   escaping links distinguish text inspection from following the final link.
 - why: the right to inspect an entry does not grant access to its target.
+
+## surface/ffi-io/filesystem-link-text-obeys-intermediate-link-policy
+
+- promise class: durable host-behavior invariant.
+- spec: §1.12 (`read_link` and the policy for earlier components).
+- given: Create the directory `R/real`, `R/alias -> real`, and
+  `R/real/final -> text`, with `R/real/text` absent. Call `read_link` on
+  `b"alias/final"` without a suffix under each policy.
+- expect: `NoFollow` returns `Err` with `FileOperation.OpReadLink`,
+  `Some b"alias/final"`, and `IOError.CapabilityDenied`; `FollowWithinScope`
+  returns `Ok b"text"`.
+- controls: `read_link` on `b"real/final"` returns `Ok b"text"` under both
+  policies with the same fixture. The absent target makes following the
+  final link observably wrong even when following `alias` is allowed.
+- why: allowing an unsuffixed final-link read does not exempt an earlier
+  symlink from the grant's policy.
 
 ## surface/ffi-io/filesystem-link-text-is-complete-and-fresh
 
@@ -108,14 +126,45 @@ host dispatcher, not a source program with a fabricated capability.
   with only `METADATA` removed. Keep the grant's other fields fixed. Repeat
   under both symlink policies.
 - expect: `METADATA` alone and the full set each yield the exact link bytes.
-  The full set without `METADATA` is refused as missing the operation's
-  required right, before the backend reads the link. Record the dispatch
-  result and whether the backend read was called for this request.
+  The full set without `METADATA` gives a dispatch error with
+  `FileErrorIdentityV1` naming `HostOpV1::FsReadLink` and the original path.
+  Its cause is `FileErrorCauseV1::Capability` carrying
+  `CapabilityDeniedV1::RightNotHeld`, with `operation` equal to
+  `FsCapabilityOperationV1::ReadLink` and `held_rights` equal to the supplied
+  mask without `METADATA`. The dispatcher does not call the backend for
+  that request.
 - controls: The `METADATA`-only grant has no `READ` and still succeeds. The
   full-set pair differs by one right, so unconditional admission and a
   mistaken requirement for `READ` are both distinguishable.
 - gap: Restricted grant shapes are supplied at dispatch; the case does not
   claim that native source can mint them.
+
+## surface/ffi-io/filesystem-link-text-requires-declared-fs-effect
+
+- promise class: durable effect-tracking invariant.
+- spec: §38.1.12 (`read_link`); §36.1.4 (`EFFECT-ESCAPE`).
+- given: Check this client against the implemented catalog declaration of
+  `read_link`, not a stub or an injected row annotation:
+
+  ```ken
+  import Capability.Filesystem.Authority (FS, read_link)
+
+  proc link_text (cap : Cap APartial) (path : Bytes)
+      : FS APartial (Result FileError Bytes)
+      visits [FS] =
+    read_link APartial cap path
+  ```
+
+  Check a second client in the same environment, removing only `FS` from
+  the declared row (`visits []`). Keep the procedure, imports, arguments,
+  result type and body identical.
+- expect: The `[FS]` client accepts. The `[]` client rejects statically with
+  `EFFECT-ESCAPE` naming `FS`, with the call to `read_link` as its witness.
+  An import, type, or authority error is not the expected rejection.
+- why: if the call's `FS` row is dropped from inference while its type is
+  preserved, the empty-row client wrongly accepts. The pair pins the row
+  of the actual imported operation, not merely a caller's chosen annotation.
+- gap: this case checks the static boundary, not execution or host rights.
 
 ## Provenance and evidence boundary
 

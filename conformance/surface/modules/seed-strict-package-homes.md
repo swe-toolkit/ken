@@ -8,10 +8,11 @@ These cases are authored but unexecuted. No Ken check or official
 conformance-runner result is claimed. No CI, publication, landing, or trust
 measurement is claimed.
 
-The Increment 3a target is 96 home rows: 81 at its base, less the 17
-`FileOperation` rows retired by its scoped-floor move, plus 32 new H names.
-The additions below pin 24 ordinary-home names; the following range case pins
-the eight `Data.Numeric.FixedWidth` names.
+The Increment 3a census in §30 §4 is 96 home rows: 81 at its base, less
+17 retired `FileOperation` rows, plus 32 new H names. This seed also pins
+the later `read_link` home. With that row the census is 97 home rows, with
+33 added H names: 25 ordinary-home names in the import case below and
+eight `Data.Numeric.FixedWidth` names in the range case.
 
 ### surface/modules/catalog-package-homes-preserve-checked-identities
 
@@ -526,6 +527,8 @@ the eight `Data.Numeric.FixedWidth` names.
 
 ### surface/modules/file-operation-read-link-is-idempotent
 
+- promise class: **normative compatibility vector** — `OpReadLink` has the
+  exact operation classification specified for it.
 - spec: `38 §1.12`; `Capability.System.Error`.
 - given: explicitly import `FilesystemOp`, `operation_idempotence`,
   `Idempotent`, and `NonIdempotent` from `Capability.System.Error`. Classify
