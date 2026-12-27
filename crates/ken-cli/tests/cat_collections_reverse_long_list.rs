@@ -91,8 +91,8 @@ fn run(mut command: Command) -> Output {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // SAFETY: the forked process alone gets the stated stack, through two
-    // async-signal-safe calls before exec.
+    // SAFETY: the forked process alone gets the stated stack, and leaves no core
+    // file if it is too small, through three async-signal-safe calls before exec.
     unsafe {
         command.pre_exec(|| {
             let mut limit = libc::rlimit {
@@ -103,7 +103,13 @@ fn run(mut command: Command) -> Output {
                 return Err(std::io::Error::last_os_error());
             }
             limit.rlim_cur = STACK_BYTES;
-            if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
+            let none = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0
+                || libc::setrlimit(libc::RLIMIT_CORE, &none) != 0
+            {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
