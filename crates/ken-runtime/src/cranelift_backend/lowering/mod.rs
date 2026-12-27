@@ -15962,10 +15962,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         builder: &mut FunctionBuilder<'_>,
     ) -> Result<[cranelift_codegen::ir::Value; 2], CraneliftBackendError> {
-        use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
-        let slot = builder.create_sized_stack_slot(StackSlotData::new(
-            StackSlotKind::ExplicitSlot, 16, 3,
-        ));
+        let slot = self.function_local.scratch.begin_decode(builder, 16);
         let services = self.function_local.services_pointer.ok_or_else(|| {
             backend_module(LoweringCause::PlannerInvariant,
                 "carried resumption has no published activation services".to_string())
@@ -15974,10 +15971,12 @@ impl<'a> Lowering<'a> {
         let depth = builder.ins().stack_addr(pointer, slot, 0);
         let tag = builder.ins().stack_addr(pointer, slot, 8);
         self.call_control_stack(builder, |helpers| helpers.top, &[depth, tag])?;
-        Ok([
+        let top = [
             builder.ins().stack_load(types::I64, slot, 0),
             builder.ins().stack_load(types::I64, slot, 8),
-        ])
+        ];
+        self.function_local.scratch.end(slot);
+        Ok(top)
     }
 
     /// Propagate a boundary helper's capacity status only after the activation
@@ -16322,8 +16321,7 @@ impl<'a> Lowering<'a> {
                 i32::try_from(index * std::mem::size_of::<u64>()).expect("Big limb offset is u32"),
             );
         }
-        let output =
-            builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 16, 3));
+        let output = self.function_local.scratch.begin_decode(builder, 16);
         let pointer_type = builder.func.dfg.value_type(
             self.function_local
                 .native_int_arena
@@ -16353,6 +16351,7 @@ impl<'a> Lowering<'a> {
             tag: builder.ins().stack_load(types::I64, output, 0),
             payload: builder.ins().stack_load(types::I64, output, 8),
         };
+        self.function_local.scratch.end(output);
         Ok(self.lowered_from_scalar_pair(ScalarMergeKind::Int, pair))
     }
 
@@ -16376,8 +16375,7 @@ impl<'a> Lowering<'a> {
         let limb =
             builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
         builder.ins().stack_store(value, limb, 0);
-        let output =
-            builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 16, 3));
+        let output = self.function_local.scratch.begin_decode(builder, 16);
         let pointer_type = builder.func.dfg.value_type(arena);
         let limb = builder.ins().stack_addr(pointer_type, limb, 0);
         let output_pointer = builder.ins().stack_addr(pointer_type, output, 0);
@@ -16391,6 +16389,7 @@ impl<'a> Lowering<'a> {
             tag: builder.ins().stack_load(types::I64, output, 0),
             payload: builder.ins().stack_load(types::I64, output, 8),
         };
+        self.function_local.scratch.end(output);
         Self::require_one_of_i64(
             builder,
             pair.tag,

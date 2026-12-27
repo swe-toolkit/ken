@@ -49,6 +49,8 @@ pub(crate) const VIEW_SIGN: i32 = 0;
 pub(crate) const VIEW_LEN: i32 = 8;
 pub(crate) const VIEW_LIMBS: i32 = 16;
 pub(crate) const VIEW_SMALL: i32 = 24;
+/// The whole view: `sign`, `len`, `limbs` and the limb of a small integer.
+pub(crate) const VIEW_BYTES: u32 = 32;
 
 #[derive(Clone, Copy)]
 pub(crate) struct NativeIntLocalFuncs {
