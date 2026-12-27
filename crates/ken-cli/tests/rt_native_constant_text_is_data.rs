@@ -16,6 +16,7 @@
 
 #![cfg(target_os = "linux")]
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -355,4 +356,50 @@ fn a_text_that_the_compiler_reads() {
     let program = Program::new(&program("", answer));
     program.ends(&["x", "abc"], b"c! three", "", 0);
     program.ends(&["x", "ab"], b"c! other", "", 0);
+}
+
+/// A loop whose last turn reads a constant text stays a loop. The octets of the
+/// text go into nodes, and the address that they are read from is no stack address
+/// (`StackAddressPin` in `self_tail_call.rs`). Otherwise every call that the loop
+/// makes to itself would stay a call, also in the turns that read no text, and
+/// 60,000 of them do not fit on this stack.
+#[test]
+fn a_loop_that_ends_with_a_constant_text_keeps_its_stack() {
+    const TURNS: usize = 60_000;
+    const STACK_BYTES: libc::rlim_t = 512 * 1024;
+    let definitions = "\
+fn turn (left : List UInt8) (last : UInt8) : List UInt8 = match left {
+  Nil ↦ Cons UInt8 last (bytes_to_list b\"the end\"); Cons octet rest ↦ turn rest octet }";
+    let program = Program::new(&program(
+        definitions,
+        "list_to_bytes (turn (bytes_to_list argument) (65 : UInt8))",
+    ));
+    let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
+    interpreter
+        .arg("run")
+        .arg(program.path("program.ken"))
+        .arg("--");
+    let mut native = Command::new(program.path("artifact/ken-starter"));
+    let limits = [(libc::RLIMIT_STACK, STACK_BYTES), (libc::RLIMIT_CORE, 0)];
+    // SAFETY: `setrlimit` may be called between fork and exec.
+    unsafe {
+        native.pre_exec(move || {
+            for (resource, limit) in limits {
+                let limit = libc::rlimit {
+                    rlim_cur: limit,
+                    rlim_max: limit,
+                };
+                if libc::setrlimit(resource, &limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let argument = "b".repeat(TURNS - 1) + "a";
+    for (lane, mut command) in [("ken run", interpreter), ("native", native)] {
+        let run = command.args(["x", &argument]).output().unwrap();
+        assert_eq!(run.stdout, b"athe end", "{lane}: {run:?}");
+        assert!(run.status.success(), "{lane}: {run:?}");
+    }
 }
