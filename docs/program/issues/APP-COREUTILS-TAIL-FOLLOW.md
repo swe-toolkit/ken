@@ -23,7 +23,7 @@ follow a file. It completes the parity that `APP-COREUTILS-TAIL-DROP-IN` began.
 
 - **GNU's answers:** `/workspaces/ken/tmp/stw-tail-gnu/follow/`. `measure.sh
   DIR` and `more.sh DIR` print them, each case in a new folder under `DIR`;
-  `out.txt` and `out2.txt` hold 186 and 29 of them.
+  `out.txt` and `out2.txt` hold 186 and 28 of them.
 - **GNU has two ways to wait,** and they differ in a few answers. **The tool
   does what GNU does with `---disable-inotify`:** it looks at each file, then
   sleeps for the interval of `-s`, 1 second if none is given.

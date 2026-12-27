@@ -40,7 +40,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   a way to hold standard input as the open file it is, so that the operations on a
   file serve as they stand. The second adds less to the trusted base, if a program
   without `FS` can still not reach any other file through it. Which error a pipe
-  gives at an offset.
+  gives at an offset. Whether the same design can also tell a program that the
+  reader of its standard output has gone: GNU `tail -f f | head -n 1` ends at once,
+  Ken's `tail` only at the next write (`evt_9zqkmsafyrzy`). If it cannot, leave it out.
 - **AC-1.** The spec states the operations first; the CV approves them.
 - **AC-2.** Rows in both lanes with standard input as a file, a pipe, a terminal,
   `/dev/null` and closed: the kind of each, the size of the file before and after
