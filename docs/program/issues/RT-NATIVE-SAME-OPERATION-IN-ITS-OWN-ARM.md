@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-SAME-OPERATION-IN-ITS-OWN-ARM
 title: "When a bracket's body performs an operation, matches the answer, and performs it again in the arm, native-build stops with an internal error, or it builds a program that traps: ordinary code with an open buffer or file cannot check one write before the next"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1

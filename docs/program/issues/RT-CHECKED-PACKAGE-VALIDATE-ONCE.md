@@ -1,7 +1,7 @@
 ---
 id: RT-CHECKED-PACKAGE-VALIDATE-ONCE
 title: "The IH collector and the host declaration-closure walk call the raw body-view API once per declaration, and each call re-checks the package header, coherence and fingerprints. Validate each immutable package once per traversal through ValidatedCheckedCorePackage, as the closure index already does, with a fresh witness after a rewrite"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T2

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PREPARED-LOOP-IN-A-BRACKET-BODY
 title: "Inside the body of a bracket, a step whose failure is matched, then one more step, is refused natively with an internal error (no runtime binding)"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T1

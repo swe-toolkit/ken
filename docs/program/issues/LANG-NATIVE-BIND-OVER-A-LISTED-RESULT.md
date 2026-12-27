@@ -6,7 +6,7 @@ owner: language
 size: S
 tier: T1
 gate: architect
-depends_on: [LANG-NATIVE-BIND-MATCH-ON-LISTED-CHILDREN]
+depends_on: [LANG-NATIVE-BIND-MATCH-ON-LISTED-CHILDREN, RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE]
 blocks: []
 github: null
 origin: "research evt_5z1yydbampbwj, found beside RT-NATIVE-PLANNER-COUNTS-CONTAINER-RESULTS; reproduced by the Steward 2026-12-26."
@@ -43,9 +43,15 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - **AC-0 (Architect), before code.** Which frame is missing and why the plain list
   has it.
-- **AC-1.** `c3` and `c4` get past erasure. If they then meet
-  RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE, they are pinned to its refusal and become
-  runs there; else they equal `ken run`.
+- **AC-1.** `c3` and `c4` equal `ken run`, and so do `w7`, a fold in `HostIO` with an
+  effect at each node, and `w9`, a node with a list of lists
+  (`/workspaces/ken/tmp/language-tree/`), for 0 to 5 arguments and in the order of
+  their effects.
+- **AC-1b.** `b1`, `b2` and `b3` in `/workspaces/ken/.scratch/arch-tree/`, where the
+  function is called again on another child inside the match on the list, equal
+  `ken run`. `b1` has the shape that gave a wrong number before
+  `RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE`, so this package may not land before it
+  (`evt_x94t23meqccb`).
 - **AC-2.** The repair undone brings back the panic on `c3`. CI is green.
 
 ## Stop

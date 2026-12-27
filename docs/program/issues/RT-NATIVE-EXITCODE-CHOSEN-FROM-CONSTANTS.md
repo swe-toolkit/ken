@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-EXITCODE-CHOSEN-FROM-CONSTANTS
 title: "A native program traps when it reads an ExitCode that was chosen from constants. The place where the arms meet turns it into a process status, though only the root's result becomes one"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1

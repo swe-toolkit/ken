@@ -6,8 +6,8 @@ owner: language
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-PLANNER-COUNTS-CONTAINER-RESULTS]
-blocks: []
+depends_on: [RT-NATIVE-PLANNER-COUNTS-CONTAINER-RESULTS, RT-INTERP-CONTAINER-FIELD-WRAPS-THE-CHILD]
+blocks: [LANG-NATIVE-BIND-OVER-A-LISTED-RESULT]
 github: null
 origin: "research evt_5z1yydbampbwj, reading why the planner's miscount gives no wrong value; reproduced and reduced by the Steward 2026-12-26. The rest of LANG-NESTED-LIFTED-IH-NATIVE-USE."
 ---
@@ -52,10 +52,15 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** What the slot needs at run time, which part
-  exists, and the smallest cut that builds `rosed` and `rosen`.
-- **AC-1.** `rosed`, `rosen`, and the same folds in `HostIO`, with an effect at each
-  node, equal `ken run` for 0 to 5 arguments, in the order of their effects.
+- **AC-0, ruled: `evt_x94t23meqccb`.** The outer and the inner match both use the
+  loop that native code already has; no new run-time value is needed. **A push saves
+  every value that can be written again before its return.** Without that, an arm
+  that reads the result for `rest` before the one for `x` computes a wrong number:
+  the prototype gave 8 for 10. The ruling holds the code, the checks of the frame
+  validator, three commits, the programs, the mutations and when to come back.
+- **AC-1.** `rosed` and `rosen` equal `ken run` for 0 to 5 arguments, and the
+  ruling's programs for 0 to 3. The folds in `HostIO` are rows of
+  `LANG-NATIVE-BIND-OVER-A-LISTED-RESULT`, which lands after this package.
 - **AC-2.** A fold whose case uses names from outside it, and one that carries an
   accumulating function, are rows. They are the shapes in which a wrong count
   picks a neighbour's value.

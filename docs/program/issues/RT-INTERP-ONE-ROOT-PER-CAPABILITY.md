@@ -1,0 +1,59 @@
+---
+id: RT-INTERP-ONE-ROOT-PER-CAPABILITY
+title: "ken run keeps a new revocation node for every file operation that carries a capability, and searches them all at the next one: a program with many such operations grows without bound and slows down as it runs"
+status: ready
+owner: foundation
+size: S
+tier: T1
+gate: architect
+depends_on: []
+blocks: []
+github: null
+origin: "ergo-implementer evt_273sdn48x7b9g, measuring tail -F. Steward-framed 2026-12-27."
+---
+
+# One capability, one root node
+
+## Objective
+
+In `ken run`, a file operation costs the same whether it is the first or the
+millionth, and the run's `RevocationDomain` does not grow with their number.
+
+## Fixed inputs
+
+- **Where:** `crates/ken-interp/src/eval.rs` calls `CapabilityGrantV1::mint_root`
+  for each host operation whose argument is a capability, with the one domain of
+  the run. Nothing in `crates/ken-host/src/revocation_v1.rs` removes a node.
+- **Memory, measured** with a counting allocator on `tail -F` with one file: between
+  look 200 and look 2,000 one block of 131,072 octets appears, which is 4,096 nodes
+  of 32 octets. `tail -f`, which makes no such operation, does not have it.
+- **Time, from reading:** `RevocationDomain::node` searches the list from the front,
+  and the node just made is the last. So n operations do work in the order of n
+  squared. Not measured.
+- **The native starter** mints one root (`object_linker_packaging.rs`, from reading),
+  so this is the interpreter's own difference.
+- No Ken program can revoke or attenuate a capability itself. Host tests can.
+
+If a fixed input is false on the landed base, stop and report the mismatch.
+
+## Acceptance
+
+- **AC-0 (Architect), before code.** Where the root of a capability is kept, what
+  makes two values the same capability, and why a revocation still reaches exactly
+  what ADR 0022 says it reaches.
+- **AC-1.** A row: a program that asks for the metadata of one path 200 and 20,000
+  times holds the same number of nodes, counted in the domain.
+- **AC-2.** The time for each operation at 20,000 is within a factor of 2 of that at
+  200. The handoff gives both, and those of the base.
+- **AC-3.** The landed revocation tests of `ken-host` and `ken-interp` stay green
+  without a change to what they claim.
+- **AC-4.** The allowance for these nodes in the `-F` row of `tail` and the sentence
+  in its page are removed, if `APP-COREUTILS-TAIL-FOLLOW` has landed. CI is green.
+
+## Stop
+
+- It needs a change to ADR 0022, to the trace of an effect, or to the kernel.
+
+Checks: 2 fired: the interpreter's production call of `mint_root` is one; the others
+in `eval.rs` are in tests. 3 fired: no open package names it. 9 fired: `-f` and `-F`
+differ in the operation by path, and only `-F` has the block.
