@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PLANNER-COUNTS-CONTAINER-RESULTS
 title: "Eight walks of the native planner leave out the result of a container of children when they count what a case binds, so names below such a case are looked up one place off"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1
