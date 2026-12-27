@@ -843,6 +843,57 @@ fn only_the_end_of_a_large_file_is_read() {
     check_rows("only_the_end_of_a_large_file_is_read", dir.path(), &rows);
 }
 
+/// A folder of the test's own in which a file can have the largest size, 2^63 - 1. ext4 stops
+/// at 2^44 octets, and tmpfs does not.
+fn folder_for_the_largest_file() -> tempfile::TempDir {
+    for place in ["/tmp", "/dev/shm"] {
+        let Ok(made) = tempfile::tempdir_in(place) else {
+            continue;
+        };
+        let file = File::create(made.path().join("top")).unwrap();
+        if file.set_len(i64::MAX as u64).is_ok() {
+            return made;
+        }
+    }
+    panic!("neither /tmp nor /dev/shm holds a file of 2^63 - 1 octets, so nothing is measured");
+}
+
+/// AC-1. Promise class: durable invariant.
+///
+/// MEASURED: files of 2^62 + 100 and of 2^63 - 1 octets, of which only the last few were
+/// ever written, from an octet after 2^62, from and at the end, and from their last octets
+/// and line. GNU 9.7 gives the same, but for the last two rows: it asks for a whole buffer
+/// there, which Linux refuses, and reports an invalid argument. CLAIMED: `-c +N` starts at
+/// the octet N wherever a file has one. THE GAP: this needs a file system that holds such
+/// a file. On a machine that has none the test fails, and says so.
+#[test]
+fn the_largest_files_are_read_to_their_end() {
+    let dir = folder_for_the_largest_file();
+    let end = b"\nline\nEND";
+    let write = |name: &str, size: u64| {
+        let mut file = File::create(dir.path().join(name)).unwrap();
+        file.set_len(size).unwrap();
+        file.seek(SeekFrom::Start(size - end.len() as u64)).unwrap();
+        file.write_all(end).unwrap();
+    };
+    write("beyond", (1 << 62) + 100);
+    write("top", i64::MAX as u64);
+    let last_fifty = [&[0; 50 - 9][..], end].concat();
+    let rows = [
+        Row::new("", "-c +4611686018427387955 beyond").gives(&last_fifty),
+        Row::new("", "-c +4611686018427388004 beyond").gives(b"D"),
+        Row::new("", "-c +4611686018427388005 beyond"),
+        Row::new("", "-c 50 beyond").gives(&last_fifty),
+        Row::new("", "-n 2 beyond").gives(&end[1..]),
+        Row::new("", "-c 50 top").gives(&last_fifty),
+        Row::new("", "-c 5000 top").gives(&[&[0; 5000 - 9][..], end].concat()),
+        Row::new("", "-n 2 top").gives(&end[1..]),
+        Row::new("", "-c +9223372036854775803 top").gives(&end[4..]),
+        Row::new("", "-c +9223372036854775808 top"),
+    ];
+    check_rows("the_largest_files_are_read_to_their_end", dir.path(), &rows);
+}
+
 /// AC-3. Promise class: durable invariant.
 ///
 /// MEASURED: the most memory that a run takes at a time, as octets asked of the allocator,

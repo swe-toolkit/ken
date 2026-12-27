@@ -65,7 +65,7 @@ import Capability.Process.Environment (environment_value)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.Buffer (BufferHandle)
+import Capability.System.Buffer (BufferHandle, MkBufferWindow)
 
 import Capability.System.ErrorText
   (LostOutput,
@@ -86,9 +86,11 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
+    readAt,
     readFileChunk,
     readStdinChunk,
-    repeat_turns)
+    repeat_turns,
+    spanBytes)
 
 import Capability.System.Resource
   (ResourceBracketResult,
@@ -2856,7 +2858,7 @@ proc tail_file
       tail_source
         plan
         (file_way plan (known_size described))
-        (readFileChunk APartial file buffer)
+        (read_file file buffer)
         name
         progress)
 
@@ -2987,8 +2989,11 @@ few files give a size of 4096 whatever they hold. That is why a file up to that 
 is held. If a block comes back shorter than the size promised, the file is held too,
 from its start.
 
-The offset of `-c +N` stops at 2^62. No file is that long, and the host cannot read
-beyond 2^63.
+The last octet that a file can have is at the offset 2^63 - 2. Linux refuses a
+read whose offset and length together pass 2^63 - 1, and any read at that
+offset. So `read_file` asks for fewer octets there. At the end it reads the last
+octet instead and drops it, since a folder must still fail to be read. `-c +N`
+starts at the octet N of any file, and N may be of any size.
 
 ```ken
 const block_size : Int = 4096
@@ -3016,8 +3021,7 @@ fn file_way (plan : Plan) (size : Int) : Way =
       match item {
         EachOctet ↦
           match amount {
-            FromStart number ↦
-              Copy SkipNone (at_least_0 (at_most largest_start (sub_int number 1)));
+            FromStart number ↦ Copy SkipNone (at_least_0 (sub_int number 1));
             FromEnd count ↦
               match leq_int size block_size {
                 True ↦ Hold count;
@@ -3034,15 +3038,6 @@ fn file_way (plan : Plan) (size : Int) : Way =
               }
           }
       }
-  }
-
--- 2^62.
-const largest_start : Int = 4611686018427387904
-
-fn at_most (limit : Int) (number : Int) : Int =
-  match leq_int number limit {
-    True ↦ number;
-    False ↦ limit
   }
 
 fn at_least_0 (number : Int) : Int =
@@ -3070,6 +3065,68 @@ fn known_size (described : Result ResourceError FileMetadata) : Int =
 
 -- Reads the chunk at an offset. Standard input ignores the offset.
 const Source : Type = Int → HostIO APartial InputChunk
+
+proc read_file
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle) (offset : Int)
+    : HostIO APartial InputChunk
+    visits [FS] =
+  let left : Int =
+    sub_int largest_offset offset
+  in
+    match leq_int block_size left {
+      True ↦ readFileChunk APartial file buffer offset;
+      False ↦
+        match leq_int left 0 {
+          True ↦
+            host_bind
+              APartial
+              InputChunk
+              InputChunk
+              (read_last file buffer (sub_int largest_offset 1) 1)
+              (λobserved. host_pure APartial InputChunk (no_octets observed));
+          False ↦ read_last file buffer offset left
+        }
+    }
+
+fn no_octets (observed : InputChunk) : InputChunk =
+  match observed {
+    InputEnd ↦ observed;
+    InputOctets _ ↦ InputEnd;
+    InputFailed _ ↦ observed
+  }
+
+-- Reads at most `count` octets, as `readFileChunk` reads a whole buffer.
+proc read_last
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (offset : Int)
+      (count : Int)
+    : HostIO APartial InputChunk
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError ReadProgress)
+    InputChunk
+    (readAt APartial file offset buffer (MkBufferWindow 0 count))
+    (λobserved.
+      match observed {
+        Err error ↦ host_pure APartial InputChunk (InputFailed error);
+        Ok ReadProgress.ReadEof ↦ host_pure APartial InputChunk InputEnd;
+        Ok (ReadProgress.ReadSome span _) ↦
+          host_bind
+            APartial
+            (Result ResourceError Bytes)
+            InputChunk
+            (spanBytes APartial buffer span)
+            (λfrozen.
+              host_pure
+                APartial
+                InputChunk
+                (match frozen {
+                  Err error ↦ InputFailed error;
+                  Ok octets ↦ InputOctets octets
+                }))
+      })
 
 -- The record of standard output, and why a read failed. Or standard output ended the
 -- run.
@@ -3526,6 +3583,10 @@ rows:
   any N after the end of the file. Up to N = 2^63, GNU reports
   `cannot seek to relative offset` and ends the run with exit 1. On ext4 that
   starts at 16 TiB. The host does not say where the limit is.
+- **The last octets below 2^63.** `-c +N` that starts there writes them. GNU asks
+  for a whole buffer, which Linux refuses there, and so it reports
+  `error reading 'f': Invalid argument` with exit 1. Few file systems hold such
+  a file; tmpfs does.
 - **A `-s` below 0 that C rounds to 0**, such as `-1e-400`, is refused. GNU
   takes it.
 - **`--help` and `--version`** print this tool's own text.
@@ -3543,9 +3604,10 @@ rows:
   file. GNU looks for the last lines from the end of that file. Both write the
   same and leave the file at its end.
 - **Sizes out of reach.** After `2^54` reads the tool prints `File too large`
-  and exits 1. No file is that long, since a full read has 4096 octets. A pipe
-  can give one octet at a time, and then a read takes about 5 ms, so the end is
-  about three million years away. That is why this one has no row.
+  and exits 1. No file is that long, since a full read has 4096 octets and a
+  file has fewer than 2^63. A pipe can give one octet at a time, and then a read
+  takes about 5 ms, so the end is about three million years away. That is why
+  this one has no row.
 
 ## Time and memory
 
