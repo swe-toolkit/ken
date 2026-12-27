@@ -19,7 +19,8 @@ const Done : Type = Result FileError Unit
 
 fn t (text : String) : Bytes = bytes_encode text
 
-fn leave (code : UInt8) : HostIO AFull ExitCode = host_pure AFull ExitCode (ExitCode.Failure code)
+fn leave (code : UInt8) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (ExitCode.Failure code)
 
 proc and_then
       (action : HostIO AFull Done) (code : UInt8) (next : Unit → HostIO AFull ExitCode)
@@ -30,9 +31,25 @@ proc and_then
     Done
     ExitCode
     action
-    (λanswer. match answer { Ok _ ↦ next MkUnit; Err _ ↦ leave code })
+    (λanswer.
+      match answer {
+        Ok _ ↦ next MkUnit;
+        Err _ ↦ leave code
+      })
 
--- Seven octets with permission bits 0600.
+fn is_file (kind : FileKind) : Bool =
+  match kind {
+    FileKind.KFile ↦ True;
+    FileKind.KDirectory ↦ False;
+    FileKind.KSymlink ↦ False;
+    FileKind.KOther ↦ False;
+    FileKind.KFifo ↦ False;
+    FileKind.KSocket ↦ False;
+    FileKind.KBlockDevice ↦ False;
+    FileKind.KCharDevice ↦ False
+  }
+
+-- A file of seven octets with permission bits 0600.
 fn is_described (found : FileMetadata) : Bool =
   match found {
     FileMetadata.MkFileMetadata size kind mode _ _ _ _ _ _ _ _ _ _ _ _ _ _ ↦
@@ -41,7 +58,11 @@ fn is_described (found : FileMetadata) : Bool =
         True ↦
           match mode {
             None ↦ False;
-            Some bits ↦ eq_int (mod_int bits (512 : Int)) (384 : Int)
+            Some bits ↦
+              match eq_int (mod_int bits (512 : Int)) (384 : Int) {
+                True ↦ is_file kind;
+                False ↦ False
+              }
           }
       }
   }
@@ -99,7 +120,10 @@ proc main
         (1 : UInt8)
         (λ_.
           and_then
-            (host_fs AFull Done (write_file AFull cap (t "made/file") CreatePolicy.CreateNew (t "one ")))
+            (host_fs
+              AFull
+              Done
+              (write_file AFull cap (t "made/file") CreatePolicy.CreateNew (t "one ")))
             (2 : UInt8)
             (λ_.
               and_then
@@ -111,7 +135,10 @@ proc main
                     (4 : UInt8)
                     (λ_.
                       and_then
-                        (host_fs AFull Done (rename_file AFull cap (t "made/file") (t "made/moved")))
+                        (host_fs
+                          AFull
+                          Done
+                          (rename_file AFull cap (t "made/file") (t "made/moved")))
                         (5 : UInt8)
                         (λ_. read_back cap)))))
   }

@@ -2,8 +2,7 @@ program capabilities FS AFull, RootExecution Allow
 
 import Capability.Console.Text (flush, is_terminal, read, write)
 
-import Capability.Process.Exit
-  (host_bind, host_clock, host_console, host_entropy, host_pure)
+import Capability.Process.Exit (host_bind, host_clock, host_console, host_entropy, host_pure)
 
 import Capability.System.Entropy (random_bytes)
 
@@ -19,7 +18,8 @@ const ReadAnswer : Type = Result IOError ReadResult
 
 const Taken : Type = Result IOError Bytes
 
-fn leave (code : UInt8) : HostIO AFull ExitCode = host_pure AFull ExitCode (ExitCode.Failure code)
+fn leave (code : UInt8) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (ExitCode.Failure code)
 
 proc and_then
       (action : HostIO AFull Done) (code : UInt8) (next : Unit → HostIO AFull ExitCode)
@@ -30,7 +30,11 @@ proc and_then
     Done
     ExitCode
     action
-    (λanswer. match answer { Ok _ ↦ next MkUnit; Err _ ↦ leave code })
+    (λanswer.
+      match answer {
+        Ok _ ↦ next MkUnit;
+        Err _ ↦ leave code
+      })
 
 -- The sleep must last until its deadline.
 proc slept (before : Int) : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
@@ -42,7 +46,8 @@ proc slept (before : Int) : HostIO AFull ExitCode visits [FS, Console, Clock, En
       AFull
       Unit
       (sleep_until
-        (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (add_int before (20000000 : Int))))))
+        (Deadline.MkDeadline
+          (MonotonicInstant.MkMonotonicInstant (add_int before (20000000 : Int))))))
     (λ_.
       host_bind
         AFull
@@ -88,7 +93,9 @@ proc timed : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
                 ExitCode
                 (host_clock AFull MonotonicInstant monotonic_now)
                 (λearlier.
-                  match earlier { MonotonicInstant.MkMonotonicInstant before ↦ slept before })
+                  match earlier {
+                    MonotonicInstant.MkMonotonicInstant before ↦ slept before
+                  })
           }
       })
 

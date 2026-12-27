@@ -24,6 +24,7 @@
 #![cfg(target_os = "linux")]
 
 use std::ffi::OsStr;
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -153,7 +154,8 @@ fn performed_by(operation: HostOpV1) -> Program {
 }
 
 /// A program's source below `tests/fixtures`, the files it finds in its folder,
-/// and its arguments. `%` in an argument stands for that folder.
+/// and its arguments. `%` in an argument stands for that folder, and `#` for
+/// the port, in five digits, at which the test listens on 127.0.0.1.
 struct Case {
     source: &'static str,
     files: &'static [(&'static str, &'static [u8])],
@@ -193,6 +195,7 @@ fn case(program: Program) -> Case {
         Program::Datagrams => alone("every_host_operation/datagrams.ken"),
         Program::NameAndListener => Case {
             files: &[("hosts.table", b"127.0.0.1 here\n")],
+            arguments: &["#"],
             ..alone("every_host_operation/name_and_listener.ken")
         },
         Program::Readiness => Case {
@@ -223,6 +226,17 @@ fn bounded(program: impl AsRef<OsStr>, seconds: u64) -> Command {
     command
 }
 
+/// A listener on 127.0.0.1 with a port of five digits.
+fn listener() -> (TcpListener, String) {
+    loop {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port().to_string();
+        if port.len() == 5 {
+            return (listener, port);
+        }
+    }
+}
+
 /// Runs one lane in a fresh folder. A Unix socket path must stay short.
 fn run(mut command: Command, case: &Case) -> Output {
     let folder = tempfile::Builder::new()
@@ -235,8 +249,13 @@ fn run(mut command: Command, case: &Case) -> Output {
     let input = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(input.path(), INPUT).unwrap();
     let here = folder.path().to_str().unwrap();
+    let (_listener, port) = listener();
     command
-        .args(case.arguments.iter().map(|text| text.replace('%', here)))
+        .args(
+            case.arguments
+                .iter()
+                .map(|text| text.replace('%', here).replace('#', &port)),
+        )
         .current_dir(folder.path())
         .stdin(Stdio::from(input.reopen().unwrap()))
         .output()

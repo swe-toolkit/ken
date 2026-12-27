@@ -1,6 +1,7 @@
 program capabilities FS AFull, Process, RootExecution Allow
 
-import Capability.Process.Child (SignalTerminate, signal_child, spawn_plan, wait_child, withChild)
+import Capability.Process.Child
+  (SignalTerminate, signal_child, spawn_plan, wait_child, withChild)
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -69,7 +70,8 @@ proc main
         (λoutcome.
           match outcome {
             Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
+            Ok (ResourceBracketBodyError code) ↦
+              host_pure AFull ExitCode (ExitCode.Failure code);
             Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 4);
             Ok (ResourceBracketBodyAndReleaseError _ _) ↦
               host_pure AFull ExitCode (ExitCode.Failure 4);

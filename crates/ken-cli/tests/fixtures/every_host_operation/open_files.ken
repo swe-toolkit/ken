@@ -4,10 +4,9 @@ import Capability.Filesystem.Authority (withDirectory)
 
 import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw)
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw, transfer_count_int)
 
-import Capability.System.IO
-  (readAt, readDirectoryBatch, setLength, spanBytes, sync, writeAt)
+import Capability.System.IO (readAt, readDirectoryBatch, setLength, spanBytes, sync, writeAt)
 
 import Capability.System.Resource
   (ResourceBodyResult,
@@ -49,10 +48,16 @@ proc checked
     (Result ResourceError r)
     Body
     action
-    (λanswer. match answer { Ok value ↦ next value; Err _ ↦ failed code })
+    (λanswer.
+      match answer {
+        Ok value ↦ next value;
+        Err _ ↦ failed code
+      })
 
 fn size_of (found : FileMetadata) : Int =
-  match found { FileMetadata.MkFileMetadata size _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ↦ size }
+  match found {
+    FileMetadata.MkFileMetadata size _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ↦ size
+  }
 
 -- The six octets go into the file, which is then cut to four and synced.
 proc written
@@ -63,26 +68,33 @@ proc written
     WriteProgress
     (writeAt AFull file (0 : Int) buffer span)
     (12 : UInt8)
-    (λ_.
-      checked
-        Unit
-        (setLength AFull file (4 : Int))
-        (13 : UInt8)
-        (λ_.
-          checked
-            Unit
-            (sync AFull file)
-            (14 : UInt8)
-            (λ_.
+    (λprogress.
+      match progress {
+        WriteProgress.Wrote count ↦
+          match eq_int (transfer_count_int count) (6 : Int) {
+            False ↦ failed (12 : UInt8);
+            True ↦
               checked
-                FileMetadata
-                (resourceMetadata AFull file)
-                (15 : UInt8)
-                (λfound.
-                  match eq_int (size_of found) (4 : Int) {
-                    True ↦ passed;
-                    False ↦ failed (16 : UInt8)
-                  }))))
+                Unit
+                (setLength AFull file (4 : Int))
+                (13 : UInt8)
+                (λ_.
+                  checked
+                    Unit
+                    (sync AFull file)
+                    (14 : UInt8)
+                    (λ_.
+                      checked
+                        FileMetadata
+                        (resourceMetadata AFull file)
+                        (15 : UInt8)
+                        (λfound.
+                          match eq_int (size_of found) (4 : Int) {
+                            True ↦ passed;
+                            False ↦ failed (16 : UInt8)
+                          })))
+          }
+      })
 
 proc filled (file : File) (buffer : BufferHandle) : HostIO AFull Body visits [FS] =
   checked
@@ -99,27 +111,48 @@ proc read_back (file : File) (buffer : BufferHandle) : HostIO AFull Body visits 
     (λprogress.
       match progress {
         ReadProgress.ReadEof ↦ failed (18 : UInt8);
-        ReadProgress.ReadSome span _ ↦
-          checked
-            Bytes
-            (spanBytes AFull buffer span)
-            (19 : UInt8)
-            (λbytes.
-              match bytes_deceq_eq bytes (t "abcd") {
-                True ↦ passed;
-                False ↦ failed (20 : UInt8)
-              })
+        ReadProgress.ReadSome span count ↦
+          match eq_int (transfer_count_int count) (4 : Int) {
+            False ↦ failed (20 : UInt8);
+            True ↦
+              checked
+                Bytes
+                (spanBytes AFull buffer span)
+                (19 : UInt8)
+                (λbytes.
+                  match bytes_deceq_eq bytes (t "abcd") {
+                    True ↦ passed;
+                    False ↦ failed (20 : UInt8)
+                  })
+          }
       })
 
-fn holds_file (entries : List DirEntry) : Bool =
+fn is_file (kind : FileKind) : Bool =
+  match kind {
+    FileKind.KFile ↦ True;
+    FileKind.KDirectory ↦ False;
+    FileKind.KSymlink ↦ False;
+    FileKind.KOther ↦ False;
+    FileKind.KFifo ↦ False;
+    FileKind.KSocket ↦ False;
+    FileKind.KBlockDevice ↦ False;
+    FileKind.KCharDevice ↦ False
+  }
+
+-- One entry, and it is the file.
+fn holds_the_file (entries : List DirEntry) : Bool =
   match entries {
     Nil ↦ False;
     Cons entry rest ↦
-      match entry {
-        DirEntry.MkDirEntry name _ ↦
-          match bytes_deceq_eq name (t "file") {
-            True ↦ True;
-            False ↦ holds_file rest
+      match rest {
+        Cons _ _ ↦ False;
+        Nil ↦
+          match entry {
+            DirEntry.MkDirEntry name kind ↦
+              match bytes_deceq_eq name (t "file") {
+                True ↦ is_file kind;
+                False ↦ False
+              }
           }
       }
   }
@@ -133,7 +166,7 @@ proc listed (directory : DirectoryHandle) : HostIO AFull Body visits [FS] =
       match progress {
         DirectoryProgress.DirectoryEnd ↦ failed (22 : UInt8);
         DirectoryProgress.DirectoryEntries entries ↦
-          match holds_file entries {
+          match holds_the_file entries {
             True ↦ passed;
             False ↦ failed (22 : UInt8)
           }

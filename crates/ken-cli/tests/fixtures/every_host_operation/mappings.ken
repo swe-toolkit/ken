@@ -55,7 +55,11 @@ proc fresh (mapping : MappingHandle) : HostIO AFull Body visits [FS] =
     (Result ResourceError Unit)
     Body
     (mapWrite AFull mapping (0 : Int) (t "12345678"))
-    (λanswer. match answer { Ok _ ↦ expect mapping "12345678" (31 : UInt8); Err _ ↦ failed (30 : UInt8) })
+    (λanswer.
+      match answer {
+        Ok _ ↦ expect mapping "12345678" (31 : UInt8);
+        Err _ ↦ failed (30 : UInt8)
+      })
 
 proc of_file (file : Resource ResourceKind.FsHandle) : HostIO AFull Body visits [FS] =
   host_bind
@@ -121,7 +125,8 @@ proc main
                       Ok bracket ↦ status bracket;
                       Err _ ↦ ExitCode.Failure 37
                     }));
-            Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
+            Ok (ResourceBracketBodyError code) ↦
+              host_pure AFull ExitCode (ExitCode.Failure code);
             Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 35);
             Ok (ResourceBracketBodyAndReleaseError _ _) ↦
               host_pure AFull ExitCode (ExitCode.Failure 35)

@@ -15,7 +15,7 @@ import Capability.Net.Datagram
 
 import Capability.Process.Exit (host_bind, host_pure)
 
-import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw)
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw, transfer_count_int)
 
 import Capability.System.IO (spanBytes)
 
@@ -66,10 +66,51 @@ proc checked
     (Result ResourceError r)
     Body
     action
-    (λanswer. match answer { Ok value ↦ next value; Err _ ↦ failed code })
+    (λanswer.
+      match answer {
+        Ok value ↦ next value;
+        Err _ ↦ failed code
+      })
 
--- The receipt holds the whole of `text`.
+-- A program cannot look into an address, so it answers the one that the
+-- receipt names. The answer must be with `sender` at once.
+proc answered
+      (receiver : Socket)
+      (sender : Socket)
+      (buffer : BufferHandle)
+      (span : BufferSpan)
+      (named : Option SocketAddress)
+      (code : UInt8)
+      (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  match named {
+    None ↦ failed code;
+    Some address ↦
+      checked
+        Unit
+        (send_datagram AFull receiver address buffer span)
+        code
+        (λ_.
+          checked
+            (Nonblocking DatagramReceipt)
+            (receive_datagram_nonblocking
+              AFull
+              sender
+              buffer
+              (MkBufferWindow (0 : Int) (16 : Int)))
+            code
+            (λreceived.
+              match received {
+                Nonblocking.WouldBlock ↦ failed code;
+                Nonblocking.Completed _ ↦ next
+              }))
+  }
+
+-- The receipt holds the whole of `text`, and `sender` sent it.
 proc holds
+      (receiver : Socket)
+      (sender : Socket)
       (buffer : BufferHandle)
       (text : String)
       (code : UInt8)
@@ -79,16 +120,24 @@ proc holds
     visits [FS, Net] =
   match receipt {
     DatagramReceipt.EmptyDatagram _ ↦ failed code;
-    DatagramReceipt.ReceivedDatagram span _ _ _ ↦
-      checked
-        Bytes
-        (spanBytes AFull buffer span)
-        code
-        (λbytes.
-          match bytes_deceq_eq bytes (bytes_encode text) {
-            True ↦ next;
-            False ↦ failed code
-          })
+    DatagramReceipt.ReceivedDatagram span count fit named ↦
+      match fit {
+        DatagramFit.TruncatedDatagram ↦ failed code;
+        DatagramFit.WholeDatagram ↦
+          match eq_int (transfer_count_int count) (bytes_length (bytes_encode text)) {
+            False ↦ failed code;
+            True ↦
+              checked
+                Bytes
+                (spanBytes AFull buffer span)
+                code
+                (λbytes.
+                  match bytes_deceq_eq bytes (bytes_encode text) {
+                    True ↦ answered receiver sender buffer span named code next;
+                    False ↦ failed code
+                  })
+          }
+      }
   }
 
 proc without_waiting
@@ -120,7 +169,7 @@ proc without_waiting
                   match received {
                     Nonblocking.WouldBlock ↦ failed (25 : UInt8);
                     Nonblocking.Completed receipt ↦
-                      holds buffer "later" (26 : UInt8) receipt passed
+                      holds receiver sender buffer "later" (26 : UInt8) receipt passed
                   })
           }))
 
@@ -149,6 +198,8 @@ proc exchanged
                 (14 : UInt8)
                 (λreceipt.
                   holds
+                    receiver
+                    sender
                     buffer
                     "first"
                     (15 : UInt8)
@@ -196,13 +247,19 @@ proc main
                     AFull
                     (Result ResourceError Bracket)
                     Body
-                    (withBuffer AFull UInt8 Unit (16 : Int) (λbuffer. exchanged receiver sender buffer))
+                    (withBuffer
+                      AFull
+                      UInt8
+                      Unit
+                      (16 : Int)
+                      (λbuffer. exchanged receiver sender buffer))
                     settled))
               settled))
         (λoutcome.
           match outcome {
             Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-            Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
+            Ok (ResourceBracketBodyError code) ↦
+              host_pure AFull ExitCode (ExitCode.Failure code);
             Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
             Ok (ResourceBracketBodyAndReleaseError _ _) ↦
               host_pure AFull ExitCode (ExitCode.Failure 1);
