@@ -110,7 +110,7 @@ import Capability.System.Resource
 
 import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or, bytes_deceq_eq)
 
-import Data.Collections.Derived (reverse)
+import Data.Collections.Derived (list_append, reverse)
 
 import Data.Filesystem.Metadata
   (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind, metadata_mode)
@@ -466,8 +466,8 @@ later ones still are.
 
 Two sources with the same last component would end up under one name in the
 directory. If the second is the same entry as an earlier one, it is skipped with a
-warning. Else it is refused, since it would replace what this run has just put
-there.
+warning, also if it is a link or a special file, which is not copied at all. Else
+it is refused, since it would replace what this run has just put there.
 
 Two hard links in two directories are one file but two entries, so the second is
 refused. `lx/a` and `x/a` are two entries as well, if `lx` is a link to `x`. So the
@@ -520,11 +520,7 @@ proc cp_source
         Err cause ↦ fail (bytes_concat b"cannot stat " (because source cause)) progress;
         Ok entry ↦
           match omitted tools source entry {
-            Some problem ↦
-              match is_directory (entry_kind entry) {
-                True ↦ fail problem progress;
-                False ↦ not_made tools source entry (name_in target source) progress
-              };
+            Some problem ↦ fail problem progress;
             None ↦
               match target {
                 OntoName name ↦ cp_operand tools source entry name progress;
@@ -540,18 +536,12 @@ proc cp_source
                       (λrepeat.
                         match repeat {
                           Fresh ↦ cp_operand tools source entry name progress;
-                          Again ↦ warn (named_again source entry) progress;
+                          Again ↦ warn (named_again source (entry_kind entry)) progress;
                           Itself ↦ fail (into_itself source name) progress
                         })
               }
           }
       })
-
-fn name_in (target : Target) (source : Bytes) : Bytes =
-  match target {
-    OntoName name ↦ name;
-    IntoDirectory directory ↦ inside directory (base_name source)
-  }
 
 -- With -r a link is a thing to copy, and else the way to one.
 proc source_entry
@@ -574,11 +564,12 @@ proc source_entry
       }
   }
 
+-- Without -r a directory is not a source.
 fn omitted (tools : Tools) (source : Bytes) (entry : Entry) : Option Bytes =
   match entry_kind entry {
     Regular ↦ None Bytes;
-    Link ↦ Some Bytes (uncopied entry source);
-    Special ↦ Some Bytes (uncopied entry source);
+    Link ↦ None Bytes;
+    Special ↦ None Bytes;
     Directory ↦
       match tools {
         MkTools _ manner _ _ ↦
@@ -631,9 +622,9 @@ proc not_made
       }
   }
 
-fn named_again (source : Bytes) (entry : Entry) : Bytes =
+fn named_again (source : Bytes) (kind : Kind) : Bytes =
   around
-    (match is_directory (entry_kind entry) {
+    (match is_directory kind {
       True ↦ b"warning: source directory ";
       False ↦ b"warning: source file "
     })
@@ -1068,8 +1059,16 @@ link that leads back to itself is replaced, as GNU does.
 ```ken
 -- What to do with a file: refuse at once or when the source is open, do nothing,
 -- make a new file, write into the one that is there, or replace it at once. For a
--- directory, to do nothing is to change nothing and look at what is in it.
-data Plan = Refuse Bytes | RefuseOpened Bytes | Skip | Create | Overwrite Identity | Replace
+-- directory, to do nothing is to change nothing and look at what is in it. A warning
+-- instead of all that is for directories only.
+data Plan =
+  Refuse Bytes
+  | RefuseOpened Bytes
+  | WarnOnly Bytes
+  | Skip
+  | Create
+  | Overwrite Identity
+  | Replace
 
 proc cp_file
       (tools : Tools)
@@ -1083,6 +1082,7 @@ proc cp_file
     visits [FS, Console] =
   match file_plan tools tree source entry name place progress {
     Refuse problem ↦ fail problem progress;
+    WarnOnly problem ↦ warn problem progress;
     RefuseOpened problem ↦
       transfer tools tree source entry name (RefuseOpened problem) progress;
     Skip ↦ host_pure AFull Progress progress;
@@ -1368,6 +1368,7 @@ proc to_name
   match plan {
     Refuse problem ↦ host_pure AFull Outcome (trouble problem);
     RefuseOpened problem ↦ host_pure AFull Outcome (trouble problem);
+    WarnOnly problem ↦ host_pure AFull Outcome (trouble problem);
     Skip ↦ host_pure AFull Outcome copied;
     Create ↦ to_new_file tools source entry input name;
     Overwrite identity ↦ to_existing_file tools source entry input name identity;
@@ -1935,6 +1936,7 @@ proc cp_directory
   match directory_problem tools tree source entry name place progress {
     Refuse problem ↦ fail problem progress;
     RefuseOpened problem ↦ fail problem progress;
+    WarnOnly problem ↦ warn problem progress;
     Skip ↦
       fill
         tools
@@ -2248,7 +2250,10 @@ Another process can change a link after that. So the copying also stops at the c
 itself when it comes across it, by its identity.
 
 A directory that was an operand is not copied a second time under another name.
-GNU would make a hard link there, and says that it will not.
+GNU would make a hard link there, and says that it will not. With an operand such
+as `d/.` its entries go straight into the target. So in `cp -r d/z d/. e` the copy
+of `d/z` is there already, under the same name. That is a warning about `d/.`, or a
+copy into itself if `d` is the target too.
 
 ```ken
 proc unless_inside
@@ -2427,15 +2432,57 @@ fn walk_problem
           match other_name name (entry_identity entry) taken {
             None ↦ otherwise;
             Some earlier ↦
-              Refuse
-                (bytes_concat
-                  b"will not create hard link "
-                  (around
-                    (shell_escape_always_bytes name)
-                    b" to directory "
-                    (shell_escape_always_bytes earlier)))
+              match bytes_deceq_eq (without_dots name) (without_dots earlier) {
+                True ↦ made_before tree otherwise;
+                False ↦
+                  Refuse
+                    (bytes_concat
+                      b"will not create hard link "
+                      (around
+                        (shell_escape_always_bytes name)
+                        b" to directory "
+                        (shell_escape_always_bytes earlier)))
+              }
           }
       }
+  }
+
+-- The entry has its copy already. As GNU does, this speaks of the operand that it is in.
+fn made_before (tree : Tree) (otherwise : Plan) : Plan =
+  match tree {
+    AsOperand ↦ otherwise;
+    Below source name _ ↦
+      match otherwise {
+        Skip ↦ Refuse (into_itself source name);
+        Refuse _ ↦ otherwise;
+        RefuseOpened _ ↦ otherwise;
+        WarnOnly _ ↦ otherwise;
+        Create ↦ WarnOnly (named_again source Directory);
+        Overwrite _ ↦ WarnOnly (named_again source Directory);
+        Replace ↦ WarnOnly (named_again source Directory)
+      }
+  }
+
+-- The components of a path, each after a slash, without those that are only a dot.
+fn without_dots (path : Bytes) : Bytes =
+  list_to_bytes (real_components (Nil UInt8) (bytes_to_list path))
+
+-- `run` has the octets of the component so far, newest first.
+fn real_components (run : List UInt8) (text : List UInt8) : List UInt8 =
+  match text {
+    Nil ↦ real_component run;
+    Cons octet rest ↦
+      match octet {
+        47 ↦ list_append UInt8 (real_component run) (real_components (Nil UInt8) rest);
+        _ ↦ real_components (Cons UInt8 octet run) rest
+      }
+  }
+
+fn real_component (run : List UInt8) : List UInt8 =
+  match list_to_bytes run {
+    b"" ↦ Nil UInt8;
+    b"." ↦ Nil UInt8;
+    _ ↦ Cons UInt8 (47 : UInt8) (reverse UInt8 run)
   }
 
 fn is_copy (tree : Tree) (entry : Entry) : Option Bytes =
@@ -2881,8 +2928,8 @@ it says otherwise:
 - **Links and special files under `-r`.** A symbolic link, a named pipe, a socket
   or a device is reported by name and not copied, whether it is an operand or in
   the tree, and the exit is 1. GNU makes another one. With `-n` it is passed over
-  without a message if something has the name of its copy, as in GNU. The rows have
-  links and pipes.
+  without a message if something has the name of its copy, as in GNU. One that is
+  named twice gets GNU's warning the second time. The rows have links and pipes.
 - **Special files without `-r`** are not read and not written to. GNU does both,
   and waits for the other end of a pipe.
 - **A directory in itself.** `cp -r d d/n` copies nothing. GNU copies a part first

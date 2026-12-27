@@ -5470,6 +5470,10 @@ options that follow. All have test rows, but for the last two and where it says 
   time. So it goes over to a new file sooner, and what is written to the old
   file after that is not written out. If another file grew in the same look, the
   order of the two can differ.
+- **A file that is emptied while several are followed.** Both report
+  `file truncated`. Without inotify, GNU then writes the header of that file with
+  nothing under it, unless it was the last one that was written. The tool writes
+  a header only before octets, as GNU does with inotify.
 - **Events between two looks.** What is over before the tool looks again is not
   reported. GNU with inotify may see it.
 - **A named pipe that takes a followed name** is reported as an untailable file,
