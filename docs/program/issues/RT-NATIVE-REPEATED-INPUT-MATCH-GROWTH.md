@@ -43,6 +43,12 @@ matches in all. "Repair" is the prototype of the package this depends on.
 - **Likely cause, from reading and not tested.** `input` can be held borrowed
   or represented. An arm already knows which form it has, but a second match
   on `input` tests for both again.
+- **It is not only the program input** (research, `evt_1zak9txpd8bap`): every match
+  on a `List` is compiled for both forms, also when the program built the list
+  itself. In `env` a data type of its own for the list of paths halves the largest
+  function, 2,967,465 to 1,483,655 instructions; `p/a<n>` and `p/c<n>` in
+  `/workspaces/ken/tmp/research-size.GXSG/` show the same. AC-0 says whether one
+  change reaches both.
 - Programs and scripts: `/workspaces/ken/tmp/arch-refined/size/`.
 
 Treat anchors as perishable. If a fixed input is false on the landed base,

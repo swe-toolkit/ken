@@ -40,6 +40,12 @@ A program that folds a tree with lists of children builds natively and equals
   would need the slot is resolved there.
 - 30 of the 193 programs of research are refused, each for its own reason, some
   for this one: `/workspaces/ken/tmp/research-ihcount.ofBC/p/`.
+- **The planner may drop arms that are needed** (`evt_7hg1pmcx37fm9`, from reading):
+  `computational_match_can_reenter` (`aggregates.rs`) asks only for direct recursive
+  fields. The question to ask is whether this match is the target of a container's
+  result, as `is_lifted_host_target` asks in lowering. Its callers are in
+  `aggregates.rs` and `returned_vis.rs`. Test it with a tree whose first value is a
+  `Node` with a `Leaf` child.
 - The rulings that `LANG-NESTED-LIFTED-IH-NATIVE-USE` has adopted hold here.
 
 If a fixed input is false on the landed base, stop and report the mismatch.

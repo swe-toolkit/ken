@@ -50,6 +50,9 @@ In each, `host_bind (match args { Nil ↦ ...; Cons a _ ↦ ... }) finish`:
   one arm calls `once`, are refused with this text. `samenext` (`next` does no I/O),
   `purebody` (the bracket's body does none) and `nobr` (no bracket) build and equal
   `ken run`. So the three conditions are the same.
+- **The same refusal** (Architect, `evt_7jqsndn1cgqyh`): a second bracket after a
+  checked step in a bracket's body, `bracket_next` and `bracket_only` in
+  `/workspaces/ken/.scratch/arch-sameop/`. They join the rows of AC-1.
 - The refusal was put there on purpose, by point (c) of
   `RT-NESTED-RELAY-PERFORMING-ROUTE`.
 - It is a refusal, never a wrong answer. The Architect has it on `5ae3c283a` too.

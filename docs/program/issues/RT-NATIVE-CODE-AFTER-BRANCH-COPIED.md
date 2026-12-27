@@ -39,10 +39,17 @@ Each program asks `is_terminal` n times and branches on each answer.
 - `lowering/joins.rs`, `join_once_suffix`, is where lowering decides today.
 - **`env` may be a case of it** (ergo-implementer, `evt_t9jqdcsm1p97`, compiler
   `35d461575`): after 861 s of processor time its build is refused, N0002,
-  "function u2:81 is too large for Cranelift register allocation". The cause of
-  that function's size is not measured; AC-0 says whether this package reaches it.
+  "function u2:81 is too large for Cranelift register allocation". research measured
+  it (`evt_1zak9txpd8bap`): this package takes away one factor of 4 there, and
+  `RT-NATIVE-PURE-FUNCTION-COMPILED-AT-EVERY-CALL` most of the rest.
 - **So may `mv`** (language-implementer, `evt_1fxsc36djzmyg`, compiler
   `61423d3d1`): the same refusal for "function u2:89" after 2,737 s.
+  There it is the main cause: the work after each match is compiled 1, 2, 4, 8, 12
+  and 24 times along one path of `main`. A second function, `u2:415`, the loop over
+  the sources, is as large.
+- **It multiplies by itself:** n writes one after another, each answer sorted by a
+  13-way match, give 16,668, 195,660 and 2,164,572 instructions for n = 1 to 3
+  (`p/m<n>.ken` in `/workspaces/ken/tmp/research-size.GXSG/`).
 - Programs: `P2` to `P5` and `D1` to `D5` in `/workspaces/ken/.scratch/arch-seq/`.
   Copy them.
 
