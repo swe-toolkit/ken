@@ -7268,6 +7268,32 @@ fn lower_checked_host_computation(
             // the native plan collector attached while lowering it.
             let mut value_path = path.to_vec();
             value_path.extend([4, value_index as u64]);
+            if native_plans.as_deref().is_some_and(|plans| plans.performed_members.is_some()) {
+                // The parameter before the value is the answer's checked type.
+                let answer_type = match value_index.checked_sub(1).map(|index| args[index]) {
+                    Some(
+                        CheckedCoreBodyTerm::ErasedConstructorArgument { term }
+                        | CheckedCoreBodyTerm::CarriedTypeArgument { term },
+                    ) => term,
+                    _ => {
+                        return Err(expression_lowering_error(
+                            root,
+                            "host_ret_arity",
+                            "Ret is missing its answer's type",
+                        ))
+                    }
+                };
+                if is_host_io_type(answer_type, semantic, root, &spine.host_io, Some(&spine.ret))? {
+                    return Err(expression_lowering_error(
+                        root,
+                        "host_computation_as_data",
+                        format!(
+                            "the answer at checked path {value_path:?} is a HostIO computation; \
+                             native code would perform it there and cannot keep it as data"
+                        ),
+                    ));
+                }
+            }
             return lower_checked_host_value(
                 value,
                 declarations,
