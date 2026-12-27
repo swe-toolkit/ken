@@ -993,6 +993,20 @@ fn numbers_match_gnu() {
     check_groups("numbers_match_gnu", &["numbers"]);
 }
 
+/// APP-COREUTILS-TAIL-PLUS-STAYS, AC-1. Promise class: normative compatibility vector.
+/// Several amounts, one of them with a `+`.
+#[test]
+fn an_amount_after_a_plus_matches_gnu() {
+    check_groups("an_amount_after_a_plus_matches_gnu", &["plus"]);
+}
+
+/// APP-COREUTILS-TAIL-PLUS-STAYS, AC-1. Promise class: normative compatibility vector. The
+/// first arguments that are read in the old way or not, by `_POSIX2_VERSION`.
+#[test]
+fn old_forms_by_version_match_gnu() {
+    check_groups("old_forms_by_version_match_gnu", &["version"]);
+}
+
 /// AC-1. Promise class: normative compatibility vector. Warnings, the values of the
 /// options for following, and every option that is refused.
 #[test]

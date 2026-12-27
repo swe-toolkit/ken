@@ -1855,6 +1855,1044 @@ $ -n +2K big
 # 2048 3000
 exit 0
 
+== plus
+$ -n +3 -n 2 f
+stdin file 0 is in1\nin2\n
+# 2 12
+exit 0
+$ -n +3 -n -2 f
+stdin file 0 is in1\nin2\n
+# 2 12
+exit 0
+$ --lines=+3 -n 2 f
+stdin file 0 is in1\nin2\n
+# 2 12
+exit 0
+$ -c +20 -n 2 f
+stdin file 0 is in1\nin2\n
+# 2 12
+exit 0
+$ -n +14 -c 2 f
+stdin file 0 is in1\nin2\n
+|
+# 2 12
+exit 0
+$ -c +3 -c -2 f
+stdin file 0 is in1\nin2\n
+|
+# 2 12
+exit 0
+$ -n 2 -n +14 f
+stdin file 0 is in1\nin2\n
+exit 0
+$ -n +3 -n +5 f
+stdin file 0 is in1\nin2\n
+# 5 12
+exit 0
+$ -n +0 -n 2 f
+stdin file 0 is in1\nin2\n
+# 2 12
+exit 0
+$ -n +3 -n 0 f
+stdin file 0 is in1\nin2\n
+# 1 12
+exit 0
+$ -n +3 -c 0 f
+stdin file 0 is in1\nin2\n
+# 1 12
+exit 0
+$ -n +3 -n 2 f f
+stdin file 0 is in1\nin2\n
+| ==> f <==
+# 2 12
+|
+| ==> f <==
+# 2 12
+exit 0
+$ -z -n +3 -n 2 f
+stdin file 0 is in1\nin2\n
+exit 0
+$ -n +3 -q -n 2 f
+stdin file 0 is in1\nin2\n
+# 2 12
+exit 0
+$ -n +3 f -n 2
+stdin file 0 is in1\nin2\n
+# 2 12
+exit 0
+$ -n +3 -n x f
+stdin file 0 is in1\nin2\n
+! tail: invalid number of lines: 'x'
+exit 1
+$ -n +x -n 2 f
+stdin file 0 is in1\nin2\n
+! tail: invalid number of lines: '+x'
+exit 1
+$ +3 -n 2 f
+stdin file 0 is in1\nin2\n
+| ==> f <==
+| 11
+| 12
+! tail: cannot open '+3' for reading: No such file or directory
+exit 1
+$ -n +3 -2 f
+stdin file 0 is in1\nin2\n
+! tail: option used in invalid context -- 2
+exit 1
+$ -n +3 -n 2 -c 5 f
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -n 2 -n +3 -n 4 f
+stdin file 0 is in1\nin2\n
+# 4 12
+exit 0
+$ -c +3 -n 2 -n +5 -c 7 f
+stdin file 0 is in1\nin2\n
+# 4 12
+exit 0
+$ -n +99 -n 1 f
+stdin file 0 is in1\nin2\n
+# 1 12
+exit 0
+$ -n +3 -n 1k f
+stdin file 0 is in1\nin2\n
+exit 0
+$ --bytes=+3 --lines=-4 f
+stdin file 0 is in1\nin2\n
+# 4 12
+exit 0
+$ -qn+3 -vc4 f
+stdin file 0 is in1\nin2\n
+| ==> f <==
+|
+# 3 12
+exit 0
+$ -n +2 -n 2 g f
+stdin file 0 is in1\nin2\n
+| ==> g <==
+| b
+| c
+| ==> f <==
+# 2 12
+exit 0
+$ -n +2 -n 2 big
+stdin file 0 is in1\nin2\n
+# 2 3000
+exit 0
+$ -n +3 -n 2 -
+stdin file 0 is in1\nin2\n
+| in2
+exit 0
+== version
+$ -2 f
+stdin file 0 is in1\nin2\n
+| 11
+| 12
+exit 0
+$ +3 f
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -c f
+version 199209
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ - f
+version 199209
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -
+version 199209
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ -c
+version 199209
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ -n f
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: invalid number of lines: 'f'
+exit 1
+$ +3 f
+version 199209
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ +3 -n 2 f
+version 199209
+stdin file 0 is in1\nin2\n
+| ==> f <==
+| 11
+| 12
+! tail: cannot open '+3' for reading: No such file or directory
+exit 1
+$ -l f
+version 199209
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -b f
+version 199209
+stdin file 0 is in1\nin2\n
+# 1 12
+exit 0
+$ -2c f
+version 199209
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c2 f
+version 199209
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c 2 f
+version 199209
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c -
+version 199209
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ -c -- f
+version 199209
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ +c f
+version 199209
+stdin file 0 is in1\nin2\n
+|
+# 6 12
+exit 0
+$ +3c f
+version 199209
+stdin file 0 is in1\nin2\n
+# 2 12
+exit 0
+$ +3 f f
+version 199209
+stdin file 0 is in1\nin2\n
+| ==> f <==
+# 3 12
+|
+| ==> f <==
+# 3 12
+! tail: cannot open '+3' for reading: No such file or directory
+exit 1
+$ - f f
+version 199209
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c f f
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ + f
+version 199209
+stdin file 0 is in1\nin2\n
+| 10
+| 11
+| 12
+exit 0
+$ +l f
+version 199209
+stdin file 0 is in1\nin2\n
+| 10
+| 11
+| 12
+exit 0
+$ -r f
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: invalid option -- 'r'
+! Try 'tail --help' for more information.
+exit 1
+$ -c f
+version 200111
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ - f
+version 200111
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -
+version 200111
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ -c
+version 200111
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ -n f
+version 200111
+stdin file 0 is in1\nin2\n
+! tail: invalid number of lines: 'f'
+exit 1
+$ +3 f
+version 200111
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ +3 -n 2 f
+version 200111
+stdin file 0 is in1\nin2\n
+| ==> f <==
+| 11
+| 12
+! tail: cannot open '+3' for reading: No such file or directory
+exit 1
+$ -l f
+version 200111
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -b f
+version 200111
+stdin file 0 is in1\nin2\n
+# 1 12
+exit 0
+$ -2c f
+version 200111
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c2 f
+version 200111
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c 2 f
+version 200111
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c -
+version 200111
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ -c -- f
+version 200111
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ +c f
+version 200111
+stdin file 0 is in1\nin2\n
+|
+# 6 12
+exit 0
+$ +3c f
+version 200111
+stdin file 0 is in1\nin2\n
+# 2 12
+exit 0
+$ +3 f f
+version 200111
+stdin file 0 is in1\nin2\n
+| ==> f <==
+# 3 12
+|
+| ==> f <==
+# 3 12
+! tail: cannot open '+3' for reading: No such file or directory
+exit 1
+$ - f f
+version 200111
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c f f
+version 200111
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ + f
+version 200111
+stdin file 0 is in1\nin2\n
+| 10
+| 11
+| 12
+exit 0
+$ +l f
+version 200111
+stdin file 0 is in1\nin2\n
+| 10
+| 11
+| 12
+exit 0
+$ -r f
+version 200111
+stdin file 0 is in1\nin2\n
+! tail: invalid option -- 'r'
+! Try 'tail --help' for more information.
+exit 1
+$ -c f
+version 200112
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ - f
+version 200112
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -
+version 200112
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ -c
+version 200112
+stdin file 0 is in1\nin2\n
+! tail: option requires an argument -- 'c'
+! Try 'tail --help' for more information.
+exit 1
+$ -n f
+version 200112
+stdin file 0 is in1\nin2\n
+! tail: invalid number of lines: 'f'
+exit 1
+$ +3 f
+version 200112
+stdin file 0 is in1\nin2\n
+| ==> f <==
+# 3 12
+! tail: cannot open '+3' for reading: No such file or directory
+exit 1
+$ +3 -n 2 f
+version 200112
+stdin file 0 is in1\nin2\n
+| ==> f <==
+| 11
+| 12
+! tail: cannot open '+3' for reading: No such file or directory
+exit 1
+$ -l f
+version 200112
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -b f
+version 200112
+stdin file 0 is in1\nin2\n
+# 1 12
+exit 0
+$ -2c f
+version 200112
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c2 f
+version 200112
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c 2 f
+version 200112
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c -
+version 200112
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: ''
+exit 1
+$ -c -- f
+version 200112
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: '-'
+exit 1
+$ +c f
+version 200112
+stdin file 0 is in1\nin2\n
+| ==> f <==
+# 3 12
+! tail: cannot open '+c' for reading: No such file or directory
+exit 1
+$ +3c f
+version 200112
+stdin file 0 is in1\nin2\n
+| ==> f <==
+# 3 12
+! tail: cannot open '+3c' for reading: No such file or directory
+exit 1
+$ +3 f f
+version 200112
+stdin file 0 is in1\nin2\n
+| ==> f <==
+# 3 12
+|
+| ==> f <==
+# 3 12
+! tail: cannot open '+3' for reading: No such file or directory
+exit 1
+$ - f f
+version 200112
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c f f
+version 200112
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ + f
+version 200112
+stdin file 0 is in1\nin2\n
+| ==> f <==
+# 3 12
+! tail: cannot open '+' for reading: No such file or directory
+exit 1
+$ +l f
+version 200112
+stdin file 0 is in1\nin2\n
+| ==> f <==
+# 3 12
+! tail: cannot open '+l' for reading: No such file or directory
+exit 1
+$ -r f
+version 200112
+stdin file 0 is in1\nin2\n
+! tail: invalid option -- 'r'
+! Try 'tail --help' for more information.
+exit 1
+$ -c f
+version 200809
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ - f
+version 200809
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -
+version 200809
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ -c
+version 200809
+stdin file 0 is in1\nin2\n
+! tail: option requires an argument -- 'c'
+! Try 'tail --help' for more information.
+exit 1
+$ -n f
+version 200809
+stdin file 0 is in1\nin2\n
+! tail: invalid number of lines: 'f'
+exit 1
+$ +3 f
+version 200809
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ +3 -n 2 f
+version 200809
+stdin file 0 is in1\nin2\n
+| ==> f <==
+| 11
+| 12
+! tail: cannot open '+3' for reading: No such file or directory
+exit 1
+$ -l f
+version 200809
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -b f
+version 200809
+stdin file 0 is in1\nin2\n
+# 1 12
+exit 0
+$ -2c f
+version 200809
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c2 f
+version 200809
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c 2 f
+version 200809
+stdin file 0 is in1\nin2\n
+| 2
+exit 0
+$ -c -
+version 200809
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: ''
+exit 1
+$ -c -- f
+version 200809
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: '-'
+exit 1
+$ +c f
+version 200809
+stdin file 0 is in1\nin2\n
+|
+# 6 12
+exit 0
+$ +3c f
+version 200809
+stdin file 0 is in1\nin2\n
+# 2 12
+exit 0
+$ +3 f f
+version 200809
+stdin file 0 is in1\nin2\n
+| ==> f <==
+# 3 12
+|
+| ==> f <==
+# 3 12
+! tail: cannot open '+3' for reading: No such file or directory
+exit 1
+$ - f f
+version 200809
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c f f
+version 200809
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ + f
+version 200809
+stdin file 0 is in1\nin2\n
+| 10
+| 11
+| 12
+exit 0
+$ +l f
+version 200809
+stdin file 0 is in1\nin2\n
+| 10
+| 11
+| 12
+exit 0
+$ -r f
+version 200809
+stdin file 0 is in1\nin2\n
+! tail: invalid option -- 'r'
+! Try 'tail --help' for more information.
+exit 1
+$ - f
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ -c
+stdin file 0 is in1\nin2\n
+! tail: option requires an argument -- 'c'
+! Try 'tail --help' for more information.
+exit 1
+$ -c --
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: '-'
+exit 1
+$ -c -- f
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: '-'
+exit 1
+$ -c - f
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: ''
+exit 1
+$ - - f
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> standard input <==
+|
+| ==> f <==
+# 3 12
+exit 0
+$ - f
+version 0
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -c f
+version 0
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ - f
+version -1
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -c f
+version -1
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ - f
+version -0
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -c f
+version -0
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ - f
+version 
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c f
+version 
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ - f
+version \s-5
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -c f
+version \s-5
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ - f
+version -\s5
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c f
+version -\s5
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ - f
+version -
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c f
+version -
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ - f
+version -5x
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c f
+version -5x
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ - f
+version \s199209
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -c f
+version \s199209
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ - f
+version +199209
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -c f
+version +199209
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ - f
+version 200111x
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c f
+version 200111x
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ - f
+version -99999999999999999999
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -c f
+version -99999999999999999999
+stdin file 0 is in1\nin2\n
+|
+| 10
+| 11
+| 12
+exit 0
+$ - f
+version 99999999999999999999
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c f
+version 99999999999999999999
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ -c -n
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'n'
+exit 1
+$ - -
+version 199209
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ - -n
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: option requires an argument -- 'n'
+! Try 'tail --help' for more information.
+exit 1
+$ - --
+version 199209
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ - -- f
+version 199209
+stdin file 0 is in1\nin2\n
+# 3 12
+exit 0
+$ -c --
+version 199209
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ -c -- f f
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: '-'
+exit 1
+$ -- - f
+version 199209
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+exit 0
+$ -c -f
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ -c ""
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: cannot open '' for reading: No such file or directory
+exit 1
+$ -c 2
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: cannot open '2' for reading: No such file or directory
+exit 1
+$ - -n 2
+version 199209
+stdin file 0 is in1\nin2\n
+| in1
+| in2
+exit 0
+$ - "" f
+version 199209
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+# 3 12
+! tail: cannot open '' for reading: No such file or directory
+exit 1
+$ -c -c
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'c'
+exit 1
+$ -n 2 - f
+version 199209
+stdin file 0 is in1\nin2\n
+| ==> standard input <==
+| in1
+| in2
+|
+| ==> f <==
+| 11
+| 12
+exit 0
+$ -c f -n 2
+version 199209
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: 'f'
+exit 1
+$ +3 -
+version 200000
+stdin file 0 is in1\nin2\n
+exit 0
+$ -c - f
+version 200000
+stdin file 0 is in1\nin2\n
+! tail: invalid number of bytes: ''
+exit 1
 == follow
 $ --retry --pid=1 g
 | a
