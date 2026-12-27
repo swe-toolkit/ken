@@ -36,7 +36,8 @@ pub use self_tail_call::{with_self_tail_call_observations, SelfTailCallObservati
 pub use scratch_slots::{with_frame_slot_observations, FrameSlotObservation};
 #[cfg(feature = "px8-ds-test-support")]
 pub use tail_call_cycle::{
-    with_tail_call_cycle_observations, CycleCallObservation, TailCallCycleObservation,
+    with_kept_loop_call_observations, with_tail_call_cycle_observations, CycleCallObservation,
+    TailCallCycleObservation,
 };
 use bracket_ledger::BracketSettlementLedger;
 use frame_validation::{FrameEventKind, FrameEvents, FrameTerminalKind};

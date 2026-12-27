@@ -2975,7 +2975,7 @@ impl<'a> Lowering<'a> {
                 self_tail_call::UnitFrameLayout::new(
                     &target.slots,
                     &target.offsets,
-                    pending_region.is_some(),
+                    pending_region,
                 )?,
             );
             self.function_local.grafted_spine_calls.push(

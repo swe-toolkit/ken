@@ -11,7 +11,8 @@
 //!   call to another member writes that member's inputs over the incoming frame
 //!   and returns its number.
 //! - **Loop.** One Function per cycle calls bodies until one returns 0, then
-//!   puts that member's trap and result words where every entry reads them.
+//!   puts that member's trap and result words, and its record of a returned step
+//!   if the members have one, where every entry reads them.
 //! - **Entry.** The unit's own Function, which every other caller still calls,
 //!   owns a frame large enough for every member, and enters the loop.
 //!
@@ -23,14 +24,15 @@
 use super::loop_head::LoopHead;
 use super::scratch_slots::{define_with_merged_slots, ScratchSlots};
 use super::self_tail_call::{
-    direct_callee, enter_own_frame, match_tail_call, remove_from, StackAddressPin, TailCall,
-    TailCallFacts, UnitFrameLayout,
+    direct_callee, enter_own_frame, match_tail_call, record_size, record_words, remove_from,
+    StackAddressPin, TailCall, TailCallFacts, UnitFrameLayout,
 };
 use super::units::IndexedFunction;
 use super::{backend_module, verify_cranelift_function, LoweringCause};
 use crate::activation_services::{
     UNIT_CALL_FRAME_BYTES, UNIT_CALL_FRAME_HOST_DISPATCH_CONTEXT, UNIT_CALL_FRAME_SLOTS,
 };
+use crate::cranelift_backend::planning::PendingVisFrameRegion;
 use crate::cranelift_backend::surface::CraneliftBackendError;
 use cranelift_codegen::cursor::{Cursor, FuncCursor};
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -47,6 +49,73 @@ use std::collections::{BTreeMap, BTreeSet};
 struct UnitCall {
     callee: FuncId,
     tail: Result<TailCall, String>,
+}
+
+/// Where a cycle's loop leaves the outcome of its last member: past the largest
+/// member's frame, in the slots that the members share.
+struct Outcome {
+    trap: i32,
+    result: i32,
+    record: Option<PendingVisFrameRegion>,
+    /// The size of the shared slots.
+    bytes: u32,
+}
+
+impl Outcome {
+    fn new(layouts: &[&UnitFrameLayout]) -> Result<Self, CraneliftBackendError> {
+        let record = layouts.first().and_then(|layout| record_size(layout));
+        if layouts.iter().any(|layout| record_size(layout) != record) {
+            return Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                "the members of a cycle have records of different sizes".to_string(),
+            ));
+        }
+        let capacity = || {
+            backend_module(
+                LoweringCause::Capacity,
+                "a cycle's shared frame exceeds addressable range".to_string(),
+            )
+        };
+        let end = |layout: &UnitFrameLayout| match layout.pending_vis {
+            Some(record) => i32::try_from(record.frame_bytes).map_err(|_| capacity()),
+            None => {
+                let slots = layout.inputs.iter().chain(&layout.cleared);
+                Ok(slots.max().map_or(0, |offset| offset + 8))
+            }
+        };
+        let mut trap = 0;
+        for layout in layouts {
+            trap = trap.max(end(layout)?);
+        }
+        let after = |offset: i32, bytes: i32| offset.checked_add(bytes).ok_or_else(capacity);
+        let result = after(trap, 8)?;
+        let mut bytes = u32::try_from(after(result, 8)?).map_err(|_| capacity())?;
+        let record = match record {
+            Some((captures, continuation_inputs)) => {
+                let discriminant = after(result, 8)?;
+                let captures_at = after(discriminant, 8)?;
+                let continuation_inputs_at = after(captures_at, captures)?;
+                bytes = u32::try_from(continuation_inputs_at)
+                    .ok()
+                    .and_then(|at| at.checked_add(continuation_inputs))
+                    .filter(|end| i32::try_from(*end).is_ok())
+                    .ok_or_else(capacity)?;
+                Some(PendingVisFrameRegion {
+                    discriminant,
+                    captures: captures_at,
+                    continuation_inputs: continuation_inputs_at,
+                    frame_bytes: bytes,
+                })
+            }
+            None => None,
+        };
+        Ok(Self {
+            trap,
+            result,
+            record,
+            bytes,
+        })
+    }
 }
 
 /// A finished Function, and what its definition still needs to know.
@@ -90,7 +159,9 @@ impl TailCallFacts {
         for (id, function) in &held {
             edges.insert(*id, self.unit_calls(*id, &function.ctx.func, &held)?);
         }
-        for members in cycles(&edges) {
+        #[cfg(feature = "px8-ds-test-support")]
+        record_kept_loop_calls(&edges);
+        for members in cycles(&edges, |edge| edge.tail.is_ok()) {
             self.define_cycle(module, &members, &mut edges, &mut held)?;
         }
         for (id, mut function) in held {
@@ -166,12 +237,7 @@ impl TailCallFacts {
             .iter()
             .map(|member| self.layout(*member).expect("a member's frame is recorded"))
             .collect::<Vec<_>>();
-        // The outcome of the last member follows the largest member's frame.
-        let outcome = layouts
-            .iter()
-            .flat_map(|layout| layout.inputs.iter().chain(&layout.cleared))
-            .max()
-            .map_or(0, |offset| offset + 8);
+        let outcome = Outcome::new(&layouts)?;
         let number = |unit: FuncId| {
             members
                 .iter()
@@ -233,7 +299,14 @@ impl TailCallFacts {
             UserFuncName::user(0, run.as_u32()),
             loop_signature.clone(),
         );
-        build_loop(module, &mut func, &bodies, &layouts, outcome, self.loop_release)?;
+        build_loop(
+            module,
+            &mut func,
+            &bodies,
+            &layouts,
+            &outcome,
+            self.loop_release,
+        )?;
         let unshared = ScratchSlots::default();
         self.define(module, run, Context::for_function(func), &unshared)?;
 
@@ -248,8 +321,8 @@ impl TailCallFacts {
                 run,
                 layouts[index],
                 index as i64 + 1,
-                outcome,
-            );
+                &outcome,
+            )?;
             self.define(module, *member, Context::for_function(func), &unshared)?;
         }
         Ok(())
@@ -267,8 +340,12 @@ impl TailCallFacts {
     }
 }
 
-/// The groups of units that tail-call each other, directly or not.
-fn cycles(edges: &BTreeMap<FuncId, Vec<UnitCall>>) -> Vec<Vec<FuncId>> {
+/// The groups of units that call each other, directly or not, through the calls
+/// that `counts` admits.
+fn cycles(
+    edges: &BTreeMap<FuncId, Vec<UnitCall>>,
+    counts: impl Fn(&UnitCall) -> bool,
+) -> Vec<Vec<FuncId>> {
     let reached = edges
         .keys()
         .map(|start| {
@@ -276,7 +353,7 @@ fn cycles(edges: &BTreeMap<FuncId, Vec<UnitCall>>) -> Vec<Vec<FuncId>> {
             let mut pending = vec![*start];
             while let Some(unit) = pending.pop() {
                 let calls = edges.get(&unit).into_iter().flatten();
-                for edge in calls.filter(|edge| edge.tail.is_ok()) {
+                for edge in calls.filter(|edge| counts(edge)) {
                     if seen.insert(edge.callee) {
                         pending.push(edge.callee);
                     }
@@ -324,7 +401,7 @@ fn build_loop<M: Module>(
     func: &mut Function,
     bodies: &[FuncId],
     layouts: &[&UnitFrameLayout],
-    outcome: i32,
+    outcome: &Outcome,
     loop_release: Option<FuncId>,
 ) -> Result<(), CraneliftBackendError> {
     let bodies = bodies
@@ -379,8 +456,12 @@ fn build_loop<M: Module>(
         builder.switch_to_block(done);
         let trap = builder.ins().load(types::I64, flags, slots, layout.trap);
         let result = builder.ins().load(types::I64, flags, slots, layout.result);
-        builder.ins().store(flags, trap, slots, outcome);
-        builder.ins().store(flags, result, slots, outcome + 8);
+        builder.ins().store(flags, trap, slots, outcome.trap);
+        builder.ins().store(flags, result, slots, outcome.result);
+        if let (Some(source), Some(destination)) = (&layout.pending_vis, &outcome.record) {
+            let words = record_words(source, destination)?;
+            copy_record(&mut builder, slots, slots, &words);
+        }
         let ok = builder.ins().iconst(types::I64, 0);
         builder.ins().return_(&[ok]);
     }
@@ -404,21 +485,21 @@ fn build_entry<M: Module>(
     run: FuncId,
     layout: &UnitFrameLayout,
     number: i64,
-    outcome: i32,
-) {
+    outcome: &Outcome,
+) -> Result<(), CraneliftBackendError> {
     let run = module.declare_func_in_func(run, func);
     let mut context = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(func, &mut context);
     let flags = MemFlags::trusted();
-    let mut slot = |bytes: i32| {
+    let mut slot = |bytes: u32| {
         builder.func.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
-            bytes as u32,
+            bytes,
             4,
         ))
     };
-    let shared = slot(outcome + 16);
-    let envelope = slot(UNIT_CALL_FRAME_BYTES);
+    let shared = slot(outcome.bytes);
+    let envelope = slot(UNIT_CALL_FRAME_BYTES as u32);
     let entry = builder.create_block();
     builder.append_block_params_for_function_params(entry);
     builder.switch_to_block(entry);
@@ -437,7 +518,8 @@ fn build_entry<M: Module>(
         builder.ins().stack_store(word, shared, *offset);
     }
     let zero = builder.ins().iconst(types::I64, 0);
-    for offset in &layout.cleared {
+    let member = layout.pending_vis.map(|record| record.discriminant);
+    for offset in layout.cleared.iter().chain(&member) {
         builder.ins().stack_store(zero, shared, *offset);
     }
     let address = builder.ins().stack_addr(pointer, shared, 0);
@@ -459,17 +541,49 @@ fn build_entry<M: Module>(
     builder.switch_to_block(failed);
     builder.ins().return_(&[status]);
     builder.switch_to_block(succeeded);
-    let trap = builder.ins().stack_load(types::I64, shared, outcome);
+    let trap = builder.ins().stack_load(types::I64, shared, outcome.trap);
     branch(&mut builder, trap, (trapped, &[]), (returned, &[]));
     builder.switch_to_block(trapped);
     builder.ins().store(flags, trap, slots, layout.trap);
     builder.ins().return_(&[zero]);
     builder.switch_to_block(returned);
-    let result = builder.ins().stack_load(types::I64, shared, outcome + 8);
+    let result = builder.ins().stack_load(types::I64, shared, outcome.result);
     builder.ins().store(flags, result, slots, layout.result);
+    if let (Some(source), Some(destination)) = (&outcome.record, &layout.pending_vis) {
+        let words = record_words(source, destination)?;
+        copy_record(&mut builder, address, slots, &words);
+    }
     builder.ins().return_(&[zero]);
     builder.seal_all_blocks();
     builder.finalize();
+    Ok(())
+}
+
+/// Copy the member of a returned step's record, which `words` has last, and the
+/// other words if it is nonzero.
+fn copy_record(
+    builder: &mut FunctionBuilder<'_>,
+    source: Value,
+    destination: Value,
+    words: &[(i32, i32)],
+) {
+    let flags = MemFlags::trusted();
+    let word = |builder: &mut FunctionBuilder<'_>, (from, to): (i32, i32)| {
+        let word = builder.ins().load(types::I64, flags, source, from);
+        builder.ins().store(flags, word, destination, to);
+        word
+    };
+    let (member, others) = words.split_last().expect("a record has a member");
+    let member = word(builder, *member);
+    let copy = builder.create_block();
+    let ready = builder.create_block();
+    branch(builder, member, (copy, &[]), (ready, &[]));
+    builder.switch_to_block(copy);
+    for other in others {
+        word(builder, *other);
+    }
+    builder.ins().jump(ready, &[]);
+    builder.switch_to_block(ready);
 }
 
 type Target<'a> = (cranelift_codegen::ir::Block, &'a [Value]);
@@ -478,6 +592,57 @@ type Target<'a> = (cranelift_codegen::ir::Block, &'a [Value]);
 fn branch(builder: &mut FunctionBuilder<'_>, word: Value, set: Target<'_>, clear: Target<'_>) {
     let nonzero = builder.ins().icmp_imm(IntCC::NotEqual, word, 0);
     builder.ins().brif(nonzero, set.0, set.1, clear.0, clear.1);
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static KEPT_LOOP_CALLS: std::cell::RefCell<Option<Vec<CycleCallObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f` and return each kept call in it between two units that would lie on
+/// one cycle if every call between units counted. Such a call can keep a loop
+/// from being one. A recursion that is not a loop is reported too.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_kept_loop_call_observations<T>(
+    f: impl FnOnce() -> T,
+) -> (T, Vec<CycleCallObservation>) {
+    let prior = KEPT_LOOP_CALLS.with(|cell| cell.borrow_mut().replace(Vec::new()));
+    let out = f();
+    let rows = KEPT_LOOP_CALLS
+        .with(|cell| std::mem::replace(&mut *cell.borrow_mut(), prior))
+        .unwrap_or_default();
+    (out, rows)
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+fn record_kept_loop_calls(edges: &BTreeMap<FuncId, Vec<UnitCall>>) {
+    KEPT_LOOP_CALLS.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let Some(rows) = cell.as_mut() else {
+            return;
+        };
+        for members in cycles(edges, |_| true) {
+            rows.extend(calls_between(&members, edges).filter(|call| call.kept.is_some()));
+        }
+    });
+}
+
+/// The calls that `members` make to each other.
+#[cfg(feature = "px8-ds-test-support")]
+fn calls_between<'a>(
+    members: &'a [FuncId],
+    edges: &'a BTreeMap<FuncId, Vec<UnitCall>>,
+) -> impl Iterator<Item = CycleCallObservation> + 'a {
+    members
+        .iter()
+        .flat_map(|caller| edges[caller].iter().map(move |edge| (caller, edge)))
+        .filter(|(_, edge)| members.contains(&edge.callee))
+        .map(|(caller, edge)| CycleCallObservation {
+            caller: caller.as_u32(),
+            callee: edge.callee.as_u32(),
+            kept: edge.tail.as_ref().err().cloned(),
+        })
 }
 
 /// One call from a unit on a cycle to another unit on the same cycle.
@@ -530,16 +695,7 @@ impl TailCallFacts {
                     (member.as_u32(), declaration)
                 })
                 .collect(),
-            calls: members
-                .iter()
-                .flat_map(|caller| edges[caller].iter().map(move |edge| (caller, edge)))
-                .filter(|(_, edge)| members.contains(&edge.callee))
-                .map(|(caller, edge)| CycleCallObservation {
-                    caller: caller.as_u32(),
-                    callee: edge.callee.as_u32(),
-                    kept: edge.tail.as_ref().err().cloned(),
-                })
-                .collect(),
+            calls: calls_between(members, edges).collect(),
         };
         TAIL_CALL_CYCLES.with(|cell| {
             if let Some(rows) = cell.borrow_mut().as_mut() {
@@ -564,7 +720,7 @@ mod tests {
             cleared: vec![24, 32, 40],
             trap: 32,
             result: 40,
-            pending_vis: false,
+            pending_vis: None,
         }
     }
 
@@ -576,18 +732,53 @@ mod tests {
             cleared: vec![16, 24, 32],
             trap: 24,
             result: 32,
-            pending_vis: false,
+            pending_vis: None,
         }
     }
 
     const SECOND_CONTROL: i32 = 16;
-    const FRAME_WORDS: usize = 6;
+    const FRAME_WORDS: usize = 10;
+
+    /// A record of two captures and `inputs` continuation inputs, past a
+    /// frame's `slots`.
+    fn record_after(slots: i32, inputs: i32) -> Option<PendingVisFrameRegion> {
+        Some(PendingVisFrameRegion {
+            discriminant: slots,
+            captures: slots + 8,
+            continuation_inputs: slots + 24,
+            frame_bytes: (slots + 24 + 8 * inputs) as u32,
+        })
+    }
+
+    /// The offsets of a record's words, the member last.
+    fn record_offsets(layout: &UnitFrameLayout) -> Vec<i32> {
+        let record = layout.pending_vis.expect("the layout has a record");
+        let words = record_words(&record, &record).expect("fits");
+        words.into_iter().map(|(offset, _)| offset).collect()
+    }
+
+    /// `first` and `second` as `shape` lays them out. Their records start at
+    /// different offsets: `second`'s member is where `first` has its result.
+    fn layouts(shape: Shape) -> [UnitFrameLayout; 2] {
+        let [mut first, mut second] = [first_layout(), second_layout()];
+        if shape.returns_steps() {
+            first.pending_vis = record_after(48, 1);
+            second.pending_vis = record_after(40, 1);
+        }
+        match shape {
+            Shape::RecordOfAnotherSize => second.pending_vis = record_after(40, 2),
+            Shape::RecordInTheCalleeOnly => first.pending_vis = None,
+            _ => {}
+        }
+        [first, second]
+    }
 
     /// `x` at `second`'s last turn that makes it trap, or fail.
     const TRAPS: i64 = 1000;
     const FAILS: i64 = 2000;
     const TRAP_WORD: i64 = 77;
     const FAILED_STATUS: i64 = 9;
+    const DIRTY: i64 = 0x5a5a_5a5a;
 
     /// The one thing a row changes about the two units.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -603,6 +794,30 @@ mod tests {
         FirstStoresItsSlots,
         /// `first` passes the address of its slots to `second`.
         FirstPassesItsSlots,
+        /// Both frames have a record. The last turn returns a step.
+        ReturnsAStep,
+        /// The same, and the last turn returns no step. Each unit leaves a
+        /// nonzero word where the other has its member.
+        ReturnsNoStep,
+        /// The last turn records a step and then traps.
+        TrapsAfterAStep,
+        /// `second`'s record has one word more than `first`'s.
+        RecordOfAnotherSize,
+        /// `first`'s frame has no record.
+        RecordInTheCalleeOnly,
+    }
+
+    impl Shape {
+        fn returns_steps(self) -> bool {
+            matches!(
+                self,
+                Self::ReturnsAStep
+                    | Self::ReturnsNoStep
+                    | Self::TrapsAfterAStep
+                    | Self::RecordOfAnotherSize
+                    | Self::RecordInTheCalleeOnly
+            )
+        }
     }
 
     struct Units {
@@ -656,8 +871,35 @@ mod tests {
         builder.ins().return_(&[done]);
     }
 
+    /// The word a last turn that ends with `x` leaves at `position` of its
+    /// record: nonzero, and another one at every position.
+    fn step_word(x: i64, position: usize) -> i64 {
+        1_000_000 + 100 * x + position as i64
+    }
+
+    /// The last turn of either unit: what `shape` leaves in the record.
+    fn leave_record(
+        builder: &mut FunctionBuilder<'_>,
+        own: Own,
+        layout: &UnitFrameLayout,
+        shape: Shape,
+        x: Value,
+    ) {
+        if !matches!(shape, Shape::ReturnsAStep | Shape::TrapsAfterAStep) {
+            return;
+        }
+        for (position, offset) in record_offsets(layout).into_iter().enumerate() {
+            let word = builder.ins().imul_imm(x, 100);
+            let word = builder.ins().iadd_imm(word, step_word(0, position));
+            builder
+                .ins()
+                .store(MemFlags::trusted(), word, own.slots, offset);
+        }
+    }
+
     /// Call a unit as lowering does, and leave the builder where the callee
-    /// returned a result: a failure is returned and a trap is copied up.
+    /// returned a result: a failure is returned, a trap is copied up, and so is
+    /// the record of a returned step.
     fn call_unit(
         builder: &mut FunctionBuilder<'_>,
         callee: FuncRef,
@@ -678,7 +920,8 @@ mod tests {
             builder.ins().stack_store(*word, payload, *offset);
         }
         let zero = builder.ins().iconst(types::I64, 0);
-        for offset in &layout.cleared {
+        let member = layout.pending_vis.map(|record| record.discriminant);
+        for offset in layout.cleared.iter().chain(&member) {
             builder.ins().stack_store(zero, payload, *offset);
         }
         let address = builder.ins().stack_addr(types::I64, payload, 0);
@@ -701,13 +944,47 @@ mod tests {
         builder.switch_to_block(trapped);
         finish(builder, own, own_layout.trap, trap);
         builder.switch_to_block(returned);
-        builder.ins().stack_load(types::I64, payload, layout.result)
+        let result = builder.ins().stack_load(types::I64, payload, layout.result);
+        if let (Some(source), Some(destination)) = (&layout.pending_vis, &own_layout.pending_vis) {
+            let member = builder
+                .ins()
+                .stack_load(types::I64, payload, source.discriminant);
+            let [copy, ready] = [(); 2].map(|()| builder.create_block());
+            branch(builder, member, (copy, &[]), (ready, &[]));
+            builder.switch_to_block(copy);
+            for (from, to) in record_words(source, destination).expect("fits") {
+                let word = builder.ins().stack_load(types::I64, payload, from);
+                builder
+                    .ins()
+                    .store(MemFlags::trusted(), word, own.slots, to);
+            }
+            builder.ins().jump(ready, &[]);
+            builder.switch_to_block(ready);
+        }
+        result
+    }
+
+    /// Leave a nonzero word in this unit's frame where `next`, the record of the
+    /// unit that runs after it, has its member. It is this unit's own result, or
+    /// a word of its own record without a member.
+    fn leave_nonzero(
+        builder: &mut FunctionBuilder<'_>,
+        own: Own,
+        shape: Shape,
+        next: Option<PendingVisFrameRegion>,
+    ) {
+        if let (Shape::ReturnsNoStep, Some(next)) = (shape, next) {
+            let dirty = builder.ins().iconst(types::I64, DIRTY);
+            builder
+                .ins()
+                .store(MemFlags::trusted(), dirty, own.slots, next.discriminant);
+        }
     }
 
     /// `first(0, x, y)` is `x + 2y`, and otherwise `second(count - 1, x + 2y)`.
     fn emit_first(builder: &mut FunctionBuilder<'_>, [second, store]: [FuncRef; 2], shape: Shape) {
         let (frame, own) = begin(builder);
-        let layout = first_layout();
+        let [layout, second_layout] = layouts(shape);
         let [count, x, y] = [0, 8, 16].map(|offset| input(builder, own, offset));
         let stored = match shape {
             Shape::FirstStoresItsEnvelope => frame,
@@ -720,6 +997,7 @@ mod tests {
         let [last, more, tail] = [(); 3].map(|()| builder.create_block());
         branch(builder, count, (more, &[]), (last, &[]));
         builder.switch_to_block(last);
+        leave_record(builder, own, &layout, shape, sum);
         finish(builder, own, layout.result, sum);
         builder.switch_to_block(more);
         let next = builder.ins().iadd_imm(count, -1);
@@ -734,15 +1012,16 @@ mod tests {
             branch(builder, rest, (tail, &[]), (kept, &[]));
             builder.switch_to_block(kept);
             let words = [next, passed];
-            let word = call_unit(builder, second, &second_layout(), &words, own, &layout);
+            let word = call_unit(builder, second, &second_layout, &words, own, &layout);
             let word = builder.ins().iadd_imm(word, 1);
             finish(builder, own, layout.result, word);
         } else {
             builder.ins().jump(tail, &[]);
         }
         builder.switch_to_block(tail);
+        leave_nonzero(builder, own, shape, second_layout.pending_vis);
         let words = [next, passed];
-        let word = call_unit(builder, second, &second_layout(), &words, own, &layout);
+        let word = call_unit(builder, second, &second_layout, &words, own, &layout);
         finish(builder, own, layout.result, word);
     }
 
@@ -750,12 +1029,13 @@ mod tests {
     /// `first(count - 1, x + 1, 5)`.
     fn emit_second(builder: &mut FunctionBuilder<'_>, [first, store]: [FuncRef; 2], shape: Shape) {
         let (_, own) = begin(builder);
-        let layout = second_layout();
+        let [first_layout, layout] = layouts(shape);
         let [count, x, control] = [0, 8, SECOND_CONTROL].map(|offset| input(builder, own, offset));
         builder.ins().call(store, &[own.services, count, x]);
         let [last, more, trap, checked, fail, done] = [(); 6].map(|()| builder.create_block());
         branch(builder, count, (more, &[]), (last, &[]));
         builder.switch_to_block(last);
+        leave_record(builder, own, &layout, shape, x);
         let traps = builder.ins().icmp_imm(IntCC::Equal, x, TRAPS);
         builder.ins().brif(traps, trap, &[], checked, &[]);
         builder.switch_to_block(trap);
@@ -778,8 +1058,9 @@ mod tests {
         let next = builder.ins().iadd_imm(count, -1);
         let more = builder.ins().iadd_imm(x, 1);
         let five = builder.ins().iconst(types::I64, 5);
+        leave_nonzero(builder, own, shape, first_layout.pending_vis);
         let words = [next, more, five];
-        let word = call_unit(builder, first, &first_layout(), &words, own, &layout);
+        let word = call_unit(builder, first, &first_layout, &words, own, &layout);
         finish(builder, own, layout.result, word);
     }
 
@@ -828,8 +1109,9 @@ mod tests {
         let mut facts = TailCallFacts::default();
         facts.record_store_scalar(store);
         facts.record_loop_release(release);
-        facts.record_frame(first, first_layout());
-        facts.record_frame(second, second_layout());
+        let [first_frame, second_frame] = layouts(shape);
+        facts.record_frame(first, first_frame);
+        facts.record_frame(second, second_frame);
         type Emit = fn(&mut FunctionBuilder<'_>, [FuncRef; 2], Shape);
         for (id, callee, emit) in [
             (first, second, emit_first as Emit),
@@ -883,6 +1165,19 @@ mod tests {
 
         /// The status, trap word and result word of `unit(inputs)`.
         fn run(&self, unit: FuncId, layout: &UnitFrameLayout, inputs: &[i64]) -> (i64, i64, i64) {
+            let (status, words) = self.run_frame(unit, layout, inputs);
+            let word = |offset: i32| words[offset as usize / 8];
+            (status, word(layout.trap), word(layout.result))
+        }
+
+        /// The status of `unit(inputs)`, and the frame its caller reads. The
+        /// stack below the caller holds nonzero words before the call.
+        fn run_frame(
+            &self,
+            unit: FuncId,
+            layout: &UnitFrameLayout,
+            inputs: &[i64],
+        ) -> (i64, [i64; FRAME_WORDS]) {
             // Fixed, so the depth a call per turn would need cannot fit: a
             // million frames of 64 bytes or more are at least 64 MB.
             const STACK_BYTES: usize = 256 * 1024;
@@ -892,9 +1187,14 @@ mod tests {
             for (offset, word) in layout.inputs.iter().zip(inputs) {
                 words[*offset as usize / 8] = *word;
             }
-            let words = std::thread::Builder::new()
+            std::thread::Builder::new()
                 .stack_size(STACK_BYTES)
                 .spawn(move || {
+                    #[inline(never)]
+                    fn fill_stack() {
+                        std::hint::black_box(&mut [DIRTY; 1024]);
+                    }
+                    fill_stack();
                     let mut envelope = [0_i64; UNIT_CALL_FRAME_BYTES as usize / 8];
                     envelope[UNIT_CALL_FRAME_SLOTS as usize / 8] = words.as_mut_ptr() as i64;
                     // SAFETY: `code` is a finalized unit whose module outlives
@@ -908,10 +1208,15 @@ mod tests {
                 })
                 .expect("spawns")
                 .join()
-                .expect("runs");
-            let (status, words) = words;
+                .expect("runs")
+        }
+
+        /// What `unit(inputs)` leaves in its caller's record, the member last.
+        fn run_record(&self, unit: FuncId, layout: &UnitFrameLayout, inputs: &[i64]) -> Vec<i64> {
+            let (status, words) = self.run_frame(unit, layout, inputs);
+            assert_eq!(status, 0);
             let word = |offset: i32| words[offset as usize / 8];
-            (status, word(layout.trap), word(layout.result))
+            record_offsets(layout).into_iter().map(word).collect()
         }
     }
 
@@ -1086,6 +1391,101 @@ mod tests {
                 kept.starts_with(reason) && kept.ends_with("points into the incoming frame"),
                 "{shape:?} was kept for another reason: {kept}"
             );
+            assert!(!units.define(), "{shape:?}: the units became a loop");
+        }
+    }
+
+    /// Durable invariant (Architect evt_25s9zy445vvzg). MEASURED: two units whose
+    /// frames have a record of a returned step, at different offsets, become one
+    /// loop. Its last turn, in either unit, returns a step; from either entry the
+    /// caller finds the member and every other word of the record in its place,
+    /// and the result word, up to a million turns on a 256 KiB stack. CLAIMED: a
+    /// step that a loop returns reaches the unit that performs it. THE GAP:
+    /// hand-built units; in every native program so far a loop's own steps are
+    /// performed inside it.
+    #[test]
+    fn a_step_that_the_last_turn_returns_reaches_the_entry() {
+        let mut units = units(Shape::ReturnsAStep);
+        let [first, second] = layouts(Shape::ReturnsAStep);
+        assert_eq!(units.verdicts(units.first), [None]);
+        assert_eq!(units.verdicts(units.second), [None]);
+        assert!(units.define(), "the two units are not on a cycle");
+        let step = |x: i64| (0..4).map(|at| step_word(x, at)).collect::<Vec<_>>();
+        for count in [0, 1, 2, 3, 1_000_000, 1_000_001] {
+            let x = first_by_definition(count, 3, 4);
+            let observed = units.run_record(units.first, &first, &[count, 3, 4]);
+            assert_eq!(observed, step(x), "first, count {count}");
+            assert_eq!(
+                units.run(units.first, &first, &[count, 3, 4]),
+                (0, 0, x),
+                "first, count {count}"
+            );
+            let x = second_by_definition(count, 3);
+            let observed = units.run_record(units.second, &second, &[count, 3]);
+            assert_eq!(observed, step(x), "second, count {count}");
+            assert_eq!(
+                units.run(units.second, &second, &[count, 3]),
+                (0, 0, x),
+                "second, count {count}"
+            );
+        }
+    }
+
+    /// Durable invariant (Architect evt_25s9zy445vvzg). MEASURED: the stack that
+    /// becomes the shared frame holds nonzero words, and each unit leaves one
+    /// where the next has its member. No turn returns a step, and from either
+    /// entry the caller finds the member zero. CLAIMED: every turn, the first
+    /// one too, starts without a returned step, as a call does. THE GAP: that
+    /// the stack was not zero is seen only when the entry's clear is taken out.
+    #[test]
+    fn a_turn_starts_without_a_returned_step() {
+        let mut units = units(Shape::ReturnsNoStep);
+        let [first, second] = layouts(Shape::ReturnsNoStep);
+        assert!(units.define(), "the two units are not on a cycle");
+        for count in [0, 1, 2, 3] {
+            let observed = units.run_record(units.first, &first, &[count, 3, 4]);
+            assert_eq!(observed.last(), Some(&0), "first, count {count}");
+            let observed = units.run_record(units.second, &second, &[count, 3]);
+            assert_eq!(observed.last(), Some(&0), "second, count {count}");
+        }
+    }
+
+    /// Durable invariant (Architect evt_25s9zy445vvzg). MEASURED: `second`
+    /// records a step on the last turn and then traps; from either entry the
+    /// caller finds the trap word, and the member zero. CLAIMED: a trap is the
+    /// whole outcome. THE GAP: no generated unit traps after it recorded a step.
+    #[test]
+    fn a_trap_leaves_no_returned_step() {
+        let mut units = units(Shape::TrapsAfterAStep);
+        let [first, second] = layouts(Shape::TrapsAfterAStep);
+        assert!(units.define(), "the two units are not on a cycle");
+        for (unit, layout, inputs) in [
+            (units.first, &first, vec![1, TRAPS - 8, 4]),
+            (units.second, &second, vec![2, TRAPS - 11]),
+        ] {
+            assert_eq!(units.run(unit, layout, &inputs).1, TRAP_WORD, "{inputs:?}");
+            let observed = units.run_record(unit, layout, &inputs);
+            assert_eq!(observed.last(), Some(&0), "{inputs:?}");
+        }
+    }
+
+    /// Durable invariant (Architect evt_25s9zy445vvzg). MEASURED: when `second`'s
+    /// record has one word more than `first`'s, or `first`'s frame has none, both
+    /// calls stay calls for that reason, and no loop is made. CLAIMED: no frame on
+    /// a loop is too small for a step that passes through it. THE GAP: the size
+    /// alone is compared; the planner gives the units of one owner one size.
+    #[test]
+    fn units_with_records_of_different_sizes_stay_calls() {
+        let reason = "the callee's record of a returned step has another size than this unit's";
+        for shape in [Shape::RecordOfAnotherSize, Shape::RecordInTheCalleeOnly] {
+            let mut units = units(shape);
+            for unit in [units.first, units.second] {
+                assert_eq!(
+                    units.verdicts(unit),
+                    [Some(reason.to_string())],
+                    "{shape:?}"
+                );
+            }
             assert!(!units.define(), "{shape:?}: the units became a loop");
         }
     }

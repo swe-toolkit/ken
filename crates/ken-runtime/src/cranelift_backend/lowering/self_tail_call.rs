@@ -7,19 +7,21 @@
 //!
 //! - **The exits only pass through.** A nonzero status is returned unchanged,
 //!   a trap word is copied to this unit's own trap slot, and the result word is
-//!   copied to this unit's own result slot. Any other instruction after the
-//!   call leaves the call alone. That includes the `cstack_top` call a carried
-//!   loop makes before it returns, so a call made with this Function's own
-//!   control-stack records open is never rewritten.
+//!   copied to this unit's own result slot. When the frames have a record of a
+//!   returned step, a record with a member is copied to this unit's own, word
+//!   for word. Any other instruction after the call leaves the call alone. That
+//!   includes the `cstack_top` call a carried loop makes before it returns, so
+//!   a call made with this Function's own control-stack records open is never
+//!   rewritten.
 //! - **The callee would run under this Function's own services and
 //!   host-dispatch context.** The loop keeps using them.
 //! - **No stack address can outlive the iteration** (`StackAddressPin`). A
 //!   call keeps the caller's stack slots alive; a loop overwrites them.
 //!
 //! The jump copies the callee's Parameter and Capture words into this unit's
-//! own incoming frame, clears the frame's other slots, and enters a header
-//! placed after the entry block's parameters, so every load from the frame
-//! runs again.
+//! own incoming frame, clears the frame's other slots and its record's member,
+//! and enters a header placed after the entry block's parameters, so every load
+//! from the frame runs again.
 //!
 //! **Unpinned residual.** The pin reads this Function only. A different unit
 //! that stored its *incoming* frame pointer in a node would store an address
@@ -37,7 +39,7 @@ use super::tail_call_cycle::HeldFunction;
 use super::units::{resolve_stack_address, IndexedFunction};
 use super::{backend_module, verify_cranelift_function, Lowering, LoweringCause};
 use crate::activation_services::{UNIT_CALL_FRAME_HOST_DISPATCH_CONTEXT, UNIT_CALL_FRAME_SLOTS};
-use crate::cranelift_backend::planning::{AbiSlot, AbiSlotKind};
+use crate::cranelift_backend::planning::{AbiSlot, AbiSlotKind, PendingVisFrameRegion};
 use crate::cranelift_backend::surface::CraneliftBackendError;
 use cranelift_codegen::cursor::{Cursor, FuncCursor};
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -57,15 +59,16 @@ pub(super) struct UnitFrameLayout {
     pub(super) cleared: Vec<i32>,
     pub(super) trap: i32,
     pub(super) result: i32,
-    /// The frame has a pending-Vis region past its declared slots.
-    pub(super) pending_vis: bool,
+    /// Past its declared slots, the record of a step that the unit returns for
+    /// its owner to perform. A nonzero member says that there is one.
+    pub(super) pending_vis: Option<PendingVisFrameRegion>,
 }
 
 impl UnitFrameLayout {
     pub(super) fn new(
         slots: &[AbiSlot],
         offsets: &[u32],
-        pending_vis: bool,
+        pending_vis: Option<PendingVisFrameRegion>,
     ) -> Result<Self, CraneliftBackendError> {
         let mut inputs = Vec::new();
         let mut cleared = Vec::new();
@@ -105,6 +108,41 @@ impl UnitFrameLayout {
             pending_vis,
         })
     }
+}
+
+/// The bytes of a record's captures and of its continuation inputs.
+pub(super) fn record_size(layout: &UnitFrameLayout) -> Option<(i32, u32)> {
+    layout.pending_vis.map(|region| {
+        (
+            region.continuation_inputs - region.captures,
+            region.frame_bytes - region.continuation_inputs as u32,
+        )
+    })
+}
+
+/// Where each word of a record goes when it moves from `source` to
+/// `destination`, which has the same size: every capture, every continuation
+/// input, and last the member, which says that the others are there.
+pub(super) fn record_words(
+    source: &PendingVisFrameRegion,
+    destination: &PendingVisFrameRegion,
+) -> Result<Vec<(i32, i32)>, CraneliftBackendError> {
+    let end = i32::try_from(source.frame_bytes).map_err(|_| {
+        backend_module(
+            LoweringCause::Capacity,
+            "a returned step's record exceeds addressable range".to_string(),
+        )
+    })?;
+    let run = |from: i32, end: i32, to: i32| {
+        (0..end - from)
+            .step_by(8)
+            .map(move |at| (from + at, to + at))
+    };
+    let (inputs, inputs_to) = (source.continuation_inputs, destination.continuation_inputs);
+    let captures = run(source.captures, inputs, destination.captures);
+    let inputs = run(inputs, end, inputs_to);
+    let member = (source.discriminant, destination.discriminant);
+    Ok(captures.chain(inputs).chain([member]).collect())
 }
 
 /// What the pass needs to know beyond the Function itself, recorded where each
@@ -295,8 +333,8 @@ fn rewrite<M: Module>(
 }
 
 /// Write a callee's inputs over this unit's own incoming frame, and clear the
-/// callee's other slots, as a caller does. All inputs are read before any is
-/// written.
+/// callee's other slots and its record's member, as a caller does. All inputs
+/// are read before any is written.
 pub(super) fn enter_own_frame(
     func: &mut Function,
     call: Inst,
@@ -320,7 +358,8 @@ pub(super) fn enter_own_frame(
             .store(MemFlags::trusted(), word, slots, *offset);
     }
     let zero = cursor.ins().iconst(types::I64, 0);
-    for offset in &callee.cleared {
+    let member = callee.pending_vis.map(|record| record.discriminant);
+    for offset in callee.cleared.iter().chain(&member) {
         cursor
             .ins()
             .store(MemFlags::trusted(), zero, slots, *offset);
@@ -352,7 +391,22 @@ enum ExitWord {
     /// `trap != 0`.
     Trapped,
     Result,
+    /// The word at this offset of the callee's record.
+    Record(i32),
+    /// `member != 0`.
+    Present,
     Constant(i64),
+}
+
+/// How far the copy of a returned step's record has come.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RecordPhase {
+    /// The member is not tested yet, or the frames have no record.
+    Untested,
+    /// The member is zero: there is nothing to copy.
+    Absent,
+    /// The member is nonzero, and this many words are copied.
+    Copied(usize),
 }
 
 /// How far down the unit-call protocol an exit path has come.
@@ -369,7 +423,7 @@ enum ExitPhase {
     Trapped { copied: bool },
     /// The trap word is zero. The flag records the result word's copy to this
     /// unit's own result slot.
-    Returned { copied: bool },
+    Returned { copied: bool, record: RecordPhase },
 }
 
 pub(super) type Matched<T> = Result<T, &'static str>;
@@ -384,9 +438,16 @@ pub(super) fn match_tail_call(
     callee: &UnitFrameLayout,
     own: &UnitFrameLayout,
 ) -> Result<Matched<TailCall>, CraneliftBackendError> {
-    if callee.pending_vis || own.pending_vis {
-        return Ok(Err("the frame has a pending-Vis region"));
+    // Units that pass a returned step up to one owner have records of one size.
+    if record_size(callee) != record_size(own) {
+        return Ok(Err(
+            "the callee's record of a returned step has another size than this unit's",
+        ));
     }
+    let record = match (&callee.pending_vis, &own.pending_vis) {
+        (Some(source), Some(destination)) => record_words(source, destination)?,
+        _ => Vec::new(),
+    };
     let Some(entry) = func.layout.entry_block() else {
         return Ok(Err("no entry block"));
     };
@@ -406,8 +467,10 @@ pub(super) fn match_tail_call(
         Ok(payload) => payload,
         Err(reason) => return Ok(Err(reason)),
     };
-    Ok(exits_pass_through(func, call, payload, frame, callee, own)
-        .map(|()| TailCall { call, payload }))
+    Ok(
+        exits_pass_through(func, call, payload, frame, callee, own, &record)
+            .map(|()| TailCall { call, payload }),
+    )
 }
 
 /// The payload slot the callee frame `header` names at `call`.
@@ -491,7 +554,8 @@ fn loads_frame_field(func: &Function, value: Value, frame: Value, field: i32) ->
 }
 
 /// Follow every path from `call` to a return and require the exact
-/// pass-through of the status, the trap word and the result word.
+/// pass-through of the status, the trap word and the result word, and the exact
+/// copy of `record`, the words of a returned step.
 fn exits_pass_through(
     func: &Function,
     call: Inst,
@@ -499,10 +563,12 @@ fn exits_pass_through(
     frame: Value,
     callee: &UnitFrameLayout,
     own: &UnitFrameLayout,
+    record: &[(i32, i32)],
 ) -> Matched<()> {
     let &[status] = func.dfg.inst_results(call) else {
         return Err("the call does not return one status");
     };
+    let member = record.last().map(|(from, _)| *from);
     let mut paths = vec![(
         func.layout.next_inst(call),
         ExitPhase::Called,
@@ -566,7 +632,12 @@ fn exits_pass_through(
                     let test = match word(&words, *arg) {
                         Some(ExitWord::Status) => ExitWord::Failed,
                         Some(ExitWord::Trap) => ExitWord::Trapped,
-                        _ => return Err("an exit tests a word other than the status or trap"),
+                        Some(ExitWord::Record(from)) if Some(from) == member => ExitWord::Present,
+                        _ => {
+                            return Err(
+                                "an exit tests a word other than the status, trap or member",
+                            )
+                        }
                     };
                     words.insert(func.dfg.inst_results(inst)[0], test);
                 }
@@ -581,6 +652,11 @@ fn exits_pass_through(
                     let loaded = match phase {
                         ExitPhase::Succeeded if offset == callee.trap => ExitWord::Trap,
                         ExitPhase::Returned { .. } if offset == callee.result => ExitWord::Result,
+                        ExitPhase::Returned { .. }
+                            if record.iter().any(|(from, _)| *from == offset) =>
+                        {
+                            ExitWord::Record(offset)
+                        }
                         _ => return Err("an exit reads another word of the callee frame"),
                     };
                     words.insert(func.dfg.inst_results(inst)[0], loaded);
@@ -598,11 +674,26 @@ fn exits_pass_through(
                         {
                             ExitPhase::Trapped { copied: true }
                         }
-                        (ExitPhase::Returned { copied: false }, Some(ExitWord::Result))
-                            if offset == own.result =>
-                        {
-                            ExitPhase::Returned { copied: true }
-                        }
+                        (
+                            ExitPhase::Returned {
+                                copied: false,
+                                record,
+                            },
+                            Some(ExitWord::Result),
+                        ) if offset == own.result => ExitPhase::Returned {
+                            copied: true,
+                            record,
+                        },
+                        (
+                            ExitPhase::Returned {
+                                copied,
+                                record: RecordPhase::Copied(words),
+                            },
+                            Some(ExitWord::Record(from)),
+                        ) if record.get(words) == Some(&(from, offset)) => ExitPhase::Returned {
+                            copied,
+                            record: RecordPhase::Copied(words + 1),
+                        },
                         _ => return Err("an exit writes another word of this unit's frame"),
                     };
                 }
@@ -624,7 +715,26 @@ fn exits_pass_through(
                         }
                         (ExitPhase::Succeeded, Some(ExitWord::Trapped)) => (
                             ExitPhase::Trapped { copied: false },
-                            ExitPhase::Returned { copied: false },
+                            ExitPhase::Returned {
+                                copied: false,
+                                record: RecordPhase::Untested,
+                            },
+                        ),
+                        (
+                            ExitPhase::Returned {
+                                copied,
+                                record: RecordPhase::Untested,
+                            },
+                            Some(ExitWord::Present),
+                        ) => (
+                            ExitPhase::Returned {
+                                copied,
+                                record: RecordPhase::Copied(0),
+                            },
+                            ExitPhase::Returned {
+                                copied,
+                                record: RecordPhase::Absent,
+                            },
                         ),
                         _ => return Err("an exit branches on another condition"),
                     };
@@ -642,8 +752,18 @@ fn exits_pass_through(
                     };
                     match (phase, word(&words, returned)) {
                         (ExitPhase::Failed, Some(ExitWord::Status))
-                        | (ExitPhase::Trapped { copied: true }, Some(ExitWord::Constant(0)))
-                        | (ExitPhase::Returned { copied: true }, Some(ExitWord::Constant(0))) => {}
+                        | (ExitPhase::Trapped { copied: true }, Some(ExitWord::Constant(0))) => {}
+                        (
+                            ExitPhase::Returned {
+                                copied: true,
+                                record: phase,
+                            },
+                            Some(ExitWord::Constant(0)),
+                        ) if match phase {
+                            RecordPhase::Untested => record.is_empty(),
+                            RecordPhase::Absent => true,
+                            RecordPhase::Copied(words) => words == record.len(),
+                        } => {}
                         _ => {
                             return Err("an exit returns something other than the callee's outcome")
                         }
@@ -1104,7 +1224,16 @@ mod tests {
     const CONTROL: i32 = 24;
     const TRAP: i32 = 32;
     const RESULT: i32 = 40;
-    const FRAME_WORDS: usize = 6;
+    /// The record of a returned step: a member, two captures and one
+    /// continuation input.
+    const MEMBER: i32 = 48;
+    const RECORD: PendingVisFrameRegion = PendingVisFrameRegion {
+        discriminant: MEMBER,
+        captures: 56,
+        continuation_inputs: 72,
+        frame_bytes: 80,
+    };
+    const FRAME_WORDS: usize = 10;
 
     fn layout() -> UnitFrameLayout {
         UnitFrameLayout {
@@ -1112,7 +1241,15 @@ mod tests {
             cleared: vec![CONTROL, TRAP, RESULT],
             trap: TRAP,
             result: RESULT,
-            pending_vis: false,
+            pending_vis: None,
+        }
+    }
+
+    /// The layout of the fixture's frame. The shapes with a step have a record.
+    fn layout_of(shape: Shape) -> UnitFrameLayout {
+        UnitFrameLayout {
+            pending_vis: shape.has_record().then_some(RECORD),
+            ..layout()
         }
     }
 
@@ -1137,6 +1274,33 @@ mod tests {
         OtherServices,
         ResultUsed,
         TrapDropped,
+        /// The frame has a record, and the last call returns a step.
+        ReturnsAStep,
+        /// The same, but the last call returns no step, and each call before it
+        /// leaves a member in the unit's own record.
+        ReturnsNoStep,
+        /// The exit copies the record without its first capture.
+        RecordWordLeftOut,
+        /// The exit writes each capture where the other belongs.
+        RecordWordsSwapped,
+        /// The exit copies the record without a test of the member.
+        RecordMemberUntested,
+        /// The exit does not copy the record.
+        RecordDropped,
+    }
+
+    impl Shape {
+        fn has_record(self) -> bool {
+            matches!(
+                self,
+                Self::ReturnsAStep
+                    | Self::ReturnsNoStep
+                    | Self::RecordWordLeftOut
+                    | Self::RecordWordsSwapped
+                    | Self::RecordMemberUntested
+                    | Self::RecordDropped
+            )
+        }
     }
 
     struct Fixture {
@@ -1279,12 +1443,21 @@ mod tests {
         builder.ins().brif(count, recurse, &[], base, &[]);
 
         builder.switch_to_block(base);
+        if shape == Shape::ReturnsAStep {
+            for offset in [MEMBER, 56, 64, 72] {
+                let word = builder.ins().iadd_imm(first, i64::from(offset));
+                builder.ins().store(flags, word, slots, offset);
+            }
+        }
         let word = builder.ins().iadd(first, control);
         builder.ins().jump(finish, &[word]);
 
         builder.switch_to_block(recurse);
         let dirty = builder.ins().iconst(types::I64, 0x5a5a);
         builder.ins().store(flags, dirty, slots, CONTROL);
+        if shape == Shape::ReturnsNoStep {
+            builder.ins().store(flags, dirty, slots, MEMBER);
+        }
         let next = builder.ins().iadd_imm(count, -1);
         let passed = match shape {
             Shape::StackAddressArgument => {
@@ -1345,6 +1518,7 @@ mod tests {
             (first, SECOND),
             (zero, CONTROL),
             (zero, TRAP),
+            (zero, MEMBER),
         ] {
             builder.ins().stack_store(word, payload, offset);
         }
@@ -1388,6 +1562,31 @@ mod tests {
         builder.ins().return_(&[done]);
         builder.switch_to_block(result);
         let mut word = builder.ins().stack_load(types::I64, payload, RESULT);
+        if shape.has_record() && shape != Shape::RecordDropped {
+            let copy = builder.create_block();
+            let ready = builder.create_block();
+            if shape == Shape::RecordMemberUntested {
+                builder.ins().jump(copy, &[]);
+            } else {
+                let member = builder.ins().stack_load(types::I64, payload, MEMBER);
+                let present = builder.ins().icmp_imm(IntCC::NotEqual, member, 0);
+                builder.ins().brif(present, copy, &[], ready, &[]);
+            }
+            builder.switch_to_block(copy);
+            let words = match shape {
+                Shape::RecordWordLeftOut => vec![(64, 64), (72, 72), (MEMBER, MEMBER)],
+                Shape::RecordWordsSwapped => {
+                    vec![(56, 64), (64, 56), (72, 72), (MEMBER, MEMBER)]
+                }
+                _ => vec![(56, 56), (64, 64), (72, 72), (MEMBER, MEMBER)],
+            };
+            for (from, to) in words {
+                let word = builder.ins().stack_load(types::I64, payload, from);
+                builder.ins().store(flags, word, slots, to);
+            }
+            builder.ins().jump(ready, &[]);
+            builder.switch_to_block(ready);
+        }
         if shape == Shape::ControlStackTopBeforeReturn {
             builder.ins().call(cstack_top, &[services, out]);
         }
@@ -1409,6 +1608,12 @@ mod tests {
 
     /// The status and result word of the finished `unit(inputs)`.
     fn run_unit(module: &JITModule, unit: FuncId, inputs: [i64; 3]) -> (i64, i64) {
+        let (status, words) = run_frame(module, unit, inputs);
+        (status, words[RESULT as usize / 8])
+    }
+
+    /// The status of the finished `unit(inputs)`, and the frame its caller reads.
+    fn run_frame(module: &JITModule, unit: FuncId, inputs: [i64; 3]) -> (i64, [i64; FRAME_WORDS]) {
         // Fixed, so the depth a call per iteration would need cannot fit: a
         // million frames are at least 16 MB.
         const STACK_BYTES: usize = 256 * 1024;
@@ -1418,7 +1623,8 @@ mod tests {
             .stack_size(STACK_BYTES)
             .spawn(move || {
                 let [count, first, second] = inputs;
-                let mut words: [i64; FRAME_WORDS] = [count, first, second, 0, 0, 0];
+                let mut words = [0_i64; FRAME_WORDS];
+                words[..3].copy_from_slice(&[count, first, second]);
                 let mut envelope = [0_i64; UNIT_CALL_FRAME_BYTES as usize / 8];
                 envelope[usize::try_from(UNIT_CALL_FRAME_SLOTS).unwrap() / 8] =
                     words.as_mut_ptr() as i64;
@@ -1429,7 +1635,7 @@ mod tests {
                     let run: extern "C" fn(*const i64, i64) -> i64 = std::mem::transmute(code);
                     run(envelope.as_ptr(), services)
                 };
-                (status, std::hint::black_box(&words)[RESULT as usize / 8])
+                (status, *std::hint::black_box(&words))
             })
             .expect("spawns")
             .join()
@@ -1516,6 +1722,45 @@ mod tests {
         }
     }
 
+    /// Durable invariant (Architect evt_25s9zy445vvzg). MEASURED: a unit whose
+    /// frame has a record of a returned step loses its self call. When the last
+    /// turn returns a step, the caller finds each word of the record in its
+    /// place; when it returns none, and every turn before it left a member in
+    /// the frame, the caller finds the member zero. CLAIMED: a self call that
+    /// passes a step up becomes a loop with its meaning. THE GAP: a hand-built
+    /// unit; no generated unit leaves a member in its own frame at such a call.
+    #[test]
+    fn a_self_call_that_passes_a_returned_step_up_becomes_a_loop() {
+        for shape in [Shape::ReturnsAStep, Shape::ReturnsNoStep] {
+            let Fixture {
+                mut module,
+                mut ctx,
+                unit,
+                writers,
+                release,
+            } = fixture(shape);
+            let layout = layout_of(shape);
+            let kept = rewrite(&mut module, &mut ctx, unit, &layout, &writers, Some(release))
+                .expect("rewrites");
+            assert_eq!(kept, Vec::<String>::new(), "{shape:?}");
+            assert_eq!(calls_of(&ctx.func, unit), Vec::new(), "{shape:?}");
+            module
+                .define_function(unit, &mut ctx)
+                .expect("the loop defines");
+            module.finalize_definitions().expect("finalizes");
+            for (count, last) in [(0, 11), (1, 22), (2, 11), (1_000_000, 11), (1_000_001, 22)] {
+                let (status, words) = run_frame(&module, unit, [count, 11, 22]);
+                assert_eq!((status, words[5]), (0, last), "{shape:?}, count {count}");
+                if shape == Shape::ReturnsAStep {
+                    let record = [last + 48, last + 56, last + 64, last + 72];
+                    assert_eq!(words[6..], record, "count {count}");
+                } else {
+                    assert_eq!(words[6], 0, "count {count}");
+                }
+            }
+        }
+    }
+
     /// Durable invariant (Architect evt_727qvgvd3ra56). MEASURED: the matching
     /// unit still becomes a loop when the word it passes is shifted first, and
     /// when it is stored and loaded through an address a call returned.
@@ -1545,8 +1790,9 @@ mod tests {
     /// Durable invariant (Architect evt_2hzemp9n1h9w9 items 2 to 4,
     /// evt_727qvgvd3ra56). MEASURED: each unit below, the matching unit with
     /// one change, is left exactly as it was, for the reason its change gives;
-    /// and the matching unit is left alone too when its frame has a pending-Vis
-    /// region or the scalar store is not known. CLAIMED: each guard refuses by
+    /// so are the unit that passes a returned step up, with one change to its
+    /// copy of the record (Architect evt_25s9zy445vvzg), and the matching unit
+    /// when the scalar store is not known. CLAIMED: each guard refuses by
     /// itself. THE GAP: `get_stack_pointer`, as an argument and as an address
     /// stored or loaded through, stands for every source without an operand.
     #[test]
@@ -1578,8 +1824,13 @@ mod tests {
                 "{shape:?} was kept for another reason: {kept}"
             );
         };
-        let layout = layout();
+        let outcome = "an exit returns something other than the callee's outcome";
+        let frame = "an exit writes another word of this unit's frame";
         for (shape, reason) in [
+            (Shape::RecordWordLeftOut, frame),
+            (Shape::RecordWordsSwapped, frame),
+            (Shape::RecordMemberUntested, frame),
+            (Shape::RecordDropped, outcome),
             (
                 Shape::ControlStackTopBeforeReturn,
                 "an exit does something other than pass the outcome through",
@@ -1633,26 +1884,13 @@ mod tests {
                 Shape::ResultUsed,
                 "an exit does something other than pass the outcome through",
             ),
-            (
-                Shape::TrapDropped,
-                "an exit returns something other than the callee's outcome",
-            ),
+            (Shape::TrapDropped, outcome),
         ] {
-            unchanged(shape, &layout, true, reason);
+            unchanged(shape, &layout_of(shape), true, reason);
         }
-        let pending = UnitFrameLayout {
-            pending_vis: true,
-            ..layout.clone()
-        };
         unchanged(
             Shape::TailCall,
-            &pending,
-            true,
-            "the frame has a pending-Vis region",
-        );
-        unchanged(
-            Shape::TailCall,
-            &layout,
+            &layout(),
             false,
             "the scalar store helper is not known",
         );
