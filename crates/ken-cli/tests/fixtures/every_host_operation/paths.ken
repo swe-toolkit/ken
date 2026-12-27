@@ -1,0 +1,117 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Filesystem.Authority
+  (append_file,
+    change_mode,
+    create_directory,
+    file_metadata,
+    read_bytes,
+    remove_directory,
+    remove_file,
+    rename_file,
+    write_file)
+
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+const Done : Type = Result FileError Unit
+
+fn t (text : String) : Bytes = bytes_encode text
+
+fn leave (code : UInt8) : HostIO AFull ExitCode = host_pure AFull ExitCode (ExitCode.Failure code)
+
+proc and_then
+      (action : HostIO AFull Done) (code : UInt8) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  host_bind
+    AFull
+    Done
+    ExitCode
+    action
+    (λanswer. match answer { Ok _ ↦ next MkUnit; Err _ ↦ leave code })
+
+-- Seven octets with permission bits 0600.
+fn is_described (found : FileMetadata) : Bool =
+  match found {
+    FileMetadata.MkFileMetadata size kind mode _ _ _ _ _ _ _ _ _ _ _ _ _ _ ↦
+      match eq_int size (7 : Int) {
+        False ↦ False;
+        True ↦
+          match mode {
+            None ↦ False;
+            Some bits ↦ eq_int (mod_int bits (512 : Int)) (384 : Int)
+          }
+      }
+  }
+
+proc cleaned (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+  and_then
+    (host_fs AFull Done (remove_file AFull cap (t "made/moved")))
+    (8 : UInt8)
+    (λ_.
+      and_then
+        (host_fs AFull Done (remove_directory AFull cap False (t "made")))
+        (9 : UInt8)
+        (λ_. host_pure AFull ExitCode ExitCode.Success))
+
+proc described (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+  host_bind
+    AFull
+    (Result FileError FileMetadata)
+    ExitCode
+    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap (t "made/moved")))
+    (λanswer.
+      match answer {
+        Err _ ↦ leave (7 : UInt8);
+        Ok found ↦
+          match is_described found {
+            True ↦ cleaned cap;
+            False ↦ leave (7 : UInt8)
+          }
+      })
+
+proc read_back (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+  host_bind
+    AFull
+    (Result FileError Bytes)
+    ExitCode
+    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap (t "made/moved")))
+    (λanswer.
+      match answer {
+        Err _ ↦ leave (6 : UInt8);
+        Ok bytes ↦
+          match bytes_deceq_eq bytes (t "one two") {
+            True ↦ described cap;
+            False ↦ leave (6 : UInt8)
+          }
+      })
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      and_then
+        (host_fs AFull Done (create_directory AFull cap (t "made")))
+        (1 : UInt8)
+        (λ_.
+          and_then
+            (host_fs AFull Done (write_file AFull cap (t "made/file") CreatePolicy.CreateNew (t "one ")))
+            (2 : UInt8)
+            (λ_.
+              and_then
+                (host_fs AFull Done (append_file AFull cap (t "made/file") (t "two")))
+                (3 : UInt8)
+                (λ_.
+                  and_then
+                    (host_fs AFull Done (change_mode AFull cap (t "made/file") (384 : Int)))
+                    (4 : UInt8)
+                    (λ_.
+                      and_then
+                        (host_fs AFull Done (rename_file AFull cap (t "made/file") (t "made/moved")))
+                        (5 : UInt8)
+                        (λ_. read_back cap)))))
+  }

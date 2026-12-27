@@ -1,0 +1,216 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Filesystem.Authority (withDirectory)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw)
+
+import Capability.System.IO
+  (readAt, readDirectoryBatch, setLength, spanBytes, sync, writeAt)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    resourceMetadata,
+    withBuffer,
+    withResource)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+fn t (text : String) : Bytes = bytes_encode text
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+fn failed (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+proc checked
+      (r : Type)
+      (action : HostIO AFull (Result ResourceError r))
+      (code : UInt8)
+      (next : r → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError r)
+    Body
+    action
+    (λanswer. match answer { Ok value ↦ next value; Err _ ↦ failed code })
+
+fn size_of (found : FileMetadata) : Int =
+  match found { FileMetadata.MkFileMetadata size _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ↦ size }
+
+-- The six octets go into the file, which is then cut to four and synced.
+proc written
+      (file : File) (buffer : BufferHandle) (span : BufferSpan)
+    : HostIO AFull Body
+    visits [FS] =
+  checked
+    WriteProgress
+    (writeAt AFull file (0 : Int) buffer span)
+    (12 : UInt8)
+    (λ_.
+      checked
+        Unit
+        (setLength AFull file (4 : Int))
+        (13 : UInt8)
+        (λ_.
+          checked
+            Unit
+            (sync AFull file)
+            (14 : UInt8)
+            (λ_.
+              checked
+                FileMetadata
+                (resourceMetadata AFull file)
+                (15 : UInt8)
+                (λfound.
+                  match eq_int (size_of found) (4 : Int) {
+                    True ↦ passed;
+                    False ↦ failed (16 : UInt8)
+                  }))))
+
+proc filled (file : File) (buffer : BufferHandle) : HostIO AFull Body visits [FS] =
+  checked
+    BufferSpan
+    (thaw AFull buffer (0 : Int) (t "abcdef"))
+    (11 : UInt8)
+    (λspan. written file buffer span)
+
+proc read_back (file : File) (buffer : BufferHandle) : HostIO AFull Body visits [FS] =
+  checked
+    ReadProgress
+    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
+    (17 : UInt8)
+    (λprogress.
+      match progress {
+        ReadProgress.ReadEof ↦ failed (18 : UInt8);
+        ReadProgress.ReadSome span _ ↦
+          checked
+            Bytes
+            (spanBytes AFull buffer span)
+            (19 : UInt8)
+            (λbytes.
+              match bytes_deceq_eq bytes (t "abcd") {
+                True ↦ passed;
+                False ↦ failed (20 : UInt8)
+              })
+      })
+
+fn holds_file (entries : List DirEntry) : Bool =
+  match entries {
+    Nil ↦ False;
+    Cons entry rest ↦
+      match entry {
+        DirEntry.MkDirEntry name _ ↦
+          match bytes_deceq_eq name (t "file") {
+            True ↦ True;
+            False ↦ holds_file rest
+          }
+      }
+  }
+
+proc listed (directory : DirectoryHandle) : HostIO AFull Body visits [FS] =
+  checked
+    DirectoryProgress
+    (readDirectoryBatch AFull directory)
+    (21 : UInt8)
+    (λprogress.
+      match progress {
+        DirectoryProgress.DirectoryEnd ↦ failed (22 : UInt8);
+        DirectoryProgress.DirectoryEntries entries ↦
+          match holds_file entries {
+            True ↦ passed;
+            False ↦ failed (22 : UInt8)
+          }
+      })
+
+proc opened
+      (cap : Cap AFull)
+      (mode : ResourceOpenMode)
+      (step : File → BufferHandle → HostIO AFull Body)
+      (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError Bracket)
+    ExitCode
+    (withResource
+      AFull
+      UInt8
+      Unit
+      cap
+      (t "file")
+      mode
+      (λfile.
+        host_bind
+          AFull
+          (Result ResourceError Bracket)
+          Body
+          (withBuffer AFull UInt8 Unit (8 : Int) (λbuffer. step file buffer))
+          (λended.
+            match ended {
+              Ok (ResourceBracketOk _) ↦ passed;
+              Ok (ResourceBracketBodyError code) ↦ failed code;
+              Ok (ResourceBracketReleaseError _) ↦ failed (23 : UInt8);
+              Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed (23 : UInt8);
+              Err _ ↦ failed (23 : UInt8)
+            })))
+    (λended.
+      match ended {
+        Ok (ResourceBracketOk _) ↦ next MkUnit;
+        Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
+        Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 24);
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+          host_pure AFull ExitCode (ExitCode.Failure 24);
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 25)
+      })
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      opened
+        cap
+        (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNew)
+        (λfile. λbuffer. filled file buffer)
+        (λ_.
+          opened
+            cap
+            ResourceOpenMode.ResourceRead
+            (λfile. λbuffer. read_back file buffer)
+            (λ_.
+              host_bind
+                AFull
+                (Result FileError Bracket)
+                ExitCode
+                (withDirectory AFull UInt8 Unit cap (t ".") listed)
+                (λended.
+                  match ended {
+                    Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+                    Ok (ResourceBracketBodyError code) ↦
+                      host_pure AFull ExitCode (ExitCode.Failure code);
+                    Ok (ResourceBracketReleaseError _) ↦
+                      host_pure AFull ExitCode (ExitCode.Failure 26);
+                    Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+                      host_pure AFull ExitCode (ExitCode.Failure 26);
+                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 27)
+                  })))
+  }

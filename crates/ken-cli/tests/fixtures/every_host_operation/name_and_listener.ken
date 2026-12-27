@@ -1,0 +1,55 @@
+program capabilities FS AFull, Net Loopback, Resolve Table "./hosts.table", RootExecution Allow
+
+import Capability.Net.Option (with_reusable_socket_listener)
+
+import Capability.Net.Resolve (resolve_name)
+
+import Capability.Net.Stream (SocketAddress, socket_ipv4)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk)
+
+const Bracket : Type = ResourceBracketResult Unit Unit
+
+-- The table has one address for the name, and the listener takes it.
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net, Resolve] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result ResourceError (List SocketAddress))
+        ExitCode
+        (resolve_name AFull cap (bytes_encode "here") (0 : UInt16))
+        (λanswer.
+          match answer {
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+            Ok Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+            Ok (Cons address _) ↦
+              host_bind
+                AFull
+                (Result ResourceError Bracket)
+                ExitCode
+                (with_reusable_socket_listener
+                  AFull
+                  Unit
+                  Unit
+                  cap
+                  address
+                  (λ_.
+                    host_pure
+                      AFull
+                      (ResourceBodyResult Unit Unit)
+                      (ResourceBodyOk Unit Unit MkUnit)))
+                (λended.
+                  match ended {
+                    Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+                    Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 3);
+                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 4)
+                  })
+          })
+  }

@@ -1,0 +1,142 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (flush, is_terminal, read, write)
+
+import Capability.Process.Exit
+  (host_bind, host_clock, host_console, host_entropy, host_pure)
+
+import Capability.System.Entropy (random_bytes)
+
+import Capability.Time.Monotonic (monotonic_now, sleep_until)
+
+import Capability.Time.WallClock (wall_now)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+const Done : Type = Result IOError Unit
+
+const ReadAnswer : Type = Result IOError ReadResult
+
+const Taken : Type = Result IOError Bytes
+
+fn leave (code : UInt8) : HostIO AFull ExitCode = host_pure AFull ExitCode (ExitCode.Failure code)
+
+proc and_then
+      (action : HostIO AFull Done) (code : UInt8) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS, Console, Clock, Entropy] =
+  host_bind
+    AFull
+    Done
+    ExitCode
+    action
+    (λanswer. match answer { Ok _ ↦ next MkUnit; Err _ ↦ leave code })
+
+-- The sleep must last until its deadline.
+proc slept (before : Int) : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
+  host_bind
+    AFull
+    Unit
+    ExitCode
+    (host_clock
+      AFull
+      Unit
+      (sleep_until
+        (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (add_int before (20000000 : Int))))))
+    (λ_.
+      host_bind
+        AFull
+        MonotonicInstant
+        ExitCode
+        (host_clock AFull MonotonicInstant monotonic_now)
+        (λlater.
+          match later {
+            MonotonicInstant.MkMonotonicInstant after ↦
+              match leq_int (add_int before (20000000 : Int)) after {
+                False ↦ leave (7 : UInt8);
+                True ↦
+                  and_then
+                    (host_console
+                      AFull
+                      Done
+                      (write ConsoleStream.Stdout (bytes_encode "done\n")))
+                    (8 : UInt8)
+                    (λ_.
+                      and_then
+                        (host_console AFull Done (flush ConsoleStream.Stdout))
+                        (9 : UInt8)
+                        (λ_. host_pure AFull ExitCode ExitCode.Success))
+              }
+          }))
+
+proc timed : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
+  host_bind
+    AFull
+    Instant
+    ExitCode
+    (host_clock AFull Instant wall_now)
+    (λnow.
+      match now {
+        Instant.MkInstant stamp ↦
+          -- 2020-01-01, in nanoseconds since 1970.
+          match leq_int (1577836800000000000 : Int) stamp {
+            False ↦ leave (5 : UInt8);
+            True ↦
+              host_bind
+                AFull
+                MonotonicInstant
+                ExitCode
+                (host_clock AFull MonotonicInstant monotonic_now)
+                (λearlier.
+                  match earlier { MonotonicInstant.MkMonotonicInstant before ↦ slept before })
+          }
+      })
+
+proc drawn : HostIO AFull ExitCode visits [FS, Console, Clock, Entropy] =
+  host_bind
+    AFull
+    Taken
+    ExitCode
+    (host_entropy AFull Taken (random_bytes 16))
+    (λanswer.
+      match answer {
+        Err _ ↦ leave (4 : UInt8);
+        Ok bytes ↦
+          match eq_int (bytes_length bytes) (16 : Int) {
+            True ↦ timed;
+            False ↦ leave (4 : UInt8)
+          }
+      })
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console, Clock, Entropy] =
+  host_bind
+    AFull
+    Bool
+    ExitCode
+    (host_console AFull Bool (is_terminal ConsoleStream.Stdin))
+    (λterminal.
+      match terminal {
+        True ↦ leave (1 : UInt8);
+        False ↦
+          host_bind
+            AFull
+            ReadAnswer
+            ExitCode
+            (host_console AFull ReadAnswer (read ConsoleStream.Stdin (64 : Int)))
+            (λanswer.
+              match answer {
+                Err _ ↦ leave (2 : UInt8);
+                Ok found ↦
+                  match found {
+                    ReadResult.Eof ↦ leave (2 : UInt8);
+                    ReadResult.Chunk bytes ↦
+                      match bytes_deceq_eq bytes (bytes_encode "hello\n") {
+                        True ↦ drawn;
+                        False ↦ leave (3 : UInt8)
+                      }
+                  }
+              })
+      })
