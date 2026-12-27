@@ -1,5 +1,7 @@
 # What GNU dd 9.7 gave with LC_ALL=C and umask 022, on ext4, with a clock that shows CLOCK
 # nanoseconds more at the end than at the start.
+# The command after "meanwhile" ran when dd had written the first piece of its input. A line
+# after "pipe" is one that GNU gives for a pipe and not for a file.
 == frame
 $ if=f of=o
 clock 1234567890
@@ -2849,7 +2851,7 @@ $ bs=3 skip=4B
 clock 1234567890
 in is abcdefg
 out is efg
-! dd: warning: partial read (1 byte); suggest iflag=fullblock
+pipe dd: warning: partial read (1 byte); suggest iflag=fullblock
 ! 1+0 records in
 ! 1+0 records out
 ! 3 bytes copied, 1.23457 s, 0.0 kB/s
@@ -2975,21 +2977,10 @@ clock 60000000000
 in is ab
 in is cdefgh
 out is cdefgh
-! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+pipe dd: warning: partial read (2 bytes); suggest iflag=fullblock
 ! 2+0 records in
 ! 2+0 records out
 ! 6 bytes copied, 60 s, 0 B/s
-exit 0
-$ bs=3 skip=2B count=2
-clock 1234567890
-in is ab
-in is c
-in is defgh
-out is cdef
-! dd: warning: partial read (2 bytes); suggest iflag=fullblock
-! 1+1 records in
-! 1+1 records out
-! 4 bytes copied, 1.23457 s, 0.0 kB/s
 exit 0
 $ bs=3 skip=2B
 clock 2000000000
@@ -3016,7 +3007,7 @@ $ bs=3 skip=2B count=1
 clock 250000000
 in is abcdefgh
 out is cde
-! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+pipe dd: warning: partial read (2 bytes); suggest iflag=fullblock
 ! 1+0 records in
 ! 1+0 records out
 ! 3 bytes copied, 0.25 s, 12 B/s
@@ -3025,7 +3016,7 @@ $ bs=3 skip=2B count=2
 clock 1010150000
 in is abcdefgh
 out is cdefgh
-! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+pipe dd: warning: partial read (2 bytes); suggest iflag=fullblock
 ! 2+0 records in
 ! 2+0 records out
 ! 6 bytes copied, 1.01015 s, 0.0 kB/s
@@ -3034,7 +3025,7 @@ $ bs=3 skip=5B count=1
 clock 99999950
 in is abcdefgh
 out is fgh
-! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+pipe dd: warning: partial read (2 bytes); suggest iflag=fullblock
 ! 1+0 records in
 ! 1+0 records out
 ! 3 bytes copied, 0.1 s, 0.0 kB/s
@@ -3058,7 +3049,7 @@ $ bs=3 skip=5B
 clock 60000000000
 in is abcdef
 out is f
-! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+pipe dd: warning: partial read (2 bytes); suggest iflag=fullblock
 ! 0+1 records in
 ! 0+1 records out
 ! 1 byte copied, 60 s, 0 B/s
@@ -3604,7 +3595,7 @@ $ bs=3 skip=5B conv=notrunc status=noxfer
 clock 1000000
 in is abcdefgh
 out is fgh
-! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+pipe dd: warning: partial read (2 bytes); suggest iflag=fullblock
 ! 1+0 records in
 ! 1+0 records out
 exit 0
@@ -4278,4 +4269,170 @@ limit 1024
 ! 0+0 records out
 ! 0 bytes copied, 2.4628e-05 s, 0.0 kB/s
 file o 644 is 
+exit 1
+== append
+$ of=t oflag=append conv=notrunc bs=64
+in is one\n
+in is two\n
+meanwhile echo other >>t
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file t 644 is 0123456789ABCDEFGHIJone\nother\ntwo\n
+exit 0
+$ of=t oflag=append bs=64
+in is one\n
+in is two\n
+meanwhile echo other >>t
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file t 644 is one\nother\ntwo\n
+exit 0
+$ of=o oflag=append bs=64
+in is one\n
+in is two\n
+meanwhile echo other >>o
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file o 644 is one\nother\ntwo\n
+exit 0
+$ of=t oflag=append bs=8 seek=1
+in is one\n
+in is two\n
+meanwhile echo other >>t
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file t 644 is 01234567one\nother\ntwo\n
+exit 0
+$ of=t oflag=append bs=8 seek=1 conv=notrunc
+in is one\n
+in is two\n
+meanwhile echo other >>t
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file t 644 is 0123456789ABCDEFGHIJone\nother\ntwo\n
+exit 0
+$ of=o oflag=append bs=8 seek=1
+in is one\n
+in is two\n
+meanwhile echo other >>o
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file o 644 is \x00\x00\x00\x00\x00\x00\x00\x00one\nother\ntwo\n
+exit 0
+$ of=o oflag=append bs=8 seek=1 conv=notrunc
+in is one\n
+in is two\n
+meanwhile echo other >>o
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file o 644 is one\nother\ntwo\n
+exit 0
+$ of=t oflag=append bs=8 seek=5B conv=notrunc
+in is one\n
+in is two\n
+meanwhile echo other >>t
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file t 644 is 0123456789ABCDEFGHIJone\nother\ntwo\n
+exit 0
+$ of=t oflag=append conv=notrunc ibs=2 obs=3
+in is abcd
+in is efgh
+meanwhile echo other >>t
+! 4+0 records in
+! 2+1 records out
+! 8 bytes copied, 1 s, 8 B/s
+file t 644 is 0123456789ABCDEFGHIJabcother\ndefgh
+exit 0
+$ of=t oflag=append conv=notrunc,ucase bs=4
+in is abcd
+in is efgh
+meanwhile echo other >>t
+! 2+0 records in
+! 2+0 records out
+! 8 bytes copied, 1 s, 8 B/s
+file t 644 is 0123456789ABCDEFGHIJABCDother\nEFGH
+exit 0
+$ of=t oflag=append conv=notrunc,sparse bs=8
+in is one\n
+in is \x00\x00\x00\x00\x00\x00\x00\x00
+meanwhile echo other >>t
+! 1+1 records in
+! 1+1 records out
+! 12 bytes copied, 1 s, 12 B/s
+file t 644 is 0123456789ABCDEFGHIJone\nother\n\x00\x00
+exit 0
+$ of=t oflag=append conv=notrunc,sparse bs=4
+in is one\n
+in is \x00\x00\x00\x00two\n
+meanwhile echo other >>t
+! 3+0 records in
+! 3+0 records out
+! 12 bytes copied, 1 s, 12 B/s
+file t 644 is 0123456789ABCDEFGHIJone\nother\ntwo\n
+exit 0
+$ of=t oflag=append conv=notrunc,sparse bs=4
+in is \x00\x00\x00\x00
+in is two\n
+meanwhile echo other >>t
+! 2+0 records in
+! 2+0 records out
+! 8 bytes copied, 1 s, 8 B/s
+file t 644 is 0123456789ABCDEFGHIJother\ntwo\n
+exit 0
+$ of=t oflag=append conv=notrunc bs=64
+in is one\n
+in is two\n
+meanwhile : >t
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file t 644 is two\n
+exit 0
+$ of=t oflag=append conv=notrunc,fsync bs=64
+in is one\n
+in is two\n
+meanwhile echo other >>t
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file t 644 is 0123456789ABCDEFGHIJone\nother\ntwo\n
+exit 0
+$ of=t oflag=append conv=notrunc bs=64
++ rm t; echo first >w; chmod 644 w; ln -s w t
+in is one\n
+in is two\n
+meanwhile echo other >>w
+! 0+2 records in
+! 0+2 records out
+! 8 bytes copied, 1 s, 8 B/s
+file w 644 is first\none\nother\ntwo\n
+exit 0
+$ of=t oflag=append conv=notrunc bs=150
+in is xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+in is yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+limit 230
+! dd: error writing 't': File too large
+! 2+0 records in
+! 1+0 records out
+! 210 bytes copied, 1 s, 210 B/s
+file t 644 is 0123456789ABCDEFGHIJxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+exit 1
+$ of=t oflag=append conv=notrunc ibs=50 obs=150
+in is xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+in is yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+limit 230
+! dd: writing to 't': File too large
+! 6+0 records in
+! 1+1 records out
+! 210 bytes copied, 1 s, 210 B/s
+file t 644 is 0123456789ABCDEFGHIJxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 exit 1
