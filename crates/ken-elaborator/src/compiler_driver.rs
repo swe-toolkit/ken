@@ -3240,6 +3240,7 @@ fn prepare_native_program_from_elaborated(
         &reachable_ids,
         checked.main,
         &[env.numeric_env.int_id, env.numeric_env.uint8_id, env.bytes_env.bytes_id],
+        &[env.numeric_env.float_id, env.numeric_env.float32_id],
         &type_level,
     )
     .map_err(|_| {

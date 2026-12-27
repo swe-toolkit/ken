@@ -5,8 +5,8 @@
 //! SOURCE: `spec/40-runtime/42-evaluation.md` §3.3 (an arm receives a lifted
 //! result for each nested argument) and `spec/10-kernel/14-inductive.md` §3.2.
 //!
-//! Durable invariant for every row that builds. The one test of refused programs,
-//! at the end, is a transition sentinel instead. MEASURED: both lanes end with
+//! Durable invariant for every row that builds. The tests of refused programs,
+//! at the end, are transition sentinels instead. MEASURED: both lanes end with
 //! the stated exit code, for no argument up to three or five. CLAIMED: the
 //! result of a child is the fold of that child, in whichever order the results
 //! are read, and the values of a node are still its own after a child ran. THE
@@ -578,8 +578,10 @@ fn go (t : T) : Nat = match t { Leaf k ↦ k; Node k b ↦ match b { End ↦ k; 
 // Transition sentinel: `LANG-NATIVE-BIND-OVER-A-LISTED-RESULT` retires it, and
 // each program must then end as `ken run` does. MEASURED: three folds that call
 // themselves on a direct child inside the match on the list end with the stated
-// codes under `ken run`, do not build, and leave no program behind. CLAIMED: none of them runs natively with a wrong
-// number. THE GAP: how they are refused is not part of the promise.
+// codes under `ken run`, do not build, and leave no program behind; the refusal
+// has a code and says what is not supported. CLAIMED: none of them runs natively
+// with a wrong number, and none crashes the compiler. THE GAP: other shapes may
+// still be refused elsewhere.
 #[test]
 fn a_direct_call_inside_the_match_on_the_list_does_not_build() {
     for (fold, exits) in [
@@ -626,14 +628,71 @@ fn go (t : T) : Nat =
             [1, 4, 12, 30],
         ),
     ] {
-        let directory = program(fold, "int_of (go (deep n))");
-        // The program is lawful: it is the native build that refuses it.
-        assert_lane_exits("ken run", || interpreter(directory.path()), &exits);
-        let built = native_build(directory.path());
-        assert!(!built.status.success(), "{fold}: {built:?}");
-        assert!(
-            !directory.path().join("native/ken-starter").exists(),
-            "{fold}"
-        );
+        assert_refused(fold, "int_of (go (deep n))", &exits);
     }
+}
+
+/// The program is lawful and ends with `exits` under `ken run`, but its build is
+/// refused because of a recursive result inside another fold.
+fn assert_refused(fold: &str, answer: &str, exits: &[i32]) {
+    let directory = program(fold, answer);
+    assert_lane_exits("ken run", || interpreter(directory.path()), exits);
+    let built = native_build(directory.path());
+    let errors = String::from_utf8_lossy(&built.stderr);
+    assert_eq!(built.status.code(), Some(1), "{fold}: {built:?}");
+    assert!(
+        errors.starts_with("error[E0079]")
+            && errors.contains("a recursive result is used inside another match"),
+        "{fold}: {built:?}"
+    );
+    assert!(
+        !directory.path().join("native/ken-starter").exists(),
+        "{fold}"
+    );
+}
+
+// Transition sentinel: `LANG-NATIVE-BIND-OVER-A-LISTED-RESULT` retires it.
+// Promise and gap as in the test above, for a node with two lists, where the
+// match on the second reads the first list's result.
+#[test]
+fn a_result_read_inside_the_match_on_another_list_does_not_build() {
+    assert_refused(
+        r#"data T = Leaf Int | Node Int (List T) (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf 1; Suc m ↦ Node (int_of n) (Cons T (deep m) (Nil T)) (Cons T (Leaf (int_of m)) (Nil T)) }
+fn go (t : T) : Int =
+  match t {
+    Leaf k ↦ k;
+    Node k xs ys ↦ match xs {
+      Nil ↦ k;
+      Cons x rest ↦ add_int (recursive result for x) (match ys {
+        Nil ↦ (recursive result for rest);
+        Cons y more ↦ add_int (recursive result for y) (recursive result for more)
+      })
+    }
+  }"#,
+        "go (deep n)",
+        &[1, 2, 5, 10],
+    );
+}
+
+// Transition sentinel: a fold over a value made from a result has no package
+// yet; the one that builds it retires this row. Promise and gap as above.
+#[test]
+fn a_fold_over_a_value_made_from_a_result_does_not_build() {
+    assert_refused(
+        r#"data T = Leaf Int | Node Int (List T)
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf 1; Suc m ↦ Node (int_of n) (Cons T (deep m) (Cons T (Leaf (int_of n)) (Nil T))) }
+fn again (n : Int) : T = match leq_int n 3 { True ↦ Node n (Cons T (Leaf n) (Nil T)); False ↦ Leaf 9 }
+fn size (t : T) : Int =
+  match t { Leaf k ↦ k; Node k xs ↦ match xs { Nil ↦ k; Cons x rest ↦ add_int (recursive result for x) (recursive result for rest) } }
+fn go (t : T) : Int =
+  match t {
+    Leaf k ↦ k;
+    Node k xs ↦ match xs { Nil ↦ k; Cons x rest ↦ add_int (size (again (recursive result for x))) (recursive result for rest) }
+  }"#,
+        "go (deep n)",
+        &[1, 5, 15, 18],
+    );
 }

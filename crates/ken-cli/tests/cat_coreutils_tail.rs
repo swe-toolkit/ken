@@ -1680,6 +1680,12 @@ fn each_divergence_in_following_is_as_stated() {
             .gives(b"a\nb\nx\nn\ny\n")
             .says(&["'f' has been replaced;  following new file"])
             .with(files, &["echo n >h; mv h f; echo y >>g"]),
+        // GNU without inotify writes `==> f <==` with nothing under it when `f` is emptied,
+        // and so a header before `y`. With inotify it writes this.
+        Row::new("", "-f f g")
+            .gives(b"==> f <==\na\nb\n\n==> g <==\nx\ny\n")
+            .says(&["f: file truncated"])
+            .with(files, &[": >f", "echo y >>g"]),
         // A named pipe is not opened. GNU follows it.
         Row::new("", "-F f")
             .gives(b"a\nb\n")

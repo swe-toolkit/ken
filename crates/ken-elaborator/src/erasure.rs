@@ -692,9 +692,9 @@ fn refuse_host_call_as_data(
 }
 
 /// Lower data that needs no plans: a term with no form of its own in
-/// [`lower_body_term_with_plans`], or a host operation's selected operation,
-/// its capability or one of its arguments. `native_plans` only says which
-/// calls perform.
+/// [`lower_body_term_with_plans`], or an operation selected at run time, which
+/// is a variable or an injection of one. `native_plans` only says which calls
+/// perform.
 #[allow(clippy::too_many_arguments)]
 fn lower_data_without_plans(
     term: &CheckedCoreBodyTerm,
@@ -715,6 +715,42 @@ fn lower_data_without_plans(
         )?;
     }
     lower_body_term_inner(term, declarations, semantic, stack, root, context_depth, branch_remap)
+}
+
+/// Lower one operand of a static host operation, its capability included.
+/// `index` is its place among the operation's runtime operands. An operand is
+/// data, so it may hold no computation that performs; it may hold a fold, so
+/// it is lowered with the plans.
+#[allow(clippy::too_many_arguments)]
+fn lower_host_operand(
+    term: &CheckedCoreBodyTerm,
+    index: usize,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    stack: &mut Vec<StableSymbol>,
+    root: &StableSymbol,
+    context_depth: usize,
+    branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
+    native_plans: Option<&mut NativeLoweringPlanCollector>,
+    parent_oriented_frame: Option<u64>,
+) -> Result<RuntimeExpr, ErasureError> {
+    let Some(native_plans) = native_plans else {
+        return lower_body_term_inner(
+            term, declarations, semantic, stack, root, context_depth, branch_remap,
+        );
+    };
+    let owner = stack.last().expect("expression lowering stack always has an owner");
+    refuse_host_call_as_data(
+        term, true, false, owner, declarations, semantic, root, context_depth, branch_remap, path,
+        native_plans,
+    )?;
+    let mut operand_path = path.to_vec();
+    operand_path.extend([2, index as u64]);
+    lower_body_term_with_plans(
+        term, declarations, semantic, stack, root, context_depth, branch_remap, &operand_path,
+        native_plans, parent_oriented_frame,
+    )
 }
 
 /// The declaration `term` applies, with the number of arguments.
@@ -4758,7 +4794,12 @@ impl OrientedSubcontinuationPlanCollector {
             // a continuation owned by a later, distinct marker.
             let callee_frame_templates = slot.frame_templates.clone();
             if parent_frame.is_some() && parent_frame != Some(slot.frame_template_id) {
-                panic!("checked computational IH call is not enclosed by its slot frame");
+                return Err(expression_lowering_error(
+                    &seed.owner,
+                    "checked_computational_ih_outside_its_frame",
+                    "a recursive result is used inside another match that has recursive results \
+                     of its own, or as its scrutinee; native code does not support this yet",
+                ));
             }
             // This is the exact checked frame enclosing the IH call occurrence.
             // Its own control witness describes that frame's static parent, a
@@ -7193,6 +7234,95 @@ fn lower_checked_host_computation(
             let operation_term = args[args.len() - 2];
             let continuation = args[args.len() - 1];
             let entry = host_operation_entry(&args, spine, root)?;
+            // The operands go first: the plan counts the matches of a body in
+            // source order, and an operand stands before the continuation.
+            let operation = match select_checked_host_operation(operation_term, &entry, spine, root, true)? {
+                CheckedHostOperationSelection::Static(decoded) => {
+                    let runtime_args = &decoded.args[decoded.constructor.family_parameter_count..];
+                    let (capability, semantic_args) =
+                        if decoded.operation.takes_capability_operand() {
+                            let (cap, rest) = runtime_args.split_first().ok_or_else(|| {
+                                expression_lowering_error(
+                                    root,
+                                    "host_capability_shape",
+                                    "FS operation is missing its live capability operand",
+                                )
+                            })?;
+                            let value = lower_host_operand(
+                                cap,
+                                0,
+                                declarations,
+                                semantic,
+                                stack,
+                                root,
+                                context_depth,
+                                branch_remap,
+                                path,
+                                native_plans.as_deref_mut(),
+                                parent_oriented_frame,
+                            )?;
+                            (
+                                Some(RuntimeCapabilityUse {
+                                    identity: spine.capability.to_string(),
+                                    value: Box::new(value),
+                                }),
+                                rest,
+                            )
+                        } else {
+                            (None, runtime_args)
+                        };
+                    // Both checked release constructors are indexed by resource kind
+                    // in the checked family, but that index is type-level protocol evidence,
+                    // not a second runtime operand.  The canonical host operation still
+                    // receives exactly the opaque resource token it has always used.
+                    let semantic_args = if decoded.operation == ken_host::HostOpV1::ResourceRelease {
+                        semantic_args.get(1..).ok_or_else(|| {
+                            expression_lowering_error(
+                                root,
+                                "resource_release_shape",
+                                "ResourceRelease is missing its indexed resource operand",
+                            )
+                        })?
+                    } else {
+                        semantic_args
+                    };
+                    let first_operand = runtime_args.len() - semantic_args.len();
+                    let args = semantic_args
+                        .iter()
+                        .enumerate()
+                        .map(|(index, argument)| {
+                            lower_host_operand(
+                                argument,
+                                first_operand + index,
+                                declarations,
+                                semantic,
+                                stack,
+                                root,
+                                context_depth,
+                                branch_remap,
+                                path,
+                                native_plans.as_deref_mut(),
+                                parent_oriented_frame,
+                            )
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let args = normalize_take_stdin_args(&decoded.constructor.symbol, spine, args);
+                    LoweredHostOperation::Static { decoded, capability, args }
+                }
+                CheckedHostOperationSelection::RuntimeSelected => {
+                    LoweredHostOperation::RuntimeSelected(lower_data_without_plans(
+                        operation_term,
+                        declarations,
+                        semantic,
+                        stack,
+                        root,
+                        context_depth,
+                        branch_remap,
+                        path,
+                        native_plans.as_deref(),
+                    )?)
+                }
+            };
             let continuation_body = if let CheckedCoreBodyTerm::Lambda { body, .. } = continuation {
                 lower_checked_host_computation(
                     body,
@@ -7333,20 +7463,11 @@ fn lower_checked_host_computation(
                 )?;
                 apply_runtime_callee(shift_runtime_vars(callee, 1, 0), vec![RuntimeExpr::Var(0)])
             };
-            let decoded = match select_checked_host_operation(operation_term, &entry, spine, root, true)? {
-                CheckedHostOperationSelection::Static(decoded) => decoded,
-                CheckedHostOperationSelection::RuntimeSelected => {
-                    let operation = lower_data_without_plans(
-                        operation_term,
-                        declarations,
-                        semantic,
-                        stack,
-                        root,
-                        context_depth,
-                        branch_remap,
-                        path,
-                        native_plans.as_deref(),
-                    )?;
+            let (decoded, capability, args) = match operation {
+                LoweredHostOperation::Static { decoded, capability, args } => {
+                    (decoded, capability, args)
+                }
+                LoweredHostOperation::RuntimeSelected(operation) => {
                     return lower_runtime_selected_host_operation(
                         operation,
                         continuation_body,
@@ -7383,69 +7504,6 @@ fn lower_checked_host_computation(
                     ));
                 }
             }
-            let runtime_args = &decoded.args[decoded.constructor.family_parameter_count..];
-            let (capability, semantic_args) =
-                if decoded.operation.takes_capability_operand() {
-                    let (cap, rest) = runtime_args.split_first().ok_or_else(|| {
-                        expression_lowering_error(
-                            root,
-                            "host_capability_shape",
-                            "FS operation is missing its live capability operand",
-                        )
-                    })?;
-                    let value = lower_data_without_plans(
-                        cap,
-                        declarations,
-                        semantic,
-                        stack,
-                        root,
-                        context_depth,
-                        branch_remap,
-                        path,
-                        native_plans.as_deref(),
-                    )?;
-                    (
-                        Some(RuntimeCapabilityUse {
-                            identity: spine.capability.to_string(),
-                            value: Box::new(value),
-                        }),
-                        rest,
-                    )
-                } else {
-                    (None, runtime_args)
-                };
-            // Both checked release constructors are indexed by resource kind
-            // in the checked family, but that index is type-level protocol evidence,
-            // not a second runtime operand.  The canonical host operation still
-            // receives exactly the opaque resource token it has always used.
-            let semantic_args = if decoded.operation == ken_host::HostOpV1::ResourceRelease {
-                semantic_args.get(1..).ok_or_else(|| {
-                    expression_lowering_error(
-                        root,
-                        "resource_release_shape",
-                        "ResourceRelease is missing its indexed resource operand",
-                    )
-                })?
-            } else {
-                semantic_args
-            };
-            let args = semantic_args
-                .iter()
-                .map(|argument| {
-                    lower_data_without_plans(
-                        argument,
-                        declarations,
-                        semantic,
-                        stack,
-                        root,
-                        context_depth,
-                        branch_remap,
-                        path,
-                        native_plans.as_deref(),
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let args = normalize_take_stdin_args(&decoded.constructor.symbol, spine, args);
             return Ok(RuntimeExpr::Let {
                 value: Box::new(RuntimeExpr::Effect {
                     family: decoded.constructor.family_symbol.to_string(),
@@ -8167,6 +8225,16 @@ struct DecodedCheckedHostOperation<'a> {
 enum CheckedHostOperationSelection<'a> {
     Static(DecodedCheckedHostOperation<'a>),
     RuntimeSelected,
+}
+
+/// A host operation whose operands are lowered, waiting for its continuation.
+enum LoweredHostOperation<'a> {
+    Static {
+        decoded: DecodedCheckedHostOperation<'a>,
+        capability: Option<RuntimeCapabilityUse>,
+        args: Vec<RuntimeExpr>,
+    },
+    RuntimeSelected(RuntimeExpr),
 }
 
 /// The layer at which a Vis node's checked operation enters host decoding,
