@@ -3339,7 +3339,10 @@ mod tests {
         let acyclic =
             declare_def(&mut env, vec![], nat, zero_again).expect("checked nonrecursive constant");
         assert!(!env.is_recursive_transparent(acyclic));
-        assert!(env.with_recursion_barriers(&[acyclic]).is_err());
+        let barrier = env
+            .with_recursion_barriers(&[acyclic])
+            .expect("a function that does not recur can be folded too");
+        assert!(matches!(barrier.lookup(acyclic), Some(Decl::Opaque { .. })));
     }
 
     #[test]

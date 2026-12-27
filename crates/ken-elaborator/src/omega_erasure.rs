@@ -14,6 +14,9 @@ use ken_kernel::{
     Level, PrimReduction, Term,
 };
 
+mod kept_functions;
+pub(crate) use kept_functions::kept_functions;
+
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the
 /// ascriptions the elaborator places on motives, while the kernel infers
 /// motives. Retry on a copy whose bare-λ motives are re-ascribed; the kernel

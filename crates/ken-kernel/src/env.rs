@@ -591,17 +591,16 @@ impl GlobalEnv {
         self.instance.0
     }
 
-    /// Return a read-only normalization view, folding selected recursive
-    /// transparent declarations at their existing indices. A clone of the
-    /// view is an ordinary mutable environment: folded constants become
-    /// reported opaque assumptions, not unchecked transparent bodies.
+    /// Return a read-only normalization view, folding selected transparent
+    /// declarations at their existing indices. The view only reduces less than
+    /// this environment. A clone of the view is an ordinary mutable
+    /// environment: folded constants become reported opaque assumptions, not
+    /// unchecked transparent bodies.
     pub fn with_recursion_barriers(&self, ids: &[GlobalId]) -> KernelResult<BarrierEnv> {
         for &id in ids {
-            if !matches!(self.lookup(id), Some(Decl::Transparent { .. }))
-                || !self.is_recursive_transparent(id)
-            {
+            if !matches!(self.lookup(id), Some(Decl::Transparent { .. })) {
                 return Err(KernelError::IllFormedDecl(
-                    "normalization barrier requires a recursive transparent declaration".into(),
+                    "normalization barrier requires a transparent declaration".into(),
                 ));
             }
         }
@@ -620,7 +619,7 @@ impl GlobalEnv {
             };
             let folded = Decl::Opaque {
                 id,
-                name: "normalization recursion barrier".into(),
+                name: "normalization barrier".into(),
                 level_params: level_params.clone(),
                 ty: ty.clone(),
             };

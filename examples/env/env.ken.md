@@ -808,15 +808,10 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   style, `'it\'s'`, where GNU `ls` uses shell quoting, `"it's"`. The catalog
   has no function for either, and the frame adds no catalog component, so
   the C-locale rules live in this file.
-- **The native build is refused.** `ken native-build` checks the program, and after
-  861 s of processor time it fails when it writes the object:
-
-  ```text
-  function u2:81 is too large for Cranelift register allocation
-  ```
-
-  No way around it was looked for. The tool runs under `ken run` and makes no
-  native claim.
+- **The tool builds natively.** `ken native-build` took 19 s of processor time. The
+  program equals `ken run` in exit status and output for 14 command lines: the
+  options, a command that runs, one that is not found or not allowed, and one that
+  a signal ends. The rows of this tool's test run it under `ken run` only.
 - **A type and a constructor cannot share a name.** `data Parsed =
   BadOptions | Parsed Options (List Bytes)` fails with `DuplicateDefinition
   { name: "Parsed" }`, so the type here is `Reading`. Types and constructors
