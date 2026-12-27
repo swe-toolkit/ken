@@ -1168,6 +1168,7 @@ mod tests {
         assert_eq!(kept.emitted, u64::from(PAYLOAD_BYTES) + 2 * CALL_BYTES);
         assert_eq!(kept.defined, u64::from(PAYLOAD_BYTES) + CALL_BYTES);
     }
+
     /// Durable invariant: views that follow each other share one slot, though each
     /// limb is read through a pointer that the view itself holds.
     #[test]
