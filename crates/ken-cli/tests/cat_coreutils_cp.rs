@@ -2419,6 +2419,63 @@ fn a_file_that_was_replaced_is_not_read_or_written() {
     }
 }
 
+/// RT-FS-CHANGE-MODE-OF-THE-ENTRY AC-3. Promise class: durable invariant.
+///
+/// MEASURED: the messages, the exit code and all entries when the new copy, a file
+/// or a directory, and a link change places after the tool made the copy and before
+/// it opens the name to give the mode. The swap is made at a system call of the
+/// host, so no row depends on time. The link leads to an entry of the same folder,
+/// which the tool may reach. CLAIMED: neither mode change of the tool goes through a
+/// link in the place of the copy. Each has a row of its own: a file and a directory
+/// get their mode in different places. THE GAP: the directory is empty, so nothing is
+/// said about entries that would be copied through the link.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_mode_is_not_given_through_a_link_in_the_place_of_the_copy() {
+    let file_made = r#"if (call == SYS_openat && (flags & O_EXCL)) swap("n", "link");"#;
+    // The tool looks at the directory that it made, and holds nothing of it after.
+    let directory_seen = r#"
+        static int done;
+        struct stat made;
+        if (call == SYS_openat && strcmp(path, "n") == 0 && lstat("n", &made) == 0 && !done++)
+          swap("n", "link");"#;
+    for (directory, after, args, expected) in [
+        (false, file_made, &["s", "n"][..], ["link 644 ", "n -> aim"]),
+        (
+            true,
+            directory_seen,
+            &["-r", "s", "n"][..],
+            ["link 755/", "n -> aim"],
+        ),
+    ] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let root = dir.path();
+        // `aim` has another mode than the source, and than a new entry.
+        for (name, mode) in [("s", 0o700), ("aim", 0o750)] {
+            let path = root.join(name);
+            if directory {
+                std::fs::create_dir(&path).unwrap();
+            } else {
+                std::fs::write(&path, name).unwrap();
+            }
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(mode)).unwrap();
+        }
+        symlink("aim", root.join("link")).unwrap();
+        let before = left(root);
+        let library = name_swap::functions("", after);
+        let ran = ken_run(root, args, Some(&library), "");
+        assert_eq!(changes(&before, &left(root)), expected, "{args:?}");
+        assert_eq!(
+            (ran.code, ran.stderr.as_str()),
+            (
+                Some(1),
+                "cp: cannot set the mode of 'n': Operation not supported\n"
+            ),
+            "{args:?}"
+        );
+    }
+}
+
 /// RT-FS-OPEN-AN-EXISTING-FILE-TO-WRITE AC-4. Promise class: normative
 /// compatibility vector for the first rows (GNU writes into the file), and
 /// durable invariant for the lease.
