@@ -21,6 +21,13 @@
 //!   The program trapped in place of performing it.
 //!
 //! The rows `neighbour_*` always built and were right.
+//!
+//! RT-NATIVE-UNCHECKED-STEP-BEFORE-TWO-CHECKS: **`unchecked_*`** put steps whose
+//! answer nobody looks at before, between and after the checked ones. The repair
+//! of `onward_*` gave the last two such steps one owner, and a step that a
+//! function only answers with was then performed inside that function, which has
+//! nothing to give its answer to: the build was refused. Such a step belongs to
+//! the caller.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -564,4 +571,105 @@ fn neighbour_loop_after_one_step() {
 fn neighbour_loop_with_a_bracket_after_one_step() {
     let source = prepared_loop(&["one"], bracket_turn());
     assert_passes(&source, "one\nend\n");
+}
+
+/// One write for each letter of `steps`, the first writes `a`, the next `b`: `u`
+/// is one whose answer nobody looks at, `c` one whose answer is checked. The
+/// last goes on with `end`.
+fn writes(steps: &str, end: &str) -> String {
+    let steps = steps.char_indices().rev();
+    steps.fold(end.to_string(), |next, (at, kind)| {
+        let step = write(&steps_name(at));
+        match kind {
+            'u' => step.then(&next),
+            'c' => step.checked(&next),
+            _ => panic!("a step is `u` or `c`"),
+        }
+    })
+}
+
+fn steps_name(at: usize) -> String {
+    char::from(b'a' + u8::try_from(at).expect("few steps")).to_string()
+}
+
+/// Every step of `steps` is performed once and in its order.
+#[track_caller]
+fn assert_writes(steps: &str) {
+    let written: String = (0..steps.len()).map(|at| steps_name(at) + "\n").collect();
+    assert_passes(&in_buffer(&writes(steps, PASSED)), &written);
+}
+
+#[test]
+fn unchecked_step_before_two_checks_and_two_after() {
+    assert_writes("uccuu");
+}
+
+#[test]
+fn unchecked_step_before_two_checks_and_one_after() {
+    assert_writes("uccu");
+}
+
+#[test]
+fn unchecked_steps_two_before_two_checks_and_two_after() {
+    assert_writes("uuccuu");
+}
+
+#[test]
+fn unchecked_steps_two_after_two_checks() {
+    assert_writes("ccuu");
+}
+
+#[test]
+fn unchecked_steps_three_after_two_checks() {
+    assert_writes("ccuuu");
+}
+
+#[test]
+fn unchecked_step_between_two_checks() {
+    assert_writes("cucuu");
+}
+
+#[test]
+fn unchecked_steps_before_and_between_the_checks() {
+    assert_writes("ucuccuu");
+}
+
+#[test]
+fn unchecked_step_before_one_check() {
+    assert_writes("ucuu");
+}
+
+/// The two last steps stand in the other arm, so this run does not take them.
+#[test]
+fn unchecked_steps_where_the_second_check_failed() {
+    let other = write("d").then(&write("e").then(PASSED));
+    let check = format!("match seen {{ Err _ ↦ {other}; Ok _ ↦ {{next}} }}");
+    let last = Step {
+        check,
+        ..write("c")
+    };
+    let body = write("a").then(&write("b").checked(&last.checked(PASSED)));
+    assert_passes(&in_buffer(&body), "a\nb\nc\n");
+}
+
+#[test]
+fn unchecked_step_before_two_checks_in_a_directory() {
+    assert_passes(&in_directory(&writes("uccuu", PASSED)), "a\nb\nc\nd\ne\n");
+}
+
+/// The same steps as the body of `main`, without a resource.
+#[test]
+fn unchecked_step_before_two_checks_without_a_bracket() {
+    let steps = writes("uccuu", PASSED).replace(" Body ", " ExitCode ");
+    let ends =
+        |status: u8| format!("host_pure AFull ExitCode (ExitCode.Failure ({status} : UInt8))");
+    let steps = steps.replace(PASSED, &ends(5)).replace("failed", &ends(6));
+    let source = format!(
+        "{PRELUDE}
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  {steps}
+"
+    );
+    assert_passes(&source, "a\nb\nc\nd\ne\n");
 }

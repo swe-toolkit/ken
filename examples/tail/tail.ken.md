@@ -16,16 +16,21 @@ ken run examples/tail/tail.ken.md -- [OPTION]... [FILE]...
 | `-q`, `--quiet`, `--silent` | write no headers |
 | `-v`, `--verbose` | write a header also for one FILE |
 | `-z`, `--zero-terminated` | lines end in NUL instead of LF |
-| `--retry`, `--pid=PID` | print a warning, because they only matter when following |
-| `-s N`, `--max-unchanged-stats=N` | check N and ignore it, for the same reason |
-| `-f`, `-F`, `--follow[=HOW]` | refused: this tool does not follow a file yet |
+| `-f`, `--follow` | go on writing what is added to each FILE |
+| `--follow=name` | the same, for the file that FILE names at the time |
+| `-F` | `--follow=name --retry` |
+| `--retry` | look again for a FILE that cannot be opened |
+| `-s N`, `--sleep-interval=N` | wait N seconds between two looks at the files; 1 without it |
+| `--max-unchanged-stats=N` | check N and ignore it |
+| `--pid=PID` | print a warning; with `-f`, refused |
 | `--help`, `--version` | print this tool's text and exit |
 
 A line keeps its end, and text after the last end is a line too. N can be of any
 size, and a large N costs no more than a small one that asks for the same text.
 A large file is [read from its end](#reading). What is written [does not depend on
 how the input arrives in pieces](#where-the-reads-split-does-not-show), and that is
-proved here.
+proved here. So is [what one look at a file does](#one-look-at-a-file) while the tool
+follows it.
 
 ## Contents
 
@@ -40,11 +45,13 @@ proved here.
 9. [From an item on](#from-an-item-on)
 10. [The operands in turn](#the-operands-in-turn)
 11. [Reading](#reading)
-12. [Output and messages](#output-and-messages)
-13. [Exit codes](#exit-codes)
-14. [Divergences from GNU](#divergences-from-gnu)
-15. [Time and memory](#time-and-memory)
-16. [Authoring findings](#authoring-findings)
+12. [One look at a file](#one-look-at-a-file)
+13. [Following](#following)
+14. [Output and messages](#output-and-messages)
+15. [Exit codes](#exit-codes)
+16. [Divergences from GNU](#divergences-from-gnu)
+17. [Time and memory](#time-and-memory)
+18. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -61,9 +68,11 @@ program capabilities FS APartial FollowWithinScope
 
 import Capability.Console.Text (write)
 
+import Capability.Filesystem.Authority (file_metadata)
+
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_clock, host_console, host_fs, host_pure)
 
 import Capability.System.Buffer (BufferHandle, MkBufferWindow)
 
@@ -94,14 +103,18 @@ import Capability.System.IO
 
 import Capability.System.Resource
   (ResourceBracketResult,
+    ResourceEnd,
     ResourceNoValue,
     ResourceReleased,
     ResourceUnreleased,
     resourceMetadata,
+    release,
     resource_as_error,
     resource_bracket_end,
     withBuffer,
     withResource)
+
+import Capability.Time.Monotonic (monotonic_now, sleep_until)
 
 import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
 
@@ -111,18 +124,21 @@ import Data.Binary.BytesJoin (bytes_join)
 
 import Data.Collections.Derived (filter, list_append)
 
-import Data.Filesystem.Metadata (metadata_kind, metadata_size)
+import Data.Filesystem.Metadata
+  (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind, metadata_size)
+
+import Data.Numeric.Nat.Arithmetic (mul)
 
 import Data.Sums.Combinators (is_some)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
-import Data.Text.ShellEscape (shell_escape_always_bytes)
+import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_operand_bytes)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps APartial)
     : HostIO APartial ExitCode
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
@@ -172,15 +188,24 @@ data Headers = IfSeveral | Never | Always
 
 data FollowWay = ByDescriptor | ByName
 
--- How to follow, and whether --retry and --pid were given.
-data Follow = MkFollow (Option FollowWay) Bool Bool
+-- Whether --pid was given, and with which processes. One 0 among them means none.
+data Waiting = NoPid | PidZero | ForProcess
+
+-- How to follow, whether --retry was given, --pid, and the nanoseconds between looks.
+data Follow = MkFollow (Option FollowWay) Bool Waiting Int
 
 -- What N counts, which part to write, the headers, the octet that ends a line,
 -- the options for following, and the operands, newest first.
 data Settings = MkSettings Counted Amount Headers UInt8 Follow (List Bytes)
 
 const no_settings : Settings =
-  MkSettings Lines (FromEnd 10) IfSeveral 10 (MkFollow (None FollowWay) False False) (Nil Bytes)
+  MkSettings
+    Lines
+    (FromEnd 10)
+    IfSeveral
+    10
+    (MkFollow (None FollowWay) False NoPid one_second)
+    (Nil Bytes)
 
 -- Why the options ended the run: a refusal for stderr or a text for stdout.
 data Ending = Refusal Bytes | OwnText Bytes
@@ -315,16 +340,16 @@ fn with_value (valued : Valued) (seen : Settings) (value : Bytes) : Result Endin
             b""
       };
     SecondsOf ↦
-      match is_seconds value {
-        True ↦ Ok Ending Settings seen;
-        False ↦ invalid b"number of seconds" value b""
+      match nanoseconds value {
+        Some interval ↦ Ok Ending Settings (with_interval interval seen);
+        None ↦ invalid b"number of seconds" value b""
       };
     PidOf ↦
       match whole_number value {
         None ↦ invalid b"PID" value b"";
         Some pid ↦
           match leq_int pid largest_pid {
-            True ↦ Ok Ending Settings (with_pid seen);
+            True ↦ Ok Ending Settings (with_pid (eq_int pid 0) seen);
             False ↦ invalid b"PID" value b": Value too large for defined data type"
           }
       };
@@ -365,36 +390,52 @@ fn with_nul (seen : Settings) : Settings =
       MkSettings counted amount headers 0 follow operands
   }
 
-fn with_follow (way : FollowWay) (seen : Settings) : Settings =
+fn follow_with (change : Follow → Follow) (seen : Settings) : Settings =
   match seen {
     MkSettings counted amount headers end follow operands ↦
-      match follow {
-        MkFollow _ retry pid ↦
-          MkSettings
-            counted
-            amount
-            headers
-            end
-            (MkFollow (Some FollowWay way) retry pid)
-            operands
-      }
+      MkSettings counted amount headers end (change follow) operands
   }
+
+fn with_follow (way : FollowWay) (seen : Settings) : Settings =
+  follow_with
+    (λfollow.
+      match follow {
+        MkFollow _ retry pid interval ↦ MkFollow (Some FollowWay way) retry pid interval
+      })
+    seen
 
 fn with_retry (seen : Settings) : Settings =
-  match seen {
-    MkSettings counted amount headers end follow operands ↦
+  follow_with
+    (λfollow.
       match follow {
-        MkFollow way _ pid ↦
-          MkSettings counted amount headers end (MkFollow way True pid) operands
-      }
-  }
+        MkFollow way _ pid interval ↦ MkFollow way True pid interval
+      })
+    seen
 
-fn with_pid (seen : Settings) : Settings =
-  match seen {
-    MkSettings counted amount headers end follow operands ↦
+fn with_interval (interval : Int) (seen : Settings) : Settings =
+  follow_with
+    (λfollow.
       match follow {
-        MkFollow way retry _ ↦
-          MkSettings counted amount headers end (MkFollow way retry True) operands
+        MkFollow way retry pid _ ↦ MkFollow way retry pid interval
+      })
+    seen
+
+fn with_pid (is_zero : Bool) (seen : Settings) : Settings =
+  follow_with
+    (λfollow.
+      match follow {
+        MkFollow way retry pid interval ↦ MkFollow way retry (one_more_pid is_zero pid) interval
+      })
+    seen
+
+fn one_more_pid (is_zero : Bool) (pid : Waiting) : Waiting =
+  match is_zero {
+    True ↦ PidZero;
+    False ↦
+      match pid {
+        NoPid ↦ ForProcess;
+        PidZero ↦ PidZero;
+        ForProcess ↦ ForProcess
       }
   }
 
@@ -737,15 +778,18 @@ const help_text : Bytes =
     (Cons Bytes b"      --help             print this text\n"
     (Cons Bytes b"      --version          print the tool's name\n"
     (Cons Bytes b"\n"
-    (Cons Bytes b"These follow a file as it grows, which this tool does not do yet:\n"
-    (Cons Bytes b"  -f, --follow[=descriptor|name], -F\n"
-    (Cons Bytes b"These are read, and matter only when following:\n"
-    (Cons Bytes b"  --retry, --pid=PID, -s, --sleep-interval=N, --max-unchanged-stats=N\n"
+    (Cons Bytes b"  -f, --follow[=HOW]     go on writing what is added to each FILE; HOW is\n"
+    (Cons Bytes b"                         descriptor, the default, or name\n"
+    (Cons Bytes b"  -F                     --follow=name --retry\n"
+    (Cons Bytes b"      --retry            look for a FILE again that cannot be opened\n"
+    (Cons Bytes b"  -s, --sleep-interval=N wait N seconds between two looks, 1 if not given\n"
+    (Cons Bytes b"      --max-unchanged-stats=N, --pid=PID\n"
+    (Cons Bytes b"                         are read; following with a PID is refused\n"
     (Cons Bytes b"\n"
     (Cons
       Bytes
       b"N may end in b (512), K (1024), KB (1000), M, MB, and so on for G T P E Z Y R Q.\n"
-    (Nil Bytes)))))))))))))))))))
+    (Nil Bytes))))))))))))))))))))))
 ```
 
 ## Numbers
@@ -905,15 +949,16 @@ const unit_letters : List Bytes =
 ```
 
 The N of `-s` is a time in seconds, as C writes a floating-point number: `.5`,
-`1e3`, `0x1p3` or `inf`. It may not be less than 0. Nothing uses its value yet, so it
-is only checked.
+`1e3`, `0x1p3` or `inf`. It may not be less than 0. The clock counts nanoseconds, so
+that is what `nanoseconds` gives, rounded up. An endless or very long time is
+`endless`, which is past the last moment that the clock knows.
 
 ```ken
-fn is_seconds (text : Bytes) : Bool = signed_seconds (bytes_to_list text)
+fn nanoseconds (text : Bytes) : Option Int = signed_seconds (bytes_to_list text)
 
-fn signed_seconds (text : List UInt8) : Bool =
+fn signed_seconds (text : List UInt8) : Option Int =
   match text {
-    Nil ↦ False;
+    Nil ↦ None Int;
     Cons first rest ↦
       match first {
         9 ↦ signed_seconds rest;
@@ -928,20 +973,25 @@ fn signed_seconds (text : List UInt8) : Bool =
       }
   }
 
-fn seconds_from (negative : Bool) (text : List UInt8) : Bool =
+fn seconds_from (negative : Bool) (text : List UInt8) : Option Int =
   match bool_or (spells (bytes_to_list b"inf") text) (spells (bytes_to_list b"infinity") text) {
-    True ↦ bool_not negative;
+    True ↦
+      match negative {
+        True ↦ None Int;
+        False ↦ Some Int endless
+      };
     False ↦
       match after_0x text {
-        None ↦
-          seconds_end negative 101 (read_mantissa is_digit (MkMantissa False False True) text);
+        None ↦ seconds_end negative 101 10 1 (read_mantissa is_digit 10 no_mantissa text);
         Some digits ↦
-          seconds_end
-            negative
-            112
-            (read_mantissa is_hex_digit (MkMantissa False False True) digits)
+          seconds_end negative 112 2 4 (read_mantissa is_hex_digit 16 no_mantissa digits)
       }
   }
+
+const one_second : Int = 1000000000
+
+-- 2^64.
+const endless : Int = 18446744073709551616
 
 -- Whether the text is this word of small letters, in letters of either size.
 fn spells (word : List UInt8) (text : List UInt8) : Bool =
@@ -980,43 +1030,156 @@ fn after_0x (text : List UInt8) : Option (List UInt8) =
 fn is_hex_digit (octet : UInt8) : Bool =
   bool_or (is_digit octet) (has_octet octet (bytes_to_list b"abcdefABCDEF"))
 
--- Whether there was a point, whether there was a digit, and whether every digit was
--- 0.
-data Mantissa = MkMantissa Bool Bool Bool
+-- The value of a digit of base 10 or 16.
+fn digit_value (octet : UInt8) : Int =
+  match leq_int (uint8_to_int octet) 57 {
+    True ↦ sub_int (uint8_to_int octet) 48;
+    False ↦
+      match leq_int (uint8_to_int octet) 70 {
+        True ↦ sub_int (uint8_to_int octet) 55;
+        False ↦ sub_int (uint8_to_int octet) 87
+      }
+  }
+
+-- Whether there was a point, whether there was a digit, the digits as one number, and
+-- how many of them came after the point.
+data Mantissa = MkMantissa Bool Bool Int Int
+
+const no_mantissa : Mantissa = MkMantissa False False 0 0
 
 data MantissaEnd = MkMantissaEnd Mantissa (List UInt8)
 
-fn read_mantissa (digit : UInt8 → Bool) (seen : Mantissa) (text : List UInt8) : MantissaEnd =
+fn read_mantissa
+      (digit : UInt8 → Bool) (base : Int) (seen : Mantissa) (text : List UInt8)
+    : MantissaEnd =
   match text {
     Nil ↦ MkMantissaEnd seen text;
     Cons octet rest ↦
       match seen {
-        MkMantissa point some_digit zero ↦
+        MkMantissa point some_digit number places ↦
           match digit octet {
             True ↦
               read_mantissa
                 digit
-                (MkMantissa point True (bool_and zero (is_same octet 48)))
+                base
+                (MkMantissa
+                  point
+                  True
+                  (add_int (mul_int number base) (digit_value octet))
+                  (match point {
+                    True ↦ add_int places 1;
+                    False ↦ places
+                  }))
                 rest;
             False ↦
               match bool_and (is_same octet 46) (bool_not point) {
-                True ↦ read_mantissa digit (MkMantissa True some_digit zero) rest;
+                True ↦ read_mantissa digit base (MkMantissa True some_digit number places) rest;
                 False ↦ MkMantissaEnd seen text
               }
           }
       }
   }
 
-fn seconds_end (negative : Bool) (exponent : UInt8) (read : MantissaEnd) : Bool =
+-- The exponent is a power of `base`, and each digit after the point is worth `each` of
+-- them.
+fn seconds_end
+      (negative : Bool) (letter : UInt8) (base : Int) (each : Int) (read : MantissaEnd)
+    : Option Int =
   match read {
-    MkMantissaEnd (MkMantissa _ some_digit zero) rest ↦
-      bool_and
-        (bool_and some_digit (bool_or zero (bool_not negative)))
-        (match rest {
-          Nil ↦ True;
-          Cons letter power ↦ bool_and (is_letter exponent letter) (is_exponent power)
-        })
+    MkMantissaEnd (MkMantissa _ some_digit number places) rest ↦
+      match bool_and some_digit (bool_or (eq_int number 0) (bool_not negative)) {
+        False ↦ None Int;
+        True ↦
+          match exponent_of letter rest {
+            None ↦ None Int;
+            Some exponent ↦
+              Some
+                Int
+                (at_most
+                  endless
+                  (times_power
+                    (mul_int number one_second)
+                    base
+                    (sub_int exponent (mul_int places each))))
+          }
+      }
   }
+
+fn exponent_of (letter : UInt8) (text : List UInt8) : Option Int =
+  match text {
+    Nil ↦ Some Int 0;
+    Cons first power ↦
+      match bool_and (is_letter letter first) (is_exponent power) {
+        False ↦ None Int;
+        True ↦ Some Int (signed_number power)
+      }
+  }
+
+fn signed_number (text : List UInt8) : Int =
+  match text {
+    Nil ↦ 0;
+    Cons first rest ↦
+      match first {
+        43 ↦ digits_as_number 0 rest;
+        45 ↦ sub_int 0 (digits_as_number 0 rest);
+        _ ↦ digits_as_number 0 text
+      }
+  }
+
+fn digits_as_number (number : Int) (text : List UInt8) : Int =
+  match text {
+    Nil ↦ number;
+    Cons octet rest ↦ digits_as_number (add_int (mul_int number 10) (digit_value octet)) rest
+  }
+
+-- A number times a power of the base, rounded up. An argument has fewer than 2^18
+-- octets, so a power outside that range makes any number but 0 endless, or next to
+-- nothing.
+fn times_power (number : Int) (base : Int) (exponent : Int) : Int =
+  match eq_int number 0 {
+    True ↦ 0;
+    False ↦
+      match leq_int 0 exponent {
+        True ↦
+          match leq_int exponent largest_exponent {
+            True ↦ mul_int number (power power_levels base exponent);
+            False ↦ endless
+          };
+        False ↦
+          match leq_int (sub_int 0 exponent) largest_exponent {
+            True ↦ divided_up number (power power_levels base (sub_int 0 exponent));
+            False ↦ 1
+          }
+      }
+  }
+
+-- 2^18 - 1.
+const largest_exponent : Int = 262143
+
+const power_levels : Nat =
+  let six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero))))) in mul six (Suc (Suc (Suc Zero)))
+
+-- Each level halves the exponent.
+fn power (levels : Nat) (base : Int) (exponent : Int) : Int =
+  match levels {
+    Zero ↦ 1;
+    Suc less ↦
+      match eq_int exponent 0 {
+        True ↦ 1;
+        False ↦
+          let rest : Int =
+            power less (mul_int base base) (div_int exponent 2)
+          in
+            match eq_int (mod_int exponent 2) 0 {
+              True ↦ rest;
+              False ↦ mul_int base rest
+            }
+      }
+  }
+
+-- For a number of at least 0 and a divisor above 0.
+fn divided_up (number : Int) (divisor : Int) : Int =
+  div_int (sub_int (add_int number divisor) 1) divisor
 
 fn is_exponent (text : List UInt8) : Bool =
   match text {
@@ -1038,79 +1201,127 @@ fn all_digits (started : Bool) (text : List UInt8) : Bool =
 
 ## Before the first file
 
-The options for following are checked, and then the run ends with a message. If it
-does not follow, `--retry` and `--pid` each give a warning, once.
+If the run does not follow, `--retry` and `--pid` each give a warning, once. If
+it does, `-` cannot be followed by name, and a process cannot be waited for. A
+PID of 0 stands for no process, also among others.
 
-With a count of 0 nothing is ever written, so no file is opened, and even one that is
-missing is not reported. GNU does the same from `+N` with N = 2^64 - 1 on, since no
-input has that many items.
+With a count of 0 and nothing to follow, nothing is ever written, so no file is
+opened, and even one that is missing is not reported. GNU does the same from
+`+N` with N = 2^64 - 1 on, since no input has that many items.
 
 ```ken
 proc tail_settled
       (cap : Cap APartial) (settings : Settings)
     : HostIO APartial ExitCode
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   match settings {
     MkSettings counted amount headers end follow operands ↦
-      let names : List Bytes =
-        (match operands {
-          Nil ↦ Cons Bytes b"-" (Nil Bytes);
-          Cons _ _ ↦ turned Bytes operands (Nil Bytes)
-        })
+      let
+        names : List Bytes =
+          (match operands {
+            Nil ↦ Cons Bytes b"-" (Nil Bytes);
+            Cons _ _ ↦ turned Bytes operands (Nil Bytes)
+          });
+        plan : Plan =
+          MkPlan
+            (match counted {
+              Lines ↦ Through end;
+              Octets ↦ EachOctet
+            })
+            amount
+            (match headers {
+              Never ↦ False;
+              Always ↦ True;
+              IfSeveral ↦ is_several names
+            })
+            (failure_ends_run counted amount)
       in
         match follow {
-          MkFollow way retry pid ↦
+          MkFollow way retry pid interval ↦
             match way {
-              Some how ↦ complain (cannot_follow how names);
-              None ↦
-                host_bind
-                  APartial
-                  Unit
-                  ExitCode
-                  (warn_if
-                    retry
-                    b"warning: --retry ignored; --retry is useful only when following")
-                  (λ_.
-                    host_bind
-                      APartial
-                      Unit
-                      ExitCode
-                      (warn_if
-                        pid
-                        b"warning: PID ignored; --pid=PID is useful only when following")
-                      (λ_.
-                        match writes_nothing amount {
-                          True ↦ host_pure APartial ExitCode ExitCode.Success;
-                          False ↦
-                            tail_buffered
-                              cap
-                              (MkPlan
-                                (match counted {
-                                  Lines ↦ Through end;
-                                  Octets ↦ EachOctet
-                                })
-                                amount
-                                (match headers {
-                                  Never ↦ False;
-                                  Always ↦ True;
-                                  IfSeveral ↦ is_several names
-                                })
-                                (failure_ends_run counted amount))
-                              names
-                        }))
+              Some how ↦ tail_and_follow cap plan how retry pid interval names;
+              None ↦ tail_once cap plan retry pid names
             }
         }
   }
 
-fn cannot_follow (way : FollowWay) (names : List Bytes) : Bytes =
-  match way {
-    ByDescriptor ↦ b"following a file is not supported";
-    ByName ↦
-      match has_name b"-" names {
-        True ↦ b"cannot follow '-' by name";
-        False ↦ b"following a file is not supported"
-      }
+proc tail_once
+      (cap : Cap APartial) (plan : Plan) (retry : Bool) (pid : Waiting) (names : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console, Clock] =
+  host_bind
+    APartial
+    Unit
+    ExitCode
+    (warn_if retry b"warning: --retry ignored; --retry is useful only when following")
+    (λ_.
+      host_bind
+        APartial
+        Unit
+        ExitCode
+        (warn_if
+          (match pid {
+            NoPid ↦ False;
+            PidZero ↦ True;
+            ForProcess ↦ True
+          })
+          b"warning: PID ignored; --pid=PID is useful only when following")
+        (λ_.
+          match writes_nothing (amount_wanted plan) {
+            True ↦ host_pure APartial ExitCode ExitCode.Success;
+            False ↦
+              with_one_buffer
+                (λbuffer.
+                  tail_each cap plan buffer (MkProgress False True nothing_written) names)
+          }))
+
+fn amount_wanted (plan : Plan) : Amount =
+  match plan {
+    MkPlan _ amount _ _ ↦ amount
   }
+
+proc tail_and_follow
+      (cap : Cap APartial)
+      (plan : Plan)
+      (way : FollowWay)
+      (retry : Bool)
+      (pid : Waiting)
+      (interval : Int)
+      (names : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console, Clock] =
+  match following_refused way pid names {
+    Some problem ↦ complain problem;
+    None ↦
+      host_bind
+        APartial
+        Unit
+        ExitCode
+        (warn_if
+          (match way {
+            ByDescriptor ↦ retry;
+            ByName ↦ False
+          })
+          b"warning: --retry only effective for the initial open")
+        (λ_. with_one_buffer (follow_names cap plan way retry interval names))
+  }
+
+fn following_refused (way : FollowWay) (pid : Waiting) (names : List Bytes) : Option Bytes =
+  let no_process : Option Bytes =
+    (match pid {
+      NoPid ↦ None Bytes;
+      PidZero ↦ None Bytes;
+      ForProcess ↦ Some Bytes b"following until a process ends is not supported"
+    })
+  in
+    match way {
+      ByDescriptor ↦ no_process;
+      ByName ↦
+        match has_name b"-" names {
+          True ↦ Some Bytes b"cannot follow '-' by name";
+          False ↦ no_process
+        }
+    }
 
 fn has_name (name : Bytes) (names : List Bytes) : Bool =
   match names {
@@ -2705,8 +2916,10 @@ theorem skip_ended_in_two
 
 A file that cannot be opened is reported and has no header. One that opens and
 cannot be read, such as a directory, has a header and a message. The run goes on
-after both, but for one case: as in GNU, a failed read ends the run with `-c`, and
-with `-n +N` where nothing is skipped. The first header has no empty line before it.
+after both, but for one case: a failed read ends the run with `-c`, and with
+`-n +N` where nothing is skipped. GNU does the same, but on tmpfs it goes on
+after a folder with `-c N`, as the [divergences](#divergences-from-gnu) say. The
+first header has no empty line before it.
 
 ```ken
 -- The item, which part to write, whether to write headers, and whether a failed read
@@ -2737,10 +2950,10 @@ const largest_offset : Int = 9223372036854775807
 data Progress = MkProgress Bool Bool Output
 
 -- One buffer serves every file.
-proc tail_buffered
-      (cap : Cap APartial) (plan : Plan) (names : List Bytes)
+proc with_one_buffer
+      (run : BufferHandle → HostIO APartial ExitCode)
     : HostIO APartial ExitCode
-    visits [FS, Console] =
+    visits [FS, Console, Clock] =
   host_bind
     APartial
     (Result ResourceError (ResourceBracketResult ExitCode ExitCode))
@@ -2750,11 +2963,7 @@ proc tail_buffered
       ExitCode
       ExitCode
       block_size
-      (λbuffer.
-        resource_as_error
-          APartial
-          ExitCode
-          (tail_each cap plan buffer (MkProgress False True nothing_written) names)))
+      (λbuffer. resource_as_error APartial ExitCode (run buffer)))
     (λdone.
       match done {
         Err e ↦ complain (resource_reason e);
@@ -2786,7 +2995,7 @@ proc tail_each
           match went {
             Halted halt ↦ give_up halt;
             LastOne last ↦ end_run last;
-            GoneOn next ↦ tail_each cap plan buffer next rest
+            GoneOn next _ ↦ tail_each cap plan buffer next rest
           })
   }
 
@@ -2796,8 +3005,8 @@ proc end_run (progress : Progress) : HostIO APartial ExitCode visits [Console] =
   }
 
 -- After an operand the run goes on, or ends as after the last one, or stops because
--- of standard output.
-data Went = GoneOn Progress | LastOne Progress | Halted Halt
+-- of standard output. The number is the offset after the last octet that was read.
+data Went = GoneOn Progress Int | LastOne Progress | Halted Halt
 
 proc tail_operand
       (cap : Cap APartial)
@@ -2836,7 +3045,7 @@ proc tail_operand
               match resource_bracket_end Went bracket {
                 ResourceReleased went ↦ host_pure APartial Went went;
                 ResourceUnreleased went e ↦ not_closed name e went;
-                ResourceNoValue e ↦ not_closed name e (GoneOn progress)
+                ResourceNoValue e ↦ not_closed name e (GoneOn progress 0)
               }
           })
   }
@@ -2870,7 +3079,7 @@ proc not_closed
   match went {
     Halted halt ↦ host_pure APartial Went (Halted halt);
     LastOne progress ↦ host_pure APartial Went (LastOne progress);
-    GoneOn progress ↦ failed (cannot_read name (resource_reason e)) progress
+    GoneOn progress _ ↦ failed (cannot_read name (resource_reason e)) progress
   }
 
 -- Writes the header and then the wanted part of one source.
@@ -2902,12 +3111,12 @@ proc tail_source
                     (λcopied.
                       match copied {
                         CopyHalted halt ↦ host_pure APartial Went (Halted halt);
-                        MkCopied last problem ↦
+                        MkCopied last problem offset ↦
                           let next : Progress =
                             MkProgress (bool_or headed headers) fine last
                           in
                             match problem {
-                              None ↦ host_pure APartial Went (GoneOn next);
+                              None ↦ host_pure APartial Went (GoneOn next offset);
                               Some why ↦ not_read ends_run (cannot_read name why) next
                             }
                       })
@@ -2939,7 +3148,7 @@ proc not_read
         (match went {
           Halted halt ↦ went;
           LastOne _ ↦ went;
-          GoneOn next ↦
+          GoneOn next _ ↦
             match ends_run {
               False ↦ went;
               True ↦ LastOne next
@@ -2954,7 +3163,7 @@ proc failed (problem : Bytes) (progress : Progress) : HostIO APartial Went visit
         (Result IOError Unit)
         Went
         (report problem)
-        (λ_. host_pure APartial Went (GoneOn (MkProgress headed False (with_message output))))
+        (λ_. host_pure APartial Went (GoneOn (MkProgress headed False (with_message output)) 0))
   }
 
 fn cannot_open (name : Bytes) (cause : IOError) : Bytes =
@@ -3038,6 +3247,12 @@ fn file_way (plan : Plan) (size : Int) : Way =
               }
           }
       }
+  }
+
+fn at_most (limit : Int) (number : Int) : Int =
+  match leq_int number limit {
+    True ↦ number;
+    False ↦ limit
   }
 
 fn at_least_0 (number : Int) : Int =
@@ -3128,9 +3343,9 @@ proc read_last
                 }))
       })
 
--- The record of standard output, and why a read failed. Or standard output ended the
--- run.
-data Copied = MkCopied Output (Option Bytes) | CopyHalted Halt
+-- The record of standard output, why a read failed, and the offset after the last octet
+-- read. Or standard output ended the run.
+data Copied = MkCopied Output (Option Bytes) Int | CopyHalted Halt
 
 proc go_way
       (item : Item) (source : Source) (way : Way) (output : Output)
@@ -3148,7 +3363,7 @@ proc go_way
         (λfound.
           match found {
             Shrunk ↦ hold item count source output;
-            Unread why ↦ host_pure APartial Copied (MkCopied output (Some Bytes why));
+            Unread why ↦ host_pure APartial Copied (MkCopied output (Some Bytes why) 0);
             MkFound text offset ↦
               host_bind
                 APartial
@@ -3164,12 +3379,44 @@ proc go_way
   }
 ```
 
-Each way is a loop of `repeat_turns` from `Capability.System.IO`, with its bound of
-2^54 reads. A `withResource` or `withBuffer` whose release fails keeps the body's
-error but not its value, so every body here returns its result with
-`resource_as_error`.
+Each way is a loop of `repeat_turns` from `Capability.System.IO`. That loop puts
+all its levels around every step, and each level makes a step slower. So
+`repeat_growing` makes one turn, then 2, then 4, and so on. A loop of a few
+turns then has a few levels, and after 2^54 - 1 turns it gives up.
+
+A `withResource` or `withBuffer` whose release fails keeps the body's error but
+not its value, so every body here returns its result with `resource_as_error`.
 
 ```ken
+fn repeat_growing
+      (s : Type) (r : Type) (step : s → HostIO APartial (Turn s r)) (state : s)
+    : HostIO APartial (Turn s r) =
+  repeat_more s r step loop_doublings Zero state
+
+-- `doublings` more times twice as many turns, from 2 to the power `made` on.
+fn repeat_more
+      (s : Type)
+      (r : Type)
+      (step : s → HostIO APartial (Turn s r))
+      (doublings : Nat)
+      (made : Nat)
+      (state : s)
+    : HostIO APartial (Turn s r) =
+  match doublings {
+    Zero ↦ host_pure APartial (Turn s r) (Again s r state);
+    Suc fewer ↦
+      host_bind
+        APartial
+        (Turn s r)
+        (Turn s r)
+        (repeat_turns APartial s r step made state)
+        (λturn.
+          match turn {
+            Done value ↦ host_pure APartial (Turn s r) turn;
+            Again reached ↦ repeat_more s r step fewer (Suc made) reached
+          })
+  }
+
 -- What is still to skip, the offset of the next read, and the record of standard
 -- output.
 data Copying = MkCopying Skip Int Output
@@ -3182,20 +3429,14 @@ proc copy
     APartial
     (Turn Copying Copied)
     Copied
-    (repeat_turns
-      APartial
-      Copying
-      Copied
-      (copy_turn item source)
-      loop_doublings
-      (MkCopying skip offset output))
+    (repeat_growing Copying Copied (copy_turn item source) (MkCopying skip offset output))
     (λturn.
       host_pure
         APartial
         Copied
         (match turn {
           Done copied ↦ copied;
-          Again (MkCopying _ _ last) ↦ MkCopied last (Some Bytes too_long)
+          Again (MkCopying _ offset last) ↦ MkCopied last (Some Bytes too_long) offset
         }))
 
 const too_long : Bytes = b"File too large"
@@ -3213,8 +3454,8 @@ proc copy_turn
         (source offset)
         (λobserved.
           match observed {
-            InputEnd ↦ copied (MkCopied output (None Bytes));
-            InputFailed e ↦ copied (MkCopied output (Some Bytes (resource_reason e)));
+            InputEnd ↦ copied (MkCopied output (None Bytes) offset);
+            InputFailed e ↦ copied (MkCopied output (Some Bytes (resource_reason e)) offset);
             InputOctets chunk ↦
               match skip_piece item skip chunk {
                 MkWritten text still ↦
@@ -3246,8 +3487,9 @@ fn copied (value : Copied) : HostIO APartial (Turn Copying Copied) =
 -- at how many to trim them again, and the offset of the next read.
 data Holding = MkHolding (List Bytes) Int Int Int
 
--- What is left to write, the oldest first, or why a read failed.
-data HeldParts = MkHeldParts (List Bytes) | HoldFailed Bytes
+-- What is left to write, the oldest first, and the offset of its end. Or why a read
+-- failed.
+data HeldParts = MkHeldParts (List Bytes) Int | HoldFailed Bytes
 
 proc hold
       (item : Item) (count : Int) (source : Source) (output : Output)
@@ -3257,18 +3499,16 @@ proc hold
     APartial
     (Turn Holding HeldParts)
     Copied
-    (repeat_turns
-      APartial
+    (repeat_growing
       Holding
       HeldParts
       (hold_turn item count source)
-      loop_doublings
       (MkHolding (Nil Bytes) 0 fewest_new 0))
     (λturn.
       match turn {
-        Again _ ↦ host_pure APartial Copied (MkCopied output (Some Bytes too_long));
-        Done (HoldFailed why) ↦ host_pure APartial Copied (MkCopied output (Some Bytes why));
-        Done (MkHeldParts parts) ↦ put_each parts output
+        Again _ ↦ host_pure APartial Copied (MkCopied output (Some Bytes too_long) 0);
+        Done (HoldFailed why) ↦ host_pure APartial Copied (MkCopied output (Some Bytes why) 0);
+        Done (MkHeldParts parts offset) ↦ put_each parts offset output
       })
 
 const fewest_new : Int = 16
@@ -3294,7 +3534,8 @@ proc hold_turn
                   Holding
                   HeldParts
                   (MkHeldParts
-                    (turned Bytes (needed item pieces (AtTheEnd count)) (Nil Bytes)));
+                    (turned Bytes (needed item pieces (AtTheEnd count)) (Nil Bytes))
+                    offset);
               InputFailed e ↦ Done Holding HeldParts (HoldFailed (resource_reason e));
               InputOctets chunk ↦
                 Again
@@ -3333,9 +3574,12 @@ fn how_many (counted : Int) (pieces : List Bytes) : Int =
     Cons _ rest ↦ how_many (add_int counted 1) rest
   }
 
-proc put_each (parts : List Bytes) (output : Output) : HostIO APartial Copied visits [Console] =
+proc put_each
+      (parts : List Bytes) (offset : Int) (output : Output)
+    : HostIO APartial Copied
+    visits [Console] =
   match parts {
-    Nil ↦ host_pure APartial Copied (MkCopied output (None Bytes));
+    Nil ↦ host_pure APartial Copied (MkCopied output (None Bytes) offset);
     Cons part later ↦
       host_bind
         APartial
@@ -3345,7 +3589,7 @@ proc put_each (parts : List Bytes) (output : Output) : HostIO APartial Copied vi
         (λsent.
           match sent {
             Err halt ↦ host_pure APartial Copied (CopyHalted halt);
-            Ok next ↦ put_each later next
+            Ok next ↦ put_each later offset next
           })
   }
 
@@ -3364,13 +3608,7 @@ proc look_back
     APartial
     (Turn Looking Found)
     Found
-    (repeat_turns
-      APartial
-      Looking
-      Found
-      (look_turn item source)
-      loop_doublings
-      (MkLooking (AtTheEnd count) size))
+    (repeat_growing Looking Found (look_turn item source) (MkLooking (AtTheEnd count) size))
     (λturn.
       host_pure
         APartial
@@ -3426,6 +3664,1565 @@ fn looked (taken : Taken) (start : Int) (end : Int) : Turn Looking Found =
           }
       }
   }
+```
+
+## One look at a file
+
+A tool that follows files looks at each of them, sleeps, and looks again. `one_look`
+decides what one look does. It knows which file is open, the offset after the last
+octet that was written, the size at the last look, the size now, and what the name
+leads to now. It gives the acts in their order:
+
+- **The same size** as at the last look: nothing.
+- **Another size,** not below the offset: write from the offset on.
+- **A size below the offset:** say that the file was truncated, and write all of it.
+- **After that,** if the file is followed by name and the name leads elsewhere or
+  nowhere: go over to the new file, or give up the open one.
+
+The host is asked about the name first and about the open file after that. So
+the octets that were written to a file before its name was seen to lead
+elsewhere are all written out, and before any of the new file.
+
+```ken
+-- The device and the inode.
+data Identity = MkIdentity Int Int (Option Int)
+
+-- What a name leads to.
+data NameSeen = LeadsTo Identity | NotAFile | Unreachable IOError
+
+-- The offset after the last octet that was written, and the size at the last look.
+data Position = MkPosition Int Int
+
+data Act = SayTruncated | WriteFrom Int | GoOver | LeaveFolder | LeaveLost IOError
+
+fn one_look
+      (way : FollowWay) (held : Identity) (at : Position) (size : Int) (name : NameSeen)
+    : List Act =
+  list_append Act (size_acts at size) (name_acts way held name)
+
+fn size_acts (at : Position) (size : Int) : List Act =
+  match at {
+    MkPosition offset seen ↦ acts_for (eq_int size seen) (leq_int offset size) offset
+  }
+
+fn acts_for (is_seen : Bool) (reaches : Bool) (offset : Int) : List Act =
+  match is_seen {
+    True ↦ Nil Act;
+    False ↦
+      match reaches {
+        True ↦ Cons Act (WriteFrom offset) (Nil Act);
+        False ↦ Cons Act SayTruncated (Cons Act (WriteFrom file_start) (Nil Act))
+      }
+  }
+
+const file_start : Int = 0
+
+fn name_acts (way : FollowWay) (held : Identity) (name : NameSeen) : List Act =
+  match way {
+    ByDescriptor ↦ Nil Act;
+    ByName ↦
+      match name {
+        LeadsTo found ↦ over_unless (same_file held found);
+        NotAFile ↦ Cons Act LeaveFolder (Nil Act);
+        Unreachable cause ↦ Cons Act (LeaveLost cause) (Nil Act)
+      }
+  }
+
+fn over_unless (is_held : Bool) : List Act =
+  match is_held {
+    True ↦ Nil Act;
+    False ↦ Cons Act GoOver (Nil Act)
+  }
+
+fn same_file (one : Identity) (other : Identity) : Bool =
+  match one {
+    MkIdentity major minor inode ↦
+      match other {
+        MkIdentity other_major other_minor other_inode ↦
+          bool_and
+            (bool_and (eq_int major other_major) (eq_int minor other_minor))
+            (same_inode inode other_inode)
+      }
+  }
+
+-- A host that gives no inode cannot show that a file is another one.
+fn same_inode (one : Option Int) (other : Option Int) : Bool =
+  match one {
+    None ↦ True;
+    Some inode ↦
+      match other {
+        None ↦ True;
+        Some other_inode ↦ eq_int inode other_inode
+      }
+  }
+```
+
+The laws hold for every file, offset and size. A file that is still the same and has
+the same size does nothing:
+
+```ken
+theorem no_change_no_act
+      (way : FollowWay)
+      (held : Identity)
+      (found : Identity)
+      (offset : Int)
+      (seen : Int)
+      (size : Int)
+      (is_held : Equal Bool (same_file held found) True)
+      (is_seen : Equal Bool (eq_int size seen) True)
+    : Equal
+        (List Act)
+        (one_look way held (MkPosition offset seen) size (LeadsTo found))
+        (Nil Act) =
+  trans
+    (List Act)
+    (one_look way held (MkPosition offset seen) size (LeadsTo found))
+    (name_acts way held (LeadsTo found))
+    (Nil Act)
+    (cong
+      Bool
+      (List Act)
+      (eq_int size seen)
+      True
+      (λgiven.
+        list_append
+          Act
+          (acts_for given (leq_int offset size) offset)
+          (name_acts way held (LeadsTo found)))
+      is_seen)
+    (held_no_act way held found is_held)
+
+theorem held_no_act
+      (way : FollowWay)
+      (held : Identity)
+      (found : Identity)
+      (is_held : Equal Bool (same_file held found) True)
+    : Equal (List Act) (name_acts way held (LeadsTo found)) (Nil Act) =
+  match way {
+    ByDescriptor ↦ Proved;
+    ByName ↦ cong Bool (List Act) (same_file held found) True over_unless is_held
+  }
+```
+
+A file that has become shorter is written again from its start:
+
+```ken
+theorem shorter_starts_again
+      (offset : Int)
+      (seen : Int)
+      (size : Int)
+      (is_new : Equal Bool (eq_int size seen) False)
+      (is_short : Equal Bool (leq_int offset size) False)
+    : Equal
+        (List Act)
+        (size_acts (MkPosition offset seen) size)
+        (Cons Act SayTruncated (Cons Act (WriteFrom file_start) (Nil Act))) =
+  trans
+    (List Act)
+    (acts_for (eq_int size seen) (leq_int offset size) offset)
+    (acts_for False (leq_int offset size) offset)
+    (Cons Act SayTruncated (Cons Act (WriteFrom file_start) (Nil Act)))
+    (cong
+      Bool
+      (List Act)
+      (eq_int size seen)
+      False
+      (λgiven. acts_for given (leq_int offset size) offset)
+      is_new)
+    (cong
+      Bool
+      (List Act)
+      (leq_int offset size)
+      False
+      (λgiven. acts_for False given offset)
+      is_short)
+```
+
+When another file has taken the name, the open one is finished first. The look
+does what it does for a file that is followed by its descriptor, whatever the
+name leads to, and only then goes over. The same holds for a name that leads
+nowhere or to no file:
+
+```ken
+theorem finished_first
+      (held : Identity)
+      (at : Position)
+      (size : Int)
+      (found : Identity)
+      (is_other : Equal Bool (same_file held found) False)
+    : Equal
+        (List Act)
+        (one_look ByName held at size (LeadsTo found))
+        (list_append
+          Act
+          (one_look ByDescriptor held at size (LeadsTo found))
+          (Cons Act GoOver (Nil Act))) =
+  trans
+    (List Act)
+    (one_look ByName held at size (LeadsTo found))
+    (list_append Act (size_acts at size) (Cons Act GoOver (Nil Act)))
+    (list_append
+      Act
+      (one_look ByDescriptor held at size (LeadsTo found))
+      (Cons Act GoOver (Nil Act)))
+    (cong
+      Bool
+      (List Act)
+      (same_file held found)
+      False
+      (λgiven. list_append Act (size_acts at size) (over_unless given))
+      is_other)
+    (then_the_name at size (Cons Act GoOver (Nil Act)))
+
+theorem finished_before_lost
+      (held : Identity) (at : Position) (size : Int) (cause : IOError)
+    : Equal
+        (List Act)
+        (one_look ByName held at size (Unreachable cause))
+        (list_append
+          Act
+          (one_look ByDescriptor held at size (Unreachable cause))
+          (Cons Act (LeaveLost cause) (Nil Act))) =
+  then_the_name at size (Cons Act (LeaveLost cause) (Nil Act))
+
+theorem finished_before_folder
+      (held : Identity) (at : Position) (size : Int)
+    : Equal
+        (List Act)
+        (one_look ByName held at size NotAFile)
+        (list_append
+          Act
+          (one_look ByDescriptor held at size NotAFile)
+          (Cons Act LeaveFolder (Nil Act))) =
+  then_the_name at size (Cons Act LeaveFolder (Nil Act))
+
+theorem then_the_name
+      (at : Position) (size : Int) (last : List Act)
+    : Equal
+        (List Act)
+        (list_append Act (size_acts at size) last)
+        (list_append Act (list_append Act (size_acts at size) (Nil Act)) last) =
+  nothing_between (size_acts at size) last
+
+theorem nothing_between
+      (acts : List Act) (last : List Act)
+    : Equal
+        (List Act)
+        (list_append Act acts last)
+        (list_append Act (list_append Act acts (Nil Act)) last) =
+  match acts {
+    Nil ↦ nothing_is_same last;
+    Cons act more ↦
+      cong
+        (List Act)
+        (List Act)
+        (list_append Act more last)
+        (list_append Act (list_append Act more (Nil Act)) last)
+        (λgiven. Cons Act act given)
+        (nothing_between more last)
+  }
+
+theorem nothing_is_same (acts : List Act) : Equal (List Act) acts acts = Refl
+```
+
+## Following
+
+A name that is followed is in one of these states:
+
+- **Unopened:** its turn has not come yet.
+- **Opened:** the tool holds the file.
+- **Shut:** the tool closed the file to open it again at once.
+- **Away:** there is nothing to hold, and the tool goes on looking for the name.
+- **GivenUp:** the tool does not look any more.
+
+A name that is missing at the start is given up unless `--retry` is given. A
+name that was followed and has gone is looked for without `--retry` too, as long
+as another file is open. A folder is given up without `--retry`. The run ends
+with exit 1 when no file is open and there is nothing to look for.
+
+GNU names a header by the place of the operand, and at first it takes the last
+operand for the one that was written last. So the tool keeps the place, not the
+name.
+
+```ken
+data State =
+  Unopened
+  | Opened (Resource ResourceKind.FsHandle) Identity Position
+  | Shut Identity Position
+  | Away Why
+  | GivenUp
+
+-- Why nothing is held: the name was not there, could not be opened, led to something
+-- that is no file, or led to another file.
+data Why = Missing | Refusing | AtFolder | Replaced
+
+data Watch = MkWatch Bytes State
+
+-- The names that this look is done with, newest first, and those that are left; the place
+-- of the name written last; what was written; whether a file was opened inside others that
+-- stay open since the last time all were closed; and whether that was in this look. In
+-- the first look, when the names are opened, only the last of these holds.
+data Round = MkRound (List Watch) (List Watch) Int Progress Bool Bool
+
+-- What stays the same: the way, whether --retry was given, the time between looks, and
+-- how to write.
+data Follower = MkFollower (Cap APartial) BufferHandle Plan FollowWay Bool Int
+
+-- The run is over, the next name is to be opened, or all files are to be closed.
+data Answer = Ended ExitCode | OpenNext Round | CloseAll Round
+
+proc follow_names
+      (cap : Cap APartial)
+      (plan : Plan)
+      (way : FollowWay)
+      (retry : Bool)
+      (interval : Int)
+      (names : List Bytes)
+      (buffer : BufferHandle)
+    : HostIO APartial ExitCode
+    visits [FS, Console, Clock] =
+  host_bind
+    APartial
+    (Turn Round ExitCode)
+    ExitCode
+    (repeat_growing
+      Round
+      ExitCode
+      (from_outside
+        (MkFollower cap buffer plan way retry interval)
+        (list_append Bytes names names))
+      (MkRound
+        (Nil Watch)
+        (all_unopened names)
+        (sub_int (how_many 0 names) 1)
+        (MkProgress False True nothing_written)
+        False
+        True))
+    (λturn.
+      match turn {
+        Done code ↦ host_pure APartial ExitCode code;
+        Again _ ↦ complain too_long
+      })
+
+fn all_unopened (names : List Bytes) : List Watch =
+  match names {
+    Nil ↦ Nil Watch;
+    Cons name rest ↦ Cons Watch (MkWatch name Unopened) (all_unopened rest)
+  }
+```
+
+### Files inside files
+
+Ken opens a file for the time that a function runs, so a file that is opened
+later is closed earlier. To hold several files, each is opened inside the ones
+before it. A file that takes a name is opened inside all of them, and the one it
+replaces is closed with `release`. So the other files stay open, and nothing
+that is written to them is missed.
+
+Each level makes every step inside it a little slower, so the tool also goes
+back. After the first look in which no file was opened, it closes all files and
+opens them again, each at the offset where it was, if it is still the same file.
+It does so at once when no file is open: with one operand there is never more
+than one level. And it does so at the end of a look when there are twice as many
+levels as names. A file that is followed by its descriptor cannot be opened
+again, but there each name is opened once at most.
+
+```ken
+-- One time through: every file is opened inside this, and all are closed at its end.
+proc from_outside
+      (follower : Follower) (levels : List Bytes) (round : Round)
+    : HostIO APartial (Turn Round ExitCode)
+    visits [FS, Console, Clock] =
+  host_bind
+    APartial
+    Answer
+    (Turn Round ExitCode)
+    (follow_inside follower levels True round)
+    (λanswer.
+      host_pure
+        APartial
+        (Turn Round ExitCode)
+        (match answer {
+          Ended code ↦ Done Round ExitCode code;
+          OpenNext next ↦ Again Round ExitCode (all_shut next);
+          CloseAll next ↦ Again Round ExitCode (all_shut next)
+        }))
+
+fn all_shut (round : Round) : Round =
+  match round {
+    MkRound past later last progress moved busy ↦
+      MkRound
+        (Nil Watch)
+        (shut_each (turned Watch past later))
+        last
+        progress
+        False
+        (is_first_look moved busy)
+  }
+
+fn is_first_look (moved : Bool) (busy : Bool) : Bool = bool_and busy (bool_not moved)
+
+fn shut_each (watches : List Watch) : List Watch =
+  match watches {
+    Nil ↦ Nil Watch;
+    Cons watch rest ↦
+      Cons
+        Watch
+        (match watch {
+          MkWatch name state ↦
+            match state {
+              Opened _ held at ↦ MkWatch name (Shut held at);
+              Unopened ↦ watch;
+              Shut _ _ ↦ watch;
+              Away _ ↦ watch;
+              GivenUp ↦ watch
+            }
+        })
+        (shut_each rest)
+  }
+
+-- Looks until a file must be opened, and does that inside the files that are open.
+-- `levels` has one element for each level that may still be made. `outside` says that no
+-- file is open around this.
+proc follow_inside
+      (follower : Follower) (levels : List Bytes) (outside : Bool) (round : Round)
+    : HostIO APartial Answer
+    visits [FS, Console, Clock] =
+  host_bind
+    APartial
+    Answer
+    Answer
+    (look_on follower (has_any levels) round)
+    (λanswer.
+      match answer {
+        Ended _ ↦ host_pure APartial Answer answer;
+        CloseAll _ ↦ host_pure APartial Answer answer;
+        OpenNext next ↦
+          match levels {
+            Nil ↦ host_pure APartial Answer (CloseAll next);
+            Cons _ fewer ↦
+              match bool_or outside (holds_any next) {
+                False ↦ host_pure APartial Answer (CloseAll next);
+                True ↦ open_next follower fewer outside next
+              }
+          }
+      })
+
+fn has_any (levels : List Bytes) : Bool =
+  match levels {
+    Nil ↦ False;
+    Cons _ _ ↦ True
+  }
+
+fn holds_any (round : Round) : Bool =
+  match round {
+    MkRound past later _ _ _ _ ↦ bool_or (any_open past) (any_open later)
+  }
+
+fn any_open (watches : List Watch) : Bool =
+  match watches {
+    Nil ↦ False;
+    Cons watch rest ↦
+      match watch {
+        MkWatch _ state ↦ bool_or (is_open state) (any_open rest)
+      }
+  }
+
+fn is_open (state : State) : Bool =
+  match state {
+    Opened _ _ _ ↦ True;
+    Unopened ↦ False;
+    Shut _ _ ↦ False;
+    Away _ ↦ False;
+    GivenUp ↦ False
+  }
+
+proc open_next
+      (follower : Follower) (fewer : List Bytes) (outside : Bool) (round : Round)
+    : HostIO APartial Answer
+    visits [FS, Console, Clock] =
+  match round {
+    MkRound past later last progress moved busy ↦
+      match later {
+        Nil ↦ host_pure APartial Answer (CloseAll round);
+        Cons watch rest ↦
+          match watch {
+            MkWatch name state ↦
+              match name {
+                b"-" ↦
+                  host_bind
+                    APartial
+                    Settled
+                    Answer
+                    (stream_to_end follower progress)
+                    (go_on_inside follower fewer outside name past rest last moved busy);
+                b"" ↦
+                  host_bind
+                    APartial
+                    Settled
+                    Answer
+                    (not_opened follower name state progress IOError.NotFound)
+                    (go_on_inside follower fewer outside name past rest last moved busy);
+                _ ↦
+                  match follower {
+                    MkFollower cap _ _ _ _ _ ↦
+                      host_bind
+                        APartial
+                        (Result FileError (ResourceBracketResult Answer Answer))
+                        Answer
+                        (withResource
+                          APartial
+                          Answer
+                          Answer
+                          cap
+                          name
+                          ResourceOpenMode.ResourceRead
+                          (λfile.
+                            resource_as_error
+                              APartial
+                              Answer
+                              (host_bind
+                                APartial
+                                Settled
+                                Answer
+                                (opened follower name state progress file)
+                                (go_on_inside
+                                  follower
+                                  fewer
+                                  False
+                                  name
+                                  past
+                                  rest
+                                  last
+                                  moved
+                                  busy))))
+                        (λdone.
+                          match done {
+                            Err (MkFileError _ _ cause) ↦
+                              host_bind
+                                APartial
+                                Settled
+                                Answer
+                                (not_opened follower name state progress cause)
+                                (go_on_inside
+                                  follower
+                                  fewer
+                                  outside
+                                  name
+                                  past
+                                  rest
+                                  last
+                                  moved
+                                  busy);
+                            Ok bracket ↦ inner_answer (resource_bracket_end Answer bracket)
+                          })
+                  }
+              }
+          }
+      }
+  }
+
+-- A file that was only read and cannot be closed has lost nothing.
+proc inner_answer (inner : ResourceEnd Answer) : HostIO APartial Answer visits [Console] =
+  match inner {
+    ResourceReleased answer ↦ host_pure APartial Answer answer;
+    ResourceUnreleased answer _ ↦ host_pure APartial Answer answer;
+    ResourceNoValue e ↦
+      host_bind
+        APartial
+        ExitCode
+        Answer
+        (complain (resource_reason e))
+        (λcode. host_pure APartial Answer (Ended code))
+  }
+
+-- What came of a name: its new state and what was written, or the end of the run.
+data Settled = MkSettled State Progress | RunOver ExitCode
+
+-- Goes on with the names after this one. A file that has just taken a name is looked at
+-- first, so what it holds is written at once.
+proc go_on_inside
+      (follower : Follower)
+      (fewer : List Bytes)
+      (outside : Bool)
+      (name : Bytes)
+      (past : List Watch)
+      (rest : List Watch)
+      (last : Int)
+      (moved : Bool)
+      (busy : Bool)
+      (settled : Settled)
+    : HostIO APartial Answer
+    visits [FS, Console, Clock] =
+  match settled {
+    RunOver code ↦ host_pure APartial Answer (Ended code);
+    MkSettled state progress ↦
+      let watch : Watch =
+        MkWatch name state
+      in
+        follow_inside
+          follower
+          fewer
+          outside
+          (match is_unread state {
+            True ↦ MkRound past (Cons Watch watch rest) last progress moved busy;
+            False ↦ MkRound (Cons Watch watch past) rest last progress moved busy
+          })
+  }
+
+fn is_unread (state : State) : Bool =
+  match state {
+    Opened _ _ (MkPosition _ seen) ↦ eq_int seen never_seen;
+    Unopened ↦ False;
+    Shut _ _ ↦ False;
+    Away _ ↦ False;
+    GivenUp ↦ False
+  }
+
+-- No file has this size, so the first look always writes.
+const never_seen : Int = sub_int 0 1
+```
+
+### Opening a name
+
+The first time, the wanted part is written as without `-f`, and the file is
+followed from where that ended. A file that takes a name later is written from
+its start.
+
+```ken
+proc opened
+      (follower : Follower)
+      (name : Bytes)
+      (state : State)
+      (progress : Progress)
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial Settled
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result ResourceError FileMetadata)
+    Settled
+    (resourceMetadata APartial file)
+    (λdescribed.
+      match state {
+        Unopened ↦ opened_first follower name progress file described;
+        Shut held at ↦
+          match file_identity described {
+            None ↦ closed_folder follower name progress file;
+            Some found ↦
+              match same_file held found {
+                True ↦ host_pure APartial Settled (MkSettled (Opened file held at) progress);
+                False ↦ taken_over name Replaced progress file found
+              }
+          };
+        Away why ↦
+          match file_identity described {
+            None ↦ closed_folder follower name progress file;
+            Some found ↦ taken_over name why progress file found
+          };
+        Opened _ _ _ ↦ host_pure APartial Settled (MkSettled state progress);
+        GivenUp ↦ host_pure APartial Settled (MkSettled state progress)
+      })
+
+-- None if it is not a regular file.
+fn file_identity (described : Result ResourceError FileMetadata) : Option Identity =
+  match described {
+    Err _ ↦ None Identity;
+    Ok metadata ↦
+      match metadata_kind metadata {
+        FileKind.KFile ↦
+          Some
+            Identity
+            (MkIdentity
+              (metadata_device_major metadata)
+              (metadata_device_minor metadata)
+              (metadata_inode metadata));
+        FileKind.KDirectory ↦ None Identity;
+        FileKind.KFifo ↦ None Identity;
+        FileKind.KSocket ↦ None Identity;
+        FileKind.KBlockDevice ↦ None Identity;
+        FileKind.KCharDevice ↦ None Identity;
+        FileKind.KSymlink ↦ None Identity;
+        FileKind.KOther ↦ None Identity
+      }
+  }
+
+proc taken_over
+      (name : Bytes)
+      (why : Why)
+      (progress : Progress)
+      (file : Resource ResourceKind.FsHandle)
+      (found : Identity)
+    : HostIO APartial Settled
+    visits [Console] =
+  said
+    (bytes_concat
+      (shell_escape_always_bytes name)
+      (match why {
+        Missing ↦ b" has appeared;  following new file";
+        Refusing ↦ b" has become accessible";
+        AtFolder ↦ b" has become accessible";
+        Replaced ↦ b" has been replaced;  following new file"
+      }))
+    (Opened file found (MkPosition 0 never_seen))
+    progress
+
+proc said
+      (message : Bytes) (state : State) (progress : Progress)
+    : HostIO APartial Settled
+    visits [Console] =
+  match progress {
+    MkProgress headed _ output ↦
+      host_bind
+        APartial
+        (Result IOError Unit)
+        Settled
+        (report message)
+        (λ_.
+          host_pure
+            APartial
+            Settled
+            (MkSettled state (MkProgress headed False (with_message output))))
+  }
+
+proc opened_first
+      (follower : Follower)
+      (name : Bytes)
+      (progress : Progress)
+      (file : Resource ResourceKind.FsHandle)
+      (described : Result ResourceError FileMetadata)
+    : HostIO APartial Settled
+    visits [FS, Console] =
+  match follower {
+    MkFollower _ buffer plan way retry _ ↦
+      host_bind
+        APartial
+        Went
+        Settled
+        (tail_source
+          plan
+          (first_way plan (known_size described))
+          (read_file file buffer)
+          name
+          progress)
+        (λwent.
+          match went {
+            Halted halt ↦ run_over (give_up halt);
+            LastOne ended ↦ run_over (end_run ended);
+            GoneOn next offset ↦
+              unless_lost
+                next
+                (match file_identity described {
+                  Some found ↦
+                    host_pure
+                      APartial
+                      Settled
+                      (MkSettled (Opened file found (MkPosition offset offset)) next);
+                  None ↦
+                    host_bind
+                      APartial
+                      (Result ResourceError Unit)
+                      Settled
+                      (release APartial file)
+                      (λ_.
+                        said
+                          (bytes_concat
+                            (shell_escape_operand_bytes name)
+                            (bytes_concat
+                              b": cannot follow end of this type of file"
+                              (match retry {
+                                True ↦ b"";
+                                False ↦ giving_up
+                              })))
+                          (at_folder way retry)
+                          next)
+                })
+          })
+  }
+
+const giving_up : Bytes = b"; giving up on this name"
+
+-- With --retry, a name is looked for again only if files are followed by name.
+fn at_folder (way : FollowWay) (retry : Bool) : State =
+  match way {
+    ByDescriptor ↦ GivenUp;
+    ByName ↦
+      match retry {
+        True ↦ Away AtFolder;
+        False ↦ GivenUp
+      }
+  }
+
+-- A count of 0 writes nothing of what is there.
+fn first_way (plan : Plan) (size : Int) : Way =
+  match plan {
+    MkPlan _ amount _ _ ↦
+      match amount {
+        FromStart _ ↦ file_way plan size;
+        FromEnd count ↦
+          match leq_int count 0 {
+            True ↦ Copy SkipNone size;
+            False ↦ file_way plan size
+          }
+      }
+  }
+
+proc run_over (ending : HostIO APartial ExitCode) : HostIO APartial Settled visits [Console] =
+  host_bind APartial ExitCode Settled ending (λcode. host_pure APartial Settled (RunOver code))
+
+-- Text that standard output refused ends a run that follows.
+proc unless_lost
+      (progress : Progress) (next : HostIO APartial Settled)
+    : HostIO APartial Settled
+    visits [FS, Console] =
+  match progress {
+    MkProgress _ _ output ↦
+      match has_lost output {
+        False ↦ next;
+        True ↦ run_over (finish False output)
+      }
+  }
+
+fn has_lost (output : Output) : Bool =
+  match output {
+    MkOutput _ lost ↦ is_some Bytes (write_error_text lost)
+  }
+
+-- The name leads to something that is no file, which it did not do before.
+proc closed_folder
+      (follower : Follower)
+      (name : Bytes)
+      (progress : Progress)
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial Settled
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result ResourceError Unit)
+    Settled
+    (release APartial file)
+    (λ_. found_folder follower name progress)
+
+proc found_folder
+      (follower : Follower) (name : Bytes) (progress : Progress)
+    : HostIO APartial Settled
+    visits [Console] =
+  match follower {
+    MkFollower _ _ _ way retry _ ↦
+      let next : State =
+        at_folder way retry
+      in
+        said
+          (bytes_concat
+            (shell_escape_always_bytes name)
+            (bytes_concat
+              b" has been replaced with an untailable file"
+              (match next {
+                GivenUp ↦ giving_up;
+                Away _ ↦ b"";
+                Unopened ↦ b"";
+                Opened _ _ _ ↦ b"";
+                Shut _ _ ↦ b""
+              })))
+          next
+          progress
+  }
+
+proc not_opened
+      (follower : Follower)
+      (name : Bytes)
+      (state : State)
+      (progress : Progress)
+      (cause : IOError)
+    : HostIO APartial Settled
+    visits [Console] =
+  match state {
+    Unopened ↦
+      match follower {
+        MkFollower _ _ _ _ retry _ ↦
+          said
+            (cannot_open name cause)
+            (match retry {
+              True ↦ Away (why_not cause);
+              False ↦ GivenUp
+            })
+            progress
+      };
+    Shut _ _ ↦ lost follower name progress cause;
+    Away why ↦
+      match why {
+        Replaced ↦ lost follower name progress cause;
+        Missing ↦ host_pure APartial Settled (MkSettled (Away (why_not cause)) progress);
+        Refusing ↦ host_pure APartial Settled (MkSettled (Away (why_not cause)) progress);
+        AtFolder ↦ host_pure APartial Settled (MkSettled (Away (why_not cause)) progress)
+      };
+    Opened _ _ _ ↦ lost follower name progress cause;
+    GivenUp ↦ host_pure APartial Settled (MkSettled state progress)
+  }
+
+fn why_not (cause : IOError) : Why =
+  match io_error_errno cause {
+    None ↦ Refusing;
+    Some errno ↦
+      match eq_int errno 2 {
+        True ↦ Missing;
+        False ↦ Refusing
+      }
+  }
+
+-- A name whose file was followed leads nowhere.
+proc lost
+      (follower : Follower) (name : Bytes) (progress : Progress) (cause : IOError)
+    : HostIO APartial Settled
+    visits [Console] =
+  match follower {
+    MkFollower _ _ _ _ retry _ ↦
+      said
+        (bytes_concat
+          (match retry {
+            True ↦ bytes_concat (shell_escape_always_bytes name) b" has become inaccessible: ";
+            False ↦ bytes_concat (shell_escape_operand_bytes name) b": "
+          })
+          (io_error_text cause))
+        (Away (why_not cause))
+        progress
+  }
+
+-- Standard input is written to its end. The host cannot say whether it is a file.
+proc stream_to_end
+      (follower : Follower) (progress : Progress)
+    : HostIO APartial Settled
+    visits [FS, Console] =
+  match follower {
+    MkFollower _ _ plan _ _ _ ↦
+      host_bind
+        APartial
+        Went
+        Settled
+        (tail_source
+          plan
+          (first_stream_way plan)
+          (λ_. readStdinChunk APartial)
+          b"standard input"
+          progress)
+        (λwent.
+          match went {
+            Halted halt ↦ run_over (give_up halt);
+            LastOne ended ↦ run_over (end_run ended);
+            GoneOn next _ ↦
+              unless_lost
+                next
+                (said (bytes_concat b"cannot follow standard input" giving_up) GivenUp next)
+          })
+  }
+
+-- With a count of 0 every octet is read and skipped.
+fn first_stream_way (plan : Plan) : Way =
+  match plan {
+    MkPlan _ amount _ _ ↦
+      match amount {
+        FromStart _ ↦ stream_way plan;
+        FromEnd count ↦
+          match leq_int count 0 {
+            True ↦ Copy (SkipItems endless) 0;
+            False ↦ stream_way plan
+          }
+      }
+  }
+```
+
+### Looking
+
+One step looks at one name. After the last name the tool sleeps and starts again.
+
+```ken
+proc look_on
+      (follower : Follower) (has_room : Bool) (round : Round)
+    : HostIO APartial Answer
+    visits [FS, Console, Clock] =
+  host_bind
+    APartial
+    (Turn Round Answer)
+    Answer
+    (repeat_growing Round Answer (look_step follower has_room) round)
+    (λturn.
+      match turn {
+        Done answer ↦ host_pure APartial Answer answer;
+        Again _ ↦
+          host_bind
+            APartial
+            ExitCode
+            Answer
+            (complain too_long)
+            (λcode. host_pure APartial Answer (Ended code))
+      })
+
+fn look_again (round : Round) : HostIO APartial (Turn Round Answer) =
+  host_pure APartial (Turn Round Answer) (Again Round Answer round)
+
+fn look_ends (answer : Answer) : HostIO APartial (Turn Round Answer) =
+  host_pure APartial (Turn Round Answer) (Done Round Answer answer)
+
+proc look_step
+      (follower : Follower) (has_room : Bool) (round : Round)
+    : HostIO APartial (Turn Round Answer)
+    visits [FS, Console, Clock] =
+  match round {
+    MkRound past later last progress moved busy ↦
+      match later {
+        Nil ↦ end_look follower has_room (turned Watch past later) last progress moved busy;
+        Cons watch rest ↦
+          let passed : Round =
+            MkRound (Cons Watch watch past) rest last progress moved busy
+          in
+            match watch {
+              MkWatch name state ↦
+                match state {
+                  Unopened ↦ look_ends (OpenNext round);
+                  Shut _ _ ↦ look_ends (OpenNext round);
+                  GivenUp ↦ look_again passed;
+                  Away why ↦
+                    host_bind
+                      APartial
+                      NameSeen
+                      (Turn Round Answer)
+                      (name_seen follower name)
+                      (look_for follower has_room round passed name why);
+                  Opened file held at ↦ look_at follower has_room round name file held at
+                }
+            }
+      }
+  }
+
+-- With no room, a file that has come waits for the end of this look.
+fn open_soon (has_room : Bool) (round : Round) : HostIO APartial (Turn Round Answer) =
+  match round {
+    MkRound past later last progress _ _ ↦
+      match has_room {
+        True ↦ look_ends (OpenNext (MkRound past later last progress True True));
+        False ↦
+          match later {
+            Nil ↦ look_again round;
+            Cons watch rest ↦
+              look_again (MkRound (Cons Watch watch past) rest last progress True True)
+          }
+      }
+  }
+
+proc look_for
+      (follower : Follower)
+      (has_room : Bool)
+      (round : Round)
+      (passed : Round)
+      (name : Bytes)
+      (why : Why)
+      (seen : NameSeen)
+    : HostIO APartial (Turn Round Answer)
+    visits [FS, Console] =
+  match round {
+    MkRound past later last progress moved busy ↦
+      match seen {
+        LeadsTo _ ↦ open_soon has_room round;
+        NotAFile ↦
+          match why {
+            AtFolder ↦ look_again passed;
+            Missing ↦ settle round (found_folder follower name progress);
+            Refusing ↦ settle round (found_folder follower name progress);
+            Replaced ↦ settle round (found_folder follower name progress)
+          };
+        Unreachable cause ↦ settle round (not_opened follower name (Away why) progress cause)
+      }
+  }
+
+-- Puts the new state of the name that is looked at in its place.
+proc settle
+      (round : Round) (settling : HostIO APartial Settled)
+    : HostIO APartial (Turn Round Answer)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    Settled
+    (Turn Round Answer)
+    settling
+    (λsettled.
+      match settled {
+        RunOver code ↦ look_ends (Ended code);
+        MkSettled state next ↦ look_again (after_name round state next)
+      })
+
+fn after_name (round : Round) (state : State) (progress : Progress) : Round =
+  match round {
+    MkRound past later last _ moved busy ↦
+      match later {
+        Nil ↦ MkRound past later last progress moved busy;
+        Cons watch rest ↦
+          match watch {
+            MkWatch name _ ↦
+              MkRound (Cons Watch (MkWatch name state) past) rest last progress moved busy
+          }
+      }
+  }
+```
+
+The name is opened to see what it leads to, because only that follows a link and
+shows whether the file may be read, as in GNU. A named pipe is not opened, since
+that would wait for its writer.
+
+```ken
+proc name_seen (follower : Follower) (name : Bytes) : HostIO APartial NameSeen visits [FS] =
+  match follower {
+    MkFollower cap _ _ _ _ _ ↦
+      match name {
+        b"" ↦ host_pure APartial NameSeen (Unreachable IOError.NotFound);
+        _ ↦
+          host_bind
+            APartial
+            (Result FileError FileMetadata)
+            NameSeen
+            (host_fs APartial (Result FileError FileMetadata) (file_metadata APartial cap name))
+            (λentry.
+              match entry {
+                Err (MkFileError _ _ cause) ↦ host_pure APartial NameSeen (Unreachable cause);
+                Ok metadata ↦
+                  match is_fifo (metadata_kind metadata) {
+                    True ↦ host_pure APartial NameSeen NotAFile;
+                    False ↦ opened_to_see cap name
+                  }
+              })
+      }
+  }
+
+fn is_fifo (kind : FileKind) : Bool =
+  match kind {
+    FileKind.KFifo ↦ True;
+    FileKind.KFile ↦ False;
+    FileKind.KDirectory ↦ False;
+    FileKind.KSocket ↦ False;
+    FileKind.KBlockDevice ↦ False;
+    FileKind.KCharDevice ↦ False;
+    FileKind.KSymlink ↦ False;
+    FileKind.KOther ↦ False
+  }
+
+proc opened_to_see (cap : Cap APartial) (name : Bytes) : HostIO APartial NameSeen visits [FS] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult NameSeen NameSeen))
+    NameSeen
+    (withResource
+      APartial
+      NameSeen
+      NameSeen
+      cap
+      name
+      ResourceOpenMode.ResourceRead
+      (λfile.
+        resource_as_error
+          APartial
+          NameSeen
+          (host_bind
+            APartial
+            (Result ResourceError FileMetadata)
+            NameSeen
+            (resourceMetadata APartial file)
+            (λdescribed.
+              host_pure
+                APartial
+                NameSeen
+                (match file_identity described {
+                  None ↦ NotAFile;
+                  Some found ↦ LeadsTo found
+                })))))
+    (λdone.
+      host_pure
+        APartial
+        NameSeen
+        (match done {
+          Err (MkFileError _ _ cause) ↦ Unreachable cause;
+          Ok bracket ↦
+            match resource_bracket_end NameSeen bracket {
+              ResourceReleased seen ↦ seen;
+              ResourceUnreleased seen _ ↦ seen;
+              ResourceNoValue _ ↦ NotAFile
+            }
+        }))
+
+proc look_at
+      (follower : Follower)
+      (has_room : Bool)
+      (round : Round)
+      (name : Bytes)
+      (file : Resource ResourceKind.FsHandle)
+      (held : Identity)
+      (at : Position)
+    : HostIO APartial (Turn Round Answer)
+    visits [FS, Console] =
+  match follower {
+    MkFollower _ _ _ way _ _ ↦
+      host_bind
+        APartial
+        NameSeen
+        (Turn Round Answer)
+        (match way {
+          ByDescriptor ↦ host_pure APartial NameSeen (LeadsTo held);
+          ByName ↦ name_seen follower name
+        })
+        (λseen.
+          host_bind
+            APartial
+            (Result ResourceError FileMetadata)
+            (Turn Round Answer)
+            (resourceMetadata APartial file)
+            (λdescribed.
+              let size : Int =
+                size_now at described
+              in
+                act_on
+                  follower
+                  has_room
+                  name
+                  file
+                  held
+                  size
+                  (one_look way held at size seen)
+                  (offset_of at)
+                  round))
+  }
+
+fn offset_of (at : Position) : Int =
+  match at {
+    MkPosition offset _ ↦ offset
+  }
+
+-- A file that does not tell its size has not changed.
+fn size_now (at : Position) (described : Result ResourceError FileMetadata) : Int =
+  match described {
+    Ok metadata ↦ metadata_size metadata;
+    Err _ ↦
+      match at {
+        MkPosition _ seen ↦ seen
+      }
+  }
+
+-- Does the acts of one look in turn.
+proc act_on
+      (follower : Follower)
+      (has_room : Bool)
+      (name : Bytes)
+      (file : Resource ResourceKind.FsHandle)
+      (held : Identity)
+      (size : Int)
+      (acts : List Act)
+      (offset : Int)
+      (round : Round)
+    : HostIO APartial (Turn Round Answer)
+    visits [FS, Console] =
+  match round {
+    MkRound past later last progress moved busy ↦
+      match acts {
+        Nil ↦
+          look_again (after_name round (Opened file held (MkPosition offset size)) progress);
+        Cons act more ↦
+          match act {
+            SayTruncated ↦
+              host_bind
+                APartial
+                Settled
+                (Turn Round Answer)
+                (said
+                  (bytes_concat (shell_escape_operand_bytes name) b": file truncated")
+                  GivenUp
+                  progress)
+                (λsettled.
+                  match settled {
+                    RunOver code ↦ look_ends (Ended code);
+                    MkSettled _ next ↦
+                      act_on
+                        follower
+                        has_room
+                        name
+                        file
+                        held
+                        size
+                        more
+                        offset
+                        (MkRound past later last next moved busy)
+                  });
+            WriteFrom start ↦
+              host_bind
+                APartial
+                NowWritten
+                (Turn Round Answer)
+                (write_from follower name file start (place past) last progress)
+                (λwritten.
+                  match written {
+                    WritingOver code ↦ look_ends (Ended code);
+                    MkWrittenTo next_last next reached ↦
+                      act_on
+                        follower
+                        has_room
+                        name
+                        file
+                        held
+                        size
+                        more
+                        reached
+                        (MkRound past later next_last next moved busy)
+                  });
+            GoOver ↦
+              host_bind
+                APartial
+                (Result ResourceError Unit)
+                (Turn Round Answer)
+                (release APartial file)
+                (λ_. open_soon has_room (in_place round (Away Replaced)));
+            LeaveFolder ↦ settle round (closed_folder follower name progress file);
+            LeaveLost cause ↦
+              host_bind
+                APartial
+                (Result ResourceError Unit)
+                (Turn Round Answer)
+                (release APartial file)
+                (λ_. settle round (lost follower name progress cause))
+          }
+      }
+  }
+
+-- The same round, with a new state for the name that is looked at.
+fn in_place (round : Round) (state : State) : Round =
+  match round {
+    MkRound past later last progress moved busy ↦
+      match later {
+        Nil ↦ round;
+        Cons watch rest ↦
+          match watch {
+            MkWatch name _ ↦
+              MkRound past (Cons Watch (MkWatch name state) rest) last progress moved busy
+          }
+      }
+  }
+
+fn place (past : List Watch) : Int =
+  match past {
+    Nil ↦ 0;
+    Cons _ more ↦ add_int (place more) 1
+  }
+
+-- The place written last, what was written, and the offset after it. Or the run is over.
+data NowWritten = MkWrittenTo Int Progress Int | WritingOver ExitCode
+
+-- Writes a file from an offset to its end. There is a header only if there is text, and
+-- another name was written last.
+proc write_from
+      (follower : Follower)
+      (name : Bytes)
+      (file : Resource ResourceKind.FsHandle)
+      (start : Int)
+      (here : Int)
+      (last : Int)
+      (progress : Progress)
+    : HostIO APartial NowWritten
+    visits [FS, Console] =
+  match follower {
+    MkFollower _ buffer plan _ _ _ ↦
+      host_bind
+        APartial
+        InputChunk
+        NowWritten
+        (read_file file buffer start)
+        (λobserved.
+          match observed {
+            InputEnd ↦ host_pure APartial NowWritten (MkWrittenTo last progress start);
+            InputFailed e ↦ not_written name (resource_reason e) last progress start;
+            InputOctets chunk ↦
+              match progress {
+                MkProgress headed fine output ↦
+                  let headers : Bool =
+                    bool_and (has_headers plan) (bool_not (eq_int here last))
+                  in
+                    host_bind
+                      APartial
+                      (Result Halt Output)
+                      NowWritten
+                      (put
+                        (match headers {
+                          True ↦ bytes_concat (header headed name) chunk;
+                          False ↦ chunk
+                        })
+                        (counted_anew output))
+                      (λsent.
+                        match sent {
+                          Err halt ↦ writing_over (give_up halt);
+                          Ok next ↦
+                            host_bind
+                              APartial
+                              Copied
+                              NowWritten
+                              (copy
+                                EachOctet
+                                (read_file file buffer)
+                                SkipNone
+                                (add_int start (bytes_length chunk))
+                                next)
+                              (all_written name here (bool_or headed headers) fine)
+                        })
+              }
+          })
+  }
+
+fn has_headers (plan : Plan) : Bool =
+  match plan {
+    MkPlan _ _ headers _ ↦ headers
+  }
+
+-- What earlier looks wrote is out of the way.
+fn counted_anew (output : Output) : Output =
+  match output {
+    MkOutput _ lost ↦ MkOutput 0 lost
+  }
+
+proc all_written
+      (name : Bytes) (here : Int) (headed : Bool) (fine : Bool) (copied : Copied)
+    : HostIO APartial NowWritten
+    visits [Console] =
+  match copied {
+    CopyHalted halt ↦ writing_over (give_up halt);
+    MkCopied output problem reached ↦
+      let next : Progress =
+        MkProgress headed fine output
+      in
+        match has_lost output {
+          True ↦ writing_over (finish False output);
+          False ↦
+            match problem {
+              None ↦ host_pure APartial NowWritten (MkWrittenTo here next reached);
+              Some why ↦ not_written name why here next reached
+            }
+        }
+  }
+
+proc writing_over
+      (ending : HostIO APartial ExitCode)
+    : HostIO APartial NowWritten
+    visits [Console] =
+  host_bind
+    APartial
+    ExitCode
+    NowWritten
+    ending
+    (λcode. host_pure APartial NowWritten (WritingOver code))
+
+proc not_written
+      (name : Bytes) (why : Bytes) (last : Int) (progress : Progress) (reached : Int)
+    : HostIO APartial NowWritten
+    visits [Console] =
+  host_bind
+    APartial
+    Settled
+    NowWritten
+    (said (cannot_read name why) GivenUp progress)
+    (λsettled.
+      host_pure
+        APartial
+        NowWritten
+        (match settled {
+          RunOver code ↦ WritingOver code;
+          MkSettled _ next ↦ MkWrittenTo last next reached
+        }))
+```
+
+### Between two looks
+
+After the first look, in which the names were opened, the tool looks again at
+once, as GNU does.
+
+```ken
+proc end_look
+      (follower : Follower)
+      (has_room : Bool)
+      (watches : List Watch)
+      (last : Int)
+      (progress : Progress)
+      (moved : Bool)
+      (busy : Bool)
+    : HostIO APartial (Turn Round Answer)
+    visits [Console, Clock] =
+  match follower {
+    MkFollower _ _ _ way retry interval ↦
+      match any_left retry watches {
+        False ↦
+          host_bind
+            APartial
+            ExitCode
+            (Turn Round Answer)
+            (complain b"no files remaining")
+            (λcode. look_ends (Ended code));
+        True ↦
+          let next : Round =
+            MkRound (Nil Watch) watches last progress moved False
+          in
+            match may_close way moved busy has_room {
+              True ↦ look_ends (CloseAll next);
+              False ↦
+                match is_first_look moved busy {
+                  True ↦ look_again next;
+                  False ↦
+                    host_bind
+                      APartial
+                      Unit
+                      (Turn Round Answer)
+                      (sleep_for interval)
+                      (λ_. look_again next)
+                }
+            }
+      }
+  }
+
+fn any_left (retry : Bool) (watches : List Watch) : Bool =
+  match watches {
+    Nil ↦ False;
+    Cons watch rest ↦
+      match watch {
+        MkWatch _ state ↦
+          bool_or
+            (match state {
+              Opened _ _ _ ↦ True;
+              Away _ ↦ retry;
+              Unopened ↦ True;
+              Shut _ _ ↦ True;
+              GivenUp ↦ False
+            })
+            (any_left retry rest)
+      }
+  }
+
+-- Whether to close all files after this look and open them again.
+fn may_close (way : FollowWay) (moved : Bool) (busy : Bool) (has_room : Bool) : Bool =
+  match way {
+    ByDescriptor ↦ False;
+    ByName ↦ bool_and moved (bool_not (bool_and busy has_room))
+  }
+
+proc sleep_for (interval : Int) : HostIO APartial Unit visits [Clock] =
+  host_bind
+    APartial
+    MonotonicInstant
+    Unit
+    (host_clock APartial MonotonicInstant monotonic_now)
+    (λnow.
+      match now {
+        MonotonicInstant.MkMonotonicInstant reading ↦
+          host_clock
+            APartial
+            Unit
+            (sleep_until
+              (Deadline.MkDeadline
+                (MonotonicInstant.MkMonotonicInstant
+                  (at_most last_moment (add_int reading interval)))))
+      })
+
+-- 2^64 - 1, the last moment to which the clock can sleep.
+const last_moment : Int = 18446744073709551615
 ```
 
 ## Output and messages
@@ -3564,18 +5361,41 @@ fn around (before : Bytes) (text : Bytes) (after_it : Bytes) : Bytes =
 - **0:** The wanted part of every operand was written, or `--help` or `--version` was
   printed.
 - **1:** An option was refused, an operand could not be opened or read, or
-  standard output refused a write.
+  standard output refused a write. Or the tool followed, and no file was left to
+  follow.
 
-These are GNU's codes.
+These are GNU's codes. A run that follows does not end by itself with 0.
 
 ## Divergences from GNU
 
-Measured against coreutils 9.7 with `LC_ALL=C`. All but the last two have test
-rows:
+Measured against coreutils 9.7 with `LC_ALL=C`, and with `---disable-inotify` for the
+options that follow. All have test rows, but for the last two and where it says so:
 
-- **Following a file.** `-f`, `-F` and `--follow` are read and checked, and then
-  the run ends with `following a file is not supported` and exit 1. No file is
-  opened.
+- **Following standard input.** With `-f` it is written to its end, and then
+  `cannot follow standard input; giving up on this name` is printed. GNU follows
+  it if it is a file, and ends quietly with exit 0 if it is a pipe. Ken's host
+  cannot yet tell the two apart. `RT-CONSOLE-STANDARD-INPUT-METADATA` brings
+  that.
+- **`--pid` with an option that follows** is refused, unless a PID is 0. GNU
+  goes on until the process has ended. Ken's host cannot yet ask whether a
+  process still runs.
+- **A lost write while following** ends the run with the message for it and exit
+  1. GNU goes on after some of them.
+- **When a name is looked at.** GNU, without inotify, looks at a name only after
+  several looks in which its file did not change. This tool looks at it every
+  time. So it goes over to a new file sooner, and what is written to the old
+  file after that is not written out. If another file grew in the same look, the
+  order of the two can differ.
+- **Events between two looks.** What is over before the tool looks again is not
+  reported. GNU with inotify may see it.
+- **A named pipe that takes a followed name** is reported as an untailable file,
+  since opening it would wait for its writer. GNU follows it.
+- **Closing and opening again.** After a file was replaced, the tool closes the
+  other files and opens them again. If one is written to and then replaced
+  between its last look and that moment, those octets are lost. A test cannot
+  reach that moment, so this has no row.
+- **A folder and `-c N` on tmpfs.** GNU goes on after a folder there, and ends
+  the run on ext4. This tool always ends it. The rows were measured on ext4.
 - **Exactly 4096 octets that are lost at once** are reported at once. GNU does
   that too when they are the text of one operand and nothing came before. When
   they include a header or a second operand, it says `write error` at the end.
@@ -3595,6 +5415,10 @@ rows:
   `Capability denied`. GNU follows them.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits 1. Neither prints anything.
+- **A reader that goes while nothing is written.** GNU looks at a pipe that it
+  writes to, and ends as soon as nobody reads it. Ken's host cannot ask that, so
+  the tool learns it at its next write. After `tail -f f | head -n 1` it goes on
+  until `f` changes.
 - **A named pipe** prints `error reading 'p': Illegal seek`, because a file is
   read at an offset. GNU reads it. Standard input may be a pipe.
 - **Closed standard streams.** A closed standard input is empty and a closed
@@ -3606,8 +5430,9 @@ rows:
 - **Sizes out of reach.** After `2^54` reads the tool prints `File too large`
   and exits 1. No file is that long, since a full read has 4096 octets and a
   file has fewer than 2^63. A pipe can give one octet at a time, and then a read
-  takes about 5 ms, so the end is about three million years away. That is why
-  this one has no row.
+  takes about 5 ms, so the end is about three million years away. A tool that
+  follows ends in the same way after as many steps, with one for each name and
+  one more in every look. That is why this one has no row.
 
 ## Time and memory
 
@@ -3635,6 +5460,22 @@ hold the last N lines, and `-c N` of a file scans none. From a pipe, the blocks
 that are held are scanned again each time they have doubled, and once at the
 end.
 
+While the tool follows, a look takes this much processor time, with the same
+debug build:
+
+| Files | `-F`, nothing changed |
+|---:|---:|
+| 1 | 24 ms |
+| 4 | 84 ms |
+| 16 | 380 ms |
+
+The memory does not grow with the looks, but for a few levels of the loop, at
+most 54, and for one thing: the interpreter keeps 32 octets for each operation
+on a name, and a look at a name makes two. So `-F` and `--follow=name` keep 64
+octets for each file and look, about 5.5 MB a day for each file at one look a
+second. `RT-INTERP-ONE-ROOT-PER-CAPABILITY` repairs that and takes these
+sentences out.
+
 ## Authoring findings
 
 - **`Data.Text.Lines` serves `-n N` only.** Its `tail_step` ends a line at an
@@ -3646,19 +5487,32 @@ end.
   `Int` and none for `add_int` or `sub_int`. So the laws here compare how often
   a count was lowered and never the counts, and that `-c N` of a file starts at
   its size less N is not proved.
-- **Three loops are written out.** `repeat_turns` takes a state and a result
-  type, so the state of each loop needs a type of its own.
+- **`repeat_growing` is written here.** `repeat_turns` puts all its 54 levels
+  around every step. One look at one file took 51 ms with it and takes 24 ms
+  with this loop, 16 files took 857 ms and take 380 ms, and copying 4 MiB took
+  91 s and takes 86 s. A copy of 64 KiB takes the same with both.
+- **A file can be held only inside a function.** `withResource` closes files in
+  the reverse order, so a file that is replaced cannot make room for its
+  successor while others stay open. That is why the tool opens files inside
+  files and goes back at times. Each level costs about 0.1 ms for each operation
+  in it.
+- **`old` is a keyword.** A parameter of that name is refused with
+  `expected Eq, found LParen`, which does not say so.
+- **No number literal in a type.** A law that needs the offset 0 names a
+  constant for it, here `file_start`.
 - **Copied code.** The option loop, the numbers and the messages follow
   `examples/head`, and the environment `examples/uniq`. No catalog package holds
   an option parser.
 - **There is no native program.** `ken native-build` checks the tool, and after
-  about four minutes of processor time it refuses:
+  about eight minutes of processor time it refuses:
 
   ```text
   error[E0079]: ken native-build: unsupported checked-core expression lowering
-  for decl:native-program::tail_each [host_computation_as_data]: the call at
-  checked path [...] performs a HostIO computation where it is built; native code
-  cannot keep the computation as data
+  for decl:native-program::repeat_more [host_answer_member_not_performed]:
+  decl:native-program::Capability::System::IO::repeat_turns requires a
+  host-lowered closure at formal parameter 4
   ```
 
-  The tool runs in the interpreter and makes no native claim.
+  The loop hands its own step on to `repeat_turns`. Before the tool had this
+  loop and followed files, the build was refused with `host_computation_as_data`
+  in `tail_each`. The tool runs in the interpreter and makes no native claim.

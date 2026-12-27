@@ -12,7 +12,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::{CString, OsStr};
 use std::fs::File;
-use std::io::{Seek, SeekFrom, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::PermissionsExt;
@@ -21,8 +21,14 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+use ken_elaborator::capabilities;
 use ken_elaborator::modules::{discover_source_path, SourcePathKind};
 use ken_elaborator::{ElabEnv, ElabResult};
+use ken_interp::eval::{
+    CapabilityDenied, ConsoleStream, FsOpKind, FsTarget, HostCreatePolicy, HostFileMetadata,
+    HostHandler, HostRead, PosixHost, Resolution, ResolveError,
+};
+use num_bigint::BigInt;
 
 // Counts the memory that this process holds, so that a row can tell what its run held
 // at most. Resident memory also counts what the allocator keeps for later use.
@@ -76,6 +82,9 @@ const BLOCK: usize = 4096;
 
 const ROWS: &str = include_str!("fixtures/coreutils_tail/gnu.txt");
 
+/// The same for a `tail` that follows, in GNU's way of looking at the files in turn.
+const FOLLOW_ROWS: &str = include_str!("fixtures/coreutils_tail/follow.txt");
+
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/tail/tail.ken.md")
 }
@@ -115,6 +124,12 @@ struct Row {
     stdout: Stdout,
     /// Where the row runs, if not in the folder of its table.
     folder: Option<PathBuf>,
+    /// What makes the files of a row that runs in a new folder.
+    setup: Option<String>,
+    /// What is done while the tool follows.
+    steps: Vec<String>,
+    after_the_name: Option<String>,
+    turns: Option<(usize, bool)>,
     output: Vec<u8>,
     errors: Vec<u8>,
     exit: i32,
@@ -135,6 +150,10 @@ impl Row {
             stdin: Stdin::File(Vec::new(), 0),
             stdout: Stdout::Kept,
             folder: None,
+            setup: None,
+            steps: Vec::new(),
+            after_the_name: None,
+            turns: None,
             output: Vec::new(),
             errors: Vec::new(),
             exit: 0,
@@ -158,6 +177,20 @@ impl Row {
 
     fn reads(mut self, stdin: Stdin) -> Row {
         self.stdin = stdin;
+        self
+    }
+
+    /// The row runs in a new folder that `setup` fills, and `steps` are made while it runs.
+    fn with(mut self, setup: &str, steps: &[&str]) -> Row {
+        self.setup = Some(setup.to_owned());
+        self.steps = steps.iter().map(|step| step.to_string()).collect();
+        self
+    }
+
+    /// Lines on stderr that do not end the run.
+    fn says(mut self, lines: &[&str]) -> Row {
+        self = self.fails(lines);
+        self.exit = RUNS;
         self
     }
 
@@ -229,11 +262,12 @@ fn stdin_of(text: &str) -> Stdin {
 /// The rows of the fixture, in order. Below a line `$ ARGUMENTS` come what differs from
 /// the usual surroundings, the output and the exit code. In the output `| TEXT` is a
 /// line, `|- TEXT` one without its newline, and `# A B` are the numbers from A to B.
-/// `! TEXT` is a line on stderr.
-fn gnu_rows() -> Vec<Row> {
+/// `! TEXT` is a line on stderr. `+ SETUP` and `> STEP` are for `sh`, and `runs` means that
+/// the tool did not end.
+fn gnu_rows(text: &'static str) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut group = "";
-    for line in ROWS.lines() {
+    for line in text.lines() {
         let (mark, text) = line.split_once(' ').unwrap_or((line, ""));
         match mark {
             "" | "file" | "link" => continue,
@@ -259,7 +293,10 @@ fn gnu_rows() -> Vec<Row> {
             "|-" => row.output.extend(unescaped(text)),
             "#" => row.output.extend(counted(text)),
             "!" => row.errors.extend([&unescaped(text)[..], b"\n"].concat()),
+            "+" => row.setup = Some(text.to_owned()),
+            ">" => row.steps.push(text.to_owned()),
             "exit" => row.exit = text.parse().unwrap(),
+            "runs" => row.exit = RUNS,
             other => panic!("mark {other}"),
         }
     }
@@ -286,19 +323,272 @@ fn folder() -> tempfile::TempDir {
 
 type Program = (ElabEnv, Vec<ElabResult>);
 
-/// Checks the tool the way `ken run` does.
-fn checked_tool() -> Program {
+/// The text of the tool and the catalog that `ken run` finds for it.
+fn source_and_roots() -> (String, Vec<PathBuf>) {
     let found = discover_source_path(&tool()).expect("the tool exists");
     let source = std::fs::read_to_string(&found.canonical).expect("read the tool");
     let SourcePathKind::Isolated(root) = found.kind else {
         panic!("the tool is not a catalog package");
     };
-    let roots: Vec<PathBuf> = root.into_iter().collect();
+    (source, root.into_iter().collect())
+}
+
+/// Checks the tool the way `ken run` does.
+fn checked_tool() -> Program {
+    let (source, roots) = source_and_roots();
     let mut env = ElabEnv::new().expect("elaborator starts");
     let results = env
         .elaborate_isolated_ken_md_file_strict_v1(&roots, &source)
         .unwrap_or_else(|error| panic!("the tool does not check: {error:?}"));
     (env, results)
+}
+
+/// The host of a row that follows. It does not sleep. When the tool wants to, the row's
+/// next step is made, and so the tool looks again right after it. After each step the tool
+/// gets `LOOKS` looks, so that it also looks when nothing has changed. After the last
+/// step's looks the row is over.
+struct ScriptedHost {
+    posix: PosixHost,
+    steps: std::vec::IntoIter<String>,
+    /// A step to make in the same look as the first of `steps`, after the tool has asked
+    /// what the name leads to.
+    after_the_name: Option<String>,
+    stepped: bool,
+    sleeps: usize,
+    now: BigInt,
+    /// Where the row leaves what it found, for the parent.
+    kept: PathBuf,
+    /// Look this often instead of making steps, and whether to add a line to `f` each time.
+    turns: Option<(usize, bool)>,
+    least: [usize; 2],
+}
+
+const LOOKS: usize = 3;
+
+/// The exit code of a row whose tool still ran after its last step. The host ends it.
+const RUNS: i32 = -1;
+
+/// Runs a step of a row, which this file or the fixture spells out. It names files in the
+/// row's own folder only.
+fn shell(step: &str, folder: Option<&Path>) {
+    let mut command = Command::new("sh");
+    command.args(["-c", step]).stdin(Stdio::null());
+    command.stdout(Stdio::null());
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    assert!(command.status().expect("run sh").success(), "{step}");
+}
+
+impl ScriptedHost {
+    fn new(row: &Row, kept: PathBuf) -> ScriptedHost {
+        ScriptedHost {
+            posix: PosixHost::new(),
+            steps: row.steps.clone().into_iter(),
+            after_the_name: row.after_the_name.clone(),
+            stepped: false,
+            sleeps: 0,
+            now: BigInt::from(0),
+            kept,
+            turns: row.turns,
+            least: [usize::MAX; 2],
+        }
+    }
+
+    fn end(&self) -> ! {
+        std::fs::write(self.kept.join("code"), RUNS.to_string()).unwrap();
+        // SAFETY: this is a forked child, which `_exit` ends at once. What the tool wrote
+        // and did not get out is lost, as it is for a tool that a signal ends.
+        unsafe { libc::_exit(0) }
+    }
+
+    /// Takes the least memory held in the looks up to a tenth of all, and in the last half.
+    fn take_turn(&mut self, turns: usize, grows: bool) {
+        for (window, last) in [turns / 10, turns].into_iter().enumerate() {
+            if self.sleeps > last / 2 && self.sleeps <= last {
+                self.least[window] = self.least[window].min(HELD.load(Relaxed));
+            }
+        }
+        if self.sleeps == turns {
+            let [early, late] = self.least;
+            std::fs::write(self.kept.join("least"), format!("{early} {late}")).unwrap();
+            self.end();
+        }
+        if grows {
+            let mut file = File::options().append(true).open("f").unwrap();
+            file.write_all(b"a line of thirty-two octets, ok\n")
+                .unwrap();
+        }
+    }
+}
+
+impl HostHandler for ScriptedHost {
+    type Handle = <PosixHost as HostHandler>::Handle;
+
+    fn clock_monotonic_now(&mut self) -> BigInt {
+        self.now = self.posix.clock_monotonic_now();
+        self.now.clone()
+    }
+
+    fn clock_sleep_until(&mut self, deadline: BigInt) {
+        self.sleeps += 1;
+        if let Some((turns, grows)) = self.turns {
+            return self.take_turn(turns, grows);
+        }
+        if self.sleeps == 1 {
+            let interval = &deadline - &self.now;
+            std::fs::write(self.kept.join("interval"), format!("{interval} {deadline}")).unwrap();
+        }
+        if self.sleeps % LOOKS == 1 {
+            match self.steps.next() {
+                Some(step) => shell(&step, None),
+                None => self.end(),
+            }
+            self.stepped = true;
+        }
+    }
+
+    fn mint_fs_cap(&self, authority: capabilities::Authority) -> capabilities::Cap {
+        self.posix.mint_fs_cap(authority)
+    }
+
+    fn mint_fs_cap_for_root(
+        &self,
+        authority: capabilities::Authority,
+        root: &capabilities::FsRootSpec,
+        symlink: capabilities::SymlinkPolicy,
+        effective_uid: ken_host::EffectiveUidSnapshotV1,
+    ) -> io::Result<capabilities::Cap> {
+        self.posix
+            .mint_fs_cap_for_root(authority, root, symlink, effective_uid)
+    }
+
+    fn console_read(&mut self, stream: ConsoleStream, limit: usize) -> io::Result<HostRead> {
+        self.posix.console_read(stream, limit)
+    }
+
+    fn console_write(&mut self, stream: ConsoleStream, bytes: &[u8]) -> io::Result<()> {
+        self.posix.console_write(stream, bytes)
+    }
+
+    fn console_finish_line(&mut self, stream: ConsoleStream) -> io::Result<()> {
+        self.posix.console_finish_line(stream)
+    }
+
+    fn console_flush(&mut self, stream: ConsoleStream) -> io::Result<()> {
+        self.posix.console_flush(stream)
+    }
+
+    fn console_is_terminal(&mut self, stream: ConsoleStream) -> bool {
+        self.posix.console_is_terminal(stream)
+    }
+
+    fn clock_wall_now(&mut self) -> BigInt {
+        self.posix.clock_wall_now()
+    }
+
+    fn entropy_random_bytes(&mut self, count: u64) -> io::Result<Vec<u8>> {
+        self.posix.entropy_random_bytes(count)
+    }
+
+    fn fs_denied(&mut self, denial: CapabilityDenied) {
+        self.posix.fs_denied(denial)
+    }
+
+    fn fs_after_resolve(&mut self) {
+        self.posix.fs_after_resolve()
+    }
+
+    fn fs_resolve(
+        &mut self,
+        root: &capabilities::FsHandle,
+        target: &FsTarget,
+        op: FsOpKind,
+        last: ken_host::LastLinkV1,
+        symlink: capabilities::SymlinkPolicy,
+    ) -> Result<Resolution<Self::Handle>, ResolveError> {
+        self.posix.fs_resolve(root, target, op, last, symlink)
+    }
+
+    fn fs_read_at(&mut self, handle: &Self::Handle) -> io::Result<Vec<u8>> {
+        self.posix.fs_read_at(handle)
+    }
+
+    fn fs_write_at(
+        &mut self,
+        handle: &Self::Handle,
+        policy: HostCreatePolicy,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        self.posix.fs_write_at(handle, policy, bytes)
+    }
+
+    fn fs_create_file_at(
+        &mut self,
+        parent: &Self::Handle,
+        leaf: &[u8],
+        policy: HostCreatePolicy,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        self.posix.fs_create_file_at(parent, leaf, policy, bytes)
+    }
+
+    fn fs_append_at(&mut self, handle: &Self::Handle, bytes: &[u8]) -> io::Result<()> {
+        self.posix.fs_append_at(handle, bytes)
+    }
+
+    fn fs_create_append_at(
+        &mut self,
+        parent: &Self::Handle,
+        leaf: &[u8],
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        self.posix.fs_create_append_at(parent, leaf, bytes)
+    }
+
+    fn fs_metadata_at(&mut self, handle: &Self::Handle) -> io::Result<HostFileMetadata> {
+        let seen = self.posix.fs_metadata_at(handle);
+        if let Some(step) = self.after_the_name.take_if(|_| self.stepped) {
+            shell(&step, None);
+        }
+        seen
+    }
+
+    fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
+        self.posix.fs_create_directory_at(parent, leaf)
+    }
+
+    fn fs_remove_file_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
+        self.posix.fs_remove_file_at(parent, leaf)
+    }
+
+    fn fs_remove_directory_at(
+        &mut self,
+        parent: &Self::Handle,
+        leaf: &[u8],
+        recursive: bool,
+    ) -> io::Result<()> {
+        self.posix.fs_remove_directory_at(parent, leaf, recursive)
+    }
+
+    fn fs_rename_at(
+        &mut self,
+        from_parent: &Self::Handle,
+        from_leaf: &[u8],
+        to_parent: &Self::Handle,
+        to_leaf: &[u8],
+    ) -> io::Result<()> {
+        self.posix
+            .fs_rename_at(from_parent, from_leaf, to_parent, to_leaf)
+    }
+
+    fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()> {
+        self.posix.fs_change_mode_at(handle, mode)
+    }
+
+    fn fs_probe_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
+        self.posix.fs_probe_directory_at(parent, leaf)
+    }
 }
 
 /// Runs `main` of the checked program in this forked child, in `dir`, with `streams`
@@ -311,6 +601,7 @@ fn run_row(
     row: &Row,
     dir: &Path,
     streams: [File; 3],
+    kept: &Path,
 ) -> Result<(i32, usize), String> {
     let (env, results) = program;
     std::env::set_current_dir(dir).map_err(|error| error.to_string())?;
@@ -334,13 +625,32 @@ fn run_row(
     .into_iter()
     .flatten()
     .collect();
+    let mut host = ScriptedHost::new(row, kept.to_owned());
+    if row.turns.is_some() {
+        // Without a record of what is done, which would grow with the turns.
+        drop((env, results));
+        let (source, roots) = source_and_roots();
+        let ran = ken_cli::run_program(
+            &source,
+            ken_cli::SourceFormat::LiterateKen,
+            &roots,
+            &row.args,
+            &environment,
+            dir.as_os_str().as_bytes(),
+            &mut host,
+        );
+        return Err(format!(
+            "the run ended: {:?}",
+            ran.map(|end| end.exit_status)
+        ));
+    }
     let seen = ken_cli::run_elaborated_program_effect_observation(
         env,
         results,
         &row.args,
         &environment,
         dir.as_os_str().as_bytes(),
-        &mut ken_interp::PosixHost::new(),
+        &mut host,
     )
     .map_err(|error| format!("run error: {error:?}"))?;
     if let Some(error) = &seen.terminal_error {
@@ -372,6 +682,10 @@ struct Seen {
     failure: String,
     /// What the child measured, if it did.
     memory: Option<Memory>,
+    /// The nanoseconds to the first deadline, and the deadline.
+    interval: String,
+    /// The least memory held in the looks up to a tenth of all, and in the last half.
+    least: Option<(usize, usize)>,
 }
 
 /// Calls `body` on a thread with the stack of `ken run`.
@@ -403,8 +717,7 @@ fn check_tables(name: &str, tables: &[(&Path, &[Row])]) {
         let mut failures = Vec::new();
         for (dir, rows) in tables {
             for row in *rows {
-                let dir = row.folder.as_deref().unwrap_or(dir);
-                failures.extend(difference(row, &run_in_child(&mut program, row, dir)));
+                failures.extend(difference(row, &run_in_place(&mut program, row, dir)));
             }
         }
         eprintln!("{name}: {count} rows: {:?}", started.elapsed());
@@ -413,9 +726,28 @@ fn check_tables(name: &str, tables: &[(&Path, &[Row])]) {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+/// Runs a row in its own folder if it has one, and else in `dir`.
+fn run_in_place(program: &mut Option<Program>, row: &Row, dir: &Path) -> Seen {
+    let Some(setup) = &row.setup else {
+        return run_in_child(program, row, row.folder.as_deref().unwrap_or(dir));
+    };
+    let made = tempfile::tempdir_in("/tmp").unwrap();
+    shell(setup, Some(made.path()));
+    run_in_child(program, row, made.path())
+}
+
+/// The rows of some groups of the fixture for a `tail` that follows.
+fn check_following(name: &str, groups: &[&str]) {
+    let rows: Vec<Row> = gnu_rows(FOLLOW_ROWS)
+        .into_iter()
+        .filter(|row| groups.contains(&row.group))
+        .collect();
+    check_rows(name, Path::new("/"), &rows);
+}
+
 /// The rows of some groups of the fixture.
 fn check_groups(name: &str, groups: &[&str]) {
-    let rows: Vec<Row> = gnu_rows()
+    let rows: Vec<Row> = gnu_rows(ROWS)
         .into_iter()
         .filter(|row| groups.contains(&row.group))
         .collect();
@@ -518,7 +850,7 @@ fn run_in_child(program: &mut Option<Program>, row: &Row, dir: &Path) -> Seen {
         let held = HELD.load(Relaxed);
         MOST.store(held, Relaxed);
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_row(program, row, dir, streams)
+            run_row(program, row, dir, streams, kept.path())
         }));
         let most = MOST.load(Relaxed);
         let (name, text) = match ran {
@@ -550,7 +882,9 @@ fn run_in_child(program: &mut Option<Program>, row: &Row, dir: &Path) -> Seen {
         (Stdin::Endless(texts), Some(writer)) => send(writer, texts),
         _ => {}
     }
-    wait_for(child);
+    // The run of many looks checks the tool too.
+    let limit = if row.turns.is_some() { RUN } else { ROW };
+    wait_for(child, limit);
     drop(other_end);
     let read = |name: &str| std::fs::read(at(name)).unwrap_or_default();
     let memory = || {
@@ -567,11 +901,16 @@ fn run_in_child(program: &mut Option<Program>, row: &Row, dir: &Path) -> Seen {
         errors: read("stderr"),
         failure: String::from_utf8_lossy(&read("failure")).into_owned(),
         memory: memory(),
+        interval: String::from_utf8(read("interval")).unwrap(),
+        least: String::from_utf8(read("least"))
+            .unwrap()
+            .split_once(' ')
+            .and_then(|(early, late)| Some((early.parse().ok()?, late.parse().ok()?))),
     }
 }
 
-/// Waits for the child, and kills it after `ROW`.
-fn wait_for(child: libc::pid_t) {
+/// Waits for the child, and kills it after `limit`.
+fn wait_for(child: libc::pid_t, limit: Duration) {
     let started = Instant::now();
     let mut status: libc::c_int = 0;
     loop {
@@ -586,7 +925,7 @@ fn wait_for(child: libc::pid_t) {
             waited == 0 || error.kind() == std::io::ErrorKind::Interrupted,
             "waitpid: {error}"
         );
-        if started.elapsed() > ROW {
+        if started.elapsed() > limit {
             // SAFETY: the child has not been reaped, so the id is still its own.
             unsafe { libc::kill(child, libc::SIGKILL) };
         }
@@ -965,39 +1304,385 @@ With more than one FILE, a header with its name comes before each.\n\
 \x20     --help             print this text\n\
 \x20     --version          print the tool's name\n\
 \n\
-These follow a file as it grows, which this tool does not do yet:\n\
-\x20 -f, --follow[=descriptor|name], -F\n\
-These are read, and matter only when following:\n\
-\x20 --retry, --pid=PID, -s, --sleep-interval=N, --max-unchanged-stats=N\n\
+\x20 -f, --follow[=HOW]     go on writing what is added to each FILE; HOW is\n\
+\x20                        descriptor, the default, or name\n\
+\x20 -F                     --follow=name --retry\n\
+\x20     --retry            look for a FILE again that cannot be opened\n\
+\x20 -s, --sleep-interval=N wait N seconds between two looks, 1 if not given\n\
+\x20     --max-unchanged-stats=N, --pid=PID\n\
+\x20                        are read; following with a PID is refused\n\
 \n\
 N may end in b (512), K (1024), KB (1000), M, MB, and so on for G T P E Z Y R Q.\n\
 ";
 
-/// Promise class: transition sentinel. GNU follows the file after these. The rows retire
-/// with `APP-COREUTILS-TAIL-FOLLOW`.
+/// AC-1. Promise class: normative compatibility vector, as the next ones. `-f`.
 #[test]
-fn following_is_refused_as_stated() {
-    let refused = [
-        "-f g",
-        "-F g",
-        "--follow g",
-        "--follow=descriptor g",
-        "--follow=name g",
-        "--fol=n g",
-        "--follow=d no",
-        "-F -f -",
-        "-f",
-        "-fn1 g",
-        "-1f g",
-        "+2cf g",
-        "-f -n 0 g",
-        "--retry --pid=1 -s 2 --max-unchanged-stats=5 -f g",
+fn following_by_descriptor_matches_gnu() {
+    check_following(
+        "following_by_descriptor_matches_gnu",
+        &["follow descriptor"],
+    );
+}
+
+/// AC-1. `-F`.
+#[test]
+fn following_by_name_and_retry_matches_gnu() {
+    check_following(
+        "following_by_name_and_retry_matches_gnu",
+        &["follow name-and-retry"],
+    );
+}
+
+/// AC-1. `--follow=name`.
+#[test]
+fn following_by_name_matches_gnu() {
+    check_following("following_by_name_matches_gnu", &["follow name"]);
+}
+
+/// AC-1. `--follow=descriptor --retry`.
+#[test]
+fn following_with_retry_matches_gnu() {
+    check_following(
+        "following_with_retry_matches_gnu",
+        &["follow descriptor-and-retry"],
+    );
+}
+
+/// AC-1. The ways to ask for it, and what the second script measured.
+#[test]
+fn ways_to_follow_match_gnu() {
+    check_following(
+        "ways_to_follow_match_gnu",
+        &["follow more", "follow both scripts", "follow lost"],
+    );
+}
+
+/// AC-1. Names that come, go, or lead to another kind of file.
+#[test]
+fn names_that_change_match_gnu() {
+    check_following("names_that_change_match_gnu", &["follow names"]);
+}
+
+/// AC-1. The first part that is written, and the headers.
+#[test]
+fn first_parts_and_headers_match_gnu() {
+    check_following(
+        "first_parts_and_headers_match_gnu",
+        &["follow parts", "follow headers"],
+    );
+}
+
+const TWO_FILES: &str = "printf 'a\\nb\\n' >f; printf 'x\\n' >g; ln f k";
+
+/// AC-2. Promise class: durable invariant.
+///
+/// MEASURED: a file is appended to, another file is moved over its name, and the old file
+/// is appended to through another link, all between two looks. In the second row that
+/// happens once more after the tool has seen where the name leads, and in the third row
+/// only then. In the last two rows a second file is rotated in the same look, and in the
+/// next one. CLAIMED: every octet of an old file comes out, and before any of the new one.
+/// THE GAP: what is written to the old file after its last read is lost, as with GNU.
+#[test]
+fn a_rotated_file_loses_nothing() {
+    let rotate = "echo o1 >>f; echo n1 >h; mv h f; echo o2 >>k";
+    let mut late = Row::new("", "-F f")
+        .gives(b"a\nb\no1\no2\no3\nn1\n")
+        .says(&["'f' has been replaced;  following new file"])
+        .with(TWO_FILES, &[rotate]);
+    late.after_the_name = Some("echo o3 >>k".to_owned());
+    let mut only_late = Row::new("", "-F f")
+        .gives(b"a\nb\no3\nn1\n")
+        .says(&["'f' has been replaced;  following new file"])
+        .with(TWO_FILES, &["echo n1 >h; mv h f"]);
+    only_late.after_the_name = late.after_the_name.clone();
+    let both = [
+        "'f' has been replaced;  following new file",
+        "'g' has been replaced;  following new file",
     ];
-    let row = |args| Row::new("", args).fails(&["following a file is not supported"]);
+    let files = format!("{TWO_FILES}; ln g m");
+    let second = "echo p1 >>g; echo q1 >i; mv i g; echo p2 >>m";
+    let rows = [
+        Row::new("", "-F f")
+            .gives(b"a\nb\no1\no2\nn1\n")
+            .says(&both[..1])
+            .with(TWO_FILES, &[rotate]),
+        late,
+        only_late,
+        Row::new("", "-F -q f g")
+            .gives(b"a\nb\nx\no1\no2\nn1\np1\np2\nq1\nend\n")
+            .says(&both)
+            .with(&files, &[&format!("{rotate}; {second}"), "echo end >>f"]),
+        Row::new("", "-F -q f g")
+            .gives(b"a\nb\nx\no1\no2\nn1\np1\np2\nq1\nend\n")
+            .says(&both)
+            .with(&files, &[rotate, second, "echo end >>f"]),
+    ];
+    check_rows("a_rotated_file_loses_nothing", Path::new("/"), &rows);
+}
+
+/// Promise class: durable invariant.
+///
+/// MEASURED: three files, each replaced again and again in turn, more often than there may
+/// be levels of open files, and one of them appended to in between. CLAIMED: the tool gets
+/// back to few levels without printing or losing anything. THE GAP: how many levels there
+/// are is not seen here; the time of a look on the page is.
+#[test]
+fn many_replacements_match() {
+    let (mut steps, mut output, mut says) = (Vec::new(), b"a\nx\ny\n".to_vec(), Vec::new());
+    for turn in 0..12 {
+        let name = ["f", "g", "h"][turn % 3];
+        steps.push(format!(
+            "echo {turn} >i; mv i {name}; echo k{turn} >>{name}"
+        ));
+        output.extend(format!("{turn}\nk{turn}\n").bytes());
+        says.push(format!("'{name}' has been replaced;  following new file"));
+    }
+    let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
+    let says: Vec<&str> = says.iter().map(String::as_str).collect();
+    // All three in one step, which leaves no quiet look in between.
+    let at_once = steps.join("; ");
+    let last = "'f' 'g' 'h'"
+        .split(' ')
+        .map(|name| format!("{name} has been replaced;  following new file"));
+    let last: Vec<String> = last.collect();
+    let last: Vec<&str> = last.iter().map(String::as_str).collect();
+    let setup = "echo a >f; echo x >g; echo y >h";
+    let rows = [
+        Row::new("", "-F -q f g h")
+            .gives(&output)
+            .says(&says)
+            .with(setup, &steps),
+        Row::new("", "-F -q f g h")
+            .gives(b"a\nx\ny\n9\nk9\n10\nk10\n11\nk11\n")
+            .says(&last)
+            .with(setup, &[&at_once]),
+    ];
+    check_rows("many_replacements_match", Path::new("/"), &rows);
+}
+
+const MANY: usize = 2000;
+
+/// How much more memory a run holds after many looks than after few, as octets asked of the
+/// allocator, and how much it wrote. It is the least that it holds in looks 1,001 to 2,000
+/// less the least in looks 101 to 200. The least, since the loop holds more or less by its
+/// place among its levels. `f` gets a line after each look, or does not change.
+fn grown_while_looking(way: &str, grows: bool) -> (usize, usize) {
+    let started = Instant::now();
+    let mut row = Row::new("", &format!("{way} -s 0 f")).with("echo a >f", &[]);
+    row.turns = Some((MANY, grows));
+    // The run checks the tool itself, so the program that is handed over is not used.
+    let mut program = Some((ElabEnv::new().expect("elaborator starts"), Vec::new()));
+    let seen = on_a_large_stack(|| run_in_place(&mut program, &row, Path::new("/")));
+    assert_eq!(seen.exit, Some(RUNS), "{}", seen.failure);
+    let (early, late) = seen.least.expect("the looks were made");
+    eprintln!("{way} {grows}: {:?}: {early} {late}", started.elapsed());
+    (late.saturating_sub(early), seen.output.len())
+}
+
+/// The loop doubles its turns with each level, so ten times as many looks need at most four
+/// levels more. It has 54 at most. A level takes 13.5 KiB, and 16 are allowed. What is kept
+/// for each look, over the 800 looks at least between the two that are compared, would come
+/// to more than this if it took 82 octets.
+const LEVELS: usize = 4 * 16 * 1024;
+
+/// AC-3. Promise class: durable invariant.
+///
+/// MEASURED: `grown_while_looking` for a file that is followed by its descriptor and does
+/// not change. CLAIMED: looking takes no more memory after 2,000 looks than after 200. THE
+/// GAP: the time of a look is on the tool's page, not here.
+#[test]
+fn looking_does_not_add_up() {
+    let (grown, written) = grown_while_looking("-f", false);
+    assert_eq!(written, 2);
+    assert!(grown < LEVELS, "{grown}");
+}
+
+/// AC-3. Promise class: durable invariant.
+///
+/// MEASURED: the same for a file that has grown at each look. CLAIMED: what was written is
+/// not held. THE GAP: as above.
+#[test]
+fn what_was_written_does_not_add_up() {
+    let (grown, written) = grown_while_looking("-f", true);
+    // Each look but the last is followed by a line of 32 octets.
+    assert_eq!(written, 2 + 32 * (MANY - 1));
+    assert!(grown < LEVELS, "{grown}");
+}
+
+/// AC-3. Promise class: transition sentinel. `RT-INTERP-ONE-ROOT-PER-CAPABILITY` takes
+/// `nodes` out.
+///
+/// MEASURED: the same for a file that is followed by name and does not change. CLAIMED: the
+/// tool keeps nothing for a look at a name. The interpreter keeps a node of 32 octets for
+/// each operation that carries the capability, and a look at a name makes two. THE GAP: the
+/// list of nodes doubles its space when it is full, so up to one doubling is allowed.
+#[test]
+fn looking_at_a_name_does_not_add_up() {
+    let (grown, written) = grown_while_looking("-F", false);
+    assert_eq!(written, 2);
+    // A look more for the start, in which the file is opened.
+    let nodes = 32 * (2 * (MANY + 1)).next_power_of_two();
+    assert!(grown < LEVELS + nodes, "{grown}");
+}
+
+/// Promise class: normative compatibility vector. The time to the first deadline.
+#[test]
+fn the_time_between_looks_is_as_asked() {
+    // 2^64 - 1, the last moment of the clock.
+    let last = "18446744073709551615";
+    let rows = [
+        ("-f f", "1000000000"),
+        ("-s 0 -f f", "0"),
+        ("-s .5 -f f", "500000000"),
+        ("-s 1.25e1 -f f", "12500000000"),
+        ("-s 0x1.8p-4 -f f", "93750000"),
+        ("-s 1e-400 -f f", "1"),
+        ("-s 0.0000000011 -f f", "2"),
+        ("-s 1e-999999999999 -f f", "1"),
+        ("-s 0e999999999999 -f f", "0"),
+        ("-s 1e5000 -f f", last),
+        ("-s inf -f f", last),
+        ("-s 2 -s 3 -f f", "3000000000"),
+    ];
+    let failures: Vec<String> = on_a_large_stack(|| {
+        let mut program = Some(checked_tool());
+        let run = |(args, wanted): &(&str, &str)| {
+            let row = Row::new("", args).with("echo a >f", &[]);
+            let seen = run_in_place(&mut program, &row, Path::new("/"));
+            let (interval, deadline) = seen.interval.split_once(' ').unwrap_or_default();
+            let given = if *wanted == last { deadline } else { interval };
+            (given != *wanted).then(|| format!("{args}: {:?} {}", seen.interval, seen.failure))
+        };
+        rows.iter().filter_map(run).collect()
+    });
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// AC-1. Promise class: durable invariant.
+///
+/// MEASURED: `ken run` itself follows a file that grows and is then replaced, with a real
+/// clock. Each step waits for the output that the step before makes. CLAIMED: the text
+/// comes out while the tool runs. THE GAP: the time between two looks is not measured.
+#[test]
+fn ken_run_follows_a_file() {
+    let (dir, kept) = (
+        tempfile::tempdir_in("/tmp").unwrap(),
+        tempfile::tempdir_in("/tmp").unwrap(),
+    );
+    let out = kept.path().join("stdout");
+    shell("printf 'a\\nb' >f", Some(dir.path()));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("run")
+        .arg(tool().canonicalize().unwrap())
+        .args(["--", "-s", "0.1", "-F", "f"])
+        .current_dir(dir.path())
+        .env_remove("RUST_MIN_STACK")
+        .stdin(Stdio::null())
+        .stdout(File::create(&out).unwrap())
+        .stderr(File::create(kept.path().join("stderr")).unwrap())
+        .spawn()
+        .expect("spawn ken run");
+    let started = Instant::now();
+    let mut wait_for_output = |wanted: &[u8]| loop {
+        let given = std::fs::read(&out).unwrap();
+        let ended = child.try_wait().unwrap();
+        if given == wanted && ended.is_none() {
+            break;
+        }
+        if ended.is_some() || started.elapsed() > RUN || !wanted.starts_with(&given) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{ended:?} {:?}", given.escape_ascii().to_string());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    wait_for_output(b"a\nb");
+    shell("printf c >>f", Some(dir.path()));
+    wait_for_output(b"a\nbc");
+    shell("echo d >g; mv g f", Some(dir.path()));
+    wait_for_output(b"a\nbcd\n");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    eprintln!("ken run: {:?} (watchdog {RUN:?})", started.elapsed());
+    let errors = std::fs::read_to_string(kept.path().join("stderr")).unwrap();
+    assert_eq!(errors, "tail: 'f' has been replaced;  following new file\n");
+}
+
+/// Promise class: normative compatibility vector; the tool's own answers while it follows,
+/// each a stated divergence. The comments say what GNU does.
+#[test]
+fn each_divergence_in_following_is_as_stated() {
+    let files = "printf 'a\\nb\\n' >f; printf 'x\\n' >g; ln f k";
+    let stdin = "cannot follow standard input; giving up on this name";
+    let left = "no files remaining";
+    let ended = "following until a process ends is not supported";
+    let rows = [
+        // GNU ends with exit 0 and says nothing.
+        Row::new("", "-f")
+            .reads(Stdin::Pipe(b"1\n2\n".to_vec()))
+            .gives(b"1\n2\n")
+            .fails(&[stdin, left]),
+        // GNU follows it.
+        Row::new("", "-n 1 -f -")
+            .reads(Stdin::File(b"1\n2\n".to_vec(), 0))
+            .gives(b"2\n")
+            .fails(&[stdin, left]),
+        Row::new("", "-n 0 -f")
+            .reads(Stdin::Pipe(b"1\n2\n".to_vec()))
+            .fails(&[stdin, left]),
+        Row::new("", "-f - f")
+            .reads(Stdin::Pipe(b"1\n2\n".to_vec()))
+            .gives(b"==> standard input <==\n1\n2\n\n==> f <==\na\nb\nc\n")
+            .says(&[stdin])
+            .with(files, &["echo c >>f"]),
+        // GNU goes on until the process has ended.
+        Row::new("", "-f --pid=1 f").fails(&[ended]),
+        Row::new("", "-F --pid=1 --pid=2 f").fails(&[ended]),
+        // GNU goes on after some lost writes.
+        Row::new("", "-n 0 -f f")
+            .into(Stdout::Full)
+            .fails(&["write error: No space left on device"])
+            .with(files, &["echo c >>f"]),
+        // GNU ends as soon as nobody reads the pipe. This is seen only at the next write.
+        Row::new("", "-n 0 -f f")
+            .into(Stdout::Gone)
+            .says(&[])
+            .with(files, &[]),
+        Row::new("", "-n 0 -F f")
+            .into(Stdout::Gone)
+            .fails(&[])
+            .with(files, &["echo c >>f"]),
+        // GNU looks at the name only after some looks without a change to the file. So it
+        // writes `o3`, and what the name leads to later.
+        Row::new("", "-F f")
+            .gives(b"a\nb\no1\no2\nx\n")
+            .says(&["'f' has been replaced;  following new file"])
+            .with(files, &["echo o1 >>f; mv g f; echo o2 >>k", "echo o3 >>k"]),
+        // The same, so GNU writes `g` before what has taken the name `f`.
+        Row::new("", "-F -q f g")
+            .gives(b"a\nb\nx\nn\ny\n")
+            .says(&["'f' has been replaced;  following new file"])
+            .with(files, &["echo n >h; mv h f; echo y >>g"]),
+        // A named pipe is not opened. GNU follows it.
+        Row::new("", "-F f")
+            .gives(b"a\nb\n")
+            .says(&["'f' has been replaced with an untailable file"])
+            .with(files, &["mkfifo p; mv p f"]),
+        // GNU follows links that lead out of the folder.
+        Row::new("", "-F f")
+            .gives(b"a\nb\n")
+            .says(&["'f' has become inaccessible: Capability denied"])
+            .with(files, &["ln -sfn /proc/self/comm f"]),
+        // What is over before the next look is not seen, with GNU too.
+        Row::new("", "-F f")
+            .gives(b"a\nb\nc\n")
+            .says(&[])
+            .with(files, &["mv f z; mkdir f; rmdir f; mv z f; echo c >>f"]),
+    ];
     check_rows(
-        "following_is_refused_as_stated",
+        "each_divergence_in_following_is_as_stated",
         folder().path(),
-        &refused.map(row),
+        &rows,
     );
 }
 
