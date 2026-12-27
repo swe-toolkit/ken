@@ -7,6 +7,8 @@ use ken_elaborator::ElabEnv;
 use ken_kernel::{Decl, Level, Term};
 
 const MODULE: &str = "Data.Collections.Derived";
+/// The home of `list_append`, which Derived imports and exports again.
+const LIST: &str = "Data.Collections.List";
 
 fn catalog_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -44,7 +46,7 @@ fn concat_map_append_has_the_exact_raw_checked_proposition() {
     let global = |name: &str| Term::const_(env.globals[name], vec![]);
     let list = |item: Term| applied(Term::indformer(env.globals["List"], vec![]), [item]);
     let append = |item: Term, xs: Term, ys: Term| {
-        applied(global(&format!("{MODULE}.list_append")), [item, xs, ys])
+        applied(global(&format!("{LIST}.list_append")), [item, xs, ys])
     };
     let concat = |a: Term, b: Term, f: Term, xs: Term| {
         applied(global(&format!("{MODULE}.concat_map")), [a, b, f, xs])
