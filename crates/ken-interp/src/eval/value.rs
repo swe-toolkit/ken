@@ -132,7 +132,10 @@ impl fmt::Debug for PairPart {
 }
 
 fn owns_spine(value: &EvalVal) -> bool {
-    matches!(value, EvalVal::Ctor { .. } | EvalVal::Pair { .. })
+    matches!(
+        value,
+        EvalVal::Ctor { .. } | EvalVal::Pair { .. } | EvalVal::StuckPrim { .. }
+    )
 }
 
 /// Drop `pending` and everything it uniquely owns through `Ctor`/`Pair`
@@ -141,7 +144,7 @@ fn owns_spine(value: &EvalVal) -> bool {
 fn release(mut pending: Vec<EvalVal>) {
     while let Some(mut value) = pending.pop() {
         match &mut value {
-            EvalVal::Ctor { args, .. } => {
+            EvalVal::Ctor { args, .. } | EvalVal::StuckPrim { args, .. } => {
                 if let Some(values) = Rc::get_mut(&mut args.0) {
                     pending.append(values);
                 }
@@ -459,5 +462,11 @@ fn push_value<'v>(stack: &mut Vec<Task<'v>>, value: &'v EvalVal, pretty: bool) {
         ),
         EvalVal::Unknown => stack.push(Task::Text("Unknown")),
         EvalVal::Neutral => stack.push(Task::Text("Neutral")),
+        EvalVal::StuckPrim { id, args } => push_struct(
+            stack,
+            "StuckPrim",
+            vec![("id", Leaf(id)), ("args", List(args))],
+            pretty,
+        ),
     }
 }
