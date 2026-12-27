@@ -274,7 +274,7 @@ fn formatting_doc_imports_are_canonical_and_visibility_only() {
             "Core.Logic.Transport.sym",
             "Core.Logic.Transport.trans",
             "Data.Collections.List.length",
-            "Data.Collections.Derived.list_append",
+            "Data.Collections.List.list_append",
             "Data.Numeric.Nat.Arithmetic.add",
         ],
     );

@@ -3478,25 +3478,34 @@ theorem before_reverse_flip
       λunique.
         match unique_parts q d head tail unique {
           MkUniqueParts absent tail_unique ↦
-            reverse_flip_step
-              q
-              d
-              x
-              y
-              head
-              tail
-              (before_reverse_flip q d x y tail tail_unique)
-              (d.eq y head)
-              (d.eq x head)
-              (λsame.
-                trans
-                  Bool
-                  (contains q d y tail)
-                  (contains q d head tail)
-                  False
-                  (cong q Bool y head (λv. contains q d v tail) (d.sound y head same))
-                  absent)
-              (λsame. cong Bool Bool (d.eq y head) True (λv. bool_or v False) same)
+            J
+              (λturned _.
+                Equal Bool (before q d y x (Cons q head tail)) True
+                → Equal Bool (before q d x y turned) True)
+              (reverse_flip_step
+                q
+                d
+                x
+                y
+                head
+                tail
+                (before_reverse_flip q d x y tail tail_unique)
+                (d.eq y head)
+                (d.eq x head)
+                (λsame.
+                  trans
+                    Bool
+                    (contains q d y tail)
+                    (contains q d head tail)
+                    False
+                    (cong q Bool y head (λv. contains q d v tail) (d.sound y head same))
+                    absent)
+                (λsame. cong Bool Bool (d.eq y head) True (λv. bool_or v False) same))
+              (sym
+                (List q)
+                (DC.reverse q (Cons q head tail))
+                (list_append q (DC.reverse q tail) (Cons q head (Nil q)))
+                (DC.reverse::cons q head tail))
         }
   }
 

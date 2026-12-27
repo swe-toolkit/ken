@@ -628,6 +628,33 @@ bytes, and a flushed row has between one and sixteen. `dump_fill_offsets`
 shows each row is emitted at the offset in hand.
 
 ```ken
+theorem dump_row_step
+      (byte : UInt8) (row : List UInt8) (rest : List UInt8)
+    : Equal
+        (List UInt8)
+        (list_append UInt8 (reverse UInt8 (Cons UInt8 byte row)) rest)
+        (list_append UInt8 (reverse UInt8 row) (Cons UInt8 byte rest)) =
+  let row_then_byte : List UInt8 =
+    list_append UInt8 (reverse UInt8 row) (Cons UInt8 byte (Nil UInt8))
+  in
+    trans
+      (List UInt8)
+      (list_append UInt8 (reverse UInt8 (Cons UInt8 byte row)) rest)
+      (list_append UInt8 row_then_byte rest)
+      (list_append UInt8 (reverse UInt8 row) (Cons UInt8 byte rest))
+      (cong
+        (List UInt8)
+        (List UInt8)
+        (reverse UInt8 (Cons UInt8 byte row))
+        row_then_byte
+        (λturned. list_append UInt8 turned rest)
+        (reverse::cons UInt8 byte row))
+      ((proof assoc for list_append)
+        UInt8
+        (reverse UInt8 row)
+        (Cons UInt8 byte (Nil UInt8))
+        rest)
+
 theorem dump_fill_concat
       (xs : List UInt8)
     : (offset : Nat)
@@ -681,11 +708,7 @@ theorem dump_fill_concat
                     rest
                     (list_append UInt8 (reverse UInt8 (Cons UInt8 byte row)))
                     (dump_fill_concat rest (add offset dump_width) dump_last_slot (Nil UInt8)))
-                  ((proof assoc for list_append)
-                    UInt8
-                    (reverse UInt8 row)
-                    (Cons UInt8 byte (Nil UInt8))
-                    rest);
+                  (dump_row_step byte row rest);
               Suc more ↦
                 trans
                   (List UInt8)
@@ -699,11 +722,7 @@ theorem dump_fill_concat
                   (list_append UInt8 (reverse UInt8 (Cons UInt8 byte row)) rest)
                   (list_append UInt8 (reverse UInt8 row) (Cons UInt8 byte rest))
                   (dump_fill_concat rest offset more (Cons UInt8 byte row))
-                  ((proof assoc for list_append)
-                    UInt8
-                    (reverse UInt8 row)
-                    (Cons UInt8 byte (Nil UInt8))
-                    rest)
+                  (dump_row_step byte row rest)
             }
   }
 
@@ -1680,13 +1699,25 @@ theorem dump_read_reverse
       λok.
         trans
           (Option Nat)
-          (dump_read_from
-            base
-            Zero
-            (list_append Nat (reverse Nat rest) (Cons Nat digit (Nil Nat))))
+          (dump_read_from base Zero (reverse Nat (Cons Nat digit rest)))
           (dump_read_more base (dump_read_from base Zero (reverse Nat rest)) digit)
           (Some Nat (add (mul (dump_value base rest) base) digit))
-          (dump_read_snoc base digit (reverse Nat rest) Zero)
+          (trans
+            (Option Nat)
+            (dump_read_from base Zero (reverse Nat (Cons Nat digit rest)))
+            (dump_read_from
+              base
+              Zero
+              (list_append Nat (reverse Nat rest) (Cons Nat digit (Nil Nat))))
+            (dump_read_more base (dump_read_from base Zero (reverse Nat rest)) digit)
+            (cong
+              (List Nat)
+              (Option Nat)
+              (reverse Nat (Cons Nat digit rest))
+              (list_append Nat (reverse Nat rest) (Cons Nat digit (Nil Nat)))
+              (dump_read_from base Zero)
+              (reverse::cons Nat digit rest))
+            (dump_read_snoc base digit (reverse Nat rest) Zero))
           (trans
             (Option Nat)
             (dump_read_more base (dump_read_from base Zero (reverse Nat rest)) digit)
@@ -1933,6 +1964,25 @@ theorem dump_read_snoc_address
     Cons digit rest ↦ Refl
   }
 
+theorem dump_read_reversed_address
+      (radix : DumpRadix) (last : Nat) (front : List Nat)
+    : Equal
+        (Option Nat)
+        (dump_read_address radix (reverse Nat (Cons Nat last front)))
+        (dump_read_from (dump_base radix) Zero (reverse Nat (Cons Nat last front))) =
+  J
+    (λturned _.
+      Equal
+        (Option Nat)
+        (dump_read_address radix turned)
+        (dump_read_from (dump_base radix) Zero turned))
+    (dump_read_snoc_address radix (reverse Nat front) last)
+    (sym
+      (List Nat)
+      (reverse Nat (Cons Nat last front))
+      (list_append Nat (reverse Nat front) (Cons Nat last (Nil Nat)))
+      (reverse::cons Nat last front))
+
 theorem dump_read_padded
       (radix : DumpRadix) (width : Nat) (digits : List Nat)
     : Equal
@@ -1940,8 +1990,8 @@ theorem dump_read_padded
         (dump_read_address radix (reverse Nat (dump_pad (Suc width) digits)))
         (dump_read_from (dump_base radix) Zero (reverse Nat (dump_pad (Suc width) digits))) =
   match digits {
-    Nil ↦ dump_read_snoc_address radix (reverse Nat (dump_pad width (Nil Nat))) Zero;
-    Cons digit rest ↦ dump_read_snoc_address radix (reverse Nat (dump_pad width rest)) digit
+    Nil ↦ dump_read_reversed_address radix Zero (dump_pad width (Nil Nat));
+    Cons digit rest ↦ dump_read_reversed_address radix digit (dump_pad width rest)
   }
 
 theorem dump_roundtrip_at

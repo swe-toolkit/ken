@@ -341,8 +341,8 @@ fn collections_prelude() -> String {
         "import Core.Logic.Transport (cong, sym, trans)",
         "import Data.Numeric.Nat.Order (leq_nat_weaken_right, min, sub)",
         "import Data.Numeric.Nat.Arithmetic (add)",
-        "import Data.Collections.List (foldl, length)",
-        "export foldl, length, zip",
+        "import Data.Collections.List (foldl, length, list_append, list_concat, reverse_onto)",
+        "export foldl, length, list_append, list_concat, reverse_onto, zip",
     ] {
         remove_flattened_directive(&mut collections, "Derived", import);
     }

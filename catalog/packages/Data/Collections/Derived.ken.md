@@ -50,16 +50,19 @@ instances, so every consumer reuses the same provider identities. The landed
 `leq`-only — no `compare` method — so `compare_char` below packages its existing
 `eqChar` and `leqChar` operations into the canonical result type.
 
-The first four of the seven floor combinators follow: `list_append`
+The first four of the seven floor combinators are `list_append`
 (deliberately a distinct name from the landed `Bytes`-domain `append`,
 FS-effect, `crates/ken-elaborator/src/bytes.rs` — this is the pure
 `List a -> List a -> List a` op and must not shadow or be shadowed by it),
 `nth`, public `take`, and private `drop`. Public `take` retains the original
 structural recursion and has attached length, membership, sorted-prefix,
 filtered-prefix, prefix-composition and saturation proofs. `take::saturated`
-states `take n xs = xs` whenever `length xs ≤ n`. The canonical `length` comes
-from the trust-free `Data.Collections.List` module and is re-exported here
-with the same checked identity. `list_eq` and `list_compare` are imported from
+states `take n xs = xs` whenever `length xs ≤ n`. The canonical `length`,
+`foldl`, `list_append`, `list_concat` and `reverse_onto` come from the trust-free
+`Data.Collections.List` module and are re-exported here with the same checked
+identities. The laws of `reverse_onto` stay with it there: a client that needs
+them imports the function from `Data.Collections.List`. `list_eq` and
+`list_compare` are imported from
 the canonical comparison provider; `sub` is imported from the canonical Nat
 order provider and described in `§4.5`, next to the string ops that need it.
 
@@ -96,21 +99,9 @@ import Core.Logic.OrdResult
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.List (foldl, length)
+import Data.Collections.List (foldl, length, list_append, list_concat, reverse_onto)
 
-export foldl, length, zip
-
-pub fn list_append (a : Type) (xs : List a) (ys : List a) : List a =
-  match xs {
-    Nil ↦ ys;
-    Cons x xs2 ↦ Cons a x (list_append a xs2 ys)
-  }
-
-pub fn list_concat (a : Type) (ws : List (List a)) : List a =
-  match ws {
-    Nil ↦ Nil a;
-    Cons u rest ↦ list_append a u (list_concat a rest)
-  }
+export foldl, length, list_append, list_concat, reverse_onto, zip
 
 pub fn list_all (t : Type) (p : t → Omega) (xs : List t) : Omega =
   match xs {
@@ -1526,19 +1517,15 @@ theorem derived_example_compatible_nat_equality
 
 `reverse`/`zip`/`concat_map`/`range`/`foldl`, each an ordinary
 structural-recursion `fn` in the same style as `§4.1` — zero new kernel
-feature, zero `trusted_base()` delta. `reverse` is naive, `list_append`-based
-(not an accumulator): this spelling makes the involutive proof cleanest,
-needing only the standard reverse-of-snoc helper lemma below, not a separate
-accumulator-invariant lemma. Both `Nil` branches of `reverse_snoc` close via
-`cong _ _ (Cons a y)` over the fully-collapsed `Nil = Nil` — a `Cons`-vs-`Cons`
-goal with an ABSTRACT shared element `y` does not itself collapse to bare
-`Top` (the kernel's own equality-at-inductive reduction produces a
-right-nested Σ pairing the stuck, `y`-abstract element equality with the
-collapsed tail equality, so `Proved`/`Refl` alone both fail); lifting `Proved`
-through `Cons` via `cong` is the direct, minimal proof. The checked
-`reverse::perm` law preserves each element count for any comparator. The
-`reverse::involutive` law is available alongside `reverse` to recover a
-list from its reversed view; `reverse_snoc` remains an internal lemma.
+feature, zero `trusted_base()` delta. `reverse` is `reverse_onto` with nothing
+behind it, so it takes one step for each element and only calls in tail
+position: a list of any length can be reversed. It does not unfold to
+`list_append` at a `Cons`. The checked `reverse::cons` law states that equation,
+and a proof that goes through a list element by element uses it at each step.
+`reverse::append` reverses two joined lists: each is reversed, and they change
+places. Its instance at a list of one element says that the last element comes
+first. `reverse::perm` preserves each element count for any comparator, and
+`reverse::involutive` recovers a list from its reversed view.
 The exported `zip` truncates at the shorter list (`Nil` on either empty), NOT the
 length-indexed `Vec` zip:
 this is ordinary non-dependent recursion carrying none of the
@@ -1561,50 +1548,51 @@ law, since `foldr` is not in this floor and inventing one solely to state a law
 here would be exactly the proliferation this package avoids elsewhere.
 
 ```ken
-pub fn reverse (a : Type) (xs : List a) : List a =
-  match xs {
-    Nil ↦ Nil a;
-    Cons h t ↦ list_append a (reverse a t) (Cons a h (Nil a))
-  }
+pub fn reverse (a : Type) (xs : List a) : List a = reverse_onto a xs (Nil a)
 
-theorem reverse_snoc
-      (a : Type) (xs : List a) (y : a)
+pub proof cons for reverse
+      (a : Type) (x : a) (rest : List a)
     : Equal
         (List a)
-        (reverse a (list_append a xs (Cons a y (Nil a))))
-        (Cons a y (reverse a xs)) =
+        (reverse a (Cons a x rest))
+        (list_append a (reverse a rest) (Cons a x (Nil a))) =
+  reverse_onto::append a rest (Nil a) (Cons a x (Nil a))
+
+theorem reverse_onto_joined
+      (a : Type) (xs : List a) (ys : List a) (later : List a)
+    : Equal
+        (List a)
+        (reverse_onto a (list_append a xs ys) later)
+        (reverse_onto a ys (reverse_onto a xs later)) =
   match xs {
-    Nil ↦ cong (List a) (List a) (Nil a) (Nil a) (Cons a y) Proved;
-    Cons h t ↦
-      cong
-        (List a)
-        (List a)
-        (reverse a (list_append a t (Cons a y (Nil a))))
-        (Cons a y (reverse a t))
-        (λw. list_append a w (Cons a h (Nil a)))
-        (reverse_snoc a t y)
+    Nil ↦ Refl;
+    Cons x rest ↦ reverse_onto_joined a rest ys (Cons a x later)
   }
+
+pub proof append for reverse
+      (a : Type) (xs : List a) (ys : List a)
+    : Equal
+        (List a)
+        (reverse a (list_append a xs ys))
+        (list_append a (reverse a ys) (reverse a xs)) =
+  trans
+    (List a)
+    (reverse a (list_append a xs ys))
+    (reverse_onto a ys (reverse a xs))
+    (list_append a (reverse a ys) (reverse a xs))
+    (reverse_onto_joined a xs ys (Nil a))
+    (reverse_onto::append a ys (Nil a) (reverse a xs))
 
 pub proof involutive for reverse
       (a : Type) (xs : List a)
     : Equal (List a) (reverse a (reverse a xs)) xs =
-  match xs {
-    Nil ↦ Proved;
-    Cons h t ↦
-      trans
-        (List a)
-        (reverse a (reverse a (Cons a h t)))
-        (Cons a h (reverse a (reverse a t)))
-        (Cons a h t)
-        (reverse_snoc a (reverse a t) h)
-        (cong
-          (List a)
-          (List a)
-          (reverse a (reverse a t))
-          t
-          (Cons a h)
-          ((proof involutive for reverse) a t))
-  }
+  trans
+    (List a)
+    (reverse a (reverse a xs))
+    (list_append a xs (Nil a))
+    xs
+    (reverse_onto::twice a xs (Nil a) (Nil a))
+    (list_append::right_unit a xs)
 
 pub proof perm for reverse
       (a : Type) (eqf : a → a → Bool) (xs : List a)
@@ -1635,7 +1623,19 @@ pub proof perm for reverse
               Nat
               (count a eqf q (reverse a (Cons a h t)))
               (add (count a eqf q (reverse a t)) (count a eqf q (Cons a h (Nil a))))
-              (list_append::count a eqf q (reverse a t) (Cons a h (Nil a)))))
+              (trans
+                Nat
+                (count a eqf q (reverse a (Cons a h t)))
+                (count a eqf q (list_append a (reverse a t) (Cons a h (Nil a))))
+                (add (count a eqf q (reverse a t)) (count a eqf q (Cons a h (Nil a))))
+                (cong
+                  (List a)
+                  Nat
+                  (reverse a (Cons a h t))
+                  (list_append a (reverse a t) (Cons a h (Nil a)))
+                  (count a eqf q)
+                  (reverse::cons a h t))
+                (list_append::count a eqf q (reverse a t) (Cons a h (Nil a))))))
   }
 
 theorem append_length_snoc
@@ -1659,13 +1659,28 @@ pub theorem reverse_length
   match xs {
     Nil ↦ Proved;
     Cons h t ↦
-      trans
-        Nat
-        (length a (list_append a (reverse a t) (Cons a h (Nil a))))
-        (Suc (length a (reverse a t)))
-        (Suc (length a t))
-        (append_length_snoc a (reverse a t) h)
-        (cong Nat Nat (length a (reverse a t)) (length a t) Suc (reverse_length a t))
+      let turned_tail : List a =
+        list_append a (reverse a t) (Cons a h (Nil a))
+      in
+        trans
+          Nat
+          (length a (reverse a (Cons a h t)))
+          (length a turned_tail)
+          (Suc (length a t))
+          (cong
+            (List a)
+            Nat
+            (reverse a (Cons a h t))
+            turned_tail
+            (length a)
+            (reverse::cons a h t))
+          (trans
+            Nat
+            (length a turned_tail)
+            (Suc (length a (reverse a t)))
+            (Suc (length a t))
+            (append_length_snoc a (reverse a t) h)
+            (cong Nat Nat (length a (reverse a t)) (length a t) Suc (reverse_length a t)))
   }
 
 fn zip (a : Type) (b : Type) (xs : List a) (ys : List b) : List (Pair a b) =
@@ -6013,7 +6028,7 @@ reference implementation.
    `L3-strings-roundtrip` (slice 1, the native round trip this rides).
 2. **Public API.** Operations: `bytes_nat_length`, `concat_map`, `count`,
    `eq_from_ord`, `filter`, `length`, `list_append`, `list_concat`, `list_all`,
-   `map`, `nth`, `reverse`, `take`, `zip`.
+   `map`, `nth`, `reverse`, `reverse_onto`, `take`, `zip`.
    Attached proofs: `list_append::assoc`, `list_append::left_unit`,
    `list_append::right_unit`, `list_append::length`, `list_append::count`,
    `map::append`,
@@ -6021,7 +6036,8 @@ reference implementation.
    `filter::empty_if_none`, `take::length`, `take::member`, `take::sorted`,
    `take::filter_prefix`, `take::prefix`, `take::saturated`, `take::map`,
    `nth::at_or_beyond_is_none`,
-   `nth::some_below_length`, `reverse::involutive`, `reverse::perm`.
+   `nth::some_below_length`, `reverse::append`, `reverse::cons`,
+   `reverse::involutive`, `reverse::perm`.
    Generic sorting adds
    the operations `Perm`, `insert`, and `sort`, with attached proofs
    `insert::sorted`, `insert::count`, `insert::member`, `insert::length`,

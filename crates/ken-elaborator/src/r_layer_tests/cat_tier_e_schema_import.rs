@@ -317,7 +317,7 @@ fn schema_checked_provider_identity_closure_is_exact() {
         "Core.Logic.Transport.cong",
         "Core.Logic.Transport.sym",
         "Core.Logic.Transport.trans",
-        "Data.Collections.Derived.list_append",
+        "Data.Collections.List.list_append",
         "Data.Collections.Derived.nth",
         "Data.Collections.NonEmpty.NonEmpty",
         "Data.Collections.NonEmpty.nonempty_append",
@@ -356,6 +356,7 @@ fn schema_checked_provider_identity_closure_is_exact() {
                 && (name.starts_with("Capability.Formatting.Doc.")
                     || name.starts_with("Core.Logic.Transport.")
                     || name.starts_with("Data.Collections.Derived.")
+                    || name.starts_with("Data.Collections.List.")
                     || name.starts_with("Data.Collections.NonEmpty.")
                     || name.starts_with("Data.Sums.Validation."))
         })
