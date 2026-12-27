@@ -9,9 +9,9 @@
 //! Durable invariant for every row here. MEASURED: for none to three arguments
 //! both lanes write the same octets and end alike, and the octets and the exit
 //! code are the stated ones. CLAIMED: an operand that is a fold holds the fold
-//! of its tree. THE GAP: the rows cover a write, a stream and a file
-//! capability, not every operation. An operation that is itself chosen by a
-//! fold is refused, as one chosen by any match is.
+//! of its tree. THE GAP: the rows cover a write, a stream, a file capability
+//! and the size of a buffer, not every operation. An operation that is itself
+//! chosen by a fold is refused, as one chosen by any match is.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 use std::path::Path;
@@ -24,6 +24,8 @@ const HEAD: &str = r#"program capabilities FS AFull, RootExecution Allow
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority (read_bytes)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.System.Resource
+  (ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, withBuffer)
 
 data T = Leaf Bytes | Node Bytes (List T)
 
@@ -246,6 +248,58 @@ fn a_fold_as_the_capability() {
 "
         ),
         [("the note\n", 0); 4],
+    );
+}
+
+/// A fold gives the size of a buffer. Another is written in the buffer's body,
+/// and again after it.
+#[test]
+fn a_fold_as_the_size_of_a_buffer() {
+    let written = JOINED.map(|written| written.repeat(2));
+    let codes = [1, 10, 28, 64];
+    assert_rows(
+        &format!(
+            "proc say (t : T) (args : List Bytes) : HostIO AFull (ResourceBodyResult Unit Int) visits [FS, Console] =
+  host_bind AFull (Result IOError Unit) (ResourceBodyResult Unit Int)
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (go t)))
+    (λ_. host_pure AFull (ResourceBodyResult Unit Int) (ResourceBodyOk Unit Int (weigh (deep args))))
+{MAIN}  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Int)) ExitCode
+    (withBuffer AFull Unit Int (weigh (deep (args_of input))) (λ_. say (deep (args_of input)) (args_of input)))
+    (λo. match o {{
+      Ok (ResourceBracketOk n) ↦ host_bind AFull (Result IOError Unit) ExitCode
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (go (deep (args_of input)))))
+        (λ_. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n)));
+      Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 200);
+      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 201) }})
+"
+        ),
+        std::array::from_fn(|index| (written[index].as_str(), codes[index])),
+    );
+}
+
+/// The write stands after the call of the procedure to itself.
+#[test]
+fn a_fold_written_after_the_recursive_call() {
+    assert_rows(
+        &format!(
+            "proc each (args : List Bytes) : HostIO AFull Int visits [FS, Console] =
+  match args {{ Nil ↦ host_pure AFull Int 1;
+    Cons a more ↦ host_bind AFull Int Int (each more)
+      (λn. host_bind AFull (Result IOError Unit) Int
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat (go (Node a (Cons T (Leaf a) (Cons T (deep args) (Nil T))))) b\"/\")))
+        (λ_. host_pure AFull Int (add_int (mul_int n 3) (bytes_length a)))) }}
+{MAIN}  host_bind AFull Int ExitCode (each (args_of input)) (λn. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n)))
+"
+        ),
+        [
+            ("", 1),
+            ("a.-.aa/", 4),
+            ("bb.-.bbbb/a.-.bb-.-.bbaa/", 16),
+            (
+                "c.-.cc/bb.-.c-.-.cbbbb/a.-.c-.-.cbb-.-.c-.-.cbbaa/",
+                43,
+            ),
+        ],
     );
 }
 
