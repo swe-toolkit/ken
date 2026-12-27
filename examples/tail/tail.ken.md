@@ -5415,6 +5415,10 @@ options that follow. All have test rows, but for the last two and where it says 
   `Capability denied`. GNU follows them.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits 1. Neither prints anything.
+- **A reader that goes while nothing is written.** GNU looks at a pipe that it
+  writes to, and ends as soon as nobody reads it. Ken's host cannot ask that, so
+  the tool learns it at its next write. After `tail -f f | head -n 1` it goes on
+  until `f` changes.
 - **A named pipe** prints `error reading 'p': Illegal seek`, because a file is
   read at an offset. GNU reads it. Standard input may be a pipe.
 - **Closed standard streams.** A closed standard input is empty and a closed

@@ -1643,6 +1643,15 @@ fn each_divergence_in_following_is_as_stated() {
             .into(Stdout::Full)
             .fails(&["write error: No space left on device"])
             .with(files, &["echo c >>f"]),
+        // GNU ends as soon as nobody reads the pipe. This is seen only at the next write.
+        Row::new("", "-n 0 -f f")
+            .into(Stdout::Gone)
+            .says(&[])
+            .with(files, &[]),
+        Row::new("", "-n 0 -F f")
+            .into(Stdout::Gone)
+            .fails(&[])
+            .with(files, &["echo c >>f"]),
         // GNU looks at the name only after some looks without a change to the file. So it
         // writes `o3`, and what the name leads to later.
         Row::new("", "-F f")
