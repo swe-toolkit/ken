@@ -959,9 +959,9 @@ fn governed_nested_brackets_n3_through_n7_emit_complete_functionized_bundles() {
             "depth {depth} never forwarded a carried predecessor unchanged"
         );
         assert_eq!(
-            specialized_productions, 0,
-            "the governed bracket's sibling is a trap, not a specialized merge \
-             predecessor"
+            specialized_productions, depth,
+            "each bracket's release answers one exit code as a carrier word; \
+             its trap sibling is not a merge predecessor"
         );
     }
 }

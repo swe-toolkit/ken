@@ -19,14 +19,21 @@ use std::process::Command;
 const ARTIFACT_OUTPUT: &str = "KEN_DASM_C2_ARTIFACT_OUTPUT";
 const EXPECTED_CONFIGURATION: &str = "KEN_DASM_C2_EXPECTED_CONFIGURATION";
 
+// The observer sees joins of scalars. `code_for_input` joins two numbers; the
+// exit codes chosen from it join as carried words and give the observer no row.
 const IDENTITY_SOURCE: &str = r#"program capabilities FS APartial
 import Capability.Process.Exit (host_pure)
-fn exit_for_input (input : ProcessInput) : ExitCode = match input {
+fn code_for_input (input : ProcessInput) : Int = match input {
   MkProcessInput arguments _environment _cwd |-> match arguments {
-    Nil |-> ExitCode.Success;
-    Cons _ _ |-> ExitCode.Failure 7
+    Nil |-> (0 : Int);
+    Cons _ _ |-> (7 : Int)
   }
 }
+fn exit_for_input (input : ProcessInput) : ExitCode =
+  match eq_int (code_for_input input) (0 : Int) {
+    True |-> ExitCode.Success;
+    False |-> ExitCode.Failure 7
+  }
 fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
   : HostIO APartial ExitCode = host_pure APartial ExitCode (exit_for_input input)
 "#;

@@ -6399,6 +6399,78 @@ impl<'a> Lowering<'a> {
         Ok((operation, operation_origin))
     }
 
+    /// Walk from the operation coproduct's one field down to the operation the
+    /// planner selected. A console operation sits under two coproduct
+    /// injections and a clock or entropy operation under three, so the field is
+    /// often another wrapper. The walk follows the planner's own route
+    /// selection: each wrapper is a one-field Construct on the path to `leaf`,
+    /// and the leaf itself is never unwrapped. Returns the leaf's source, its
+    /// origin, and the wrappers above it, outermost first.
+    ///
+    /// Without a `leaf` the field is the operation.
+    fn selected_operation_leaf<'src>(
+        &self,
+        source: &'src RuntimeExpr,
+        origin: StaticOriginId,
+        leaf: Option<StaticOriginId>,
+    ) -> Result<(&'src RuntimeExpr, StaticOriginId, Vec<StaticOriginId>), CraneliftBackendError> {
+        let (mut selected_source, mut selected_origin) =
+            self.selected_operation_source(source, origin)?;
+        let mut wrapper_origins = Vec::new();
+        while leaf.is_some_and(|leaf| leaf != selected_origin) {
+            let RuntimeExpr::Construct { args, .. } = selected_source else {
+                return Err(unsupported(
+                    LoweringCause::PlannerInvariant,
+                    "StaticResponseDeferred",
+                    "a response operation path leaves its constructor spine before the selected leaf",
+                ));
+            };
+            let [inner_source] = args.as_slice() else {
+                return Err(unsupported(
+                    LoweringCause::PlannerInvariant,
+                    "StaticResponseDeferred",
+                    "a response operation wrapper above the selected leaf does not have one field",
+                ));
+            };
+            wrapper_origins.push(selected_origin);
+            let inner_origin = self
+                .static_transition_plan
+                .child_static_origin(selected_origin, 0)?;
+            (selected_source, selected_origin) =
+                self.selected_operation_source(inner_source, inner_origin)?;
+        }
+        Ok((selected_source, selected_origin, wrapper_origins))
+    }
+
+    /// Take a carried operation out of the wrappers that
+    /// `selected_operation_leaf` found above it, checking the tag and the field
+    /// count of each.
+    fn emit_carried_operation_below_wrappers(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        mut selected: CarriedBoundaryWord,
+        wrapper_origins: &[StaticOriginId],
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        for wrapper_origin in wrapper_origins {
+            let wrapper_tag = self.emit_carrier_tag(builder, selected)?;
+            let expected_wrapper = self
+                .static_transition_plan
+                .constructor_symbol_identity(*wrapper_origin)?
+                .tag_abi_word()?;
+            let expected_wrapper = Self::carrier_identity_immediate(builder, expected_wrapper);
+            let wrapper_matches = builder.ins().icmp(
+                cranelift_codegen::ir::condcodes::IntCC::Equal,
+                wrapper_tag,
+                expected_wrapper,
+            );
+            Self::require_i64(builder, wrapper_matches, 1);
+            let wrapper_arity = self.emit_carrier_field_count(builder, selected)?;
+            Self::require_i64(builder, wrapper_arity, 1);
+            selected = self.emit_carrier_field(builder, selected, 0)?;
+        }
+        Ok(selected)
+    }
+
     /// Execute a carried P1 `Vis` only in its planner-selected nearest handler.
     ///
     /// The ordinary writeAll unit still computes the recursive ITree value. The
@@ -6469,35 +6541,11 @@ impl<'a> Lowering<'a> {
         let selected_origin = self
             .static_transition_plan
             .child_static_origin(operation_origin, 0)?;
-        let (mut selected_source, mut selected_origin) =
-            self.selected_operation_source(selected_source, selected_origin)?;
-        // P3: an operation can sit under nested coproduct injections. Descend
-        // only along the planner's own route selection: each wrapper is a
-        // one-field Construct on the path to the row's selected operation
-        // leaf, and the leaf itself is never unwrapped.
-        let mut wrapper_origins = Vec::new();
-        while selected_origin != row.selected_operation_origin() {
-            let RuntimeExpr::Construct { args, .. } = selected_source else {
-                return Err(unsupported(
-                    LoweringCause::PlannerInvariant,
-                    "StaticResponseDeferred",
-                    "a unit-less response operation path leaves its constructor spine before the selected leaf",
-                ));
-            };
-            let [inner_source] = args.as_slice() else {
-                return Err(unsupported(
-                    LoweringCause::PlannerInvariant,
-                    "StaticResponseDeferred",
-                    "a unit-less response wrapper above the selected leaf does not have one field",
-                ));
-            };
-            wrapper_origins.push(selected_origin);
-            let inner_origin = self
-                .static_transition_plan
-                .child_static_origin(selected_origin, 0)?;
-            (selected_source, selected_origin) =
-                self.selected_operation_source(inner_source, inner_origin)?;
-        }
+        let (selected_source, selected_origin, wrapper_origins) = self.selected_operation_leaf(
+            selected_source,
+            selected_origin,
+            Some(row.selected_operation_origin()),
+        )?;
         let RuntimeExpr::Construct {
             args: selected_fields,
             ..
@@ -6584,24 +6632,9 @@ impl<'a> Lowering<'a> {
         Self::require_i64(builder, operation_matches, 1);
         let operation_arity = self.emit_carrier_field_count(builder, operation)?;
         Self::require_i64(builder, operation_arity, 1);
-        let mut selected = self.emit_carrier_field(builder, operation, 0)?;
-        for wrapper_origin in wrapper_origins {
-            let wrapper_tag = self.emit_carrier_tag(builder, selected)?;
-            let expected_wrapper = self
-                .static_transition_plan
-                .constructor_symbol_identity(wrapper_origin)?
-                .tag_abi_word()?;
-            let expected_wrapper = Self::carrier_identity_immediate(builder, expected_wrapper);
-            let wrapper_matches = builder.ins().icmp(
-                cranelift_codegen::ir::condcodes::IntCC::Equal,
-                wrapper_tag,
-                expected_wrapper,
-            );
-            Self::require_i64(builder, wrapper_matches, 1);
-            let wrapper_arity = self.emit_carrier_field_count(builder, selected)?;
-            Self::require_i64(builder, wrapper_arity, 1);
-            selected = self.emit_carrier_field(builder, selected, 0)?;
-        }
+        let selected = self.emit_carrier_field(builder, operation, 0)?;
+        let selected =
+            self.emit_carried_operation_below_wrappers(builder, selected, &wrapper_origins)?;
 
         let selected_tag = self.emit_carrier_tag(builder, selected)?;
         let expected_selected = self
@@ -6788,6 +6821,7 @@ impl<'a> Lowering<'a> {
             operation_root_origin,
             effect_origin,
             planned_operation,
+            Some(row.selected_operation_origin()),
             effect_authority,
         )?;
         let owner = self.defining_emission_owner.ok_or_else(|| unsupported(
@@ -6915,6 +6949,10 @@ impl<'a> Lowering<'a> {
     /// Perform the response's host effect at its Construct-Vis source and
     /// return its exact lexical K body with the environment K is entered with.
     /// The caller decides where K is lowered.
+    ///
+    /// `selected_operation` is the operation the planner selected inside the
+    /// coproduct at `operation_root_origin`. A bracket's settlement passes
+    /// `None`: it performs a `ResourceRelease`, which sits under one wrapper.
     pub(super) fn perform_response_at_source(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -6923,6 +6961,7 @@ impl<'a> Lowering<'a> {
         operation_root_origin: StaticOriginId,
         effect_origin: StaticOriginId,
         planned_operation: ken_host::HostOpV1,
+        selected_operation: Option<StaticOriginId>,
         effect_authority: Option<(ContinuationEmissionOwner, DefiningUnit)>,
     ) -> Result<(StaticOriginId, ResponseKEntry, Vec<LoweringEnvironmentBinding>), CraneliftBackendError> {
         let [operation, k] = lowered_args else {
@@ -6973,8 +7012,8 @@ impl<'a> Lowering<'a> {
         let selected_origin = self
             .static_transition_plan
             .child_static_origin(operation_origin, 0)?;
-        let (selected_source, selected_origin) =
-            self.selected_operation_source(selected_source, selected_origin)?;
+        let (selected_source, selected_origin, wrapper_origins) =
+            self.selected_operation_leaf(selected_source, selected_origin, selected_operation)?;
         let RuntimeExpr::Construct {
             args: selected_sources,
             ..
@@ -7003,6 +7042,11 @@ impl<'a> Lowering<'a> {
                 let fields = self.emit_carrier_field_count(builder, *operation)?;
                 Self::require_i64(builder, fields, 1);
                 let selected = self.emit_carrier_field(builder, *operation, 0)?;
+                let selected = self.emit_carried_operation_below_wrappers(
+                    builder,
+                    selected,
+                    &wrapper_origins,
+                )?;
                 let selected_tag = self.emit_carrier_tag(builder, selected)?;
                 let expected_selected = self
                     .static_transition_plan
@@ -7048,8 +7092,29 @@ impl<'a> Lowering<'a> {
                         "a specialized handler-owned response disagrees with its operation coproduct",
                     ));
                 }
-                let selected = args[0]
+                let mut selected = args[0]
                     .specialized_at("a handler-owned response's selected operation constructor")?;
+                for wrapper_origin in &wrapper_origins {
+                    let expected = self
+                        .static_transition_plan
+                        .constructor_symbol_identity(*wrapper_origin)?;
+                    selected = match selected {
+                        Lowered::Constructor {
+                            synthesized_identity,
+                            args,
+                            ..
+                        } if *synthesized_identity == Some(expected) && args.len() == 1 => args[0]
+                            .specialized_at(
+                                "a handler-owned response's selected operation constructor",
+                            )?,
+                        _ => {
+                            return Err(unsupported(LoweringCause::PlannerInvariant,
+                                "StaticResponseDeferred",
+                                "a specialized handler-owned response disagrees with an operation wrapper",
+                            ));
+                        }
+                    };
+                }
                 let Lowered::Constructor {
                     synthesized_identity,
                     args,
@@ -11594,7 +11659,6 @@ impl<'a> Lowering<'a> {
             builder,
             payload_origin,
             answer,
-            None,
             "a composed-return Ret k-Match answer",
         )?;
         #[cfg(feature = "px8-ds-test-support")]
@@ -18341,7 +18405,6 @@ impl<'a> Lowering<'a> {
                     builder,
                     body_origin,
                     lowered,
-                    None,
                     "a carried `ComputationalMatch` arm",
                 )?;
                 builder.ins().jump(merge, &[word.word.into()]);

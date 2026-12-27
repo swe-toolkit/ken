@@ -1,4 +1,5 @@
-//! Subprocess R5 and R5b on the actual CLI interpreter path.
+//! Subprocess R5 and R5b on the actual CLI interpreter path, and the native build
+//! beside the interpreter.
 #![cfg(target_os = "linux")]
 
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -161,4 +162,225 @@ fn datagram_probe_responder_stops_on_sigterm_r5() {
 #[test]
 fn datagram_probe_responder_stops_on_sigint_r5b() {
     signal_row(libc::SIGINT);
+}
+/// What runs one end of the probe.
+#[derive(Clone, Copy, Debug)]
+enum End<'a> {
+    /// `ken run` on the example.
+    Interpreted,
+    /// The executable that `ken native-build` made.
+    Native(&'a Path),
+}
+
+impl End<'_> {
+    fn command(self, root: &Path) -> Command {
+        let mut command = match self {
+            End::Interpreted => {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+                command.arg("run").arg(app()).arg("--");
+                command
+            }
+            End::Native(executable) => Command::new(executable),
+        };
+        command
+            .current_dir(root)
+            .env_remove("RUST_MIN_STACK")
+            .stdin(Stdio::null());
+        command
+    }
+}
+
+/// A directory with the one host the client may ask for.
+fn hosts() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("probe.hosts"), b"127.0.0.3 probe\n").unwrap();
+    root
+}
+
+fn native_build(directory: &Path) -> PathBuf {
+    let started = Instant::now();
+    let artifact = directory.join("artifact");
+    std::fs::create_dir(&artifact).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("native-build")
+        .arg(app())
+        .arg(&artifact)
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/rt_native_result_join_phase/profile.json"),
+        )
+        .env_remove("RUST_MIN_STACK")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    eprintln!("datagram_probe: native-build took {:?}", started.elapsed());
+    assert!(
+        built.status.success(),
+        "native build: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    artifact.join("ken-starter")
+}
+
+/// The client's output with what differs from run to run taken out: each random
+/// ID becomes its number in the order of appearance, and the two times a T.
+fn masked(output: &[u8]) -> String {
+    let mut ids: Vec<String> = Vec::new();
+    let mut text = String::new();
+    for line in String::from_utf8(output.to_vec()).unwrap().lines() {
+        let words = line.split(' ').enumerate().map(|(index, word)| {
+            let is_id = word.len() == 16
+                && word
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+            if index == 1
+                && (line.starts_with("wall_start_ns ") || line.starts_with("monotonic_elapsed_ns "))
+            {
+                assert!(word.parse::<u64>().is_ok(), "a time: {line}");
+                "T".to_string()
+            } else if is_id {
+                let known = ids.iter().position(|id| id == word).unwrap_or_else(|| {
+                    ids.push(word.to_string());
+                    ids.len() - 1
+                });
+                format!("#{}", known + 1)
+            } else {
+                word.to_string()
+            }
+        });
+        text += &words.collect::<Vec<_>>().join(" ");
+        text.push('\n');
+    }
+    text
+}
+
+/// Runs a client against a responder in `mode` and returns the client's masked
+/// output. Both must exit 0 and write nothing to stderr, and the responder must
+/// stop on `signal` with "stopped" as its last line.
+fn exchange(
+    responder: End<'_>,
+    client: End<'_>,
+    mode: &str,
+    arguments: [&str; 4],
+    signal: libc::c_int,
+) -> String {
+    let case = format!("{mode}: {responder:?} asked by {client:?}");
+    let root = hosts();
+    let port = reserve_pair().port().to_string();
+    let errors = root.path().join("responder.stderr");
+    let mut command = responder.command(root.path());
+    command
+        .args(["responder", &port, mode, "4096"])
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .stderr(std::fs::File::create(&errors).unwrap());
+    // SAFETY: only async-signal-safe calls, as in `signal_row`.
+    unsafe {
+        command.pre_exec(|| {
+            for signal in [libc::SIGTERM, libc::SIGINT] {
+                if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut running = Running(command.spawn().unwrap());
+    let mut stdout = BufReader::new(running.0.stdout.take().unwrap());
+    let mut first = String::new();
+    stdout.read_line(&mut first).unwrap();
+    assert_eq!(first, format!("listening {port}\n"), "{case}");
+
+    let asked = client
+        .command(root.path())
+        .args(["client", "probe", &port])
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert_eq!(asked.status.code(), Some(0), "{case}: {asked:?}");
+    assert!(asked.stderr.is_empty(), "{case}: {asked:?}");
+
+    // SAFETY: the PID is the child launched above, which is not reaped yet.
+    assert_eq!(
+        unsafe { libc::kill(running.0.id() as libc::pid_t, signal) },
+        0
+    );
+    let mut rest = String::new();
+    stdout.read_to_string(&mut rest).unwrap();
+    assert_eq!(rest, "stopped\n", "{case}");
+    assert_eq!(running.0.wait().unwrap().code(), Some(0), "{case}");
+    assert_eq!(std::fs::read_to_string(&errors).unwrap(), "", "{case}");
+    masked(&asked.stdout)
+}
+
+/// Durable invariant. MEASURED: for one native build of the example, a client's
+/// output, with IDs and times masked, and both ends' exit, stderr and stop line,
+/// in the four responder modes. Native and interpreted programs stand on each
+/// end in turn. Four calls that cannot start give the same exit and output.
+/// CLAIMED: the probe builds natively and matches the interpreter on these
+/// exchanges, over datagrams and over the stream. GAP: one client at a time, three
+/// exchanges at most; a native responder dies after about 90. The wake budget is
+/// not used up; effect traces and memory are not compared.
+#[test]
+fn datagram_probe_native_build_matches_the_interpreter() {
+    let directory = tempfile::tempdir().unwrap();
+    let executable = native_build(directory.path());
+    let (native, interpreted) = (End::Native(&executable), End::Interpreted);
+    let times = "wall_start_ns T\nmonotonic_elapsed_ns T\n";
+    for (mode, arguments, exchanged) in [
+        (
+            "answer",
+            ["2", "3", "3000", "10"],
+            "send 1 1 #1\naccept 1 datagram 1 #1\nsend 2 1 #2\naccept 2 datagram 1 #2\n",
+        ),
+        (
+            "drop 2",
+            ["1", "4", "400", "10"],
+            "send 1 1 #1\nsend 1 2 #2\nsend 1 3 #3\naccept 1 datagram 3 #3\n",
+        ),
+        (
+            "replay",
+            ["3", "3", "3000", "10"],
+            "send 1 1 #1\naccept 1 datagram 1 #1\nsend 2 1 #2\ndrop #1\naccept 2 datagram 1 #2\n\
+             send 3 1 #3\ndrop #2\naccept 3 datagram 1 #3\n",
+        ),
+        (
+            "mute",
+            ["1", "2", "300", "10"],
+            "send 1 1 #1\nsend 1 2 #2\naccept 1 stream 2 #3\n",
+        ),
+    ] {
+        for (responder, client, signal) in [
+            (interpreted, interpreted, libc::SIGTERM),
+            (native, native, libc::SIGTERM),
+            (native, interpreted, libc::SIGINT),
+            (interpreted, native, libc::SIGTERM),
+        ] {
+            assert_eq!(
+                exchange(responder, client, mode, arguments, signal),
+                format!("{exchanged}{times}"),
+                "{mode}: {responder:?} asked by {client:?}"
+            );
+        }
+    }
+    for (arguments, status) in [
+        (&[][..], 2),
+        (&["client"], 2),
+        (&["responder", "x", "answer", "4"], 2),
+        (&["client", "nobody", "47123", "1", "1", "10", "1"], 89),
+    ] {
+        for end in [interpreted, native] {
+            let root = hosts();
+            let done = end.command(root.path()).args(arguments).output().unwrap();
+            assert_eq!(
+                done.status.code(),
+                Some(status),
+                "{end:?} {arguments:?}: {done:?}"
+            );
+            assert!(
+                done.stdout.is_empty() && done.stderr.is_empty(),
+                "{end:?} {arguments:?}: {done:?}"
+            );
+        }
+    }
 }

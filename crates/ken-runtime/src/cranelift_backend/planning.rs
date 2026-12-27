@@ -13,7 +13,9 @@ use super::surface::{backend, unsupported, BackendFailure, CraneliftBackendError
 use crate::{RuntimeDeclaration, RuntimeDeclarationKind, RuntimeExpr, RuntimeProgram};
 
 mod static_transition;
-pub(in crate::cranelift_backend) use static_transition::{peel_checked_bracket_operation, ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, PlannedClosureArgumentSpecialization};
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub use static_transition::{with_planning_work, PlanningWork};
+pub(in crate::cranelift_backend) use static_transition::{peel_checked_bracket_operation, ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, ClosureArgumentTemplateOverrides, PlannedClosureArgumentSpecialization};
 pub(in crate::cranelift_backend) use static_transition::{ClosureArgumentFlowApplication, ClosureArgumentFlowRole};
 
 #[cfg(feature = "px8-ds-test-support")]

@@ -2374,6 +2374,12 @@ impl SemanticPlane {
         Ok(descriptor.owner)
     }
 
+    /// Whether `function` is a planned function unit. The units are numbered in
+    /// the order of `functions`, which the plane's validation checks.
+    pub(super) fn plans_function(&self, function: PredeclaredFunctionId) -> bool {
+        self.functions.get(function.0 as usize).is_some_and(|unit| unit.id == function)
+    }
+
     pub(super) fn function_owner(
         &self,
         origin: StaticOriginId,

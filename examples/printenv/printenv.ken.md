@@ -282,16 +282,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 
 ## Authoring findings
 
-- **The native build is refused.** `ken native-build` ends after about three
-  minutes with
-
-  ```text
-  unsupported runtime-IR lowering: PrimitiveCall: list_to_bytes requires a
-  statically shaped List UInt8 in native lowering
-  ```
-
-  This was the first answer, and no way around it was looked for. The tool runs
-  in the interpreter and makes no native claim.
+- **The tool builds natively.** `ken native-build` took 170 s of processor time. The
+  program gave the same answers as GNU for the whole environment, for names that
+  are set and not set, for `-0`, for a wrong option and on a full device. The test
+  rows run in the interpreter only.
 - **The checking dominates.** A run took about 20 s on a busy machine, nearly
   all of it before `main` starts. The time of a NAME grows with the number of
   entries, because each entry's name is split into octets for the comparison:

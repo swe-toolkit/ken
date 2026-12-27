@@ -197,7 +197,8 @@ proc applied (n : Nat) (k : Nat -> HostIO AFull ExitCode) : HostIO AFull ExitCod
         root.to_string().ends_with("::main"),
         "the host view is rooted at main: {root}"
     );
-    let declarations = checked_host_declaration_closure(package, selection, &root)
+    let validated = checked_core::validated_checked_core_package(package).expect("a sound package");
+    let declarations = checked_host_declaration_closure(validated, selection, &root)
         .expect("the root's checked closure decodes");
     let formals = |member: &str| {
         let (symbol, declaration) = declarations

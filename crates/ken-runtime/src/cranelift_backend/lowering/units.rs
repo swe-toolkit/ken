@@ -30,7 +30,7 @@ use crate::cranelift_backend::surface::LoweringCause;
 #[cfg(test)]
 use super::effects::{EffectSeatVisitMutation, effect_seat_visit_mutation};
 use crate::cranelift_backend::planning::{
-    FusionComposedEdge, FusionCompositionLayer, FusionOwnedOuterRealization,
+    ClosureArgumentTemplateOverrides, FusionComposedEdge, FusionCompositionLayer, FusionOwnedOuterRealization,
 };
 
 use cranelift_module::FuncId;
@@ -1850,6 +1850,9 @@ pub(in crate::cranelift_backend) struct WorkerTargets {
     /// Template contracts of capturing-closure workers of closure-argument
     /// specializations, executable or not, by function.
     specialized_templates: BTreeMap<PredeclaredFunctionId, WorkerTemplate>,
+    /// Which of a specialization's overrides are templates and not callable.
+    /// Every function defined under a specialization reads its entry.
+    template_overrides: ClosureArgumentTemplateOverrides,
 }
 
 /// **`D5a` checkpoint 1 -- one raw worker body's descriptor contract.**
@@ -2009,10 +2012,10 @@ impl WorkerTargets {
         let Some(specialization) = root else {
             return Ok(());
         };
-        let template_only = plan.closure_argument_template_overrides(specialization)?;
+        let template_only = |body| self.template_overrides.is_template(specialization, body);
         for (body, worker) in plan.closure_argument_worker_overrides(specialization)? {
             let function = plan.closure_argument_function(worker)?;
-            if template_only.contains(&body) {
+            if template_only(body) {
                 let template = self.specialized_templates.get(&function).ok_or_else(|| {
                     backend_module(
                         LoweringCause::PlannerInvariant,
@@ -2072,7 +2075,7 @@ impl WorkerTargets {
                 return Ok(());
             };
             for (body, worker) in plan.closure_argument_worker_overrides(specialization)? {
-                if !template_only.contains(&body) {
+                if !template_only(body) {
                     continue;
                 }
                 let function = plan.closure_argument_function(worker)?;
@@ -2245,6 +2248,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
         specialized,
         specialized_workers,
         specialized_templates,
+        template_overrides: plan.closure_argument_template_overrides()?,
     })
 }
 

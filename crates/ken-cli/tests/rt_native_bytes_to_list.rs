@@ -173,13 +173,18 @@ fn materialized_list_has_exact_persistent_node_threshold() {
         assert_eq!(region.released, ken_host::RegionCountsV1::default());
     }
     // Measured with this fixture and the starter profile: empty uses one
-    // persistent node (N1 Nil), leaving a zero-node non-list baseline.
-    // Five bytes use six nodes; limit 6 passes and limit 5 requests 6.
+    // persistent node (N1 Nil). Five bytes use seven: five Cons, Nil, and the
+    // `Success` that `main` answers. Limit 7 passes and limit 6 requests 7.
     let (empty, full) = (empty_end.persistent.live, full_end.persistent.live);
     assert_eq!(empty.nodes, 1, "zero-length argument is one Nil");
-    let baseline = 0;
-    let limit = baseline + n + 1;
-    assert_eq!(full_end.invocation, empty_end.invocation);
+    let answer = 1;
+    let limit = n + 1 + answer;
+    // The empty run ends with `Failure 75`, one node with one word. The full
+    // run ends with `Success`, which takes none. The list costs nothing here.
+    let mut full_and_failure = full_end.invocation;
+    full_and_failure.live.nodes += 1;
+    full_and_failure.live.words += 1;
+    assert_eq!(full_and_failure, empty_end.invocation);
     assert_eq!(full.nodes, limit);
     assert_eq!(full.words, empty.words + 2 * n);
     assert_eq!(full.data_bytes, empty.data_bytes);

@@ -5088,7 +5088,7 @@ impl StaticTransitionPlan<'_> {
     /// A bracket ledger settles this marked S under its checked region row.
     /// The S is an existing owner boundary, not a Deferred suffix member and
     /// not an opaque Vis that invalidates the enclosing owner's suffix.
-    fn is_marked_bracket_settlement(&self, vis: StaticOriginId) -> bool {
+    pub(super) fn is_marked_bracket_settlement(&self, vis: StaticOriginId) -> bool {
         self.bracket_settlements
             .regions
             .iter()
@@ -5239,12 +5239,14 @@ impl StaticTransitionPlan<'_> {
     ) -> Result<Vec<DeferredResponseRow>, CraneliftBackendError> {
         let frontier =
             self.static_response_frontier(response.k_body_origin(), &mut BTreeSet::new())?;
-        let Some(mut pending) = frontier else {
+        let Some(frontier) = frontier else {
             return Ok(Vec::new());
         };
+        // Each step, and whether a driven step comes directly before it.
+        let mut pending = frontier.into_iter().map(|vis| (vis, false)).collect::<Vec<_>>();
         let mut suffix = Vec::new();
         let mut visited = BTreeSet::new();
-        while let Some(vis) = pending.pop() {
+        while let Some((vis, after_driven)) = pending.pop() {
             let mut specialized = false;
             for candidate in self.static_response_continuations.iter()
                 .filter(|candidate| candidate.vis_origin() == vis)
@@ -5261,9 +5263,12 @@ impl StaticTransitionPlan<'_> {
             };
             match row.sub_case {
                 DeferredResponseSubCase::NoContinuationUnit
-                | DeferredResponseSubCase::ContinuationBodyTail
                 | DeferredResponseSubCase::EscapedCheckedIhCaller => continue,
-                DeferredResponseSubCase::UnconsumedTransportCaller => {}
+                // An installed owner resumes the step that its K returns. A
+                // drive resumes nothing, so it has to perform this one too.
+                DeferredResponseSubCase::ContinuationBodyTail if !after_driven => continue,
+                DeferredResponseSubCase::ContinuationBodyTail
+                | DeferredResponseSubCase::UnconsumedTransportCaller => {}
             }
             if !visited.insert(row.vis_origin()) {
                 return Ok(Vec::new());
@@ -5273,11 +5278,11 @@ impl StaticTransitionPlan<'_> {
             };
             let next_frontier =
                 self.static_response_frontier(shape.k_body_origin, &mut BTreeSet::new())?;
-            let Some(mut next) = next_frontier else {
+            let Some(next) = next_frontier else {
                 return Ok(Vec::new());
             };
             suffix.push(row);
-            pending.append(&mut next);
+            pending.extend(next.into_iter().map(|vis| (vis, true)));
             if suffix.len() > self.static_response_deferred.len() {
                 return Err(planner_error(
                     "a static response owner's bounded Deferred suffix exceeded its finite population",
@@ -5318,9 +5323,11 @@ impl StaticTransitionPlan<'_> {
         row: &DeferredResponseRow,
     ) -> Result<Option<ContinuationEmissionOwner>, CraneliftBackendError> {
         match row.sub_case {
-            DeferredResponseSubCase::UnconsumedTransportCaller => {}
+            // A tail step has an owner exactly when it is in the suffix of one,
+            // which takes a driven step directly before it.
+            DeferredResponseSubCase::ContinuationBodyTail
+            | DeferredResponseSubCase::UnconsumedTransportCaller => {}
             DeferredResponseSubCase::NoContinuationUnit
-            | DeferredResponseSubCase::ContinuationBodyTail
             | DeferredResponseSubCase::EscapedCheckedIhCaller => return Ok(None),
         }
         let mut owners = Vec::new();
@@ -5379,14 +5386,17 @@ impl StaticTransitionPlan<'_> {
         &self,
         row: &DeferredResponseRow,
     ) -> Result<Option<ContinuationEmissionOwner>, CraneliftBackendError> {
-        // A continuation-body-root Vis has no selected incoming owner call to
-        // borrow from an enclosing handler: keep its ordinary Construct route.
-        if matches!(row.sub_case, DeferredResponseSubCase::ContinuationBodyTail
-            | DeferredResponseSubCase::EscapedCheckedIhCaller) {
+        if row.sub_case == DeferredResponseSubCase::EscapedCheckedIhCaller {
             return Ok(None);
         }
         if let Some(owner) = self.bounded_deferred_response_handler_owner(row)? {
             return Ok(Some(owner));
+        }
+        // Outside such a suffix, a continuation-body-root Vis has no selected
+        // incoming owner call to borrow from an enclosing handler: keep its
+        // ordinary Construct route.
+        if row.sub_case == DeferredResponseSubCase::ContinuationBodyTail {
+            return Ok(None);
         }
         let Some(shape) = self.deferred_response_continuation_shape(row)? else {
             return Ok(None);

@@ -25,7 +25,7 @@ mod carried_recursor;
 pub(in crate::cranelift_backend) use carried_recursor::CarriedRecursorKey;
 mod closure;
 mod closure_arguments;
-pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentFlowApplication, ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, PlannedClosureArgumentSpecialization};
+pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentFlowApplication, ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, ClosureArgumentTemplateOverrides, PlannedClosureArgumentSpecialization};
 pub(in crate::cranelift_backend) use aggregates::ClosureArgumentFlowRole;
 #[cfg(feature = "px8-ds-test-support")]
 pub(in crate::cranelift_backend) use closure_arguments::observe_static_run_words;
@@ -44,6 +44,12 @@ pub use closure_arguments::{
 mod construction;
 mod continuations;
 pub(in crate::cranelift_backend) use continuations::EffectiveInstance;
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+mod planning_work;
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub use planning_work::{with_planning_work, PlanningWork};
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub(in crate::cranelift_backend) use planning_work::count_planning_work;
 mod per_emitter_availability;
 pub(in crate::cranelift_backend) use per_emitter_availability::{
     CaptureRun, MaterializationKind, PerEmitterCaptureClaim, TransportCarriedClaim,
@@ -687,6 +693,11 @@ pub(in crate::cranelift_backend) struct StaticTransitionPlan<'src> {
     /// planned node with no source term, so its slot stays empty and a lookup on
     /// one is a **loud planner failure** rather than a substituted body.
     source_occurrences: Vec<Option<PlannedOccurrence<'src>>>,
+    /// What the whole of `source_occurrences` says, derived from it once.
+    occurrence_index: occurrences::OccurrenceIndex,
+    /// Which provably dead arm holds each occurrence, derived when lowering
+    /// first asks. Only the finished plan is asked.
+    dead_arms: std::cell::OnceCell<occurrences::DeadArms>,
     /// The closed result contract for every source occurrence that can create a
     /// lowering join.  Absence is meaningful for non-join occurrences.
     join_results: Vec<Option<PlannedJoinResult>>,
@@ -1142,12 +1153,12 @@ fn inline_synthesized_seat_emission_owners(
                 true
             } else {
                 match row.sub_case() {
-                    DeferredResponseSubCase::UnconsumedTransportCaller => match k_body {
+                    DeferredResponseSubCase::UnconsumedTransportCaller
+                    | DeferredResponseSubCase::ContinuationBodyTail => match k_body {
                         Some(body) => occurrence_subtree_contains(plan, body, seat)?,
                         None => false,
                     },
                     DeferredResponseSubCase::NoContinuationUnit
-                    | DeferredResponseSubCase::ContinuationBodyTail
                     | DeferredResponseSubCase::EscapedCheckedIhCaller => false,
                 }
             };

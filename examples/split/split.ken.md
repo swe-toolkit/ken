@@ -55,8 +55,6 @@ program capabilities FS AFull FollowWithinScope, Process
 
 import Capability.Console.Text (write)
 
-import Capability.Filesystem.Authority (file_metadata)
-
 import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Child
@@ -76,7 +74,7 @@ import Capability.Process.Child
 
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.Process.Signal (signal_name_table)
 
@@ -96,12 +94,11 @@ import Capability.System.IO
     readFileChunk,
     readStdinChunk,
     repeat_turns,
+    setLength,
     writeBytesAt)
 
 import Capability.System.Resource
-  (ResourceBodyErr,
-    ResourceBodyResult,
-    ResourceBracketResult,
+  (ResourceBracketResult,
     ResourceEnd,
     ResourceNoValue,
     ResourceReleased,
@@ -1155,19 +1152,17 @@ proc stopped
 
 ## A piece in a file
 
-Opening a piece's file empties it, so a piece's name must not belong to the
-input. Before each piece the tool compares the inode and device of the two, and
-stops if they are equal. It also stops if it cannot tell: only a name that does
-not exist yet is taken to be free without a comparison. A program cannot ask for
+A piece must not go over the input. So the tool opens a piece's file and keeps what
+is in it, asks the open file for its inode and device, and compares them with those
+of the input. If they are equal it stops, and the input is as it was. Else it
+empties the file and writes the piece. It also stops if it cannot tell.
+
+Both files are asked themselves, after they are opened. So it does not matter
+which names they have, or whether another process changes a name meanwhile: hard
+links and symbolic links to the input are found as well. A program cannot ask for
 the inode of its standard input, so there the check is left out.
 
-The input is asked itself, after it is opened, so it does not matter if its name
-changes later. The piece is looked up by name just before it is opened. A name
-that is a symbolic link stands for the file that it leads to: if `xaa` leads to
-`f`, then `split f` stops. Opening the piece empties it in the same step, so the
-check holds only while no other process changes the piece's name. If one renames or
-links the input to that name between the lookup and the opening, the input is
-emptied.
+Only a regular file is emptied, as by GNU. A pipe has no length.
 
 ```ken
 -- The inode, then the device major and minor.
@@ -1182,96 +1177,6 @@ fn file_key (metadata : FileMetadata) : Result IOError FileKey =
         FileKey
         (MkFileKey number (metadata_device_major metadata) (metadata_device_minor metadata))
   }
-
-proc key_of
-      (cap : Cap AFull) (path : Bytes)
-    : HostIO AFull (Result IOError FileKey)
-    visits [FS] =
-  host_bind
-    AFull
-    (Result FileError FileMetadata)
-    (Result IOError FileKey)
-    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
-    (λobserved.
-      match observed {
-        Err (MkFileError _ _ cause) ↦
-          host_pure AFull (Result IOError FileKey) (Err IOError FileKey cause);
-        Ok metadata ↦
-          match is_link (metadata_kind metadata) {
-            False ↦ host_pure AFull (Result IOError FileKey) (file_key metadata);
-            True ↦ key_of_target cap path
-          }
-      })
-
-fn is_link (kind : FileKind) : Bool =
-  match kind {
-    FileKind.KFile ↦ False;
-    FileKind.KDirectory ↦ False;
-    FileKind.KSymlink ↦ True;
-    FileKind.KOther ↦ False;
-    FileKind.KFifo ↦ False;
-    FileKind.KSocket ↦ False;
-    FileKind.KBlockDevice ↦ False;
-    FileKind.KCharDevice ↦ False
-  }
-
--- `file_metadata` describes a link itself. An open for metadata follows it.
-proc key_of_target
-      (cap : Cap AFull) (path : Bytes)
-    : HostIO AFull (Result IOError FileKey)
-    visits [FS] =
-  host_bind
-    AFull
-    (Result FileError (ResourceBracketResult (Option FileMetadata) (Option FileMetadata)))
-    (Result IOError FileKey)
-    (withResource
-      AFull
-      (Option FileMetadata)
-      (Option FileMetadata)
-      cap
-      path
-      ResourceOpenMode.ResourceMetadata
-      described)
-    (λdone_with.
-      host_pure
-        AFull
-        (Result IOError FileKey)
-        (match done_with {
-          Err (MkFileError _ _ cause) ↦ Err IOError FileKey cause;
-          Ok bracket ↦
-            match resource_bracket_end (Option FileMetadata) bracket {
-              ResourceReleased found ↦ described_key found;
-              ResourceUnreleased found _ ↦ described_key found;
-              ResourceNoValue _ ↦ Err IOError FileKey (IOError.Other 5)
-            }
-        }))
-
-fn described_key (found : Option FileMetadata) : Result IOError FileKey =
-  match found {
-    Some metadata ↦ file_key metadata;
-    None ↦ Err IOError FileKey (IOError.Other 5)
-  }
-
-proc described
-      (file : Resource ResourceKind.FsHandle)
-    : HostIO AFull (ResourceBodyResult (Option FileMetadata) (Option FileMetadata))
-    visits [FS] =
-  host_bind
-    AFull
-    (Result ResourceError FileMetadata)
-    (ResourceBodyResult (Option FileMetadata) (Option FileMetadata))
-    (resourceMetadata AFull file)
-    (λobserved.
-      host_pure
-        AFull
-        (ResourceBodyResult (Option FileMetadata) (Option FileMetadata))
-        (ResourceBodyErr
-          (Option FileMetadata)
-          (Option FileMetadata)
-          (match observed {
-            Err _ ↦ None FileMetadata;
-            Ok metadata ↦ Some FileMetadata metadata
-          })))
 
 fn same_file (left : FileKey) (right : FileKey) : Bool =
   match left {
@@ -1289,26 +1194,24 @@ fn same_file (left : FileKey) (right : FileKey) : Bool =
       }
   }
 
--- Why a piece may not be written, or None.
-fn objection (origin : FileKey) (name : Bytes) (found : Result IOError FileKey) : Option Bytes =
-  match found {
-    Ok key ↦
-      match same_file origin key {
-        False ↦ None Bytes;
-        True ↦
-          Some
-            Bytes
-            (message
-              (bytes_concat
-                (shell_escape_always_bytes name)
-                b" would overwrite input; aborting"))
-      };
-    Err cause ↦
-      match cause_kind cause {
-        Missing ↦ None Bytes;
-        Directory ↦ Some Bytes (about name (io_error_text cause));
-        ClosedPipe ↦ Some Bytes (about name (io_error_text cause));
-        OtherCause ↦ Some Bytes (about name (io_error_text cause))
+-- Why a piece may not go into that file, or None.
+fn objection (origin : Option FileKey) (name : Bytes) (piece : FileMetadata) : Option Bytes =
+  match origin {
+    None ↦ None Bytes;
+    Some input ↦
+      match file_key piece {
+        Err cause ↦ Some Bytes (about name (io_error_text cause));
+        Ok key ↦
+          match same_file input key {
+            False ↦ None Bytes;
+            True ↦
+              Some
+                Bytes
+                (message
+                  (bytes_concat
+                    (shell_escape_always_bytes name)
+                    b" would overwrite input; aborting"))
+          }
       }
   }
 
@@ -1316,31 +1219,6 @@ proc piece_to_file
       (cap : Cap AFull)
       (buffer : BufferHandle)
       (origin : Option FileKey)
-      (input : Bytes)
-      (source : Source)
-      (measure : Measure)
-      (name : Bytes)
-      (supply : Supply)
-    : HostIO AFull Piece
-    visits [FS, Process, Console] =
-  match origin {
-    None ↦ write_piece cap buffer input source measure name supply;
-    Some key ↦
-      host_bind
-        AFull
-        (Result IOError FileKey)
-        Piece
-        (key_of cap name)
-        (λfound.
-          match objection key name found {
-            Some refusal ↦ host_pure AFull Piece (failed refusal);
-            None ↦ write_piece cap buffer input source measure name supply
-          })
-  }
-
-proc write_piece
-      (cap : Cap AFull)
-      (buffer : BufferHandle)
       (input : Bytes)
       (source : Source)
       (measure : Measure)
@@ -1358,12 +1236,12 @@ proc write_piece
       Feed
       cap
       name
-      (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
+      (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrKeep)
       (λfile.
         resource_as_error
           AFull
           Feed
-          (feed input name source (write_file_part buffer file) measure supply)))
+          (fill_piece buffer origin input source measure name supply file)))
     (λdone_with.
       host_pure
         AFull
@@ -1372,6 +1250,63 @@ proc write_piece
           Err (MkFileError _ _ cause) ↦ failed (about name (io_error_text cause));
           Ok bracket ↦ file_piece name (resource_bracket_end Feed bracket)
         }))
+
+proc fill_piece
+      (buffer : BufferHandle)
+      (origin : Option FileKey)
+      (input : Bytes)
+      (source : Source)
+      (measure : Measure)
+      (name : Bytes)
+      (supply : Supply)
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO AFull Feed
+    visits [FS, Process, Console] =
+  host_bind
+    AFull
+    (Result ResourceError FileMetadata)
+    Feed
+    (resourceMetadata AFull file)
+    (λobserved.
+      match observed {
+        Err e ↦ host_pure AFull Feed (FeedFailed (about name (resource_reason e)));
+        Ok metadata ↦
+          match objection origin name metadata {
+            Some refusal ↦ host_pure AFull Feed (FeedFailed refusal);
+            None ↦
+              host_bind
+                AFull
+                (Result ResourceError Unit)
+                Feed
+                (emptied file (metadata_kind metadata))
+                (λdone.
+                  match done {
+                    Err e ↦ host_pure AFull Feed (FeedFailed (about name (resource_reason e)));
+                    Ok _ ↦ feed input name source (write_file_part buffer file) measure supply
+                  })
+          }
+      })
+
+proc emptied
+      (file : Resource ResourceKind.FsHandle) (kind : FileKind)
+    : HostIO AFull (Result ResourceError Unit)
+    visits [FS] =
+  match is_regular kind {
+    True ↦ setLength AFull file 0;
+    False ↦ host_pure AFull (Result ResourceError Unit) (Ok ResourceError Unit MkUnit)
+  }
+
+fn is_regular (kind : FileKind) : Bool =
+  match kind {
+    FileKind.KFile ↦ True;
+    FileKind.KDirectory ↦ False;
+    FileKind.KSymlink ↦ False;
+    FileKind.KOther ↦ False;
+    FileKind.KFifo ↦ False;
+    FileKind.KSocket ↦ False;
+    FileKind.KBlockDevice ↦ False;
+    FileKind.KCharDevice ↦ False
+  }
 
 fn file_piece (name : Bytes) (ended : ResourceEnd Feed) : Piece =
   match ended {
@@ -1871,8 +1806,8 @@ fn resource_reason (failure : ResourceError) : Bytes =
 
 ## Divergences from GNU
 
-Measured against coreutils 9.7 with `LC_ALL=C`. The first four, and the negative
-suffix length, have test rows:
+Measured against coreutils 9.7 with `LC_ALL=C`. The first four, the piece that is a
+pipe and the negative suffix length have test rows:
 
 - **Other options are refused**, before any output, with one line such as
   `split: unsupported option '-n'` and exit 1. They are `-n`, `-C`, `-e`, `-t`,
@@ -1889,13 +1824,10 @@ suffix length, have test rows:
 - **Standard input that is also a piece.** `split < xaa` empties `xaa` before it
   has read it, because a program cannot ask which file its standard input is.
   GNU prints `'xaa' would overwrite input; aborting`.
-- **A name that another process changes during the run.** `split xaa` stops as
-  GNU does, but the tool looks the piece up by its name, and then opens and
-  empties it in one step. The input is emptied if its file takes the
-  piece's name in between. GNU does not have this gap: it opens the piece
-  without emptying it, compares the two open files, and only then empties it.
 - **FILE that is a pipe** fails with `Illegal seek`. GNU reads it. Standard
   input may be a pipe.
+- **A piece whose name belongs to a pipe** fails with `Illegal seek`, and that
+  ends the run. GNU writes the piece into the pipe and goes on.
 - **A negative suffix length** is only `invalid suffix length: '-1'`. GNU adds
   `Value too large for defined data type`.
 - **An entry with an empty name in the environment,** such as `=x`, stops
@@ -1915,18 +1847,12 @@ suffix length, have test rows:
   entries took about 9 s, and a normal environment did not finish. The same
   function with one pattern in each `match` takes no time that could be measured.
   The two mean the same.
-- **The piece could be compared as GNU does it.** A file that is open to write
-  says which one it is. So the piece could be opened with `CreateOrKeep`, compared
-  with the input, and only then emptied with `setLength`. The tool does not do
-  this yet.
 - **There is no native program.** `ken native-build` checks the tool, and after
-  about 12 minutes it refuses `main`:
+  331 s of processor time it refuses `main`:
 
   ```text
-  error[E0079]: ken native-build: unsupported checked-core expression lowering
-  for decl:native-program::main [performed_call_scrutinee_not_direct]: a
-  performed call is a computational match's scrutinee that B1a direct-style
-  lowering did not consume
+  the call at checked path [...] performs a HostIO computation where it is
+  built; native code cannot keep the computation as data
   ```
 
 - **What it costs in `ken run`.** With a debug build, on a busy machine, an

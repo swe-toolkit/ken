@@ -808,15 +808,15 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   style, `'it\'s'`, where GNU `ls` uses shell quoting, `"it's"`. The catalog
   has no function for either, and the frame adds no catalog component, so
   the C-locale rules live in this file.
-- **The native build accepts the entry but cannot emit it.**
-  `ken native-build` reads `main` from the plain `ken` fence and checks the
-  program, then fails in object emission: "unsupported runtime-IR lowering:
-  PrimitiveCall: list_to_bytes requires a statically shaped List UInt8 in
-  native lowering"
-  (`crates/ken-runtime/src/cranelift_backend/lowering/core/primitive.rs`).
-  The tool builds its output, its paths and its messages as `List UInt8`
-  computed at run time and turns them into `Bytes` with `list_to_bytes`.
-  It runs under `ken run` and makes no native parity claim.
+- **The native build is refused.** `ken native-build` checks the program, and after
+  861 s of processor time it fails when it writes the object:
+
+  ```text
+  function u2:81 is too large for Cranelift register allocation
+  ```
+
+  No way around it was looked for. The tool runs under `ken run` and makes no
+  native claim.
 - **A type and a constructor cannot share a name.** `data Parsed =
   BadOptions | Parsed Options (List Bytes)` fails with `DuplicateDefinition
   { name: "Parsed" }`, so the type here is `Reading`. Types and constructors

@@ -193,6 +193,9 @@ fn run_plain_recursive_match_census() {
     // `ken_activation_v1_loop_head` module-wide. This unit has no loop, so it
     // gains no reference: only the ids after it move by one (48/49 -> 49/50).
     // No instruction, block or call changes. Capacity routing is unchanged.
+    // RT-NATIVE-EXITCODE-CHOSEN-FROM-CONSTANTS: `main` is not the root unit,
+    // so each constant arm builds its exit code as a constructor and the root
+    // decodes it. Every new allocation keeps the recorder and status branch.
     assert_eq!(emitted_ir.trim_end_matches('\n').as_bytes(),
         PLAIN_MATCH_CAPACITY_IR.trim_end_matches('\n').as_bytes(),
         "the measured zero-S native unit IR differs from reviewed capacity routing");
