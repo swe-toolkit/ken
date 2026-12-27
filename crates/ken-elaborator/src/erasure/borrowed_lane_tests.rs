@@ -161,6 +161,10 @@ impl Package {
     }
 }
 
+/// SOURCE: docs/program/issues/RT-NATIVE-CHARACTER-LIST-KEEPS-THE-INPUT-LANE.md,
+/// AC-2, for the sigma rows. No spec section names a compiler's lanes; a wrong
+/// one breaks spec 45 §4. Promise class: durable invariant.
+///
 /// MEASURED: the lane that erasure emits for a primitive element, a sigma, an
 /// alias and a pair, read from encoded declarations. CLAIMED: a match leaves the borrowed
 /// lane when its checked type cannot be one of the process input's lists or

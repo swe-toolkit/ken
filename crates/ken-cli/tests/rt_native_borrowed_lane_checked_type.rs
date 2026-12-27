@@ -126,7 +126,13 @@ fn first_octet_used_after_a_host_call_in_a_bracket_matches_interpreter() {
     );
 }
 
-// The same with a character. `Char` is a refinement of `Int`, not a primitive.
+/// The same with a character. `Char` is a refinement of `Int`, not a primitive.
+///
+/// SOURCE: spec 37 §2.3 (the `List Char` view of a string) and spec 45 §4 (both
+/// lanes agree). Promise class: durable invariant; the statuses and the output
+/// are read off the program. MEASURED: output and exit status in both lanes for
+/// a digit that passes and one that does not. CLAIMED: a character read from a
+/// list may be used after a host call in a bracket. GAP: one program shape.
 #[test]
 fn first_character_used_after_a_host_call_in_a_bracket_matches_interpreter() {
     parity_runs(
@@ -135,8 +141,14 @@ fn first_character_used_after_a_host_call_in_a_bracket_matches_interpreter() {
     );
 }
 
-// In the next two the element's type is a variable, so the match keeps its input
-// lane. The arm there hands the element on and must not read it.
+/// The element's type is a variable, so the match keeps its input lane. The arm
+/// there hands the element on and must not read it.
+///
+/// SOURCE: spec 45 §4 (both lanes agree). Promise class: durable invariant; the
+/// output is read off the program. MEASURED: output and exit status in both lanes
+/// for two arguments. CLAIMED: a generic function over a list builds natively
+/// although its input lane can read no element. GAP: the lane itself is not
+/// observed; if lowering read the element there, the build would be refused.
 #[test]
 fn list_of_an_open_element_given_to_a_function_matches_interpreter() {
     parity_runs(
@@ -145,6 +157,10 @@ fn list_of_an_open_element_given_to_a_function_matches_interpreter() {
     );
 }
 
+/// As above, with the element given to a class method.
+///
+/// SOURCE, promise class, CLAIMED and GAP: as above. MEASURED: the same, for a
+/// sum of octets that is met and one that is not.
 #[test]
 fn list_of_an_open_element_read_by_a_class_method_matches_interpreter() {
     parity_runs(
