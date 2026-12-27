@@ -96,7 +96,9 @@ import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (filter, list_append)
+import Data.Collections.Derived (filter, list_append, reverse)
+
+import Data.Collections.List (reverse_onto)
 
 import Data.Sums.Combinators (is_some)
 
@@ -781,7 +783,10 @@ fn hold
             (MkQueue
               (add_int whole 1)
               older
-              (Cons (List UInt8) (turned UInt8 current (Cons UInt8 octet (Nil UInt8))) newer))
+              (Cons
+                (List UInt8)
+                (reverse_onto UInt8 current (Cons UInt8 octet (Nil UInt8)))
+                newer))
             (Nil UInt8)
       }
   }
@@ -799,20 +804,13 @@ fn without_oldest (count : Int) (queue : Queue) : Freed =
           match older {
             Cons oldest later ↦ MkFreed oldest (MkQueue (sub_int whole 1) later newer);
             Nil ↦
-              match turned (List UInt8) newer (Nil (List UInt8)) {
+              match reverse (List UInt8) newer {
                 Nil ↦ MkFreed (Nil UInt8) queue;
                 Cons oldest later ↦
                   MkFreed oldest (MkQueue (sub_int whole 1) later (Nil (List UInt8)))
               }
           }
       }
-  }
-
--- The items in reverse order, and then the later ones.
-fn turned (a : Type) (items : List a) (later : List a) : List a =
-  match items {
-    Nil ↦ later;
-    Cons first rest ↦ turned a rest (Cons a first later)
   }
 ```
 
@@ -1045,7 +1043,7 @@ proc head_settled
       let names : List Bytes =
         (match operands {
           Nil ↦ Cons Bytes b"-" (Nil Bytes);
-          Cons _ _ ↦ turned Bytes operands (Nil Bytes)
+          Cons _ _ ↦ reverse Bytes operands
         })
       in
         head_buffered
@@ -1645,7 +1643,5 @@ cost for a list cell and a few calls.
 - **A name of the host's.** A pure function of this file that was called `release`
   was refused with `false purity or effect escape`: the effect check took it for
   the host's operation of that name. Nothing said that the name was in use.
-- **`Data.Collections.Derived.reverse` is quadratic.** It appends each item at the
-  end. `turned` takes one step for each item.
 - **Copied code.** The option loop follows `examples/wc` and the numbers
   `examples/split`. No catalog package holds an option parser.

@@ -111,7 +111,7 @@ export write_all_exact_prefix_prop,
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.List (foldl)
+import Data.Collections.List (foldl, list_append, list_concat, reverse_onto)
 
 import Data.Numeric.Nat.Arithmetic (add, mul)
 
@@ -1126,7 +1126,7 @@ proc read_directory_step
 
 The loop's state is the entries so far, newest first. `directory_answer` is the
 whole of what the loop does with one answer from the host, and
-`directory_listing` is what the loop's result comes to. `directory_onto` puts one
+`directory_listing` is what the loop's result comes to. `reverse_onto` puts one
 list in front of another in reverse, one entry at a time. It adds a batch to the
 entries so far, and at the end it turns them round.
 
@@ -1139,35 +1139,29 @@ pub fn directory_answer
       Done
         (List DirEntry)
         DirectoryListing
-        (DirectoryUnreadable (directory_onto newest (Nil DirEntry)) error);
+        (DirectoryUnreadable (reverse_onto DirEntry newest (Nil DirEntry)) error);
     Ok progress ↦
       match progress {
         DirectoryProgress.DirectoryEnd ↦
           Done
             (List DirEntry)
             DirectoryListing
-            (DirectoryListed (directory_onto newest (Nil DirEntry)));
+            (DirectoryListed (reverse_onto DirEntry newest (Nil DirEntry)));
         DirectoryProgress.DirectoryEntries entries ↦
-          Again (List DirEntry) DirectoryListing (directory_onto entries newest)
+          Again (List DirEntry) DirectoryListing (reverse_onto DirEntry entries newest)
       }
   }
 
 pub fn directory_listing (turn : Turn (List DirEntry) DirectoryListing) : DirectoryListing =
   match turn {
     Done listing ↦ listing;
-    Again newest ↦ DirectoryExceeded (directory_onto newest (Nil DirEntry))
-  }
-
-fn directory_onto (entries : List DirEntry) (later : List DirEntry) : List DirEntry =
-  match entries {
-    Nil ↦ later;
-    Cons entry rest ↦ directory_onto rest (Cons DirEntry entry later)
+    Again newest ↦ DirectoryExceeded (reverse_onto DirEntry newest (Nil DirEntry))
   }
 ```
 
 The laws say what a list of answers comes to. `directory_answers` is what the loop
-makes of one reply for each batch and then those in `last`, and `directory_joined`
-is the entries of the batches, one batch after the other. For any list of batches,
+makes of one reply for each batch and then those in `last`, and `list_concat` gives
+the entries of the batches, one batch after the other. For any list of batches,
 `directory_listed_in_order` states that when the host answers with those batches
 and then the end, the result is `DirectoryListed` of the batches joined in order.
 No entry is dropped, repeated or moved. `directory_unreadable_in_order` and
@@ -1175,18 +1169,6 @@ No entry is dropped, repeated or moved. `directory_unreadable_in_order` and
 failed read, and before the bound.
 
 ```ken
-pub fn directory_joined (batches : List (List DirEntry)) : List DirEntry =
-  match batches {
-    Nil ↦ Nil DirEntry;
-    Cons batch rest ↦ directory_before batch (directory_joined rest)
-  }
-
-pub fn directory_before (entries : List DirEntry) (later : List DirEntry) : List DirEntry =
-  match entries {
-    Nil ↦ later;
-    Cons entry rest ↦ Cons DirEntry entry (directory_before rest later)
-  }
-
 pub fn directory_batch_replies
       (batches : List (List DirEntry)) (last : List (Result ResourceError DirectoryProgress))
     : List (Result ResourceError DirectoryProgress) =
@@ -1223,7 +1205,7 @@ pub theorem directory_listed_in_order
             (Ok ResourceError DirectoryProgress DirectoryProgress.DirectoryEnd)
             (Nil (Result ResourceError DirectoryProgress)))
           (Nil DirEntry))
-        (DirectoryListed (directory_joined batches)) =
+        (DirectoryListed (list_concat DirEntry batches)) =
   directory_batches_answered
     batches
     (Cons
@@ -1244,7 +1226,7 @@ pub theorem directory_unreadable_in_order
             (Err ResourceError DirectoryProgress error)
             (Nil (Result ResourceError DirectoryProgress)))
           (Nil DirEntry))
-        (DirectoryUnreadable (directory_joined batches) error) =
+        (DirectoryUnreadable (list_concat DirEntry batches) error) =
   directory_batches_answered
     batches
     (Cons
@@ -1262,7 +1244,7 @@ pub theorem directory_exceeded_in_order
           batches
           (Nil (Result ResourceError DirectoryProgress))
           (Nil DirEntry))
-        (DirectoryExceeded (directory_joined batches)) =
+        (DirectoryExceeded (list_concat DirEntry batches)) =
   directory_batches_answered
     batches
     (Nil (Result ResourceError DirectoryProgress))
@@ -1273,7 +1255,7 @@ pub theorem directory_exceeded_in_order
 
 All three come from `directory_batches_answered`, by induction on the batches. It
 holds for any `last` whose listing is built from the entries so far, turned round.
-The step under it is `directory_onto_onto`: putting a batch in front of the entries
+The step under it is `reverse_onto::twice`: putting a batch in front of the entries
 so far, and then turning everything round, leaves the batch in order after them.
 
 ```ken
@@ -1285,41 +1267,37 @@ theorem directory_batches_answered
         → Equal
         DirectoryListing
         (directory_answers (Nil (List DirEntry)) last newest)
-        (listing (directory_onto newest (Nil DirEntry))))
+        (listing (reverse_onto DirEntry newest (Nil DirEntry))))
       (newest : List DirEntry)
     : Equal DirectoryListing
         (directory_answers batches last newest)
-        (listing (directory_onto newest (directory_joined batches))) =
+        (listing (reverse_onto DirEntry newest (list_concat DirEntry batches))) =
   match batches {
     Nil ↦ ends newest;
     Cons batch rest ↦
       let with_batch : List DirEntry =
-        directory_onto batch newest
+        reverse_onto DirEntry batch newest
       in
         trans
           DirectoryListing
           (directory_answers rest last with_batch)
-          (listing (directory_onto with_batch (directory_joined rest)))
-          (listing (directory_onto newest (directory_before batch (directory_joined rest))))
+          (listing (reverse_onto DirEntry with_batch (list_concat DirEntry rest)))
+          (listing
+            (reverse_onto
+              DirEntry
+              newest
+              (list_append DirEntry batch (list_concat DirEntry rest))))
           (directory_batches_answered rest last listing ends with_batch)
           (cong
             (List DirEntry)
             DirectoryListing
-            (directory_onto with_batch (directory_joined rest))
-            (directory_onto newest (directory_before batch (directory_joined rest)))
+            (reverse_onto DirEntry with_batch (list_concat DirEntry rest))
+            (reverse_onto
+              DirEntry
+              newest
+              (list_append DirEntry batch (list_concat DirEntry rest)))
             listing
-            (directory_onto_onto batch newest (directory_joined rest)))
-  }
-
-theorem directory_onto_onto
-      (entries : List DirEntry) (newest : List DirEntry) (later : List DirEntry)
-    : Equal
-        (List DirEntry)
-        (directory_onto (directory_onto entries newest) later)
-        (directory_onto newest (directory_before entries later)) =
-  match entries {
-    Nil ↦ Refl;
-    Cons entry rest ↦ directory_onto_onto rest (Cons DirEntry entry newest) later
+            (reverse_onto::twice DirEntry batch newest (list_concat DirEntry rest)))
   }
 ```
 

@@ -33,7 +33,9 @@ modes, slots, transition functions and proof helpers are private.
 ```ken
 import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq)
 
-import Data.Collections.Derived (list_append)
+import Data.Collections.Derived (list_append, reverse)
+
+import Data.Collections.List (reverse_onto)
 
 import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_or, bool_not, bool_eq)
 
@@ -232,12 +234,6 @@ fn is_digit (o : Octet) : Bool =
   }
 
 fn one (o : Octet) : List Octet = Cons Octet o (Nil Octet)
-
-fn reverse_onto (a : Type) (xs : List a) (acc : List a) : List a =
-  match xs {
-    Nil ↦ acc;
-    Cons x rest ↦ reverse_onto a rest (Cons a x acc)
-  }
 
 data NumberByte : Type where {
   ZeroDigit : NumberByte;
@@ -1147,28 +1143,6 @@ fn read_from (input : List Octet) (s : State) : TextReadResult = observe (scan i
 fn returned (v : JsonText) (slot : Slot) (rest : List Octet) : TextReadResult =
   observe (after_value (accept v slot) rest)
 
-theorem reverse_onto_twice
-      (a : Type) (xs : List a) (r : List a) (tail : List a)
-    : Equal
-        (List a)
-        (reverse_onto a (reverse_onto a xs r) tail)
-        (reverse_onto a r (list_append a xs tail)) =
-  match xs {
-    Nil ↦ Refl;
-    Cons h t ↦ reverse_onto_twice a t (Cons a h r) tail
-  }
-
-theorem reverse_onto_finished
-      (a : Type) (xs : List a)
-    : Equal (List a) (reverse_onto a (reverse_onto a xs (Nil a)) (Nil a)) xs =
-  trans
-    (List a)
-    (reverse_onto a (reverse_onto a xs (Nil a)) (Nil a))
-    (list_append a xs (Nil a))
-    xs
-    (reverse_onto_twice a xs (Nil a) (Nil a))
-    ((proof right_unit for list_append) a xs)
-
 fn variant_gap (slot : Slot) (first_array : Bool) : Gap =
   match first_array {
     True ↦ ArrayStart slot;
@@ -1432,7 +1406,7 @@ theorem number_round_trip
                 spelled
                 (Cons Octet o tail)
                 (λxs. returned (TextNumber xs) dest rest)
-                (reverse_onto_finished Octet (Cons Octet o tail))))
+                (reverse::involutive Octet (Cons Octet o tail))))
   }
 
 -- Every spelling the marker test admits still has a marker after `.0` is
@@ -1769,7 +1743,7 @@ theorem scan_closed_string
       (finish finished)
       (finish xs)
       (scan_quoted_tail xs rest (Nil Octet) (StringSlot slot))
-      (cong (List Octet) Scan finished xs finish (reverse_onto_finished Octet xs))
+      (cong (List Octet) Scan finished xs finish (reverse::involutive Octet xs))
 
 theorem scan_string
       (xs : List Octet) (rest : List Octet) (slot : Slot) (first : Bool)
@@ -2221,7 +2195,7 @@ theorem scan_closed_key
       (finish finished)
       (finish key)
       (scan_quoted_tail key (Cons Octet colon rest) (Nil Octet) (KeySlot acc slot))
-      (cong (List Octet) Scan finished key finish (reverse_onto_finished Octet key))
+      (cong (List Octet) Scan finished key finish (reverse::involutive Octet key))
 
 theorem scan_key
       (first : Bool) (acc : List Member) (key : List Octet) (rest : List Octet) (slot : Slot)
