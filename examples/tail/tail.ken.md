@@ -60,8 +60,9 @@ can read files under the working directory and cannot write them, and it follows
 a symbolic link that stays under that directory.
 
 If `POSIXLY_CORRECT` is in the environment, even empty, the first operand ends the
-options. If `_POSIX2_VERSION` is a number from 200112 to 200808, a first argument
-`+N` is a file name.
+options. `_POSIX2_VERSION` says which [old forms](#the-old-form) the first
+argument may have. If it is a number from 200112 to 200808, `+N` is a file name.
+Only if it is below 200112 are a lone `-` and `-c` old forms.
 
 ```ken
 program capabilities FS APartial FollowWithinScope
@@ -150,20 +151,73 @@ proc main
       }
   }
 
--- Whether an operand ends the options, and whether a first `+N` is a number.
-data Rules = MkRules Bool Bool
+-- Which first arguments are read in the old way: all of them, all but a lone `-` and
+-- `-c`, or of those only the ones with a `-`.
+data OldForms = EveryForm | NoBareForm | OnlyMinus
+
+-- Whether an operand ends the options, and the old forms.
+data Rules = MkRules Bool OldForms
 
 fn rules_of (env : List (Prod Bytes Bytes)) : Rules =
   MkRules
     (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
     (match environment_value b"_POSIX2_VERSION" env {
-      None ↦ True;
+      None ↦ NoBareForm;
       Some text ↦
-        match whole_number text {
-          None ↦ True;
-          Some version ↦ bool_or (leq_int version 200111) (leq_int 200809 version)
+        match version_of text {
+          None ↦ NoBareForm;
+          Some version ↦
+            match leq_int version 200111 {
+              True ↦ EveryForm;
+              False ↦
+                match leq_int 200809 version {
+                  True ↦ NoBareForm;
+                  False ↦ OnlyMinus
+                }
+            }
         }
     })
+
+-- A version may have a `-`, which makes it an early one.
+fn version_of (text : Bytes) : Option Int =
+  match whole_number text {
+    Some version ↦ Some Int version;
+    None ↦
+      match without_blanks (bytes_to_list text) {
+        Nil ↦ None Int;
+        Cons first rest ↦
+          match first {
+            45 ↦
+              match read_digits False 0 rest {
+                MkDigits started number after ↦
+                  match after {
+                    Nil ↦
+                      match started {
+                        True ↦ Some Int (sub_int 0 number);
+                        False ↦ None Int
+                      };
+                    Cons _ _ ↦ None Int
+                  }
+              };
+            _ ↦ None Int
+          }
+      }
+  }
+
+fn without_blanks (text : List UInt8) : List UInt8 =
+  match text {
+    Nil ↦ text;
+    Cons first rest ↦
+      match first {
+        9 ↦ without_blanks rest;
+        10 ↦ without_blanks rest;
+        11 ↦ without_blanks rest;
+        12 ↦ without_blanks rest;
+        13 ↦ without_blanks rest;
+        32 ↦ without_blanks rest;
+        _ ↦ text
+      }
+  }
 ```
 
 ## Options and operands
@@ -175,7 +229,9 @@ and `-s` take the rest of theirs as the value, or else the next argument, so
 `--version` or refused option ends the reading, before any file is opened.
 
 The last of `-n` and `-c` counts, and so does the last of `-q` and `-v`, and of
-`-f`, `-F` and `--follow`.
+`-f`, `-F` and `--follow`. But a `+` stays: once one `-n` or `-c` has it, the
+later ones start at item N too, with whatever sign. So `-n +3 -n 2` is `-n +2`,
+and `-n +3 -c -2` is `-c +2`.
 
 ```ken
 -- What N counts.
@@ -374,8 +430,18 @@ fn invalid (what : Bytes) (value : Bytes) (why : Bytes) : Result Ending Settings
 
 fn with_amount (counted : Counted) (amount : Amount) (seen : Settings) : Settings =
   match seen {
-    MkSettings _ _ headers end follow operands ↦
-      MkSettings counted amount headers end follow operands
+    MkSettings _ earlier headers end follow operands ↦
+      MkSettings counted (after_earlier earlier amount) headers end follow operands
+  }
+
+fn after_earlier (earlier : Amount) (amount : Amount) : Amount =
+  match earlier {
+    FromEnd _ ↦ amount;
+    FromStart _ ↦
+      match amount {
+        FromStart _ ↦ amount;
+        FromEnd number ↦ FromStart number
+      }
   }
 
 fn with_headers (headers : Headers) (seen : Settings) : Settings =
@@ -469,27 +535,28 @@ starts there.
 
 This is only read if at most one operand follows, alone or after `--`, and no other
 option. Otherwise `+2` is a file name, `-l` is no option, and a digit after `-` is
-refused. `-c` alone is the option `-c`. The number and what it comes to must stay
-below 2^64.
+refused. A lone `-` is standard input and `-c` is the option, unless
+`_POSIX2_VERSION` is below 200112. Then they are old forms too, the last 10 lines
+and the last 10 octets. The number and what it comes to must stay below 2^64.
 
 ```ken
 fn read_arguments (rules : Rules) (argv : List Bytes) : Result Ending Settings =
   match rules {
-    MkRules posix plus_counts ↦
-      match old_form plus_counts argv {
+    MkRules posix forms ↦
+      match old_form forms argv {
         Some read ↦ read;
         None ↦ read_options posix no_settings argv
       }
   }
 
-fn old_form (plus_counts : Bool) (argv : List Bytes) : Option (Result Ending Settings) =
+fn old_form (forms : OldForms) (argv : List Bytes) : Option (Result Ending Settings) =
   match argv {
     Nil ↦ None (Result Ending Settings);
     Cons first rest ↦
       match old_operands rest {
         None ↦ None (Result Ending Settings);
         Some operands ↦
-          match old_amount plus_counts first {
+          match old_amount forms first {
             NotOld ↦ None (Result Ending Settings);
             BadOld ending ↦ Some (Result Ending Settings) (Err Ending Settings ending);
             OldAmount counted amount follows ↦
@@ -535,25 +602,39 @@ fn at_most_one (operands : List Bytes) : Option (List Bytes) =
 -- What is counted, which part to write, and whether to follow.
 data OldRead = NotOld | BadOld Ending | OldAmount Counted Amount Bool
 
-fn old_amount (plus_counts : Bool) (argument : Bytes) : OldRead =
+fn old_amount (forms : OldForms) (argument : Bytes) : OldRead =
+  match bytes_to_list argument {
+    Nil ↦ NotOld;
+    Cons sign text ↦
+      match sign {
+        43 ↦
+          match forms {
+            OnlyMinus ↦ NotOld;
+            EveryForm ↦ from_start argument text;
+            NoBareForm ↦ from_start argument text
+          };
+        45 ↦
+          match forms {
+            EveryForm ↦ from_end argument text;
+            OnlyMinus ↦ unless_bare argument text;
+            NoBareForm ↦ unless_bare argument text
+          };
+        _ ↦ NotOld
+      }
+  }
+
+fn unless_bare (argument : Bytes) (text : List UInt8) : OldRead =
   match argument {
     b"-" ↦ NotOld;
     b"-c" ↦ NotOld;
-    _ ↦
-      match bytes_to_list argument {
-        Nil ↦ NotOld;
-        Cons sign text ↦
-          match sign {
-            43 ↦
-              match plus_counts {
-                True ↦ old_unit argument (λnumber. FromStart number) (read_digits False 0 text);
-                False ↦ NotOld
-              };
-            45 ↦ old_unit argument (λnumber. FromEnd number) (read_digits False 0 text);
-            _ ↦ NotOld
-          }
-      }
+    _ ↦ from_end argument text
   }
+
+fn from_start (argument : Bytes) (text : List UInt8) : OldRead =
+  old_unit argument (λnumber. FromStart number) (read_digits False 0 text)
+
+fn from_end (argument : Bytes) (text : List UInt8) : OldRead =
+  old_unit argument (λnumber. FromEnd number) (read_digits False 0 text)
 
 fn old_unit (argument : Bytes) (make : Int → Amount) (digits : Digits) : OldRead =
   match digits {
@@ -1028,7 +1109,10 @@ fn after_0x (text : List UInt8) : Option (List UInt8) =
   }
 
 fn is_hex_digit (octet : UInt8) : Bool =
-  bool_or (is_digit octet) (has_octet octet (bytes_to_list b"abcdefABCDEF"))
+  match is_digit octet {
+    True ↦ True;
+    False ↦ has_octet octet (bytes_to_list b"abcdefABCDEF")
+  }
 
 -- The value of a digit of base 10 or 16.
 fn digit_value (octet : UInt8) : Int =
@@ -1132,9 +1216,9 @@ fn digits_as_number (number : Int) (text : List UInt8) : Int =
     Cons octet rest ↦ digits_as_number (add_int (mul_int number 10) (digit_value octet)) rest
   }
 
--- A number times a power of the base, rounded up. An argument has fewer than 2^18
--- octets, so a power outside that range makes any number but 0 endless, or next to
--- nothing.
+-- A number times a power of the base, rounded up. An argument has at most 2^17 octets,
+-- and a hexadecimal digit is worth 4 of base 2, so the digits come to less than 2^20. A
+-- power outside that range makes any number but 0 endless, or next to nothing.
 fn times_power (number : Int) (base : Int) (exponent : Int) : Int =
   match eq_int number 0 {
     True ↦ 0;
@@ -1153,11 +1237,11 @@ fn times_power (number : Int) (base : Int) (exponent : Int) : Int =
       }
   }
 
--- 2^18 - 1.
-const largest_exponent : Int = 262143
+-- 2^20 - 1.
+const largest_exponent : Int = 1048575
 
 const power_levels : Nat =
-  let six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero))))) in mul six (Suc (Suc (Suc Zero)))
+  let five : Nat = Suc (Suc (Suc (Suc (Suc Zero)))) in mul five (Suc (Suc (Suc (Suc Zero))))
 
 -- Each level halves the exponent.
 fn power (levels : Nat) (base : Int) (exponent : Int) : Int =

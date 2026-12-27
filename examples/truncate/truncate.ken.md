@@ -71,6 +71,8 @@ import Capability.System.Resource
 import Core.Classes.LawfulClasses
   (IsTrue, Ord, Ord_instance_Int, and_true, bool_and, bytes_deceq_eq)
 
+import Data.Collections.Derived (reverse)
+
 import Data.Filesystem.Metadata (metadata_kind, metadata_size)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
@@ -325,14 +327,7 @@ fn settled (chosen : Result Bytes Settings) : Result Bytes Job =
               match newest_first {
                 Nil ↦ Err Bytes Job (misuse b"missing file operand");
                 Cons _ _ ↦
-                  Ok
-                    Bytes
-                    Job
-                    (MkJob
-                      existing_only
-                      full
-                      reference
-                      (reversed Bytes newest_first (Nil Bytes)))
+                  Ok Bytes Job (MkJob existing_only full reference (reverse Bytes newest_first))
               }
           }
       }
@@ -361,12 +356,6 @@ fn full_size (size : Option Size) (reference : Option Bytes) : Result Bytes Size
               }
           }
       }
-  }
-
-fn reversed (a : Type) (items : List a) (later : List a) : List a =
-  match items {
-    Nil ↦ later;
-    Cons item rest ↦ reversed a rest (Cons a item later)
   }
 ```
 
@@ -882,20 +871,13 @@ proc decide_searchable (cap : Cap AFull) (name : Bytes) : HostIO AFull Decision 
         }))
 
 fn without_last_slashes (name : Bytes) : Bytes =
-  list_to_bytes
-    (reversed
-      UInt8
-      (after_slashes (reversed UInt8 (bytes_to_list name) (Nil UInt8)))
-      (Nil UInt8))
+  list_to_bytes (reverse UInt8 (after_slashes (reverse UInt8 (bytes_to_list name))))
 
 -- The part before the last name, with its slash. The slashes at the end do not
 -- count: that of `d/x/` is `d/`.
 fn folder_of (name : Bytes) : Bytes =
   list_to_bytes
-    (reversed
-      UInt8
-      (from_slash (after_slashes (reversed UInt8 (bytes_to_list name) (Nil UInt8))))
-      (Nil UInt8))
+    (reverse UInt8 (from_slash (after_slashes (reverse UInt8 (bytes_to_list name)))))
 
 fn after_slashes (octets : List UInt8) : List UInt8 =
   match octets {

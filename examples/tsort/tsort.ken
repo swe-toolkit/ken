@@ -61,6 +61,7 @@ import Data.Collections.Derived
     list_elem_filter_complete,
     list_elem_map,
     map,
+    reverse,
     sort)
 
 import Data.Collections.List (length)
@@ -155,7 +156,7 @@ fn prefixed (path : Bytes) : Bytes =
 -- finished tokens, reversed.
 fn tokens (octets : List UInt8) (current : List UInt8) (found : List Bytes) : List Bytes =
   match octets {
-    Nil ↦ backwards Bytes (flushed current found) (Nil Bytes);
+    Nil ↦ reverse Bytes (flushed current found);
     Cons octet rest ↦
       match is_blank octet {
         True ↦ tokens rest (Nil UInt8) (flushed current found);
@@ -166,7 +167,7 @@ fn tokens (octets : List UInt8) (current : List UInt8) (found : List Bytes) : Li
 fn flushed (current : List UInt8) (found : List Bytes) : List Bytes =
   match current {
     Nil ↦ found;
-    Cons _ _ ↦ Cons Bytes (list_to_bytes (backwards UInt8 current (Nil UInt8))) found
+    Cons _ _ ↦ Cons Bytes (list_to_bytes (reverse UInt8 current)) found
   }
 
 fn is_blank (octet : UInt8) : Bool =
@@ -185,7 +186,7 @@ data Parsed = Odd | Pairs (List Edge)
 
 fn paired (words : List Bytes) (found : List Edge) : Parsed =
   match words {
-    Nil ↦ Pairs (backwards Edge found (Nil Edge));
+    Nil ↦ Pairs (reverse Edge found);
     Cons first rest ↦
       match rest {
         Nil ↦ Odd;
@@ -198,7 +199,7 @@ fn paired (words : List Bytes) (found : List Edge) : Parsed =
 -- this list is its vertex number.
 fn distinct (words : List Bytes) (seen : List Bytes) : List Bytes =
   match words {
-    Nil ↦ backwards Bytes seen (Nil Bytes);
+    Nil ↦ reverse Bytes seen;
     Cons word rest ↦
       match has_name word seen {
         True ↦ distinct rest seen;
@@ -218,7 +219,7 @@ fn has_name (word : Bytes) (names : List Bytes) : Bool =
 
 fn edge_words (pairs : List Edge) (found : List Bytes) : List Bytes =
   match pairs {
-    Nil ↦ backwards Bytes found (Nil Bytes);
+    Nil ↦ reverse Bytes found;
     Cons pair rest ↦
       match pair {
         MkEdge first second ↦ edge_words rest (Cons Bytes second (Cons Bytes first found))
@@ -348,11 +349,7 @@ fn gnu_order (names : List Bytes) (all : List Arc) : Option Run =
       Some final ↦
         match final {
           MkState _ _ _ _ out loops ↦
-            Some
-              Run
-              (MkRun
-                (backwards Int out (Nil Int))
-                (backwards (List Int) loops (Nil (List Int))))
+            Some Run (MkRun (reverse Int out) (reverse (List Int) loops))
         }
     }
 
@@ -384,7 +381,7 @@ fn printed (v : Int) (state : State) : State =
   match state {
     MkState queue counts succs done out loops ↦
       visited
-        (backwards Int (at (List Int) (Nil Int) v succs) (Nil Int))
+        (reverse Int (at (List Int) (Nil Int) v succs))
         (MkState queue counts succs (put Bool v True done) (Cons Int v out) loops)
   }
 
@@ -1277,12 +1274,6 @@ fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
   }
 
 -- Lists
-fn backwards (a : Type) (xs : List a) (done : List a) : List a =
-  match xs {
-    Nil ↦ done;
-    Cons x rest ↦ backwards a rest (Cons a x done)
-  }
-
 fn list_snoc (a : Type) (xs : List a) (x : a) : List a =
   match xs {
     Nil ↦ Cons a x (Nil a);

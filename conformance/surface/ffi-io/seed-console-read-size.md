@@ -3,8 +3,8 @@
 Format: `../../README.md`. Spec: `spec/30-surface/38-ffi-io.md` §1.12.
 Architect AC-0: `evt_61f1xcxqf9b5j`.
 
-Run each case in the checked interpreter and in a native artifact, on
-standard input that is a regular file longer than 65536 octets. The named Rust
+Run the two size cases in the checked interpreter and in a native artifact,
+on standard input that is a regular file longer than 65536 octets. Their Rust
 witness is `crates/ken-cli/tests/rt_console_read_size_limit_shared.rs`. The
 claim that a refused size consumes no input is witnessed by `ken-verify`'s
 `console_read_traces_the_size_asked_for_in_both_lanes`.
@@ -41,3 +41,26 @@ claim that a refused size consumes no input is witnessed by `ken-verify`'s
   fails in a lane that tries to allocate the size and ends.
 - why: a console read may already return fewer octets than asked for, so a
   caller that reads until `Eof` is correct for every size.
+
+### surface/ffi-io/console-read-leaves-unreturned-input-for-the-next-reader
+
+- promise class: durable host-behavior invariant.
+- spec: `spec/30-surface/36-effects.md` §2.1; `38 §1.12`.
+- given: A regular file contains the ASCII octets `abcdefgh` followed by
+  69,992 copies of `z`. For each lane (checked interpreter and native),
+  open the file once at offset zero and let two successive programs inherit
+  that same open file description as standard input. The first calls
+  `read ConsoleStream.Stdin 7` once; after it exits, the second calls
+  `read ConsoleStream.Stdin 1` once. Do not reopen, seek or otherwise read
+  the input between them. Record each reply without consuming more input.
+- expect: The first reply is `Ok (ReadResult.Chunk prefix)`, where `prefix`
+  is the first `k` octets of the file for some `1 ≤ k ≤ 7`. The second is
+  `Ok (ReadResult.Chunk next)`, where `next` is the single octet immediately
+  after that prefix (octet `k + 1`, counting from one). Use the returned
+  length `k`, not the request size, so a legal short first read conforms.
+- controls: The expected second octet is in `b` through `h`. Reopening at
+  the start would give `a`; consuming 8,192 octets before returning the
+  first prefix would give `z`. Neither can match any permitted result.
+- why: the second program sees what the first left on the shared input,
+  not bytes retained in the first program's private buffer. The AC-3
+  shared-file rows are the designated runtime witnesses for this case.

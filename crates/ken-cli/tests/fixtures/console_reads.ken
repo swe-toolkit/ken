@@ -1,0 +1,116 @@
+program capabilities FS AFull, Process, RootExecution Allow
+
+import Capability.Console.Text (read, write)
+
+import Capability.Process.Child
+  (ChildInherit, spawn_plan, wait_child, withChild, with_stdin, with_stdout)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+fn answer_text (answer : Result IOError ReadResult) : Bytes =
+  match answer {
+    Ok (ReadResult.Chunk octets) ↦ bytes_concat octets (bytes_encode "|");
+    Ok ReadResult.Eof ↦ bytes_encode "end|";
+    Err _ ↦ bytes_encode "error|"
+  }
+
+proc say (text : Bytes) : HostIO AFull (Result IOError Unit) visits [Console] =
+  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text)
+
+-- One read for each argument, of as many octets as the argument has.
+proc reads (limits : List Bytes) : HostIO AFull Unit visits [Console] =
+  match limits {
+    Nil ↦ host_pure AFull Unit MkUnit;
+    Cons limit rest ↦
+      host_bind
+        AFull
+        (Result IOError ReadResult)
+        Unit
+        (host_console
+          AFull
+          (Result IOError ReadResult)
+          (read ConsoleStream.Stdin (bytes_length limit)))
+        (λanswer.
+          host_bind
+            AFull
+            (Result IOError Unit)
+            Unit
+            (say (answer_text answer))
+            (λ_. reads rest))
+  }
+
+-- A child that copies the rest of the input to the output.
+proc copies_the_rest (cap : Cap AFull) : HostIO AFull ExitCode visits [FS, Process] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    ExitCode
+    (withChild
+      AFull
+      Unit
+      Unit
+      cap
+      (with_stdout
+        (with_stdin
+          (spawn_plan (bytes_encode "/bin/cat") (Cons Bytes (bytes_encode "cat") (Nil Bytes)))
+          (ChildInherit ConsoleStream.Stdin))
+        (ChildInherit ConsoleStream.Stdout))
+      (λchild.
+        host_bind
+          AFull
+          (Result ResourceError ChildExit)
+          (ResourceBodyResult Unit Unit)
+          (wait_child AFull child)
+          (λwaited.
+            host_pure
+              AFull
+              (ResourceBodyResult Unit Unit)
+              (match waited {
+                Ok _ ↦ ResourceBodyOk Unit Unit MkUnit;
+                Err _ ↦ ResourceBodyErr Unit Unit MkUnit
+              }))))
+    (λoutcome.
+      match outcome {
+        Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+        Ok (ResourceBracketBodyError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+        Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+          host_pure AFull ExitCode (ExitCode.Failure 2);
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 3)
+      })
+
+-- The first argument is one octet long to only read, and longer to start the child then.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console, Process] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 4);
+        Cons kind limits ↦
+          host_bind
+            AFull
+            Unit
+            ExitCode
+            (reads limits)
+            (λ_.
+              match caps {
+                ProgramCaps.MkProgramCaps cap ↦
+                  match leq_int (bytes_length kind) (1 : Int) {
+                    True ↦ host_pure AFull ExitCode ExitCode.Success;
+                    False ↦ copies_the_rest cap
+                  }
+              })
+      }
+  }

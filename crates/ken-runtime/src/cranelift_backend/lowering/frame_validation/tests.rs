@@ -262,6 +262,7 @@ const TOKEN: TokenTestKey = ("complete planner identity", 1);
 fn token_fixture() -> (FrameEvents<TokenTestKey>, Function) {
     let (frames, func) = build(Shape::ExclusiveActivations);
     let tokens = FrameEvents {
+        activations: None,
         events: frames
             .events
             .into_iter()
@@ -401,4 +402,193 @@ fn unregistered_clif_trap_without_receipt_is_abort() {
 fn non_i64_status_signature_refuses() {
     let (events, func) = build(Shape::InvalidSignature);
     assert!(format!("{:?}", events.validate(&func).unwrap_err()).contains("exactly one I64 status"));
+}
+
+/// Where the one key is entered and discharged around a loop that enters its
+/// header again: before the loop (`true`) or in each turn (`false`).
+#[derive(Clone, Copy)]
+struct Turn {
+    enter_before: bool,
+    /// How often one turn discharges it.
+    receipts: usize,
+    /// How often one turn enters it, each time before a discharge.
+    enters: usize,
+    /// The jump back pushes a record and goes on at a resume block.
+    pushes: bool,
+    /// The turn's work is done only on the way out, not before the jump back.
+    after_the_jump: bool,
+    /// The way out discharges it once more.
+    settles_on_leaving: bool,
+}
+
+/// entry -> header; header -> again | leave; again jumps to the header, with a
+/// record or without one; resume -> leave; leave returns.
+fn turn(shape: Turn) -> (FrameEvents, Function) {
+    let mut func = Function::new();
+    func.signature.returns.push(AbiParam::new(types::I64));
+    let mut context = FunctionBuilderContext::new();
+    let mut events = FrameEvents::default();
+    let mut builder = FunctionBuilder::new(&mut func, &mut context);
+    let [entry, header, again, resume, leave] = std::array::from_fn(|_| builder.create_block());
+    let work = |builder: &FunctionBuilder<'_>, events: &mut FrameEvents| {
+        for step in 0..shape.enters.max(shape.receipts) {
+            if step < shape.enters {
+                event(builder, events, FrameEventKind::Activation);
+            }
+            if step < shape.receipts {
+                event(builder, events, FrameEventKind::Receipt);
+            }
+        }
+    };
+    builder.switch_to_block(entry);
+    if shape.enter_before {
+        event(&builder, &mut events, FrameEventKind::Activation);
+    }
+    builder.ins().jump(header, &[]);
+    builder.switch_to_block(header);
+    if !shape.after_the_jump {
+        work(&builder, &mut events);
+    }
+    let cond = builder.ins().iconst(types::I8, 1);
+    builder.ins().brif(cond, again, &[], leave, &[]);
+    builder.switch_to_block(again);
+    builder.ins().jump(header, &[]);
+    builder.switch_to_block(resume);
+    builder.ins().jump(leave, &[]);
+    builder.switch_to_block(leave);
+    if shape.after_the_jump {
+        work(&builder, &mut events);
+    }
+    if shape.settles_on_leaving {
+        event(&builder, &mut events, FrameEventKind::Receipt);
+    }
+    ret(&mut builder, &mut events, Some(FrameTerminalKind::Normal));
+    builder.seal_all_blocks();
+    builder.finalize();
+    events.activations = Some(std::rc::Rc::new(ActivationGraph {
+        successors: BTreeMap::from([
+            (entry, vec![header]),
+            (header, vec![again, leave]),
+            (
+                again,
+                if shape.pushes {
+                    vec![resume]
+                } else {
+                    Vec::new()
+                },
+            ),
+            (resume, vec![leave]),
+            (leave, Vec::new()),
+        ]),
+        reentries: vec![(again, header, shape.pushes)],
+        exits: BTreeMap::new(),
+    }));
+    (events, func)
+}
+
+fn expect_turn(shape: Turn, expected: &[FrameRule]) {
+    let (events, func) = turn(shape);
+    let actual = events
+        .rule_violations(&func)
+        .expect("classified finished Function");
+    assert_eq!(
+        actual.get(&KEY),
+        Some(&expected.iter().copied().collect::<BTreeSet<_>>())
+    );
+}
+
+const EACH_TURN: Turn = Turn {
+    enter_before: false,
+    receipts: 1,
+    enters: 1,
+    pushes: true,
+    after_the_jump: false,
+    settles_on_leaving: false,
+};
+
+// SOURCE: Architect ruling evt_x94t23meqccb, section 2 (the frame rules read one
+// activation of a loop). Promise class: durable invariant. MEASURED: the rules
+// that a hand-built Function breaks, with the graph of one activation beside
+// it. CLAIMED: a second turn of a loop is not a second use, and a frame opened
+// before a loop is still not spent in each turn. THE GAP: the graphs are
+// written by hand; `carried_resume` builds the real ones.
+#[test]
+fn a_frame_opened_and_spent_in_each_turn_is_accepted() {
+    expect_turn(EACH_TURN, &[]);
+    expect_turn(
+        Turn {
+            pushes: false,
+            ..EACH_TURN
+        },
+        &[],
+    );
+    expect_turn(
+        Turn {
+            after_the_jump: true,
+            ..EACH_TURN
+        },
+        &[],
+    );
+}
+#[test]
+fn a_frame_opened_before_the_loop_and_spent_inside_is_refused() {
+    let shape = Turn {
+        enter_before: true,
+        enters: 0,
+        ..EACH_TURN
+    };
+    expect_turn(shape, &[FrameRule::R2]);
+    expect_turn(
+        Turn {
+            pushes: false,
+            ..shape
+        },
+        &[FrameRule::R2],
+    );
+}
+#[test]
+fn a_frame_opened_before_the_loop_and_spent_after_it_is_accepted() {
+    let shape = Turn {
+        enter_before: true,
+        enters: 0,
+        after_the_jump: true,
+        ..EACH_TURN
+    };
+    expect_turn(shape, &[]);
+    expect_turn(
+        Turn {
+            pushes: false,
+            ..shape
+        },
+        &[],
+    );
+}
+#[test]
+fn a_tail_jump_with_a_frame_opened_in_its_turn_is_refused() {
+    // The way out is in order, so only the jump back can break a rule. With a
+    // record pushed, this turn goes on after it and spends its frame.
+    let shape = Turn {
+        receipts: 0,
+        settles_on_leaving: true,
+        ..EACH_TURN
+    };
+    expect_turn(shape, &[]);
+    expect_turn(
+        Turn {
+            pushes: false,
+            ..shape
+        },
+        &[FrameRule::N1],
+    );
+}
+#[test]
+fn a_frame_used_twice_in_one_turn_is_refused() {
+    expect_turn(
+        Turn {
+            enters: 2,
+            receipts: 2,
+            ..EACH_TURN
+        },
+        &[FrameRule::E2],
+    );
 }

@@ -1,0 +1,679 @@
+# The last line of GNU dd 9.7: octets, nanoseconds, line. The first eight are of the frame, whose
+# nanoseconds are read from the line itself.
+3	24628	3 bytes copied, 2.4628e-05 s, 122 kB/s
+3	1010150000	3 bytes copied, 1.01015 s, 0.0 kB/s
+5000	252572000	5000 bytes (5.0 kB, 4.9 KiB) copied, 0.252572 s, 19.8 kB/s
+16	2003690000	16 bytes copied, 2.00369 s, 0.0 kB/s
+0	1502510000	0 bytes copied, 1.50251 s, 0.0 kB/s
+314572800	27242300	314572800 bytes (315 MB, 300 MiB) copied, 0.0272423 s, 11.5 GB/s
+123456	53587100	123456 bytes (123 kB, 121 KiB) copied, 0.0535871 s, 2.3 MB/s
+999999	11011200000	999999 bytes (1.0 MB, 977 KiB) copied, 11.0112 s, 90.8 kB/s
+0	1010000000	0 bytes copied, 1.01 s, 0.0 kB/s
+1	1010000000	1 byte copied, 1.01 s, 0.0 kB/s
+2	1010000000	2 bytes copied, 1.01 s, 0.0 kB/s
+3	1010000000	3 bytes copied, 1.01 s, 0.0 kB/s
+10	1010000000	10 bytes copied, 1.01 s, 0.0 kB/s
+99	1010000000	99 bytes copied, 1.01 s, 0.1 kB/s
+100	1010000000	100 bytes copied, 1.01 s, 0.1 kB/s
+999	1010000000	999 bytes copied, 1.01 s, 1.0 kB/s
+1000	1010000000	1000 bytes (1.0 kB) copied, 1.01 s, 1.0 kB/s
+1001	1010000000	1001 bytes (1.0 kB) copied, 1.01 s, 1.0 kB/s
+1023	1010000000	1023 bytes (1.0 kB) copied, 1.01 s, 1.0 kB/s
+1024	1010000000	1024 bytes (1.0 kB, 1.0 KiB) copied, 1.01 s, 1.0 kB/s
+1025	1010000000	1025 bytes (1.0 kB, 1.0 KiB) copied, 1.01 s, 1.0 kB/s
+1049	1010000000	1049 bytes (1.0 kB, 1.0 KiB) copied, 1.01 s, 1.0 kB/s
+1050	1010000000	1050 bytes (1.0 kB, 1.0 KiB) copied, 1.01 s, 1.0 kB/s
+1051	1010000000	1051 bytes (1.1 kB, 1.0 KiB) copied, 1.01 s, 1.0 kB/s
+1099	1010000000	1099 bytes (1.1 kB, 1.1 KiB) copied, 1.01 s, 1.1 kB/s
+1100	1010000000	1100 bytes (1.1 kB, 1.1 KiB) copied, 1.01 s, 1.1 kB/s
+1149	1010000000	1149 bytes (1.1 kB, 1.1 KiB) copied, 1.01 s, 1.1 kB/s
+1150	1010000000	1150 bytes (1.2 kB, 1.1 KiB) copied, 1.01 s, 1.1 kB/s
+1449	1010000000	1449 bytes (1.4 kB, 1.4 KiB) copied, 1.01 s, 1.4 kB/s
+1450	1010000000	1450 bytes (1.4 kB, 1.4 KiB) copied, 1.01 s, 1.4 kB/s
+1500	1010000000	1500 bytes (1.5 kB, 1.5 KiB) copied, 1.01 s, 1.5 kB/s
+1536	1010000000	1536 bytes (1.5 kB, 1.5 KiB) copied, 1.01 s, 1.5 kB/s
+1550	1010000000	1550 bytes (1.6 kB, 1.5 KiB) copied, 1.01 s, 1.5 kB/s
+1990	1010000000	1990 bytes (2.0 kB, 1.9 KiB) copied, 1.01 s, 2.0 kB/s
+1994	1010000000	1994 bytes (2.0 kB, 1.9 KiB) copied, 1.01 s, 2.0 kB/s
+1995	1010000000	1995 bytes (2.0 kB, 1.9 KiB) copied, 1.01 s, 2.0 kB/s
+1996	1010000000	1996 bytes (2.0 kB, 1.9 KiB) copied, 1.01 s, 2.0 kB/s
+2000	1010000000	2000 bytes (2.0 kB, 2.0 KiB) copied, 1.01 s, 2.0 kB/s
+2047	1010000000	2047 bytes (2.0 kB, 2.0 KiB) copied, 1.01 s, 2.0 kB/s
+2048	1010000000	2048 bytes (2.0 kB, 2.0 KiB) copied, 1.01 s, 2.0 kB/s
+9949	1010000000	9949 bytes (9.9 kB, 9.7 KiB) copied, 1.01 s, 9.9 kB/s
+9950	1010000000	9950 bytes (10 kB, 9.7 KiB) copied, 1.01 s, 9.9 kB/s
+9951	1010000000	9951 bytes (10 kB, 9.7 KiB) copied, 1.01 s, 9.9 kB/s
+9999	1010000000	9999 bytes (10 kB, 9.8 KiB) copied, 1.01 s, 9.9 kB/s
+10000	1010000000	10000 bytes (10 kB, 9.8 KiB) copied, 1.01 s, 9.9 kB/s
+10188	1010000000	10188 bytes (10 kB, 9.9 KiB) copied, 1.01 s, 10.1 kB/s
+10189	1010000000	10189 bytes (10 kB, 10 KiB) copied, 1.01 s, 10.1 kB/s
+10239	1010000000	10239 bytes (10 kB, 10 KiB) copied, 1.01 s, 10.1 kB/s
+10240	1010000000	10240 bytes (10 kB, 10 KiB) copied, 1.01 s, 10.1 kB/s
+10241	1010000000	10241 bytes (10 kB, 10 KiB) copied, 1.01 s, 10.1 kB/s
+10499	1010000000	10499 bytes (10 kB, 10 KiB) copied, 1.01 s, 10.4 kB/s
+10500	1010000000	10500 bytes (10 kB, 10 KiB) copied, 1.01 s, 10.4 kB/s
+10501	1010000000	10501 bytes (11 kB, 10 KiB) copied, 1.01 s, 10.4 kB/s
+10752	1010000000	10752 bytes (11 kB, 10 KiB) copied, 1.01 s, 10.6 kB/s
+11500	1010000000	11500 bytes (12 kB, 11 KiB) copied, 1.01 s, 11.4 kB/s
+99499	1010000000	99499 bytes (99 kB, 97 KiB) copied, 1.01 s, 98.5 kB/s
+99500	1010000000	99500 bytes (100 kB, 97 KiB) copied, 1.01 s, 98.5 kB/s
+99501	1010000000	99501 bytes (100 kB, 97 KiB) copied, 1.01 s, 98.5 kB/s
+99999	1010000000	99999 bytes (100 kB, 98 KiB) copied, 1.01 s, 99.0 kB/s
+100000	1010000000	100000 bytes (100 kB, 98 KiB) copied, 1.01 s, 99.0 kB/s
+100500	1010000000	100500 bytes (100 kB, 98 KiB) copied, 1.01 s, 99.5 kB/s
+102399	1010000000	102399 bytes (102 kB, 100 KiB) copied, 1.01 s, 101 kB/s
+102400	1010000000	102400 bytes (102 kB, 100 KiB) copied, 1.01 s, 101 kB/s
+999499	1010000000	999499 bytes (999 kB, 976 KiB) copied, 1.01 s, 990 kB/s
+999500	1010000000	999500 bytes (1.0 MB, 976 KiB) copied, 1.01 s, 990 kB/s
+999501	1010000000	999501 bytes (1.0 MB, 976 KiB) copied, 1.01 s, 990 kB/s
+999999	1010000000	999999 bytes (1.0 MB, 977 KiB) copied, 1.01 s, 990 kB/s
+1000000	1010000000	1000000 bytes (1.0 MB, 977 KiB) copied, 1.01 s, 990 kB/s
+1023487	1010000000	1023487 bytes (1.0 MB, 999 KiB) copied, 1.01 s, 1.0 MB/s
+1023488	1010000000	1023488 bytes (1.0 MB, 1000 KiB) copied, 1.01 s, 1.0 MB/s
+1024000	1010000000	1024000 bytes (1.0 MB, 1000 KiB) copied, 1.01 s, 1.0 MB/s
+1048063	1010000000	1048063 bytes (1.0 MB, 1023 KiB) copied, 1.01 s, 1.0 MB/s
+1048064	1010000000	1048064 bytes (1.0 MB, 1.0 MiB) copied, 1.01 s, 1.0 MB/s
+1048575	1010000000	1048575 bytes (1.0 MB, 1.0 MiB) copied, 1.01 s, 1.0 MB/s
+1048576	1010000000	1048576 bytes (1.0 MB, 1.0 MiB) copied, 1.01 s, 1.0 MB/s
+1049000	1010000000	1049000 bytes (1.0 MB, 1.0 MiB) copied, 1.01 s, 1.0 MB/s
+1050000	1010000000	1050000 bytes (1.0 MB, 1.0 MiB) copied, 1.01 s, 1.0 MB/s
+9950000	1010000000	9950000 bytes (10 MB, 9.5 MiB) copied, 1.01 s, 9.9 MB/s
+10000000	1010000000	10000000 bytes (10 MB, 9.5 MiB) copied, 1.01 s, 9.9 MB/s
+10485760	1010000000	10485760 bytes (10 MB, 10 MiB) copied, 1.01 s, 10.4 MB/s
+314572800	1010000000	314572800 bytes (315 MB, 300 MiB) copied, 1.01 s, 311 MB/s
+1000	0	1000 bytes (1.0 kB) copied, 0 s, Infinity B/s
+1000	1	1000 bytes (1.0 kB) copied, 1e-09 s, 1.0 TB/s
+1000	2	1000 bytes (1.0 kB) copied, 2e-09 s, 500 GB/s
+1000	9	1000 bytes (1.0 kB) copied, 9e-09 s, 111 GB/s
+1000	10	1000 bytes (1.0 kB) copied, 1e-08 s, 100 GB/s
+1000	11	1000 bytes (1.0 kB) copied, 1.1e-08 s, 90.9 GB/s
+1000	99	1000 bytes (1.0 kB) copied, 9.9e-08 s, 10.1 GB/s
+1000	100	1000 bytes (1.0 kB) copied, 1e-07 s, 10 GB/s
+1000	999	1000 bytes (1.0 kB) copied, 9.99e-07 s, 1.0 GB/s
+1000	1000	1000 bytes (1.0 kB) copied, 1e-06 s, 1.0 GB/s
+1000	1001	1000 bytes (1.0 kB) copied, 1.001e-06 s, 999 MB/s
+1000	1234	1000 bytes (1.0 kB) copied, 1.234e-06 s, 810 MB/s
+1000	12345	1000 bytes (1.0 kB) copied, 1.2345e-05 s, 81.0 MB/s
+1000	99999	1000 bytes (1.0 kB) copied, 9.9999e-05 s, 10.0 MB/s
+1000	100000	1000 bytes (1.0 kB) copied, 0.0001 s, 10 MB/s
+1000	123456	1000 bytes (1.0 kB) copied, 0.000123456 s, 8.1 MB/s
+1000	999999	1000 bytes (1.0 kB) copied, 0.000999999 s, 1.0 MB/s
+1000	1000000	1000 bytes (1.0 kB) copied, 0.001 s, 1.0 MB/s
+1000	1234567	1000 bytes (1.0 kB) copied, 0.00123457 s, 810 kB/s
+1000	9999995	1000 bytes (1.0 kB) copied, 0.00999999 s, 100 kB/s
+1000	9999996	1000 bytes (1.0 kB) copied, 0.01 s, 100 kB/s
+1000	99999949	1000 bytes (1.0 kB) copied, 0.0999999 s, 10.0 kB/s
+1000	99999950	1000 bytes (1.0 kB) copied, 0.1 s, 10.0 kB/s
+1000	123456789	1000 bytes (1.0 kB) copied, 0.123457 s, 8.1 kB/s
+1000	999999499	1000 bytes (1.0 kB) copied, 0.999999 s, 1.0 kB/s
+1000	999999500	1000 bytes (1.0 kB) copied, 1 s, 1.0 kB/s
+1000	999999501	1000 bytes (1.0 kB) copied, 1 s, 1.0 kB/s
+1000	999999999	1000 bytes (1.0 kB) copied, 1 s, 1.0 kB/s
+1000	1000000000	1000 bytes (1.0 kB) copied, 1 s, 1.0 kB/s
+1000	1000000001	1000 bytes (1.0 kB) copied, 1 s, 1.0 kB/s
+1000	1000004999	1000 bytes (1.0 kB) copied, 1 s, 1.0 kB/s
+1000	1000005000	1000 bytes (1.0 kB) copied, 1.00001 s, 1.0 kB/s
+1000	1000005001	1000 bytes (1.0 kB) copied, 1.00001 s, 1.0 kB/s
+1000	1010150000	1000 bytes (1.0 kB) copied, 1.01015 s, 1.0 kB/s
+1000	1234567890	1000 bytes (1.0 kB) copied, 1.23457 s, 0.8 kB/s
+1000	1500000000	1000 bytes (1.0 kB) copied, 1.5 s, 0.7 kB/s
+1000	9999994999	1000 bytes (1.0 kB) copied, 9.99999 s, 0.1 kB/s
+1000	9999995000	1000 bytes (1.0 kB) copied, 10 s, 0.1 kB/s
+1000	10000000000	1000 bytes (1.0 kB) copied, 10 s, 100 B/s
+1000	10000049999	1000 bytes (1.0 kB) copied, 10 s, 0.1 kB/s
+1000	10000050000	1000 bytes (1.0 kB) copied, 10 s, 0.1 kB/s
+1000	59999999999	1000 bytes (1.0 kB) copied, 60 s, 0.0 kB/s
+1000	100000000000	1000 bytes (1.0 kB) copied, 100 s, 10 B/s
+1000	123456789012	1000 bytes (1.0 kB) copied, 123.457 s, 0.0 kB/s
+1000	999999499999	1000 bytes (1.0 kB) copied, 999.999 s, 0.0 kB/s
+1000	999999500000	1000 bytes (1.0 kB) copied, 1000 s, 0.0 kB/s
+1000	1000000000000	1000 bytes (1.0 kB) copied, 1000 s, 1 B/s
+1000	1234567890123	1000 bytes (1.0 kB) copied, 1234.57 s, 0.0 kB/s
+1000	99999950000000	1000 bytes (1.0 kB) copied, 99999.9 s, 0.0 kB/s
+1000	123456000000000	1000 bytes (1.0 kB) copied, 123456 s, 0 B/s
+1000	999999500000000	1000 bytes (1.0 kB) copied, 1e+06 s, 0.0 kB/s
+1000	1000000000000000	1000 bytes (1.0 kB) copied, 1e+06 s, 0 B/s
+1000	12345678900000000	1000 bytes (1.0 kB) copied, 1.23457e+07 s, 0.0 kB/s
+10501	1001	10501 bytes (11 kB, 10 KiB) copied, 1.001e-06 s, 10.5 GB/s
+102399	100000000000	102399 bytes (102 kB, 100 KiB) copied, 100 s, 1.0 kB/s
+1001	11	1001 bytes (1.0 kB) copied, 1.1e-08 s, 91.0 GB/s
+10485760	100	10485760 bytes (10 MB, 10 MiB) copied, 1e-07 s, 105 TB/s
+99501	10000000000	99501 bytes (100 kB, 97 KiB) copied, 10 s, 10 kB/s
+1023	1010150000	1023 bytes (1.0 kB) copied, 1.01015 s, 1.0 kB/s
+2047	9	2047 bytes (2.0 kB, 2.0 KiB) copied, 9e-09 s, 227 GB/s
+1050	1000000000	1050 bytes (1.0 kB, 1.0 KiB) copied, 1 s, 1.0 kB/s
+999500	11	999500 bytes (1.0 MB, 976 KiB) copied, 1.1e-08 s, 90.9 TB/s
+9950	99	9950 bytes (10 kB, 9.7 KiB) copied, 9.9e-08 s, 101 GB/s
+999501	10	999501 bytes (1.0 MB, 976 KiB) copied, 1e-08 s, 100 TB/s
+1149	123456	1149 bytes (1.1 kB, 1.1 KiB) copied, 0.000123456 s, 9.3 MB/s
+1023	9999995000	1023 bytes (1.0 kB) copied, 10 s, 0.1 kB/s
+102399	10	102399 bytes (102 kB, 100 KiB) copied, 1e-08 s, 10 TB/s
+2048	9	2048 bytes (2.0 kB, 2.0 KiB) copied, 9e-09 s, 228 GB/s
+1449	9999995	1449 bytes (1.4 kB, 1.4 KiB) copied, 0.00999999 s, 145 kB/s
+999500	1001	999500 bytes (1.0 MB, 976 KiB) copied, 1.001e-06 s, 999 GB/s
+314572800	999	314572800 bytes (315 MB, 300 MiB) copied, 9.99e-07 s, 315 TB/s
+10499	9999994999	10499 bytes (10 kB, 10 KiB) copied, 9.99999 s, 1.0 kB/s
+1994	100	1994 bytes (2.0 kB, 1.9 KiB) copied, 1e-07 s, 20 GB/s
+1995	999999499	1995 bytes (2.0 kB, 1.9 KiB) copied, 0.999999 s, 2.0 kB/s
+1051	9999994999	1051 bytes (1.1 kB, 1.0 KiB) copied, 9.99999 s, 0.1 kB/s
+1024	9999995000	1024 bytes (1.0 kB, 1.0 KiB) copied, 10 s, 0.1 kB/s
+1023	10000050000	1023 bytes (1.0 kB) copied, 10 s, 0.1 kB/s
+2000	1000005001	2000 bytes (2.0 kB, 2.0 KiB) copied, 1.00001 s, 2.0 kB/s
+10485760	1000000000	10485760 bytes (10 MB, 10 MiB) copied, 1 s, 10 MB/s
+10500	1000004999	10500 bytes (10 kB, 10 KiB) copied, 1 s, 10.5 kB/s
+1023488	999999499	1023488 bytes (1.0 MB, 1000 KiB) copied, 0.999999 s, 1.0 MB/s
+10241	999999	10241 bytes (10 kB, 10 KiB) copied, 0.000999999 s, 10.2 MB/s
+1994	999999500000	1994 bytes (2.0 kB, 1.9 KiB) copied, 1000 s, 0.0 kB/s
+9951	99	9951 bytes (10 kB, 9.7 KiB) copied, 9.9e-08 s, 101 GB/s
+10241	1234567890	10241 bytes (10 kB, 10 KiB) copied, 1.23457 s, 8.3 kB/s
+1048576	99999950	1048576 bytes (1.0 MB, 1.0 MiB) copied, 0.1 s, 10.5 MB/s
+1023487	9999995	1023487 bytes (1.0 MB, 999 KiB) copied, 0.00999999 s, 102 MB/s
+1025	999	1025 bytes (1.0 kB, 1.0 KiB) copied, 9.99e-07 s, 1.0 GB/s
+1050000	999999999	1050000 bytes (1.0 MB, 1.0 MiB) copied, 1 s, 1.1 MB/s
+1550	123456000000000	1550 bytes (1.6 kB, 1.5 KiB) copied, 123456 s, 0 B/s
+11500	1001	11500 bytes (12 kB, 11 KiB) copied, 1.001e-06 s, 11.5 GB/s
+1048575	999999999	1048575 bytes (1.0 MB, 1.0 MiB) copied, 1 s, 1.0 MB/s
+1025	123456000000000	1025 bytes (1.0 kB, 1.0 KiB) copied, 123456 s, 0 B/s
+10500	99999950	10500 bytes (10 kB, 10 KiB) copied, 0.1 s, 105 kB/s
+99499	10000049999	99499 bytes (99 kB, 97 KiB) copied, 10 s, 9.9 kB/s
+1048576	10000000000	1048576 bytes (1.0 MB, 1.0 MiB) copied, 10 s, 105 kB/s
+1023488	11	1023488 bytes (1.0 MB, 1000 KiB) copied, 1.1e-08 s, 93.0 TB/s
+1050	1234567	1050 bytes (1.0 kB, 1.0 KiB) copied, 0.00123457 s, 851 kB/s
+1048063	999999500000	1048063 bytes (1.0 MB, 1023 KiB) copied, 1000 s, 1.0 kB/s
+1024	10	1024 bytes (1.0 kB, 1.0 KiB) copied, 1e-08 s, 102 GB/s
+10499	100000000000	10499 bytes (10 kB, 10 KiB) copied, 100 s, 105 B/s
+100500	123456789012	100500 bytes (100 kB, 98 KiB) copied, 123.457 s, 0.8 kB/s
+99499	2	99499 bytes (99 kB, 97 KiB) copied, 2e-09 s, 50 TB/s
+1024000	123456789	1024000 bytes (1.0 MB, 1000 KiB) copied, 0.123457 s, 8.3 MB/s
+1550	10000050000	1550 bytes (1.6 kB, 1.5 KiB) copied, 10 s, 0.2 kB/s
+1100	1000005001	1100 bytes (1.1 kB, 1.1 KiB) copied, 1.00001 s, 1.1 kB/s
+1023	100000	1023 bytes (1.0 kB) copied, 0.0001 s, 10 MB/s
+10239	1000	10239 bytes (10 kB, 10 KiB) copied, 1e-06 s, 10 GB/s
+9951	999999501	9951 bytes (10 kB, 9.7 KiB) copied, 1 s, 10.0 kB/s
+102399	1000005001	102399 bytes (102 kB, 100 KiB) copied, 1.00001 s, 102 kB/s
+1049	1234	1049 bytes (1.0 kB, 1.0 KiB) copied, 1.234e-06 s, 850 MB/s
+1023487	999999501	1023487 bytes (1.0 MB, 999 KiB) copied, 1 s, 1.0 MB/s
+10189	1000	10189 bytes (10 kB, 10 KiB) copied, 1e-06 s, 10 GB/s
+999999	9999994999	999999 bytes (1.0 MB, 977 KiB) copied, 9.99999 s, 100 kB/s
+10189	1000000000000	10189 bytes (10 kB, 10 KiB) copied, 1000 s, 10 B/s
+999500	123456789	999500 bytes (1.0 MB, 976 KiB) copied, 0.123457 s, 8.1 MB/s
+100000	123456	100000 bytes (100 kB, 98 KiB) copied, 0.000123456 s, 810 MB/s
+1500	99	1500 bytes (1.5 kB, 1.5 KiB) copied, 9.9e-08 s, 15.2 GB/s
+1990	1001	1990 bytes (2.0 kB, 1.9 KiB) copied, 1.001e-06 s, 2.0 GB/s
+9949	123456789012	9949 bytes (9.9 kB, 9.7 KiB) copied, 123.457 s, 0.1 kB/s
+9949	1	9949 bytes (9.9 kB, 9.7 KiB) copied, 1e-09 s, 9.9 TB/s
+1048575	10000000000	1048575 bytes (1.0 MB, 1.0 MiB) copied, 10 s, 105 kB/s
+1994	1000000	1994 bytes (2.0 kB, 1.9 KiB) copied, 0.001 s, 2.0 MB/s
+10239	1	10239 bytes (10 kB, 10 KiB) copied, 1e-09 s, 10 TB/s
+1450	999999999	1450 bytes (1.4 kB, 1.4 KiB) copied, 1 s, 1.5 kB/s
+10485760	999999499	10485760 bytes (10 MB, 10 MiB) copied, 0.999999 s, 10.5 MB/s
+10500	1000	10500 bytes (10 kB, 10 KiB) copied, 1e-06 s, 10 GB/s
+1050000	10000050000	1050000 bytes (1.0 MB, 1.0 MiB) copied, 10 s, 105 kB/s
+1001	1000004999	1001 bytes (1.0 kB) copied, 1 s, 1.0 kB/s
+102399	999999501	102399 bytes (102 kB, 100 KiB) copied, 1 s, 102 kB/s
+102400	999999501	102400 bytes (102 kB, 100 KiB) copied, 1 s, 102 kB/s
+1099	1000005000	1099 bytes (1.1 kB, 1.1 KiB) copied, 1.00001 s, 1.1 kB/s
+102400	10	102400 bytes (102 kB, 100 KiB) copied, 1e-08 s, 10 TB/s
+1995	11	1995 bytes (2.0 kB, 1.9 KiB) copied, 1.1e-08 s, 181 GB/s
+2000	1000000001	2000 bytes (2.0 kB, 2.0 KiB) copied, 1 s, 2.0 kB/s
+1536	999	1536 bytes (1.5 kB, 1.5 KiB) copied, 9.99e-07 s, 1.5 GB/s
+11500	10000049999	11500 bytes (12 kB, 11 KiB) copied, 10 s, 1.1 kB/s
+1001	100	1001 bytes (1.0 kB) copied, 1e-07 s, 10 GB/s
+3	9999995000	3 bytes copied, 10 s, 0.0 kB/s
+1500	1500000000	1500 bytes (1.5 kB, 1.5 KiB) copied, 1.5 s, 1.0 kB/s
+1051	999999499	1051 bytes (1.1 kB, 1.0 KiB) copied, 0.999999 s, 1.1 kB/s
+100	11	100 bytes copied, 1.1e-08 s, 9.1 GB/s
+2000	10000050000	2000 bytes (2.0 kB, 2.0 KiB) copied, 10 s, 0.2 kB/s
+100000	1001	100000 bytes (100 kB, 98 KiB) copied, 1.001e-06 s, 99.9 GB/s
+9999	123456789	9999 bytes (10 kB, 9.8 KiB) copied, 0.123457 s, 81.0 kB/s
+99501	1000005000	99501 bytes (100 kB, 97 KiB) copied, 1.00001 s, 99.5 kB/s
+1149	999	1149 bytes (1.1 kB, 1.1 KiB) copied, 9.99e-07 s, 1.2 GB/s
+1048575	1000004999	1048575 bytes (1.0 MB, 1.0 MiB) copied, 1 s, 1.0 MB/s
+1048064	1000005000	1048064 bytes (1.0 MB, 1.0 MiB) copied, 1.00001 s, 1.0 MB/s
+10499	99	10499 bytes (10 kB, 10 KiB) copied, 9.9e-08 s, 106 GB/s
+1450	100	1450 bytes (1.4 kB, 1.4 KiB) copied, 1e-07 s, 14 GB/s
+11500	99999950000000	11500 bytes (12 kB, 11 KiB) copied, 99999.9 s, 0.0 kB/s
+10000	1000005000	10000 bytes (10 kB, 9.8 KiB) copied, 1.00001 s, 10.0 kB/s
+1536	1234567890	1536 bytes (1.5 kB, 1.5 KiB) copied, 1.23457 s, 1.2 kB/s
+99	100000	99 bytes copied, 0.0001 s, 990 kB/s
+10000000	999999499	10000000 bytes (10 MB, 9.5 MiB) copied, 0.999999 s, 10.0 MB/s
+1450	999999500000	1450 bytes (1.4 kB, 1.4 KiB) copied, 1000 s, 0.0 kB/s
+314572800	2	314572800 bytes (315 MB, 300 MiB) copied, 2e-09 s, 157 PB/s
+10000000	9999996	10000000 bytes (10 MB, 9.5 MiB) copied, 0.01 s, 1.0 GB/s
+1050	999999500000	1050 bytes (1.0 kB, 1.0 KiB) copied, 1000 s, 0.0 kB/s
+10000	1234567890	10000 bytes (10 kB, 9.8 KiB) copied, 1.23457 s, 8.1 kB/s
+99501	1234	99501 bytes (100 kB, 97 KiB) copied, 1.234e-06 s, 80.6 GB/s
+99500	999999500000000	99500 bytes (100 kB, 97 KiB) copied, 1e+06 s, 0.0 kB/s
+2048	1500000000	2048 bytes (2.0 kB, 2.0 KiB) copied, 1.5 s, 1.4 kB/s
+314572800	999999500000000	314572800 bytes (315 MB, 300 MiB) copied, 1e+06 s, 0.3 kB/s
+1049000	99999950	1049000 bytes (1.0 MB, 1.0 MiB) copied, 0.1 s, 10.5 MB/s
+2048	10000050000	2048 bytes (2.0 kB, 2.0 KiB) copied, 10 s, 0.2 kB/s
+1995	12345678900000000	1995 bytes (2.0 kB, 1.9 KiB) copied, 1.23457e+07 s, 0.0 kB/s
+9950	999999501	9950 bytes (10 kB, 9.7 KiB) copied, 1 s, 10.0 kB/s
+9949	99999	9949 bytes (9.9 kB, 9.7 KiB) copied, 9.9999e-05 s, 99.5 MB/s
+9950000	1000005001	9950000 bytes (10 MB, 9.5 MiB) copied, 1.00001 s, 9.9 MB/s
+99500	1234567890123	99500 bytes (100 kB, 97 KiB) copied, 1234.57 s, 0.1 kB/s
+100	2	100 bytes copied, 2e-09 s, 50 GB/s
+10189	1000005000	10189 bytes (10 kB, 10 KiB) copied, 1.00001 s, 10.2 kB/s
+10000	99999	10000 bytes (10 kB, 9.8 KiB) copied, 9.9999e-05 s, 100 MB/s
+99499	1000000001	99499 bytes (99 kB, 97 KiB) copied, 1 s, 99.5 kB/s
+99499	999999499	99499 bytes (99 kB, 97 KiB) copied, 0.999999 s, 99.5 kB/s
+1049	123456	1049 bytes (1.0 kB, 1.0 KiB) copied, 0.000123456 s, 8.5 MB/s
+1099	123456	1099 bytes (1.1 kB, 1.1 KiB) copied, 0.000123456 s, 8.9 MB/s
+1048063	99999	1048063 bytes (1.0 MB, 1023 KiB) copied, 9.9999e-05 s, 10.5 GB/s
+11500	100000	11500 bytes (12 kB, 11 KiB) copied, 0.0001 s, 115 MB/s
+1048064	10000050000	1048064 bytes (1.0 MB, 1.0 MiB) copied, 10 s, 105 kB/s
+3	1000005000	3 bytes copied, 1.00001 s, 0.0 kB/s
+99499	12345678900000000	99499 bytes (99 kB, 97 KiB) copied, 1.23457e+07 s, 0.0 kB/s
+1049	123456789012	1049 bytes (1.0 kB, 1.0 KiB) copied, 123.457 s, 0.0 kB/s
+1149	999999500	1149 bytes (1.1 kB, 1.1 KiB) copied, 1 s, 1.1 kB/s
+1996	1000005000	1996 bytes (2.0 kB, 1.9 KiB) copied, 1.00001 s, 2.0 kB/s
+1990	1000000000	1990 bytes (2.0 kB, 1.9 KiB) copied, 1 s, 2.0 kB/s
+10752	99	10752 bytes (11 kB, 10 KiB) copied, 9.9e-08 s, 109 GB/s
+102399	1000004999	102399 bytes (102 kB, 100 KiB) copied, 1 s, 102 kB/s
+102400	99999950000000	102400 bytes (102 kB, 100 KiB) copied, 99999.9 s, 0.0 kB/s
+1049	1234567890123	1049 bytes (1.0 kB, 1.0 KiB) copied, 1234.57 s, 0.0 kB/s
+1536	1234	1536 bytes (1.5 kB, 1.5 KiB) copied, 1.234e-06 s, 1.2 GB/s
+1150	2	1150 bytes (1.2 kB, 1.1 KiB) copied, 2e-09 s, 575 GB/s
+1500	10000000000	1500 bytes (1.5 kB, 1.5 KiB) copied, 10 s, 150 B/s
+1024000	12345678900000000	1024000 bytes (1.0 MB, 1000 KiB) copied, 1.23457e+07 s, 0.0 kB/s
+1450	10000050000	1450 bytes (1.4 kB, 1.4 KiB) copied, 10 s, 0.1 kB/s
+1048063	123456789012	1048063 bytes (1.0 MB, 1023 KiB) copied, 123.457 s, 8.5 kB/s
+99499	1001	99499 bytes (99 kB, 97 KiB) copied, 1.001e-06 s, 99.4 GB/s
+10	12345678900000000	10 bytes copied, 1.23457e+07 s, 0.0 kB/s
+1099	1234567890	1099 bytes (1.1 kB, 1.1 KiB) copied, 1.23457 s, 0.9 kB/s
+1449	1000000000	1449 bytes (1.4 kB, 1.4 KiB) copied, 1 s, 1.4 kB/s
+1995	100000	1995 bytes (2.0 kB, 1.9 KiB) copied, 0.0001 s, 20 MB/s
+100	1000000	100 bytes copied, 0.001 s, 100 kB/s
+2047	9999995	2047 bytes (2.0 kB, 2.0 KiB) copied, 0.00999999 s, 205 kB/s
+1049000	999999	1049000 bytes (1.0 MB, 1.0 MiB) copied, 0.000999999 s, 1.0 GB/s
+10501	1000000	10501 bytes (11 kB, 10 KiB) copied, 0.001 s, 11 MB/s
+314572800	999999999	314572800 bytes (315 MB, 300 MiB) copied, 1 s, 315 MB/s
+1150	10	1150 bytes (1.2 kB, 1.1 KiB) copied, 1e-08 s, 115 GB/s
+99500	1000004999	99500 bytes (100 kB, 97 KiB) copied, 1 s, 99.5 kB/s
+9950000	999999999	9950000 bytes (10 MB, 9.5 MiB) copied, 1 s, 10.0 MB/s
+1049000	1000	1049000 bytes (1.0 MB, 1.0 MiB) copied, 1e-06 s, 1.0 TB/s
+10485760	1001	10485760 bytes (10 MB, 10 MiB) copied, 1.001e-06 s, 10.5 TB/s
+10000000	1010150000	10000000 bytes (10 MB, 9.5 MiB) copied, 1.01015 s, 9.9 MB/s
+99	1000000001	99 bytes copied, 1 s, 0.1 kB/s
+1994	10000049999	1994 bytes (2.0 kB, 1.9 KiB) copied, 10 s, 0.2 kB/s
+3	999999500000000	3 bytes copied, 1e+06 s, 0.0 kB/s
+1500	12345	1500 bytes (1.5 kB, 1.5 KiB) copied, 1.2345e-05 s, 122 MB/s
+1450	1000005000	1450 bytes (1.4 kB, 1.4 KiB) copied, 1.00001 s, 1.4 kB/s
+1149	9999994999	1149 bytes (1.1 kB, 1.1 KiB) copied, 9.99999 s, 0.1 kB/s
+1023	99999949	1023 bytes (1.0 kB) copied, 0.0999999 s, 10.2 kB/s
+9950000	1234567890	9950000 bytes (10 MB, 9.5 MiB) copied, 1.23457 s, 8.1 MB/s
+1048064	1000000000000000	1048064 bytes (1.0 MB, 1.0 MiB) copied, 1e+06 s, 1 B/s
+1099	9999994999	1099 bytes (1.1 kB, 1.1 KiB) copied, 9.99999 s, 0.1 kB/s
+1023	999999	1023 bytes (1.0 kB) copied, 0.000999999 s, 1.0 MB/s
+1995	1234567	1995 bytes (2.0 kB, 1.9 KiB) copied, 0.00123457 s, 1.6 MB/s
+1051	1010150000	1051 bytes (1.1 kB, 1.0 KiB) copied, 1.01015 s, 1.0 kB/s
+1023487	9999994999	1023487 bytes (1.0 MB, 999 KiB) copied, 9.99999 s, 102 kB/s
+100	123456000000000	100 bytes copied, 123456 s, 0 B/s
+1024	1000000001	1024 bytes (1.0 kB, 1.0 KiB) copied, 1 s, 1.0 kB/s
+10501	10000050000	10501 bytes (11 kB, 10 KiB) copied, 10 s, 1.1 kB/s
+1049000	10000049999	1049000 bytes (1.0 MB, 1.0 MiB) copied, 10 s, 105 kB/s
+1050000	99999	1050000 bytes (1.0 MB, 1.0 MiB) copied, 9.9999e-05 s, 10.5 GB/s
+10189	1000000001	10189 bytes (10 kB, 10 KiB) copied, 1 s, 10.2 kB/s
+1050000	1500000000	1050000 bytes (1.0 MB, 1.0 MiB) copied, 1.5 s, 700 kB/s
+1048064	1010150000	1048064 bytes (1.0 MB, 1.0 MiB) copied, 1.01015 s, 1.0 MB/s
+9951	999999500000	9951 bytes (10 kB, 9.7 KiB) copied, 1000 s, 0.0 kB/s
+9950000	1000000	9950000 bytes (10 MB, 9.5 MiB) copied, 0.001 s, 10 GB/s
+1996	1000000001	1996 bytes (2.0 kB, 1.9 KiB) copied, 1 s, 2.0 kB/s
+1449	999999999	1449 bytes (1.4 kB, 1.4 KiB) copied, 1 s, 1.4 kB/s
+1149	999999501	1149 bytes (1.1 kB, 1.1 KiB) copied, 1 s, 1.1 kB/s
+1000000	99999949	1000000 bytes (1.0 MB, 977 KiB) copied, 0.0999999 s, 10.0 MB/s
+1025	123456789012	1025 bytes (1.0 kB, 1.0 KiB) copied, 123.457 s, 0.0 kB/s
+9950	1000000000	9950 bytes (10 kB, 9.7 KiB) copied, 1 s, 10 kB/s
+1025	100000	1025 bytes (1.0 kB, 1.0 KiB) copied, 0.0001 s, 10 MB/s
+10241	1000000000000000	10241 bytes (10 kB, 10 KiB) copied, 1e+06 s, 0 B/s
+1149	999999500000000	1149 bytes (1.1 kB, 1.1 KiB) copied, 1e+06 s, 0.0 kB/s
+1500	1000000000000	1500 bytes (1.5 kB, 1.5 KiB) copied, 1000 s, 2 B/s
+99501	1001	99501 bytes (100 kB, 97 KiB) copied, 1.001e-06 s, 99.4 GB/s
+9999	1000	9999 bytes (10 kB, 9.8 KiB) copied, 1e-06 s, 10 GB/s
+1024000	123456	1024000 bytes (1.0 MB, 1000 KiB) copied, 0.000123456 s, 8.3 GB/s
+1051	999999501	1051 bytes (1.1 kB, 1.0 KiB) copied, 1 s, 1.1 kB/s
+1048575	1234	1048575 bytes (1.0 MB, 1.0 MiB) copied, 1.234e-06 s, 850 GB/s
+2048	1234	2048 bytes (2.0 kB, 2.0 KiB) copied, 1.234e-06 s, 1.7 GB/s
+999999	1010150000	999999 bytes (1.0 MB, 977 KiB) copied, 1.01015 s, 990 kB/s
+102400	99999950	102400 bytes (102 kB, 100 KiB) copied, 0.1 s, 1.0 MB/s
+999500	99999	999500 bytes (1.0 MB, 976 KiB) copied, 9.9999e-05 s, 10.0 GB/s
+99500	99999949	99500 bytes (100 kB, 97 KiB) copied, 0.0999999 s, 995 kB/s
+1050	1234567890123	1050 bytes (1.0 kB, 1.0 KiB) copied, 1234.57 s, 0.0 kB/s
+99501	2	99501 bytes (100 kB, 97 KiB) copied, 2e-09 s, 50 TB/s
+11500	9999994999	11500 bytes (12 kB, 11 KiB) copied, 9.99999 s, 1.2 kB/s
+1023488	1000000001	1023488 bytes (1.0 MB, 1000 KiB) copied, 1 s, 1.0 MB/s
+99	999999500	99 bytes copied, 1 s, 0.1 kB/s
+10752	1234567890	10752 bytes (11 kB, 10 KiB) copied, 1.23457 s, 8.7 kB/s
+10240	1010150000	10240 bytes (10 kB, 10 KiB) copied, 1.01015 s, 10.1 kB/s
+1024	999	1024 bytes (1.0 kB, 1.0 KiB) copied, 9.99e-07 s, 1.0 GB/s
+9949	100	9949 bytes (9.9 kB, 9.7 KiB) copied, 1e-07 s, 99 GB/s
+1049	1000000	1049 bytes (1.0 kB, 1.0 KiB) copied, 0.001 s, 1.0 MB/s
+10188	9	10188 bytes (10 kB, 9.9 KiB) copied, 9e-09 s, 1.1 TB/s
+1994	1234567	1994 bytes (2.0 kB, 1.9 KiB) copied, 0.00123457 s, 1.6 MB/s
+1150	1000000000	1150 bytes (1.2 kB, 1.1 KiB) copied, 1 s, 1.2 kB/s
+10000	999999501	10000 bytes (10 kB, 9.8 KiB) copied, 1 s, 10.0 kB/s
+1050000	9999995000	1050000 bytes (1.0 MB, 1.0 MiB) copied, 10 s, 105 kB/s
+1048576	999999500000	1048576 bytes (1.0 MB, 1.0 MiB) copied, 1000 s, 1.0 kB/s
+10501	99	10501 bytes (11 kB, 10 KiB) copied, 9.9e-08 s, 106 GB/s
+10189	10	10189 bytes (10 kB, 10 KiB) copied, 1e-08 s, 1.0 TB/s
+1994	1000000000	1994 bytes (2.0 kB, 1.9 KiB) copied, 1 s, 2.0 kB/s
+1025	1234567	1025 bytes (1.0 kB, 1.0 KiB) copied, 0.00123457 s, 830 kB/s
+99	59999999999	99 bytes copied, 60 s, 0.0 kB/s
+1050	12345678900000000	1050 bytes (1.0 kB, 1.0 KiB) copied, 1.23457e+07 s, 0.0 kB/s
+10000	99	10000 bytes (10 kB, 9.8 KiB) copied, 9.9e-08 s, 101 GB/s
+2048	11	2048 bytes (2.0 kB, 2.0 KiB) copied, 1.1e-08 s, 186 GB/s
+10000	999	10000 bytes (10 kB, 9.8 KiB) copied, 9.99e-07 s, 10.0 GB/s
+1023488	1	1023488 bytes (1.0 MB, 1000 KiB) copied, 1e-09 s, 1.0 PB/s
+999500	1234567	999500 bytes (1.0 MB, 976 KiB) copied, 0.00123457 s, 810 MB/s
+1150	9	1150 bytes (1.2 kB, 1.1 KiB) copied, 9e-09 s, 128 GB/s
+10000000	1000000000000	10000000 bytes (10 MB, 9.5 MiB) copied, 1000 s, 10 kB/s
+9950	999	9950 bytes (10 kB, 9.7 KiB) copied, 9.99e-07 s, 10.0 GB/s
+1536	1000000	1536 bytes (1.5 kB, 1.5 KiB) copied, 0.001 s, 1.5 MB/s
+1001	12345	1001 bytes (1.0 kB) copied, 1.2345e-05 s, 81.1 MB/s
+1996	9999996	1996 bytes (2.0 kB, 1.9 KiB) copied, 0.01 s, 200 kB/s
+10499	1234567890	10499 bytes (10 kB, 10 KiB) copied, 1.23457 s, 8.5 kB/s
+2000	9999995	2000 bytes (2.0 kB, 2.0 KiB) copied, 0.00999999 s, 200 kB/s
+1023487	1010150000	1023487 bytes (1.0 MB, 999 KiB) copied, 1.01015 s, 1.0 MB/s
+1990	1234567	1990 bytes (2.0 kB, 1.9 KiB) copied, 0.00123457 s, 1.6 MB/s
+99	1000000	99 bytes copied, 0.001 s, 99 kB/s
+1	9	1 byte copied, 9e-09 s, 111 MB/s
+24833	509770357	24833 bytes (25 kB, 24 KiB) copied, 0.50977 s, 48.7 kB/s
+58	85	58 bytes copied, 8.5e-08 s, 682 MB/s
+7250737	75140459608	7250737 bytes (7.3 MB, 6.9 MiB) copied, 75.1405 s, 96.5 kB/s
+6594890	330479529	6594890 bytes (6.6 MB, 6.3 MiB) copied, 0.33048 s, 20.0 MB/s
+225634	5615	225634 bytes (226 kB, 220 KiB) copied, 5.615e-06 s, 40.2 GB/s
+91	153055355579	91 bytes copied, 153.055 s, 0.0 kB/s
+5695	3	5695 bytes (5.7 kB, 5.6 KiB) copied, 3e-09 s, 1.9 TB/s
+2	56932342193	2 bytes copied, 56.9323 s, 0.0 kB/s
+8	86	8 bytes copied, 8.6e-08 s, 93.0 MB/s
+6390136	719990381	6390136 bytes (6.4 MB, 6.1 MiB) copied, 0.71999 s, 8.9 MB/s
+614	4802	614 bytes copied, 4.802e-06 s, 128 MB/s
+8	162	8 bytes copied, 1.62e-07 s, 49.4 MB/s
+457	5	457 bytes copied, 5e-09 s, 91 GB/s
+985	573649	985 bytes copied, 0.000573649 s, 1.7 MB/s
+251	5	251 bytes copied, 5e-09 s, 50 GB/s
+46	2	46 bytes copied, 2e-09 s, 23 GB/s
+391	61	391 bytes copied, 6.1e-08 s, 6.4 GB/s
+515	30927973837	515 bytes copied, 30.928 s, 0.0 kB/s
+649	34	649 bytes copied, 3.4e-08 s, 19.1 GB/s
+1505813	410	1505813 bytes (1.5 MB, 1.4 MiB) copied, 4.1e-07 s, 3.7 TB/s
+5462	377390	5462 bytes (5.5 kB, 5.3 KiB) copied, 0.00037739 s, 14.5 MB/s
+312	9589844081	312 bytes copied, 9.58984 s, 0.0 kB/s
+69362	6853035039847	69362 bytes (69 kB, 68 KiB) copied, 6853.04 s, 0.0 kB/s
+5471634	545395258521	5471634 bytes (5.5 MB, 5.2 MiB) copied, 545.395 s, 10.0 kB/s
+37	707031963605	37 bytes copied, 707.032 s, 0.0 kB/s
+6	566471579037	6 bytes copied, 566.472 s, 0.0 kB/s
+450096	892069231229	450096 bytes (450 kB, 440 KiB) copied, 892.069 s, 0.5 kB/s
+18260	808384956	18260 bytes (18 kB, 18 KiB) copied, 0.808385 s, 22.6 kB/s
+74512	4044325416214	74512 bytes (75 kB, 73 KiB) copied, 4044.33 s, 0.0 kB/s
+1	3	1 byte copied, 3e-09 s, 333 MB/s
+378230	49	378230 bytes (378 kB, 369 KiB) copied, 4.9e-08 s, 7.7 TB/s
+7573004	54524950	7573004 bytes (7.6 MB, 7.2 MiB) copied, 0.054525 s, 139 MB/s
+19756	92476847106	19756 bytes (20 kB, 19 KiB) copied, 92.4768 s, 0.2 kB/s
+63	435	63 bytes copied, 4.35e-07 s, 145 MB/s
+1149	553760890866	1149 bytes (1.1 kB, 1.1 KiB) copied, 553.761 s, 0.0 kB/s
+12052	10849045092	12052 bytes (12 kB, 12 KiB) copied, 10.849 s, 1.1 kB/s
+772579	33848843	772579 bytes (773 kB, 754 KiB) copied, 0.0338488 s, 22.8 MB/s
+1249064	30774	1249064 bytes (1.2 MB, 1.2 MiB) copied, 3.0774e-05 s, 40.6 GB/s
+793187	3781	793187 bytes (793 kB, 775 KiB) copied, 3.781e-06 s, 210 GB/s
+681504	66296683	681504 bytes (682 kB, 666 KiB) copied, 0.0662967 s, 10.3 MB/s
+6418300	62	6418300 bytes (6.4 MB, 6.1 MiB) copied, 6.2e-08 s, 104 TB/s
+301276	1362356282437	301276 bytes (301 kB, 294 KiB) copied, 1362.36 s, 0.2 kB/s
+19324	266276	19324 bytes (19 kB, 19 KiB) copied, 0.000266276 s, 72.6 MB/s
+779320	684207261715	779320 bytes (779 kB, 761 KiB) copied, 684.207 s, 1.1 kB/s
+17491	8	17491 bytes (17 kB, 17 KiB) copied, 8e-09 s, 2.2 TB/s
+8	88081	8 bytes copied, 8.8081e-05 s, 90.8 kB/s
+4	40757583128	4 bytes copied, 40.7576 s, 0.0 kB/s
+541627	60905	541627 bytes (542 kB, 529 KiB) copied, 6.0905e-05 s, 8.9 GB/s
+7641	9663219701758	7641 bytes (7.6 kB, 7.5 KiB) copied, 9663.22 s, 0.0 kB/s
+40	61	40 bytes copied, 6.1e-08 s, 656 MB/s
+5	10262857	5 bytes copied, 0.0102629 s, 0.5 kB/s
+8499649	36058565	8499649 bytes (8.5 MB, 8.1 MiB) copied, 0.0360586 s, 236 MB/s
+3438	1223	3438 bytes (3.4 kB, 3.4 KiB) copied, 1.223e-06 s, 2.8 GB/s
+11837	766	11837 bytes (12 kB, 12 KiB) copied, 7.66e-07 s, 15.5 GB/s
+34316	139047	34316 bytes (34 kB, 34 KiB) copied, 0.000139047 s, 247 MB/s
+82795	300183739	82795 bytes (83 kB, 81 KiB) copied, 0.300184 s, 276 kB/s
+6	8158	6 bytes copied, 8.158e-06 s, 735 kB/s
+6457	3	6457 bytes (6.5 kB, 6.3 KiB) copied, 3e-09 s, 2.2 TB/s
+8	53475608301	8 bytes copied, 53.4756 s, 0.0 kB/s
+745	427	745 bytes copied, 4.27e-07 s, 1.7 GB/s
+386	126783	386 bytes copied, 0.000126783 s, 3.0 MB/s
+5558701	6	5558701 bytes (5.6 MB, 5.3 MiB) copied, 6e-09 s, 926 TB/s
+5675273	2013960	5675273 bytes (5.7 MB, 5.4 MiB) copied, 0.00201396 s, 2.8 GB/s
+92	5	92 bytes copied, 5e-09 s, 18 GB/s
+382	51	382 bytes copied, 5.1e-08 s, 7.5 GB/s
+9654	47	9654 bytes (9.7 kB, 9.4 KiB) copied, 4.7e-08 s, 205 GB/s
+4509	5	4509 bytes (4.5 kB, 4.4 KiB) copied, 5e-09 s, 902 GB/s
+1	87126088182	1 byte copied, 87.1261 s, 0.0 kB/s
+32	57179	32 bytes copied, 5.7179e-05 s, 560 kB/s
+41367	6117	41367 bytes (41 kB, 40 KiB) copied, 6.117e-06 s, 6.8 GB/s
+7176415	7	7176415 bytes (7.2 MB, 6.8 MiB) copied, 7e-09 s, 1.0 PB/s
+71989	1321	71989 bytes (72 kB, 70 KiB) copied, 1.321e-06 s, 54.5 GB/s
+7	82532370	7 bytes copied, 0.0825324 s, 0.1 kB/s
+2324862	42389088878	2324862 bytes (2.3 MB, 2.2 MiB) copied, 42.3891 s, 54.8 kB/s
+803	136699492	803 bytes copied, 0.136699 s, 5.9 kB/s
+61	5765706	61 bytes copied, 0.00576571 s, 10.6 kB/s
+305	96867	305 bytes copied, 9.6867e-05 s, 3.1 MB/s
+684530	53243	684530 bytes (685 kB, 668 KiB) copied, 5.3243e-05 s, 12.9 GB/s
+250259	63332	250259 bytes (250 kB, 244 KiB) copied, 6.3332e-05 s, 4.0 GB/s
+87671	2008947	87671 bytes (88 kB, 86 KiB) copied, 0.00200895 s, 43.6 MB/s
+83	77	83 bytes copied, 7.7e-08 s, 1.1 GB/s
+65	9682991209417	65 bytes copied, 9682.99 s, 0.0 kB/s
+58	796130	58 bytes copied, 0.00079613 s, 72.9 kB/s
+7003	561	7003 bytes (7.0 kB, 6.8 KiB) copied, 5.61e-07 s, 12.5 GB/s
+32	23	32 bytes copied, 2.3e-08 s, 1.4 GB/s
+570	41	570 bytes copied, 4.1e-08 s, 13.9 GB/s
+48	74661	48 bytes copied, 7.4661e-05 s, 643 kB/s
+3	454710831172	3 bytes copied, 454.711 s, 0.0 kB/s
+6782	229884551730	6782 bytes (6.8 kB, 6.6 KiB) copied, 229.885 s, 0.0 kB/s
+4428	788646	4428 bytes (4.4 kB, 4.3 KiB) copied, 0.000788646 s, 5.6 MB/s
+8	75273	8 bytes copied, 7.5273e-05 s, 106 kB/s
+129	70881545023	129 bytes copied, 70.8815 s, 0.0 kB/s
+828703	1518	828703 bytes (829 kB, 809 KiB) copied, 1.518e-06 s, 546 GB/s
+919	6301	919 bytes copied, 6.301e-06 s, 146 MB/s
+7305	5234761	7305 bytes (7.3 kB, 7.1 KiB) copied, 0.00523476 s, 1.4 MB/s
+365920	34	365920 bytes (366 kB, 357 KiB) copied, 3.4e-08 s, 10.8 TB/s
+7755	2103779638	7755 bytes (7.8 kB, 7.6 KiB) copied, 2.10378 s, 3.7 kB/s
+7	918546051	7 bytes copied, 0.918546 s, 0.0 kB/s
+7356	1787	7356 bytes (7.4 kB, 7.2 KiB) copied, 1.787e-06 s, 4.1 GB/s
+20	535	20 bytes copied, 5.35e-07 s, 37.4 MB/s
+114180	711680391863	114180 bytes (114 kB, 112 KiB) copied, 711.68 s, 0.2 kB/s
+7672642	71	7672642 bytes (7.7 MB, 7.3 MiB) copied, 7.1e-08 s, 108 TB/s
+663477	3	663477 bytes (663 kB, 648 KiB) copied, 3e-09 s, 221 TB/s
+73	5	73 bytes copied, 5e-09 s, 15 GB/s
+81	69240	81 bytes copied, 6.924e-05 s, 1.2 MB/s
+458680	123539769507	458680 bytes (459 kB, 448 KiB) copied, 123.54 s, 3.7 kB/s
+2	68739	2 bytes copied, 6.8739e-05 s, 29.1 kB/s
+25127	4376872	25127 bytes (25 kB, 25 KiB) copied, 0.00437687 s, 5.7 MB/s
+77	1	77 bytes copied, 1e-09 s, 77 GB/s
+39521	37393549	39521 bytes (40 kB, 39 KiB) copied, 0.0373935 s, 1.1 MB/s
+661	7788	661 bytes copied, 7.788e-06 s, 84.9 MB/s
+30772	265276923	30772 bytes (31 kB, 30 KiB) copied, 0.265277 s, 116 kB/s
+7	337797674516	7 bytes copied, 337.798 s, 0.0 kB/s
+1	8165	1 byte copied, 8.165e-06 s, 122 kB/s
+678606	1360500	678606 bytes (679 kB, 663 KiB) copied, 0.0013605 s, 499 MB/s
+234	31654845412	234 bytes copied, 31.6548 s, 0.0 kB/s
+559	787430935594	559 bytes copied, 787.431 s, 0.0 kB/s
+5937	27472149333	5937 bytes (5.9 kB, 5.8 KiB) copied, 27.4721 s, 0.2 kB/s
+5	557680671596	5 bytes copied, 557.681 s, 0.0 kB/s
+4	26899086	4 bytes copied, 0.0268991 s, 0.1 kB/s
+785	3782	785 bytes copied, 3.782e-06 s, 208 MB/s
+3629	99677	3629 bytes (3.6 kB, 3.5 KiB) copied, 9.9677e-05 s, 36.4 MB/s
+112	5254137171	112 bytes copied, 5.25414 s, 0.0 kB/s
+925	1689897757	925 bytes copied, 1.6899 s, 0.5 kB/s
+4	4904470729	4 bytes copied, 4.90447 s, 0.0 kB/s
+1	403	1 byte copied, 4.03e-07 s, 2.5 MB/s
+5148	361488644372	5148 bytes (5.1 kB, 5.0 KiB) copied, 361.489 s, 0.0 kB/s
+24	72739057385	24 bytes copied, 72.7391 s, 0.0 kB/s
+490331	5	490331 bytes (490 kB, 479 KiB) copied, 5e-09 s, 98 TB/s
+760614	6272727	760614 bytes (761 kB, 743 KiB) copied, 0.00627273 s, 121 MB/s
+454	112	454 bytes copied, 1.12e-07 s, 4.1 GB/s
+2	10586	2 bytes copied, 1.0586e-05 s, 189 kB/s
+431	72	431 bytes copied, 7.2e-08 s, 6.0 GB/s
+3479636	5983246	3479636 bytes (3.5 MB, 3.3 MiB) copied, 0.00598325 s, 582 MB/s
+5179114	1543750615033	5179114 bytes (5.2 MB, 4.9 MiB) copied, 1543.75 s, 3.4 kB/s
+8	6107	8 bytes copied, 6.107e-06 s, 1.3 MB/s
+58504	5298	58504 bytes (59 kB, 57 KiB) copied, 5.298e-06 s, 11.0 GB/s
+756	4064389	756 bytes copied, 0.00406439 s, 186 kB/s
+430757	6632	430757 bytes (431 kB, 421 KiB) copied, 6.632e-06 s, 65.0 GB/s
+7	8	7 bytes copied, 8e-09 s, 875 MB/s
+1	25552	1 byte copied, 2.5552e-05 s, 39.1 kB/s
+65905	5751259859	65905 bytes (66 kB, 64 KiB) copied, 5.75126 s, 11.5 kB/s
+344	4482165873	344 bytes copied, 4.48217 s, 0.1 kB/s
+751448	327601337751	751448 bytes (751 kB, 734 KiB) copied, 327.601 s, 2.3 kB/s
+2	4	2 bytes copied, 4e-09 s, 500 MB/s
+8	515210436931	8 bytes copied, 515.21 s, 0.0 kB/s
+6484643	2334286695767	6484643 bytes (6.5 MB, 6.2 MiB) copied, 2334.29 s, 2.8 kB/s
+2998	5	2998 bytes (3.0 kB, 2.9 KiB) copied, 5e-09 s, 600 GB/s
+2538649	5309191669	2538649 bytes (2.5 MB, 2.4 MiB) copied, 5.30919 s, 478 kB/s
+5361139	48567818	5361139 bytes (5.4 MB, 5.1 MiB) copied, 0.0485678 s, 110 MB/s
+9994473	66	9994473 bytes (10 MB, 9.5 MiB) copied, 6.6e-08 s, 151 TB/s
+51	4347193829404	51 bytes copied, 4347.19 s, 0.0 kB/s
+1061	64569952997	1061 bytes (1.1 kB, 1.0 KiB) copied, 64.57 s, 0.0 kB/s
+71384	168499	71384 bytes (71 kB, 70 KiB) copied, 0.000168499 s, 424 MB/s
+1724	34	1724 bytes (1.7 kB, 1.7 KiB) copied, 3.4e-08 s, 50.7 GB/s
+11021	1580	11021 bytes (11 kB, 11 KiB) copied, 1.58e-06 s, 7.0 GB/s
+8168	493801480970	8168 bytes (8.2 kB, 8.0 KiB) copied, 493.801 s, 0.0 kB/s
+30	427	30 bytes copied, 4.27e-07 s, 70.3 MB/s
+3850	930026053242	3850 bytes (3.8 kB, 3.8 KiB) copied, 930.026 s, 0.0 kB/s
+2032807	5170457171314	2032807 bytes (2.0 MB, 1.9 MiB) copied, 5170.46 s, 0.4 kB/s
+287	5444583504	287 bytes copied, 5.44458 s, 0.1 kB/s
+756	26109	756 bytes copied, 2.6109e-05 s, 29.0 MB/s
+4054	252	4054 bytes (4.1 kB, 4.0 KiB) copied, 2.52e-07 s, 16.1 GB/s
+20	75797	20 bytes copied, 7.5797e-05 s, 264 kB/s
+42	51	42 bytes copied, 5.1e-08 s, 824 MB/s
+252	565119719	252 bytes copied, 0.56512 s, 0.4 kB/s
+84	1799750310211	84 bytes copied, 1799.75 s, 0.0 kB/s
+8	7345	8 bytes copied, 7.345e-06 s, 1.1 MB/s
+42	30526	42 bytes copied, 3.0526e-05 s, 1.4 MB/s
+1	9839	1 byte copied, 9.839e-06 s, 102 kB/s
+9784368	1231	9784368 bytes (9.8 MB, 9.3 MiB) copied, 1.231e-06 s, 7.9 TB/s
+525	460	525 bytes copied, 4.6e-07 s, 1.1 GB/s
+34072	111435941926	34072 bytes (34 kB, 33 KiB) copied, 111.436 s, 0.3 kB/s
+6	614	6 bytes copied, 6.14e-07 s, 9.8 MB/s
+349	46	349 bytes copied, 4.6e-08 s, 7.6 GB/s
+33	4	33 bytes copied, 4e-09 s, 8.2 GB/s
+190922	428863	190922 bytes (191 kB, 186 KiB) copied, 0.000428863 s, 445 MB/s
+389871	636	389871 bytes (390 kB, 381 KiB) copied, 6.36e-07 s, 613 GB/s
+80	516	80 bytes copied, 5.16e-07 s, 155 MB/s
+8315212	519161725	8315212 bytes (8.3 MB, 7.9 MiB) copied, 0.519162 s, 16.0 MB/s
+7	51	7 bytes copied, 5.1e-08 s, 137 MB/s
+576862	655	576862 bytes (577 kB, 563 KiB) copied, 6.55e-07 s, 881 GB/s
+11948	52242647815	11948 bytes (12 kB, 12 KiB) copied, 52.2426 s, 0.2 kB/s
+284340	4753006	284340 bytes (284 kB, 278 KiB) copied, 0.00475301 s, 59.8 MB/s
+322538	861690	322538 bytes (323 kB, 315 KiB) copied, 0.00086169 s, 374 MB/s
+764	8090407896	764 bytes copied, 8.09041 s, 0.1 kB/s
+6824	6	6824 bytes (6.8 kB, 6.7 KiB) copied, 6e-09 s, 1.1 TB/s
+206781	6794327	206781 bytes (207 kB, 202 KiB) copied, 0.00679433 s, 30.4 MB/s
+1	2626757	1 byte copied, 0.00262676 s, 0.4 kB/s
+1861	52	1861 bytes (1.9 kB, 1.8 KiB) copied, 5.2e-08 s, 35.8 GB/s
+47806	21816365	47806 bytes (48 kB, 47 KiB) copied, 0.0218164 s, 2.2 MB/s
+2	9	2 bytes copied, 9e-09 s, 222 MB/s
+83	6978934426382	83 bytes copied, 6978.93 s, 0.0 kB/s
+6	186850246101	6 bytes copied, 186.85 s, 0.0 kB/s
+45	21210	45 bytes copied, 2.121e-05 s, 2.1 MB/s
+22517	14	22517 bytes (23 kB, 22 KiB) copied, 1.4e-08 s, 1.6 TB/s
+8037	5305132186736	8037 bytes (8.0 kB, 7.8 KiB) copied, 5305.13 s, 0.0 kB/s
+6	42214962	6 bytes copied, 0.042215 s, 0.1 kB/s
+7	92	7 bytes copied, 9.2e-08 s, 76.1 MB/s
+90206	656	90206 bytes (90 kB, 88 KiB) copied, 6.56e-07 s, 138 GB/s
+3725802	3635051492	3725802 bytes (3.7 MB, 3.6 MiB) copied, 3.63505 s, 1.0 MB/s
+7934872	579	7934872 bytes (7.9 MB, 7.6 MiB) copied, 5.79e-07 s, 13.7 TB/s
+6	8688795	6 bytes copied, 0.00868879 s, 0.7 kB/s
+50	129035	50 bytes copied, 0.000129035 s, 387 kB/s
+32	987050699717	32 bytes copied, 987.051 s, 0.0 kB/s
+6	904611370	6 bytes copied, 0.904611 s, 0.0 kB/s
+639694	46549732846	639694 bytes (640 kB, 625 KiB) copied, 46.5497 s, 13.7 kB/s
+7	7636821964	7 bytes copied, 7.63682 s, 0.0 kB/s
+440478	76366	440478 bytes (440 kB, 430 KiB) copied, 7.6366e-05 s, 5.8 GB/s
+55	6164789	55 bytes copied, 0.00616479 s, 8.9 kB/s
+8251	23993288	8251 bytes (8.3 kB, 8.1 KiB) copied, 0.0239933 s, 344 kB/s
+1	8530396096	1 byte copied, 8.5304 s, 0.0 kB/s
+3855	83023766	3855 bytes (3.9 kB, 3.8 KiB) copied, 0.0830238 s, 46.4 kB/s
+7688815	830	7688815 bytes (7.7 MB, 7.3 MiB) copied, 8.3e-07 s, 9.3 TB/s
+6560	9	6560 bytes (6.6 kB, 6.4 KiB) copied, 9e-09 s, 729 GB/s
+46	6129260	46 bytes copied, 0.00612926 s, 7.5 kB/s
+8	547781468	8 bytes copied, 0.547781 s, 0.0 kB/s
+42748	3	42748 bytes (43 kB, 42 KiB) copied, 3e-09 s, 14.2 TB/s
+6	9001050551511	6 bytes copied, 9001.05 s, 0.0 kB/s
+1	451556479293	1 byte copied, 451.556 s, 0.0 kB/s
+1113683	3500353042	1113683 bytes (1.1 MB, 1.1 MiB) copied, 3.50035 s, 318 kB/s
+17	38638814	17 bytes copied, 0.0386388 s, 0.4 kB/s
+2770112	34061596681	2770112 bytes (2.8 MB, 2.6 MiB) copied, 34.0616 s, 81.3 kB/s
+6	7542734676	6 bytes copied, 7.54273 s, 0.0 kB/s
+42	7798057108	42 bytes copied, 7.79806 s, 0.0 kB/s
+33	987743494	33 bytes copied, 0.987743 s, 0.0 kB/s
+3414	9718942613	3414 bytes (3.4 kB, 3.3 KiB) copied, 9.71894 s, 0.4 kB/s
+31117	390351	31117 bytes (31 kB, 30 KiB) copied, 0.000390351 s, 79.7 MB/s
+4	414	4 bytes copied, 4.14e-07 s, 9.7 MB/s
+82	89088	82 bytes copied, 8.9088e-05 s, 920 kB/s
+917	2831022	917 bytes copied, 0.00283102 s, 324 kB/s
+4434904	99	4434904 bytes (4.4 MB, 4.2 MiB) copied, 9.9e-08 s, 44.8 TB/s
+6367	50930963308	6367 bytes (6.4 kB, 6.2 KiB) copied, 50.931 s, 0.1 kB/s
+7600727	559905372	7600727 bytes (7.6 MB, 7.2 MiB) copied, 0.559905 s, 13.6 MB/s
+90274	33	90274 bytes (90 kB, 88 KiB) copied, 3.3e-08 s, 2.7 TB/s
+82547	6232170	82547 bytes (83 kB, 81 KiB) copied, 0.00623217 s, 13.2 MB/s
+385	605407	385 bytes copied, 0.000605407 s, 636 kB/s
+47	801783	47 bytes copied, 0.000801783 s, 58.6 kB/s
+8	2896	8 bytes copied, 2.896e-06 s, 2.8 MB/s
+97465	5	97465 bytes (97 kB, 95 KiB) copied, 5e-09 s, 19 TB/s
+8658835	40642	8658835 bytes (8.7 MB, 8.3 MiB) copied, 4.0642e-05 s, 213 GB/s
+912573	8142068198	912573 bytes (913 kB, 891 KiB) copied, 8.14207 s, 112 kB/s
+1878	240663309072	1878 bytes (1.9 kB, 1.8 KiB) copied, 240.663 s, 0.0 kB/s
+38	6981976151	38 bytes copied, 6.98198 s, 0.0 kB/s
+8400	939045	8400 bytes (8.4 kB, 8.2 KiB) copied, 0.000939045 s, 8.9 MB/s
+3	30502273	3 bytes copied, 0.0305023 s, 0.1 kB/s
+85605	1	85605 bytes (86 kB, 84 KiB) copied, 1e-09 s, 86 TB/s
+1	5819519947	1 byte copied, 5.81952 s, 0.0 kB/s
+9	560059	9 bytes copied, 0.000560059 s, 16.1 kB/s
+53	9883385407	53 bytes copied, 9.88339 s, 0.0 kB/s
+27	654238	27 bytes copied, 0.000654238 s, 41.3 kB/s
+7967531	138	7967531 bytes (8.0 MB, 7.6 MiB) copied, 1.38e-07 s, 57.7 TB/s
+4	494562533842	4 bytes copied, 494.563 s, 0.0 kB/s
+2	52698218539	2 bytes copied, 52.6982 s, 0.0 kB/s
+4433209	1	4433209 bytes (4.4 MB, 4.2 MiB) copied, 1e-09 s, 4.4 PB/s
+860756	958504160	860756 bytes (861 kB, 841 KiB) copied, 0.958504 s, 898 kB/s
+609	62614062609	609 bytes copied, 62.6141 s, 0.0 kB/s
+67841	272699721426	67841 bytes (68 kB, 66 KiB) copied, 272.7 s, 0.2 kB/s
+1	1	1 byte copied, 1e-09 s, 1.0 GB/s
+3307	3114823	3307 bytes (3.3 kB, 3.2 KiB) copied, 0.00311482 s, 1.1 MB/s
+21	2	21 bytes copied, 2e-09 s, 10 GB/s
+9	29811027011	9 bytes copied, 29.811 s, 0.0 kB/s
+53	8492	53 bytes copied, 8.492e-06 s, 6.2 MB/s
+84240	695351666	84240 bytes (84 kB, 82 KiB) copied, 0.695352 s, 121 kB/s
+435416	9340005427	435416 bytes (435 kB, 425 KiB) copied, 9.34001 s, 46.6 kB/s
+66	82047	66 bytes copied, 8.2047e-05 s, 804 kB/s
+8	6607404953	8 bytes copied, 6.6074 s, 0.0 kB/s
+7155	515019233874	7155 bytes (7.2 kB, 7.0 KiB) copied, 515.019 s, 0.0 kB/s
+8	232	8 bytes copied, 2.32e-07 s, 34.5 MB/s
+5	636	5 bytes copied, 6.36e-07 s, 7.9 MB/s
+6	764182821449	6 bytes copied, 764.183 s, 0.0 kB/s
+4417417	292283403160	4417417 bytes (4.4 MB, 4.2 MiB) copied, 292.283 s, 15.1 kB/s
+580689	92067145385	580689 bytes (581 kB, 567 KiB) copied, 92.0671 s, 6.3 kB/s
+8778589	38748	8778589 bytes (8.8 MB, 8.4 MiB) copied, 3.8748e-05 s, 227 GB/s
+973677	1400	973677 bytes (974 kB, 951 KiB) copied, 1.4e-06 s, 695 GB/s
+1996	267	1996 bytes (2.0 kB, 1.9 KiB) copied, 2.67e-07 s, 7.5 GB/s
+96	2609	96 bytes copied, 2.609e-06 s, 36.8 MB/s
+959404	201261	959404 bytes (959 kB, 937 KiB) copied, 0.000201261 s, 4.8 GB/s
+5384	5322184963	5384 bytes (5.4 kB, 5.3 KiB) copied, 5.32218 s, 1.0 kB/s
+8998560	63369628	8998560 bytes (9.0 MB, 8.6 MiB) copied, 0.0633696 s, 142 MB/s
+8902298	940625247055	8902298 bytes (8.9 MB, 8.5 MiB) copied, 940.625 s, 9.5 kB/s
+7	628069510910	7 bytes copied, 628.07 s, 0.0 kB/s
+809	6416	809 bytes copied, 6.416e-06 s, 126 MB/s
+76721	73	76721 bytes (77 kB, 75 KiB) copied, 7.3e-08 s, 1.1 TB/s
+19	1	19 bytes copied, 1e-09 s, 19 GB/s
+2	3989804893	2 bytes copied, 3.9898 s, 0.0 kB/s
+146	30188176780	146 bytes copied, 30.1882 s, 0.0 kB/s
+3	698548705512	3 bytes copied, 698.549 s, 0.0 kB/s
+2	68920004776	2 bytes copied, 68.92 s, 0.0 kB/s
+9906490	3506254130923	9906490 bytes (9.9 MB, 9.4 MiB) copied, 3506.25 s, 2.8 kB/s
+8957258	98416636304	8957258 bytes (9.0 MB, 8.5 MiB) copied, 98.4166 s, 91.0 kB/s
+1755	3371	1755 bytes (1.8 kB, 1.7 KiB) copied, 3.371e-06 s, 521 MB/s
+15	1	15 bytes copied, 1e-09 s, 15 GB/s
+1467499	8393600320037	1467499 bytes (1.5 MB, 1.4 MiB) copied, 8393.6 s, 0.2 kB/s
+3	97	3 bytes copied, 9.7e-08 s, 30.9 MB/s
+214952	41831	214952 bytes (215 kB, 210 KiB) copied, 4.1831e-05 s, 5.1 GB/s
+434	2742	434 bytes copied, 2.742e-06 s, 158 MB/s
+263	6345	263 bytes copied, 6.345e-06 s, 41.4 MB/s
+796763	954555	796763 bytes (797 kB, 778 KiB) copied, 0.000954555 s, 835 MB/s

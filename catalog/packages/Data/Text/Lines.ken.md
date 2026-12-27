@@ -60,7 +60,8 @@ import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Binary.BytesPrimitiveContracts (bytes_concat_list_view)
 
-import Data.Collections.Derived (filter, list_append, list_concat, reverse, take)
+import Data.Collections.Derived
+  (filter, list_append, list_concat, reverse, reverse_length, take)
 
 import Data.Collections.List (length)
 
@@ -858,13 +859,27 @@ theorem first_last
     Cons x rest ↦
       trans
         Bool
+        (first_newline before (reverse UInt8 (Cons UInt8 x rest)))
         (first_newline
           before
           (list_append UInt8 (reverse UInt8 rest) (Cons UInt8 x (Nil UInt8))))
-        (first_newline (is_newline x) (reverse UInt8 rest))
         (last_newline (is_newline x) rest)
-        (first_snoc before (reverse UInt8 rest) x)
-        (first_last (is_newline x) rest)
+        (cong
+          (List UInt8)
+          Bool
+          (reverse UInt8 (Cons UInt8 x rest))
+          (list_append UInt8 (reverse UInt8 rest) (Cons UInt8 x (Nil UInt8)))
+          (first_newline before)
+          (reverse::cons UInt8 x rest))
+        (trans
+          Bool
+          (first_newline
+            before
+            (list_append UInt8 (reverse UInt8 rest) (Cons UInt8 x (Nil UInt8))))
+          (first_newline (is_newline x) (reverse UInt8 rest))
+          (last_newline (is_newline x) rest)
+          (first_snoc before (reverse UInt8 rest) x)
+          (first_last (is_newline x) rest))
   }
 
 theorem first_snoc
@@ -1243,7 +1258,10 @@ theorem keep_last_snoc
                     (Cons (List UInt8) line (Nil (List UInt8)))))
                 (Cons (List UInt8) line (reverse (List UInt8) (keep_last (Suc m) done)))
                 (take (List UInt8) (Suc m))
-                (reverse_snoc (List UInt8) (keep_last (Suc m) done) line))
+                (reverse::append
+                  (List UInt8)
+                  (keep_last (Suc m) done)
+                  (Cons (List UInt8) line (Nil (List UInt8)))))
               (cong
                 (List (List UInt8))
                 (List (List UInt8))
@@ -1282,14 +1300,12 @@ theorem keep_last_snoc
                 (list_append (List UInt8) done (Cons (List UInt8) line (Nil (List UInt8)))))
               (Cons (List UInt8) line (reverse (List UInt8) done))
               (take (List UInt8) (Suc m))
-              (reverse_snoc (List UInt8) done line))))
+              (reverse::append (List UInt8) done (Cons (List UInt8) line (Nil (List UInt8)))))))
   }
 ```
 
 The list lemmas below are small. `keep_last_twice` trims with a smaller
-bound after a larger one. `reverse_snoc` and `reverse_append` move `reverse`
-across an append; the Derived package keeps its own copy of `reverse_snoc`
-private, so this package carries one. The length lemmas give
+bound after a larger one. `length_keep_last` gives
 `length (keep_last k rs) = min k (length rs)`.
 
 ```ken
@@ -1322,83 +1338,6 @@ theorem keep_last_twice
         (reverse (List UInt8))
         ((proof prefix for take) (List UInt8) m k (reverse (List UInt8) rs) within))
 
-theorem reverse_snoc
-      (a : Type) (xs : List a) (y : a)
-    : Equal
-        (List a)
-        (reverse a (list_append a xs (Cons a y (Nil a))))
-        (Cons a y (reverse a xs)) =
-  match xs {
-    Nil ↦ cong (List a) (List a) (Nil a) (Nil a) (Cons a y) Proved;
-    Cons h t ↦
-      cong
-        (List a)
-        (List a)
-        (reverse a (list_append a t (Cons a y (Nil a))))
-        (Cons a y (reverse a t))
-        (λreversed. list_append a reversed (Cons a h (Nil a)))
-        (reverse_snoc a t y)
-  }
-
-theorem reverse_append
-      (a : Type) (xs : List a) (ys : List a)
-    : Equal
-        (List a)
-        (reverse a (list_append a xs ys))
-        (list_append a (reverse a ys) (reverse a xs)) =
-  match xs {
-    Nil ↦
-      sym
-        (List a)
-        (list_append a (reverse a ys) (Nil a))
-        (reverse a ys)
-        ((proof right_unit for list_append) a (reverse a ys));
-    Cons h t ↦
-      trans
-        (List a)
-        (list_append a (reverse a (list_append a t ys)) (Cons a h (Nil a)))
-        (list_append a (list_append a (reverse a ys) (reverse a t)) (Cons a h (Nil a)))
-        (list_append a (reverse a ys) (list_append a (reverse a t) (Cons a h (Nil a))))
-        (cong
-          (List a)
-          (List a)
-          (reverse a (list_append a t ys))
-          (list_append a (reverse a ys) (reverse a t))
-          (λreversed. list_append a reversed (Cons a h (Nil a)))
-          (reverse_append a t ys))
-        ((proof assoc for list_append) a (reverse a ys) (reverse a t) (Cons a h (Nil a)))
-  }
-
-theorem length_snoc
-      (a : Type) (xs : List a) (y : a)
-    : Equal Nat (length a (list_append a xs (Cons a y (Nil a)))) (Suc (length a xs)) =
-  match xs {
-    Nil ↦ Proved;
-    Cons _ t ↦
-      cong
-        Nat
-        Nat
-        (length a (list_append a t (Cons a y (Nil a))))
-        (Suc (length a t))
-        Suc
-        (length_snoc a t y)
-  }
-
-theorem length_reverse
-      (a : Type) (xs : List a)
-    : Equal Nat (length a (reverse a xs)) (length a xs) =
-  match xs {
-    Nil ↦ Proved;
-    Cons h t ↦
-      trans
-        Nat
-        (length a (list_append a (reverse a t) (Cons a h (Nil a))))
-        (Suc (length a (reverse a t)))
-        (Suc (length a t))
-        (length_snoc a (reverse a t) h)
-        (cong Nat Nat (length a (reverse a t)) (length a t) Suc (length_reverse a t))
-  }
-
 theorem length_keep_last
       (n : Nat) (rs : List (List UInt8))
     : Equal Nat (length (List UInt8) (keep_last n rs)) (min n (length (List UInt8) rs)) =
@@ -1407,7 +1346,7 @@ theorem length_keep_last
     (length (List UInt8) (keep_last n rs))
     (length (List UInt8) (take (List UInt8) n (reverse (List UInt8) rs)))
     (min n (length (List UInt8) rs))
-    (length_reverse (List UInt8) (take (List UInt8) n (reverse (List UInt8) rs)))
+    (reverse_length (List UInt8) (take (List UInt8) n (reverse (List UInt8) rs)))
     (trans
       Nat
       (length (List UInt8) (take (List UInt8) n (reverse (List UInt8) rs)))
@@ -1420,7 +1359,7 @@ theorem length_keep_last
         (length (List UInt8) (reverse (List UInt8) rs))
         (length (List UInt8) rs)
         (min n)
-        (length_reverse (List UInt8) rs)))
+        (reverse_length (List UInt8) rs)))
 ```
 
 ### Bounded state
@@ -2236,15 +2175,23 @@ theorem keep_last_open
           (List UInt8)
           (keep_last m done)
           (Cons (List UInt8) line (Nil (List UInt8)))) =
-  cong
-    (List (List UInt8))
-    (List (List UInt8))
-    (reverse
-      (List UInt8)
-      (list_append (List UInt8) done (Cons (List UInt8) line (Nil (List UInt8)))))
-    (Cons (List UInt8) line (reverse (List UInt8) done))
-    (λreversed. reverse (List UInt8) (take (List UInt8) (Suc m) reversed))
-    (reverse_snoc (List UInt8) done line)
+  let
+    last_line : List (List UInt8) = Cons (List UInt8) line (Nil (List UInt8));
+    newest_first : List (List UInt8) = take (List UInt8) m (reverse (List UInt8) done)
+  in
+    trans
+      (List (List UInt8))
+      (keep_last (Suc m) (list_append (List UInt8) done last_line))
+      (reverse (List UInt8) (Cons (List UInt8) line newest_first))
+      (list_append (List UInt8) (keep_last m done) last_line)
+      (cong
+        (List (List UInt8))
+        (List (List UInt8))
+        (reverse (List UInt8) (list_append (List UInt8) done last_line))
+        (Cons (List UInt8) line (reverse (List UInt8) done))
+        (λreversed. reverse (List UInt8) (take (List UInt8) (Suc m) reversed))
+        (reverse::append (List UInt8) done last_line))
+      (reverse::cons (List UInt8) line newest_first)
 
 theorem concat_append
       (front : List (List UInt8)) (back : List (List UInt8))
@@ -2316,7 +2263,7 @@ theorem concat_snoc
 ```
 
 `front_records n rs` is the part of `rs` before `keep_last n rs`. The
-`take_skip` lemma cuts the reversed list, and `reverse_append` puts the two
+`take_skip` lemma cuts the reversed list, and `reverse::append` puts the two
 parts back in order.
 
 ```ken
@@ -2380,7 +2327,7 @@ theorem front_split
           (take (List UInt8) n (reverse (List UInt8) rs))
           (skip n (reverse (List UInt8) rs))))
       (list_append (List UInt8) (front_records n rs) (keep_last n rs))
-      (reverse_append
+      (reverse::append
         (List UInt8)
         (take (List UInt8) n (reverse (List UInt8) rs))
         (skip n (reverse (List UInt8) rs))))
@@ -3081,8 +3028,7 @@ an unknown byte here either.
 **Local helpers.** `Derived` keeps its `drop` private, and §77 gives this
 package no public `drop`, so `head_prefix` returns the remainder computed by
 the private `head_rest`, and the tail proofs cut a record list with the
-private `skip`. `Derived` also keeps its `reverse_snoc` private, so this
-package carries a copy. `head_boundary`, `head_emissions` and `tail_boundary`
+private `skip`. `head_boundary`, `head_emissions` and `tail_boundary`
 name the `match` expressions in the public signatures; a client names its
 own convertible copy, as the second example does.
 
@@ -3144,7 +3090,8 @@ own convertible copy, as the second example does.
    the primitives `bytes_to_list` and `list_to_bytes`. The proofs use
    `filter`, `list_append`, `reverse` and `take` and their Derived laws
    (`append` for `filter`, `right_unit` and `assoc` for `list_append`,
-   `involutive` for `reverse`, `length` and `prefix` for `take`), `length`
+   `append`, `cons` and `involutive` for `reverse`, `reverse_length`, `length`
+   and `prefix` for `take`), `length`
    from `Data.Collections.List`, `add` and its `zero_l` and `suc_l` proofs
    from `Data.Numeric.Nat.Arithmetic`, `min`, its `leq_left` proof and
    `leq_nat_successor_bound` from `Data.Numeric.Nat.Order`, `IsTrue`,

@@ -91,6 +91,26 @@ theorem deque_append_snoc_assoc
         (deque_append_snoc_assoc a rest tail x)
   }
 
+theorem deque_append_turned_back
+      (a : Type) (front : List a) (rest : List a) (x : a)
+    : Equal
+        (List a)
+        (list_append a front (reverse a (Cons a x rest)))
+        (list_append a (list_append a front (reverse a rest)) (Cons a x (Nil a))) =
+  trans
+    (List a)
+    (list_append a front (reverse a (Cons a x rest)))
+    (list_append a front (list_append a (reverse a rest) (Cons a x (Nil a))))
+    (list_append a (list_append a front (reverse a rest)) (Cons a x (Nil a)))
+    (cong
+      (List a)
+      (List a)
+      (reverse a (Cons a x rest))
+      (list_append a (reverse a rest) (Cons a x (Nil a)))
+      (list_append a front)
+      (reverse::cons a x rest))
+    (deque_append_snoc_assoc a front (reverse a rest) x)
+
 theorem toList_pushFront
       (a : Type) (x : a) (q : Deque a)
     : Equal (List a) (toList a (pushFront a x q)) (Cons a x (toList a q)) =
@@ -112,7 +132,7 @@ theorem toList_pushBack
         (toList a (pushBack a x q))
         (list_append a (toList a q) (Cons a x (Nil a))) =
   match q {
-    MkDeque front back ↦ deque_append_snoc_assoc a front (reverse a back) x
+    MkDeque front back ↦ deque_append_turned_back a front back x
   }
 
 data PopPreserves (a : Type) (x : a) (q : Deque a) : Option (Pair a (Deque a)) → Type where {
@@ -232,7 +252,13 @@ fn deque_pop_back_nil_view
                 reverse_round_trip
                 (list_append a (reverse a rest) (Cons a x (Nil a)))
                 front_is_reverse_round_trip
-                (cong (List a) (List a) (reverse a front) (Cons a x rest) (reverse a) same)))
+                (trans
+                  (List a)
+                  reverse_round_trip
+                  (reverse a (Cons a x rest))
+                  (list_append a (reverse a rest) (Cons a x (Nil a)))
+                  (cong (List a) (List a) (reverse a front) (Cons a x rest) (reverse a) same)
+                  (reverse::cons a x rest))))
     }
 
 fn popBack_list_view (a : Type) (q : Deque a) : PopBackListView a q (popBack a q) =
@@ -246,7 +272,7 @@ fn popBack_list_view (a : Type) (q : Deque a) : PopBackListView a q (popBack a q
             (MkDeque a front (Cons a x rest))
             x
             (MkDeque a front rest)
-            (deque_append_snoc_assoc a front (reverse a rest) x)
+            (deque_append_turned_back a front rest x)
       }
   }
 

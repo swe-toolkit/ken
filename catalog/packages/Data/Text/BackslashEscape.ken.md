@@ -45,6 +45,8 @@ import Data.Binary.BytesPrimitiveContracts (bytes_concat_list_view)
 
 import Data.Collections.Derived (list_append)
 
+import Data.Collections.List (reverse_onto)
+
 pub data EscapeDialect = EchoEscapes | PrintfFormatEscapes | PrintfArgumentEscapes
 
 export EchoEscapes, PrintfFormatEscapes, PrintfArgumentEscapes
@@ -87,18 +89,12 @@ fn follow_onto
       (d : EscapeDialect) (done : List UInt8) (rest : List UInt8) (step : EscapeStep)
     : EscapeResult =
   match step {
-    EscapeGo out next ↦ decode_onto d (reverse_onto out done) next rest;
+    EscapeGo out next ↦ decode_onto d (reverse_onto UInt8 out done) next rest;
     EscapeHalt end ↦ decoded done (Nil UInt8) end
   }
 
 fn decoded (done : List UInt8) (last : List UInt8) (end : EscapeEnd) : EscapeResult =
-  MkEscapeResult (list_to_bytes (reverse_onto done last)) end
-
-fn reverse_onto (xs : List UInt8) (acc : List UInt8) : List UInt8 =
-  match xs {
-    Nil ↦ acc;
-    Cons b rest ↦ reverse_onto rest (Cons UInt8 b acc)
-  }
+  MkEscapeResult (list_to_bytes (reverse_onto UInt8 done last)) end
 
 -- The laws speak about the next four functions; the decoder does not run them.
 fn escape_output (d : EscapeDialect) (state : EscapeState) (xs : List UInt8) : List UInt8 =
@@ -518,17 +514,6 @@ theorem plain_end
 fn escape_list_result (d : EscapeDialect) (xs : List UInt8) : EscapeResult =
   MkEscapeResult (list_to_bytes (escape_output d EscapeText xs)) (escape_end d EscapeText xs)
 
-theorem reverse_onto_twice
-      (xs : List UInt8) (acc : List UInt8) (tail : List UInt8)
-    : Equal
-        (List UInt8)
-        (reverse_onto (reverse_onto xs acc) tail)
-        (reverse_onto acc (list_append UInt8 xs tail)) =
-  match xs {
-    Nil ↦ Refl;
-    Cons b rest ↦ reverse_onto_twice rest (Cons UInt8 b acc) tail
-  }
-
 theorem follow_onto_agrees
       (d : EscapeDialect) (done : List UInt8) (rest : List UInt8) (step : EscapeStep)
     : ((before : List UInt8)
@@ -545,20 +530,23 @@ theorem follow_onto_agrees
       λih.
         trans
           EscapeResult
-          (decode_onto d (reverse_onto out done) next rest)
-          (decoded (reverse_onto out done) (escape_output d next rest) (escape_end d next rest))
+          (decode_onto d (reverse_onto UInt8 out done) next rest)
+          (decoded
+            (reverse_onto UInt8 out done)
+            (escape_output d next rest)
+            (escape_end d next rest))
           (decoded
             done
             (list_append UInt8 out (escape_output d next rest))
             (escape_end d next rest))
-          (ih (reverse_onto out done) next)
+          (ih (reverse_onto UInt8 out done) next)
           (cong
             (List UInt8)
             EscapeResult
-            (reverse_onto (reverse_onto out done) (escape_output d next rest))
-            (reverse_onto done (list_append UInt8 out (escape_output d next rest)))
+            (reverse_onto UInt8 (reverse_onto UInt8 out done) (escape_output d next rest))
+            (reverse_onto UInt8 done (list_append UInt8 out (escape_output d next rest)))
             (λoctets. MkEscapeResult (list_to_bytes octets) (escape_end d next rest))
-            (reverse_onto_twice out done (escape_output d next rest)));
+            (reverse_onto::twice UInt8 out done (escape_output d next rest)));
     EscapeHalt end ↦ λih. Refl
   }
 

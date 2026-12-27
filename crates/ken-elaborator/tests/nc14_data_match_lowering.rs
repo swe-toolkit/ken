@@ -281,14 +281,16 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
 }
 
 #[test]
-fn liftrose_checked_slots_reach_closed_lifted_host_seating() {
-    // The slot/call inventory is a checked transport invariant. The emission
-    // refusal is a transition sentinel retired by native lifted-host seating.
+fn liftrose_checked_slots_are_seated_in_their_host() {
+    // The slot/call inventory is a checked transport invariant. MEASURED: the
+    // object of that program is emitted, and the packaged one ends with the
+    // interpreter's number. THE GAP: the tree is known while compiling; trees
+    // from input are in `ken-cli`'s `rt_native_fold_over_a_runtime_tree`.
     use ken_runtime::CheckedComputationalIHSlotTarget::{LiftedHost, SameFrame};
 
     let package = "nested_inductive_native_stop_pkg";
     let target = "liftSizeResult";
-    let program = assert_nested_checked_pipeline_nat(
+    let mut program = assert_nested_checked_pipeline_nat(
         package,
         target,
         NESTED_LIFT_NAT_THREE_SOURCE,
@@ -350,23 +352,18 @@ fn liftrose_checked_slots_reach_closed_lifted_host_seating() {
         })
         .collect();
     assert_eq!(calls, [(0, 0, 0), (1, 1, 0), (2, 2, 0)]);
-    assert_nested_object_refusal(
-        program,
-        package,
-        target,
-        "LiftedHostReentry",
-        LIFTED_HOST_SEATING_REFUSAL,
-    );
+    let example = nested_nat_example(&program, package, target);
+    emit_example_object(&mut program, example, "ken_nested_lifted_slot_object")
+        .unwrap_or_else(|error| panic!("{target}: {error:?}"));
 }
 
-const LIFTED_HOST_SEATING_REFUSAL: &str = "native lifted-host seating is not enabled";
 const IN_FLIGHT_RECURSOR_REFUSAL: &str =
     "a computational recursor closure names an in-flight activation, not a transferable value";
 
 #[test]
 fn checked_ih_plain_erasure_reaches_in_flight_recursor_refusal() {
     // D4 transition sentinel. This unplanned twin reaches transfer admission,
-    // not the later ABI observation required by native lifted-host seating.
+    // not the ABI observation of a program with its checked frames.
     let package = "nested_inductive_native_unplanned_control_pkg";
     let target = "liftSizeResult";
     let program =
@@ -401,17 +398,15 @@ fn nested_unplanned_runtime_program_for_source(
         .expect("selected twin erases without a native plan")
 }
 
-fn assert_nested_object_refusal(
-    mut program: RuntimeProgram,
+fn nested_nat_example(
+    program: &RuntimeProgram,
     package: &str,
     target: &str,
-    construct: &str,
-    reason: &str,
-) {
-    let example = ken_runtime::RuntimeExample {
+) -> ken_runtime::RuntimeExample {
+    ken_runtime::RuntimeExample {
         name: target.to_string(),
         checked_core_shape: "nested-inductive Nat result".to_string(),
-        ir: lowered_body(&program, &decl_symbol(package, target)),
+        ir: lowered_body(program, &decl_symbol(package, target)),
         observation: RuntimeObservation::Returned(RuntimeGroundValue::Constructor {
             constructor: format!("ctor:{package}::Nat::Suc"),
             args: vec![RuntimeGroundValue::Constructor {
@@ -419,7 +414,17 @@ fn assert_nested_object_refusal(
                 args: Vec::new(),
             }],
         }),
-    };
+    }
+}
+
+fn assert_nested_object_refusal(
+    mut program: RuntimeProgram,
+    package: &str,
+    target: &str,
+    construct: &str,
+    reason: &str,
+) {
+    let example = nested_nat_example(&program, package, target);
     let result = emit_example_object(&mut program, example, "ken_nested_ih_object_control");
     assert_object_refusal(result, target, construct, reason);
 }
@@ -569,11 +574,10 @@ const NESTED_D5_SOURCE: &str = "data Bag (a : Type) : Type where { \
           (LiftNode (Join LiftRose LiftLeaf (LiftNode (Empty LiftRose))))";
 
 #[test]
-fn d5_checked_structural_nat_fixture_stops_before_scalar_merge() {
-    // Transition sentinel retired by native lifted-host seating: the checked
-    // D5 input fails at the seating gate, before any StructuralNat carried
-    // arm arrives. The empty census alone would not distinguish a refusal
-    // from incorrectly emitting code that bypasses the merge.
+fn d5_checked_structural_nat_fixture_is_emitted() {
+    // Durable invariant. MEASURED: the checked D5 input emits an object. THE GAP:
+    // the object is not run here; `ken-cli`'s `rt_native_fold_over_a_runtime_tree`
+    // runs the same functions on trees from input.
     let package = "nested_inductive_pkg";
     let target_name = "liftSize";
     let mut program =
@@ -617,22 +621,8 @@ fn d5_checked_structural_nat_fixture_stops_before_scalar_merge() {
             args: vec![],
         }),
     };
-    let scope = ken_runtime::dasm_c2_scalar_merge_observation_scope();
-    let native = emit_example_object(&mut program, example, "ken_dasm_c2_structural_nat");
-    let observations = scope.finish();
-    assert_object_refusal(
-        native,
-        target_name,
-        "LiftedHostReentry",
-        LIFTED_HOST_SEATING_REFUSAL,
-    );
-    assert!(
-        observations
-            .iter()
-            .all(|row| row.construct != "a carried `Match` arm"
-                || row.operand_kind != "StructuralNat"),
-        "unexpected D5 arrivals: {observations:#?}"
-    );
+    emit_example_object(&mut program, example, "ken_dasm_c2_structural_nat")
+        .unwrap_or_else(|error| panic!("{target_name}: {error:?}"));
 }
 
 #[test]

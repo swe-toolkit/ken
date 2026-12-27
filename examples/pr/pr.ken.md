@@ -116,6 +116,8 @@ import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
 
 import Data.Binary.BytesJoin (bytes_join)
 
+import Data.Collections.Derived (reverse)
+
 import Data.Filesystem.Metadata (metadata_modified)
 
 import Data.Sums.Combinators (is_some)
@@ -1398,14 +1400,8 @@ fn files_of (options : Options) : List Bytes =
     MkOptions _ _ _ _ files ↦
       match files {
         Nil ↦ Cons Bytes b"-" (Nil Bytes);
-        Cons _ _ ↦ turned files (Nil Bytes)
+        Cons _ _ ↦ reverse Bytes files
       }
-  }
-
-fn turned (files : List Bytes) (seen : List Bytes) : List Bytes =
-  match files {
-    Nil ↦ seen;
-    Cons file more ↦ turned more (Cons Bytes file seen)
   }
 
 proc each_file

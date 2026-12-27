@@ -51,6 +51,8 @@ import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 import Capability.System.ErrorText
   (LostOutput, NoneLost, after_message, after_write, io_error_text, write_error_text)
 
+import Data.Collections.List (reverse_onto)
+
 import Data.Filesystem.Metadata (metadata_kind)
 
 import Data.Sums.Combinators (is_some)
@@ -254,13 +256,7 @@ fn text_of (pieces : List (List UInt8)) : Bytes = list_to_bytes (joined pieces (
 fn joined (pieces : List (List UInt8)) (after : List UInt8) : List UInt8 =
   match pieces {
     Nil ↦ after;
-    Cons piece before ↦ joined before (turned piece after)
-  }
-
-fn turned (backwards : List UInt8) (after : List UInt8) : List UInt8 =
-  match backwards {
-    Nil ↦ after;
-    Cons octet rest ↦ turned rest (Cons UInt8 octet after)
+    Cons piece before ↦ joined before (reverse_onto UInt8 piece after)
   }
 
 proc remove_operand

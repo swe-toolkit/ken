@@ -1,0 +1,4281 @@
+# What GNU dd 9.7 gave with LC_ALL=C and umask 022, on ext4, with a clock that shows CLOCK
+# nanoseconds more at the end than at the start.
+== frame
+$ if=f of=o
+clock 1234567890
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f
+clock 2000000000
+out is abcdefghij
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 2 s, 5 B/s
+exit 0
+$ 
+clock 10000000
+in is abcdefghij
+out is abcdefghij
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.01 s, 1.0 kB/s
+exit 0
+$ of=o
+clock 250000000
+in is abcdefghij
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=g
+clock 1010150000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 1.01015 s, 0.0 kB/s
+file g 644 is abcdefghij
+exit 0
+$ if=t of=f bs=4 count=2
+clock 99999950
+! 2+0 records in
+! 2+0 records out
+! 8 bytes copied, 0.1 s, 0.1 kB/s
+file f 644 is 01234567
+exit 0
+$ if=f of=o bs=3
+clock 24628
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 2.4628e-05 s, 406 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=10
+clock 1000000
+! 1+0 records in
+! 1+0 records out
+! 10 bytes copied, 0.001 s, 10 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=100
+clock 333333333
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o ibs=3 obs=5
+clock 60000000000
+! 3+1 records in
+! 2+0 records out
+! 10 bytes copied, 60 s, 0 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o ibs=4 obs=2
+clock 1234567890
+! 2+1 records in
+! 5+0 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o obs=3
+clock 2000000000
+! 0+1 records in
+! 3+1 records out
+! 10 bytes copied, 2 s, 5 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o ibs=3
+clock 10000000
+! 3+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.01 s, 1.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=3 ibs=2
+clock 250000000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o ibs=2 bs=3
+clock 1010150000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=0
+clock 99999950
+! dd: invalid number: '0'
+exit 1
+$ if=f of=o bs=-1
+clock 24628
+! dd: invalid number: '-1'
+exit 1
+$ if=f of=o bs=1x
+clock 1000000
+! dd: invalid number: '1x'
+exit 1
+$ if=f of=o bs=
+clock 333333333
+! dd: invalid number: ''
+exit 1
+$ if=f of=o bs=1k
+clock 60000000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 60 s, 0 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=1K
+clock 1234567890
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=1kB
+clock 2000000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 2 s, 5 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=1KiB
+clock 10000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.01 s, 1.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=1b
+clock 250000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=1w
+clock 1010150000
+! 5+0 records in
+! 5+0 records out
+! 10 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=1c
+clock 99999950
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 0.1 s, 0.1 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=2x3
+clock 24628
+! 1+1 records in
+! 1+1 records out
+! 10 bytes copied, 2.4628e-05 s, 406 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=1M
+clock 1000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.001 s, 10 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=0x4
+clock 333333333
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! dd: invalid number: '0x4'
+exit 1
+$ if=f of=o bs=1kx2
+clock 60000000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 60 s, 0 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=99999999999999999999
+clock 1234567890
+! dd: invalid number: '99999999999999999999': Value too large for defined data type
+exit 1
+$ if=f of=o bs=8E
+clock 2000000000
+! dd: invalid number: '8E': Value too large for defined data type
+exit 1
+$ if=f of=o count=0
+clock 10000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=3 count=2
+clock 250000000
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 0.25 s, 24 B/s
+file o 644 is abcdef
+exit 0
+$ if=f of=o bs=3 skip=1
+clock 1010150000
+! 2+1 records in
+! 2+1 records out
+! 7 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is defghij
+exit 0
+$ if=f of=o bs=3 skip=9
+clock 99999950
+! dd: f: cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.1 s, 0.0 kB/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=3 seek=1
+clock 24628
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 2.4628e-05 s, 406 kB/s
+file o 644 is \x00\x00\x00abcdefghij
+exit 0
+$ if=f of=o bs=3 seek=2 count=1
+clock 1000000
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 0.001 s, 3.0 kB/s
+file o 644 is \x00\x00\x00\x00\x00\x00abc
+exit 0
+$ if=f of=o bs=3 skip=1 count=1
+clock 333333333
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is def
+exit 0
+$ if=f of=o bs=3 count=4B
+clock 60000000000
+! 1+1 records in
+! 1+1 records out
+! 4 bytes copied, 60 s, 0 B/s
+file o 644 is abcd
+exit 0
+$ if=f of=o bs=3 skip=4B
+clock 1234567890
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is efghij
+exit 0
+$ if=f of=o bs=3 seek=4B
+clock 2000000000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 2 s, 5 B/s
+file o 644 is \x00\x00\x00\x00abcdefghij
+exit 0
+$ if=f of=o bs=3 iseek=1
+clock 10000000
+! 2+1 records in
+! 2+1 records out
+! 7 bytes copied, 0.01 s, 700 B/s
+file o 644 is defghij
+exit 0
+$ if=f of=o bs=3 oseek=1
+clock 250000000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file o 644 is \x00\x00\x00abcdefghij
+exit 0
+$ if=f of=o count=-1
+clock 1010150000
+! dd: invalid number: '-1'
+exit 1
+$ if=f of=o bs=3 count=0x2
+clock 99999950
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.1 s, 0.0 kB/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=3 count=2 iflag=count_bytes
+clock 24628
+! 0+1 records in
+! 0+1 records out
+! 2 bytes copied, 2.4628e-05 s, 81.2 kB/s
+file o 644 is ab
+exit 0
+$ if=f of=o bs=3 skip=2 iflag=skip_bytes
+clock 1000000
+! 2+1 records in
+! 2+1 records out
+! 8 bytes copied, 0.001 s, 8.0 kB/s
+file o 644 is cdefghij
+exit 0
+$ if=f of=o bs=3 seek=2 oflag=seek_bytes
+clock 333333333
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is \x00\x00abcdefghij
+exit 0
+$ if=f of=o count=1 count=2 bs=2
+clock 60000000000
+! 2+0 records in
+! 2+0 records out
+! 4 bytes copied, 60 s, 0 B/s
+file o 644 is abcd
+exit 0
+$ if=f of=o bs=4 count=9 iflag=fullblock
+clock 1234567890
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=t bs=3 seek=1
+clock 2000000000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 2 s, 5 B/s
+file t 644 is 012abcdefghij
+exit 0
+$ if=f of=t bs=3 seek=1 conv=notrunc
+clock 10000000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 0.01 s, 1.0 kB/s
+file t 644 is 012abcdefghijDEFGHIJ
+exit 0
+$ if=g of=t conv=notrunc
+clock 250000000
+! 0+1 records in
+! 0+1 records out
+! 3 bytes copied, 0.25 s, 12 B/s
+file t 644 is XYZ3456789ABCDEFGHIJ
+exit 0
+$ if=g of=t seek=1 bs=30
+clock 1010150000
+! 0+1 records in
+! 0+1 records out
+! 3 bytes copied, 1.01015 s, 0.0 kB/s
+file t 644 is 0123456789ABCDEFGHIJ\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00XYZ
+exit 0
+$ if=f of=t bs=2 count=0 seek=3
+clock 99999950
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.1 s, 0.0 kB/s
+file t 644 is 012345
+exit 0
+$ if=f of=t count=0
+clock 24628
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2.4628e-05 s, 0.0 kB/s
+file t 644 is 
+exit 0
+$ if=f of=t count=0 conv=notrunc
+clock 1000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.001 s, 0 B/s
+exit 0
+$ bs=3 skip=1
+clock 333333333
+in is abcdefghij
+out is defghij
+! 2+1 records in
+! 2+1 records out
+! 7 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=9
+clock 60000000000
+in is abcdefghij
+! dd: 'standard input': cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 60 s, 0 B/s
+exit 0
+$ bs=4 count=1
+clock 1234567890
+in is ab
+in is cd
+out is ab
+! 0+1 records in
+! 0+1 records out
+! 2 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ bs=4 count=1 iflag=fullblock
+clock 2000000000
+in is ab
+in is cd
+out is abcd
+! 1+0 records in
+! 1+0 records out
+! 4 bytes copied, 2 s, 2 B/s
+exit 0
+$ bs=4
+clock 10000000
+in is ab
+in is cd
+out is abcd
+! 0+2 records in
+! 0+2 records out
+! 4 bytes copied, 0.01 s, 400 B/s
+exit 0
+$ ibs=4 obs=4
+clock 250000000
+in is ab
+in is cd
+out is abcd
+! 0+2 records in
+! 1+0 records out
+! 4 bytes copied, 0.25 s, 16 B/s
+exit 0
+$ if=f oflag=append conv=notrunc of=g
+clock 1010150000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 1.01015 s, 0.0 kB/s
+file g 644 is XYZabcdefghij
+exit 0
+$ if=f oflag=append of=g
+clock 99999950
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.1 s, 0.1 kB/s
+file g 644 is abcdefghij
+exit 0
+$ if=u of=o conv=lcase
+clock 24628
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 2.4628e-05 s, 284 kB/s
+file o 644 is abc\xc3\xa9\sz
+exit 0
+$ if=u of=o conv=ucase
+clock 1000000
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 0.001 s, 7.0 kB/s
+file o 644 is ABC\xc3\xa9\sZ
+exit 0
+$ if=u of=o conv=lcase,ucase
+clock 333333333
+! dd: cannot combine lcase and ucase
+exit 1
+$ if=u of=o conv=swab
+clock 60000000000
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 60 s, 0 B/s
+file o 644 is bA\xc3C\s\xa9z
+exit 0
+$ if=u of=o conv=swab,ucase
+clock 1234567890
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is BA\xc3C\s\xa9Z
+exit 0
+$ if=u of=o conv=sync
+clock 2000000000
+! 0+1 records in
+! 1+0 records out
+! 512 bytes copied, 2 s, 256 B/s
+file o 644 is AbC\xc3\xa9\sz\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+exit 0
+$ if=u of=o conv=notrunc
+clock 10000000
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 0.01 s, 700 B/s
+file o 644 is AbC\xc3\xa9\sz
+exit 0
+$ if=u of=o conv=nocreat
+clock 250000000
+! dd: failed to open 'o': No such file or directory
+exit 1
+$ if=u of=o conv=excl
+clock 1010150000
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is AbC\xc3\xa9\sz
+exit 0
+$ if=u of=o conv=fsync
+clock 99999950
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 0.1 s, 0.1 kB/s
+file o 644 is AbC\xc3\xa9\sz
+exit 0
+$ if=u of=o conv=fdatasync
+clock 24628
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 2.4628e-05 s, 284 kB/s
+file o 644 is AbC\xc3\xa9\sz
+exit 0
+$ if=u of=o conv=sparse
+clock 1000000
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 0.001 s, 7.0 kB/s
+file o 644 is AbC\xc3\xa9\sz
+exit 0
+$ if=u of=o conv=block
+clock 333333333
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is AbC\xc3\xa9\sz
+exit 0
+$ if=u of=o conv=unblock
+clock 60000000000
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 60 s, 0 B/s
+file o 644 is AbC\xc3\xa9\sz
+exit 0
+$ if=u of=o conv=none
+clock 1234567890
+! dd: invalid conversion: 'none'
+! Try 'dd --help' for more information.
+exit 1
+$ if=u of=o conv=foo
+clock 2000000000
+! dd: invalid conversion: 'foo'
+! Try 'dd --help' for more information.
+exit 1
+$ if=u of=o conv=ucase,
+clock 10000000
+! dd: invalid conversion: ''
+! Try 'dd --help' for more information.
+exit 1
+$ if=u of=o conv=
+clock 250000000
+! dd: invalid conversion: ''
+! Try 'dd --help' for more information.
+exit 1
+$ if=u of=g conv=excl
+clock 1010150000
+! dd: failed to open 'g': File exists
+exit 1
+$ if=u of=g conv=nocreat
+clock 99999950
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 0.1 s, 0.1 kB/s
+file g 644 is AbC\xc3\xa9\sz
+exit 0
+$ if=f of=o bs=4 conv=sync
+clock 24628
+! 2+1 records in
+! 3+0 records out
+! 12 bytes copied, 2.4628e-05 s, 487 kB/s
+file o 644 is abcdefghij\x00\x00
+exit 0
+$ if=f of=o ibs=4 obs=3 conv=sync
+clock 1000000
+! 2+1 records in
+! 4+0 records out
+! 12 bytes copied, 0.001 s, 12 kB/s
+file o 644 is abcdefghij\x00\x00
+exit 0
+$ if=f of=o ibs=3 conv=swab
+clock 333333333
+! 3+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is badcfehgji
+exit 0
+$ if=f of=o bs=1 conv=swab
+clock 60000000000
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 60 s, 0 B/s
+file o 644 is badcfehgji
+exit 0
+$ if=l of=o cbs=4 conv=block
+clock 1234567890
+! 0+1 records in
+! 0+1 records out
+! 1 truncated record
+! 16 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is ab\s\scdef\s\s\s\sxyz1
+exit 0
+$ if=l of=o cbs=4 conv=block,sync ibs=5
+clock 2000000000
+! 3+1 records in
+! 0+1 records out
+! 1 truncated record
+! 20 bytes copied, 2 s, 10 B/s
+file o 644 is ab\s\scdef\s\s\s\sxyz1\s\s\s\s
+exit 0
+$ if=f of=o cbs=4 conv=unblock
+clock 10000000
+! 0+1 records in
+! 0+1 records out
+! 13 bytes copied, 0.01 s, 1.3 kB/s
+file o 644 is abcd\nefgh\nij\n
+exit 0
+$ if=l of=o cbs=4
+clock 250000000
+! 0+1 records in
+! 0+1 records out
+! 18 bytes copied, 0.25 s, 72 B/s
+file o 644 is ab\ncdef\n\nxyz12345\n
+exit 0
+$ if=f of=o cbs=4 conv=block,unblock
+clock 1010150000
+! dd: cannot combine block and unblock
+exit 1
+$ if=u of=o conv=ucase conv=swab
+clock 99999950
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 0.1 s, 0.1 kB/s
+file o 644 is BA\xc3C\s\xa9Z
+exit 0
+$ if=f of=o conv=excl,nocreat
+clock 24628
+! dd: cannot combine excl and nocreat
+exit 1
+$ if=f of=o status=none
+clock 1000000
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o status=noxfer
+clock 333333333
+! 0+1 records in
+! 0+1 records out
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o status=foo
+clock 60000000000
+! dd: invalid status level: 'foo'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o status=
+clock 1234567890
+! dd: invalid status level: ''
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o status=none status=noxfer
+clock 2000000000
+! 0+1 records in
+! 0+1 records out
+file o 644 is abcdefghij
+exit 0
+$ if=no of=o
+clock 1234567890
+! dd: failed to open 'no': No such file or directory
+exit 1
+$ if=f of=no/o
+clock 2000000000
+! dd: failed to open 'no/o': No such file or directory
+exit 1
+$ if=d of=o
+clock 10000000
+! dd: error reading 'd': Is a directory
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+file o 644 is 
+exit 1
+$ if=f of=d
+clock 250000000
+! dd: failed to open 'd': Is a directory
+exit 1
+$ if=f of=f
+clock 1010150000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.01015 s, 0.0 kB/s
+file f 644 is 
+exit 0
+$ if=f of=f conv=notrunc bs=3
+clock 99999950
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 0.1 s, 0.1 kB/s
+exit 0
+$ if=s of=o
+clock 24628
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 2.4628e-05 s, 406 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=g of=s
+clock 1000000
+! 0+1 records in
+! 0+1 records out
+! 3 bytes copied, 0.001 s, 3.0 kB/s
+file f 644 is XYZ
+exit 0
+$ foo
+clock 333333333
+! dd: unrecognized operand 'foo'
+! Try 'dd --help' for more information.
+exit 1
+$ foo=1
+clock 60000000000
+! dd: unrecognized operand 'foo=1'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o foo=1 bar
+clock 1234567890
+! dd: unrecognized operand 'foo=1'
+! Try 'dd --help' for more information.
+exit 1
+$ -x
+clock 2000000000
+! dd: invalid option -- 'x'
+! Try 'dd --help' for more information.
+exit 1
+$ --
+clock 10000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+exit 0
+$ -- if=f of=o
+clock 250000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o --
+clock 1010150000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=
+clock 99999950
+! dd: failed to open '': No such file or directory
+exit 1
+$ if=f of=
+clock 24628
+! dd: failed to open '': No such file or directory
+exit 1
+$ if=f of=o iflag=foo
+clock 1000000
+! dd: invalid input flag: 'foo'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o oflag=foo
+clock 333333333
+! dd: invalid output flag: 'foo'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o oflag=fullblock
+clock 60000000000
+! dd: invalid output flag: 'fullblock'
+! Try 'dd --help' for more information.
+exit 1
+$ if=no if=f of=o
+clock 1234567890
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o IF=g
+clock 2000000000
+! dd: unrecognized operand 'IF=g'
+! Try 'dd --help' for more information.
+exit 1
+$ bs=3 bs=4 if=f of=o
+clock 10000000
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 0.01 s, 1.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f bs=3 of=o seek=9223372036854775807
+clock 250000000
+! dd: offset too large: cannot truncate to a length of seek=9223372036854775807 (3-byte) blocks
+exit 1
+$ if=f bs=3 of=o skip=9223372036854775807
+clock 1010150000
+! dd: f: cannot skip: Value too large for defined data type
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is 
+exit 1
+$ if=f of=o bs=1 count=99999999999999999999
+clock 99999950
+! dd: invalid number: '99999999999999999999': Value too large for defined data type
+exit 1
+== stands for a path outside
+$ if=Z of=o bs=1 count=1
+clock 10000000
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 1 byte copied, 0.01 s, 100 B/s
+file o 644 is \x00
+exit 0
+$ if=Z of=o bs=999 count=1
+clock 250000000
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 999 bytes copied, 0.25 s, 4.0 kB/s
+file o 644 zeros 999
+exit 0
+$ if=Z of=o bs=1000 count=1
+clock 1010150000
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 1000 bytes (1.0 kB) copied, 1.01015 s, 1.0 kB/s
+file o 644 zeros 1000
+exit 0
+$ if=Z of=o bs=1023 count=1
+clock 99999950
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 1023 bytes (1.0 kB) copied, 0.1 s, 10.2 kB/s
+file o 644 zeros 1023
+exit 0
+$ if=Z of=o bs=1024 count=1
+clock 24628
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 1024 bytes (1.0 kB, 1.0 KiB) copied, 2.4628e-05 s, 41.6 MB/s
+file o 644 zeros 1024
+exit 0
+$ if=Z of=o bs=1500 count=1
+clock 1000000
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 1500 bytes (1.5 kB, 1.5 KiB) copied, 0.001 s, 1.5 MB/s
+file o 644 zeros 1500
+exit 0
+$ if=Z of=o bs=10000 count=1
+clock 333333333
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 10000 bytes (10 kB, 9.8 KiB) copied, 0.333333 s, 30.0 kB/s
+file o 644 zeros 10000
+exit 0
+$ if=Z of=o bs=10240 count=1
+clock 60000000000
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 10240 bytes (10 kB, 10 KiB) copied, 60 s, 171 B/s
+file o 644 zeros 10240
+exit 0
+$ if=Z of=o conv=sparse bs=4096 count=3
+clock 24628
++ truncate -s 1048576 Z
+! 3+0 records in
+! 3+0 records out
+! 12288 bytes (12 kB, 12 KiB) copied, 2.4628e-05 s, 499 MB/s
+file o 644 zeros 12288
+exit 0
+$ if=Z of=t conv=sparse,notrunc bs=4 count=3
+clock 1000000
++ truncate -s 1048576 Z
+! 3+0 records in
+! 3+0 records out
+! 12 bytes copied, 0.001 s, 12 kB/s
+exit 0
+$ if=Z of=t conv=sparse,notrunc bs=4 count=9
+clock 333333333
++ truncate -s 1048576 Z
+! 9+0 records in
+! 9+0 records out
+! 36 bytes copied, 0.333333 s, 0.1 kB/s
+file t 644 is 0123456789ABCDEFGHIJ\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+exit 0
+$ if=Z of=t conv=sparse,notrunc bs=5 count=1
+clock 60000000000
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 5 bytes copied, 60 s, 0 B/s
+exit 0
+$ if=Z of=t conv=sparse,notrunc obs=8 ibs=5 count=1
+clock 1234567890
++ truncate -s 1048576 Z
+! 1+0 records in
+! 0+1 records out
+! 5 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ if=e of=t bs=1 seek=5
+clock 2000000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2 s, 0 B/s
+file t 644 is 01234
+exit 0
+$ bs=100 count=1kB of=o
+clock 1000000
+in zeros 3000
+! 10+0 records in
+! 10+0 records out
+! 1000 bytes (1.0 kB) copied, 0.001 s, 1.0 MB/s
+file o 644 zeros 1000
+exit 0
+$ bs=100 count=1kB of=o
+clock 333333333
+in zeros 9000
+! 10+0 records in
+! 10+0 records out
+! 1000 bytes (1.0 kB) copied, 0.333333 s, 3.0 kB/s
+file o 644 zeros 1000
+exit 0
+$ bs=100 count=1KiB of=o
+clock 60000000000
+in zeros 9000
+! 10+1 records in
+! 10+1 records out
+! 1024 bytes (1.0 kB, 1.0 KiB) copied, 60 s, 17 B/s
+file o 644 zeros 1024
+exit 0
+$ bs=100 count=1bB of=o
+clock 1234567890
+in zeros 9000
+! 5+1 records in
+! 5+1 records out
+! 512 bytes copied, 1.23457 s, 0.4 kB/s
+file o 644 zeros 512
+exit 0
+$ bs=100 count=1b of=o
+clock 2000000000
+in zeros 9000
+! 90+0 records in
+! 90+0 records out
+! 9000 bytes (9.0 kB, 8.8 KiB) copied, 2 s, 4.5 kB/s
+file o 644 zeros 9000
+exit 0
+$ bs=100 count=4Bx1 of=o
+clock 10000000
+in zeros 9000
+! 0+1 records in
+! 0+1 records out
+! 4 bytes copied, 0.01 s, 400 B/s
+file o 644 is \x00\x00\x00\x00
+exit 0
+$ bs=100 count=1x4B of=o
+clock 250000000
+in zeros 9000
+! 0+1 records in
+! 0+1 records out
+! 4 bytes copied, 0.25 s, 16 B/s
+file o 644 is \x00\x00\x00\x00
+exit 0
+$ bs=100 count=4x1kB of=o
+clock 1010150000
+in zeros 9000
+! 40+0 records in
+! 40+0 records out
+! 4000 bytes (4.0 kB, 3.9 KiB) copied, 1.01015 s, 4.0 kB/s
+file o 644 zeros 4000
+exit 0
+$ bs=100 count=1kBx1 of=o
+clock 99999950
+in zeros 9000
+! 10+0 records in
+! 10+0 records out
+! 1000 bytes (1.0 kB) copied, 0.1 s, 10.0 kB/s
+file o 644 zeros 1000
+exit 0
+$ bs=100 count=9c of=o
+clock 24628
+in zeros 9000
+! 9+0 records in
+! 9+0 records out
+! 900 bytes copied, 2.4628e-05 s, 36.5 MB/s
+file o 644 zeros 900
+exit 0
+$ bs=100 count=9cB of=o
+clock 1000000
+in zeros 9000
+! 0+1 records in
+! 0+1 records out
+! 9 bytes copied, 0.001 s, 9.0 kB/s
+file o 644 is \x00\x00\x00\x00\x00\x00\x00\x00\x00
+exit 0
+$ bs=100 count=9wB of=o
+clock 333333333
+in zeros 9000
+! 0+1 records in
+! 0+1 records out
+! 18 bytes copied, 0.333333 s, 0.1 kB/s
+file o 644 is \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+exit 0
+$ bs=100 count=9kD of=o
+clock 60000000000
+in zeros 9000
+! 90+0 records in
+! 90+0 records out
+! 9000 bytes (9.0 kB, 8.8 KiB) copied, 60 s, 150 B/s
+file o 644 zeros 9000
+exit 0
+$ bs=100 count=1bD of=o
+clock 1234567890
+in zeros 9000
+! dd: invalid number: '1bD'
+exit 1
+$ bs=100 count=1biB of=o
+clock 2000000000
+in zeros 9000
+! dd: invalid number: '1biB'
+exit 1
+$ bs=100 count=1ciB of=o
+clock 10000000
+in zeros 9000
+! dd: invalid number: '1ciB'
+exit 1
+$ if=f of=o seek=3 bs=2
+clock 24628
+! 5+0 records in
+! 5+0 records out
+! 10 bytes copied, 2.4628e-05 s, 406 kB/s
+file o 644 is \x00\x00\x00\x00\x00\x00abcdefghij
+exit 0
+$ if=Z of=t bs=3 seek=1 count=2 conv=sparse
+clock 250000000
++ truncate -s 1048576 Z
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 0.25 s, 24 B/s
+file t 644 is 012\x00\x00\x00\x00\x00\x00
+exit 0
+$ if=Z of=t bs=3 seek=1 count=2 conv=sparse,notrunc
+clock 1010150000
++ truncate -s 1048576 Z
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ if=Z of=o bs=3 seek=2 conv=sparse count=1
+clock 333333333
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is \x00\x00\x00\x00\x00\x00\x00\x00\x00
+exit 0
+$ if=Z of=o bs=3 count=1 oflag=append conv=sparse
+clock 60000000000
++ truncate -s 1048576 Z
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 60 s, 0 B/s
+file o 644 is \x00\x00\x00
+exit 0
+== operands
+$ if=f of=o bs=2x
+clock 99999950
+! dd: invalid number: '2x'
+exit 1
+$ if=f of=o bs=x2
+clock 24628
+! dd: invalid number: 'x2'
+exit 1
+$ if=f of=o bs=2x0x4
+clock 1000000
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! dd: invalid number: '2x0x4'
+exit 1
+$ if=f of=o bs=00x4
+clock 333333333
+! dd: invalid number: '00x4'
+exit 1
+$ if=f of=o count=0x bs=1
+clock 1234567890
+! dd: invalid number: '0x'
+exit 1
+$ if=f of=o count=0x0x2 bs=1
+clock 2000000000
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=o count=2x0x2 bs=1
+clock 10000000
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=3\s
+clock 99999950
+! dd: invalid number: '3 '
+exit 1
+$ if=f of=o bs=1Kx1Kx1Kx1Kx1Kx1Kx1K
+clock 24628
+! dd: invalid number: '1Kx1Kx1Kx1Kx1Kx1Kx1K': Value too large for defined data type
+exit 1
+$ if=f of=o bs=1D
+clock 1000000
+! dd: invalid number: '1D'
+exit 1
+$ if=f of=o bs=1m
+clock 60000000000
+! dd: invalid number: '1m'
+exit 1
+$ if=f of=o bs=1g count=0
+clock 1234567890
+! dd: invalid number: '1g'
+exit 1
+$ if=f of=o bs=9223372036854775807
+clock 2000000000
+! dd: invalid number: '9223372036854775807': Value too large for defined data type
+exit 1
+$ if=f of=o count=1Q
+clock 10000000
+! dd: invalid number: '1Q': Value too large for defined data type
+exit 1
+$ if=f of=o count=18446744073709551615
+clock 250000000
+! dd: invalid number: '18446744073709551615': Value too large for defined data type
+exit 1
+$ if=f of=o count=9223372036854775808
+clock 99999950
+! dd: invalid number: '9223372036854775808': Value too large for defined data type
+exit 1
+$ if=f of=o cbs=0
+clock 24628
+! dd: invalid number: '0'
+exit 1
+$ if=f of=o obs=0
+clock 1000000
+! dd: invalid number: '0'
+exit 1
+$ if=f of=o ibs=0
+clock 333333333
+! dd: invalid number: '0'
+exit 1
+$ if=f of=o skip=-0
+clock 60000000000
+! dd: invalid number: '-0'
+exit 1
+$ if=f of=o count=
+clock 1234567890
+! dd: invalid number: ''
+exit 1
+$ if=f of=o seek=1x
+clock 2000000000
+! dd: invalid number: '1x'
+exit 1
+$ if=f of=o count=9E bs=1
+clock 10000000
+! dd: invalid number: '9E': Value too large for defined data type
+exit 1
+$ if=f of=o iflag=cio
+clock 1000000
+! dd: invalid input flag: 'cio'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o oflag=cio
+clock 333333333
+! dd: invalid output flag: 'cio'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o iflag=nolinks
+clock 60000000000
+! dd: invalid input flag: 'nolinks'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o oflag=nolinks
+clock 1234567890
+! dd: invalid output flag: 'nolinks'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o iflag=text
+clock 2000000000
+! dd: invalid input flag: 'text'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o oflag=text
+clock 10000000
+! dd: invalid output flag: 'text'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o iflag=binary
+clock 250000000
+! dd: invalid input flag: 'binary'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o oflag=binary
+clock 1010150000
+! dd: invalid output flag: 'binary'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o iflag=
+clock 60000000000
+! dd: invalid input flag: ''
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o oflag=append,
+clock 1234567890
+! dd: invalid output flag: ''
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o iflag=fullblock,foo
+clock 2000000000
+! dd: invalid input flag: 'foo'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o iflag=skip
+clock 10000000
+! dd: invalid input flag: 'skip'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o bs=3 seek=3074457345618258603
+clock 1010150000
+! dd: offset too large: cannot truncate to a length of seek=3074457345618258603 (3-byte) blocks
+exit 1
+$ if=f of=o bs=3 skip=3074457345618258603
+clock 99999950
+! dd: f: cannot skip: Value too large for defined data type
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.1 s, 0.0 kB/s
+file o 644 is 
+exit 1
+$ bs=0 foo
+clock 2000000000
+! dd: invalid number: '0'
+exit 1
+$ bs=0 bs=1x
+clock 10000000
+! dd: invalid number: '0'
+exit 1
+$ bs
+clock 2000000000
+! dd: unrecognized operand 'bs'
+! Try 'dd --help' for more information.
+exit 1
+$ =3
+clock 10000000
+! dd: unrecognized operand '=3'
+! Try 'dd --help' for more information.
+exit 1
+$ bs=3=4
+clock 250000000
+! dd: invalid number: '3=4'
+exit 1
+$ if
+clock 99999950
+! dd: unrecognized operand 'if'
+! Try 'dd --help' for more information.
+exit 1
+$ --help=3
+clock 24628
+! dd: option '--help' doesn't allow an argument
+! Try 'dd --help' for more information.
+exit 1
+$ --foo
+clock 1000000
+! dd: unrecognized option '--foo'
+! Try 'dd --help' for more information.
+exit 1
+$ -h
+clock 333333333
+! dd: invalid option -- 'h'
+! Try 'dd --help' for more information.
+exit 1
+$ -if=f
+clock 1234567890
+! dd: invalid option -- 'i'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f -x
+clock 2000000000
+! dd: invalid option -- 'x'
+! Try 'dd --help' for more information.
+exit 1
+$ "" if=f
+clock 10000000
+! dd: unrecognized operand ''
+! Try 'dd --help' for more information.
+exit 1
+$ BS=3
+clock 250000000
+! dd: unrecognized operand 'BS=3'
+! Try 'dd --help' for more information.
+exit 1
+$ ibs=3x0 if=f
+clock 1010150000
+! dd: invalid number: '3x0'
+exit 1
+$ if=f bs=9E
+clock 24628
+! dd: invalid number: '9E': Value too large for defined data type
+exit 1
+$ if=f skip=2E bs=9
+clock 333333333
+! dd: f: cannot skip: Value too large for defined data type
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.333333 s, 0.0 kB/s
+exit 1
+$ if=f of=o count=8E bs=1
+clock 60000000000
+! dd: invalid number: '8E': Value too large for defined data type
+exit 1
+$ if=f count=9223372036854775808B bs=3
+clock 250000000
+! dd: invalid number: '9223372036854775808B': Value too large for defined data type
+exit 1
+$ if=f bs=3 count=1k1
+clock 1010150000
+! dd: invalid number: '1k1'
+exit 1
+$ if=f bs=3 count=1Kx1b1
+clock 99999950
+! dd: invalid number: '1Kx1b1'
+exit 1
+$ if=f bs=1BB
+clock 333333333
+! dd: invalid number: '1BB'
+exit 1
+$ if=f bs=1 count=1KIB
+clock 2000000000
+! dd: invalid number: '1KIB'
+exit 1
+$ if=f bs=1 count=1kb
+clock 10000000
+! dd: invalid number: '1kb'
+exit 1
+$ if=f bs=1 count=1\sk
+clock 250000000
+! dd: invalid number: '1 k'
+exit 1
+$ if=f bs=1 count=1.5
+clock 99999950
+! dd: invalid number: '1.5'
+exit 1
+$ if=f bs=1 count=1e2
+clock 24628
+! dd: invalid number: '1e2'
+exit 1
+$ if=f bs=1 count=0xA
+clock 1000000
+! dd: invalid number: '0xA'
+exit 1
+$ if=f bs=1 count=3xx2
+clock 60000000000
+! dd: invalid number: '3xx2'
+exit 1
+$ if=f of=o obs=9223372036854775807 count=0
+clock 1234567890
+! dd: invalid number: '9223372036854775807': Value too large for defined data type
+exit 1
+$ if=f of=o ibs=9223372036854775807 count=0
+clock 2000000000
+! dd: invalid number: '9223372036854775807': Value too large for defined data type
+exit 1
+$ if=f of=o bs=3 seek=9223372036854775807 count=0
+clock 2000000000
+! dd: offset too large: cannot truncate to a length of seek=9223372036854775807 (3-byte) blocks
+exit 1
+$ if=f bs=99999999999999999999x0
+clock 1000000
+! dd: invalid number: '99999999999999999999x0'
+exit 1
+$ if=f count=0x99999999999999999999
+clock 60000000000
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 60 s, 0 B/s
+exit 0
+$ if=f count=99999999999999999999z
+clock 1234567890
+! dd: invalid number: '99999999999999999999z': Value too large for defined data type
+exit 1
+$ if=f count=9223372036854775807x2
+clock 2000000000
+! dd: invalid number: '9223372036854775807x2': Value too large for defined data type
+exit 1
+$ if=f count=18446744073709551616
+clock 10000000
+! dd: invalid number: '18446744073709551616': Value too large for defined data type
+exit 1
+$ if=f count=2x-3 bs=1
+clock 99999950
+! dd: invalid number: '2x-3'
+exit 1
+$ if=f count=++3 bs=1
+clock 24628
+! dd: invalid number: '++3'
+exit 1
+$ if=f count=+\s3 bs=1
+clock 1000000
+! dd: invalid number: '+ 3'
+exit 1
+$ if=f bs=B
+clock 1234567890
+! dd: invalid number: 'B'
+exit 1
+$ if=f count=+
+clock 2000000000
+! dd: invalid number: '+'
+exit 1
+$ if=f --version
+clock 10000000
+posix
+! dd: unrecognized operand '--version'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f -x
+clock 250000000
+posix
+! dd: unrecognized operand '-x'
+! Try 'dd --help' for more information.
+exit 1
+$ - if=f
+clock 1010150000
+! dd: unrecognized operand '-'
+! Try 'dd --help' for more information.
+exit 1
+$ --he=3
+clock 99999950
+! dd: option '--help' doesn't allow an argument
+! Try 'dd --help' for more information.
+exit 1
+$ -- --
+clock 24628
+! dd: unrecognized operand '--'
+! Try 'dd --help' for more information.
+exit 1
+$ -- -- if=f
+clock 1000000
+! dd: unrecognized operand '--'
+! Try 'dd --help' for more information.
+exit 1
+$ --version=3
+clock 333333333
+! dd: option '--version' doesn't allow an argument
+! Try 'dd --help' for more information.
+exit 1
+$ -xy
+clock 60000000000
+! dd: invalid option -- 'x'
+! Try 'dd --help' for more information.
+exit 1
+$ a'b
+clock 1234567890
+! dd: unrecognized operand "a'b"
+! Try 'dd --help' for more information.
+exit 1
+$ a\sb=3
+clock 2000000000
+! dd: unrecognized operand 'a b=3'
+! Try 'dd --help' for more information.
+exit 1
+$ bs=a\sb
+clock 10000000
+! dd: invalid number: 'a b'
+exit 1
+$ if=f status=none bs=0x4
+clock 99999950
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! dd: invalid number: '0x4'
+exit 1
+$ if=f count=9223372036854775807b bs=1
+clock 1010150000
+! dd: invalid number: '9223372036854775807b': Value too large for defined data type
+exit 1
+$ count=99999999999999999999z
+clock 1000000
+! dd: invalid number: '99999999999999999999z': Value too large for defined data type
+exit 1
+$ count=99999999999999999999zz
+clock 333333333
+! dd: invalid number: '99999999999999999999zz': Value too large for defined data type
+exit 1
+$ count=9223372036854775807z
+clock 60000000000
+! dd: invalid number: '9223372036854775807z'
+exit 1
+$ count=1Rz
+clock 1234567890
+! dd: invalid number: '1Rz': Value too large for defined data type
+exit 1
+$ count=1Qz
+clock 2000000000
+! dd: invalid number: '1Qz': Value too large for defined data type
+exit 1
+$ count=99999999999999999999xz
+clock 10000000
+! dd: invalid number: '99999999999999999999xz'
+exit 1
+$ count=1x99999999999999999999z
+clock 250000000
+! dd: invalid number: '1x99999999999999999999z': Value too large for defined data type
+exit 1
+$ bs=99999999999999999999z
+clock 1010150000
+! dd: invalid number: '99999999999999999999z': Value too large for defined data type
+exit 1
+$ count=a'b
+clock 99999950
+! dd: invalid number: "a'b"
+exit 1
+$ count=a\sb
+clock 24628
+! dd: invalid number: 'a b'
+exit 1
+$ count=a\\b
+clock 1000000
+! dd: invalid number: 'a\\b'
+exit 1
+$ iflag=a'b
+clock 1234567890
+! dd: invalid input flag: 'a\\'b'
+! Try 'dd --help' for more information.
+exit 1
+$ status=a'b
+clock 2000000000
+! dd: invalid status level: 'a\\'b'
+! Try 'dd --help' for more information.
+exit 1
+$ a\\b
+clock 10000000
+! dd: unrecognized operand 'a\\b'
+! Try 'dd --help' for more information.
+exit 1
+$ a"b
+clock 250000000
+! dd: unrecognized operand 'a"b'
+! Try 'dd --help' for more information.
+exit 1
+$ a'"b
+clock 1010150000
+! dd: unrecognized operand 'a'\\''"b'
+! Try 'dd --help' for more information.
+exit 1
+$ a'\\b
+clock 99999950
+! dd: unrecognized operand 'a'\\''\\b'
+! Try 'dd --help' for more information.
+exit 1
+$ count=a'\\b
+clock 24628
+! dd: invalid number: 'a'\\''\\b'
+exit 1
+$ a\nb
+clock 1000000
+! dd: unrecognized operand 'a'$'\\n''b'
+! Try 'dd --help' for more information.
+exit 1
+$ count=a\nb
+clock 333333333
+! dd: invalid number: 'a'$'\\n''b'
+exit 1
+$ a\xc3\xa9
+clock 1234567890
+! dd: unrecognized operand 'a'$'\\303\\251'
+! Try 'dd --help' for more information.
+exit 1
+$ count=\xc3\xa9
+clock 2000000000
+! dd: invalid number: ''$'\\303\\251'
+exit 1
+$ a'b=c
+clock 10000000
+! dd: unrecognized operand 'a'\\''b=c'
+! Try 'dd --help' for more information.
+exit 1
+$ ""
+clock 250000000
+! dd: unrecognized operand ''
+! Try 'dd --help' for more information.
+exit 1
+$ count=
+clock 1010150000
+! dd: invalid number: ''
+exit 1
+$ count=9223372036854775808z
+clock 333333333
+! dd: invalid number: '9223372036854775808z': Value too large for defined data type
+exit 1
+$ count=18446744073709551615z
+clock 60000000000
+! dd: invalid number: '18446744073709551615z': Value too large for defined data type
+exit 1
+$ count=18446744073709551616z
+clock 1234567890
+! dd: invalid number: '18446744073709551616z': Value too large for defined data type
+exit 1
+$ count=8Ez
+clock 2000000000
+! dd: invalid number: '8Ez': Value too large for defined data type
+exit 1
+$ count=15Ez
+clock 10000000
+! dd: invalid number: '15Ez': Value too large for defined data type
+exit 1
+$ count=16Ez
+clock 250000000
+! dd: invalid number: '16Ez': Value too large for defined data type
+exit 1
+$ count=1Zz
+clock 1010150000
+! dd: invalid number: '1Zz': Value too large for defined data type
+exit 1
+$ count=16EBz
+clock 99999950
+! dd: invalid number: '16EBz': Value too large for defined data type
+exit 1
+$ count=1x1Rz
+clock 24628
+! dd: invalid number: '1x1Rz': Value too large for defined data type
+exit 1
+$ count=0x1Rz
+clock 1000000
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.001 s, 0 B/s
+exit 0
+$ count=1Rxz
+clock 333333333
+! dd: invalid number: '1Rxz'
+exit 1
+$ count=1Rzx1
+clock 60000000000
+! dd: invalid number: '1Rzx1': Value too large for defined data type
+exit 1
+$ count=1Rzx1x
+clock 1234567890
+! dd: invalid number: '1Rzx1x': Value too large for defined data type
+exit 1
+$ count=99999999999999999999zx1
+clock 2000000000
+! dd: invalid number: '99999999999999999999zx1': Value too large for defined data type
+exit 1
+$ count=1zx99999999999999999999
+clock 10000000
+! dd: invalid number: '1zx99999999999999999999'
+exit 1
+$ count=1zx99999999999999999999z
+clock 250000000
+! dd: invalid number: '1zx99999999999999999999z'
+exit 1
+$ count=zx1R
+clock 1010150000
+! dd: invalid number: 'zx1R'
+exit 1
+$ count=1Rx1R
+clock 99999950
+! dd: invalid number: '1Rx1R': Value too large for defined data type
+exit 1
+$ count=1x1Rx1z
+clock 24628
+! dd: invalid number: '1x1Rx1z'
+exit 1
+$ count=99999999999999999999kz
+clock 1000000
+! dd: invalid number: '99999999999999999999kz': Value too large for defined data type
+exit 1
+$ count=99999999999999999999wz
+clock 333333333
+! dd: invalid number: '99999999999999999999wz': Value too large for defined data type
+exit 1
+$ count=99999999999999999999b9
+clock 60000000000
+! dd: invalid number: '99999999999999999999b9': Value too large for defined data type
+exit 1
+$ count=99999999999999999999Bz
+clock 1234567890
+! dd: invalid number: '99999999999999999999Bz': Value too large for defined data type
+exit 1
+$ count=99999999999999999999iB
+clock 2000000000
+! dd: invalid number: '99999999999999999999iB': Value too large for defined data type
+exit 1
+$ count=99999999999999999999kiB
+clock 10000000
+! dd: invalid number: '99999999999999999999kiB': Value too large for defined data type
+exit 1
+$ count=99999999999999999999kib
+clock 250000000
+! dd: invalid number: '99999999999999999999kib': Value too large for defined data type
+exit 1
+$ count=1Rkk
+clock 1010150000
+! dd: invalid number: '1Rkk': Value too large for defined data type
+exit 1
+$ count=Rz
+clock 99999950
+! dd: invalid number: 'Rz': Value too large for defined data type
+exit 1
+$ count=16Eb
+clock 24628
+! dd: invalid number: '16Eb': Value too large for defined data type
+exit 1
+$ count=-1
+clock 1000000
+! dd: invalid number: '-1'
+exit 1
+$ count=-99999999999999999999
+clock 333333333
+! dd: invalid number: '-99999999999999999999'
+exit 1
+$ if=f count=0x99999999999999999999z
+clock 60000000000
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 60 s, 0 B/s
+exit 0
+$ if=f count=99999999999999999999x0z
+clock 1234567890
+! dd: invalid number: '99999999999999999999x0z'
+exit 1
+$ if=f count=0x1Rzx0x1
+clock 1000000
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.001 s, 0 B/s
+exit 0
+$ if=f count=0x0x1Rz
+clock 333333333
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ if=f count=0x1Rx0x1
+clock 60000000000
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! dd: warning: '0x' is a zero multiplier; use '00x' if that is intended
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 60 s, 0 B/s
+exit 0
+$ count=9EBz
+clock 1234567890
+! dd: invalid number: '9EBz'
+exit 1
+$ count=9Ez
+clock 2000000000
+! dd: invalid number: '9Ez': Value too large for defined data type
+exit 1
+$ count=7Ez
+clock 10000000
+! dd: invalid number: '7Ez'
+exit 1
+$ count=9EDz
+clock 250000000
+! dd: invalid number: '9EDz'
+exit 1
+$ count=9Eiz
+clock 1010150000
+! dd: invalid number: '9Eiz': Value too large for defined data type
+exit 1
+== blocks
+$ bs=4 cbs=2
+clock 1234567890
+in is ab
+in is cd
+out is abcd
+! 0+2 records in
+! 0+2 records out
+! 4 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ bs=4 obs=4
+clock 10000000
+in is ab
+in is cd
+out is abcd
+! 0+2 records in
+! 0+2 records out
+! 4 bytes copied, 0.01 s, 400 B/s
+exit 0
+$ obs=4 bs=4
+clock 250000000
+in is ab
+in is cd
+out is abcd
+! 0+2 records in
+! 0+2 records out
+! 4 bytes copied, 0.25 s, 16 B/s
+exit 0
+$ bs=3 count=4B
+clock 250000000
+in is ab
+in is cdefg
+out is abc
+! 0+2 records in
+! 0+2 records out
+! 3 bytes copied, 0.25 s, 12 B/s
+exit 0
+$ bs=3 count=4 iflag=count_bytes,fullblock
+clock 1010150000
+in is ab
+in is cdefg
+out is abcd
+! 1+1 records in
+! 1+1 records out
+! 4 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ if=f of=o count=1kB bs=1
+clock 1000000
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 0.001 s, 10 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o count=1KB bs=1
+clock 333333333
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=1KiB count=1
+clock 60000000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 60 s, 0 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=2 count=1b
+clock 1234567890
+! 5+0 records in
+! 5+0 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=1 count=3c
+clock 2000000000
+! 3+0 records in
+! 3+0 records out
+! 3 bytes copied, 2 s, 2 B/s
+file o 644 is abc
+exit 0
+$ if=f of=o bs=1 count=1w
+clock 10000000
+! 2+0 records in
+! 2+0 records out
+! 2 bytes copied, 0.01 s, 200 B/s
+file o 644 is ab
+exit 0
+$ if=f of=o count=2x1Bx3 bs=1
+clock 250000000
+! 6+0 records in
+! 6+0 records out
+! 6 bytes copied, 0.25 s, 24 B/s
+file o 644 is abcdef
+exit 0
+$ if=f of=o bs=3B
+clock 1010150000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o count=00x4 bs=1
+clock 60000000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 60 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=+3
+clock 250000000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=\s3
+clock 1010150000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=1kD
+clock 333333333
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o count=9223372036854775807
+clock 1010150000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o bs=3 count=3 count=1B
+clock 250000000
+! 0+1 records in
+! 0+1 records out
+! 1 byte copied, 0.25 s, 4 B/s
+file o 644 is a
+exit 0
+$ if=f of=o bs=3 count=1B count=3
+clock 1010150000
+! 3+0 records in
+! 3+0 records out
+! 9 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is abcdefghi
+exit 0
+$ if=f of=o bs=3 count=3 iflag=count_bytes count=2
+clock 99999950
+! 0+1 records in
+! 0+1 records out
+! 2 bytes copied, 0.1 s, 0.0 kB/s
+file o 644 is ab
+exit 0
+$ if=f of=o oflag=append
+clock 24628
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 2.4628e-05 s, 406 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o iflag=fullblock
+clock 99999950
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.1 s, 0.1 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o iflag=count_bytes
+clock 24628
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 2.4628e-05 s, 406 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o iflag=skip_bytes
+clock 1000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.001 s, 10 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o oflag=seek_bytes
+clock 333333333
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f
+clock 24628
+full
+! dd: error writing 'standard output': No space left on device
+! 0+1 records in
+! 0+0 records out
+! 0 bytes copied, 2.4628e-05 s, 0.0 kB/s
+exit 1
+$ if=f bs=3
+clock 1000000
+full
+! dd: error writing 'standard output': No space left on device
+! 1+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.001 s, 0 B/s
+exit 1
+$ if=f ibs=3 obs=5
+clock 333333333
+full
+! dd: writing to 'standard output': No space left on device
+! 2+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.333333 s, 0.0 kB/s
+exit 1
+$ if=f status=none
+clock 60000000000
+full
+! dd: error writing 'standard output': No space left on device
+exit 1
+$ if=e of=o
+clock 1234567890
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is 
+exit 0
+$ if=d
+clock 10000000
+! dd: error reading 'd': Is a directory
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+exit 1
+$ if=d of=t
+clock 250000000
+! dd: error reading 'd': Is a directory
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.25 s, 0 B/s
+file t 644 is 
+exit 1
+$ if=no of=t
+clock 24628
+! dd: failed to open 'no': No such file or directory
+exit 1
+$ if=f of=o bs=4E count=0
+clock 10000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=7E count=0
+clock 250000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.25 s, 0 B/s
+file o 644 is 
+exit 0
+$ bs=3 count=2
+clock 1234567890
+in is ab
+in is c
+in is defgh
+out is abc
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 0+2 records in
+! 0+2 records out
+! 3 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ bs=3 count=2
+clock 2000000000
+in is ab
+in is cdefgh
+out is abcde
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+! 5 bytes copied, 2 s, 2 B/s
+exit 0
+$ if=no of=no/o
+clock 1234567890
+! dd: failed to open 'no': No such file or directory
+exit 1
+$ if=a=b
+clock 1010150000
+! dd: failed to open 'a=b': No such file or directory
+exit 1
+$ if=f -- of=o
+clock 60000000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 60 s, 0 B/s
+file o 644 is abcdefghij
+exit 0
+$ bs=4 count=1x0 if=f
+clock 99999950
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.1 s, 0.0 kB/s
+exit 0
+$ if=f count=1E bs=9
+clock 1000000
+out is abcdefghij
+! 1+1 records in
+! 1+1 records out
+! 10 bytes copied, 0.001 s, 10 kB/s
+exit 0
+$ if=f of=o count=7E bs=1
+clock 1234567890
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f count=9223372036854775807 bs=3
+clock 2000000000
+out is abcdefghij
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 2 s, 5 B/s
+exit 0
+$ if=f count=9223372036854775807B bs=3
+clock 10000000
+out is abcdefghij
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 0.01 s, 1.0 kB/s
+exit 0
+$ if=f bs=1bB
+clock 24628
+out is abcdefghij
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 2.4628e-05 s, 406 kB/s
+exit 0
+$ if=f bs=1wB
+clock 1000000
+out is abcdefghij
+! 5+0 records in
+! 5+0 records out
+! 10 bytes copied, 0.001 s, 10 kB/s
+exit 0
+$ if=f bs=1B count=1kBx1B
+clock 60000000000
+out is abcdefghij
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 60 s, 0 B/s
+exit 0
+$ if=f bs=1 count=1kiB
+clock 1234567890
+out is abcdefghij
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ if=f bs=1 count=0B
+clock 1010150000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ if=f bs=1 count=010
+clock 333333333
+out is abcdefghij
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ bs=3 count=6B
+clock 1234567890
+in is ab
+in is cdefgh
+out is abcde
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+! 5 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ bs=3 count=7B
+clock 2000000000
+in is ab
+in is cdefgh
+out is abcdef
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+2 records in
+! 1+2 records out
+! 6 bytes copied, 2 s, 3 B/s
+exit 0
+$ ibs=3 obs=3 count=2
+clock 99999950
+in is ab
+in is cdefgh
+out is abcde
+! 1+1 records in
+! 1+1 records out
+! 5 bytes copied, 0.1 s, 0.1 kB/s
+exit 0
+$ bs=3 count=1
+clock 24628
+in is ab
+in is cdefgh
+out is ab
+! 0+1 records in
+! 0+1 records out
+! 2 bytes copied, 2.4628e-05 s, 81.2 kB/s
+exit 0
+$ bs=3 count=9
+clock 1000000
+in is ab
+in is cdefgh
+out is abcdefgh
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 2+1 records in
+! 2+1 records out
+! 8 bytes copied, 0.001 s, 8.0 kB/s
+exit 0
+$ bs=3 count=2 iflag=fullblock
+clock 60000000000
+in is ab
+in is cdefgh
+out is abcdef
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 60 s, 0 B/s
+exit 0
+$ bs=3 count=2 status=noxfer cbs=1
+clock 250000000
+in is ab
+in is cdefgh
+out is abcde
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+exit 0
+$ bs=3 count=4 iflag=count_bytes
+clock 1010150000
+in is ab
+in is cdefgh
+out is abc
+! 0+2 records in
+! 0+2 records out
+! 3 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ bs=3 count=6 iflag=count_bytes
+clock 99999950
+in is ab
+in is cdefgh
+out is abcde
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+! 5 bytes copied, 0.1 s, 0.1 kB/s
+exit 0
+$ bs=3 count=9
+clock 24628
+in is ab
+in is cdefgh
+in is i
+in is j
+out is abcdefghij
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 2+3 records in
+! 2+3 records out
+! 10 bytes copied, 2.4628e-05 s, 406 kB/s
+exit 0
+$ if=f of=o bs=9223372036854710271 count=0
+clock 99999950
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.1 s, 0.0 kB/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=9223372036854771711 count=0
+clock 24628
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2.4628e-05 s, 0.0 kB/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=9223372036854775806 count=0
+clock 1000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.001 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=9223372036854775800 count=0
+clock 333333333
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=9223372036854767615 count=0
+clock 60000000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 60 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=o cbs=9223372036854775807 count=0
+clock 10000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=g of=o
+clock 60000000000
++ chmod 000 g
+! dd: failed to open 'g': Permission denied
+exit 1
+$ if=f of=t
+clock 1234567890
++ chmod 444 t
+! dd: failed to open 't': Permission denied
+exit 1
+$ if=f of=r/o
+clock 10000000
++ mkdir -m 555 r
+! dd: failed to open 'r/o': Permission denied
+exit 1
+$ if=f of=n
+clock 250000000
++ ln -s none n
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file none 644 is abcdefghij
+exit 0
+$ if=f of=q
+clock 24628
++ ln -s q q
+! dd: failed to open 'q': Too many levels of symbolic links
+exit 1
+$ if=q of=o
+clock 1000000
++ ln -s q q
+! dd: failed to open 'q': Too many levels of symbolic links
+exit 1
+$ if=f/x of=o
+clock 333333333
+! dd: failed to open 'f/x': Not a directory
+exit 1
+$ if=f of=f/x
+clock 60000000000
+! dd: failed to open 'f/x': Not a directory
+exit 1
+$ if=f/ of=o
+clock 1234567890
+! dd: failed to open 'f/': Not a directory
+exit 1
+$ if=f of=o/
+clock 2000000000
+! dd: failed to open 'o/': Is a directory
+exit 1
+$ if=f of=./o
+clock 10000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.01 s, 1.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=a\sb
+clock 250000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file a\sb 644 is abcdefghij
+exit 0
+$ if=no\ssuch
+clock 1010150000
+! dd: failed to open 'no such': No such file or directory
+exit 1
+$ if=it's
+clock 99999950
+! dd: failed to open "it's": No such file or directory
+exit 1
+$ if=d/ of=o
+clock 24628
+! dd: error reading 'd/': Is a directory
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2.4628e-05 s, 0.0 kB/s
+file o 644 is 
+exit 1
+$ if=f count=99999999999999999999x0
+clock 333333333
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ if=f count=2x\s3 bs=1
+clock 250000000
+out is abcdef
+! 6+0 records in
+! 6+0 records out
+! 6 bytes copied, 0.25 s, 24 B/s
+exit 0
+$ if=f count=2x+3 bs=1
+clock 1010150000
+out is abcdef
+! 6+0 records in
+! 6+0 records out
+! 6 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ if=f count=\t3 bs=1
+clock 333333333
+out is abc
+! 3+0 records in
+! 3+0 records out
+! 3 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ if=f bs=k
+clock 60000000000
+out is abcdefghij
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 60 s, 0 B/s
+exit 0
+$ status=none if=no
+clock 1000000
+! dd: failed to open 'no': No such file or directory
+exit 1
+$ if=f of=o iflag=count_bytes count=5 bs=2 iflag=fullblock
+clock 2000000000
+! 2+1 records in
+! 2+1 records out
+! 5 bytes copied, 2 s, 2 B/s
+file o 644 is abcde
+exit 0
+$ if=f of=o iflag=count_bytes count=0 bs=2
+clock 10000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f bs=c
+clock 1234567890
+out is abcdefghij
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ if=f bs=w
+clock 2000000000
+out is abcdefghij
+! 5+0 records in
+! 5+0 records out
+! 10 bytes copied, 2 s, 5 B/s
+exit 0
+$ if=f bs=b
+clock 10000000
+out is abcdefghij
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.01 s, 1.0 kB/s
+exit 0
+$ if=f bs=kB
+clock 250000000
+out is abcdefghij
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+exit 0
+$ if=f of=f/
+clock 60000000000
+! dd: failed to open 'f/': Is a directory
+exit 1
+$ if=f of=d/
+clock 1234567890
+! dd: failed to open 'd/': Is a directory
+exit 1
+$ if=f of=no/o/
+clock 2000000000
+! dd: failed to open 'no/o/': No such file or directory
+exit 1
+$ if=f of=f/o/
+clock 10000000
+! dd: failed to open 'f/o/': Not a directory
+exit 1
+$ if=f of=o//
+clock 250000000
+! dd: failed to open 'o//': Is a directory
+exit 1
+$ if=f of=s/
+clock 1010150000
+! dd: failed to open 's/': Is a directory
+exit 1
+$ if=no/ of=o
+clock 99999950
+! dd: failed to open 'no/': No such file or directory
+exit 1
+$ if= of=o
+clock 24628
+! dd: failed to open '': No such file or directory
+exit 1
+$ if=a'b
+clock 99999950
+! dd: failed to open "a'b": No such file or directory
+exit 1
+$ if=a\sb
+clock 24628
+! dd: failed to open 'a b': No such file or directory
+exit 1
+$ if=f of=no/a'b
+clock 1000000
+! dd: failed to open "no/a'b": No such file or directory
+exit 1
+$ if=f of=d/x/
+clock 2000000000
+! dd: failed to open 'd/x/': Is a directory
+exit 1
+$ if=f of=o/.
+clock 10000000
+! dd: failed to open 'o/.': No such file or directory
+exit 1
+$ if=f of=./o/
+clock 250000000
+! dd: failed to open './o/': Is a directory
+exit 1
+== places
+$ bs=3 skip=1
+clock 1234567890
+in is ab
+in is cdefg
+out is cdefg
+! dd: 'standard input': cannot skip to specified offset
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+! 5 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=1 iflag=fullblock
+clock 2000000000
+in is ab
+in is cdefg
+out is defg
+! 1+1 records in
+! 1+1 records out
+! 4 bytes copied, 2 s, 2 B/s
+exit 0
+$ bs=3 skip=2B
+clock 10000000
+in is ab
+in is cdefg
+out is cdefg
+! 1+1 records in
+! 1+1 records out
+! 5 bytes copied, 0.01 s, 500 B/s
+exit 0
+$ bs=2 skip=3 count=1
+clock 99999950
+in is ab
+in is cdefg
+out is g
+! 0+1 records in
+! 0+1 records out
+! 1 byte copied, 0.1 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=1
+clock 24628
+in is abc
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2.4628e-05 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=2
+clock 1000000
+in is abc
+! dd: 'standard input': cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.001 s, 0 B/s
+exit 0
+$ bs=2 skip=2
+clock 333333333
+in is abc
+! dd: 'standard input': cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ bs=1 skip=4
+clock 60000000000
+in is abc
+! dd: 'standard input': cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 60 s, 0 B/s
+exit 0
+$ bs=1 skip=3
+clock 1234567890
+in is abc
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ if=f of=o bs=5 skip=2
+clock 2000000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=10 skip=1
+clock 10000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=11 skip=1
+clock 250000000
+! dd: f: cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.25 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=o bs=3 skip=9 count=0
+clock 1010150000
+! dd: f: cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is 
+exit 0
+$ if=f of=o skip=1B
+clock 99999950
+! 0+1 records in
+! 0+1 records out
+! 9 bytes copied, 0.1 s, 0.1 kB/s
+file o 644 is bcdefghij
+exit 0
+$ if=f of=o skip=1x1B
+clock 24628
+! 0+1 records in
+! 0+1 records out
+! 9 bytes copied, 2.4628e-05 s, 365 kB/s
+file o 644 is bcdefghij
+exit 0
+$ if=f of=t oflag=append bs=3 seek=1
+clock 10000000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 0.01 s, 1.0 kB/s
+file t 644 is 012abcdefghij
+exit 0
+$ if=e of=t seek=1 bs=4
+clock 2000000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2 s, 0 B/s
+file t 644 is 0123
+exit 0
+$ if=f of=t seek=9 bs=4 count=0
+clock 99999950
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.1 s, 0.0 kB/s
+file t 644 is 0123456789ABCDEFGHIJ\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+exit 0
+$ if=f of=o seek=9 bs=4 count=0
+clock 24628
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2.4628e-05 s, 0.0 kB/s
+file o 644 is \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00
+exit 0
+$ if=f of=t seek=0 bs=4 count=1
+clock 1000000
+! 1+0 records in
+! 1+0 records out
+! 4 bytes copied, 0.001 s, 4.0 kB/s
+file t 644 is abcd
+exit 0
+$ if=f of=t oseek=2B bs=4
+clock 333333333
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+file t 644 is \x00\x00abcdefghij
+exit 0
+$ if=f of=t seek=2B bs=4 obs=3
+clock 60000000000
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 60 s, 0 B/s
+file t 644 is \x00\x00abcdefghij
+exit 0
+$ if=f of=t ibs=2 obs=3 seek=2
+clock 1234567890
+! 5+0 records in
+! 3+1 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file t 644 is 012345abcdefghij
+exit 0
+$ if=f of=t ibs=2 obs=3 skip=2 count=1
+clock 2000000000
+! 1+0 records in
+! 0+1 records out
+! 2 bytes copied, 2 s, 1 B/s
+file t 644 is ef
+exit 0
+$ if=d of=o skip=1
+clock 1010150000
+! dd: error reading 'd': Is a directory
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.01015 s, 0.0 kB/s
+file o 644 is 
+exit 1
+$ if=t of=t bs=4 seek=2 count=1
+clock 60000000000
+! 1+0 records in
+! 1+0 records out
+! 4 bytes copied, 60 s, 0 B/s
+file t 644 is 012345670123
+exit 0
+$ if=t of=t bs=4 skip=2 count=1
+clock 1234567890
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.23457 s, 0.0 kB/s
+file t 644 is 
+exit 0
+$ bs=3 skip=2
+clock 24628
+in is ab
+in is c
+in is defgh
+out is defgh
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! dd: 'standard input': cannot skip to specified offset
+! 1+1 records in
+! 1+1 records out
+! 5 bytes copied, 2.4628e-05 s, 203 kB/s
+exit 0
+$ bs=3 skip=1
+clock 1000000
+in is ab
+in is c
+in is defgh
+out is cdefgh
+! dd: 'standard input': cannot skip to specified offset
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+2 records in
+! 1+2 records out
+! 6 bytes copied, 0.001 s, 6.0 kB/s
+exit 0
+$ bs=3 skip=1 count=1
+clock 333333333
+in is ab
+in is c
+in is defgh
+out is c
+! dd: 'standard input': cannot skip to specified offset
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 0+1 records in
+! 0+1 records out
+! 1 byte copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=1 count=2
+clock 60000000000
+in is ab
+in is c
+in is defgh
+out is cdef
+! dd: 'standard input': cannot skip to specified offset
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+! 4 bytes copied, 60 s, 0 B/s
+exit 0
+$ bs=3 skip=1
+clock 10000000
+in is abc
+in is d
+in is efgh
+out is defgh
+! dd: warning: partial read (1 byte); suggest iflag=fullblock
+! 1+2 records in
+! 1+2 records out
+! 5 bytes copied, 0.01 s, 500 B/s
+exit 0
+$ bs=3 skip=1 count=2
+clock 250000000
+in is abc
+in is d
+in is efgh
+out is defg
+! dd: warning: partial read (1 byte); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+! 4 bytes copied, 0.25 s, 16 B/s
+exit 0
+$ bs=3 skip=1 status=none
+clock 1010150000
+in is abc
+in is d
+in is efgh
+out is defgh
+exit 0
+$ ibs=3 skip=1
+clock 99999950
+in is abc
+in is d
+in is efgh
+out is defgh
+! 1+2 records in
+! 0+1 records out
+! 5 bytes copied, 0.1 s, 0.1 kB/s
+exit 0
+$ bs=3 skip=1 status=none
+clock 24628
+in is ab
+in is cdefg
+out is cdefg
+exit 0
+$ bs=3 skip=1 status=noxfer
+clock 1000000
+in is ab
+in is cdefg
+out is cdefg
+! dd: 'standard input': cannot skip to specified offset
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+exit 0
+$ bs=3 skip=1
+clock 333333333
+in is ab
+! dd: 'standard input': cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ bs=2 skip=3 status=none
+clock 60000000000
+in is abc
+exit 0
+$ bs=3 skip=4B
+clock 1234567890
+in is abcdefg
+out is efg
+! dd: warning: partial read (1 byte); suggest iflag=fullblock
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=4B
+clock 2000000000
+in is abc
+! dd: 'standard input': cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2 s, 0 B/s
+exit 0
+$ bs=3 skip=7B
+clock 10000000
+in is abc
+! dd: 'standard input': cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+exit 0
+$ bs=3 skip=4B
+clock 250000000
+in is abcd
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.25 s, 0 B/s
+exit 0
+$ bs=3 skip=1 count=0
+clock 1010150000
+in is abcdefg
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ if=f bs=3 skip=1 skip=2
+clock 1000000
+out is ghij
+! 1+1 records in
+! 1+1 records out
+! 4 bytes copied, 0.001 s, 4.0 kB/s
+exit 0
+$ if=f skip=1 iseek=2 bs=3
+clock 333333333
+out is ghij
+! 1+1 records in
+! 1+1 records out
+! 4 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ if=f of=t seek=1 oseek=2 bs=3
+clock 60000000000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 60 s, 0 B/s
+file t 644 is 012345abcdefghij
+exit 0
+$ bs=3 skip=0
+clock 333333333
+in is ab
+in is cdefgh
+out is abcdefgh
+! 2+1 records in
+! 2+1 records out
+! 8 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=3B
+clock 1234567890
+in is ab
+in is cdefgh
+out is cdefgh
+! dd: 'standard input': cannot skip to specified offset
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ ibs=3 obs=3 skip=1
+clock 10000000
+in is ab
+in is cdefgh
+out is cdefgh
+! dd: 'standard input': cannot skip to specified offset
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 0.01 s, 600 B/s
+exit 0
+$ if=f of=t obs=5 ibs=2 seek=1 skip=1 count=3
+clock 1010150000
+! 3+0 records in
+! 1+1 records out
+! 6 bytes copied, 1.01015 s, 0.0 kB/s
+file t 644 is 01234cdefgh
+exit 0
+$ if=f of=t bs=3 seek=5 count=1
+clock 2000000000
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 2 s, 2 B/s
+file t 644 is 0123456789ABCDEabc
+exit 0
+$ bs=3 skip=1 count=1B
+clock 1000000
+in is ab
+in is cdefgh
+out is c
+! dd: 'standard input': cannot skip to specified offset
+! 0+1 records in
+! 0+1 records out
+! 1 byte copied, 0.001 s, 1.0 kB/s
+exit 0
+$ bs=3 skip=1 count=4B
+clock 333333333
+in is ab
+in is cdefgh
+out is cdef
+! dd: 'standard input': cannot skip to specified offset
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+! 4 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=2B count=2
+clock 60000000000
+in is ab
+in is cdefgh
+out is cdefgh
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 60 s, 0 B/s
+exit 0
+$ bs=3 skip=2B count=2
+clock 1234567890
+in is ab
+in is c
+in is defgh
+out is cdef
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+! 4 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=2B
+clock 2000000000
+in is a
+in is bcdefgh
+out is bcdefgh
+! dd: 'standard input': cannot skip to specified offset
+! 2+1 records in
+! 2+1 records out
+! 7 bytes copied, 2 s, 4 B/s
+exit 0
+$ bs=3 skip=2B count=1
+clock 10000000
+in is a
+in is bcdefgh
+out is bcd
+! dd: 'standard input': cannot skip to specified offset
+! dd: warning: partial read (1 byte); suggest iflag=fullblock
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 0.01 s, 300 B/s
+exit 0
+$ bs=3 skip=2B count=1
+clock 250000000
+in is abcdefgh
+out is cde
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 0.25 s, 12 B/s
+exit 0
+$ bs=3 skip=2B count=2
+clock 1010150000
+in is abcdefgh
+out is cdefgh
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=5B count=1
+clock 99999950
+in is abcdefgh
+out is fgh
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 0.1 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=5B iflag=fullblock
+clock 24628
+in is abcdefgh
+out is fgh
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 2.4628e-05 s, 122 kB/s
+exit 0
+$ bs=3 skip=5B
+clock 333333333
+in is abcde
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=5B
+clock 60000000000
+in is abcdef
+out is f
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 0+1 records in
+! 0+1 records out
+! 1 byte copied, 60 s, 0 B/s
+exit 0
+$ if=e skip=1 of=o
+clock 1234567890
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is 
+exit 0
+$ if=e skip=1B of=o
+clock 2000000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f skip=10B of=o
+clock 10000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f skip=11B of=o
+clock 250000000
+! dd: f: cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.25 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=f of=f skip=1 bs=2
+clock 1010150000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.01015 s, 0.0 kB/s
+file f 644 is 
+exit 0
+$ if=no of=o bs=3 seek=9223372036854775807
+clock 60000000000
+! dd: failed to open 'no': No such file or directory
+exit 1
+$ if=f status=none bs=3 skip=9
+clock 1010150000
+exit 0
+$ if=f status=noxfer bs=3 skip=9
+clock 24628
+! dd: f: cannot skip to specified offset
+! 0+0 records in
+! 0+0 records out
+exit 0
+$ if=f of=o iflag=skip_bytes,count_bytes skip=2 count=3 bs=2
+clock 60000000000
+! 1+1 records in
+! 1+1 records out
+! 3 bytes copied, 60 s, 0 B/s
+file o 644 is cde
+exit 0
+$ if=f of=o iflag=skip_bytes skip=2x2 bs=3
+clock 1234567890
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is efghij
+exit 0
+$ if=f of=t oflag=append seek=2 bs=3 count=0
+clock 1234567890
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.23457 s, 0.0 kB/s
+file t 644 is 012345
+exit 0
+$ if=e of=t oflag=append seek=2 bs=3
+clock 10000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+file t 644 is 012345
+exit 0
+$ if=f of=t bs=4 oseek=2B count=0
+clock 24628
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2.4628e-05 s, 0.0 kB/s
+file t 644 is 
+exit 0
+$ if=f of=t bs=4 oseek=6B count=0
+clock 1000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.001 s, 0 B/s
+file t 644 is 012345
+exit 0
+$ if=f of=t bs=4 oseek=6B
+clock 333333333
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+file t 644 is 012345abcdefghij
+exit 0
+$ if=f of=t bs=4 oseek=4B
+clock 60000000000
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 60 s, 0 B/s
+file t 644 is 0123abcdefghij
+exit 0
+$ if=f of=t bs=4 oseek=0B
+clock 2000000000
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 2 s, 5 B/s
+file t 644 is abcdefghij
+exit 0
+$ if=f of=t bs=4 oseek=2B oflag=append
+clock 250000000
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file t 644 is abcdefghij
+exit 0
+$ if=f of=t bs=4 seek=3 oflag=seek_bytes
+clock 1010150000
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 1.01015 s, 0.0 kB/s
+file t 644 is \x00\x00\x00abcdefghij
+exit 0
+== conversions
+$ bs=4 conv=ucase
+clock 24628
+in is ab
+in is cd
+out is ABCD
+! 0+2 records in
+! 1+0 records out
+! 4 bytes copied, 2.4628e-05 s, 162 kB/s
+exit 0
+$ bs=4 conv=swab
+clock 1000000
+in is ab
+in is cd
+out is badc
+! 0+2 records in
+! 1+0 records out
+! 4 bytes copied, 0.001 s, 4.0 kB/s
+exit 0
+$ bs=4 conv=sync
+clock 333333333
+in is ab
+in is cd
+out is ab\x00\x00cd\x00\x00
+! 0+2 records in
+! 2+0 records out
+! 8 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ bs=4 conv=notrunc
+clock 60000000000
+in is ab
+in is cd
+out is abcd
+! 0+2 records in
+! 0+2 records out
+! 4 bytes copied, 60 s, 0 B/s
+exit 0
+$ ibs=4 obs=4 conv=sync
+clock 99999950
+in is ab
+in is cd
+out is ab\x00\x00cd\x00\x00
+! 0+2 records in
+! 2+0 records out
+! 8 bytes copied, 0.1 s, 0.1 kB/s
+exit 0
+$ ibs=4 obs=2 conv=sync
+clock 24628
+in is ab
+in is cd
+out is ab\x00\x00cd\x00\x00
+! 0+2 records in
+! 4+0 records out
+! 8 bytes copied, 2.4628e-05 s, 325 kB/s
+exit 0
+$ ibs=4 conv=swab
+clock 1000000
+in is abc
+in is de
+out is badce
+! 0+2 records in
+! 0+1 records out
+! 5 bytes copied, 0.001 s, 5.0 kB/s
+exit 0
+$ bs=4 conv=swab
+clock 333333333
+in is abc
+in is de
+out is badce
+! 0+2 records in
+! 1+1 records out
+! 5 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ bs=4 conv=swab count=2
+clock 60000000000
+in is abc
+in is defgh
+out is badcfeg
+! 1+1 records in
+! 1+1 records out
+! 7 bytes copied, 60 s, 0 B/s
+exit 0
+$ if=f of=o conv=uca
+clock 250000000
+! dd: invalid conversion: 'uca'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o conv=ucase,foo
+clock 1010150000
+! dd: invalid conversion: 'foo'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o conv=fsync,fdatasync
+clock 99999950
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.1 s, 0.1 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o conv=nocreat,notrunc
+clock 24628
+! dd: failed to open 'o': No such file or directory
+exit 1
+$ if=f of=g conv=nocreat,notrunc
+clock 1000000
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.001 s, 10 kB/s
+file g 644 is abcdefghij
+exit 0
+$ if=f of=g conv=excl,notrunc
+clock 333333333
+! dd: failed to open 'g': File exists
+exit 1
+$ if=f of=s conv=excl
+clock 60000000000
+! dd: failed to open 's': File exists
+exit 1
+$ if=f of=z conv=sparse,notrunc
+clock 1234567890
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file z 644 is abcdefghij
+exit 0
+$ if=z of=o conv=sparse bs=2
+clock 2000000000
+! 4+1 records in
+! 4+1 records out
+! 9 bytes copied, 2 s, 4 B/s
+file o 644 is a\x00\x00\x00\x00\x00\x00\x00b
+exit 0
+$ if=z of=o conv=sparse obs=4
+clock 10000000
+! 0+1 records in
+! 2+1 records out
+! 9 bytes copied, 0.01 s, 900 B/s
+file o 644 is a\x00\x00\x00\x00\x00\x00\x00b
+exit 0
+$ if=z of=t conv=sparse,notrunc bs=2
+clock 250000000
+! 4+1 records in
+! 4+1 records out
+! 9 bytes copied, 0.25 s, 36 B/s
+file t 644 is a\x00234567b9ABCDEFGHIJ
+exit 0
+$ if=z of=t conv=sparse,notrunc obs=2
+clock 1010150000
+! 0+1 records in
+! 4+1 records out
+! 9 bytes copied, 1.01015 s, 0.0 kB/s
+file t 644 is a\x00234567b9ABCDEFGHIJ
+exit 0
+$ if=z of=t conv=sparse,notrunc obs=2 ibs=3
+clock 99999950
+! 3+0 records in
+! 4+1 records out
+! 9 bytes copied, 0.1 s, 0.1 kB/s
+file t 644 is a\x00234567b9ABCDEFGHIJ
+exit 0
+$ if=z conv=sparse bs=2
+clock 2000000000
+out is a\x00\x00\x00\x00\x00\x00\x00b
+! 4+1 records in
+! 4+1 records out
+! 9 bytes copied, 2 s, 4 B/s
+exit 0
+$ if=f of=t oflag=append bs=3 seek=1 conv=notrunc
+clock 250000000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file t 644 is 0123456789ABCDEFGHIJabcdefghij
+exit 0
+$ if=f of=t oflag=append conv=notrunc bs=3 seek=9
+clock 1010150000
+! 3+1 records in
+! 3+1 records out
+! 10 bytes copied, 1.01015 s, 0.0 kB/s
+file t 644 is 0123456789ABCDEFGHIJabcdefghij
+exit 0
+$ if=z of=t oflag=append conv=notrunc,sparse bs=2
+clock 99999950
+! 4+1 records in
+! 4+1 records out
+! 9 bytes copied, 0.1 s, 0.1 kB/s
+file t 644 is 0123456789ABCDEFGHIJa\x00b
+exit 0
+$ if=e of=t seek=1 bs=4 conv=notrunc
+clock 10000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+exit 0
+$ if=e of=t seek=9 bs=4 conv=notrunc
+clock 250000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.25 s, 0 B/s
+exit 0
+$ if=f of=t seek=9 bs=4 conv=notrunc count=0
+clock 1010150000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ if=f of=d conv=notrunc
+clock 99999950
+! dd: failed to open 'd': Is a directory
+exit 1
+$ if=f of=no/o conv=notrunc
+clock 1000000
+! dd: failed to open 'no/o': No such file or directory
+exit 1
+$ if=f of=f bs=2 skip=1 conv=notrunc
+clock 333333333
+! 4+0 records in
+! 4+0 records out
+! 8 bytes copied, 0.333333 s, 0.0 kB/s
+file f 644 is cdefghijij
+exit 0
+$ conv=swab,sync ibs=5
+clock 1234567890
+in is abc
+out is ba\x00c\x00
+! 0+1 records in
+! 0+1 records out
+! 5 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ conv=swab ibs=1 count=3
+clock 2000000000
+in is abcde
+out is bac
+! 3+0 records in
+! 0+1 records out
+! 3 bytes copied, 2 s, 2 B/s
+exit 0
+$ if=f conv=ucase iflag=fullblock conv=swab iflag=count_bytes count=3
+clock 1234567890
+out is BAC
+! 0+1 records in
+! 0+1 records out
+! 3 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ bs=1x conv=foo
+clock 250000000
+! dd: invalid number: '1x'
+exit 1
+$ conv=lcase,ucase conv=foo
+clock 1010150000
+! dd: invalid conversion: 'foo'
+! Try 'dd --help' for more information.
+exit 1
+$ conv=lcase,ucase foo
+clock 99999950
+! dd: unrecognized operand 'foo'
+! Try 'dd --help' for more information.
+exit 1
+$ conv=excl,nocreat conv=lcase,ucase
+clock 1000000
+! dd: cannot combine lcase and ucase
+exit 1
+$ conv=excl,nocreat bs=0
+clock 333333333
+! dd: invalid number: '0'
+exit 1
+$ if=no conv=lcase,ucase
+clock 60000000000
+! dd: cannot combine lcase and ucase
+exit 1
+$ bs=3 count=2 conv=ucase
+clock 10000000
+in is ab
+in is cdefgh
+out is ABCDE
+! 1+1 records in
+! 1+1 records out
+! 5 bytes copied, 0.01 s, 500 B/s
+exit 0
+$ bs=3 count=2 conv=notrunc
+clock 250000000
+in is ab
+in is cdefgh
+out is abcde
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 1+1 records out
+! 5 bytes copied, 0.25 s, 20 B/s
+exit 0
+$ bs=3 count=2 conv=sync
+clock 1010150000
+in is ab
+in is cdefgh
+out is ab\x00cde
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+1 records in
+! 2+0 records out
+! 6 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ bs=3 skip=1 conv=ucase
+clock 2000000000
+in is ab
+in is cdefgh
+out is CDEFGH
+! dd: 'standard input': cannot skip to specified offset
+! 2+0 records in
+! 2+0 records out
+! 6 bytes copied, 2 s, 3 B/s
+exit 0
+$ conv=ucase,sync ibs=2 obs=3
+clock 60000000000
+in is abc
+out is ABC\x00
+! 1+1 records in
+! 1+1 records out
+! 4 bytes copied, 60 s, 0 B/s
+exit 0
+$ conv=swab
+clock 10000000
+in is a
+out is a
+! 0+1 records in
+! 0+1 records out
+! 1 byte copied, 0.01 s, 100 B/s
+exit 0
+$ conv=swab,sync ibs=3
+clock 250000000
+in is a
+out is \x00a\x00
+! 0+1 records in
+! 0+1 records out
+! 3 bytes copied, 0.25 s, 12 B/s
+exit 0
+$ conv=swab,sync bs=3
+clock 1010150000
+in is abcd
+out is badc\x00\x00
+! 1+1 records in
+! 2+0 records out
+! 6 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ if=f of=t obs=4 count=0 seek=2 conv=notrunc
+clock 99999950
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.1 s, 0.0 kB/s
+exit 0
+$ if=f of=o conv=fsync status=none
+clock 1000000
+file o 644 is abcdefghij
+exit 0
+$ if=f of=t conv=notrunc
+clock 2000000000
++ chmod 200 t
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 2 s, 5 B/s
+file t 200 is abcdefghijABCDEFGHIJ
+exit 0
+$ if=f of=n conv=excl
+clock 1010150000
++ ln -s none n
+! dd: failed to open 'n': File exists
+exit 1
+$ if=f of=n conv=nocreat
+clock 99999950
++ ln -s none n
+! dd: failed to open 'n': No such file or directory
+exit 1
+$ if=f of=t conv=notrunc bs=100
+clock 333333333
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+file t 644 is abcdefghijABCDEFGHIJ
+exit 0
+$ if=f of=t conv=notrunc seek=19 bs=1
+clock 60000000000
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 60 s, 0 B/s
+file t 644 is 0123456789ABCDEFGHIabcdefghij
+exit 0
+$ if=f of=t conv=notrunc seek=25 bs=1
+clock 1234567890
+! 10+0 records in
+! 10+0 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file t 644 is 0123456789ABCDEFGHIJ\x00\x00\x00\x00\x00abcdefghij
+exit 0
+$ if=f of=t bs=3 seek=5 count=1 conv=sparse
+clock 10000000
+! 1+0 records in
+! 1+0 records out
+! 3 bytes copied, 0.01 s, 300 B/s
+file t 644 is 0123456789ABCDEabc
+exit 0
+$ if=z of=o conv=sparse,sync ibs=4 obs=4
+clock 99999950
+! 2+1 records in
+! 3+0 records out
+! 12 bytes copied, 0.1 s, 0.1 kB/s
+file o 644 is a\x00\x00\x00\x00\x00\x00\x00b\x00\x00\x00
+exit 0
+$ if=z of=o conv=sparse,swab bs=2
+clock 24628
+! 4+1 records in
+! 4+1 records out
+! 9 bytes copied, 2.4628e-05 s, 365 kB/s
+file o 644 is \x00a\x00\x00\x00\x00\x00\x00b
+exit 0
+$ bs=3 skip=5B conv=notrunc status=noxfer
+clock 1000000
+in is abcdefgh
+out is fgh
+! dd: warning: partial read (2 bytes); suggest iflag=fullblock
+! 1+0 records in
+! 1+0 records out
+exit 0
+$ if=f of=f skip=1 bs=2 conv=notrunc seek=1
+clock 99999950
+! 4+0 records in
+! 4+0 records out
+! 8 bytes copied, 0.1 s, 0.1 kB/s
+exit 0
+$ if=no conv=excl,nocreat
+clock 333333333
+! dd: cannot combine excl and nocreat
+exit 1
+$ if=f of=o bs=3 seek=9223372036854775807 conv=notrunc
+clock 1234567890
+! dd: o: cannot seek: Value too large for defined data type
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.23457 s, 0.0 kB/s
+file o 644 is 
+exit 1
+$ bs=1 of=t oflag=append conv=notrunc,sparse
+clock 10000000
+in is a\x00\x00\x00
+! 4+0 records in
+! 4+0 records out
+! 4 bytes copied, 0.01 s, 400 B/s
+file t 644 is 0123456789ABCDEFGHIJa\x00\x00\x00
+exit 0
+$ bs=1 of=o oflag=append conv=sparse
+clock 250000000
+in is a\x00\x00\x00
+! 4+0 records in
+! 4+0 records out
+! 4 bytes copied, 0.25 s, 16 B/s
+file o 644 is a\x00\x00\x00
+exit 0
+$ bs=1 of=t conv=notrunc,sparse seek=30
+clock 1010150000
+in is a\x00\x00\x00
+! 4+0 records in
+! 4+0 records out
+! 4 bytes copied, 1.01015 s, 0.0 kB/s
+file t 644 is 0123456789ABCDEFGHIJ\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00a\x00\x00\x00
+exit 0
+$ bs=1 conv=sparse
+clock 99999950
+in is a\x00\x00\x00
+out is a\x00\x00\x00
+! 4+0 records in
+! 4+0 records out
+! 4 bytes copied, 0.1 s, 0.0 kB/s
+exit 0
+$ bs=1 conv=sparse
+clock 24628
+in is \x00\x00
+out is \x00\x00
+! 2+0 records in
+! 2+0 records out
+! 2 bytes copied, 2.4628e-05 s, 81.2 kB/s
+exit 0
+$ conv=a\sb
+clock 250000000
+! dd: invalid conversion: 'a b'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=o conv=lcase conv=lcase
+clock 333333333
+! 0+1 records in
+! 0+1 records out
+! 10 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is abcdefghij
+exit 0
+$ if=f of=o oflag=seek_bytes seek=3 bs=2 conv=ucase
+clock 250000000
+! 5+0 records in
+! 5+0 records out
+! 10 bytes copied, 0.25 s, 40 B/s
+file o 644 is \x00\x00\x00ABCDEFGHIJ
+exit 0
+$ if=u conv=ucase,swab ibs=1
+clock 1010150000
+out is BA\xc3C\s\xa9Z
+! 7+0 records in
+! 0+1 records out
+! 7 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ conv=ucase
+clock 99999950
+in is aZ[`{@
+out is AZ[`{@
+! 0+1 records in
+! 0+1 records out
+! 6 bytes copied, 0.1 s, 0.1 kB/s
+exit 0
+$ conv=lcase
+clock 24628
+in is aZ[`{@
+out is az[`{@
+! 0+1 records in
+! 0+1 records out
+! 6 bytes copied, 2.4628e-05 s, 244 kB/s
+exit 0
+$ bs=3 count=4B conv=sync
+clock 1000000
+in is abcdefg
+out is abcd\x00\x00
+! 1+1 records in
+! 2+0 records out
+! 6 bytes copied, 0.001 s, 6.0 kB/s
+exit 0
+$ bs=3 count=2B conv=sync
+clock 333333333
+in is abcdefg
+out is ab\x00
+! 0+1 records in
+! 1+0 records out
+! 3 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ ibs=3 obs=2 count=4B conv=sync
+clock 60000000000
+in is abcdefg
+out is abcd\x00\x00
+! 1+1 records in
+! 3+0 records out
+! 6 bytes copied, 60 s, 0 B/s
+exit 0
+$ if=f of=o bs=3 seek=1 conv=nocreat
+clock 99999950
+! dd: failed to open 'o': No such file or directory
+exit 1
+$ if=f of=t bs=3 seek=1 conv=excl
+clock 24628
+! dd: failed to open 't': File exists
+exit 1
+$ if=f of=o bs=3 seek=2 conv=sparse count=0
+clock 1000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.001 s, 0 B/s
+file o 644 is \x00\x00\x00\x00\x00\x00
+exit 0
+$ if=f of=t oflag=append seek=9 bs=3 count=0 conv=notrunc
+clock 2000000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 2 s, 0 B/s
+exit 0
+$ if=f of=t bs=4 oseek=2B conv=notrunc
+clock 1234567890
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 1.23457 s, 0.0 kB/s
+file t 644 is 01abcdefghijCDEFGHIJ
+exit 0
+$ if=f of=t bs=4 oseek=2B conv=sparse
+clock 10000000
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 0.01 s, 1.0 kB/s
+file t 644 is \x00\x00abcdefghij
+exit 0
+$ if=f of=t bs=4 oseek=2B conv=nocreat
+clock 99999950
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 0.1 s, 0.1 kB/s
+file t 644 is \x00\x00abcdefghij
+exit 0
+$ if=f of=t bs=4 oseek=2B conv=lcase
+clock 24628
+! 2+1 records in
+! 2+1 records out
+! 10 bytes copied, 2.4628e-05 s, 406 kB/s
+file t 644 is \x00\x00abcdefghij
+exit 0
+$ if=f of=o/ conv=nocreat
+clock 1000000
+! dd: failed to open 'o/': No such file or directory
+exit 1
+$ if=f of=o/ conv=excl
+clock 333333333
+! dd: failed to open 'o/': Is a directory
+exit 1
+$ conv=a'b
+clock 333333333
+! dd: invalid conversion: 'a\\'b'
+! Try 'dd --help' for more information.
+exit 1
+$ conv=a\\b
+clock 60000000000
+! dd: invalid conversion: 'a\\\\b'
+! Try 'dd --help' for more information.
+exit 1
+$ conv=a\tb
+clock 60000000000
+! dd: invalid conversion: 'a\\tb'
+! Try 'dd --help' for more information.
+exit 1
+$ if=f of=d/o/ conv=notrunc
+clock 1010150000
+! dd: failed to open 'd/o/': Is a directory
+exit 1
+$ if=f of=f/ conv=nocreat
+clock 99999950
+! dd: failed to open 'f/': Not a directory
+exit 1
+$ if=f of=d/ conv=nocreat
+clock 24628
+! dd: failed to open 'd/': Is a directory
+exit 1
+$ if=f of=d conv=nocreat
+clock 1000000
+! dd: failed to open 'd': Is a directory
+exit 1
+$ if=f of=f/ conv=excl
+clock 333333333
+! dd: failed to open 'f/': Is a directory
+exit 1
+$ if=f of=d conv=excl
+clock 60000000000
+! dd: failed to open 'd': File exists
+exit 1
+$ if=f of=no/ conv=nocreat,excl
+clock 1234567890
+! dd: cannot combine excl and nocreat
+exit 1
+== records
+$ bs=4 conv=block cbs=3
+clock 2000000000
+in is ab
+in is cd
+out is abc
+! 0+2 records in
+! 0+1 records out
+! 1 truncated record
+! 3 bytes copied, 2 s, 2 B/s
+exit 0
+$ bs=4 conv=block
+clock 1010150000
+in is ab
+in is cd
+out is abcd
+! 0+2 records in
+! 1+0 records out
+! 4 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ if=l conv=block cbs=6
+clock 99999950
+out is ab\s\s\s\scdef\s\s\s\s\s\s\s\sxyz123
+! 0+1 records in
+! 0+1 records out
+! 1 truncated record
+! 24 bytes copied, 0.1 s, 0.2 kB/s
+exit 0
+$ if=l conv=block cbs=1
+clock 24628
+out is ac\sx
+! 0+1 records in
+! 0+1 records out
+! 3 truncated records
+! 4 bytes copied, 2.4628e-05 s, 162 kB/s
+exit 0
+$ if=l conv=block cbs=8 bs=3
+clock 1000000
+out is ab\s\s\s\s\s\scdef\s\s\s\s\s\s\s\s\s\s\s\sxyz12345
+! 6+0 records in
+! 10+1 records out
+! 32 bytes copied, 0.001 s, 32 kB/s
+exit 0
+$ conv=block cbs=3
+clock 333333333
+in is ab\n\n\ncd
+out is ab\s\s\s\s\s\s\scd\s
+! 0+1 records in
+! 0+1 records out
+! 12 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ conv=block cbs=3
+clock 60000000000
+in is \n
+out is \s\s\s
+! 0+1 records in
+! 0+1 records out
+! 3 bytes copied, 60 s, 0 B/s
+exit 0
+$ conv=block cbs=4
+clock 1234567890
+in is abcd\n
+out is abcd
+! 0+1 records in
+! 0+1 records out
+! 4 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ conv=block cbs=4
+clock 2000000000
+in is abcde\nfghij\n
+out is abcdfghi
+! 0+1 records in
+! 0+1 records out
+! 2 truncated records
+! 8 bytes copied, 2 s, 4 B/s
+exit 0
+$ conv=block cbs=4
+clock 10000000
+in is abcde
+out is abcd
+! 0+1 records in
+! 0+1 records out
+! 1 truncated record
+! 4 bytes copied, 0.01 s, 400 B/s
+exit 0
+$ conv=block cbs=4 ibs=2 obs=3
+clock 250000000
+in is abcde\nfghij\nk
+out is abcdfghik\s\s\s
+! 6+1 records in
+! 4+0 records out
+! 2 truncated records
+! 12 bytes copied, 0.25 s, 48 B/s
+exit 0
+$ conv=unblock cbs=4
+clock 1010150000
+in is ab\s\scd\s\s
+out is ab\ncd\n
+! 0+1 records in
+! 0+1 records out
+! 6 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ conv=unblock cbs=4
+clock 99999950
+in is ab\s\scd\s
+out is ab\ncd\n
+! 0+1 records in
+! 0+1 records out
+! 6 bytes copied, 0.1 s, 0.1 kB/s
+exit 0
+$ conv=unblock cbs=4
+clock 24628
+in is \s\s\s\s\s\s\s\sx
+out is \n\nx\n
+! 0+1 records in
+! 0+1 records out
+! 4 bytes copied, 2.4628e-05 s, 162 kB/s
+exit 0
+$ conv=unblock cbs=4 ibs=3 obs=2
+clock 1000000
+in is \sa\sb\s\s\s\s
+out is \sa\sb\n\n
+! 2+1 records in
+! 3+0 records out
+! 6 bytes copied, 0.001 s, 6.0 kB/s
+exit 0
+$ conv=unblock cbs=4
+clock 333333333
+in is abcd
+out is abcd\n
+! 0+1 records in
+! 0+1 records out
+! 5 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ conv=unblock cbs=4 ibs=4
+clock 60000000000
+in is abcdefgh
+out is abcd\nefgh\n
+! 2+0 records in
+! 0+1 records out
+! 10 bytes copied, 60 s, 0 B/s
+exit 0
+$ conv=unblock cbs=4
+clock 1234567890
+in is 
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ conv=unblock cbs=4
+clock 2000000000
+in is ab\ncd
+out is ab\nc\nd\n
+! 0+1 records in
+! 0+1 records out
+! 7 bytes copied, 2 s, 4 B/s
+exit 0
+$ conv=unblock cbs=4 bs=4
+clock 10000000
+in is ab
+out is ab\n
+! 0+1 records in
+! 0+1 records out
+! 3 bytes copied, 0.01 s, 300 B/s
+exit 0
+$ conv=unblock cbs=4 bs=1
+clock 250000000
+in is ab
+out is ab\n
+! 2+0 records in
+! 3+0 records out
+! 3 bytes copied, 0.25 s, 12 B/s
+exit 0
+$ conv=block,ucase,swab cbs=4 bs=1
+clock 1010150000
+in is ab
+out is BA\s\s
+! 2+0 records in
+! 4+0 records out
+! 4 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ conv=block,swab cbs=4
+clock 99999950
+in is aB\ncD\n
+out is Bac\s\s\s\s\sD\s\s\s
+! 0+1 records in
+! 0+1 records out
+! 12 bytes copied, 0.1 s, 0.1 kB/s
+exit 0
+$ conv=unblock,swab,lcase cbs=4
+clock 24628
+in is aB\s\scD\s\s
+out is ba\ndc\n
+! 0+1 records in
+! 0+1 records out
+! 6 bytes copied, 2.4628e-05 s, 244 kB/s
+exit 0
+$ conv=block,sync cbs=4 ibs=5
+clock 1000000
+in is ab
+out is ab\s\s
+! 0+1 records in
+! 0+1 records out
+! 1 truncated record
+! 4 bytes copied, 0.001 s, 4.0 kB/s
+exit 0
+$ conv=block,sync cbs=4 ibs=5
+clock 333333333
+in is ab\nc
+out is ab\s\sc\s\s\s
+! 0+1 records in
+! 0+1 records out
+! 8 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ conv=unblock,sync cbs=4 ibs=5
+clock 60000000000
+in is ab
+out is ab\n\n
+! 0+1 records in
+! 0+1 records out
+! 4 bytes copied, 60 s, 0 B/s
+exit 0
+$ conv=block
+clock 10000000
+in is abcde
+out is abcde
+! 0+1 records in
+! 0+1 records out
+! 5 bytes copied, 0.01 s, 500 B/s
+exit 0
+$ conv=block ibs=2 obs=2
+clock 250000000
+in is ab\ncd
+out is ab\ncd
+! 2+1 records in
+! 2+1 records out
+! 5 bytes copied, 0.25 s, 20 B/s
+exit 0
+$ conv=unblock cbs=0
+clock 1010150000
+in is abcde
+! dd: invalid number: '0'
+exit 1
+$ conv=block cbs=2 status=noxfer
+clock 99999950
+in is abcde\nfgh\nijklmn\n
+out is abfgij
+! 0+1 records in
+! 0+1 records out
+! 3 truncated records
+exit 0
+$ conv=block cbs=2 status=none
+clock 24628
+in is abcde\nfgh\nijklmn\n
+out is abfgij
+exit 0
+$ conv=block,unblock conv=lcase,ucase
+clock 24628
+! dd: cannot combine lcase and ucase
+exit 1
+$ conv=unblock cbs=4
+clock 250000000
+in is \s\s
+out is \n
+! 0+1 records in
+! 0+1 records out
+! 1 byte copied, 0.25 s, 4 B/s
+exit 0
+$ conv=block,swab cbs=2
+clock 1010150000
+in is abc
+out is ba
+! 0+1 records in
+! 0+1 records out
+! 1 truncated record
+! 2 bytes copied, 1.01015 s, 0.0 kB/s
+exit 0
+$ conv=unblock,swab cbs=3
+clock 99999950
+in is abcd\s\se
+out is bad\nc\ne\n
+! 0+1 records in
+! 0+1 records out
+! 8 bytes copied, 0.1 s, 0.1 kB/s
+exit 0
+$ conv=block,sync cbs=8 ibs=2
+clock 24628
+in is abc
+out is abc\s\s\s\s\s
+! 1+1 records in
+! 0+1 records out
+! 8 bytes copied, 2.4628e-05 s, 325 kB/s
+exit 0
+$ conv=sync,block ibs=4
+clock 1000000
+in is ab
+out is ab\x00\x00
+! 0+1 records in
+! 0+1 records out
+! 4 bytes copied, 0.001 s, 4.0 kB/s
+exit 0
+$ conv=sync,unblock ibs=4
+clock 333333333
+in is ab
+out is ab\x00\x00
+! 0+1 records in
+! 0+1 records out
+! 4 bytes copied, 0.333333 s, 0.0 kB/s
+exit 0
+$ conv=block cbs=4 count=0
+clock 1234567890
+in is a\nb
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 1.23457 s, 0.0 kB/s
+exit 0
+$ conv=block cbs=4 count=1 bs=2
+clock 2000000000
+in is abcdef
+out is ab\s\s
+! 1+0 records in
+! 2+0 records out
+! 4 bytes copied, 2 s, 2 B/s
+exit 0
+$ if=f of=o cbs=9223372036854775807 conv=block count=0
+clock 250000000
+! 0+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.25 s, 0 B/s
+file o 644 is 
+exit 0
+$ if=l of=o conv=block,ucase cbs=3 obs=5
+clock 333333333
+! 0+1 records in
+! 2+1 records out
+! 2 truncated records
+! 12 bytes copied, 0.333333 s, 0.0 kB/s
+file o 644 is AB\sCDE\s\s\sXYZ
+exit 0
+$ conv=block cbs=3 if=l of=o status=noxfer conv=notrunc
+clock 1000000
+! 0+1 records in
+! 0+1 records out
+! 2 truncated records
+file o 644 is ab\scde\s\s\sxyz
+exit 0
+$ conv=block,unblock conv=excl,nocreat
+clock 24628
+! dd: cannot combine excl and nocreat
+exit 1
+$ conv=block,unblock conv=nocreat bs=0
+clock 1000000
+! dd: invalid number: '0'
+exit 1
+== limit
+$ if=Z of=o bs=300 count=9
+clock 250000000
++ truncate -s 1048576 Z
+limit 1024
+! dd: error writing 'o': File too large
+! 4+0 records in
+! 3+0 records out
+! 1024 bytes (1.0 kB, 1.0 KiB) copied, 0.25 s, 4.1 kB/s
+file o 644 zeros 1024
+exit 1
+$ if=Z of=o ibs=300 obs=700 count=9
+clock 1010150000
++ truncate -s 1048576 Z
+limit 1024
+! dd: writing to 'o': File too large
+! 5+0 records in
+! 1+1 records out
+! 1024 bytes (1.0 kB, 1.0 KiB) copied, 1.01015 s, 1.0 kB/s
+file o 644 zeros 1024
+exit 1
+$ if=Z of=o bs=300 seek=3 count=2
+clock 99999950
++ truncate -s 1048576 Z
+limit 1024
+! dd: error writing 'o': File too large
+! 1+0 records in
+! 0+0 records out
+! 124 bytes copied, 0.1 s, 1.2 kB/s
+file o 644 zeros 1024
+exit 1
+$ if=Z of=o ibs=300 obs=2000 count=5
+clock 2000000000
++ truncate -s 1048576 Z
+limit 1024
+! dd: error writing 'o': File too large
+! 5+0 records in
+! 0+1 records out
+! 1024 bytes (1.0 kB, 1.0 KiB) copied, 2 s, 512 B/s
+file o 644 zeros 1024
+exit 1
+$ if=Z of=o ibs=300 obs=2000 count=5 seek=1
+clock 10000000
++ truncate -s 1048576 Z
+limit 1024
+! dd: failed to truncate to 2000 bytes in output file 'o': File too large
+! dd: error writing 'o': File too large
+! 5+0 records in
+! 0+0 records out
+! 0 bytes copied, 0.01 s, 0 B/s
+file o 644 is 
+exit 1
+$ if=Z of=o ibs=300 obs=1000 count=4
+clock 250000000
++ truncate -s 1048576 Z
+limit 1024
+! dd: error writing 'o': File too large
+! 4+0 records in
+! 1+1 records out
+! 1024 bytes (1.0 kB, 1.0 KiB) copied, 0.25 s, 4.1 kB/s
+file o 644 zeros 1024
+exit 1
+$ if=Z of=o ibs=300 obs=1024 count=4
+clock 1010150000
++ truncate -s 1048576 Z
+limit 1024
+! dd: error writing 'o': File too large
+! 4+0 records in
+! 1+0 records out
+! 1024 bytes (1.0 kB, 1.0 KiB) copied, 1.01015 s, 1.0 kB/s
+file o 644 zeros 1024
+exit 1
+$ if=Z of=o bs=300 count=4 conv=lcase
+clock 99999950
++ truncate -s 1048576 Z
+limit 1024
+! dd: writing to 'o': File too large
+! 4+0 records in
+! 3+1 records out
+! 1024 bytes (1.0 kB, 1.0 KiB) copied, 0.1 s, 10.2 kB/s
+file o 644 zeros 1024
+exit 1
+$ if=Z of=o bs=300 seek=5 count=1
+clock 24628
++ truncate -s 1048576 Z
+limit 1024
+! dd: failed to truncate to 1500 bytes in output file 'o': File too large
+! dd: error writing 'o': File too large
+! 1+0 records in
+! 0+0 records out
+! 0 bytes copied, 2.4628e-05 s, 0.0 kB/s
+file o 644 is 
+exit 1

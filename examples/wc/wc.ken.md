@@ -83,7 +83,7 @@ import Core.Logic.Transport (cong)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (filter, list_append)
+import Data.Collections.Derived (filter, list_append, reverse)
 
 import Data.Filesystem.Metadata (metadata_kind, metadata_size)
 
@@ -673,14 +673,14 @@ fn scan_names (names : List Bytes) (current : List UInt8) (text : List UInt8) : 
       }
   }
 
-fn name_of (current : List UInt8) : Bytes = list_to_bytes (turned UInt8 current (Nil UInt8))
+fn name_of (current : List UInt8) : Bytes = list_to_bytes (reverse UInt8 current)
 
 fn all_names (seen : Names) : List Bytes =
   match seen {
     MkNames names current ↦
       match current {
-        Nil ↦ turned Bytes names (Nil Bytes);
-        Cons _ _ ↦ turned Bytes (Cons Bytes (name_of current) names) (Nil Bytes)
+        Nil ↦ reverse Bytes names;
+        Cons _ _ ↦ reverse Bytes (Cons Bytes (name_of current) names)
       }
   }
 
@@ -730,12 +730,6 @@ fn operand_source (name : Bytes) : Source =
   match name {
     b"" ↦ Reported b"invalid zero-length file name";
     _ ↦ Named name
-  }
-
-fn turned (a : Type) (items : List a) (later : List a) : List a =
-  match items {
-    Nil ↦ later;
-    Cons item rest ↦ turned a rest (Cons a item later)
   }
 ```
 
@@ -882,7 +876,7 @@ proc wc_settled
               })
               (None Bytes);
           Some origin ↦
-            match turned Bytes operands (Nil Bytes) {
+            match reverse Bytes operands {
               Cons operand _ ↦
                 finish_early
                   (misuse

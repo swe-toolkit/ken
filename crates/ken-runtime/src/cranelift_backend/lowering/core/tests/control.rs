@@ -624,6 +624,7 @@ pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(s
         source_control_root: None,
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
+        lifted_hosts: Vec::new(),
         native_join_plan: Some(crate::NativeJoinPlanV1 {
             representation_rule_version: crate::NativeJoinPlanV1::REPRESENTATION_RULE_VERSION,
             sites: vec![self_consistent_root_join_site(0)],
@@ -857,6 +858,7 @@ fn run_px8j_malformed_recursor_consumer(
         source_control_root: None,
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
+        lifted_hosts: Vec::new(),
         native_join_plan: None,
         consumed_join_sites: BTreeSet::new(),
         root_terminal_authority: None,
@@ -996,6 +998,7 @@ fn run_px8j_malformed_recursor_consumer(
         checked_invocation_source: None,
         checked_invocation_depth: 0,
         semantic_pending: matches!(role, RecursorLayerRole::SelectsOccurrence { .. }),
+        lifted_from: None,
     };
     let selection = layer(match malformation {
         Px8jRecursorMalformation::SelectionRole => RecursorLayerRole::ExitsScope {
@@ -2971,6 +2974,7 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
         source_control_root: None,
         active_oriented_semantic_regions: 0,
         active_carried_computational_eliminations: Vec::new(),
+        lifted_hosts: Vec::new(),
         native_join_plan: Some(crate::NativeJoinPlanV1 {
             representation_rule_version: crate::NativeJoinPlanV1::REPRESENTATION_RULE_VERSION,
             sites: vec![self_consistent_root_join_site(0)],

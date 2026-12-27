@@ -1430,6 +1430,20 @@ pub fn write_stdout_v1(bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Read from standard input with one `read` of the system, past Rust's own
+/// buffer, so that no octet is taken that is not returned: what follows belongs
+/// to whoever reads next, which may be another program. The count may be less
+/// than `bytes` has room for, and 0 is the end of the input. A descriptor that
+/// is closed or not open for reading answers 0, as it does through the standard
+/// library.
+pub fn read_stdin_v1(bytes: &mut [u8]) -> io::Result<usize> {
+    let stdin = io::stdin().lock();
+    match rustix::io::read(&stdin, bytes) {
+        Err(rustix::io::Errno::BADF) => Ok(0),
+        taken => Ok(taken?),
+    }
+}
+
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub fn process_spawn_v1(plan: SpawnPlanV1) -> std::io::Result<ChildProcessV1> {
     plan.spawn()

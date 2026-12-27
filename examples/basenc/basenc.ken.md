@@ -105,7 +105,7 @@ import Core.Classes.LawfulClasses (bool_and, bytes_deceq_eq)
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.Derived (filter, list_append, map)
+import Data.Collections.Derived (filter, list_append, map, reverse)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -1212,7 +1212,7 @@ fn settled (chosen : Result Bytes Settings) : Result Bytes Job =
           match chosen_encoding {
             None ↦ Err Bytes Job (misuse b"missing encoding type");
             Some encoding ↦
-              match reversed Bytes operands (Nil Bytes) {
+              match reverse Bytes operands {
                 Nil ↦ Ok Bytes Job (MkJob encoding decodes ignores columns (None Bytes));
                 Cons file more ↦
                   match more {
@@ -1227,12 +1227,6 @@ fn settled (chosen : Result Bytes Settings) : Result Bytes Job =
               }
           }
       }
-  }
-
-fn reversed (a : Type) (items : List a) (later : List a) : List a =
-  match items {
-    Nil ↦ later;
-    Cons item rest ↦ reversed a rest (Cons a item later)
   }
 
 -- What an option leaves: settings to go on with; the settings before `-w` or

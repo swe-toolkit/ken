@@ -494,12 +494,31 @@ theorem name_nonempty_snoc
     Cons byte rest ↦ Proved
   }
 
+-- What holds of a byte put behind a reversed list holds of the longer list
+-- reversed, once it is moved along this equation.
+theorem name_reverse_cons_back
+      (byte : UInt8) (rest : List UInt8)
+    : Equal
+        (List UInt8)
+        (list_append UInt8 (reverse UInt8 rest) (Cons UInt8 byte (Nil UInt8)))
+        (reverse UInt8 (Cons UInt8 byte rest)) =
+  sym
+    (List UInt8)
+    (reverse UInt8 (Cons UInt8 byte rest))
+    (list_append UInt8 (reverse UInt8 rest) (Cons UInt8 byte (Nil UInt8)))
+    (reverse::cons UInt8 byte rest)
+
 theorem name_nonempty_reverse
       (xs : List UInt8)
     : name_list_nonempty xs → name_list_nonempty (reverse UInt8 xs) =
   match xs {
     Nil ↦ λne. absurd ne;
-    Cons byte rest ↦ λne. name_nonempty_snoc (reverse UInt8 rest) byte
+    Cons byte rest ↦
+      λne.
+        J
+          (λturned _. name_list_nonempty turned)
+          (name_nonempty_snoc (reverse UInt8 rest) byte)
+          (name_reverse_cons_back byte rest)
   }
 
 theorem name_head_other_append
@@ -556,7 +575,7 @@ theorem name_head_slash_of_all
 ### Reversed runs
 
 A law premise describes a byte list; the scans see it reversed.
-`name_reverse_append` reverses a concatenation, and `name_all_reverse` keeps a
+`reverse::append` reverses a concatenation, and `name_all_reverse` keeps a
 property of every byte. `name_other_run` and `name_slash_run` turn a component
 or a slash run premise into facts about its reverse, and `name_last_head`
 turns `name_last_non_slash` into a first byte that is not a slash.
@@ -597,56 +616,17 @@ theorem name_all_reverse
           (λpair.
             match pair {
               Both first others ↦
-                name_all_append
-                  p
-                  (reverse UInt8 rest)
-                  (Cons UInt8 byte (Nil UInt8))
-                  (name_all_reverse p rest others)
-                  (trunc_intro (Both (p byte) (list_all UInt8 p (Nil UInt8)) first Proved))
+                J
+                  (λturned _. list_all UInt8 p turned)
+                  (name_all_append
+                    p
+                    (reverse UInt8 rest)
+                    (Cons UInt8 byte (Nil UInt8))
+                    (name_all_reverse p rest others)
+                    (trunc_intro (Both (p byte) (list_all UInt8 p (Nil UInt8)) first Proved)))
+                  (name_reverse_cons_back byte rest)
             })
           all
-  }
-
-theorem name_reverse_append
-      (xs : List UInt8) (ys : List UInt8)
-    : Equal
-        (List UInt8)
-        (reverse UInt8 (list_append UInt8 xs ys))
-        (list_append UInt8 (reverse UInt8 ys) (reverse UInt8 xs)) =
-  match xs {
-    Nil ↦
-      sym
-        (List UInt8)
-        (list_append UInt8 (reverse UInt8 ys) (Nil UInt8))
-        (reverse UInt8 ys)
-        ((proof right_unit for list_append) UInt8 (reverse UInt8 ys));
-    Cons byte rest ↦
-      trans
-        (List UInt8)
-        (list_append
-          UInt8
-          (reverse UInt8 (list_append UInt8 rest ys))
-          (Cons UInt8 byte (Nil UInt8)))
-        (list_append
-          UInt8
-          (list_append UInt8 (reverse UInt8 ys) (reverse UInt8 rest))
-          (Cons UInt8 byte (Nil UInt8)))
-        (list_append
-          UInt8
-          (reverse UInt8 ys)
-          (list_append UInt8 (reverse UInt8 rest) (Cons UInt8 byte (Nil UInt8))))
-        (cong
-          (List UInt8)
-          (List UInt8)
-          (reverse UInt8 (list_append UInt8 rest ys))
-          (list_append UInt8 (reverse UInt8 ys) (reverse UInt8 rest))
-          (λw. list_append UInt8 w (Cons UInt8 byte (Nil UInt8)))
-          (name_reverse_append rest ys))
-        ((proof assoc for list_append)
-          UInt8
-          (reverse UInt8 ys)
-          (reverse UInt8 rest)
-          (Cons UInt8 byte (Nil UInt8)))
   }
 
 theorem name_other_run
@@ -679,10 +659,13 @@ theorem name_last_step
       Cons next more ↦
         λih.
           λlast.
-            name_head_other_append
-              (reverse UInt8 (Cons UInt8 next more))
-              (Cons UInt8 byte (Nil UInt8))
-              (ih last)
+            J
+              (λturned _. name_head_other turned)
+              (name_head_other_append
+                (reverse UInt8 (Cons UInt8 next more))
+                (Cons UInt8 byte (Nil UInt8))
+                (ih last))
+              (name_reverse_cons_back byte (Cons UInt8 next more))
     }
 
 theorem name_last_head
@@ -1189,7 +1172,7 @@ theorem name_concat_reverse
       (list_append UInt8 (bytes_to_list a) (bytes_to_list b))
       (reverse UInt8)
       (bytes_concat_list_view a b))
-    (name_reverse_append (bytes_to_list a) (bytes_to_list b))
+    (reverse::append UInt8 (bytes_to_list a) (bytes_to_list b))
 
 theorem name_taken_before
       (rb : List UInt8)
@@ -1863,7 +1846,7 @@ theorem name_found_list
           (reverse UInt8 tail)
           (reverse UInt8 (reverse UInt8 (bytes_to_list s))))
         (bytes_to_list (bytes_concat (list_to_bytes (reverse UInt8 tail)) s))
-        (name_reverse_append (reverse UInt8 (bytes_to_list s)) tail)
+        (reverse::append UInt8 (reverse UInt8 (bytes_to_list s)) tail)
         (trans
           (List UInt8)
           (list_append
@@ -1984,8 +1967,8 @@ structural `Bytes` view.
    `Core.Logic.And`; `And` from `Core.Logic.Conjunction`; `cong`, `sym` and
    `trans` from `Core.Logic.Transport`; `bytes_concat_list_view` from
    `Data.Binary.BytesPrimitiveContracts`; and `list_all`, `list_append`, its
-   `assoc` and `right_unit` proofs, `reverse` and its `involutive` proof from
-   `Data.Collections.Derived`.
+   `assoc` and `right_unit` proofs, `reverse` and its `append`, `cons` and
+   `involutive` proofs from `Data.Collections.Derived`.
 5. **`trusted_base()` delta.** **Zero.** The entry declares no postulate,
    `Axiom`, foreign declaration or primitive, and loading it leaves the
    `trusted_base()` identity set unchanged. The proofs use the existing byte

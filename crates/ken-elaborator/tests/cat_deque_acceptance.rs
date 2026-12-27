@@ -206,8 +206,7 @@ fn entry_adds_no_consumer_local_trusted_declarations() {
 #[test]
 fn transparent_deque_bodies_have_exact_derived_head_occurrence_populations() {
     let (env, _, derived_owned) = loaded_env_with_owned();
-    let append = catalog_or::provider_owned_id(&env, &derived_owned, DERIVED, "list_append")
-        .expect("Derived must own checked list_append");
+    let append = env.globals["Data.Collections.List.list_append"];
     let reverse = catalog_or::provider_owned_id(&env, &derived_owned, DERIVED, "reverse")
         .expect("Derived must own checked reverse");
 
@@ -220,6 +219,7 @@ fn transparent_deque_bodies_have_exact_derived_head_occurrence_populations() {
     assert_eq!(
         transparent_bodies_with_saturated_provider_head_occurrence(&env, reverse),
         BTreeSet::from([
+            "deque_append_turned_back".to_owned(),
             "deque_pop_back_nil_view".to_owned(),
             "deque_pop_front_nil_view".to_owned(),
             "popBack".to_owned(),
@@ -227,7 +227,6 @@ fn transparent_deque_bodies_have_exact_derived_head_occurrence_populations() {
             "popFront".to_owned(),
             "popFront_list_view".to_owned(),
             "toList".to_owned(),
-            "toList_pushBack".to_owned(),
             "toList_pushFront".to_owned(),
         ]),
         "transparent Deque bodies containing a saturated exact reverse-provider \
@@ -237,6 +236,7 @@ fn transparent_deque_bodies_have_exact_derived_head_occurrence_populations() {
         transparent_bodies_with_saturated_provider_head_occurrence(&env, append),
         BTreeSet::from([
             "deque_append_snoc_assoc".to_owned(),
+            "deque_append_turned_back".to_owned(),
             "deque_pop_back_nil_view".to_owned(),
             "deque_pop_front_nil_view".to_owned(),
             "popFront_list_view".to_owned(),

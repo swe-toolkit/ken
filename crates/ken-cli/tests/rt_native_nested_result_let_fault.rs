@@ -4,8 +4,8 @@
 //!
 //! Each program folds a tree that ends in a number `go` divides by. The first
 //! argument's length is one more than that number, so `a` divides by zero and
-//! `aaa` by two. Native code cannot yet compute a nested result of a tree built
-//! at run time, so a program that keeps one is refused by name.
+//! `aaa` by two. Both lanes stop at the first, also where the tree is built at
+//! run time.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 use std::path::{Path, PathBuf};
@@ -58,24 +58,6 @@ fn over_rose(leaf: &str, node: &str) -> String {
     format!("fn go (t : Rose) : Int =\n  match t {{ Tip n ↦ {leaf}; Join k b ↦ {node} }}\n")
 }
 
-/// What a native build of a program does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Native {
-    /// It builds, and each run ends as `ken run` does.
-    Agrees,
-    /// It is refused with this text.
-    Refused(&'static str),
-}
-
-const NAMED: Native = Native::Refused(
-    "[checked_computational_ih_slot_unconsumed]: the program reads a recursive result taken \
-     through a field of a nested type; native lifted-host seating is not enabled \
-     (LiftedHostReentry)",
-);
-
-const SEATING: Native =
-    Native::Refused("LiftedHostReentry: native lifted-host seating is not enabled");
-
 struct Scratch {
     directory: tempfile::TempDir,
     source: PathBuf,
@@ -113,7 +95,7 @@ fn native_run(artifact: &Path, argument: &str) -> (Option<i32>, String) {
 
 /// `faults` says whether the program divides by the tree's number, so that `a`
 /// stops it. `aaa` never does.
-fn check(go: &str, answer: &str, faults: bool, expected: Native) {
+fn check(go: &str, answer: &str, faults: bool) {
     let scratch = program(go, answer);
     let path = scratch.directory.path();
     let ends = [("a", faults), ("aaa", false)];
@@ -137,32 +119,23 @@ fn check(go: &str, answer: &str, faults: bool, expected: Native) {
                 .arg("native-build")
                 .args([&scratch.source, &artifact, &profile]),
         );
-    match expected {
-        Native::Refused(text) => {
-            assert_eq!(code, Some(1), "native-build: {errors}");
-            assert!(errors.contains(text), "native-build: {errors}");
-            assert!(!artifact.join("ken-starter").exists());
-        }
-        Native::Agrees => {
-            assert_eq!(code, Some(0), "native-build: {errors}");
-            for (argument, stops) in ends {
-                let (code, errors) = native_run(&artifact, argument);
-                let stopped = code == Some(1) && errors.starts_with("ken native trap: ");
-                assert_eq!(stopped, stops, "native {argument}: exit {code:?}, {errors}");
-                assert!(
-                    stops || code == Some(0),
-                    "native {argument}: exit {code:?}, {errors}"
-                );
-            }
-        }
+    assert_eq!(code, Some(0), "native-build: {errors}");
+    for (argument, stops) in ends {
+        let (code, errors) = native_run(&artifact, argument);
+        let stopped = code == Some(1) && errors.starts_with("ken native trap: ");
+        assert_eq!(stopped, stops, "native {argument}: exit {code:?}, {errors}");
+        assert!(
+            stops || code == Some(0),
+            "native {argument}: exit {code:?}, {errors}"
+        );
     }
 }
 
-/// One test for each program: `go`, the question `main` asks, whether running it
-/// divides by the tree's number, and what a native build does.
+/// One test for each program: `go`, the question `main` asks, and whether running
+/// it divides by the tree's number.
 macro_rules! rows {
-    ($($(#[$doc:meta])* $name:ident: ($go:expr, $answer:expr, $faults:expr, $native:expr);)*) => {
-        $($(#[$doc])* #[test] fn $name() { check(&$go, $answer, $faults, $native); })*
+    ($($(#[$doc:meta])* $name:ident: ($go:expr, $answer:expr, $faults:expr);)*) => {
+        $($(#[$doc])* #[test] fn $name() { check(&$go, $answer, $faults); })*
     };
 }
 
@@ -172,43 +145,40 @@ const DIVIDES: &str = "div_int 14 n";
 // computation that can raise a fault"). MEASURED: the end of `ken run`, and of
 // the native build or its runs, for `a` and `aaa`. CLAIMED: no program here
 // answers natively where `ken run` faults, and one whose fold cannot fault
-// still builds. THE GAP: these are single folds over one container; a program
-// that is refused shows that its result was kept, not where it would run.
-//
-// The refusals are a boundary: `LANG-NESTED-LIFTED-IH-NATIVE-USE` retires them
-// when native code can compute the result, and each row then agrees.
+// still builds. THE GAP: these are single folds over one container, and the
+// native text of the fault is not compared.
 rows! {
     /// The result is the value of a `let` that nothing reads.
-    an_unread_let_is_refused: (
-        over_rose(DIVIDES, "match b { MkBox p ↦ let q : Int = go p in 7 }"), BUILT, true, NAMED);
+    an_unread_let_keeps_its_fault: (
+        over_rose(DIVIDES, "match b { MkBox p ↦ let q : Int = go p in 7 }"), BUILT, true);
     /// The result is an argument that the called function ignores.
-    an_unread_argument_is_refused: (
-        over_rose(DIVIDES, "match b { MkBox p ↦ seven (recursive result for p) }"), BUILT, true, NAMED);
+    an_unread_argument_keeps_its_fault: (
+        over_rose(DIVIDES, "match b { MkBox p ↦ seven (recursive result for p) }"), BUILT, true);
     /// The result is a constructor field that the match ignores.
-    an_unread_field_is_refused: (
+    an_unread_field_keeps_its_fault: (
         over_rose(DIVIDES, "match b { MkBox p ↦ second (MkPair2 (recursive result for p) 7) }"),
-        BUILT, true, NAMED);
+        BUILT, true);
     /// The `let` binds the whole inner match, outside the arm that reads.
-    an_unread_match_is_refused: (
-        over_rose(DIVIDES, "let q : Int = (match b { MkBox p ↦ go p }) in 7"), BUILT, true, NAMED);
+    an_unread_match_keeps_its_fault: (
+        over_rose(DIVIDES, "let q : Int = (match b { MkBox p ↦ go p }) in 7"), BUILT, true);
     /// No arm names the result, so neither lane runs the recursion.
     a_result_that_no_arm_names_is_not_run: (
-        over_rose(DIVIDES, "match b { MkBox p ↦ 7 }"), BUILT, false, Native::Agrees);
+        over_rose(DIVIDES, "match b { MkBox p ↦ 7 }"), BUILT, false);
     /// The fold has no arm that can fault, so the unread result can go. `main`
     /// divides instead: in a program without a division nothing is kept.
     an_unread_result_that_cannot_fault_builds: (
         over_rose("add_int n 0", "match b { MkBox p ↦ let q : Int = go p in 7 }"),
-        "eq_int (go (rose (Suc (Suc Zero)) n)) (div_int 14 n)", true, Native::Agrees);
+        "eq_int (go (rose (Suc (Suc Zero)) n)) (div_int 14 n)", true);
     /// The tree is written in place, so the build computes the result.
     a_tree_known_at_build_time_agrees: (
         over_rose(DIVIDES, "match b { MkBox p ↦ go p }"),
-        "eq_int (go (Join 1 (MkBox Rose (Tip n)))) 7", true, Native::Agrees);
+        "eq_int (go (Join 1 (MkBox Rose (Tip n)))) 7", true);
     /// The recursion is on the field itself, with no container between.
     an_unread_direct_result_agrees: (
         "fn go (t : Line) : Int =\n  match t { Last n ↦ div_int 14 n; Next p ↦ let q : Int = go p in 7 }\n",
-        "eq_int (go (line (Suc (Suc Zero)) n)) 7", true, Native::Agrees);
-    /// The answer stands under no primitive, so native lowering itself refuses.
-    a_result_outside_a_primitive_keeps_its_refusal: (
+        "eq_int (go (line (Suc (Suc Zero)) n)) 7", true);
+    /// The answer stands under no primitive.
+    a_result_outside_a_primitive_agrees: (
         "fn go (t : Rose) : Bool =\n  match t { Tip n ↦ True; Join k b ↦ match b { MkBox p ↦ go p } }\n",
-        "go (rose (Suc (Suc Zero)) n)", false, SEATING);
+        "go (rose (Suc (Suc Zero)) n)", false);
 }

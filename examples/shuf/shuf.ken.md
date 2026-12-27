@@ -98,7 +98,9 @@ import Core.Classes.LawfulClasses (bytes_deceq_eq, bytes_ord_leq)
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.Derived (count, count_cons, map, Perm, sort)
+import Data.Collections.Derived (count, count_cons, map, Perm, reverse, sort)
+
+import Data.Collections.List (reverse_onto)
 
 import Data.Numeric.Nat.Arithmetic (add, mul)
 
@@ -388,7 +390,7 @@ fn settled (chosen : Result Bytes Settings) : Result Bytes Job =
     Ok settings ↦
       match settings {
         MkSettings echo range wanted repeated nul output newest_first ↦
-          match source_of echo range (reversed Bytes newest_first (Nil Bytes)) {
+          match source_of echo range (reverse Bytes newest_first) {
             Err problem ↦ Err Bytes Job problem;
             Ok source ↦ Ok Bytes Job (MkJob source wanted repeated (ending_of nul) output)
           }
@@ -431,12 +433,6 @@ fn source_of
 
 fn extra_operand (operand : Bytes) : Bytes =
   misuse (bytes_concat b"extra operand " (quote_operand_bytes operand))
-
-fn reversed (a : Type) (items : List a) (later : List a) : List a =
-  match items {
-    Nil ↦ later;
-    Cons item rest ↦ reversed a rest (Cons a item later)
-  }
 ```
 
 ## Numbers
@@ -1345,8 +1341,8 @@ fn all_lines (text : Text) : List Bytes =
   match text {
     MkText lines before ↦
       match eq_int (bytes_length before) 0 {
-        True ↦ reversed Bytes lines (Nil Bytes);
-        False ↦ reversed Bytes lines (Cons Bytes before (Nil Bytes))
+        True ↦ reverse Bytes lines;
+        False ↦ reverse_onto Bytes lines (Cons Bytes before (Nil Bytes))
       }
   }
 

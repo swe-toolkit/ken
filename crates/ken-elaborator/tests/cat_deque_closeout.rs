@@ -48,6 +48,7 @@ fn expected_owned_names() -> BTreeSet<String> {
         "PopFrontListView",
         "PopPreserves",
         "deque_append_snoc_assoc",
+        "deque_append_turned_back",
         "deque_pop_back_nil_view",
         "deque_pop_back_reversed",
         "deque_pop_front_nil_view",
@@ -340,9 +341,10 @@ fn pop_back_list_view_checks_in_loaded_package_and_on_inhabited_deques() {
 /// shared closure; in a separate Transport-first environment, each Deque
 /// proof helper refers to the same environment's preloaded canonical proof
 /// identity. CLAIMED: the direct dependency is exactly
-/// `Derived.{list_append, list_append::right_unit, reverse, reverse::involutive}`
-/// and `Transport.{cong, sym, trans}`. THE GAP: attached proof selection brings
-/// both laws with their subjects without widening the Derived import; all
+/// `Derived.{list_append, list_append::right_unit, reverse, reverse::cons,
+/// reverse::involutive}` and `Transport.{cong, sym, trans}`, where Derived
+/// re-exports `list_append` from the base List package. THE GAP: attached proof
+/// selection brings the laws with their subjects without widening the Derived import; all
 /// three Transport proofs are explicitly imported. Source `J`
 /// and `Refl` elaborate into kernel terms without provider globals.
 #[test]
@@ -351,9 +353,10 @@ fn deque_direct_provider_inventory_is_exact_and_canonical() {
     let (via_deque, _) = load(DEQUE);
     let (via_derived, _) = load(DERIVED);
     let (mut via_transport, _) = load(TRANSPORT);
-    let append_name = format!("{DERIVED}.list_append");
+    let append_name = "Data.Collections.List.list_append".to_owned();
     let reverse_name = format!("{DERIVED}.reverse");
-    let right_unit_name = format!("{DERIVED}.list_append::right_unit");
+    let right_unit_name = "Data.Collections.List.list_append::right_unit".to_owned();
+    let turned_cons_name = format!("{DERIVED}.reverse::cons");
     let involutive_name = format!("{DERIVED}.reverse::involutive");
     let cong_name = format!("{TRANSPORT}.cong");
     let sym_name = format!("{TRANSPORT}.sym");
@@ -361,6 +364,7 @@ fn deque_direct_provider_inventory_is_exact_and_canonical() {
     let append = via_deque.globals[&append_name];
     let reverse = via_deque.globals[&reverse_name];
     let right_unit = via_deque.globals[&right_unit_name];
+    let turned_cons = via_deque.globals[&turned_cons_name];
     let involutive = via_deque.globals[&involutive_name];
     let cong = via_deque.globals[&cong_name];
     let sym = via_deque.globals[&sym_name];
@@ -368,6 +372,7 @@ fn deque_direct_provider_inventory_is_exact_and_canonical() {
     assert_eq!(append, via_derived.globals[&append_name]);
     assert_eq!(reverse, via_derived.globals[&reverse_name]);
     assert_eq!(right_unit, via_derived.globals[&right_unit_name]);
+    assert_eq!(turned_cons, via_derived.globals[&turned_cons_name]);
     assert_eq!(involutive, via_derived.globals[&involutive_name]);
     assert_eq!(cong, via_derived.globals[&cong_name]);
     assert_eq!(sym, via_derived.globals[&sym_name]);
@@ -441,7 +446,16 @@ fn deque_direct_provider_inventory_is_exact_and_canonical() {
     .collect::<BTreeSet<_>>();
     let expected_external = expected_floor
         .into_iter()
-        .chain([append, reverse, right_unit, involutive, cong, sym, trans])
+        .chain([
+            append,
+            reverse,
+            right_unit,
+            turned_cons,
+            involutive,
+            cong,
+            sym,
+            trans,
+        ])
         .collect::<BTreeSet<_>>();
     assert_eq!(
         external, expected_external,

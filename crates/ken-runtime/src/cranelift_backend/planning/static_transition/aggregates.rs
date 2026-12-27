@@ -24,7 +24,8 @@ use super::continuations::{
     build_checked_binder_provenance, CheckedBinderProvenance, CheckedBinderResolution,
     CheckedCaseBinderLayout, CheckedCaseBinderRole, CheckedIhBinding,
     ContinuationOrdinaryEnvelopeRole, ContinuationWorkerCaptureSource,
-    continuation_owner_entry_sources, continuation_owner_source_root,
+    continuation_owner_entry_sources, continuation_owner_source_root, continuation_result_origins,
+    forward_match_scrutinee,
     probe_nearest_exact_alias, walk_continuation_value_environment,
     ContinuationValueSourceAuthority, ExactAliasProbe,
 };
@@ -43,7 +44,9 @@ use super::{
 };
 use super::closure::{derive_case_producer_fact, CaseProducerSet};
 use super::joins_traps::JoinScalarSpill;
+use super::responses::DeferredResponseSubCase;
 use crate::boundary_value::{BoundaryClass, BoundaryTag};
+use crate::cranelift_backend::surface::{unsupported, LoweringCause};
 use crate::RuntimeExpr;
 
 /// **`RT-DECL-CLOSURE-PORT` `D7` — the opaque identity of one aggregate
@@ -7246,7 +7249,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
 
 /// An initial scrutinee fact excludes cases only on first entry. Re-entry
 /// through a reachable recursive case or a planned continuation supplies a
-/// different scrutinee. Keep the initial value fact itself unchanged.
+/// different scrutinee. So does a lifted recursive result in a reachable case:
+/// it enters an enclosing match again, and the cases do not say which one, so
+/// every match around it counts. Keep the initial value fact itself unchanged.
 pub(super) fn computational_match_can_reenter(
     plan: &StaticTransitionPlan<'_>,
     origin: StaticOriginId,
@@ -7258,7 +7263,7 @@ pub(super) fn computational_match_can_reenter(
         return Ok(false);
     }
     if cases.iter().zip(initially_reachable).any(|(case, reachable)| {
-        *reachable && !case.recursive_positions.is_empty()
+        *reachable && (!case.recursive_positions.is_empty() || holds_lifted_slot(&case.body))
     }) {
         return Ok(true);
     }
@@ -7267,6 +7272,20 @@ pub(super) fn computational_match_can_reenter(
             .map(|call| call.continuation_origin()).collect());
     }
     Ok(continuation_origins.as_ref().is_some_and(|origins| origins.contains(&origin)))
+}
+
+/// Whether a match in `body` has a case with a lifted recursive result.
+fn holds_lifted_slot(body: &RuntimeExpr) -> bool {
+    let mut pending = vec![body];
+    while let Some(expr) = pending.pop() {
+        if let RuntimeExpr::ComputationalMatch { cases, .. } = expr {
+            if cases.iter().any(|case| !case.lifted_host_positions.is_empty()) {
+                return true;
+            }
+        }
+        pending.extend(super::brackets::direct_children(expr));
+    }
+    false
 }
 
 /// Whether an occurrence is reachable from one emitted body without entering
@@ -13209,7 +13228,82 @@ impl<'src> StaticTransitionPlan<'src> {
                 boxed_stores, boxed_force,
             ).expect("carrier census row is written");
         }
+        self.refuse_stored_step_at_wrapped_slot(&slots)?;
         Ok(slots)
+    }
+
+    /// The fold of a wrapped slot reads the rest of every step in the wrapped
+    /// form. A step without a continuation unit is stored in the plain form. So
+    /// if the program has such a step, no source of the fold may be a value that
+    /// is not followed to its construction: it could be that step. A fold in the
+    /// flow rebuilds the steps of its own scrutinee, so that is a source too.
+    fn refuse_stored_step_at_wrapped_slot(
+        &self,
+        slots: &[RecursiveCarrierSlot],
+    ) -> Result<(), CraneliftBackendError> {
+        if !self.static_response_deferred.iter().any(|row| {
+            row.sub_case() == DeferredResponseSubCase::NoContinuationUnit
+        }) {
+            return Ok(());
+        }
+        let units = self.continuation_units()?;
+        for slot in slots {
+            let mut roots = vec![forward_match_scrutinee(self, slot.eliminator)?];
+            roots.extend(units.iter()
+                .filter(|unit| unit.continuation_origin() == slot.eliminator)
+                .map(|unit| unit.producer_result_origin()));
+            let mut seen = BTreeSet::new();
+            while let Some(root) = roots.pop() {
+                for origin in continuation_result_origins(self, root)? {
+                    if !seen.insert(origin) {
+                        continue;
+                    }
+                    match self.planned_occurrence_expr(origin)? {
+                        RuntimeExpr::ComputationalMatch { cases, .. }
+                            if cases.iter().any(|case|
+                                case.constructor == self.process_symbols.itree_vis) =>
+                        {
+                            roots.push(forward_match_scrutinee(self, origin)?);
+                        }
+                        // The walk went on into the results of these.
+                        RuntimeExpr::CheckedBracketFinalizer { .. }
+                        | RuntimeExpr::CheckedJoinSite { .. }
+                        | RuntimeExpr::CheckedSubcontinuationFrame { .. }
+                        | RuntimeExpr::CheckedRecursiveInvocation { .. }
+                        | RuntimeExpr::CheckedComputationalIHSlots { .. }
+                        | RuntimeExpr::CheckedComputationalIHInvocation { .. }
+                        | RuntimeExpr::Let { .. }
+                        | RuntimeExpr::If { .. }
+                        | RuntimeExpr::Match { .. }
+                        | RuntimeExpr::ComputationalMatch { .. } => {}
+                        // A function that returns a computation as data is
+                        // refused before this (`refuse_host_call_as_data`).
+                        RuntimeExpr::Construct { .. }
+                        | RuntimeExpr::Call { .. }
+                        | RuntimeExpr::Trap(_) => {}
+                        RuntimeExpr::Var(_)
+                        | RuntimeExpr::Project { .. }
+                        | RuntimeExpr::Value(_)
+                        | RuntimeExpr::PrimitiveCall { .. }
+                        | RuntimeExpr::Record { .. }
+                        | RuntimeExpr::Closure { .. }
+                        | RuntimeExpr::LexicalClosure { .. }
+                        | RuntimeExpr::DeclarationRef { .. }
+                        | RuntimeExpr::ImportedDeclarationRef { .. }
+                        | RuntimeExpr::Effect { .. } => {
+                            return Err(unsupported(
+                                LoweringCause::Fragment,
+                                "HostIO computation",
+                                "a step taken out of a data value is performed before code that \
+                                 needs local values; native code cannot continue such a step. \
+                                 Choose between the computations directly instead of storing them",
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Static-plane IH-force members for the oriented post-plan installation.

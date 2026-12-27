@@ -13,6 +13,7 @@ use cranelift_codegen::flowgraph::ControlFlowGraph;
 use cranelift_codegen::ir::{types, Block, Function, Inst, InstructionData, Opcode, ValueDef};
 use cranelift_frontend::FunctionBuilder;
 
+use super::carried_resume::ActivationGraph;
 use super::{unsupported, CraneliftBackendError};
 
 pub(super) type FrameKey = (u64, u64);
@@ -55,6 +56,9 @@ pub(super) struct FrameTerminal {
 }
 
 pub(super) struct FrameEvents<K = FrameKey> {
+    /// Set when the Function enters a carried match again. The rules then read
+    /// the paths of one activation, not those through several turns of a loop.
+    pub activations: Option<std::rc::Rc<ActivationGraph>>,
     pub events: Vec<FrameEvent<K>>,
     pub terminals: Vec<FrameTerminal>,
 }
@@ -62,6 +66,7 @@ pub(super) struct FrameEvents<K = FrameKey> {
 impl<K> Default for FrameEvents<K> {
     fn default() -> Self {
         Self {
+            activations: None,
             events: Vec::new(),
             terminals: Vec::new(),
         }
@@ -364,6 +369,7 @@ impl<K: Ord + Clone + Debug> FrameEvents<K> {
         for key in keys {
             let mut rules = BTreeSet::new();
             let mut incoming = BTreeMap::from([(entry, I)]);
+            let mut outgoing = BTreeMap::new();
             let mut queue = VecDeque::from([entry]);
             let mut queued = BTreeSet::from([entry]);
             let mut processed = BTreeSet::new();
@@ -401,8 +407,8 @@ impl<K: Ord + Clone + Debug> FrameEvents<K> {
                         }
                     }
                 }
-                let successors: Vec<_> = cfg.succ_iter(block).collect();
-                if successors.is_empty() {
+                outgoing.insert(block, state);
+                if cfg.succ_iter(block).next().is_none() {
                     if state & (A | D) != 0 {
                         let kind = match terminals.get(&block) {
                             Some(kind) => *kind,
@@ -419,6 +425,10 @@ impl<K: Ord + Clone + Debug> FrameEvents<K> {
                         }
                     }
                 } else {
+                    let successors: Vec<_> = match &self.activations {
+                        Some(graph) => graph.successors.get(&block).cloned().unwrap_or_default(),
+                        None => cfg.succ_iter(block).collect(),
+                    };
                     for successor in successors {
                         let previous = incoming.get(&successor).copied().unwrap_or(0);
                         let joined = previous | state;
@@ -429,6 +439,20 @@ impl<K: Ord + Clone + Debug> FrameEvents<K> {
                             }
                         }
                     }
+                }
+            }
+            for &(from, header, pushed) in self.activations.iter().flat_map(|graph| &graph.reentries) {
+                let (Some(&enters), Some(&leaves)) = (incoming.get(&header), outgoing.get(&from)) else {
+                    continue;
+                };
+                // Open when the loop began and spent inside it: the next turn
+                // would spend it again.
+                if enters & A != 0 && leaves & D != 0 {
+                    rules.insert(FrameRule::R2);
+                }
+                // Opened in this turn, which a tail jump ends for good.
+                if !pushed && leaves & A != 0 && enters & A == 0 {
+                    rules.insert(FrameRule::N1);
                 }
             }
             if extra_pass {

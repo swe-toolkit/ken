@@ -703,9 +703,6 @@ fn parsing_module_provider_closure_is_exact_and_sibling_disjoint() {
         intersection_names("Data.Collections.Derived", &loaded.derived),
         names(&[
             "bytes_nat_length",
-            "list_append",
-            "list_append::assoc",
-            "list_append::right_unit",
             "map",
             "map::append",
             "nth",
@@ -715,8 +712,13 @@ fn parsing_module_provider_closure_is_exact_and_sibling_disjoint() {
     let list_owned = module_ids(&loaded.env, "Data.Collections.List");
     assert_eq!(
         intersection_names("Data.Collections.List", &list_owned),
-        names(&["length"]),
-        "Parsing must cite the base-provider length identity, not a Derived duplicate"
+        names(&[
+            "length",
+            "list_append",
+            "list_append::assoc",
+            "list_append::right_unit"
+        ]),
+        "Parsing must cite the base-provider identities, not Derived duplicates"
     );
     assert_eq!(
         intersection_names(

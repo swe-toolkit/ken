@@ -8,7 +8,7 @@
 
 use std::ffi::c_void;
 use std::fs::OpenOptions;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 
 use crate::revocation_v1::RevocationDomain;
 use crate::{
@@ -907,9 +907,7 @@ impl HostEffectBackendV1 for ProcessHost {
             return Ok(CanonicalReplyV1::ReadChunk(Vec::new()));
         }
         let mut bytes = vec![0; limit];
-        let count = io::stdin()
-            .lock()
-            .read(&mut bytes)
+        let count = crate::read_stdin_v1(&mut bytes)
             .map_err(|error| crate::io_error_identity_v1(&error))?;
         if count == 0 {
             Ok(CanonicalReplyV1::ReadEof)

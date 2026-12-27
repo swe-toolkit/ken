@@ -2475,6 +2475,11 @@ last:
   Cutting the 2000 lines once by number took 31 s. So most of the time goes to
   the search, about 3.6 ms for each octet of a line. It grows evenly: a line of
   3000 octets took twice as long to search as one of 1500.
+- **What a negative offset costs.** The lines since the last cut are held newest
+  first, and `reverse` turns them round once. In `ken run`, `/S/-1` took 31 s of
+  processor time with 1000 short lines before the match, and 55 s with 3000.
+  About 21 s of each is for checking the program, so the rest grows with the
+  lines, by 10 to 11 ms for each. `/S/-2` took the same.
 - **What it holds in memory.** The tool holds one chunk of input, the start of a
   line that crosses the end of a chunk, and up to 4096 octets that wait to be
   written. A line is held whole, however long it is. With a negative offset
