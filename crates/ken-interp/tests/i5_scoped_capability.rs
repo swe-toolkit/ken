@@ -20,6 +20,7 @@ struct FsEnv {
     change_mode: ken_kernel::GlobalId,
     change_entry_mode: ken_kernel::GlobalId,
     file_metadata: ken_kernel::GlobalId,
+    read_link: ken_kernel::GlobalId,
     afull: ken_kernel::GlobalId,
     create_or_truncate: ken_kernel::GlobalId,
     ok: ken_kernel::GlobalId,
@@ -40,6 +41,7 @@ fn fs_env() -> FsEnv {
         change_mode: get("change_mode"),
         change_entry_mode: get("change_entry_mode"),
         file_metadata: get("file_metadata"),
+        read_link: get("read_link"),
         afull: get("AFull"),
         create_or_truncate: get("CreatePolicy.CreateOrTruncate"),
         ok: console.ok_id,
@@ -57,6 +59,7 @@ enum DriverOp<'a> {
     ChangeMode(i64),
     ChangeEntryMode(i64),
     Metadata,
+    ReadLink,
 }
 
 fn drive(
@@ -74,6 +77,7 @@ fn drive(
         DriverOp::ChangeMode(_) => env.change_mode,
         DriverOp::ChangeEntryMode(_) => env.change_entry_mode,
         DriverOp::Metadata => env.file_metadata,
+        DriverOp::ReadLink => env.read_link,
     };
     let mut tree = ken_interp::eval(
         &[],
@@ -855,6 +859,97 @@ fn a_mode_change_of_the_entry_refuses_a_link_in_the_model() {
         let change = DriverOp::ChangeEntryMode(0o600);
         assert_ok(&env, &drive(&env, &mut host, &cap, b"file", change));
         assert_eq!(host.fs_mode(b"dir/file"), Some(0o600), "{policy:?}");
+    }
+}
+
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: on the in-memory host and under both policies, with the metadata right
+/// alone, what `read_link` answers for links, for other entries and for a missing
+/// name, with and without a last `/` or `/.`; and the refusal of a grant with every
+/// other right. CLAIMED: this host answers as the real ones do. THE GAP: the real
+/// hosts have their rows in `rt_fs_text_of_a_link`.
+#[test]
+fn the_text_of_a_link_in_the_model() {
+    let env = fs_env();
+    let shown = |answer: &EvalVal| {
+        let EvalVal::Ctor { id, args, .. } = answer else {
+            panic!("a result: {answer:?}")
+        };
+        match args.last() {
+            Some(EvalVal::Bytes(text)) if *id == env.ok => text.clone(),
+            Some(EvalVal::Ctor { args: error, .. }) if *id == env.err => {
+                let causes = [
+                    ("InvalidInput", env.console.invalidinput_id),
+                    ("NotDirectory", env.elab.globals["IOError.NotDirectory"]),
+                    ("NotFound", env.elab.globals["IOError.NotFound"]),
+                    ("CapabilityDenied", env.elab.globals["IOError.CapabilityDenied"]),
+                ];
+                let Some(EvalVal::Ctor { id: cause, .. }) = error.last() else {
+                    panic!("a file error: {answer:?}")
+                };
+                let found = causes.iter().find(|(_, id)| id == cause);
+                format!("! {}", found.expect("an expected cause").0).into_bytes()
+            }
+            _ => panic!("a text or an error: {answer:?}"),
+        }
+    };
+    for policy in [SymlinkPolicy::NoFollow, SymlinkPolicy::FollowWithinScope] {
+        let mut host = CaptureHost::new(Vec::new());
+        host.insert_directory(b"dir/d".to_vec());
+        host.insert_file(b"dir/f".to_vec(), b"payload".to_vec());
+        for (link, text) in [
+            ("dir/lf", &b"f"[..]),
+            ("dir/ld", b"d"),
+            ("dir/lg", b"gone"),
+            ("dir/out", b"../../f\xff"),
+        ] {
+            host.insert_symlink(link.as_bytes().to_vec(), text.to_vec());
+        }
+        let cap = host
+            .mint_scoped_fs_cap(AUTH_FULL, b"dir", RightSet::METADATA, policy)
+            .unwrap();
+        let followed = |answer| match policy {
+            SymlinkPolicy::NoFollow => "! CapabilityDenied",
+            SymlinkPolicy::FollowWithinScope => answer,
+        };
+        for (path, expected) in [
+            ("lf", &b"f"[..]),
+            ("ld", b"d"),
+            ("lg", b"gone"),
+            ("out", b"../../f\xff"),
+            ("f", b"! InvalidInput"),
+            ("d", b"! InvalidInput"),
+            ("d/", b"! InvalidInput"),
+            ("d/.", b"! InvalidInput"),
+            (".", b"! InvalidInput"),
+            ("f/", b"! NotDirectory"),
+            ("f/.", b"! NotDirectory"),
+            ("gone", b"! NotFound"),
+            ("gone/", b"! NotFound"),
+            ("ld/", followed("! InvalidInput").as_bytes()),
+            ("ld/.", followed("! InvalidInput").as_bytes()),
+            ("lf/", followed("! NotDirectory").as_bytes()),
+            ("lg/", followed("! NotFound").as_bytes()),
+        ] {
+            let answer = drive(&env, &mut host, &cap, path.as_bytes(), DriverOp::ReadLink);
+            assert_eq!(
+                String::from_utf8_lossy(&shown(&answer)),
+                String::from_utf8_lossy(expected),
+                "{policy:?}: {path}"
+            );
+        }
+        let others = RightSet::from_bits(RightSet::ALL.bits() & !RightSet::METADATA.bits());
+        let cap = host
+            .mint_scoped_fs_cap(AUTH_FULL, b"dir", others, policy)
+            .unwrap();
+        let resolved = host.fs_resolve_count();
+        assert_err(&env, &drive(&env, &mut host, &cap, b"lf", DriverOp::ReadLink));
+        assert_eq!(host.fs_resolve_count(), resolved);
+        assert!(matches!(
+            host.fs_denials().last(),
+            Some(CapabilityDenied::RightNotHeld { op: FsOpKind::ReadLink, .. })
+        ));
     }
 }
 

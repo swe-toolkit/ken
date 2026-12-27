@@ -91,6 +91,7 @@ pub enum HostOpV1 {
     // 0x0312-0x0314 retired with descriptor inheritance and duplication.
     FsOpenDirectory = 0x0315,
     FsReadDirectoryBatch = 0x0316,
+    FsReadLink = 0x0317,
     ResourceRelease = 0x0401,
     BufferAllocate = 0x0402,
     BufferFreeze = 0x0403,
@@ -228,7 +229,8 @@ impl HostOpV1 {
             Self::FsSetLength => Some(Self::FsSync),
             Self::FsSync => Some(Self::FsOpenDirectory),
             Self::FsOpenDirectory => Some(Self::FsReadDirectoryBatch),
-            Self::FsReadDirectoryBatch => Some(Self::ResourceRelease),
+            Self::FsReadDirectoryBatch => Some(Self::FsReadLink),
+            Self::FsReadLink => Some(Self::ResourceRelease),
             Self::ResourceRelease => Some(Self::BufferAllocate),
             Self::BufferAllocate => Some(Self::BufferFreeze),
             Self::BufferFreeze => Some(Self::MappingAllocate),
@@ -315,6 +317,7 @@ impl HostOpV1 {
             Self::FsMetadata => HostOpAvailabilityV1::NativeTested,
             Self::FsOpenDirectory => HostOpAvailabilityV1::NativeTested,
             Self::FsReadDirectoryBatch => HostOpAvailabilityV1::NativeTested,
+            Self::FsReadLink => HostOpAvailabilityV1::NativeTested,
             Self::FsCreateDirectory => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveFile => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveDirectory => HostOpAvailabilityV1::NativeTested,
@@ -412,6 +415,7 @@ impl HostOpV1 {
             Self::FsMetadata => false,
             Self::FsOpenDirectory => false,
             Self::FsReadDirectoryBatch => false,
+            Self::FsReadLink => false,
             Self::FsCreateDirectory => false,
             Self::FsRemoveFile => false,
             Self::FsRemoveDirectory => false,
@@ -490,7 +494,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 75] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 76] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -515,6 +519,7 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 75] = [
     HostOpV1::FsSync,
     HostOpV1::FsOpenDirectory,
     HostOpV1::FsReadDirectoryBatch,
+    HostOpV1::FsReadLink,
     HostOpV1::ResourceRelease,
     HostOpV1::BufferAllocate,
     HostOpV1::BufferFreeze,
@@ -801,6 +806,7 @@ pub fn host_effect_wire_layout_v1(
         HostOpV1::FsReadFile
         | HostOpV1::FsMetadata
         | HostOpV1::FsOpenDirectory
+        | HostOpV1::FsReadLink
         | HostOpV1::FsCreateDirectory
         | HostOpV1::FsRemoveFile => {
             let path = slice("path")?;
@@ -3170,6 +3176,15 @@ pub trait HostEffectBackendV1 {
     ) -> Result<FileMetadataV1, FileErrorCauseV1> {
         Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
     }
+    /// The whole text of the link that `path` names, or an error. A final link
+    /// is followed only when the path asks for a directory, as for metadata.
+    fn fs_read_link(
+        &mut self,
+        _grant: &CapabilityGrantV1,
+        _path: &[u8],
+    ) -> Result<Vec<u8>, FileErrorCauseV1> {
+        Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
+    }
     fn fs_open_directory(
         &mut self,
         _grant: &CapabilityGrantV1,
@@ -3492,6 +3507,10 @@ impl HostOpV1 {
                 crate::FsCapabilityOperation::Metadata,
                 crate::AUTH_PARTIAL,
             ),
+            Self::FsReadLink => CapabilityRequirementV1::Fixed(
+                crate::FsCapabilityOperation::ReadLink,
+                crate::AUTH_PARTIAL,
+            ),
             Self::FsOpenDirectory => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::Enumerate,
                 crate::AUTH_PARTIAL,
@@ -3635,6 +3654,7 @@ impl HostOpV1 {
             | Self::FsAppendFile
             | Self::FsMetadata
             | Self::FsOpenDirectory
+            | Self::FsReadLink
             | Self::FsCreateDirectory
             | Self::FsRemoveFile
             | Self::FsRemoveDirectory
@@ -3888,6 +3908,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::FsAppendFile
                     | HostOpV1::FsMetadata
                     | HostOpV1::FsOpenDirectory
+                    | HostOpV1::FsReadLink
                     | HostOpV1::FsCreateDirectory
                     | HostOpV1::FsRemoveFile
                     | HostOpV1::FsRemoveDirectory
@@ -3948,6 +3969,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 CanonicalRequestV1::FsAppendFile { .. }
             )
             | (HostOpV1::FsMetadata, CanonicalRequestV1::FsMetadata { .. })
+            | (HostOpV1::FsReadLink, CanonicalRequestV1::FsReadLink { .. })
             | (
                 HostOpV1::FsOpenDirectory,
                 CanonicalRequestV1::FsOpenDirectory { .. }
@@ -4164,6 +4186,10 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
         (HostOpV1::FsMetadata, CanonicalRequestV1::FsMetadata { path }) => backend
             .fs_metadata(grant.expect("validated FS capability"), path)
             .map(CanonicalReplyV1::FileMetadata)
+            .map_err(|cause| file_error(operation, path, cause)),
+        (HostOpV1::FsReadLink, CanonicalRequestV1::FsReadLink { path }) => backend
+            .fs_read_link(grant.expect("validated FS capability"), path)
+            .map(CanonicalReplyV1::Bytes)
             .map_err(|cause| file_error(operation, path, cause)),
         (HostOpV1::FsOpenDirectory, CanonicalRequestV1::FsOpenDirectory { path }) => {
             let grant = grant.expect("validated FS capability");
@@ -5239,6 +5265,7 @@ fn map_capability_denial(error: crate::CapabilityDenied) -> CapabilityDeniedV1 {
                     crate::FsCapabilityOperation::WriteExisting => {
                         FsCapabilityOperationV1::WriteExisting
                     }
+                    crate::FsCapabilityOperation::ReadLink => FsCapabilityOperationV1::ReadLink,
                 },
                 held_rights,
             }
@@ -5264,6 +5291,7 @@ fn request_path(request: &CanonicalRequestV1) -> Vec<u8> {
         | CanonicalRequestV1::FsWriteFile { path, .. }
         | CanonicalRequestV1::FsAppendFile { path, .. }
         | CanonicalRequestV1::FsMetadata { path }
+        | CanonicalRequestV1::FsReadLink { path }
         | CanonicalRequestV1::FsOpenDirectory { path }
         | CanonicalRequestV1::FsCreateDirectory { path }
         | CanonicalRequestV1::FsRemoveFile { path }
@@ -5386,6 +5414,9 @@ pub enum CanonicalRequestV1 {
         bytes: Vec<u8>,
     },
     FsMetadata {
+        path: Vec<u8>,
+    },
+    FsReadLink {
         path: Vec<u8>,
     },
     FsOpenDirectory {
@@ -5523,6 +5554,7 @@ pub enum FsCapabilityOperationV1 {
     Sync,
     Spawn,
     WriteExisting,
+    ReadLink,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -6391,6 +6423,14 @@ mod tests {
                 0,
             ))
         }
+        fn fs_read_link(
+            &mut self,
+            _: &CapabilityGrantV1,
+            _: &[u8],
+        ) -> Result<Vec<u8>, FileErrorCauseV1> {
+            self.0.push(HostOpV1::FsReadLink);
+            Ok(b"text".to_vec())
+        }
         fn fs_open_directory(
             &mut self,
             _: &CapabilityGrantV1,
@@ -6580,6 +6620,7 @@ mod tests {
             HostOpV1::FsChangeMode,
             HostOpV1::FsOpen,
             HostOpV1::FsOpenDirectory,
+            HostOpV1::FsReadLink,
             HostOpV1::ProcessPlanOpen,
             HostOpV1::NetListen,
             HostOpV1::NetConnect,
@@ -6765,6 +6806,72 @@ mod tests {
             ResourceAdmissionRequirementV1::None,
             "a fresh ambient anonymous mapping has no acquiring capability"
         );
+    }
+
+    /// Promise class: durable capability invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: at the dispatcher, under both symlink policies and with
+    /// `AUTH_PARTIAL`, the answer to `FsReadLink` and the calls that reach the
+    /// backend, for a grant with the metadata right alone, with every right, and with
+    /// every right but that one. CLAIMED: reading a link's text needs the metadata
+    /// right and no other. THE GAP: the backend is a recorder;
+    /// `the_text_of_a_link_needs_no_other_right_and_no_trusted_owner` in `abi_v1`
+    /// reads a real link.
+    #[test]
+    fn a_link_text_needs_the_metadata_right_alone() {
+        use crate::{RightSet, SymlinkPolicy};
+        let request = CanonicalRequestV1::FsReadLink {
+            path: b"link".to_vec(),
+        };
+        let text = CanonicalOutcomeV1::Success(CanonicalReplyV1::Bytes(b"text".to_vec()));
+        let all_but_metadata =
+            RightSet::from_bits(RightSet::ALL.bits() & !RightSet::METADATA.bits());
+        let refused = CanonicalOutcomeV1::Error(SemanticErrorV1::File(FileErrorIdentityV1 {
+            operation: HostOpV1::FsReadLink,
+            relative_path: b"link".to_vec(),
+            cause: FileErrorCauseV1::Capability(CapabilityDeniedV1::RightNotHeld {
+                operation: FsCapabilityOperationV1::ReadLink,
+                held_rights: all_but_metadata.bits(),
+            }),
+        }));
+        for policy in [SymlinkPolicy::NoFollow, SymlinkPolicy::FollowWithinScope] {
+            for (rights, expected, calls) in [
+                (RightSet::METADATA, &text, vec![HostOpV1::FsReadLink]),
+                (RightSet::ALL, &text, vec![HostOpV1::FsReadLink]),
+                (all_but_metadata, &refused, vec![]),
+            ] {
+                let mut revocation = RevocationDomain::default();
+                let mut capabilities = CapabilityTableV1::default();
+                let token = capabilities.insert(CapabilityGrantV1::mint_root(
+                    CapabilityTraceIdentity("test:link-text".to_string()),
+                    crate::Cap::mint_scoped(
+                        crate::AUTH_PARTIAL,
+                        "FS",
+                        crate::FsScope::root(
+                            rights,
+                            crate::FsHandle::Virtual(0),
+                            crate::FsIdentity::Virtual(0),
+                            policy,
+                        ),
+                    ),
+                    &mut revocation,
+                ));
+                let mut backend = AllOpsBackend::default();
+                let reply = dispatch_host_op_v1(
+                    &mut backend,
+                    &capabilities,
+                    &revocation,
+                    &mut ResourceTableV1::default(),
+                    HostOpV1::FsReadLink,
+                    Some(token),
+                    ResourceInputsV1::None,
+                    &request,
+                )
+                .unwrap();
+                assert_eq!(&reply.outcome, expected, "{policy:?}, {rights:?}");
+                assert_eq!(backend.0, calls, "{policy:?}, {rights:?}");
+            }
+        }
     }
 
     /// Promise class: durable discriminator. MEASURED: two otherwise-identical
@@ -7029,6 +7136,12 @@ mod tests {
                     path: b"a".to_vec(),
                     mode: 0o640,
                     entry: false,
+                },
+            ),
+            (
+                HostOpV1::FsReadLink,
+                CanonicalRequestV1::FsReadLink {
+                    path: b"a".to_vec(),
                 },
             ),
             (
@@ -8098,9 +8211,9 @@ mod tests {
 
     /// Promise class: transition sentinel. MEASURED: the three successor
     /// links through the directory operations. CLAIMED: ABI-S2 inserts the
-    /// open and batch operations between descriptor sync and settlement
+    /// open and batch operations between descriptor sync and `FsReadLink`
     /// in the inventory. THE GAP: wire identities and dispatch are separate
-    /// tests. Retire this chain when the next slice appends after the batch op.
+    /// tests.
     #[test]
     fn abi_s2_directory_operations_follow_sync_in_inventory() {
         assert_eq!(
@@ -8113,7 +8226,7 @@ mod tests {
         );
         assert_eq!(
             HostOpV1::FsReadDirectoryBatch.next_in_inventory(),
-            Some(HostOpV1::ResourceRelease)
+            Some(HostOpV1::FsReadLink)
         );
     }
 
@@ -8263,6 +8376,7 @@ mod tests {
             "FsWriteAt|030e|native|FsWriteAtRequestV1|6|HostReplyV1|1",
             "FsSetLength|0310|native|FsSetLengthRequestV1|2|HostReplyV1|1",
             "FsSync|0311|native|FsSyncRequestV1|2|HostReplyV1|1",
+            "FsReadLink|0317|native|FsPathRequestV1|2|HostReplyV1|1",
             "ResourceRelease|0401|native|ResourceRequestV1|1|HostReplyV1|1",
             "BufferAllocate|0402|native|BufferAllocateRequestV1|1|HostReplyV1|1",
             "BufferFreeze|0403|native|BufferFreezeRequestV1|4|HostReplyV1|1",

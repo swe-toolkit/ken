@@ -3839,6 +3839,7 @@ fn emit_native_program_preparation(
                 px12_nonblocking_symbols: host_spine.px12_nonblocking_symbols.clone().map(|symbol| symbol.to_string()),
                 px12_signal_symbols: host_spine.px12_signal_symbols.clone().map(|symbol| symbol.to_string()),
                 utf8_invalid: host_spine.utf8_invalid.to_string(),
+                file_operation_read_link: host_spine.file_operation_read_link.to_string(),
                 resource_kind_symbols: host_spine.resource_kind_symbols.clone().map(|symbol| symbol.to_string()),
                 io_errors: host_spine
                     .io_errors
@@ -4942,6 +4943,7 @@ fn checked_host_operation_pairs(
         ),
         (roles.op_fs_rename, ken_host::HostOpV1::FsRename),
         (roles.op_fs_change_mode, ken_host::HostOpV1::FsChangeMode),
+        (roles.op_fs_read_link, ken_host::HostOpV1::FsReadLink),
         (prelude.private_fs_open_id, ken_host::HostOpV1::FsOpen),
         (prelude.private_fs_open_directory_id, ken_host::HostOpV1::FsOpenDirectory),
         (prelude.private_fs_read_directory_batch_id, ken_host::HostOpV1::FsReadDirectoryBatch),
@@ -5173,6 +5175,7 @@ fn checked_host_spine_v1(
             resolve_id(prelude.px12_signal_ids[4])?,
         ],
         utf8_invalid: resolve_id(roles.utf8_invalid)?,
+        file_operation_read_link: resolve_id(roles.file_operation_read_link)?,
         process_take_pipe_write_constructor: resolve_id(prelude.px10_op_ids[3])?,
         // Order is the contract — the roster documents it at the capture site.
         io_errors: [
@@ -5464,6 +5467,8 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         &spine.file_kind_char_device,
         // The bytes_decode error appends after every host role, as in the decoder.
         &spine.utf8_invalid,
+        // `read_link` appends its operation.
+        &spine.file_operation_read_link,
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());
@@ -11042,6 +11047,10 @@ mod d1b_role_c1_roster_identity {
             ("option_some", record.spine.option_some.clone()),
             ("option_none", record.spine.option_none.clone()),
             ("utf8_invalid", record.spine.utf8_invalid.clone()),
+            (
+                "file_operation_read_link",
+                record.spine.file_operation_read_link.clone(),
+            ),
             ("file_error", record.spine.file_error.clone()),
             (
                 "file_operation_read",
@@ -11211,6 +11220,7 @@ mod d1b_role_c1_roster_identity {
             "op_fs_remove_directory",
             "op_fs_rename",
             "op_fs_change_mode",
+            "op_fs_read_link",
         ] {
             let expected = canonical
                 .get(field)
@@ -11243,6 +11253,7 @@ mod d1b_role_c1_roster_identity {
             "op_fs_remove_directory",
             "op_fs_rename",
             "op_fs_change_mode",
+            "op_fs_read_link",
         ]);
         let uncovered: Vec<&&'static str> = canonical
             .keys()

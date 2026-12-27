@@ -246,6 +246,7 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
             "FileOperation.OpRemoveDirectory",
             "FileOperation.OpRename",
             "FileOperation.OpChangeMode",
+            "FileOperation.OpReadLink",
         ]
     );
     assert_eq!(
@@ -435,6 +436,7 @@ theorem px9_remove_file : Equal Idempotence (operation_idempotence (FilesystemOp
 theorem px9_remove_directory : Equal Idempotence (operation_idempotence (FilesystemOp FileOperation.OpRemoveDirectory)) NonIdempotent = Proved
 theorem px9_rename : Equal Idempotence (operation_idempotence (FilesystemOp FileOperation.OpRename)) NonIdempotent = Proved
 theorem px9_change_mode : Equal Idempotence (operation_idempotence (FilesystemOp FileOperation.OpChangeMode)) Idempotent = Proved
+theorem px9_read_link : Equal Idempotence (operation_idempotence (FilesystemOp FileOperation.OpReadLink)) Idempotent = Proved
 theorem px9_signal_child : Equal Idempotence (operation_idempotence (ProcessOp SignalChild)) NonIdempotent = Proved
 theorem px11_connect_socket : Equal Idempotence (operation_idempotence (SocketOp ConnectSocket)) NonIdempotent = Proved
 theorem px11_local_socket_address : Equal Idempotence (operation_idempotence (SocketOp LocalSocketAddress)) Idempotent = Proved

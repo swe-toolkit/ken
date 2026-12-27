@@ -2271,6 +2271,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpReadFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpWriteFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpChangeMode |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2323,6 +2324,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpReadFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpWriteFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpChangeMode |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2376,6 +2378,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpReadFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpWriteFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpChangeMode |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2484,6 +2487,42 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                 Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 72) ;
                 Ok _ |-> host_pure AFull ExitCode ExitCode.Success
               })
+        }
+      }
+    }
+  }
+"#;
+
+    const READ_LINK_SOURCE: &str = r#"program capabilities FS AFull
+import Capability.Filesystem.Authority (read_link)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+proc text_of (cap : Cap AFull) (path : Bytes)
+  : HostIO AFull (Result FileError Bytes) visits [FS] =
+  host_fs AFull (Result FileError Bytes) (read_link AFull cap path)
+proc read_both (cap : Cap AFull) (link : Bytes) (file : Bytes)
+  : HostIO AFull ExitCode visits [FS] =
+  host_bind AFull (Result FileError Bytes) ExitCode (text_of cap link)
+    (\first. match first {
+      Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 72) ;
+      Ok _ |->
+        host_bind AFull (Result FileError Bytes) ExitCode (text_of cap file)
+          (\second. match second {
+            Err _ |-> host_pure AFull ExitCode ExitCode.Success ;
+            Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 73)
+          })
+    })
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  match input {
+    MkProcessInput arguments _environment _cwd |-> match arguments {
+      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 70) ;
+      Cons _argv0 rest |-> match rest {
+        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 70) ;
+        Cons link others |-> match others {
+          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 71) ;
+          Cons file _ |-> match caps {
+            ProgramCaps.MkProgramCaps cap |-> read_both cap link file
+          }
         }
       }
     }
@@ -3391,6 +3430,39 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
             expected_fs: vec![ExpectedFsEffect::ChangeMode { path, mode: 0o640 }],
         }
     }
+
+    /// A link that leads out of the root, and a file.
+    fn read_link_scenario() -> Scenario {
+        let paths = [b"link".to_vec(), b"file.bin".to_vec()];
+        Scenario {
+            boundary_resource_profile: ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+            process_input: RawProcessInput {
+                arguments: paths.to_vec(),
+                environment: Vec::new(),
+            },
+            ambient: AmbientScript::default(),
+            program_caps: ProgramCapsShape::default(),
+            entry: CheckedProgramEntry {
+                catalog_roots: fixture_catalog_roots(),
+                identity: "rt-fs-read-link-real-artifact".to_string(),
+                package_name: "rt-fs-read-link-real-artifact".to_string(),
+                source: READ_LINK_SOURCE.to_string(),
+            },
+            initial_filesystem: vec![
+                SeedNode {
+                    relative_path: b"link".to_vec(),
+                    kind: crate::SeedNodeKind::Symlink(READ_LINK_TEXT.to_vec()),
+                },
+                SeedNode {
+                    relative_path: b"file.bin".to_vec(),
+                    kind: crate::SeedNodeKind::File(b"payload".to_vec()),
+                },
+            ],
+            expected_fs: paths.map(|path| ExpectedFsEffect::ReadLink { path }).to_vec(),
+        }
+    }
+
+    const READ_LINK_TEXT: &[u8] = b"../out\xff\nside";
 
     fn mapping_acquire_file_scenario() -> Scenario {
         Scenario {
@@ -5156,6 +5228,53 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
         assert_eq!(
             confirm(&run),
             Err(StatusTransitionError::OperationNotObserved(operation))
+        );
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: one program reads the text of a link and then of a file, in the
+    /// interpreter and as a real artifact on twin roots; the two traces are equal,
+    /// and hold the exact text and an `InvalidInput` that names the operation and the
+    /// operand; neither root changes. A wrong octet in one lane is refused.
+    /// CLAIMED: native `FsReadLink` answers as the interpreter does. THE GAP: the
+    /// other entries, both policies and the rights have their rows in
+    /// `rt_fs_text_of_a_link` and `ken-host`.
+    #[test]
+    fn a_link_text_matches_across_real_twin_roots() {
+        let run = run_scenario(&read_link_scenario()).expect("real read-link differential");
+        run.compare_exact().expect("equal traces");
+        assert!(run.exact_artifact_executed);
+        assert_eq!(run.interpreter.exit_status, 0);
+        assert!(run.interpreter.filesystem_delta.is_empty());
+        let [text, refused] = run.interpreter.effect_trace.as_slice() else {
+            panic!("two reads: {:?}", run.interpreter.effect_trace)
+        };
+        assert_eq!(text.operation, HostOpV1::FsReadLink);
+        assert_eq!(
+            text.outcome,
+            CanonicalOutcomeV1::Success(CanonicalReplyV1::Bytes(READ_LINK_TEXT.to_vec()))
+        );
+        assert!(matches!(
+            &refused.outcome,
+            CanonicalOutcomeV1::Error(SemanticErrorV1::File(error))
+                if error.operation == HostOpV1::FsReadLink
+                    && error.relative_path == b"file.bin"
+                    && error.cause
+                        == FileErrorCauseV1::Io(ken_host::IoErrorIdentityV1::InvalidInput)
+        ));
+        let mut wrong_text = run.native.clone();
+        let CanonicalOutcomeV1::Success(CanonicalReplyV1::Bytes(bytes)) =
+            &mut wrong_text.effect_trace[0].outcome
+        else {
+            panic!("the native text")
+        };
+        bytes.pop();
+        assert!(compare_canonical_exact(&run.interpreter, &wrong_text).is_err());
+        let evidence = NativeTestedEvidence::from_run(HostOpV1::FsReadLink, &run);
+        assert_eq!(
+            confirm_native_tested_transition(HostOpV1::FsReadLink, evidence),
+            Ok(HostOpAvailabilityV1::NativeTested)
         );
     }
 

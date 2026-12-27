@@ -74,7 +74,7 @@ program capabilities FS AFull FollowWithinScope
 
 import Capability.Console.Text (write)
 
-import Capability.Filesystem.Authority (file_metadata)
+import Capability.Filesystem.Authority (append_file, file_metadata)
 
 import Capability.Parsing.Numeric (render_decimal)
 
@@ -2152,7 +2152,7 @@ proc open_files
 
 data Input = MkInput Bytes File
 
-data Output = MkOutput Bytes File
+data Output = MkOutput (Cap AFull) Bytes File
 
 -- Opening a named pipe would wait for its other end.
 proc unless_pipe
@@ -2257,7 +2257,7 @@ proc open_output
                   cap
                   name
                   (output_mode settings)
-                  (λfile. cut_output settings input name file))
+                  (λfile. cut_output cap settings input name file))
           }
       }
   }
@@ -2364,11 +2364,15 @@ fn number_or_0 (amount : Option Amount) : Int =
 -- A file that cannot be cut there is reported, and the copy goes on, as in GNU. But the
 -- exit code is 1 then, whatever follows.
 proc cut_output
-      (settings : List Setting) (input : Option Input) (name : Bytes) (file : File)
+      (cap : Cap AFull)
+      (settings : List Setting)
+      (input : Option Input)
+      (name : Bytes)
+      (file : File)
     : HostIO AFull ExitCode
     visits [FS, Console, Clock] =
   match has KeepLength settings {
-    True ↦ copy_to settings input name file;
+    True ↦ copy_to cap settings input name file;
     False ↦
       host_bind
         AFull
@@ -2377,7 +2381,7 @@ proc cut_output
         (setLength AFull file (cut_offset settings))
         (λcut_there.
           match cut_there {
-            Ok _ ↦ copy_to settings input name file;
+            Ok _ ↦ copy_to cap settings input name file;
             Err e ↦
               host_bind
                 AFull
@@ -2397,16 +2401,20 @@ proc cut_output
                     AFull
                     ExitCode
                     ExitCode
-                    (copy_to settings input name file)
+                    (copy_to cap settings input name file)
                     (λ_. host_pure AFull ExitCode (ExitCode.Failure 1)))
           })
   }
 
 proc copy_to
-      (settings : List Setting) (input : Option Input) (name : Bytes) (file : File)
+      (cap : Cap AFull)
+      (settings : List Setting)
+      (input : Option Input)
+      (name : Bytes)
+      (file : File)
     : HostIO AFull ExitCode
     visits [FS, Console, Clock] =
-  with_two_buffers (copy_all settings input (Some Output (MkOutput name file)))
+  with_two_buffers (copy_all settings input (Some Output (MkOutput cap name file)))
 
 -- One buffer to read into, and one to write from.
 data Buffers = MkBuffers BufferHandle BufferHandle
@@ -2691,16 +2699,19 @@ fn repeat_more
 ## Writing a block
 
 With `sparse`, a block that holds only NUL is not written to a file. The place
-moves on, and a new file reads as NUL there. Under `append` every write goes to
-the end of the file, as the system does it, so such a block leaves no gap
-between two others.
+moves on, and a new file reads as NUL there.
+
+Under `append`, `append_file` puts each block at the end that the file has at
+that moment. So what another program appends meanwhile stays, and a block that
+`sparse` passed over leaves no gap between two others. An open file cannot be
+used for this, since the host opens none for appending. `append_file` finds the
+file by its name each time, as `examples/tee` does with `-a`.
 
 ```ken
-data Target = ToStream | ToFile File BufferHandle Bool Bool
+data Target = ToStream | ToFile File BufferHandle Bool | ToEnd (Cap AFull) Bytes File Bool
 
--- The offset of the next block, the end of the file, and whether the last block was
--- passed over.
-data Spot = MkSpot Int Int Bool
+-- The offset of the next block, and whether the last block was passed over.
+data Spot = MkSpot Int Bool
 
 -- The next place, or the place, how many octets were written before the write that
 -- failed, and why it failed.
@@ -2725,26 +2736,73 @@ proc write_block
               Ok _ ↦ MkWrote spot;
               Err cause ↦ NotWrote spot 0 cause
             }));
-    ToFile file buffer appends passes ↦
+    ToFile file buffer passes ↦
       match spot {
-        MkSpot offset end _ ↦
+        MkSpot offset _ ↦
           match bool_and passes (only_nul block) {
-            True ↦
+            True ↦ passed_over offset block;
+            False ↦ write_from file buffer offset block
+          }
+      };
+    ToEnd cap name file passes ↦
+      match spot {
+        MkSpot offset _ ↦
+          match bool_and passes (only_nul block) {
+            True ↦ passed_over offset block;
+            False ↦ write_at_end cap name file offset block
+          }
+      }
+  }
+
+fn passed_over (offset : Int) (block : Bytes) : HostIO AFull Wrote =
+  host_pure AFull Wrote (MkWrote (MkSpot (add_int offset (bytes_length block)) True))
+
+-- The size before the write tells the place of the next block for `sparse`, and with the
+-- size after a write that failed how many octets it wrote.
+proc write_at_end
+      (cap : Cap AFull) (name : Bytes) (file : File) (offset : Int) (block : Bytes)
+    : HostIO AFull Wrote
+    visits [FS] =
+  host_bind
+    AFull
+    Facts
+    Wrote
+    (facts_of file)
+    (λbefore.
+      host_bind
+        AFull
+        (Result FileError Unit)
+        Wrote
+        (host_fs AFull (Result FileError Unit) (append_file AFull cap name block))
+        (λsent.
+          match sent {
+            Ok _ ↦
               host_pure
                 AFull
                 Wrote
-                (MkWrote (MkSpot (add_int offset (bytes_length block)) end True));
-            False ↦
-              write_from
-                file
-                buffer
-                (match appends {
-                  True ↦ end;
-                  False ↦ offset
-                })
-                block
-          }
-      }
+                (MkWrote (spot_after (size_of before) (bytes_length block)));
+            Err (MkFileError _ _ cause) ↦
+              host_bind
+                AFull
+                Facts
+                Wrote
+                (facts_of file)
+                (λafter_it.
+                  host_pure
+                    AFull
+                    Wrote
+                    (NotWrote
+                      (MkSpot offset False)
+                      (at_most
+                        (bytes_length block)
+                        (at_least_0 (sub_int (size_of after_it) (size_of before))))
+                      cause))
+          }))
+
+fn at_least_0 (number : Int) : Int =
+  match leq_int number 0 {
+    True ↦ 0;
+    False ↦ number
   }
 
 fn only_nul (block : Bytes) : Bool =
@@ -2787,8 +2845,7 @@ proc write_from
           Again count ↦ NotWrote (spot_after offset count) count (IOError.Other 27)
         }))
 
-fn spot_after (offset : Int) (count : Int) : Spot =
-  MkSpot (add_int offset count) (add_int offset count) False
+fn spot_after (offset : Int) (count : Int) : Spot = MkSpot (add_int offset count) False
 
 -- Writes what is left after `count` octets, as much as one write takes.
 proc write_some
@@ -2959,14 +3016,15 @@ proc warn_if_short
       }
   }
 
--- -1 once the warning was given, and else the octets of this block if it is short.
+-- -1 once the warning was given, and else the octets of this read if it gave less than was
+-- asked for.
 fn short_after (size : Int) (wanted : Int) (short : Int) (count : Int) : Int =
   match bool_or
     (leq_int short (sub_int 0 1))
     (bool_and (leq_int 1 short) (eq_int wanted size)) {
     True ↦ sub_int 0 1;
     False ↦
-      match leq_int size count {
+      match leq_int wanted count {
         True ↦ 0;
         False ↦ count
       }
@@ -3314,22 +3372,12 @@ proc copy_all
           Some (MkInput _ file) ↦ facts_of file
         })
         (λinput_facts.
-          host_bind
-            AFull
-            Facts
-            ExitCode
-            (match output {
-              None ↦ host_pure AFull Facts no_facts;
-              Some (MkOutput _ file) ↦ facts_of file
-            })
-            (λoutput_facts.
-              copy_after_skip
-                settings
-                started
-                (job_of settings input output buffers)
-                (is_some Input input)
-                input_facts
-                (size_of output_facts))))
+          copy_after_skip
+            settings
+            started
+            (job_of settings input output buffers)
+            (is_some Input input)
+            input_facts))
 
 const no_facts : Facts = MkFacts FileKind.KOther (MkIdentity 0 0 (None Int)) 0
 
@@ -3412,8 +3460,11 @@ fn job_of
                   (extent_of size (has SkipOctets settings) (place_of SkipOf settings))))))
           (match output {
             None ↦ ToStream;
-            Some (MkOutput _ file) ↦
-              ToFile file second (has Append settings) (has Sparse settings)
+            Some (MkOutput cap name file) ↦
+              match has Append settings {
+                True ↦ ToEnd cap name file (has Sparse settings);
+                False ↦ ToFile file second (has Sparse settings)
+              }
           })
           (match input {
             None ↦ b"standard input";
@@ -3421,7 +3472,7 @@ fn job_of
           })
           (match output {
             None ↦ b"standard output";
-            Some (MkOutput name _) ↦ name
+            Some (MkOutput _ name _) ↦ name
           })
   }
 
@@ -3439,12 +3490,7 @@ fn is_quiet (settings : List Setting) : Bool =
   }
 
 proc copy_after_skip
-      (settings : List Setting)
-      (started : Int)
-      (job : Job)
-      (from_file : Bool)
-      (facts : Facts)
-      (end : Int)
+      (settings : List Setting) (started : Int) (job : Job) (from_file : Bool) (facts : Facts)
     : HostIO AFull ExitCode
     visits [FS, Console, Clock] =
   match job {
@@ -3462,7 +3508,7 @@ proc copy_after_skip
               (MkTally 0 0 0 0 0)
               no_carry
               (MkHeld (Nil Bytes) output_block)
-              (MkSpot (seek_offset settings) end False);
+              (MkSpot (seek_offset settings) False);
         quiet : Bool = is_quiet settings;
         name : Bytes = shell_escape_operand_bytes input_file
       in
@@ -3685,40 +3731,85 @@ proc end_output
         MkState _ _ _ tally carry _ spot ↦
           match target {
             ToStream ↦ closing_lines settings started tally carry fine;
-            ToFile file _ _ _ ↦
-              host_bind
-                AFull
-                (Option Bytes)
-                ExitCode
+            ToFile file _ _ ↦
+              finish
+                settings
+                started
+                tally
+                carry
+                fine
                 (lengthened name file spot)
-                (λproblem.
-                  host_bind
-                    AFull
-                    (Option Bytes)
-                    ExitCode
-                    (on_disk (has ToDisk settings) name file)
-                    (λother_problem.
-                      host_bind
-                        AFull
-                        Bool
-                        ExitCode
-                        (report_any problem)
-                        (λgood.
-                          host_bind
-                            AFull
-                            Bool
-                            ExitCode
-                            (report_any other_problem)
-                            (λgood_too.
-                              closing_lines
-                                settings
-                                started
-                                tally
-                                carry
-                                (bool_and fine (bool_and good good_too))))))
+                (on_disk (has ToDisk settings) name file);
+            ToEnd cap _ file _ ↦
+              finish
+                settings
+                started
+                tally
+                carry
+                fine
+                (lengthened name file spot)
+                (first_problem
+                  (on_disk (has ToDisk settings) name file)
+                  (named_on_disk (has ToDisk settings) cap name))
           }
       }
   }
+
+proc finish
+      (settings : List Setting)
+      (started : Int)
+      (tally : Tally)
+      (carry : Carry)
+      (fine : Bool)
+      (lengthening : HostIO AFull (Option Bytes))
+      (syncing : HostIO AFull (Option Bytes))
+    : HostIO AFull ExitCode
+    visits [FS, Console, Clock] =
+  host_bind
+    AFull
+    (Option Bytes)
+    ExitCode
+    lengthening
+    (λproblem.
+      host_bind
+        AFull
+        (Option Bytes)
+        ExitCode
+        syncing
+        (λother_problem.
+          host_bind
+            AFull
+            Bool
+            ExitCode
+            (report_any problem)
+            (λgood.
+              host_bind
+                AFull
+                Bool
+                ExitCode
+                (report_any other_problem)
+                (λgood_too.
+                  closing_lines
+                    settings
+                    started
+                    tally
+                    carry
+                    (bool_and fine (bool_and good good_too))))))
+
+proc first_problem
+      (first : HostIO AFull (Option Bytes)) (second : HostIO AFull (Option Bytes))
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  host_bind
+    AFull
+    (Option Bytes)
+    (Option Bytes)
+    first
+    (λproblem.
+      match problem {
+        Some _ ↦ host_pure AFull (Option Bytes) problem;
+        None ↦ second
+      })
 
 proc report_any (problem : Option Bytes) : HostIO AFull Bool visits [Console] =
   match problem {
@@ -3732,8 +3823,8 @@ proc lengthened
     : HostIO AFull (Option Bytes)
     visits [FS] =
   match spot {
-    MkSpot offset _ passed_over ↦
-      match passed_over {
+    MkSpot offset last_passed ↦
+      match last_passed {
         False ↦ host_pure AFull (Option Bytes) (None Bytes);
         True ↦
           host_bind
@@ -3772,6 +3863,41 @@ proc on_disk
         (Option Bytes)
         (sync AFull file)
         (λdone. host_pure AFull (Option Bytes) (file_problem b"fsync failed for " name done))
+  }
+
+-- The file that has the name now, which the last blocks went to.
+proc named_on_disk
+      (wanted : Bool) (cap : Cap AFull) (name : Bytes)
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  match wanted {
+    False ↦ host_pure AFull (Option Bytes) (None Bytes);
+    True ↦
+      host_bind
+        AFull
+        (Result FileError (ResourceBracketResult (Option Bytes) (Option Bytes)))
+        (Option Bytes)
+        (withResource
+          AFull
+          (Option Bytes)
+          (Option Bytes)
+          cap
+          name
+          ResourceOpenMode.ResourceWriteExisting
+          (λfile. resource_as_error AFull (Option Bytes) (on_disk True name file)))
+        (λdone.
+          host_pure
+            AFull
+            (Option Bytes)
+            (match done {
+              Err (MkFileError _ _ cause) ↦ Some Bytes (cannot_open name cause);
+              Ok bracket ↦
+                match resource_bracket_end (Option Bytes) bracket {
+                  ResourceReleased problem ↦ problem;
+                  ResourceUnreleased _ e ↦ Some Bytes (not_closed name e);
+                  ResourceNoValue e ↦ Some Bytes (not_closed name e)
+                }
+            }))
   }
 
 fn file_problem
@@ -4269,6 +4395,18 @@ test rows:
   `cannot skip to specified offset`, as GNU does for a pipe. For a file GNU says
   `cannot skip: Value too large for defined data type` and exits 1.
   `RT-CONSOLE-STANDARD-INPUT-METADATA` would lift this.
+- **`oflag=append` looks for the name at every block.** GNU goes on with the file
+  that it opened. If the name goes to another file while the tool runs, the
+  blocks after that go to the other file. If the file is removed, a new one is
+  made. No octet that the tool reports as written is lost by that. If the file
+  may no longer be written, or was made read-only by the `umask`, the tool says
+  `Permission denied` and exits 1. With `fsync` it waits for the file that it
+  opened and for the one that has the name at the end, and reports it if there
+  is none.
+- **`skip_bytes` with a part of a block, from a pipe.** GNU then warns of a
+  `partial read` if a whole block follows, although no more was asked for. It
+  does not warn if standard input is a file. The tool cannot tell which it has
+  and warns only if a read gives less than was asked for. `RT-CONSOLE-STANDARD-INPUT-METADATA` would lift this.
 - **A named pipe** as `if` or `of` is refused. GNU waits for its other end.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool stops and exits 1.
@@ -4310,6 +4448,9 @@ and at most 54. A level keeps a state that can hold a block.
 - **The host has no way to move in a file without reading or writing,** and does
   not name the largest offset of a file system. So the tool cannot give GNU's
   answer for an offset beyond it.
+- **No open file can append.** No `ResourceOpenMode` opens for appending, and
+  `append_file` takes a name. So the tool holds the file open and still has to
+  find it again for every block.
 - **Standard input has neither a kind nor a size.** A file and a pipe look the
   same to the tool. `RT-CONSOLE-STANDARD-INPUT-METADATA` brings that.
 - **`sync` waits for all of a file.** There is no form for the octets alone, so

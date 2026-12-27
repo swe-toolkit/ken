@@ -8,10 +8,11 @@ These cases are authored but unexecuted. No Ken check or official
 conformance-runner result is claimed. No CI, publication, landing, or trust
 measurement is claimed.
 
-The Increment 3a target is 96 home rows: 81 at its base, less the 17
-`FileOperation` rows retired by its scoped-floor move, plus 32 new H names.
-The additions below pin 24 ordinary-home names; the following range case pins
-the eight `Data.Numeric.FixedWidth` names.
+The Increment 3a census in §30 §4 is 96 home rows: 81 at its base, less
+17 retired `FileOperation` rows, plus 32 new H names. This seed also pins
+the later `read_link` home. With that row the census is 97 home rows, with
+33 added H names: 25 ordinary-home names in the import case below and
+eight `Data.Numeric.FixedWidth` names in the range case.
 
 ### surface/modules/catalog-package-homes-preserve-checked-identities
 
@@ -448,7 +449,7 @@ the eight `Data.Numeric.FixedWidth` names.
   identity and complete constructor family are fixed by the spec
 - spec: `30-taxonomy §4`; `33 §3.3`; `38 §1.12`
 - given: before loading catalog source, snapshot the pre-source `GlobalId` of
-  `FileOperation` and each of its ten remaining constructor identities. In a
+  `FileOperation` and each of its eleven constructor identities. In a
   fresh Strict-roots client with no `Capability.System.Error` import, use the
   exact type and complete qualified family:
 
@@ -464,11 +465,12 @@ the eight `Data.Numeric.FixedWidth` names.
       FileOperation.OpRemoveFile ↦ False;
       FileOperation.OpRemoveDirectory ↦ False;
       FileOperation.OpRename ↦ False;
-      FileOperation.OpChangeMode ↦ True
+      FileOperation.OpChangeMode ↦ True;
+      FileOperation.OpReadLink ↦ True
     }
   ```
 
-  For each of the ten remaining constructors `C`, make a separate pair of
+  For each of the eleven constructors `C`, make a separate pair of
   Strict clients with no imports. The positive expression is
   `const operation : FileOperation = FileOperation.C`; its paired negative
   changes only the right-hand side to bare `C`.
@@ -489,13 +491,14 @@ the eight `Data.Numeric.FixedWidth` names.
   further import pair. The accepted client uses `FileOperation` without
   importing it. Its paired client adds only
   `import Capability.System.Error (FileOperation, OpReadFile)`.
-- measured: resolution of the type and ten remaining constructor paths
+- measured: resolution of the type and eleven constructor paths
   against the pre-source snapshots; acceptance or refusal of each paired
   source client; and the public export set of `Capability.System.Error` for
   this family.
 - claimed: `FileOperation` is an always-present scoped floor family, not a
-  package home. All ten remaining qualified cases retain their original IDs
-  and parent; none of the bare cases is reserved or resolved to that family.
+  package home. The ten prior path-operation cases retain their IDs, and
+  `OpReadLink` is appended under the same parent. No bare case is reserved
+  or resolved to that family.
   All six retired qualified handle cases are unbound, with no stable symbol
   or runtime ID. `Capability.System.Error` no longer exports or homes the
   family.
@@ -504,24 +507,38 @@ the eight `Data.Numeric.FixedWidth` names.
   could mimic the scoped-name or retired-home refusal; each positive keeps the
   source body fixed and changes only the constructor or import under test.
 - expect (AC-1; authored, unexecuted): the no-import exhaustive match over
-  all ten cases accepts and every measured ID equals its pre-source snapshot.
-  All ten remaining qualified `FileOperation.C` clients accept; their bare
+  all eleven cases accepts and every measured ID equals its pre-source
+  snapshot. All eleven qualified `FileOperation.C` clients accept; their bare
   `C` pairs refuse with
   `UnboundName` naming `C`. Each retired `FileOperation.C` construct refuses
   with `UnboundName { name: "FileOperation.C" }`; changing only `C` to
   `OpChangeMode` accepts. The replacement named `FileOperation` refuses,
   while the `LocalOperation` control accepts. The old System.Error import
-  refuses at import resolution; its no-import control accepts. No remaining
-  constructor ID, parent, or native artifact leaf changes, and retired leaves
-  have no stable symbol or runtime ID.
-- controls: the complete ten-case match and each qualified-constructor client
+  refuses at import resolution; its no-import control accepts. No prior
+  path-operation constructor ID, parent, or native artifact leaf changes,
+  and retired leaves have no stable symbol or runtime ID.
+- controls: the complete eleven-case match and each qualified-constructor client
   are positive controls for their paired bare-name refusals. Each
   `OpChangeMode` client controls its retired-case refusal. The local-name
   declaration controls the replacement refusal. The no-import client is the
   positive control for the retired Error-home import.
-- why: moving this identity from H to B must preserve the exact ten-case
-  family, retire all six unproduced handle cases, and leave no old package
-  route or bare-constructor fallback.
+- why: an added path-operation case extends the scoped family without
+  restoring any retired handle case, old package route or bare fallback.
+
+### surface/modules/file-operation-read-link-is-idempotent
+
+- promise class: **normative compatibility vector** — `OpReadLink` has the
+  exact operation classification specified for it.
+- spec: `38 §1.12`; `Capability.System.Error`.
+- given: explicitly import `FilesystemOp`, `operation_idempotence`,
+  `Idempotent`, and `NonIdempotent` from `Capability.System.Error`. Classify
+  `FilesystemOp FileOperation.OpReadLink` and, as a control, change only
+  the case to `FileOperation.OpWriteFile`.
+- expect: `operation_idempotence` returns `Idempotent` for `OpReadLink`
+  and `NonIdempotent` for `OpWriteFile`.
+- why: reading link text has the read-only operation classification, not
+  the write classification. It does not promise that later reads return
+  the same text if the entry changes.
 
 ### surface/modules/inc3a-added-scoped-floor-families
 
@@ -703,6 +720,7 @@ the eight `Data.Numeric.FixedWidth` names.
   | `change_mode` | `Capability.Filesystem.Authority` |
   | `create_directory` | `Capability.Filesystem.Authority` |
   | `file_metadata` | `Capability.Filesystem.Authority` |
+  | `read_link` | `Capability.Filesystem.Authority` |
   | `remove_directory` | `Capability.Filesystem.Authority` |
   | `remove_file` | `Capability.Filesystem.Authority` |
   | `rename_file` | `Capability.Filesystem.Authority` |

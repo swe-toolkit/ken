@@ -463,8 +463,8 @@ Increment 3a admits six more complete scoped families:
 `FileKind.KDirectory`/`FileKind.KSymlink`/`FileKind.KOther`/
 `FileKind.KFifo`/`FileKind.KSocket`/`FileKind.KBlockDevice`/
 `FileKind.KCharDevice`,
-`FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`, the ten exact checked
-path-operation cases of `FileOperation` as `FileOperation.Op*` paths
+`FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`, the eleven exact
+checked path-operation cases of `FileOperation` as `FileOperation.Op*` paths
 (§38 §1.12), and `StateOp.Get`/`StateOp.Put` (§36 §4.2). The `State`
 label is not a second checked operation type: `StateOp s` is that
 signature's source-nameable operation carrier; `resp_state s` is its
@@ -653,6 +653,7 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `and_snd` | R: import `Core.Logic.Conjunction (and_snd)` | Same user's verdict with the existing package identity. |
 | `StateOp` | B | Checked source operation carrier for `State s`; complete scoped `StateOp.Get`/`StateOp.Put`, no H row. |
 | `file_metadata` | H | `Capability.Filesystem.Authority` with FS file wrappers. |
+| `read_link` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
 | `resourceMetadata` | H | `Capability.System.Resource` with resource brackets. |
 | `resp_state` | B | Checked `(s : Type) → StateOp s → Type` response operation, not a constructor; no H row. |
 | `ReadResult` | B | Scoped checked Console-read reply family, no H row. |

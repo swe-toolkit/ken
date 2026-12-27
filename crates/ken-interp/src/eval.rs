@@ -4214,6 +4214,9 @@ pub enum FsTrace {
     Metadata {
         path: Vec<u8>,
     },
+    ReadLink {
+        path: Vec<u8>,
+    },
     CreateDirectory {
         path: Vec<u8>,
     },
@@ -4369,6 +4372,9 @@ pub trait HostHandler {
         bytes: &[u8],
     ) -> io::Result<()>;
     fn fs_metadata_at(&mut self, handle: &Self::Handle) -> io::Result<HostFileMetadata>;
+    /// The whole text of the link `leaf` in `parent`: `InvalidInput` for an
+    /// entry that is no link, and `NotFound` for none.
+    fn fs_read_link_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<Vec<u8>>;
     fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()>;
     fn fs_remove_file_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()>;
     fn fs_remove_directory_at(
@@ -4813,6 +4819,11 @@ impl HostHandler for PosixHost {
                         _ if writes_leaf => {
                             Err(ResolveError::Io(io::ErrorKind::IsADirectory.into()))
                         }
+                        // A directory is no link. It may lack read permission,
+                        // so it is not opened to say so.
+                        FsOpKind::ReadLink => {
+                            Err(ResolveError::Io(io::ErrorKind::InvalidInput.into()))
+                        }
                         _ => reopened(&directory),
                     };
                 }
@@ -4831,6 +4842,12 @@ impl HostHandler for PosixHost {
                             return Err(ResolveError::Io(error));
                         }
                     }
+                }
+                // The walk has followed every link here, so this is a
+                // directory, which is no link, or an error.
+                if directory_leaf && op == FsOpKind::ReadLink {
+                    probe_directory_handle(&parent, &name)?;
+                    return Err(ResolveError::Io(io::ErrorKind::InvalidInput.into()));
                 }
                 return Ok(Resolution::Parent(parent, name));
             }
@@ -4995,6 +5012,18 @@ impl HostHandler for PosixHost {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = handle;
+            Err(host_abi_unsupported())
+        }
+    }
+
+    fn fs_read_link_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<Vec<u8>> {
+        #[cfg(target_os = "linux")]
+        {
+            Ok(ken_host::readlink_at(parent, &PathComponent::new(leaf)?)?)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (parent, leaf);
             Err(host_abi_unsupported())
         }
     }
@@ -5660,6 +5689,13 @@ impl HostHandler for CaptureHost {
             {
                 return refused(io::ErrorKind::NotADirectory);
             }
+            if directory_leaf && op == FsOpKind::ReadLink {
+                return refused(match node {
+                    Some(_) if is_directory => io::ErrorKind::InvalidInput,
+                    Some(_) => io::ErrorKind::NotADirectory,
+                    None => io::ErrorKind::NotFound,
+                });
+            }
             return Ok(Resolution::Parent(parent, name));
         }
         match (child, node) {
@@ -5797,6 +5833,19 @@ impl HostHandler for CaptureHost {
         let mut metadata = HostFileMetadata::without_optional_fields(size, kind, 0, 0);
         metadata.mode = self.fs_modes.get(handle).copied().map(u64::from);
         Ok(metadata)
+    }
+
+    fn fs_read_link_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<Vec<u8>> {
+        let Some(id) = self.fs_entries.get(&(*parent, leaf.to_vec())).copied() else {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        };
+        self.fs_trace.push(FsTrace::ReadLink {
+            path: self.virtual_path(id),
+        });
+        match self.fs_nodes.get(&id) {
+            Some(VirtualFsNode::Symlink(text)) => Ok(text.clone()),
+            _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
+        }
     }
 
     fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
@@ -5995,6 +6044,7 @@ pub struct FSIds {
     pub removedirectory_id: GlobalId,
     pub rename_id: GlobalId,
     pub change_mode_id: GlobalId,
+    pub read_link_id: GlobalId,
     pub private_fs_open_id: GlobalId,
     pub private_fs_open_directory_id: GlobalId,
     pub private_fs_read_directory_batch_id: GlobalId,
@@ -6086,6 +6136,7 @@ pub struct FSIds {
     pub op_remove_directory_id: GlobalId,
     pub op_rename_id: GlobalId,
     pub op_change_mode_id: GlobalId,
+    pub op_read_link_id: GlobalId,
     pub mk_file_metadata_id: GlobalId,
     pub mk_dir_entry_id: GlobalId,
     pub directory_entries_id: GlobalId,
@@ -6130,6 +6181,7 @@ impl FSIds {
             removedirectory_id: roles.op_fs_remove_directory,
             rename_id: roles.op_fs_rename,
             change_mode_id: roles.op_fs_change_mode,
+            read_link_id: roles.op_fs_read_link,
             private_fs_open_id: prelude.private_fs_open_id,
             private_fs_open_directory_id: prelude.private_fs_open_directory_id,
             private_fs_read_directory_batch_id: prelude.private_fs_read_directory_batch_id,
@@ -6221,6 +6273,7 @@ impl FSIds {
             op_remove_directory_id: roles.file_operation_remove_directory,
             op_rename_id: roles.file_operation_rename,
             op_change_mode_id: roles.file_operation_change_mode,
+            op_read_link_id: roles.file_operation_read_link,
             mk_file_metadata_id: roles.file_metadata,
             mk_dir_entry_id: roles.dir_entry,
             directory_entries_id: roles.directory_entries,
@@ -6752,6 +6805,7 @@ fn map_denial_v1(error: CapabilityDenied) -> ken_host::CapabilityDeniedV1 {
                     FsOpKind::Sync => ken_host::FsCapabilityOperationV1::Sync,
                     FsOpKind::Spawn => ken_host::FsCapabilityOperationV1::Spawn,
                     FsOpKind::WriteExisting => ken_host::FsCapabilityOperationV1::WriteExisting,
+                    FsOpKind::ReadLink => ken_host::FsCapabilityOperationV1::ReadLink,
                 },
                 held_rights,
             }
@@ -6787,6 +6841,7 @@ fn from_denial_v1(error: &ken_host::CapabilityDeniedV1) -> CapabilityDenied {
                 ken_host::FsCapabilityOperationV1::Sync => FsOpKind::Sync,
                 ken_host::FsCapabilityOperationV1::Spawn => FsOpKind::Spawn,
                 ken_host::FsCapabilityOperationV1::WriteExisting => FsOpKind::WriteExisting,
+                ken_host::FsCapabilityOperationV1::ReadLink => FsOpKind::ReadLink,
             },
             held_rights: *held_rights,
         },
@@ -7043,6 +7098,22 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         };
         self.handler
             .fs_change_mode_at(&handle, mode)
+            .map_err(host_error_v1)
+    }
+
+    fn fs_read_link(
+        &mut self,
+        grant: &ken_host::CapabilityGrantV1,
+        path: &[u8],
+    ) -> Result<Vec<u8>, ken_host::FileErrorCauseV1> {
+        let last = ken_host::LastLinkV1::Describe;
+        let Resolution::Parent(parent, leaf) = self.resolve(grant, path, FsOpKind::ReadLink, last)? else {
+            return Err(ken_host::FileErrorCauseV1::Io(
+                ken_host::IoErrorIdentityV1::InvalidInput,
+            ));
+        };
+        self.handler
+            .fs_read_link_at(&parent, &leaf)
             .map_err(host_error_v1)
     }
 
@@ -7414,6 +7485,12 @@ fn fs_dispatch<H: HostHandler>(
             ken_host::HostOpV1::FsMetadata,
             ken_host::CanonicalRequestV1::FsMetadata { path: bytes_at(2)? },
             fs.op_metadata_id,
+        )
+    } else if op_id == fs.read_link_id {
+        (
+            ken_host::HostOpV1::FsReadLink,
+            ken_host::CanonicalRequestV1::FsReadLink { path: bytes_at(2)? },
+            fs.op_read_link_id,
         )
     } else if op_id == fs.createdirectory_id {
         (
@@ -9944,6 +10021,7 @@ mod px5b_effect_observation_tests {
             removedirectory_id: id(),
             rename_id: id(),
             change_mode_id: id(),
+            read_link_id: id(),
             private_fs_open_id: id(),
             private_fs_open_directory_id: id(),
             private_fs_read_directory_batch_id: id(),
@@ -10032,6 +10110,7 @@ mod px5b_effect_observation_tests {
             op_remove_directory_id: id(),
             op_rename_id: id(),
             op_change_mode_id: id(),
+            op_read_link_id: id(),
             nil_id: id(),
             cons_id: id(),
             mk_file_metadata_id: id(),

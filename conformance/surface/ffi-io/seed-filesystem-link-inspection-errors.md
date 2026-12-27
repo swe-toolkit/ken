@@ -5,12 +5,12 @@ SPEC-LINK-READ-ERROR.
 Format: `../../README.md`.
 Spec: `spec/30-surface/38-ffi-io.md` §1.12; ADR 0017 §4 step 4.
 
-The existing `seed-filesystem-unreadable-link.md` remains unchanged. It covers
-`PermissionDenied` under both policies and retains the final-entry metadata
-controls. The cases here add non-permission error observations; they use an
-intermediate symlink so they do not replace those controls.
+`seed-filesystem-unreadable-link.md` covers `PermissionDenied` under both
+policies and retains the final-entry metadata controls. The cases here add
+non-permission error observations for both intermediate link inspection and
+reading the final link itself.
 
-Run each case through `readFile` with an `FS AFull` rooted at `R`, in the
+Run each case with an `FS AFull` rooted at `R`, in the
 checked interpreter and a native artifact. Run the policy cases under both
 `NoFollow` and `FollowWithinScope`. Observe the returned `FileError` value,
 not only the process exit status.
@@ -75,6 +75,26 @@ not only the process exit status.
 - why: both cases have the same specified `ENOENT` identity, so the fault-site
   witness, not a different public result, establishes that the known-link
   boundary was exercised.
+
+## surface/ffi-io/filesystem-final-link-text-error-propagates
+
+- promise class: durable host-behavior invariant.
+- spec: §1.12 (`read_link`).
+- given: Create `R/link` with text `b"gone"`, where `R/gone` is absent.
+  Call `read_link` on `b"link"` without a suffix. Inject `EIO` or `ENOENT`
+  in separate runs at the host read of the final entry's link text. The
+  fixture records that the error was injected in this final read, not in
+  parent resolution or component type/owner inspection.
+- measured: the final-read witness and the typed public result, including
+  its operation, original operand and cause.
+- expect: `Err` with `MkFileError FileOperation.OpReadLink (Some b"link")`
+  carrying `IOError.Other 5` for `EIO` or `IOError.NotFound` for `ENOENT`.
+  No prefix is returned and no policy denial replaces the injected error.
+- controls: With injection disabled, the same link returns `Ok b"gone"`
+  under either policy. Without injection, `read_link` of the missing name
+  gives `NotFound` but does not reach this final-link fault witness on `link`.
+- why: the typed operation and fault witness distinguish this operation
+  from an error during resolution of an intermediate link.
 
 ## Provenance and evidence boundary
 

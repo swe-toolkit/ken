@@ -4600,6 +4600,7 @@ pub(super) fn static_response_shape_matches(
         | Op::FsAppendFile
         | Op::FsMetadata
         | Op::FsCreateDirectory
+        | Op::FsReadLink
         | Op::FsRemoveFile
         | Op::FsRemoveDirectory
         | Op::FsRename

@@ -609,6 +609,7 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::FsWriteFile
         | ken_host::HostOpV1::FsAppendFile
         | ken_host::HostOpV1::FsMetadata
+        | ken_host::HostOpV1::FsReadLink
         | ken_host::HostOpV1::FsOpenDirectory
         | ken_host::HostOpV1::FsReadDirectoryBatch
         | ken_host::HostOpV1::FsCreateDirectory
@@ -731,6 +732,7 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::FsWriteFile => "FsWriteFile",
         ken_host::HostOpV1::FsAppendFile => "FsAppendFile",
         ken_host::HostOpV1::FsMetadata => "FsMetadata",
+        ken_host::HostOpV1::FsReadLink => "FsReadLink",
         ken_host::HostOpV1::FsOpenDirectory => "FsOpenDirectory",
         ken_host::HostOpV1::FsReadDirectoryBatch => "FsReadDirectoryBatch",
         ken_host::HostOpV1::FsCreateDirectory => "FsCreateDirectory",
@@ -2478,6 +2480,7 @@ proc second (_value : Unit)
             (ken_host::HostOpV1::FsMetadata, 0x0304, "FsMetadata"),
             (ken_host::HostOpV1::FsOpenDirectory, 0x0315, "FsOpenDirectory"),
             (ken_host::HostOpV1::FsReadDirectoryBatch, 0x0316, "FsReadDirectoryBatch"),
+            (ken_host::HostOpV1::FsReadLink, 0x0317, "FsReadLink"),
             (
                 ken_host::HostOpV1::FsCreateDirectory,
                 0x0306,

@@ -516,7 +516,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 75] = [
+    [ken_host::HostOpV1; 76] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -565,6 +565,7 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::FsAppendFile,
     ken_host::HostOpV1::FsMetadata,
     ken_host::HostOpV1::FsOpenDirectory,
+    ken_host::HostOpV1::FsReadLink,
     ken_host::HostOpV1::FsCreateDirectory,
     ken_host::HostOpV1::FsRemoveFile,
     ken_host::HostOpV1::FsRemoveDirectory,
@@ -624,6 +625,7 @@ fn host_effect_seat_contract(
                 | Op::FsAppendFile
                 | Op::FsMetadata
                 | Op::FsOpenDirectory
+                | Op::FsReadLink
                 | Op::FsCreateDirectory
                 | Op::FsRemoveFile
                 | Op::FsRemoveDirectory
@@ -788,6 +790,7 @@ fn host_effect_seat_contract(
         | (Op::FsWriteFile, 0)
         | (Op::FsAppendFile, 0)
         | (Op::FsMetadata, 0)
+        | (Op::FsReadLink, 0)
         | (Op::FsOpenDirectory, 0)
         | (Op::FsCreateDirectory, 0)
         | (Op::FsRemoveFile, 0)
@@ -927,6 +930,7 @@ fn host_effect_seat_contract(
             | Op::FsAppendFile
             | Op::FsMetadata
             | Op::FsOpenDirectory
+            | Op::FsReadLink
             | Op::FsCreateDirectory
             | Op::FsRemoveFile
             | Op::FsRemoveDirectory

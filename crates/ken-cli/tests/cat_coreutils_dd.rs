@@ -164,6 +164,8 @@ struct Row {
     stderr: Out,
     /// What more there is in the folder of the row.
     setup: Option<String>,
+    /// What another program does when the first piece of the input was read and written.
+    meanwhile: Option<String>,
     /// How many octets a file may have, if there is a limit.
     limit: Option<u64>,
     /// Whether the row needs a file system that does not hold a file of 2^63 - 1 octets.
@@ -175,6 +177,8 @@ struct Row {
     exit: i32,
     /// The files that the run makes or changes. All others must stay as they were.
     files: Files,
+    /// A file that is gone after the run.
+    lost: Option<String>,
 }
 
 impl Row {
@@ -192,6 +196,7 @@ impl Row {
             stdout: Out::Kept,
             stderr: Out::Kept,
             setup: None,
+            meanwhile: None,
             limit: None,
             small_files: false,
             clock: 1_000_000_000,
@@ -199,6 +204,7 @@ impl Row {
             errors: Vec::new(),
             exit: 0,
             files: Files::new(),
+            lost: None,
         }
     }
 
@@ -225,14 +231,29 @@ impl Row {
     }
 
     /// The run makes this file, or leaves it so.
-    fn makes(mut self, name: &str, text: &[u8]) -> Row {
-        let entry = Entry::File(0o644, text.to_vec());
+    fn makes(self, name: &str, text: &[u8]) -> Row {
+        self.leaves(name, 0o644, text)
+    }
+
+    fn leaves(mut self, name: &str, mode: u32, text: &[u8]) -> Row {
+        let entry = Entry::File(mode, text.to_vec());
         self.files.insert(name.to_owned(), entry);
+        self
+    }
+
+    /// The file is gone after the run.
+    fn loses(mut self, name: &str) -> Row {
+        self.lost = Some(name.to_owned());
         self
     }
 
     fn with(mut self, setup: &str) -> Row {
         self.setup = Some(setup.to_owned());
+        self
+    }
+
+    fn while_it_runs(mut self, step: &str) -> Row {
+        self.meanwhile = Some(step.to_owned());
         self
     }
 
@@ -306,6 +327,9 @@ fn gnu_rows() -> Vec<Row> {
             "posix" => row.posix = true,
             "clock" => row.clock = text.parse().unwrap(),
             "limit" => row.limit = Some(text.parse().unwrap()),
+            // A stated divergence: the tool cannot tell which it has.
+            "pipe" => {}
+            "meanwhile" => row.meanwhile = Some(text.to_owned()),
             "+" => row.setup = Some(text.to_owned()),
             "in" => match &mut row.stdin {
                 Stdin::Pieces(pieces) => pieces.push(contents(text)),
@@ -412,6 +436,9 @@ struct RowHost {
     clock: u64,
     pieces: Option<std::collections::VecDeque<Vec<u8>>>,
     fails: bool,
+    meanwhile: Option<String>,
+    /// Whether the last read took the rest of a piece.
+    at_a_break: bool,
 }
 
 /// Makes the files of a row, with a command that this file or the fixture spells out. It names files in the
@@ -458,6 +485,11 @@ impl HostHandler for RowHost {
         let Some(pieces) = &mut self.pieces else {
             return self.posix.console_read(stream, limit);
         };
+        if self.at_a_break {
+            if let Some(step) = self.meanwhile.take() {
+                shell(&step, None);
+            }
+        }
         let Some(piece) = pieces.front_mut() else {
             return match self.fails {
                 true => Err(io::Error::from_raw_os_error(libc::EIO)),
@@ -465,7 +497,8 @@ impl HostHandler for RowHost {
             };
         };
         let taken: Vec<u8> = piece.drain(..limit.min(piece.len())).collect();
-        if piece.is_empty() {
+        self.at_a_break = piece.is_empty();
+        if self.at_a_break {
             pieces.pop_front();
         }
         Ok(HostRead::Chunk(taken))
@@ -582,6 +615,10 @@ impl HostHandler for RowHost {
             .fs_rename_at(from_parent, from_leaf, to_parent, to_leaf)
     }
 
+    fn fs_read_link_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<Vec<u8>> {
+        self.posix.fs_read_link_at(parent, leaf)
+    }
+
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()> {
         self.posix.fs_change_mode_at(handle, mode)
     }
@@ -646,6 +683,8 @@ fn run_row(
         clock: row.clock,
         pieces: pieces.map(given),
         fails: matches!(row.stdin, Stdin::Fails(_)),
+        meanwhile: row.meanwhile.clone(),
+        at_a_break: false,
     };
     let seen = ken_cli::run_elaborated_program_effect_observation(
         env,
@@ -849,6 +888,7 @@ fn wait_for(child: libc::pid_t, limit: Duration) {
 fn difference(row: &Row, seen: &Seen) -> Option<String> {
     let mut files = seen.before.clone();
     files.extend(row.files.clone());
+    files.retain(|name, _| row.lost.as_ref() != Some(name));
     let same = seen.exit == Some(row.exit)
         && seen.output == row.output
         && seen.errors == row.errors
@@ -926,6 +966,18 @@ fn records_match_gnu() {
 #[test]
 fn a_write_that_stops_in_a_block_matches_gnu() {
     check_group("a_write_that_stops_in_a_block_matches_gnu", "limit");
+}
+
+/// APP-COREUTILS-DD-APPEND-KEEPS-OTHER-WRITES, AC-1 and AC-3. Promise class: normative
+/// compatibility vector.
+///
+/// MEASURED: `oflag=append` with and without `seek`, `notrunc`, `sparse` and a file that is
+/// there, while another program appends to the file between two reads, or cuts it. CLAIMED:
+/// every write goes to the end that the file has then. THE GAP: the other program works
+/// between two writes. `two_that_append_lose_no_line` has two that write at the same time.
+#[test]
+fn what_others_append_stays_as_with_gnu() {
+    check_group("what_others_append_stays_as_with_gnu", "append");
 }
 
 /// AC-1. Promise class: normative compatibility vector. Standard input whose read fails.
@@ -1087,6 +1139,12 @@ fn each_divergence_is_as_stated() {
         [vec![b'a'; 50_000], vec![b'b'; 50_000]].concat(),
         [vec![b'a'; 50_000], vec![b'b'; 20_000]].concat(),
     );
+    let appends = |meanwhile| {
+        Row::new("", "of=t oflag=append conv=notrunc bs=64")
+            .reads(Stdin::Pieces(vec![b"one\n".to_vec(), b"two\n".to_vec()]))
+            .while_it_runs(meanwhile)
+    };
+    let two = done("0+2", "8 bytes copied, 1 s, 8 B/s\n");
     let large = "100000 bytes (100 kB, 98 KiB) copied, 1 s, 100 kB/s\n";
     let mut rows = vec![
         // GNU prints its own texts.
@@ -1162,6 +1220,43 @@ fn each_divergence_is_as_stated() {
             .reads(pieces())
             .says(&done("0+2", large))
             .makes("o", &all),
+        // GNU goes on with the file that it opened, and gives `two` to `w`.
+        appends("mv t w; echo new >t")
+            .says(&two)
+            .makes("w", b"0123456789ABCDEFGHIJone\n")
+            .makes("t", b"new\ntwo\n"),
+        // GNU goes on with the removed file, so `two` is lost with it.
+        appends("rm t").says(&two).makes("t", b"two\n"),
+        // GNU goes on, since it has the file open.
+        appends("chmod 444 t")
+            .fails("error writing 't': Permission denied")
+            .says("0+2 records in\n0+1 records out\n4 bytes copied, 1 s, 4 B/s\n")
+            .leaves("t", 0o444, b"0123456789ABCDEFGHIJone\n"),
+        // GNU has the file open and waits for the disk. The tool cannot find the file to wait
+        // for: the last block went to the file that had the name.
+        Row::new("", "of=t oflag=append conv=notrunc,fsync bs=64")
+            .reads(Stdin::Pieces(vec![b"one\n".to_vec()]))
+            .while_it_runs("mv t w")
+            .fails("failed to open 't': No such file or directory")
+            .says(&done("0+1", "4 bytes copied, 1 s, 4 B/s\n"))
+            .makes("w", b"0123456789ABCDEFGHIJone\n")
+            .loses("t"),
+        // GNU warns `partial read (2 bytes); suggest iflag=fullblock` here, and not if a file
+        // is standard input. The tool cannot tell which it has.
+        Row::new("", "bs=5 skip=2 iflag=skip_bytes count=1")
+            .reads(Stdin::Pieces(vec![b"abcdefghij".to_vec()]))
+            .says(&done("1+0", "5 bytes copied, 1 s, 5 B/s\n"))
+            .gives(b"cdefg"),
+        // For a pipe GNU names the 2 octets that were left out, and not the short read after it.
+        Row::new("", "bs=3 skip=2B count=2")
+            .reads(Stdin::Pieces(vec![
+                b"ab".to_vec(),
+                b"c".to_vec(),
+                b"defgh".to_vec(),
+            ]))
+            .says("dd: warning: partial read (1 byte); suggest iflag=fullblock\n")
+            .says(&done("1+1", "4 bytes copied, 1 s, 4 B/s\n"))
+            .gives(b"cdef"),
     ];
     // Offsets that the file system does not have; for ext4 those above 2^44 - 4096. GNU
     // moves there, reports that, and exits 1. The tool cannot ask for the limit.
@@ -1280,6 +1375,15 @@ fn blocks_of_a_real_input_match_gnu() {
     for input in [Stdin::File(text.clone(), 0), Stdin::Pipe(text.clone())] {
         let row = |args| Row::new("", args).reads(input.clone());
         let nine = copied("3+0", "9000 bytes (9.0 kB, 8.8 KiB)");
+        if matches!(input, Stdin::File(..)) {
+            // GNU leaves out these octets without a warning; for a pipe it gives one.
+            let five = copied("2+0", "10 bytes");
+            rows.push(
+                row("bs=5 skip=2 iflag=skip_bytes count=2")
+                    .gives(&text[2..12])
+                    .says(&format!("{five}10 B/s\n")),
+            );
+        }
         let three = copied("1+0", "3000 bytes (3.0 kB, 2.9 KiB)");
         rows.push(
             row("bs=3000 count=3")
@@ -1355,6 +1459,87 @@ fn what_is_held_does_not_grow_with_the_file() {
     }
 }
 
+/// Whether all that was written to this pipe has been read.
+fn is_read_empty(input: &std::process::ChildStdin) -> bool {
+    let mut left: libc::c_int = 0;
+    // SAFETY: the descriptor is open, and `left` is a valid out-pointer.
+    let asked = unsafe { libc::ioctl(input.as_raw_fd(), libc::FIONREAD, &mut left) };
+    assert_eq!(asked, 0);
+    left == 0
+}
+
+/// APP-COREUTILS-DD-APPEND-KEEPS-OTHER-WRITES, AC-1. Promise class: durable invariant.
+///
+/// MEASURED: two `ken run` with `oflag=append` on one file. Each has opened the file
+/// and read its first line before either gets the rest, 40 lines, one in each block. CLAIMED: no line of either is
+/// lost, and each keeps its order. THE GAP: how much of the two runs overlaps is up to the
+/// machine; the first line of the later one is over the other's if it is written at a place
+/// that was counted.
+#[test]
+fn two_that_append_lose_no_line() {
+    let (dir, kept) = (folder("/tmp"), tempfile::tempdir_in("/tmp").unwrap());
+    let log = dir.path().join("t");
+    let started = Instant::now();
+    let line = |who: &str, number: usize| format!("{who} writes {number:05}\n");
+    let mut runs = ["one", "two"].map(|who| {
+        let child = Command::new(env!("CARGO_BIN_EXE_ken"))
+            .arg("run")
+            .arg(tool().canonicalize().unwrap())
+            .args(["--", "bs=17", "of=t", "oflag=append", "conv=notrunc"])
+            .args(["iflag=fullblock", "status=none"])
+            .current_dir(dir.path())
+            .env_remove("RUST_MIN_STACK")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(File::create(kept.path().join(who)).unwrap())
+            .spawn()
+            .expect("spawn ken run");
+        (who, child)
+    });
+    for (who, child) in &mut runs {
+        let input = child.stdin.as_mut().unwrap();
+        input.write_all(line(who, 0).as_bytes()).unwrap();
+    }
+    while !runs
+        .iter()
+        .all(|(_, child)| is_read_empty(child.stdin.as_ref().unwrap()))
+    {
+        if started.elapsed() > RUN {
+            runs.iter_mut().for_each(|(_, child)| child.kill().unwrap());
+            panic!("the tool does not read");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for (who, child) in &mut runs {
+        let rest: String = (1..=40).map(|number| line(who, number)).collect();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(rest.as_bytes())
+            .unwrap();
+    }
+    for (who, child) in &mut runs {
+        let errors = || std::fs::read_to_string(kept.path().join(&*who)).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(0), "{}", errors());
+    }
+    eprintln!("two runs: {:?} (watchdog {RUN:?})", started.elapsed());
+    let all = String::from_utf8(std::fs::read(&log).unwrap()).unwrap();
+    let lines = all
+        .strip_prefix("0123456789ABCDEFGHIJ")
+        .expect("the text that was there");
+    for who in ["one", "two"] {
+        let found: Vec<&str> = lines
+            .split_inclusive('\n')
+            .filter(|l| l.starts_with(who))
+            .collect();
+        let sent: Vec<String> = (0..=40).map(|number| line(who, number)).collect();
+        assert_eq!(found, sent, "{all}");
+    }
+    let sent = 2 * 41 * line("one", 0).len();
+    assert_eq!(lines.len(), sent, "{all}");
+}
+
 /// AC-1. Promise class: durable invariant.
 ///
 /// MEASURED: `ken run` itself, with a real pipe, a real clock, its exit code and an
@@ -1379,16 +1564,7 @@ fn ken_run_copies_a_pipe() {
     let mut input = child.stdin.take().unwrap();
     input.write_all(b"abcdef").unwrap();
     // The tool has read the pipe empty before the second text is there.
-    let empty = |input: &std::process::ChildStdin| {
-        let mut left: libc::c_int = 0;
-        // SAFETY: the descriptor is open, and `left` is a valid out-pointer.
-        assert_eq!(
-            unsafe { libc::ioctl(input.as_raw_fd(), libc::FIONREAD, &mut left) },
-            0
-        );
-        left == 0
-    };
-    while !empty(&input) {
+    while !is_read_empty(&input) {
         assert!(started.elapsed() < RUN, "the tool does not read");
         std::thread::sleep(Duration::from_millis(5));
     }
