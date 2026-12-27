@@ -230,8 +230,9 @@ its domain during that evaluation is stuck and raises no runtime fault.
 The two sides of the equation that a `J` moves a value along belong to the
 proof's type. The interpreter evaluates them only to compare them, in the
 same way. Two stuck sides agree only where the same operation is applied to
-agreeing operands; being stuck is no agreement. Sides that cannot be
-compared leave the transport undecided, never the value moved.
+agreeing operands; being stuck is no agreement. If the transport requires
+endpoint comparison and the sides cannot be compared, the transport remains
+undecided rather than returning the moved value.
 A type that has no value does not make its containing value `unknown`.
 A value argument passed alongside a type argument remains strict.
 
