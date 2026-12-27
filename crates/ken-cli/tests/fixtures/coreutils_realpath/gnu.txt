@@ -1,0 +1,2295 @@
+# What GNU realpath 9.7 gave with LC_ALL=C, in the folder <W>, which is top/w in the
+# folder <B>. <w> is <W> without its first slash. The tree comes first.
++ dir d
++ dir d/e
++ dir d/e/f
++ dir x
++ dir shut
++ dir shut/in
++ dir noread
++ dir noread/in
++ dir sp\sace
++ file d/a
++ file d/e/b
++ file shut/in/s
++ file s
++ file q'q
++ file nl\nx
++ link ld d
++ link d/lb e/b
++ link d/up ../x
++ link dang nosuch
++ link dang2 nosuch/deep
++ link ldang dang
++ link loop loop
++ link chain ld/e
++ link abs <W>/d/a
++ link d/out ../../..
++ link d/slash a/
++ link dot .
++ link lshut shut
++ link lsu shut/..
++ link lsd shut/.
++ link las d/a/
++ link lad d/a/.
++ link lds d/
++ link ldd d/.
++ link lns nosuch/
++ link lnd nosuch/.
++ link lnu nosuch/..
++ link lnl nl\nx
++ link one two
++ link two one
++ link inloop loop/x
++ link slow ./dot/slow
++ link root /
++ link updir ..
++ link self <W>
++ link back <W>/../w/d
++ link back2 ../../top/w/d
++ link three.0 three.1
++ link three.1 three.2
++ link three.2 three.0
++ link five.0 five.1
++ link five.1 five.2
++ link five.2 five.3
++ link five.3 five.4
++ link five.4 five.0
++ dir nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn
++ link p1 three.0
++ link p2 p1
++ link p3 p2
++ link p4 p3
++ link p5 p4
++ link p6 p5
++ link p7 p6
++ link p8 p7
++ link p9 p8
++ link p10 p9
++ link p11 p10
++ link p12 p11
++ link p13 p12
++ link p14 p13
++ link p15 p14
++ link p16 p15
++ link p17 p16
++ link p18 p17
++ link p19 p18
++ link p20 p19
++ link p21 p20
++ link p22 p21
++ link p23 p22
++ link p24 p23
++ link p25 p24
++ link l0 d
++ link l1 l0
++ link l2 l1
++ link l3 l2
++ link l4 l3
++ link l5 l4
++ link l6 l5
++ link l7 l6
++ link l8 l7
++ link l9 l8
++ link l10 l9
++ link l11 l10
++ link l12 l11
++ link l13 l12
++ link l14 l13
++ link l15 l14
++ link l16 l15
++ link l17 l16
++ link l18 l17
++ link l19 l18
++ link l20 l19
++ link l21 l20
++ link l22 l21
++ link l23 l22
++ link l24 l23
++ link l25 l24
++ link l26 l25
++ link l27 l26
++ link l28 l27
++ link l29 l28
++ link l30 l29
++ link l31 l30
++ link l32 l31
++ link l33 l32
++ link l34 l33
++ link l35 l34
++ link l36 l35
++ link l37 l36
++ link l38 l37
++ link l39 l38
++ link l40 l39
++ link l41 l40
++ link l42 l41
++ link l43 l42
++ link l44 l43
++ link l45 l44
++ link l46 l45
++ link l47 l46
++ link l48 l47
++ link l49 l48
++ link l50 l49
++ link l51 l50
++ link l52 l51
++ link l53 l52
++ link l54 l53
++ link l55 l54
++ link l56 l55
++ link l57 l56
++ link l58 l57
++ link l59 l58
++ link l60 l59
++ link m1 d
++ link m2 m1
++ link m3 m2
++ link m4 m3
++ link m5 m4
++ link m6 m5
++ link m7 m6
++ link m8 m7
++ link m9 m8
++ link m10 m9
++ link m11 m10
++ link m12 m11
++ link m13 m12
++ link m14 m13
++ link m15 m14
++ link m16 m15
++ link m17 m16
++ link m18 m17
++ link m19 m18
++ link m20 m19
++ link m21 m20
++ link m22 m21
++ link m23 m22
++ link m24 m23
++ link m25 m24
++ link m26 m25
++ link m27 m26
++ link m28 m27
++ link m29 m28
++ link m30 m29
++ link m31 m30
++ link m32 m31
++ link m33 m32
++ link m34 m33
++ link m35 m34
++ link m36 m35
++ link m37 m36
++ link m38 m37
++ link m39 m38
++ link m40 m39
++ link m41 m40
++ link m42 m41
++ link m43 m42
++ link m44 m43
++ link m45 m44
++ link m46 m45
++ link m47 m46
++ link m48 m47
++ link m49 m48
++ link m50 m49
++ link m51 m50
++ link m52 m51
++ link m53 m52
++ link m54 m53
++ link m55 m54
++ link m56 m55
++ link m57 m56
++ link m58 m57
++ link m59 m58
++ link m60 m59
++ link m61 m60
++ link m62 m61
++ link m63 m62
++ link m64 m63
++ link m65 m64
++ link m66 m65
++ link m67 m66
++ link m68 m67
++ link m69 m68
++ link m70 m69
++ link m71 m70
++ link m72 m71
++ link m73 m72
++ link m74 m73
++ link m75 m74
++ link m76 m75
++ link m77 m76
++ link m78 m77
++ link m79 m78
++ link m80 m79
++ link m81 m80
++ link m82 m81
++ link m83 m82
++ link m84 m83
++ link m85 m84
++ link m86 m85
++ link m87 m86
++ link m88 m87
++ link m89 m88
++ link m90 m89
++ link m91 m90
++ link m92 m91
++ link m93 m92
++ link m94 m93
++ link m95 m94
++ link m96 m95
++ link m97 m96
++ link m98 m97
++ link m99 m98
++ link m100 m99
++ link m101 m100
++ link m102 m101
++ link m103 m102
++ link m104 m103
++ link m105 m104
++ link m106 m105
++ link m107 m106
++ link m108 m107
++ link m109 m108
++ link m110 m109
++ link m111 m110
++ link m112 m111
++ link m113 m112
++ link m114 m113
++ link m115 m114
++ link m116 m115
++ link m117 m116
++ link m118 m117
++ link m119 m118
++ link m120 m119
++ link m121 m120
++ link m122 m121
++ link m123 m122
++ link m124 m123
++ link m125 m124
++ link m126 m125
++ link m127 m126
++ link m128 m127
++ link m129 m128
++ link m130 m129
++ link m131 m130
++ link m132 m131
++ link m133 m132
++ link m134 m133
++ link m135 m134
++ link m136 m135
++ link m137 m136
++ link m138 m137
++ link m139 m138
++ link m140 m139
++ link m141 m140
++ link m142 m141
++ link m143 m142
++ link m144 m143
++ link m145 m144
++ link m146 m145
++ link m147 m146
++ link m148 m147
++ link m149 m148
++ link m150 m149
++ link m151 m150
++ link m152 m151
++ link m153 m152
++ link m154 m153
++ link m155 m154
++ link m156 m155
++ link m157 m156
++ link m158 m157
++ link m159 m158
++ link m160 m159
++ link m161 m160
++ link m162 m161
++ link m163 m162
++ link m164 m163
++ link m165 m164
++ link m166 m165
++ link m167 m166
++ link m168 m167
++ link m169 m168
++ link m170 m169
++ link m171 m170
++ link m172 m171
++ link m173 m172
++ link m174 m173
++ link m175 m174
++ link m176 m175
++ link m177 m176
++ link m178 m177
++ link m179 m178
++ link m180 m179
++ link m181 m180
++ link m182 m181
++ link m183 m182
++ link m184 m183
++ link m185 m184
++ link m186 m185
++ link m187 m186
++ link m188 m187
++ link m189 m188
++ link m190 m189
++ link m191 m190
++ link m192 m191
++ link m193 m192
++ link m194 m193
++ link m195 m194
++ link m196 m195
++ link m197 m196
++ link m198 m197
++ link m199 m198
++ link m200 m199
++ link m201 m200
++ link m202 m201
++ link m203 m202
++ link m204 m203
++ link m205 m204
++ link m206 m205
++ link m207 m206
++ link m208 m207
++ link m209 m208
++ link m210 m209
++ link m211 m210
++ link m212 m211
++ link m213 m212
++ link m214 m213
++ link m215 m214
++ link m216 m215
++ link m217 m216
++ link m218 m217
++ link m219 m218
++ link m220 m219
++ link m221 m220
++ link m222 m221
++ link m223 m222
++ link m224 m223
++ link m225 m224
++ link m226 m225
++ link m227 m226
++ link m228 m227
++ link m229 m228
++ link m230 m229
++ link m231 m230
++ link m232 m231
++ link m233 m232
++ link m234 m233
++ link m235 m234
++ link m236 m235
++ link m237 m236
++ link m238 m237
++ link m239 m238
++ link m240 m239
++ link m241 m240
++ link m242 m241
++ link m243 m242
++ link m244 m243
++ link m245 m244
++ link m246 m245
++ link m247 m246
++ link m248 m247
++ link m249 m248
++ link m250 m249
++ link m251 m250
++ link m252 m251
++ link m253 m252
++ link m254 m253
++ link m255 m254
++ link m256 m255
++ link m257 m256
++ link m258 m257
++ link m259 m258
++ link m260 m259
++ link m261 m260
++ link m262 m261
++ link m263 m262
++ link m264 m263
++ link m265 m264
++ link m266 m265
++ link m267 m266
++ link m268 m267
++ link m269 m268
++ link m270 m269
++ link m271 m270
++ link m272 m271
++ link m273 m272
++ link m274 m273
++ link m275 m274
++ link m276 m275
++ link m277 m276
++ link m278 m277
++ link m279 m278
++ link m280 m279
++ link m281 m280
++ link m282 m281
++ link m283 m282
++ link m284 m283
++ link m285 m284
++ link m286 m285
++ link m287 m286
++ link m288 m287
++ link m289 m288
++ link m290 m289
++ link m291 m290
++ link m292 m291
++ link m293 m292
++ link m294 m293
++ link m295 m294
++ link m296 m295
++ link m297 m296
++ link m298 m297
++ link m299 m298
++ link m300 m299
++ mode shut 0
++ mode noread 311
+== paths
+$ d/a
+out <W>/d/a\n
+exit 0
+$ .
+out <W>\n
+exit 0
+$ ""
+! realpath: '': No such file or directory
+exit 1
+$ d/e/..
+out <W>/d\n
+exit 0
+$ ld
+out <W>/d\n
+exit 0
+$ ld/e/b
+out <W>/d/e/b\n
+exit 0
+$ d/lb
+out <W>/d/e/b\n
+exit 0
+$ d/up
+out <W>/x\n
+exit 0
+$ dang
+out <W>/nosuch\n
+exit 0
+$ dang2
+! realpath: dang2: No such file or directory
+exit 1
+$ loop
+! realpath: loop: Too many levels of symbolic links
+exit 1
+$ chain
+out <W>/d/e\n
+exit 0
+$ chain/..
+out <W>/d\n
+exit 0
+$ abs
+out <W>/d/a\n
+exit 0
+$ d/out
+out <B>\n
+exit 0
+$ d/slash
+! realpath: d/slash: Not a directory
+exit 1
+$ dot/dot/d
+out <W>/d\n
+exit 0
+$ d/a/
+! realpath: d/a/: Not a directory
+exit 1
+$ d/a/.
+! realpath: d/a/.: Not a directory
+exit 1
+$ d/a/..
+! realpath: d/a/..: Not a directory
+exit 1
+$ nosuch
+out <W>/nosuch\n
+exit 0
+$ nosuch/
+out <W>/nosuch\n
+exit 0
+$ nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ nosuch/..
+! realpath: nosuch/..: No such file or directory
+exit 1
+$ d//e///b
+out <W>/d/e/b\n
+exit 0
+$ ./d/./e
+out <W>/d/e\n
+exit 0
+$ shut/in/s
+! realpath: shut/in/s: Permission denied
+exit 1
+$ shut/nosuch
+! realpath: shut/nosuch: Permission denied
+exit 1
+$ shut
+out <W>/shut\n
+exit 0
+$ nl\nx
+out <W>/nl\nx\n
+exit 0
+$ ../
+out <B>/top\n
+exit 0
+$ /
+out /\n
+exit 0
+$ //
+out /\n
+exit 0
+$ /..
+out /\n
+exit 0
+$ <W>/d/a
+out <W>/d/a\n
+exit 0
+$ <B>
+out <B>\n
+exit 0
+$ <B>/top/w/ld
+out <W>/d\n
+exit 0
+$ ../w/d
+out <W>/d\n
+exit 0
+$ ../../top/w/d/lb
+out <W>/d/e/b\n
+exit 0
+$ root
+out /\n
+exit 0
+$ updir
+out <B>/top\n
+exit 0
+$ updir/w/ld
+out <W>/d\n
+exit 0
+$ self
+out <W>\n
+exit 0
+$ self/self/d/lb
+out <W>/d/e/b\n
+exit 0
+$ back
+out <W>/d\n
+exit 0
+$ back2/a
+out <W>/d/a\n
+exit 0
+$ <W>//d/../ld/e/.
+out <W>/d/e\n
+exit 0
+$ ld/../ld/../d/up/.
+out <W>/x\n
+exit 0
+$ d/out/.
+out <B>\n
+exit 0
+$ lnl
+out <W>/nl\nx\n
+exit 0
+$ d/a d/e/b
+out <W>/d/a\n<W>/d/e/b\n
+exit 0
+$ nosuch/x d/a
+out <W>/d/a\n
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ d nosuch/x x "" d/a/ ld
+out <W>/d\n<W>/x\n<W>/d\n
+! realpath: nosuch/x: No such file or directory
+! realpath: '': No such file or directory
+! realpath: d/a/: Not a directory
+exit 1
+$ d/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+! realpath: d/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: File name too long
+exit 1
+$ d/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+out <W>/d/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n
+exit 0
+$ nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn/../d
+out <W>/d\n
+exit 0
+== physical
+$ -P d/a
+out <W>/d/a\n
+exit 0
+$ -P ld
+out <W>/d\n
+exit 0
+$ -P ld/e/..
+out <W>/d\n
+exit 0
+$ -P dang
+out <W>/nosuch\n
+exit 0
+$ -P dang2
+! realpath: dang2: No such file or directory
+exit 1
+$ -P loop
+! realpath: loop: Too many levels of symbolic links
+exit 1
+$ -P nosuch
+out <W>/nosuch\n
+exit 0
+$ -P nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -P d/a/
+! realpath: d/a/: Not a directory
+exit 1
+$ -P d/a/x
+! realpath: d/a/x: Not a directory
+exit 1
+$ -P d/a/..
+! realpath: d/a/..: Not a directory
+exit 1
+$ -P shut/in/s
+! realpath: shut/in/s: Permission denied
+exit 1
+$ -P nosuch/../d
+! realpath: nosuch/../d: No such file or directory
+exit 1
+$ -P chain/..
+out <W>/d\n
+exit 0
+$ -P d/up/..
+out <W>\n
+exit 0
+$ -P nosuch// shut/ shut/. shut/.. shut/../d shut/./.. lshut lshut/ lshut/. lshut/.. lsu lsu/d
+out <W>/nosuch\n<W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>\n<W>/shut\n<W>/shut\n<W>/shut\n<W>\n<W>\n<W>/d\n
+exit 0
+$ -P lsd lds lds/ ldd ldd/a lns dang/ ldang ldang/ root updir updir/.
+out <W>/shut\n<W>/d\n<W>/d\n<W>/d\n<W>/d/a\n<W>/nosuch\n<W>/nosuch\n<W>/nosuch\n<W>/nosuch\n/\n<B>/top\n<B>/top\n
+exit 0
+$ -P self self/d back back2 noread noread/. noread/in noread/.. d/up/nosuch abs lnl d/out
+out <W>\n<W>/d\n<W>/d\n<W>/d\n<W>/noread\n<W>/noread\n<W>/noread/in\n<W>\n<W>/x/nosuch\n<W>/d/a\n<W>/nl\nx\n<B>\n
+exit 0
+$ -P dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d ././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././d yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy l39 l40 l39/a l41/a l41/..
+out <W>/d\n<W>/d\n<W>/d\n<W>/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n<W>/d\n<W>/d\n<W>/d/a\n<W>/d/a\n<W>\n
+exit 0
+$ -P nosuch/. nosuch/./ nosuch/x/ nosuch/x/. nosuch/x/.. d/a/./ d/lb/ d/lb/. d/lb/.. las lad lns/x
+! realpath: nosuch/.: No such file or directory
+! realpath: nosuch/./: No such file or directory
+! realpath: nosuch/x/: No such file or directory
+! realpath: nosuch/x/.: No such file or directory
+! realpath: nosuch/x/..: No such file or directory
+! realpath: d/a/./: Not a directory
+! realpath: d/lb/: Not a directory
+! realpath: d/lb/.: Not a directory
+! realpath: d/lb/..: Not a directory
+! realpath: las: Not a directory
+! realpath: lad: Not a directory
+! realpath: lns/x: No such file or directory
+exit 1
+$ -P lnd lnu dang/. dang/.. dang/x dang2/ ldang/x loop/ loop/. loop/.. loop/x one
+! realpath: lnd: No such file or directory
+! realpath: lnu: No such file or directory
+! realpath: dang/.: No such file or directory
+! realpath: dang/..: No such file or directory
+! realpath: dang/x: No such file or directory
+! realpath: dang2/: No such file or directory
+! realpath: ldang/x: No such file or directory
+! realpath: loop/: Too many levels of symbolic links
+! realpath: loop/.: Too many levels of symbolic links
+! realpath: loop/..: Too many levels of symbolic links
+! realpath: loop/x: Too many levels of symbolic links
+! realpath: one: Too many levels of symbolic links
+exit 1
+$ -P one/x inloop s/nosuch s/../nosuch x/nosuch/. d/slash nosuch/../nosuch/../nosuch/../d yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy d/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/x yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/.. nosuch/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+! realpath: one/x: Too many levels of symbolic links
+! realpath: inloop: Too many levels of symbolic links
+! realpath: s/nosuch: Not a directory
+! realpath: s/../nosuch: Not a directory
+! realpath: x/nosuch/.: No such file or directory
+! realpath: d/slash: Not a directory
+! realpath: nosuch/../nosuch/../nosuch/../d: No such file or directory
+! realpath: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: File name too long
+! realpath: d/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/x: File name too long
+! realpath: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/..: File name too long
+! realpath: nosuch/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: No such file or directory
+exit 1
+== existing
+$ -e d/a
+out <W>/d/a\n
+exit 0
+$ -e ld
+out <W>/d\n
+exit 0
+$ -e ld/e/..
+out <W>/d\n
+exit 0
+$ -e dang
+! realpath: dang: No such file or directory
+exit 1
+$ -e dang2
+! realpath: dang2: No such file or directory
+exit 1
+$ -e loop
+! realpath: loop: Too many levels of symbolic links
+exit 1
+$ -e nosuch
+! realpath: nosuch: No such file or directory
+exit 1
+$ -e nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -e d/a/
+! realpath: d/a/: Not a directory
+exit 1
+$ -e d/a/x
+! realpath: d/a/x: Not a directory
+exit 1
+$ -e d/a/..
+! realpath: d/a/..: Not a directory
+exit 1
+$ -e shut/in/s
+! realpath: shut/in/s: Permission denied
+exit 1
+$ -e nosuch/../d
+! realpath: nosuch/../d: No such file or directory
+exit 1
+$ -e chain/..
+out <W>/d\n
+exit 0
+$ -e d/up/..
+out <W>\n
+exit 0
+$ -e shut/ shut/. shut/.. shut/../d shut/./.. lshut lshut/ lshut/. lshut/.. lsu lsu/d lsd
+out <W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>\n<W>/shut\n<W>/shut\n<W>/shut\n<W>\n<W>\n<W>/d\n<W>/shut\n
+exit 0
+$ -e lds lds/ ldd ldd/a root updir updir/. self self/d back back2 noread
+out <W>/d\n<W>/d\n<W>/d\n<W>/d/a\n/\n<B>/top\n<B>/top\n<W>\n<W>/d\n<W>/d\n<W>/d\n<W>/noread\n
+exit 0
+$ -e noread/. noread/in noread/.. abs lnl d/out dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d ././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././d
+out <W>/noread\n<W>/noread/in\n<W>\n<W>/d/a\n<W>/nl\nx\n<B>\n<W>/d\n<W>/d\n<W>/d\n
+exit 0
+$ -e nosuch/. nosuch/./ nosuch// nosuch/x/ nosuch/x/. nosuch/x/.. d/a/./ d/lb/ d/lb/. d/lb/.. las lad
+! realpath: nosuch/.: No such file or directory
+! realpath: nosuch/./: No such file or directory
+! realpath: nosuch//: No such file or directory
+! realpath: nosuch/x/: No such file or directory
+! realpath: nosuch/x/.: No such file or directory
+! realpath: nosuch/x/..: No such file or directory
+! realpath: d/a/./: Not a directory
+! realpath: d/lb/: Not a directory
+! realpath: d/lb/.: Not a directory
+! realpath: d/lb/..: Not a directory
+! realpath: las: Not a directory
+! realpath: lad: Not a directory
+exit 1
+$ -e lns lns/x lnd lnu dang/ dang/. dang/.. dang/x dang2/ ldang ldang/ ldang/x
+! realpath: lns: No such file or directory
+! realpath: lns/x: No such file or directory
+! realpath: lnd: No such file or directory
+! realpath: lnu: No such file or directory
+! realpath: dang/: No such file or directory
+! realpath: dang/.: No such file or directory
+! realpath: dang/..: No such file or directory
+! realpath: dang/x: No such file or directory
+! realpath: dang2/: No such file or directory
+! realpath: ldang: No such file or directory
+! realpath: ldang/: No such file or directory
+! realpath: ldang/x: No such file or directory
+exit 1
+$ -e loop/ loop/. loop/.. loop/x one one/x inloop s/nosuch s/../nosuch d/up/nosuch x/nosuch/. d/slash
+! realpath: loop/: Too many levels of symbolic links
+! realpath: loop/.: Too many levels of symbolic links
+! realpath: loop/..: Too many levels of symbolic links
+! realpath: loop/x: Too many levels of symbolic links
+! realpath: one: Too many levels of symbolic links
+! realpath: one/x: Too many levels of symbolic links
+! realpath: inloop: Too many levels of symbolic links
+! realpath: s/nosuch: Not a directory
+! realpath: s/../nosuch: Not a directory
+! realpath: d/up/nosuch: No such file or directory
+! realpath: x/nosuch/.: No such file or directory
+! realpath: d/slash: Not a directory
+exit 1
+$ -e nosuch/../nosuch/../nosuch/../d
+! realpath: nosuch/../nosuch/../nosuch/../d: No such file or directory
+exit 1
+== missing
+$ -m d/a
+out <W>/d/a\n
+exit 0
+$ -m ld
+out <W>/d\n
+exit 0
+$ -m ld/e/..
+out <W>/d\n
+exit 0
+$ -m dang
+out <W>/nosuch\n
+exit 0
+$ -m dang2
+out <W>/nosuch/deep\n
+exit 0
+$ -m loop
+out <W>/loop\n
+exit 0
+$ -m nosuch
+out <W>/nosuch\n
+exit 0
+$ -m nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ -m d/a/
+out <W>/d/a\n
+exit 0
+$ -m d/a/x
+out <W>/d/a/x\n
+exit 0
+$ -m d/a/..
+out <W>/d\n
+exit 0
+$ -m shut/in/s
+out <W>/shut/in/s\n
+exit 0
+$ -m nosuch/../d
+out <W>/d\n
+exit 0
+$ -m chain/..
+out <W>/d\n
+exit 0
+$ -m d/up/..
+out <W>\n
+exit 0
+$ -m nosuch/. nosuch/./ nosuch// nosuch/x/ nosuch/x/. nosuch/x/.. shut/ shut/. shut/.. shut/../d shut/./.. lshut
+out <W>/nosuch\n<W>/nosuch\n<W>/nosuch\n<W>/nosuch/x\n<W>/nosuch/x\n<W>/nosuch\n<W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>\n<W>/shut\n
+exit 0
+$ -m lshut/ lshut/. lshut/.. lsu lsu/d lsd d/a/./ d/lb/ d/lb/. d/lb/.. las lad
+out <W>/shut\n<W>/shut\n<W>\n<W>\n<W>/d\n<W>/shut\n<W>/d/a\n<W>/d/e/b\n<W>/d/e/b\n<W>/d/e\n<W>/d/a\n<W>/d/a\n
+exit 0
+$ -m lds lds/ ldd ldd/a lns lns/x lnd lnu dang/ dang/. dang/.. dang/x
+out <W>/d\n<W>/d\n<W>/d\n<W>/d/a\n<W>/nosuch\n<W>/nosuch/x\n<W>/nosuch\n<W>\n<W>/nosuch\n<W>/nosuch\n<W>\n<W>/nosuch/x\n
+exit 0
+$ -m dang2/ ldang ldang/ ldang/x loop/ loop/. loop/.. loop/x one one/x inloop root
+out <W>/nosuch/deep\n<W>/nosuch\n<W>/nosuch\n<W>/nosuch/x\n<W>/loop\n<W>/loop\n<W>\n<W>/loop/x\n<W>/one\n<W>/one/x\n<W>/loop/x\n/\n
+exit 0
+$ -m updir updir/. self self/d back back2 noread noread/. noread/in noread/.. s/nosuch s/../nosuch
+out <B>/top\n<B>/top\n<W>\n<W>/d\n<W>/d\n<W>/d\n<W>/noread\n<W>/noread\n<W>/noread/in\n<W>\n<W>/s/nosuch\n<W>/nosuch\n
+exit 0
+$ -m d/up/nosuch x/nosuch/. abs lnl d/slash d/out dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d ././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././d nosuch/../nosuch/../nosuch/../d yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+out <W>/x/nosuch\n<W>/x/nosuch\n<W>/d/a\n<W>/nl\nx\n<W>/d/a\n<B>\n<W>/d\n<W>/d\n<W>/d\n<W>/d\n<W>/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n<W>/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n
+exit 0
+$ -m d/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/x yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/.. nosuch/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+out <W>/d/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/x\n<W>\n<W>/nosuch/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n
+exit 0
+== kept
+$ -s d/a
+out <W>/d/a\n
+exit 0
+$ -s ld
+out <W>/ld\n
+exit 0
+$ -s ld/e/..
+out <W>/ld\n
+exit 0
+$ -s dang
+out <W>/dang\n
+exit 0
+$ -s dang2
+out <W>/dang2\n
+exit 0
+$ -s loop
+! realpath: loop: Too many levels of symbolic links
+exit 1
+$ -s nosuch
+out <W>/nosuch\n
+exit 0
+$ -s nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ -s d/a/
+! realpath: d/a/: Not a directory
+exit 1
+$ -s d/a/x
+! realpath: d/a/x: Not a directory
+exit 1
+$ -s d/a/..
+! realpath: d/a/..: Not a directory
+exit 1
+$ -s shut/in/s
+! realpath: shut/in/s: Permission denied
+exit 1
+$ -s nosuch/../d
+! realpath: nosuch/../d: No such file or directory
+exit 1
+$ -s chain/..
+out <W>\n
+exit 0
+$ -s d/up/..
+out <W>/d\n
+exit 0
+$ -s nosuch// nosuch/x/ shut/ shut/. shut/.. shut/../d shut/./.. lshut lshut/ lshut/. lshut/.. lds
+out <W>/nosuch\n<W>/nosuch/x\n<W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>\n<W>/lshut\n<W>/lshut\n<W>/lshut\n<W>\n<W>/lds\n
+exit 0
+$ -s lds/ ldd ldd/a lns lns/x lnd lnu dang/ dang/x dang2/ ldang ldang/
+out <W>/lds\n<W>/ldd\n<W>/ldd/a\n<W>/lns\n<W>/lns/x\n<W>/lnd\n<W>/lnu\n<W>/dang\n<W>/dang/x\n<W>/dang2\n<W>/ldang\n<W>/ldang\n
+exit 0
+$ -s ldang/x root updir updir/. self self/d back back2 noread noread/. noread/in noread/..
+out <W>/ldang/x\n<W>/root\n<W>/updir\n<W>/updir\n<W>/self\n<W>/self/d\n<W>/back\n<W>/back2\n<W>/noread\n<W>/noread\n<W>/noread/in\n<W>\n
+exit 0
+$ -s d/up/nosuch abs lnl d/out dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d ././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././d yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy nosuch/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy l39 l39/a
+out <W>/d/up/nosuch\n<W>/abs\n<W>/lnl\n<W>/d/out\n<W>/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d\n<W>/d\n<W>/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n<W>/nosuch/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n<W>/l39\n<W>/l39/a\n
+exit 0
+$ -s nosuch/. nosuch/./ nosuch/x/. nosuch/x/.. lsu lsu/d lsd d/a/./ d/lb/ d/lb/. d/lb/.. las
+! realpath: nosuch/.: No such file or directory
+! realpath: nosuch/./: No such file or directory
+! realpath: nosuch/x/.: No such file or directory
+! realpath: nosuch/x/..: No such file or directory
+! realpath: lsu: Permission denied
+! realpath: lsu/d: Permission denied
+! realpath: lsd: Permission denied
+! realpath: d/a/./: Not a directory
+! realpath: d/lb/: Not a directory
+! realpath: d/lb/.: Not a directory
+! realpath: d/lb/..: Not a directory
+! realpath: las: Not a directory
+exit 1
+$ -s lad dang/. dang/.. loop/ loop/. loop/.. loop/x one one/x inloop s/nosuch s/../nosuch
+! realpath: lad: Not a directory
+! realpath: dang/.: No such file or directory
+! realpath: dang/..: No such file or directory
+! realpath: loop/: Too many levels of symbolic links
+! realpath: loop/.: Too many levels of symbolic links
+! realpath: loop/..: Too many levels of symbolic links
+! realpath: loop/x: Too many levels of symbolic links
+! realpath: one: Too many levels of symbolic links
+! realpath: one/x: Too many levels of symbolic links
+! realpath: inloop: Too many levels of symbolic links
+! realpath: s/nosuch: Not a directory
+! realpath: s/../nosuch: Not a directory
+exit 1
+$ -s x/nosuch/. d/slash dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d nosuch/../nosuch/../nosuch/../d yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy d/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/x yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/.. l40 l41/a l41/..
+! realpath: x/nosuch/.: No such file or directory
+! realpath: d/slash: Not a directory
+! realpath: dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d: Too many levels of symbolic links
+! realpath: nosuch/../nosuch/../nosuch/../d: No such file or directory
+! realpath: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: File name too long
+! realpath: d/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/x: File name too long
+! realpath: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/..: File name too long
+! realpath: l40: Too many levels of symbolic links
+! realpath: l41/a: Too many levels of symbolic links
+! realpath: l41/..: Too many levels of symbolic links
+exit 1
+== logical
+$ -L d/a
+out <W>/d/a\n
+exit 0
+$ -L ld
+out <W>/d\n
+exit 0
+$ -L ld/e/..
+out <W>/d\n
+exit 0
+$ -L dang
+out <W>/nosuch\n
+exit 0
+$ -L dang2
+! realpath: dang2: No such file or directory
+exit 1
+$ -L loop
+! realpath: loop: Too many levels of symbolic links
+exit 1
+$ -L nosuch
+out <W>/nosuch\n
+exit 0
+$ -L nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -L d/a/
+! realpath: d/a/: Not a directory
+exit 1
+$ -L d/a/x
+! realpath: d/a/x: Not a directory
+exit 1
+$ -L d/a/..
+! realpath: d/a/..: Not a directory
+exit 1
+$ -L shut/in/s
+! realpath: shut/in/s: Permission denied
+exit 1
+$ -L nosuch/../d
+! realpath: nosuch/../d: No such file or directory
+exit 1
+$ -L chain/..
+out <W>\n
+exit 0
+$ -L d/up/..
+out <W>/d\n
+exit 0
+$ -L nosuch// shut/ shut/. shut/.. shut/../d shut/./.. lshut lshut/ lshut/. lshut/.. lds lds/
+out <W>/nosuch\n<W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>\n<W>/shut\n<W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>/d\n
+exit 0
+$ -L ldd ldd/a lns dang/ ldang ldang/ root updir updir/. self self/d back
+out <W>/d\n<W>/d/a\n<W>/nosuch\n<W>/nosuch\n<W>/nosuch\n<W>/nosuch\n/\n<B>/top\n<B>/top\n<W>\n<W>/d\n<W>/d\n
+exit 0
+$ -L back2 noread noread/. noread/in noread/.. d/up/nosuch abs lnl d/out dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d ././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././d l39
+out <W>/d\n<W>/noread\n<W>/noread\n<W>/noread/in\n<W>\n<W>/x/nosuch\n<W>/d/a\n<W>/nl\nx\n<B>\n<W>/d\n<W>/d\n<W>/d\n
+exit 0
+$ -L l39/a
+out <W>/d/a\n
+exit 0
+$ -L nosuch/. nosuch/./ nosuch/x/ nosuch/x/. nosuch/x/.. lsu lsu/d lsd d/a/./ d/lb/ d/lb/. d/lb/..
+! realpath: nosuch/.: No such file or directory
+! realpath: nosuch/./: No such file or directory
+! realpath: nosuch/x/: No such file or directory
+! realpath: nosuch/x/.: No such file or directory
+! realpath: nosuch/x/..: No such file or directory
+! realpath: lsu: Permission denied
+! realpath: lsu/d: Permission denied
+! realpath: lsd: Permission denied
+! realpath: d/a/./: Not a directory
+! realpath: d/lb/: Not a directory
+! realpath: d/lb/.: Not a directory
+! realpath: d/lb/..: Not a directory
+exit 1
+$ -L las lad lns/x lnd lnu dang/. dang/.. dang/x dang2/ ldang/x loop/ loop/.
+! realpath: las: Not a directory
+! realpath: lad: Not a directory
+! realpath: lns/x: No such file or directory
+! realpath: lnd: No such file or directory
+! realpath: lnu: No such file or directory
+! realpath: dang/.: No such file or directory
+! realpath: dang/..: No such file or directory
+! realpath: dang/x: No such file or directory
+! realpath: dang2/: No such file or directory
+! realpath: ldang/x: No such file or directory
+! realpath: loop/: Too many levels of symbolic links
+! realpath: loop/.: Too many levels of symbolic links
+exit 1
+$ -L loop/.. loop/x one one/x inloop s/nosuch s/../nosuch x/nosuch/. d/slash dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d nosuch/../nosuch/../nosuch/../d l40
+! realpath: loop/..: Too many levels of symbolic links
+! realpath: loop/x: Too many levels of symbolic links
+! realpath: one: Too many levels of symbolic links
+! realpath: one/x: Too many levels of symbolic links
+! realpath: inloop: Too many levels of symbolic links
+! realpath: s/nosuch: Not a directory
+! realpath: s/../nosuch: Not a directory
+! realpath: x/nosuch/.: No such file or directory
+! realpath: d/slash: Not a directory
+! realpath: dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d: Too many levels of symbolic links
+! realpath: nosuch/../nosuch/../nosuch/../d: No such file or directory
+! realpath: l40: Too many levels of symbolic links
+exit 1
+$ -L l41/a l41/..
+! realpath: l41/a: Too many levels of symbolic links
+! realpath: l41/..: Too many levels of symbolic links
+exit 1
+== kept existing
+$ -es d/a
+out <W>/d/a\n
+exit 0
+$ -es ld
+out <W>/ld\n
+exit 0
+$ -es ld/e/..
+out <W>/ld\n
+exit 0
+$ -es dang
+! realpath: dang: No such file or directory
+exit 1
+$ -es dang2
+! realpath: dang2: No such file or directory
+exit 1
+$ -es loop
+! realpath: loop: Too many levels of symbolic links
+exit 1
+$ -es nosuch
+! realpath: nosuch: No such file or directory
+exit 1
+$ -es nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -es d/a/
+! realpath: d/a/: Not a directory
+exit 1
+$ -es d/a/x
+! realpath: d/a/x: Not a directory
+exit 1
+$ -es d/a/..
+! realpath: d/a/..: Not a directory
+exit 1
+$ -es shut/in/s
+! realpath: shut/in/s: Permission denied
+exit 1
+$ -es nosuch/../d
+! realpath: nosuch/../d: No such file or directory
+exit 1
+$ -es chain/..
+out <W>\n
+exit 0
+$ -es d/up/..
+out <W>/d\n
+exit 0
+$ -es shut/ shut/. shut/.. shut/../d shut/./.. lshut lshut/ lshut/. lshut/.. lds lds/ ldd
+out <W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>\n<W>/lshut\n<W>/lshut\n<W>/lshut\n<W>\n<W>/lds\n<W>/lds\n<W>/ldd\n
+exit 0
+$ -es ldd/a root updir updir/. self self/d back back2 noread noread/. noread/in noread/..
+out <W>/ldd/a\n<W>/root\n<W>/updir\n<W>/updir\n<W>/self\n<W>/self/d\n<W>/back\n<W>/back2\n<W>/noread\n<W>/noread\n<W>/noread/in\n<W>\n
+exit 0
+$ -es abs lnl d/out dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d ././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././d
+out <W>/abs\n<W>/lnl\n<W>/d/out\n<W>/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d\n<W>/d\n
+exit 0
+$ -es nosuch/. nosuch/./ nosuch// nosuch/x/ nosuch/x/. nosuch/x/.. lsu lsu/d lsd d/a/./ d/lb/ d/lb/.
+! realpath: nosuch/.: No such file or directory
+! realpath: nosuch/./: No such file or directory
+! realpath: nosuch//: No such file or directory
+! realpath: nosuch/x/: No such file or directory
+! realpath: nosuch/x/.: No such file or directory
+! realpath: nosuch/x/..: No such file or directory
+! realpath: lsu: Permission denied
+! realpath: lsu/d: Permission denied
+! realpath: lsd: Permission denied
+! realpath: d/a/./: Not a directory
+! realpath: d/lb/: Not a directory
+! realpath: d/lb/.: Not a directory
+exit 1
+$ -es d/lb/.. las lad lns lns/x lnd lnu dang/ dang/. dang/.. dang/x dang2/
+! realpath: d/lb/..: Not a directory
+! realpath: las: Not a directory
+! realpath: lad: Not a directory
+! realpath: lns: No such file or directory
+! realpath: lns/x: No such file or directory
+! realpath: lnd: No such file or directory
+! realpath: lnu: No such file or directory
+! realpath: dang/: No such file or directory
+! realpath: dang/.: No such file or directory
+! realpath: dang/..: No such file or directory
+! realpath: dang/x: No such file or directory
+! realpath: dang2/: No such file or directory
+exit 1
+$ -es ldang ldang/ ldang/x loop/ loop/. loop/.. loop/x one one/x inloop s/nosuch s/../nosuch
+! realpath: ldang: No such file or directory
+! realpath: ldang/: No such file or directory
+! realpath: ldang/x: No such file or directory
+! realpath: loop/: Too many levels of symbolic links
+! realpath: loop/.: Too many levels of symbolic links
+! realpath: loop/..: Too many levels of symbolic links
+! realpath: loop/x: Too many levels of symbolic links
+! realpath: one: Too many levels of symbolic links
+! realpath: one/x: Too many levels of symbolic links
+! realpath: inloop: Too many levels of symbolic links
+! realpath: s/nosuch: Not a directory
+! realpath: s/../nosuch: Not a directory
+exit 1
+$ -es d/up/nosuch x/nosuch/. d/slash dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d nosuch/../nosuch/../nosuch/../d
+! realpath: d/up/nosuch: No such file or directory
+! realpath: x/nosuch/.: No such file or directory
+! realpath: d/slash: Not a directory
+! realpath: dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d: Too many levels of symbolic links
+! realpath: nosuch/../nosuch/../nosuch/../d: No such file or directory
+exit 1
+== kept missing
+$ -ms d/a
+out <W>/d/a\n
+exit 0
+$ -ms ld
+out <W>/ld\n
+exit 0
+$ -ms ld/e/..
+out <W>/ld\n
+exit 0
+$ -ms dang
+out <W>/dang\n
+exit 0
+$ -ms dang2
+out <W>/dang2\n
+exit 0
+$ -ms loop
+out <W>/loop\n
+exit 0
+$ -ms nosuch
+out <W>/nosuch\n
+exit 0
+$ -ms nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ -ms d/a/
+out <W>/d/a\n
+exit 0
+$ -ms d/a/x
+out <W>/d/a/x\n
+exit 0
+$ -ms d/a/..
+out <W>/d\n
+exit 0
+$ -ms shut/in/s
+out <W>/shut/in/s\n
+exit 0
+$ -ms nosuch/../d
+out <W>/d\n
+exit 0
+$ -ms chain/..
+out <W>\n
+exit 0
+$ -ms d/up/..
+out <W>/d\n
+exit 0
+$ -ms nosuch/. nosuch/./ nosuch// nosuch/x/ nosuch/x/. nosuch/x/.. shut/ shut/. shut/.. shut/../d shut/./.. lshut
+out <W>/nosuch\n<W>/nosuch\n<W>/nosuch\n<W>/nosuch/x\n<W>/nosuch/x\n<W>/nosuch\n<W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>\n<W>/lshut\n
+exit 0
+$ -ms lshut/ lshut/. lshut/.. lsu lsu/d lsd d/a/./ d/lb/ d/lb/. d/lb/.. las lad
+out <W>/lshut\n<W>/lshut\n<W>\n<W>/lsu\n<W>/lsu/d\n<W>/lsd\n<W>/d/a\n<W>/d/lb\n<W>/d/lb\n<W>/d\n<W>/las\n<W>/lad\n
+exit 0
+$ -ms lds lds/ ldd ldd/a lns lns/x lnd lnu dang/ dang/. dang/.. dang/x
+out <W>/lds\n<W>/lds\n<W>/ldd\n<W>/ldd/a\n<W>/lns\n<W>/lns/x\n<W>/lnd\n<W>/lnu\n<W>/dang\n<W>/dang\n<W>\n<W>/dang/x\n
+exit 0
+$ -ms dang2/ ldang ldang/ ldang/x loop/ loop/. loop/.. loop/x one one/x inloop root
+out <W>/dang2\n<W>/ldang\n<W>/ldang\n<W>/ldang/x\n<W>/loop\n<W>/loop\n<W>\n<W>/loop/x\n<W>/one\n<W>/one/x\n<W>/inloop\n<W>/root\n
+exit 0
+$ -ms updir updir/. self self/d back back2 noread noread/. noread/in noread/.. s/nosuch s/../nosuch
+out <W>/updir\n<W>/updir\n<W>/self\n<W>/self/d\n<W>/back\n<W>/back2\n<W>/noread\n<W>/noread\n<W>/noread/in\n<W>\n<W>/s/nosuch\n<W>/nosuch\n
+exit 0
+$ -ms d/up/nosuch x/nosuch/. abs lnl d/slash d/out dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d ././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././d nosuch/../nosuch/../nosuch/../d
+out <W>/d/up/nosuch\n<W>/x/nosuch\n<W>/abs\n<W>/lnl\n<W>/d/slash\n<W>/d/out\n<W>/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d\n<W>/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d\n<W>/d\n<W>/d\n
+exit 0
+== logical existing
+$ -Le d/a
+out <W>/d/a\n
+exit 0
+$ -Le ld
+out <W>/d\n
+exit 0
+$ -Le ld/e/..
+out <W>/d\n
+exit 0
+$ -Le dang
+! realpath: dang: No such file or directory
+exit 1
+$ -Le dang2
+! realpath: dang2: No such file or directory
+exit 1
+$ -Le loop
+! realpath: loop: Too many levels of symbolic links
+exit 1
+$ -Le nosuch
+! realpath: nosuch: No such file or directory
+exit 1
+$ -Le nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -Le d/a/
+! realpath: d/a/: Not a directory
+exit 1
+$ -Le d/a/x
+! realpath: d/a/x: Not a directory
+exit 1
+$ -Le d/a/..
+! realpath: d/a/..: Not a directory
+exit 1
+$ -Le shut/in/s
+! realpath: shut/in/s: Permission denied
+exit 1
+$ -Le nosuch/../d
+! realpath: nosuch/../d: No such file or directory
+exit 1
+$ -Le chain/..
+out <W>\n
+exit 0
+$ -Le d/up/..
+out <W>/d\n
+exit 0
+$ -Le shut/ shut/. shut/.. shut/../d shut/./.. lshut lshut/ lshut/. lshut/.. lds lds/ ldd
+out <W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>\n<W>/shut\n<W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>/d\n<W>/d\n
+exit 0
+$ -Le ldd/a root updir updir/. self self/d back back2 noread noread/. noread/in noread/..
+out <W>/d/a\n/\n<B>/top\n<B>/top\n<W>\n<W>/d\n<W>/d\n<W>/d\n<W>/noread\n<W>/noread\n<W>/noread/in\n<W>\n
+exit 0
+$ -Le abs lnl d/out dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d ././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././d
+out <W>/d/a\n<W>/nl\nx\n<B>\n<W>/d\n<W>/d\n
+exit 0
+$ -Le nosuch/. nosuch/./ nosuch// nosuch/x/ nosuch/x/. nosuch/x/.. lsu lsu/d lsd d/a/./ d/lb/ d/lb/.
+! realpath: nosuch/.: No such file or directory
+! realpath: nosuch/./: No such file or directory
+! realpath: nosuch//: No such file or directory
+! realpath: nosuch/x/: No such file or directory
+! realpath: nosuch/x/.: No such file or directory
+! realpath: nosuch/x/..: No such file or directory
+! realpath: lsu: Permission denied
+! realpath: lsu/d: Permission denied
+! realpath: lsd: Permission denied
+! realpath: d/a/./: Not a directory
+! realpath: d/lb/: Not a directory
+! realpath: d/lb/.: Not a directory
+exit 1
+$ -Le d/lb/.. las lad lns lns/x lnd lnu dang/ dang/. dang/.. dang/x dang2/
+! realpath: d/lb/..: Not a directory
+! realpath: las: Not a directory
+! realpath: lad: Not a directory
+! realpath: lns: No such file or directory
+! realpath: lns/x: No such file or directory
+! realpath: lnd: No such file or directory
+! realpath: lnu: No such file or directory
+! realpath: dang/: No such file or directory
+! realpath: dang/.: No such file or directory
+! realpath: dang/..: No such file or directory
+! realpath: dang/x: No such file or directory
+! realpath: dang2/: No such file or directory
+exit 1
+$ -Le ldang ldang/ ldang/x loop/ loop/. loop/.. loop/x one one/x inloop s/nosuch s/../nosuch
+! realpath: ldang: No such file or directory
+! realpath: ldang/: No such file or directory
+! realpath: ldang/x: No such file or directory
+! realpath: loop/: Too many levels of symbolic links
+! realpath: loop/.: Too many levels of symbolic links
+! realpath: loop/..: Too many levels of symbolic links
+! realpath: loop/x: Too many levels of symbolic links
+! realpath: one: Too many levels of symbolic links
+! realpath: one/x: Too many levels of symbolic links
+! realpath: inloop: Too many levels of symbolic links
+! realpath: s/nosuch: Not a directory
+! realpath: s/../nosuch: Not a directory
+exit 1
+$ -Le d/up/nosuch x/nosuch/. d/slash dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d nosuch/../nosuch/../nosuch/../d
+! realpath: d/up/nosuch: No such file or directory
+! realpath: x/nosuch/.: No such file or directory
+! realpath: d/slash: Not a directory
+! realpath: dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d: Too many levels of symbolic links
+! realpath: nosuch/../nosuch/../nosuch/../d: No such file or directory
+exit 1
+== logical missing
+$ -Lm d/a
+out <W>/d/a\n
+exit 0
+$ -Lm ld
+out <W>/d\n
+exit 0
+$ -Lm ld/e/..
+out <W>/d\n
+exit 0
+$ -Lm dang
+out <W>/nosuch\n
+exit 0
+$ -Lm dang2
+out <W>/nosuch/deep\n
+exit 0
+$ -Lm loop
+out <W>/loop\n
+exit 0
+$ -Lm nosuch
+out <W>/nosuch\n
+exit 0
+$ -Lm nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ -Lm d/a/
+out <W>/d/a\n
+exit 0
+$ -Lm d/a/x
+out <W>/d/a/x\n
+exit 0
+$ -Lm d/a/..
+out <W>/d\n
+exit 0
+$ -Lm shut/in/s
+out <W>/shut/in/s\n
+exit 0
+$ -Lm nosuch/../d
+out <W>/d\n
+exit 0
+$ -Lm chain/..
+out <W>\n
+exit 0
+$ -Lm d/up/..
+out <W>/d\n
+exit 0
+$ -Lm nosuch/. nosuch/./ nosuch// nosuch/x/ nosuch/x/. nosuch/x/.. shut/ shut/. shut/.. shut/../d shut/./.. lshut
+out <W>/nosuch\n<W>/nosuch\n<W>/nosuch\n<W>/nosuch/x\n<W>/nosuch/x\n<W>/nosuch\n<W>/shut\n<W>/shut\n<W>\n<W>/d\n<W>\n<W>/shut\n
+exit 0
+$ -Lm lshut/ lshut/. lshut/.. lsu lsu/d lsd d/a/./ d/lb/ d/lb/. d/lb/.. las lad
+out <W>/shut\n<W>/shut\n<W>\n<W>\n<W>/d\n<W>/shut\n<W>/d/a\n<W>/d/e/b\n<W>/d/e/b\n<W>/d\n<W>/d/a\n<W>/d/a\n
+exit 0
+$ -Lm lds lds/ ldd ldd/a lns lns/x lnd lnu dang/ dang/. dang/.. dang/x
+out <W>/d\n<W>/d\n<W>/d\n<W>/d/a\n<W>/nosuch\n<W>/nosuch/x\n<W>/nosuch\n<W>\n<W>/nosuch\n<W>/nosuch\n<W>\n<W>/nosuch/x\n
+exit 0
+$ -Lm dang2/ ldang ldang/ ldang/x loop/ loop/. loop/.. loop/x one one/x inloop root
+out <W>/nosuch/deep\n<W>/nosuch\n<W>/nosuch\n<W>/nosuch/x\n<W>/loop\n<W>/loop\n<W>\n<W>/loop/x\n<W>/one\n<W>/one/x\n<W>/loop/x\n/\n
+exit 0
+$ -Lm updir updir/. self self/d back back2 noread noread/. noread/in noread/.. s/nosuch s/../nosuch
+out <B>/top\n<B>/top\n<W>\n<W>/d\n<W>/d\n<W>/d\n<W>/noread\n<W>/noread\n<W>/noread/in\n<W>\n<W>/s/nosuch\n<W>/nosuch\n
+exit 0
+$ -Lm d/up/nosuch x/nosuch/. abs lnl d/slash d/out dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d ././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././d nosuch/../nosuch/../nosuch/../d
+out <W>/x/nosuch\n<W>/x/nosuch\n<W>/d/a\n<W>/nl\nx\n<W>/d/a\n<B>\n<W>/d\n<W>/d\n<W>/d\n<W>/d\n
+exit 0
+== loops
+$ -m loop/x/../y p25/x/../../ld one/x/y/../../../d three.0 three.1 three.2 five.0 five.3 slow p1 p2 p3
+out <W>/loop/y\n<W>/d\n<W>/d\n<W>/three.2\n<W>/three.0\n<W>/three.1\n<W>/five.0\n<W>/five.3\n<W>/slow\n<W>/three.1\n<W>/three.0\n<W>/three.2\n
+exit 0
+$ -m p7 p17 p18 p19 p20 p21 p22 p25 p25/x p3/.. three.0/.. three.0/../two
+out <W>/three.1\n<W>/three.0\n<W>/three.2\n<W>/three.1\n<W>/three.0\n<W>/three.0\n<W>/three.0\n<W>/three.0\n<W>/three.0/x\n<W>\n<W>\n<W>/two\n
+exit 0
+$ -m three.0/../three.0 one/../two/../one five.3/../d/a dot/dot/one dot/two/x
+out <W>/three.0\n<W>/one\n<W>/d/a\n<W>/one\n<W>/one/x\n
+exit 0
+$ -Lm one three.0 five.3 p21 p25/x
+out <W>/one\n<W>/three.2\n<W>/five.3\n<W>/three.0\n<W>/three.0/x\n
+exit 0
+== chains
+$ l38
+out <W>/d\n
+exit 0
+$ -L l38
+out <W>/d\n
+exit 0
+$ l39
+out <W>/d\n
+exit 0
+$ -L l39
+out <W>/d\n
+exit 0
+$ l40
+out <W>/d\n
+exit 0
+$ -L l40
+! realpath: l40: Too many levels of symbolic links
+exit 1
+$ l59
+out <W>/d\n
+exit 0
+$ -L l59
+! realpath: l59: Too many levels of symbolic links
+exit 1
+$ m300
+out <W>/d\n
+exit 0
+$ -L m300
+! realpath: m300: Too many levels of symbolic links
+exit 1
+$ -e l39
+out <W>/d\n
+exit 0
+$ -e l40
+out <W>/d\n
+exit 0
+$ -s l39
+out <W>/l39\n
+exit 0
+$ -s l40
+! realpath: l40: Too many levels of symbolic links
+exit 1
+$ -m l39 l40 l59 l59/..
+out <W>/d\n<W>/d\n<W>/d\n<W>\n
+exit 0
+$ -Lm l39 l40
+out <W>/d\n<W>/d\n
+exit 0
+== order
+$ -LP chain/..
+out <W>/d\n
+exit 0
+$ -LP ld
+out <W>/d\n
+exit 0
+$ -LP nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -PL chain/..
+out <W>\n
+exit 0
+$ -PL ld
+out <W>/d\n
+exit 0
+$ -PL nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -sL chain/..
+out <W>\n
+exit 0
+$ -sL ld
+out <W>/d\n
+exit 0
+$ -sL nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -Ls chain/..
+out <W>\n
+exit 0
+$ -Ls ld
+out <W>/ld\n
+exit 0
+$ -Ls nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ -sP chain/..
+out <W>/d\n
+exit 0
+$ -sP ld
+out <W>/d\n
+exit 0
+$ -sP nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -Ps chain/..
+out <W>\n
+exit 0
+$ -Ps ld
+out <W>/ld\n
+exit 0
+$ -Ps nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ -es chain/..
+out <W>\n
+exit 0
+$ -es ld
+out <W>/ld\n
+exit 0
+$ -es nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -se chain/..
+out <W>\n
+exit 0
+$ -se ld
+out <W>/ld\n
+exit 0
+$ -se nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -ms chain/..
+out <W>\n
+exit 0
+$ -ms ld
+out <W>/ld\n
+exit 0
+$ -ms nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ -sm chain/..
+out <W>\n
+exit 0
+$ -sm ld
+out <W>/ld\n
+exit 0
+$ -sm nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ -Le chain/..
+out <W>\n
+exit 0
+$ -Le ld
+out <W>/d\n
+exit 0
+$ -Le nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -Lm chain/..
+out <W>\n
+exit 0
+$ -Lm ld
+out <W>/d\n
+exit 0
+$ -Lm nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ -Pe ld
+out <W>/d\n
+exit 0
+$ -eq nosuch d
+out <W>/d\n
+exit 1
+$ -em nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ -me nosuch/x
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -q nosuch/x d/a
+out <W>/d/a\n
+exit 1
+$ -z d/a d/e
+out <W>/d/a\x00<W>/d/e\x00
+exit 0
+$ -zq nl\nx nosuch/x d
+out <W>/nl\nx\x00<W>/d\x00
+exit 1
+$ -q "" d/a/
+exit 1
+$ -q loop shut/in/s d
+out <W>/d\n
+exit 1
+== relative
+$ --relative-to=d d/a
+out a\n
+exit 0
+$ --relative-to=d d
+out .\n
+exit 0
+$ --relative-to=d d/e/b
+out e/b\n
+exit 0
+$ --relative-to=d x
+out ../x\n
+exit 0
+$ --relative-to=d nosuch
+out ../nosuch\n
+exit 0
+$ --relative-to=d .
+out ..\n
+exit 0
+$ --relative-to=d/e d/a
+out ../a\n
+exit 0
+$ --relative-to=d/e d
+out ..\n
+exit 0
+$ --relative-to=d/e d/e/b
+out b\n
+exit 0
+$ --relative-to=d/e x
+out ../../x\n
+exit 0
+$ --relative-to=d/e nosuch
+out ../../nosuch\n
+exit 0
+$ --relative-to=d/e .
+out ../..\n
+exit 0
+$ --relative-to=. d/a
+out d/a\n
+exit 0
+$ --relative-to=. d
+out d\n
+exit 0
+$ --relative-to=. d/e/b
+out d/e/b\n
+exit 0
+$ --relative-to=. x
+out x\n
+exit 0
+$ --relative-to=. nosuch
+out nosuch\n
+exit 0
+$ --relative-to=. .
+out .\n
+exit 0
+$ --relative-to=ld d/a
+out a\n
+exit 0
+$ --relative-to=ld d
+out .\n
+exit 0
+$ --relative-to=ld d/e/b
+out e/b\n
+exit 0
+$ --relative-to=ld x
+out ../x\n
+exit 0
+$ --relative-to=ld nosuch
+out ../nosuch\n
+exit 0
+$ --relative-to=ld .
+out ..\n
+exit 0
+$ --relative-to=nosuch d/a
+out ../d/a\n
+exit 0
+$ --relative-to=nosuch d
+out ../d\n
+exit 0
+$ --relative-to=nosuch d/e/b
+out ../d/e/b\n
+exit 0
+$ --relative-to=nosuch x
+out ../x\n
+exit 0
+$ --relative-to=nosuch nosuch
+out .\n
+exit 0
+$ --relative-to=nosuch .
+out ..\n
+exit 0
+$ --relative-to=d/a d/a
+out .\n
+exit 0
+$ --relative-to=d/a d
+out ..\n
+exit 0
+$ --relative-to=d/a d/e/b
+out ../e/b\n
+exit 0
+$ --relative-to=d/a x
+out ../../x\n
+exit 0
+$ --relative-to=d/a nosuch
+out ../../nosuch\n
+exit 0
+$ --relative-to=d/a .
+out ../..\n
+exit 0
+$ --relative-to=/ d/a
+out <w>/d/a\n
+exit 0
+$ --relative-to=/ d
+out <w>/d\n
+exit 0
+$ --relative-to=/ d/e/b
+out <w>/d/e/b\n
+exit 0
+$ --relative-to=/ x
+out <w>/x\n
+exit 0
+$ --relative-to=/ nosuch
+out <w>/nosuch\n
+exit 0
+$ --relative-to=/ .
+out <w>\n
+exit 0
+$ --relative-to=x d/a
+out ../d/a\n
+exit 0
+$ --relative-to=x d
+out ../d\n
+exit 0
+$ --relative-to=x d/e/b
+out ../d/e/b\n
+exit 0
+$ --relative-to=x x
+out .\n
+exit 0
+$ --relative-to=x nosuch
+out ../nosuch\n
+exit 0
+$ --relative-to=x .
+out ..\n
+exit 0
+$ --relative-to=d/e/f d/a
+out ../../a\n
+exit 0
+$ --relative-to=d/e/f d
+out ../..\n
+exit 0
+$ --relative-to=d/e/f d/e/b
+out ../b\n
+exit 0
+$ --relative-to=d/e/f x
+out ../../../x\n
+exit 0
+$ --relative-to=d/e/f nosuch
+out ../../../nosuch\n
+exit 0
+$ --relative-to=d/e/f .
+out ../../..\n
+exit 0
+$ --relative-base=d d/a
+out a\n
+exit 0
+$ --relative-base=d d
+out .\n
+exit 0
+$ --relative-base=d x
+out <W>/x\n
+exit 0
+$ --relative-base=d .
+out <W>\n
+exit 0
+$ --relative-base=. d/a
+out d/a\n
+exit 0
+$ --relative-base=. d
+out d\n
+exit 0
+$ --relative-base=. x
+out x\n
+exit 0
+$ --relative-base=. .
+out .\n
+exit 0
+$ --relative-base=ld d/a
+out a\n
+exit 0
+$ --relative-base=ld d
+out .\n
+exit 0
+$ --relative-base=ld x
+out <W>/x\n
+exit 0
+$ --relative-base=ld .
+out <W>\n
+exit 0
+$ --relative-base=/ d/a
+out <w>/d/a\n
+exit 0
+$ --relative-base=/ d
+out <w>/d\n
+exit 0
+$ --relative-base=/ x
+out <w>/x\n
+exit 0
+$ --relative-base=/ .
+out <w>\n
+exit 0
+$ --relative-base=x d/a
+out <W>/d/a\n
+exit 0
+$ --relative-base=x d
+out <W>/d\n
+exit 0
+$ --relative-base=x x
+out .\n
+exit 0
+$ --relative-base=x .
+out <W>\n
+exit 0
+$ --relative-to=d --relative-base=. x
+out ../x\n
+exit 0
+$ --relative-to=. --relative-base=d d/a
+out <W>/d/a\n
+exit 0
+$ --relative-to=d/e --relative-base=d d/a x
+out ../a\n<W>/x\n
+exit 0
+$ --relative-to=nosuch/x d
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -e --relative-to=nosuch d
+! realpath: nosuch: No such file or directory
+exit 1
+$ -e --relative-to=d/a d
+! realpath: d/a: Not a directory
+exit 1
+$ -m --relative-to=nosuch/x d
+out ../../d\n
+exit 0
+$ --relative-to= d
+! realpath: '': No such file or directory
+exit 1
+$ --relative-to d d/a
+out a\n
+exit 0
+$ -s --relative-to=ld d/a
+out ../d/a\n
+exit 0
+$ -s --relative-base=ld ld/e
+out e\n
+exit 0
+$ -z --relative-to=d d/a
+out a\x00
+exit 0
+$ --relative-to=.. d
+out w/d\n
+exit 0
+$ --relative-to=../.. d
+out top/w/d\n
+exit 0
+$ --relative-base=.. d
+out w/d\n
+exit 0
+$ --relative-base=.. ..
+out .\n
+exit 0
+$ --relative-to=nosuch/x --relative-base=nosuch/y d
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ --relative-base=nosuch/y d
+! realpath: nosuch/y: No such file or directory
+exit 1
+$ --relative-base= d
+! realpath: '': No such file or directory
+exit 1
+$ --relative-to= --relative-base= d
+! realpath: '': No such file or directory
+exit 1
+$ --relative-to=d --relative-to=x d
+out ../d\n
+exit 0
+$ --relative-to=loop d
+! realpath: loop: Too many levels of symbolic links
+exit 1
+$ --relative-to=shut/in d
+! realpath: shut/in: Permission denied
+exit 1
+$ --relative-to=d/a/ d
+! realpath: d/a/: Not a directory
+exit 1
+$ -e --relative-base=d/a d
+! realpath: d/a: Not a directory
+exit 1
+$ -e --relative-to=d --relative-base=d/a d
+! realpath: d/a: Not a directory
+exit 1
+$ -e --relative-to=d/a --relative-base=nosuch d
+! realpath: d/a: Not a directory
+exit 1
+$ -e --relative-to=ld --relative-base=. d/a
+out a\n
+exit 0
+$ -q --relative-to=nosuch/x d
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -m --relative-to=d/a/z d
+out ../..\n
+exit 0
+$ -s --relative-to=chain/.. ld/e
+out ld/e\n
+exit 0
+$ -L --relative-to=chain/.. d
+out d\n
+exit 0
+$ -L --relative-base=chain/.. d
+out d\n
+exit 0
+$ -z --relative-base=d d/a x
+out a\x00<W>/x\x00
+exit 0
+$ --relative-base=x --relative-to=x/y x/y/z x d
+out ..\n<W>/d\n
+! realpath: x/y/z: No such file or directory
+exit 1
+$ -m --relative-base=x --relative-to=x/y x/y/z x d
+out z\n..\n<W>/d\n
+exit 0
+$ --relative-base=. --relative-to=.. d
+out <W>/d\n
+exit 0
+$ --relative-base=/ --relative-to=d x
+out ../x\n
+exit 0
+$ --relative-to=/ /
+out .\n
+exit 0
+$ --relative-base=/ /
+out .\n
+exit 0
+$ -es --relative-to=ld d
+out ../d\n
+exit 0
+$ -es --relative-to=d/a d
+! realpath: d/a: Not a directory
+exit 1
+$ --relative-to=sp\sace/n/x d
+! realpath: 'sp ace/n/x': No such file or directory
+exit 1
+$ --relative-to=d/a/ --relative-base=nosuch/x d
+! realpath: d/a/: Not a directory
+exit 1
+$ --relative-to=<W>/d/e <W>/x
+out ../../x\n
+exit 0
+$ --relative-to=d/e nosuch/x d/a
+out ../a\n
+! realpath: nosuch/x: No such file or directory
+exit 1
+== options
+$ 
+! realpath: missing operand
+! Try 'realpath --help' for more information.
+exit 1
+$ -- -x
+out <W>/-x\n
+exit 0
+$ -x
+! realpath: invalid option -- 'x'
+! Try 'realpath --help' for more information.
+exit 1
+$ --nosuch d
+! realpath: unrecognized option '--nosuch'
+! Try 'realpath --help' for more information.
+exit 1
+$ --relative-to
+! realpath: option '--relative-to' requires an argument
+! Try 'realpath --help' for more information.
+exit 1
+$ --rel=d d/a
+! realpath: option '--rel=d' is ambiguous; possibilities: '--relative-to' '--relative-base'
+! Try 'realpath --help' for more information.
+exit 1
+$ --relative-t=d d/a
+out a\n
+exit 0
+$ --quiet d
+out <W>/d\n
+exit 0
+$ --strip d
+out <W>/d\n
+exit 0
+$ --no-symlinks ld
+out <W>/ld\n
+exit 0
+$ --logical chain/..
+out <W>\n
+exit 0
+$ --physical chain/..
+out <W>/d\n
+exit 0
+$ --zero d
+out <W>/d\x00
+exit 0
+$ --canonicalize-existing nosuch
+! realpath: nosuch: No such file or directory
+exit 1
+$ --canonicalize-missing nosuch/x
+out <W>/nosuch/x\n
+exit 0
+$ --canon nosuch
+! realpath: option '--canon' is ambiguous; possibilities: '--canonicalize-existing' '--canonicalize-missing'
+! Try 'realpath --help' for more information.
+exit 1
+$ -E nosuch
+! realpath: invalid option -- 'E'
+! Try 'realpath --help' for more information.
+exit 1
+$ -q
+! realpath: missing operand
+! Try 'realpath --help' for more information.
+exit 1
+$ --
+! realpath: missing operand
+! Try 'realpath --help' for more information.
+exit 1
+$ -
+out <W>/-\n
+exit 0
+$ d -e nosuch
+out <W>/d\n
+! realpath: nosuch: No such file or directory
+exit 1
+$ -- d -e
+out <W>/d\n<W>/-e\n
+exit 0
+$ -zq d
+out <W>/d\x00
+exit 0
+$ -qx
+! realpath: invalid option -- 'x'
+! Try 'realpath --help' for more information.
+exit 1
+$ -xe
+! realpath: invalid option -- 'x'
+! Try 'realpath --help' for more information.
+exit 1
+$ --quiet=1 d
+! realpath: option '--quiet' doesn't allow an argument
+! Try 'realpath --help' for more information.
+exit 1
+$ --zero= d
+! realpath: option '--zero' doesn't allow an argument
+! Try 'realpath --help' for more information.
+exit 1
+$ --q d
+out <W>/d\n
+exit 0
+$ --z d
+out <W>/d\x00
+exit 0
+$ --l chain/..
+out <W>\n
+exit 0
+$ --p chain/..
+out <W>/d\n
+exit 0
+$ --s ld
+out <W>/ld\n
+exit 0
+$ --n ld
+out <W>/ld\n
+exit 0
+$ --c d
+! realpath: option '--c' is ambiguous; possibilities: '--canonicalize-existing' '--canonicalize-missing'
+! Try 'realpath --help' for more information.
+exit 1
+$ --e d
+! realpath: unrecognized option '--e'
+! Try 'realpath --help' for more information.
+exit 1
+$ --r d
+! realpath: option '--r' is ambiguous; possibilities: '--relative-to' '--relative-base'
+! Try 'realpath --help' for more information.
+exit 1
+$ --relative- d
+! realpath: option '--relative-' is ambiguous; possibilities: '--relative-to' '--relative-base'
+! Try 'realpath --help' for more information.
+exit 1
+$ --relative-to=d --relative-ba d/a
+! realpath: missing operand
+! Try 'realpath --help' for more information.
+exit 1
+$ --relative-base
+! realpath: option '--relative-base' requires an argument
+! Try 'realpath --help' for more information.
+exit 1
+$ --re=
+! realpath: option '--re=' is ambiguous; possibilities: '--relative-to' '--relative-base'
+! Try 'realpath --help' for more information.
+exit 1
+$ --version=1
+! realpath: option '--version' doesn't allow an argument
+! Try 'realpath --help' for more information.
+exit 1
+$ --help=1
+! realpath: option '--help' doesn't allow an argument
+! Try 'realpath --help' for more information.
+exit 1
+$ ---
+! realpath: unrecognized option '---'
+! Try 'realpath --help' for more information.
+exit 1
+$ --=
+! realpath: option '--=' is ambiguous; possibilities: '--canonicalize-existing' '--canonicalize-missing' '--relative-to' '--relative-base' '--quiet' '--strip' '--no-symlinks' '--zero' '--logical' '--physical' '--help' '--version'
+! Try 'realpath --help' for more information.
+exit 1
+$ --=x
+! realpath: option '--=x' is ambiguous; possibilities: '--canonicalize-existing' '--canonicalize-missing' '--relative-to' '--relative-base' '--quiet' '--strip' '--no-symlinks' '--zero' '--logical' '--physical' '--help' '--version'
+! Try 'realpath --help' for more information.
+exit 1
+$ --relative-to -- d
+out ../d\n
+exit 0
+$ -e- d
+! realpath: invalid option -- '-'
+! Try 'realpath --help' for more information.
+exit 1
+$ -h
+! realpath: invalid option -- 'h'
+! Try 'realpath --help' for more information.
+exit 1
+$ -V
+! realpath: invalid option -- 'V'
+! Try 'realpath --help' for more information.
+exit 1
+$ -\xc3\xa9
+! realpath: invalid option -- '\xc3'
+! Try 'realpath --help' for more information.
+exit 1
+$ --canonicalize-e nosuch
+! realpath: nosuch: No such file or directory
+exit 1
+$ --canonicalize
+! realpath: option '--canonicalize' is ambiguous; possibilities: '--canonicalize-existing' '--canonicalize-missing'
+! Try 'realpath --help' for more information.
+exit 1
+$ --logicalx
+! realpath: unrecognized option '--logicalx'
+! Try 'realpath --help' for more information.
+exit 1
+$ --n\nx
+! realpath: unrecognized option '--n
+! x'
+! Try 'realpath --help' for more information.
+exit 1
+$ --relative-to=nosuch/x
+! realpath: missing operand
+! Try 'realpath --help' for more information.
+exit 1
+$ --relative-to=nosuch/x --nosuch d
+! realpath: unrecognized option '--nosuch'
+! Try 'realpath --help' for more information.
+exit 1
+$ nosuch/x --nosuch
+! realpath: unrecognized option '--nosuch'
+! Try 'realpath --help' for more information.
+exit 1
+$ -e -m -P -L -s -q -z ld
+out <W>/ld\x00
+exit 0
+$ d -e nosuch
+posix
+out <W>/d\n<W>/-e\n<W>/nosuch\n
+exit 0
+$ -e d -m nosuch/x
+posix
+out <W>/d\n
+! realpath: -m: No such file or directory
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ -- d -e
+posix
+out <W>/d\n<W>/-e\n
+exit 0
+$ --relative-to d d/a -z
+posix
+out a\n../-z\n
+exit 0
+== messages
+$ sp\sace/n/x
+! realpath: 'sp ace/n/x': No such file or directory
+exit 1
+$ q'q/x
+! realpath: "q'q/x": Not a directory
+exit 1
+$ nl\nx/y/z
+! realpath: 'nl'$'\\n''x/y/z': Not a directory
+exit 1
+$ t\tx/y
+! realpath: 't'$'\\t''x/y': No such file or directory
+exit 1
+$ \xc3\xa9/x
+! realpath: ''$'\\303\\251''/x': No such file or directory
+exit 1
+$ \xff/x
+! realpath: ''$'\\377''/x': No such file or directory
+exit 1
+$ ~/x
+! realpath: '~/x': No such file or directory
+exit 1
+$ a=b/x
+! realpath: 'a=b/x': No such file or directory
+exit 1
+$ #a/x
+! realpath: '#a/x': No such file or directory
+exit 1
+$ a#/x
+! realpath: a#/x: No such file or directory
+exit 1
+$ a:/x
+! realpath: 'a:/x': No such file or directory
+exit 1
+$ "/x
+! realpath: '"/x': No such file or directory
+exit 1
+$ \\/x
+! realpath: '\\/x': No such file or directory
+exit 1
+$ */x
+! realpath: '*/x': No such file or directory
+exit 1
+$ -m ""
+! realpath: '': No such file or directory
+exit 1
+$ -ms ""
+! realpath: '': No such file or directory
+exit 1
+$ -s ""
+! realpath: '': No such file or directory
+exit 1
+$ -e ""
+! realpath: '': No such file or directory
+exit 1
+$ -L ""
+! realpath: '': No such file or directory
+exit 1
+$ \xff
+out <W>/\xff\n
+exit 0
+$ a:b
+out <W>/a:b\n
+exit 0
+$ d nosuch/x x
+full
+! realpath: nosuch/x: No such file or directory
+! realpath: write error: No space left on device
+exit 1
+$ -q d
+full
+! realpath: write error: No space left on device
+exit 1
+$ nosuch/x
+full
+! realpath: nosuch/x: No such file or directory
+exit 1
+$ nosuch/x d
+full
+! realpath: nosuch/x: No such file or directory
+! realpath: write error: No space left on device
+exit 1
