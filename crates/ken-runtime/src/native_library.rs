@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// The calling convention of section 4 with the import set below.
-pub const LIBRARY_ABI_PROFILE_ID: &str = "ken-library-static-v0";
+pub const LIBRARY_ABI_PROFILE_ID: &str = "ken-library-static-v1";
 
 /// Every name that an object of this profile may leave undefined, sorted. All of
 /// them are defined by the runtime support that a program links anyway. No host

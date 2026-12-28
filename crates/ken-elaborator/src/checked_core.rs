@@ -1490,6 +1490,24 @@ pub fn canonical_decl_bytes(
     Ok(out.finish())
 }
 
+/// The payload of an operation whose name is known only at run time, in the form that
+/// [`canonical_decl_bytes`] gives the operations of the registry.
+pub(crate) fn canonical_operation_bytes(
+    symbol: &StableSymbol,
+    ty: &Term,
+    operation: &str,
+    symbols: &StableSymbolTable,
+) -> Result<Vec<u8>, CanonicalEncodingError> {
+    let mut out = CanonicalSink::new();
+    out.tag("primitive");
+    symbol.encode(&mut out);
+    encode_level_params(&[], &mut out);
+    encode_term(ty, symbols, &mut out)?;
+    out.tag("op");
+    out.str(operation);
+    Ok(out.finish())
+}
+
 pub fn canonical_semantic_bytes(inputs: &CheckedCoreSemanticInputs) -> Vec<u8> {
     let mut out = CanonicalSink::new();
     out.tag("CheckedCorePackage");
@@ -3738,7 +3756,9 @@ fn decode_supported_body_term_after_tag(
             );
         }
         "absurd" => return decode_body_absurd(cursor, owner, plan),
-        "pair" if collapsed_sigma => BodyChildren::CollapsedPair,
+        "pair" if collapsed_sigma => {
+            BodyChildren::CollapsedPair(decode_body_first_type(semantic, owner, expected_type)?)
+        }
         "pair" => {
             return decode_supported_pair_construction(
                 cursor,
@@ -3794,7 +3814,7 @@ fn decode_supported_body_term_after_tag(
     )?;
     let second = match children {
         BodyChildren::Identity(_) => return Ok(first),
-        BodyChildren::CollapsedPair => {
+        BodyChildren::CollapsedPair(_) => {
             decode_body_canonical_term(cursor, owner)?;
             return Ok(first);
         }
@@ -3848,7 +3868,8 @@ fn decode_supported_body_term_after_tag(
 // recursive call sites, not the work of interpreting the enclosing node.
 enum BodyChildren {
     Identity(Option<Vec<u8>>),
-    CollapsedPair,
+    /// The first part has this type, and the second is a proof.
+    CollapsedPair(Option<Vec<u8>>),
     Lambda(BodyLambdaHeader),
     Application { function_start: usize },
     Let(Vec<u8>),
@@ -3857,10 +3878,12 @@ enum BodyChildren {
 impl BodyChildren {
     fn first_child<'a>(&'a self, type_context: &'a [Vec<u8>]) -> (&'a [Vec<u8>], Option<&'a [u8]>) {
         match self {
-            Self::Identity(expected) => (type_context, expected.as_deref()),
+            Self::Identity(expected) | Self::CollapsedPair(expected) => {
+                (type_context, expected.as_deref())
+            }
             Self::Lambda(header) => (&header.inner_context, header.body_expected.as_deref()),
             Self::Let(value_type) => (type_context, Some(value_type)),
-            Self::Application { .. } | Self::CollapsedPair => (type_context, None),
+            Self::Application { .. } => (type_context, None),
         }
     }
 }
@@ -3871,6 +3894,25 @@ enum BodySecondChild {
         value_type: Vec<u8>,
         inner_context: Vec<Vec<u8>>,
     },
+}
+
+#[inline(never)]
+fn decode_body_first_type(
+    semantic: &CheckedCoreSemanticInputs,
+    owner: &StableSymbol,
+    expected_type: Option<&[u8]>,
+) -> Result<Option<Vec<u8>>, CheckedCoreBodyViewError> {
+    let Some(expected_type) = expected_type else {
+        return Ok(None);
+    };
+    let first = |sigma: Vec<u8>| {
+        let mut cursor = CanonicalCursor::new(&sigma);
+        cursor.expect_tag("sigma")?;
+        capture_canonical_term(&mut cursor)
+    };
+    structural_sigma_type(semantic, expected_type)
+        .and_then(|sigma| sigma.map(first).transpose())
+        .map_err(|reason| malformed_body(owner, reason))
 }
 
 #[inline(never)]
@@ -4619,8 +4661,8 @@ fn decode_supported_record_sigma_projection(
     ))
 }
 
-/// Only a variable or checked direct declaration can supply the exact Sigma
-/// head for structural projection. Other bases retain the record decoder's
+/// Only a variable, a checked direct declaration, a call of one, a match with one answer
+/// type or a projection of these can supply the exact Sigma head for structural projection. Other bases retain the record decoder's
 /// existing refusal rather than guessing a type from their runtime shape.
 fn decode_structural_sigma_projection(
     tag: &str,
@@ -4636,7 +4678,15 @@ fn decode_structural_sigma_projection(
     let base_tag = probe
         .read_tag()
         .map_err(|reason| malformed_body(owner, reason))?;
-    if base_tag != "var" && base_tag != "const" {
+    let mut end = *cursor;
+    skip_term(&mut end).map_err(|reason| malformed_body(owner, reason))?;
+    // The type comes first: a base that has none is not decoded here as well as by the
+    // ordinary route, which would double the work of each projection around it.
+    if projection_base_type(semantic, type_context, &cursor.bytes[start..end.pos])
+        .and_then(|ty| ty.map_or(Ok(None), |ty| structural_sigma_type(semantic, &ty)))
+        .map_err(|reason| malformed_body(owner, reason))?
+        .is_none()
+    {
         return Ok(None);
     }
     let Ok(base) = decode_supported_body_term_after_tag(
@@ -4653,30 +4703,91 @@ fn decode_structural_sigma_projection(
         // The ordinary record route still owns its diagnostic for this base.
         return Ok(None);
     };
-    let ty = match &base {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => {
-            type_context.get(*de_bruijn_index).cloned()
-        }
-        CheckedCoreBodyTerm::DirectDeclarationCall { symbol, .. } => {
-            declaration_checked_type_bytes(semantic, symbol).ok()
-        }
-        _ => None,
-    };
-    let Some(ty) = ty else { return Ok(None) };
-    let mut type_cursor = CanonicalCursor::new(&ty);
-    if type_cursor
-        .read_tag()
-        .map_err(|reason| malformed_body(owner, reason))?
-        != "sigma"
-    {
-        return Ok(None);
-    }
     cursor.pos = probe.pos;
     Ok(Some(match tag {
         "proj1" => CheckedCoreBodyTerm::StructuralFirstProjection(Box::new(base)),
         "proj2" => CheckedCoreBodyTerm::StructuralSecondProjection(Box::new(base)),
         _ => unreachable!("only Sigma projections use this decoder"),
     }))
+}
+
+/// The checked type of the base of a projection as far as its head goes: a type from the
+/// context keeps the indices that it has there.
+fn projection_base_type(
+    semantic: &CheckedCoreSemanticInputs,
+    type_context: &[Vec<u8>],
+    base: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
+    let mut cursor = CanonicalCursor::new(base);
+    let tag = cursor.read_tag_ref()?;
+    match tag {
+        "var" => {
+            let index = usize::try_from(cursor.read_u64()?).ok();
+            Ok(index.and_then(|index| type_context.get(index).cloned()))
+        }
+        "const" | "app" => applied_type(semantic, base),
+        "elim" => {
+            let family = decode_stable_symbol(&mut cursor)?;
+            let Some(data) = semantic.data_metadata.get(&family) else {
+                return Ok(None);
+            };
+            skip_levels(&mut cursor)?;
+            skip_terms(&mut cursor)?; // parameters
+            let motive = capture_canonical_term(&mut cursor)?;
+            constant_motive_answer(&motive, data.index_count + 1)
+        }
+        "proj1" | "proj2" => {
+            let ty = projection_base_type(semantic, type_context, &base[cursor.pos..])?;
+            let sigma = ty.map_or(Ok(None), |ty| structural_sigma_type(semantic, &ty))?;
+            let Some(sigma) = sigma else {
+                return Ok(None);
+            };
+            let mut parts = CanonicalCursor::new(&sigma);
+            parts.expect_tag("sigma")?;
+            let first = capture_canonical_term(&mut parts)?;
+            if tag == "proj1" {
+                return Ok(Some(first));
+            }
+            // The value of the first part cannot change the head of a pair's type.
+            let any = canonical_smallest_type();
+            let second = &sigma[parts.pos..];
+            rewrite_canonical_term(second, CanonicalTypeEdit::Substitute(&any)).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The Sigma that a checked type is, or that a bare name stands for: a `def` or a
+/// record. An applied name is not unfolded: it may be a class, whose values are
+/// stored under names of their own, and the package does not say which names are
+/// classes. A name with metadata of its own is not taken for a pair either.
+fn structural_sigma_type(
+    semantic: &CheckedCoreSemanticInputs,
+    ty: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
+    let mut current = ty.to_vec();
+    let mut unfolded = BTreeSet::new();
+    loop {
+        let mut cursor = CanonicalCursor::new(&current);
+        match cursor.read_tag_ref()? {
+            "sigma" => return Ok(Some(current)),
+            "const" => {}
+            _ => return Ok(None),
+        }
+        let symbol = decode_stable_symbol(&mut cursor)?;
+        if semantic.class_instance_metadata.contains_key(&symbol)
+            || semantic.record_sigma_metadata.contains_key(&symbol)
+        {
+            return Ok(None);
+        }
+        let Some(body) = delivered_transparent_body(semantic, &symbol)? else {
+            return Ok(None);
+        };
+        if !unfolded.insert(symbol) {
+            return Ok(None);
+        }
+        current = body;
+    }
 }
 
 fn checked_record_sigma_view(
@@ -4872,13 +4983,19 @@ fn decode_supported_pair_construction(
     plan: Option<&ErasureDecodeContext<'_>>,
 ) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
     if let Some(expected_type) = expected_type {
-        let mut expected = CanonicalCursor::new(expected_type);
-        let head = expected
-            .read_tag()
-            .map_err(|reason| malformed_body(owner, reason))?;
-        if head == "sigma" && plan.is_some() {
+        let sigma = match plan {
+            Some(_) => structural_sigma_type(semantic, expected_type)
+                .map_err(|reason| malformed_body(owner, reason))?,
+            None => None,
+        };
+        if let Some(sigma) = sigma {
+            let mut expected = CanonicalCursor::new(&sigma);
+            expected
+                .expect_tag("sigma")
+                .map_err(|reason| malformed_body(owner, reason))?;
             let first_expected = capture_canonical_term(&mut expected)
                 .map_err(|reason| malformed_body(owner, reason))?;
+            let first_start = cursor.pos;
             let first = decode_supported_body_term(
                 cursor,
                 semantic,
@@ -4888,13 +5005,19 @@ fn decode_supported_pair_construction(
                 Some(&first_expected),
                 plan,
             )?;
+            // The second part may be a pair too, as in a record of three fields.
+            let second_expected = rewrite_canonical_term(
+                &sigma[expected.pos..],
+                CanonicalTypeEdit::Substitute(&cursor.bytes[first_start..cursor.pos]),
+            )
+            .map_err(|reason| malformed_body(owner, reason))?;
             let second = decode_supported_body_term(
                 cursor,
                 semantic,
                 selection,
                 owner,
                 type_context,
-                None,
+                Some(&second_expected),
                 plan,
             )?;
             return Ok(CheckedCoreBodyTerm::StructuralPair {
@@ -5177,16 +5300,23 @@ fn decode_supported_match_view(
     plan: Option<&ErasureDecodeContext<'_>>,
 ) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
     let header = decode_match_header(cursor, semantic, owner)?;
+    let answer = match_pair_answer(semantic, &header)
+        .map_err(|reason| malformed_body(owner, reason))?;
     let mut branches = Vec::with_capacity(header.method_count);
     for ctor in &header.data.constructors {
         let constructor = decode_match_constructor(&header, ctor, owner)?;
+        let method_type = answer
+            .as_deref()
+            .map(|answer| match_method_type(&constructor, answer))
+            .transpose()
+            .map_err(|reason| malformed_body(owner, reason))?;
         let method = decode_supported_body_term(
             cursor,
             semantic,
             selection,
             owner,
             type_context,
-            None,
+            method_type.as_deref(),
             plan,
         )?;
         branches.push(finish_match_branch(&header, owner, constructor, method)?);
@@ -5279,6 +5409,69 @@ fn decode_match_header<'a>(
 }
 
 #[inline(never)]
+/// The answer of a match, if it is a pair: an arm that builds the pair cannot say what
+/// it is of.
+#[inline(never)]
+fn match_pair_answer(
+    semantic: &CheckedCoreSemanticInputs,
+    header: &MatchDecodeHeader<'_>,
+) -> Result<Option<Vec<u8>>, String> {
+    let Some(answer) = constant_motive_answer(&header.motive, header.data.index_count + 1)? else {
+        return Ok(None);
+    };
+    let is_pair = structural_sigma_type(semantic, &answer)?.is_some();
+    Ok(is_pair.then_some(answer))
+}
+
+/// The answer that a motive gives for every scrutinee, outside of the motive's binders.
+fn constant_motive_answer(motive: &[u8], binders: usize) -> Result<Option<Vec<u8>>, String> {
+    let mut cursor = CanonicalCursor::new(motive);
+    let mut peek = cursor;
+    if peek.read_tag_ref()? == "ascript" {
+        cursor = peek; // a normalized motive has none
+    }
+    for _ in 0..binders {
+        if cursor.read_tag_ref()? != "lam" {
+            return Ok(None);
+        }
+        skip_term(&mut cursor)?;
+    }
+    let mut answer = capture_canonical_term(&mut cursor)?;
+    if mentions_motive_binder(&answer, binders)? {
+        return Ok(None);
+    }
+    // No binder occurs, so what is put in its place does not matter.
+    let any = canonical_smallest_type();
+    for _ in 0..binders {
+        answer = rewrite_canonical_term(&answer, CanonicalTypeEdit::Substitute(&any))?;
+    }
+    Ok(Some(answer))
+}
+
+/// A function type with the binders of an arm of `constructor` before `answer`. Only the
+/// answer is read from it, not the types of the binders.
+#[inline(never)]
+fn match_method_type(
+    constructor: &CheckedCoreConstructorView,
+    answer: &[u8],
+) -> Result<Vec<u8>, String> {
+    let binders = constructor.argument_count + constructor.ih_binder_count();
+    let mut ty = CanonicalSink::new();
+    for _ in 0..binders {
+        ty.tag("pi");
+        ty.raw(&canonical_smallest_type());
+    }
+    ty.raw(&rewrite_canonical_term(answer, CanonicalTypeEdit::Lift(binders as u64))?);
+    Ok(ty.finish())
+}
+
+fn canonical_smallest_type() -> Vec<u8> {
+    let mut out = CanonicalSink::new();
+    out.tag("type");
+    encode_level(&Level::zero(), &mut out);
+    out.finish()
+}
+
 fn decode_match_constructor(
     header: &MatchDecodeHeader<'_>,
     ctor: &ConstructorMetadata,
@@ -5958,6 +6151,26 @@ fn pair_argument_expected_type(
     semantic: &CheckedCoreSemanticInputs,
     function: &[u8],
 ) -> Result<Option<Vec<u8>>, String> {
+    let Some(ty) = applied_type(semantic, function)? else {
+        return Ok(None);
+    };
+    canonical_pi_domain(&ty)
+}
+
+fn canonical_pi_domain(ty: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let mut cursor = CanonicalCursor::new(ty);
+    if cursor.read_tag_ref()? != "pi" {
+        return Ok(None);
+    }
+    Ok(Some(capture_canonical_term(&mut cursor)?))
+}
+
+/// The checked type of a head with its arguments, or `None` if no declaration of the
+/// package gives it.
+fn applied_type(
+    semantic: &CheckedCoreSemanticInputs,
+    function: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
     let mut cursor = CanonicalCursor::new(function);
     let mut arity = 0;
     let head = loop {
@@ -5972,7 +6185,10 @@ fn pair_argument_expected_type(
     let symbol = decode_stable_symbol(&mut cursor)?;
     let levels = capture_level_arguments(&mut cursor)?;
     let signature = match (head, &symbol.namespace) {
-        ("const", SymbolNamespace::Declaration) => delivered_declaration_signature(semantic, &symbol)?,
+        // An operation too: a library's function takes a pair like any other.
+        ("const", SymbolNamespace::Declaration | SymbolNamespace::Primitive) => {
+            delivered_declaration_signature(semantic, &symbol)?
+        }
         ("constructor_ref", SymbolNamespace::Constructor) => {
             delivered_constructor_signature(semantic, &symbol)?
         }
@@ -5994,7 +6210,7 @@ fn pair_argument_expected_type(
     if cursor.remaining() != 0 {
         return Err("application spine has trailing bytes".into());
     }
-    canonical_next_pi_domain(&ty, &levels, &args)
+    canonical_applied_type(&ty, &levels, &args)
 }
 
 fn capture_level_arguments<'a>(cursor: &mut CanonicalCursor<'a>) -> Result<Vec<&'a [u8]>, String> {
@@ -6007,7 +6223,7 @@ fn capture_level_arguments<'a>(cursor: &mut CanonicalCursor<'a>) -> Result<Vec<&
     Ok(levels)
 }
 
-fn canonical_next_pi_domain(
+fn canonical_applied_type(
     ty: &[u8],
     levels: &BTreeMap<u64, &[u8]>,
     preceding_args: &[&[u8]],
@@ -6021,11 +6237,7 @@ fn canonical_next_pi_domain(
         skip_term(&mut cursor)?;
         ty = rewrite_canonical_term(&ty[cursor.pos..], CanonicalTypeEdit::Substitute(arg))?;
     }
-    let mut cursor = CanonicalCursor::new(&ty);
-    if cursor.read_tag_ref()? != "pi" {
-        return Ok(None);
-    }
-    Ok(Some(capture_canonical_term(&mut cursor)?))
+    Ok(Some(ty))
 }
 
 #[derive(Clone, Copy)]
@@ -6565,6 +6777,33 @@ pub(crate) fn checked_pi_codomain_through_aliases(
         current = codomain;
         peeled += 1;
     }
+}
+
+/// What a function whose answer has the checked type `ty` leaves at run time.
+pub(crate) enum StoredAnswer {
+    /// A value of this type: `ty`, or the first part of a pair with a proof, as in `Char`.
+    Of(Vec<u8>),
+    /// A record of both parts, or of the second one behind a proof.
+    Pair,
+}
+
+/// `None` if the declared sorts do not tell whether the second part of a pair is a proof.
+pub(crate) fn checked_stored_answer(
+    semantic: &CheckedCoreSemanticInputs,
+    ty: Vec<u8>,
+) -> Result<Option<StoredAnswer>, String> {
+    let mut current = ty;
+    while let Some(sigma) = structural_sigma_type(semantic, &current)? {
+        let mut cursor = CanonicalCursor::new(&sigma);
+        cursor.expect_tag("sigma")?;
+        let first = capture_canonical_term(&mut cursor)?;
+        match delivered_sort_kind(semantic, &sigma[cursor.pos..])? {
+            Some(SortKind::Omega) => current = first,
+            Some(SortKind::Type) => return Ok(Some(StoredAnswer::Pair)),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(StoredAnswer::Of(current)))
 }
 
 /// What a checked type's weak head is after unfolding transparent constants
@@ -7323,6 +7562,16 @@ mod tests {
         .expect("normalized body view decodes on the measured thread");
         assert_eq!(measured, expected);
         println!("{COMPLETE}");
+    }
+
+    /// The domain that the next argument has.
+    fn canonical_next_pi_domain(
+        ty: &[u8],
+        levels: &BTreeMap<u64, &[u8]>,
+        preceding: &[&[u8]],
+    ) -> Result<Option<Vec<u8>>, String> {
+        let ty = canonical_applied_type(ty, levels, preceding)?;
+        ty.map_or(Ok(None), |ty| canonical_pi_domain(&ty))
     }
 
     /// Durable invariant: substituting an open type in the next parameter

@@ -22,6 +22,7 @@ pub(super) fn constructor_digests(
     package_identity: &StableSymbol,
     env: &ElabEnv,
     symbols: &BTreeMap<GlobalId, StableSymbol>,
+    libraries: &ImportedLibraries,
 ) -> Result<ConstructorDigests, CompilerDriverError> {
     let saved = saved_symbols(env)?;
     let mut digests = ConstructorDigests::new();
@@ -36,13 +37,18 @@ pub(super) fn constructor_digests(
             else {
                 return Err(missing);
             };
-            digests.insert(symbol.to_string(), constructor_digest(package_identity, saved));
+            // A library's type has the number that the library's own code gives it.
+            let digest = match libraries.constructor_digest(constructor.id) {
+                Some(digest) => digest,
+                None => constructor_digest(package_identity, saved),
+            };
+            digests.insert(symbol.to_string(), digest);
         }
     }
     Ok(digests)
 }
 
-fn constructor_digest(package_identity: &StableSymbol, saved: &StableSymbol) -> [u8; 32] {
+pub(super) fn constructor_digest(package_identity: &StableSymbol, saved: &StableSymbol) -> [u8; 32] {
     let mut out = CanonicalSink::new();
     out.str(KIND);
     out.u64(VERSION);

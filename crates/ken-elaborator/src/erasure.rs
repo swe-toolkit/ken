@@ -4417,6 +4417,15 @@ impl NativeJoinPlanCollector {
             }
             return Ok(());
         };
+        let answer = match checked_core::checked_stored_answer(semantic, answer.clone())
+            .map_err(type_error)?
+        {
+            Some(checked_core::StoredAnswer::Of(stored)) => stored,
+            // No scalar: it rides the root site like a constructor.
+            Some(checked_core::StoredAnswer::Pair) => return Ok(()),
+            // The reducer below refuses it.
+            None => answer,
+        };
         let head = match checked_core::checked_type_whnf_head(
             semantic,
             &answer,

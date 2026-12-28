@@ -36,6 +36,7 @@ mod constructor_digests;
 #[cfg(test)]
 mod delegated_tests;
 mod library_import;
+mod library_types;
 mod native_library;
 #[cfg(test)]
 mod px10_plan_census_tests;
@@ -3138,8 +3139,9 @@ fn prepare_native_program_from_elaborated(
     let main_has_host_effect = true;
     let (mut symbols, mut symbol_table) = stable_symbols_for_env(package_name, &env, true)
         .map_err(NativeProgramBuildError::Driver)?;
-    let constructor_digests = constructor_digests(&package_identity(package_name), &env, &symbols)
-        .map_err(NativeProgramBuildError::Driver)?;
+    let constructor_digests =
+        constructor_digests(&package_identity(package_name), &env, &symbols, &libraries)
+            .map_err(NativeProgramBuildError::Driver)?;
     libraries.name(&mut symbols, &mut symbol_table);
     let plan =
         native_entrypoint_plan(&checked, &symbols).map_err(NativeProgramBuildError::Driver)?;
@@ -3678,7 +3680,7 @@ fn normalize_native_closure(
         };
         let mut normalized_body = normalize(body);
         // Only now are the helpers unfolded that may complete a call or split one.
-        if let Some(written_out) = libraries.write_out_calls(&normalized_body, env) {
+        if let Some(written_out) = libraries.write_out_calls(&normalized_body) {
             normalized_body = normalize(&written_out);
             if libraries.lacks_arguments(&normalized_body) {
                 return Err(NativeProgramBuildError::Driver(
@@ -4939,7 +4941,7 @@ fn emit_package_with_libraries(
     if native_primitives {
         add_native_primitive_metadata(env, &symbols, example_ids, &mut semantic);
     }
-    libraries.describe(&mut semantic);
+    libraries.describe(&package_table, &outside, &mut semantic)?;
     apply_manifest_target_metadata(manifest, &mut semantic);
     add_trusted_base_metadata(env, &symbols, example_ids, &mut semantic);
     add_obligation_metadata(

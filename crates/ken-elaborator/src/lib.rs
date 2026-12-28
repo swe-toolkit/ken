@@ -612,6 +612,7 @@ impl ElabEnv {
         elab.module_state.package_definitions.clear();
         elab.module_state.finish_prelude_source_registration();
         elab.module_state.prelude_numbers = elab.env.next_global_id().0;
+        elab.module_state.forget_root_exports();
         // Prelude and compiler registrars bind type formers without passing
         // through register_effect_row. A spelling-only written annotation must
         // never inherit a later phantom mask under one of these names.

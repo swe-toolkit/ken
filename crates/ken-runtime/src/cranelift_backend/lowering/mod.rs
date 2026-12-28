@@ -3999,6 +3999,9 @@ struct Lowering<'a> {
     /// unit.
     body_instance: Option<EffectiveInstance>,
     process_object: bool,
+    /// A library's export. Its callers hand over what the units of a program hand to
+    /// each other, the program's own input included.
+    library_object: bool,
     process_symbols: crate::NativeProcessSymbols,
     binder_ih_fields: crate::CheckedBinderIhFields,
     sealed_binder_field_trap: Option<SealedBinderFieldTrap>,

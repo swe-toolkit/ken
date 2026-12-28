@@ -17,7 +17,7 @@ use super::{
     backend_module, unsupported, BoundaryTag, CarriedBoundaryWord, CraneliftBackendError, Lowered,
     Lowering, LoweringCause, LoweringOperand, NativeScalarPairV1, ScalarMergeKind,
 };
-use crate::{LibraryExportShape, LibraryScalar};
+use crate::{LibraryCarrier, LibraryExportShape};
 
 const INGRESS_ARGUMENTS: i32 = 0;
 const INGRESS_RESULT: i32 = 8;
@@ -71,7 +71,7 @@ impl Lowering<'_> {
         shape: &LibraryExportShape,
     ) -> Result<Vec<LoweringOperand>, CraneliftBackendError> {
         let mut inputs = Vec::with_capacity(shape.arguments.len());
-        for (index, scalar) in shape.arguments.iter().enumerate() {
+        for (index, ty) in shape.arguments.iter().enumerate() {
             let at = i32::try_from(index * CARRIER_BYTES)
                 .ok()
                 .filter(|at| at.checked_add(CARRIER_WORD1).is_some())
@@ -91,24 +91,23 @@ impl Lowering<'_> {
                 arguments,
                 at + CARRIER_WORD1,
             );
-            inputs.push(LoweringOperand::Specialized(
-                self.checked_carrier(builder, word0, word1, *scalar),
-            ));
+            inputs.push(self.checked_carrier(builder, word0, word1, ty.carrier));
         }
         Ok(inputs)
     }
 
     /// The value of a carrier that code of another object wrote. A form that the
-    /// contract does not know traps.
+    /// contract does not know traps, that of a boundary word where the value is read:
+    /// each side reads every form that its own units hand to each other.
     pub(super) fn checked_carrier(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         word0: Value,
         word1: Value,
-        scalar: LibraryScalar,
-    ) -> Lowered {
-        match scalar {
-            LibraryScalar::Int => {
+        carrier: LibraryCarrier,
+    ) -> LoweringOperand {
+        LoweringOperand::Specialized(match carrier {
+            LibraryCarrier::Int => {
                 Self::require_one_of_i64(
                     builder,
                     word0,
@@ -125,7 +124,7 @@ impl Lowering<'_> {
                     },
                 )
             }
-            LibraryScalar::Bool => {
+            LibraryCarrier::Bool => {
                 Self::require_one_of_i64(builder, word0, &[0, 1]);
                 Self::require_i64(builder, word1, 0);
                 Lowered::Bool {
@@ -133,18 +132,22 @@ impl Lowering<'_> {
                     known: None,
                 }
             }
-        }
+            LibraryCarrier::Word => {
+                Self::require_i64(builder, word1, 0);
+                return LoweringOperand::Carried(CarriedBoundaryWord { word: word0 });
+            }
+        })
     }
 
-    /// The carrier of a boundary word that holds a `scalar`.
+    /// The carrier of the value that a boundary word holds.
     pub(super) fn carrier_of_word(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         word: CarriedBoundaryWord,
-        scalar: LibraryScalar,
+        carrier: LibraryCarrier,
     ) -> Result<[Value; 2], CraneliftBackendError> {
-        Ok(match scalar {
-            LibraryScalar::Int => {
+        Ok(match carrier {
+            LibraryCarrier::Int => {
                 let Lowered::Int { value, known } =
                     self.decode_carried_int_operand(builder, word)?
                 else {
@@ -155,7 +158,7 @@ impl Lowering<'_> {
                 };
                 [self.native_int_tag(builder, value, known)?, value]
             }
-            LibraryScalar::Bool => {
+            LibraryCarrier::Bool => {
                 let tag = builder
                     .ins()
                     .band_imm(word.word, crate::boundary_value::BOUNDARY_TAG_MASK as i64);
@@ -163,6 +166,7 @@ impl Lowering<'_> {
                 let value = self.emit_carrier_scalar(builder, word)?;
                 [value, builder.ins().iconst(types::I64, 0)]
             }
+            LibraryCarrier::Word => [word.word, builder.ins().iconst(types::I64, 0)],
         })
     }
 
@@ -171,10 +175,10 @@ impl Lowering<'_> {
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         word: CarriedBoundaryWord,
-        scalar: LibraryScalar,
+        carrier: LibraryCarrier,
         target: Value,
     ) -> Result<(), CraneliftBackendError> {
-        let [word0, word1] = self.carrier_of_word(builder, word, scalar)?;
+        let [word0, word1] = self.carrier_of_word(builder, word, carrier)?;
         builder.ins().store(MemFlags::trusted(), word0, target, 0);
         builder
             .ins()

@@ -13,17 +13,22 @@
 use std::path::PathBuf;
 
 use ken_kernel::Decl;
-use ken_runtime::{LibraryExportShape, LibraryFunctions};
+use ken_runtime::LibraryFunctions;
 use sha2::{Digest, Sha256};
 
+use super::constructor_digests::constructor_digest;
+use super::library_types::{export_type, is_data, ExportType};
 use super::native_library::{
-    export_shape, fixity_word, hex, native_name, runtime_support_abi_identity,
+    encode_types, fixity_word, hex, native_name, runtime_support_abi_identity,
     saved_export_file_name, COMPANION_KIND, COMPANION_VERSION,
 };
 use super::*;
 use crate::ast::{Fixity, FixityAssoc};
-use crate::checked_core::{decode_stable_symbol, CanonicalCursor};
-use crate::saved_export::{Assumption, LibraryReader};
+use crate::checked_core::{
+    canonical_operation_bytes, decode_stable_symbol, CanonicalCursor, CanonicalSink,
+};
+use crate::modules::PublicType;
+use crate::saved_export::{is_of_prelude, Assumption, DeclaredNames, LibraryReader};
 
 /// One library of a build request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,7 +74,9 @@ fn at<E: ToString>(check: LibraryImportCheck) -> impl Fn(E) -> (LibraryImportChe
 /// The libraries of one build, after every check.
 #[derive(Clone, Debug, Default)]
 pub struct ImportedLibraries {
-    functions: BTreeMap<GlobalId, (String, LibraryExportShape)>,
+    functions: BTreeMap<GlobalId, (String, ExportType)>,
+    /// From which the constructors of the libraries' types take their numbers.
+    constructors: BTreeMap<GlobalId, [u8; 32]>,
     /// `companion_hash` in hexadecimal by module path.
     dependencies: BTreeMap<String, String>,
     archives: Vec<Vec<u8>>,
@@ -97,6 +104,10 @@ impl ImportedLibraries {
 
     pub(super) fn ids(&self) -> impl Iterator<Item = GlobalId> + '_ {
         self.functions.keys().copied()
+    }
+
+    pub(super) fn constructor_digest(&self, id: GlobalId) -> Option<[u8; 32]> {
+        self.constructors.get(&id).copied()
     }
 
     /// The checked bodies behind the exports that the program reaches: their own, and
@@ -153,7 +164,8 @@ impl ImportedLibraries {
 
     /// The table by which the backend knows a library call.
     pub(super) fn runtime_functions(&self) -> LibraryFunctions {
-        self.functions.values().cloned().collect()
+        let functions = self.functions.values();
+        functions.map(|(name, ty)| (name.clone(), ty.shape.clone())).collect()
     }
 
     /// In a native package an export has its native name, as a primitive has that of
@@ -170,10 +182,18 @@ impl ImportedLibraries {
         }
     }
 
-    /// The operations, and the libraries as the package's dependencies.
-    pub(super) fn describe(&self, semantic: &mut CheckedCoreSemanticInputs) {
-        for (name, _) in self.functions.values() {
+    /// The operations with their types, and the libraries as the package's dependencies.
+    pub(super) fn describe(
+        &self,
+        table: &StableSymbolTable,
+        outside: impl Fn(&StableSymbol, CanonicalEncodingError) -> CompilerDriverError,
+        semantic: &mut CheckedCoreSemanticInputs,
+    ) -> Result<(), CompilerDriverError> {
+        for (name, ty) in self.functions.values() {
             let symbol = StableSymbol::primitive(name.clone());
+            let payload = canonical_operation_bytes(&symbol, &ty.function_type(), name, table)
+                .map_err(|error| outside(&symbol, error))?;
+            semantic.declarations.insert(symbol.clone(), payload);
             semantic
                 .primitive_refs
                 .insert(symbol.clone(), format!("primitive-registry:{name}"));
@@ -198,19 +218,19 @@ impl ImportedLibraries {
                 .dependency_semantic_hashes
                 .insert(symbol, format!("companion-sha256:{hash}"));
         }
+        Ok(())
     }
 
     /// `term`, a normalized body, with every call that has too few arguments written
     /// as one of `λa. λb. f a b`, or `None` if it has no such call. The arguments stay
     /// where they are. The result is to be normalized again: that decides, as for any
     /// function of the program, what is computed before the function is passed on.
-    pub(super) fn write_out_calls(&self, term: &Term, env: &ElabEnv) -> Option<Term> {
-        self.lacks_arguments(term)
-            .then(|| self.written_out(term, env))
+    pub(super) fn write_out_calls(&self, term: &Term) -> Option<Term> {
+        self.lacks_arguments(term).then(|| self.written_out(term))
     }
 
     /// The function and the number of arguments of a call.
-    fn called(&self, term: &Term) -> Option<(&LibraryExportShape, usize)> {
+    fn called(&self, term: &Term) -> Option<(&ExportType, usize)> {
         let (mut head, mut given) = (term, 0);
         while let Term::App(callee, _) = head {
             (head, given) = (callee, given + 1);
@@ -218,8 +238,8 @@ impl ImportedLibraries {
         let Term::Const { id, .. } = head else {
             return None;
         };
-        let (_, shape) = self.functions.get(id)?;
-        Some((shape, given))
+        let (_, ty) = self.functions.get(id)?;
+        Some((ty, given))
     }
 
     /// Whether `term` has a call of an export without all of its arguments.
@@ -228,7 +248,7 @@ impl ImportedLibraries {
             return false;
         }
         match self.called(term) {
-            Some((shape, given)) if given < shape.arguments.len() => return true,
+            Some((ty, given)) if given < ty.arguments.len() => return true,
             Some(_) => {}
             None => return term.children().into_iter().any(|t| self.lacks_arguments(t)),
         }
@@ -242,32 +262,20 @@ impl ImportedLibraries {
         false
     }
 
-    fn written_out(&self, term: &Term, env: &ElabEnv) -> Term {
-        let Some((shape, given)) = self.called(term) else {
-            return map_children(term, &mut |child| self.written_out(child, env));
+    fn written_out(&self, term: &Term) -> Term {
+        let Some((ty, given)) = self.called(term) else {
+            return map_children(term, &mut |child| self.written_out(child));
         };
         let mut arguments = Vec::with_capacity(given);
         let mut head = term;
         while let Term::App(callee, argument) = head {
-            arguments.push(self.written_out(argument, env));
+            arguments.push(self.written_out(argument));
             head = callee;
         }
-        let callee = if given < shape.arguments.len() {
-            let ty = |scalar| super::native_library::scalar_type(env, scalar);
-            let count = shape.arguments.len();
-            let call = (0..count)
-                .rev()
-                .map(Term::var)
-                .fold(head.clone(), Term::app);
-            let argument = |body, scalar: &_| Term::lam(ty(*scalar), body);
-            let function = shape.arguments.iter().rev().fold(call, argument);
-            let argument = |result, scalar: &_| Term::pi(ty(*scalar), result);
-            let its_type = shape
-                .arguments
-                .iter()
-                .rev()
-                .fold(ty(shape.result), argument);
-            Term::Ascript(Box::new(function), Box::new(its_type))
+        let callee = if given < ty.arguments.len() {
+            let variables = (0..ty.arguments.len()).rev().map(Term::var);
+            let function = ty.function(variables.fold(head.clone(), Term::app));
+            Term::Ascript(Box::new(function), Box::new(ty.function_type()))
         } else {
             head.clone()
         };
@@ -449,7 +457,7 @@ fn import_library(
             assumptions: assumptions.into_iter().map(|a| a.symbol).collect(),
         });
     }
-    let (admitted, literals) = reader.finish();
+    let (admitted, literals, declared) = reader.finish();
     let before = env.env.decls().count();
     env.env = admitted;
     crate::record_decl_owners(
@@ -463,26 +471,29 @@ fn import_library(
         env.num_values.entry(id).or_insert(value);
     }
 
-    let mut shapes = Vec::with_capacity(roots.len());
+    let mut types = Vec::with_capacity(roots.len());
     for (export, root) in companion.exports.iter().zip(&roots) {
         let checked = match env.env.lookup(*root) {
             Some(Decl::Transparent {
                 ty, level_params, ..
-            }) if level_params.is_empty() => export_shape(env, ty),
+            }) if level_params.is_empty() => export_type(env, &declared, ty),
             _ => Err("it is not a function with a body".to_string()),
         };
-        let shape = checked
-            .and_then(|shape| {
-                let spelled = shape.arguments.iter().chain([&shape.result]);
-                if spelled.map(|scalar| scalar.as_str()).eq(&export.shape) {
-                    Ok(shape)
+        let ty = checked
+            .and_then(|ty| {
+                let spelled = ty.shape.arguments.iter().chain([&ty.shape.result]);
+                if spelled.map(|ty| &ty.name).eq(&export.shape) {
+                    Ok(ty)
                 } else {
                     Err("the companion gives another shape".to_string())
                 }
             })
             .map_err(|reason| (Check::Shape, format!("{}: {reason}", export.symbol)))?;
-        shapes.push(shape);
+        types.push(ty);
     }
+    let families = types.iter().flat_map(|ty| &ty.families).copied();
+    let public = public_types(env, &companion, &names, &declared, families)
+        .map_err(|reason| (Check::Shape, reason))?;
 
     let archive =
         std::fs::read(folder.join(format!("lib{module}.a"))).map_err(at(Check::Archive))?;
@@ -500,12 +511,12 @@ fn import_library(
     if !companion.imports.iter().eq(ken_runtime::LIBRARY_IMPORT_SET) {
         return refused("the import set is not that of the profile");
     }
-    for (export, shape) in companion.exports.iter().zip(&shapes) {
+    for (export, ty) in companion.exports.iter().zip(&types) {
         let derived = native_name(
             &companion.package_identity,
             companion.core_semantic_hash,
             &export.symbol,
-            shape,
+            &ty.shape,
         );
         if derived != export.native_name {
             return refused("a native name is not the one of its export");
@@ -523,16 +534,66 @@ fn import_library(
     let exports = exports.map(|((name, id), fixity)| (name, id, fixity));
     let exports = exports.collect::<Vec<_>>();
     let results = declared_since(env, before, &module, &exports);
-    crate::modules::install_library_unit(env, &module, &exports, results)
+    crate::modules::install_library_unit(env, &module, &exports, &public, results)
         .map_err(at(Check::Companion))?;
-    for ((export, shape), root) in companion.exports.into_iter().zip(shapes).zip(roots) {
-        libraries
-            .functions
-            .insert(root, (export.native_name, shape));
+    for (id, symbol) in declared.symbols() {
+        if env.env.constructor(id).is_some() && !is_of_prelude(symbol) {
+            let digest = constructor_digest(&companion.package_identity, symbol);
+            libraries.constructors.insert(id, digest);
+        }
+    }
+    for ((export, ty), root) in companion.exports.into_iter().zip(types).zip(roots) {
+        libraries.functions.insert(root, (export.native_name, ty));
     }
     libraries.dependencies.insert(module, hex(&companion.hash));
     libraries.archives.push(archive);
     Ok(())
+}
+
+/// The type table, with what each entry names: a data type or a constructor of the
+/// library that the shape of an export reaches. `exports` are the names that are taken.
+fn public_types(
+    env: &ElabEnv,
+    companion: &Companion,
+    exports: &[String],
+    declared: &DeclaredNames,
+    families: impl Iterator<Item = GlobalId>,
+) -> Result<Vec<PublicType>, String> {
+    let reached = declared.reached(&env.env, families).map_err(|e| e.to_string())?;
+    let mut data = BTreeMap::new();
+    for (id, _) in reached.into_values().filter(|(id, _)| is_data(env, *id)) {
+        let constructors = &env.env.inductive(id).expect("it is a data type").constructors;
+        for id in constructors.iter().map(|constructor| constructor.id).chain([id]) {
+            data.insert(declared.symbol(id).map_err(|e| e.to_string())?, id);
+        }
+    }
+    let mut taken = exports.iter().collect::<BTreeSet<_>>();
+    let mut types = Vec::with_capacity(companion.types.len());
+    for (name, symbol) in &companion.types {
+        let refused = |reason: &str| Err(format!("type table, {name}: {reason}"));
+        if !taken.insert(name) {
+            return refused("the name stands twice");
+        }
+        let Some(id) = data.get(symbol).filter(|_| !is_of_prelude(symbol)) else {
+            return refused(&format!(
+                "{symbol} is no data type or constructor of the library that an export reaches"
+            ));
+        };
+        let family = env.env.constructor(*id).map_or(*id, |(family, _)| family.id);
+        let constructors = &env.env.inductive(family).expect("it was reached").constructors;
+        let constructors = constructors.iter().map(|constructor| {
+            let symbol = declared.symbol(constructor.id).map_err(|e| e.to_string())?;
+            let leaf = symbol.components.last().cloned().unwrap_or_default();
+            Ok((leaf, constructor.id))
+        });
+        types.push(PublicType {
+            name: name.clone(),
+            id: *id,
+            family,
+            constructors: constructors.collect::<Result<_, String>>()?,
+        });
+    }
+    Ok(types)
 }
 
 /// One result for each declaration of the library, without an obligation. One that is
@@ -572,6 +633,8 @@ struct Companion {
     package_identity: StableSymbol,
     core_semantic_hash: u64,
     exports: Vec<CompanionExport>,
+    /// The type table, in ascending order.
+    types: Vec<(String, StableSymbol)>,
     archive_digest: [u8; 32],
     runtime_support_abi: String,
     target_abi: [u8; 32],
@@ -654,6 +717,17 @@ fn read_ascending<T, K: Ord>(
     Ok(entries)
 }
 
+/// In the order that the hash is taken in (section 2.2), whatever order the file has. Two
+/// entries of one name can be read; section 6 refuses them at step 4.
+fn read_types(cursor: &mut CanonicalCursor<'_>) -> Result<Vec<(String, StableSymbol)>, String> {
+    let mut types = Vec::new();
+    for _ in 0..cursor.read_count()? {
+        types.push((cursor.read_str()?, decode_stable_symbol(cursor)?));
+    }
+    types.sort_by_cached_key(|(name, symbol)| (name.clone(), canonical_symbol_bytes(symbol)));
+    Ok(types)
+}
+
 impl Companion {
     fn read(octets: &[u8]) -> Result<Self, String> {
         let cursor = &mut CanonicalCursor::new(octets);
@@ -686,6 +760,9 @@ impl Companion {
             };
             Ok((canonical_symbol_bytes(&export.symbol), export))
         })?;
+        let before_types = octets.len() - cursor.remaining();
+        let types = read_types(cursor)?;
+        let after_types = octets.len() - cursor.remaining();
         let archive_digest = read_digest(cursor)?;
         let runtime_support_abi = cursor.read_str()?;
         let target_abi = read_digest(cursor)?;
@@ -704,13 +781,21 @@ impl Companion {
         if cursor.remaining() != 0 {
             return Err("octets follow its last field".into());
         }
-        if Sha256::digest(&octets[..fields])[..] != hash {
+        let mut sorted = CanonicalSink::new();
+        encode_types(&types, &mut sorted);
+        let digest = Sha256::new()
+            .chain_update(&octets[..before_types])
+            .chain_update(sorted.finish())
+            .chain_update(&octets[after_types..fields])
+            .finalize();
+        if digest[..] != hash {
             return Err("its fields do not have its companion_hash".into());
         }
         Ok(Self {
             package_identity,
             core_semantic_hash,
             exports,
+            types,
             archive_digest,
             runtime_support_abi,
             target_abi,

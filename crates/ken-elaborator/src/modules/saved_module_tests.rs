@@ -233,6 +233,7 @@ fn tables(elab: &ElabEnv) -> BTreeMap<&'static str, Vec<String>> {
         package_home_ids,
         prelude_numbers,
         unit_numbers,
+        root_export_ids,
         root_scope,
         // Only the fences of an entry read these, and an entry is never loaded
         // from a file.
@@ -317,6 +318,10 @@ fn tables(elab: &ElabEnv) -> BTreeMap<&'static str, Vec<String>> {
         ("constructors", nested(constructor_members)),
         ("package homes", table(package_home_ids)),
         ("numbers of units", table(unit_numbers)),
+        (
+            "public numbers of the program",
+            sorted(root_export_ids.iter().map(|(unit, ids)| row((unit, table(ids))))),
+        ),
         ("names of the program", table(bindings)),
         ("numbers of the program", table(binding_ids)),
         ("qualified numbers of the program", table(qualified_ids)),
@@ -1135,7 +1140,7 @@ fn a_module_that_imports_a_library_is_not_saved() {
             let step = declare_def(&mut elab.env, Vec::new(), ty, Term::lam(int, Term::var(0)));
             let step = step.expect("the identity");
             let exports = [("step".to_string(), step, crate::ast::Fixity::DEFAULT)];
-            crate::modules::install_library_unit(elab, "Library", &exports, Vec::new())?;
+            crate::modules::install_library_unit(elab, "Library", &exports, &[], Vec::new())?;
             elab.elaborate_isolated_file_strict_v1(&roots, program)
         });
         run.expect("the prelude")

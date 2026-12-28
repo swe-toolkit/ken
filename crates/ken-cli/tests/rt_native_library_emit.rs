@@ -35,7 +35,7 @@ use object::{Object, ObjectSection, ObjectSymbol};
 use sha2::{Digest, Sha256};
 
 const CALLER: &str = include_str!("fixtures/rt_native_library_emit/caller.c");
-const PROFILE: &str = "ken-library-static-v0";
+const PROFILE: &str = "ken-library-static-v1";
 const IMPORTS: [&str; 8] = [
     "free",
     "ken_activation_v1_cstack_pop",
@@ -327,6 +327,8 @@ struct Companion {
     package: Vec<String>,
     semantic_hash: u64,
     exports: Vec<Export>,
+    /// The public names of section 2.3 with the components of their saved symbols.
+    types: Vec<(String, Vec<String>)>,
     archive_digest: Vec<u8>,
 }
 
@@ -367,7 +369,7 @@ impl Companion {
         let mut reader = Reader(fields);
         assert_eq!(
             (reader.text().as_str(), reader.number()),
-            ("KenNativeLibraryCompanion", 1)
+            ("KenNativeLibraryCompanion", 2)
         );
         reader.text();
         assert_eq!(
@@ -392,6 +394,16 @@ impl Companion {
             })
             .collect::<Vec<_>>();
         assert!(exports.windows(2).all(|two| two[0].symbol < two[1].symbol));
+        let types = (0..reader.number())
+            .map(|_| {
+                let name = reader.text();
+                // A data type's symbol, or that of a constructor.
+                let mut ahead = Reader(reader.0);
+                let namespace = (ahead.text(), ahead.text()).1;
+                (name, reader.symbol(&namespace).1)
+            })
+            .collect::<Vec<_>>();
+        assert!(types.windows(2).all(|two| two[0].0 < two[1].0));
         let archive_digest = reader.raw(32).to_vec();
         let support = reader.text();
         let digest = support.strip_prefix("ken-runtime-support-abi-v0:").unwrap();
@@ -413,6 +425,7 @@ impl Companion {
             package,
             semantic_hash,
             exports,
+            types,
             archive_digest,
         }
     }
@@ -428,7 +441,7 @@ impl Companion {
             .map(|export| {
                 let mut octets = Vec::new();
                 text(&mut octets, "KenNativeLibraryExportName");
-                octets.extend(0u64.to_be_bytes());
+                octets.extend(1u64.to_be_bytes());
                 text(&mut octets, PROFILE);
                 octets.extend(&self.provider);
                 octets.extend(self.semantic_hash.to_be_bytes());
@@ -440,7 +453,7 @@ impl Companion {
                     .for_each(|scalar| text(&mut octets, scalar));
                 let digest = Sha256::digest(octets);
                 format!(
-                    "ken_lib_v0_{}",
+                    "ken_lib_v1_{}",
                     digest
                         .iter()
                         .map(|octet| format!("{octet:02x}"))
@@ -1034,20 +1047,57 @@ fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
         |text: &str, exports: &[&str], reason: &str| refused_in(source(text), exports, reason);
     for (text, reason) in [
         (
-            "pub fn f (l : List Int) : Int = (0 : Int)",
-            "argument 1 is neither an Int nor a Bool",
-        ),
-        (
-            "pub fn f (n : Int) (s : String) : Int = n",
-            "argument 2 is neither an Int nor a Bool",
-        ),
-        (
-            "pub fn f (n : Int) : Nat = Zero",
-            "its result is neither an Int nor a Bool",
+            "pub fn f (n : Int) (x : Float) : Int = n",
+            "argument 2 is of type Float, which does not cross the boundary of a library",
         ),
         (
             "pub fn f (g : Int → Int) : Int = g (0 : Int)",
-            "argument 1 is neither an Int nor a Bool",
+            "argument 1 is a function",
+        ),
+        (
+            "data F = MkF Int (Int → Int)\npub fn f (n : Int) : F = MkF n (λx. x)",
+            "its result is of F, whose MkF has a field 2 that is a function",
+        ),
+        (
+            "data T = End | More (List (Option T)) Float\npub fn f (x : List T) : Int = (0 : Int)",
+            "is of T, whose More has a field 2 that is of type Float",
+        ),
+        (
+            "class C a { one : a; two : a }\npub fn f (c : C Int) : Int = c.one",
+            "argument 1 is a class",
+        ),
+        (
+            "class C a { one : a; two : a }\ndef D = C Int\npub fn f (n : Int) (c : D) : Int = n",
+            "argument 2 is a class",
+        ),
+        (
+            "class C a { one : a; two : a }\npub fn f (c : (_ : Int) × C Int) : Int = c.1",
+            "argument 1 is a class",
+        ),
+        // The kernel sees through any name, the native build through a bare one.
+        (
+            "const Two (a : Type) : Type = (_ : a) × a\npub fn f (n : Int) : Two Int = (n, n)",
+            "its result is a pair behind a name with arguments",
+        ),
+        (
+            "const Two (a : Type) : Type = (_ : a) × a\ndef Mine = Two Int\npub fn f (p : Mine) : Int = p.1",
+            "argument 1 is a pair behind a name with arguments",
+        ),
+        (
+            "const Two (a : Type) : Type = (_ : a) × a\npub fn f (l : List (Two Int)) : Int = (0 : Int)",
+            "argument 1 is of List, a parameter of which is a pair behind a name with arguments",
+        ),
+        (
+            "pub fn f (n : Int) : ExitCode = ExitCode.Success",
+            "its result is the exit code of a program",
+        ),
+        (
+            "pub fn f (n : Int) (same : Equal Int n n) : Int = n",
+            "argument 2 is a proof",
+        ),
+        (
+            "pub fn f (n : Int) (x : Int64) : Int = n",
+            "argument 2 is of type Int64, which does not cross the boundary of a library",
         ),
         (
             "pub fn f (a : Type) (n : Int) : Int = n",
@@ -1089,10 +1139,18 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exi
 ",
     );
     refused_in(program, &["f"], "its source is a program, not a library");
-    // An alias is the type that it stands for.
-    let alias = "def Count = Int\npub fn f (n : Count) : Count = n\n";
-    assert_eq!(
-        Library::new(alias, &["f"]).companion().exports[0].shape,
-        ["Int", "Int"]
-    );
+    // A name is the type that it stands for, with arguments too if that is no pair, or a
+    // pair with a proof, which is its first part.
+    for (name, own) in [
+        ("def Count = Int", "Count"),
+        ("const Same (a : Type) : Type = a", "Same Int"),
+        ("const Same (a : Type) : Type = (x : a) × Equal a x x", "Same Int"),
+    ] {
+        let text = format!("{name}\npub fn f (n : {own}) : {own} = n\n");
+        assert_eq!(
+            Library::new(&text, &["f"]).companion().exports[0].shape,
+            ["Int", "Int"],
+            "{name}"
+        );
+    }
 }

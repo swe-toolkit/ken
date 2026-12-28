@@ -946,11 +946,11 @@ impl<'a> Lowering<'a> {
                 );
             }
             // Only the closed process-input constructor family can arrive through
-            // the borrowed-opaque lane.  Do not materialize that branch for an
+            // the borrowed-opaque lane, in a program and in a library that it calls.  Do not materialize that branch for an
             // ordinary carried match: Cranelift must compile both successors, so a
             // runtime class test alone would incorrectly require borrowed
             // identities for unrelated source constructors.
-            let admits_borrowed_input = self.process_object
+            let admits_borrowed_input = (self.process_object || self.library_object)
                 && borrowed_lane == crate::BorrowedLaneAdmission::ByCaseFamily
                 && cases.iter().all(|case| {
                     borrowed_constructor_identity(&self.process_symbols, &case.constructor).is_some()

@@ -1,3 +1,5 @@
+use ken_runtime::{LibraryCarrier, LibraryType};
+
 use super::*;
 
 fn shape_of(source: &str) -> Result<LibraryExportShape, String> {
@@ -11,7 +13,14 @@ fn shape_of(source: &str) -> Result<LibraryExportShape, String> {
     let Some(Decl::Transparent { ty, .. }) = env.env.lookup(id) else {
         unreachable!()
     };
-    export_shape(&env, ty)
+    export_type(&env, &DeclaredNames::of(&env).unwrap(), ty).map(|ty| ty.shape)
+}
+
+fn ty(name: &str, carrier: LibraryCarrier) -> LibraryType {
+    LibraryType {
+        name: name.to_string(),
+        carrier,
+    }
 }
 
 /// Promise class: durable invariant. MEASURED: a type that names an earlier
@@ -24,17 +33,20 @@ fn a_dependent_type_has_no_shape() {
     let of = |declaration: &str| shape_of(&format!("{family}{declaration}"));
     assert_eq!(
         of("fn f (b : Bool) (x : Either b) : Bool = b"),
-        Err("the type of argument 2 depends on an earlier argument".to_string())
+        Err("argument 2 has a type that depends on an earlier argument".to_string())
     );
     assert_eq!(
         of("fn f (b : Bool) : Either b = match b { True ↦ (1 : Int); False ↦ True }"),
-        Err("its result type depends on an argument".to_string())
+        Err("its result has a type that depends on an earlier argument".to_string())
     );
     assert_eq!(
         of("fn f (b : Bool) (x : Same b) : Either True = x"),
         Ok(LibraryExportShape {
-            arguments: vec![LibraryScalar::Bool, LibraryScalar::Int],
-            result: LibraryScalar::Int,
+            arguments: vec![
+                ty("Bool", LibraryCarrier::Bool),
+                ty("Int", LibraryCarrier::Int),
+            ],
+            result: ty("Int", LibraryCarrier::Int),
         })
     );
 }
