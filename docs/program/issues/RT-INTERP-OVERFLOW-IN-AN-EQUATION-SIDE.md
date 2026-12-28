@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-OVERFLOW-IN-AN-EQUATION-SIDE
 title: "ken run refuses to move a value along a proved equation when a side overflows a fixed-width sum under another function's name, though native prints the answer"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

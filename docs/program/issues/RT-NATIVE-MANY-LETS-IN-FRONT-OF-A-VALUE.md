@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-MANY-LETS-IN-FRONT-OF-A-VALUE
 title: "A native build refuses a function with more than 64 names in front of its value"
-status: ready
+status: active
 owner: language
 size: S
 tier: T2
