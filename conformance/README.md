@@ -70,6 +70,9 @@ claim with no conformance case is a claim no one can rely on
   `§7.8`, `§8.5`, `§9.5`): fresh-carrier structural admission with no name
   allow-list, load-bearing lifted IH and nested ι, separate unknown/
   non-positive/nested-negative controls, and unchanged direct/W-style behavior.
+- `kernel/inductive/seed-own-parameters.md` — a direct recursive occurrence at
+  the family's own parameters is accepted, while an occurrence at another
+  parameter is refused at declaration (`14 §1`, `§6`).
 - `kernel/observational/seed-observational.md` — K2-scoped seed cases (Omega-PI,
   funext, propext, Eq-by-type, cast regularity/computation, J-on-nonrefl,
   quotients, truncation, UIP).
