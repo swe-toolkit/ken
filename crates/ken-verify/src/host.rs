@@ -63,6 +63,14 @@ pub enum ExpectedFsEffect {
     ReadLink {
         path: Vec<u8>,
     },
+    CreateSymbolicLink {
+        text: Vec<u8>,
+        path: Vec<u8>,
+    },
+    CreateHardLink {
+        existing: Vec<u8>,
+        path: Vec<u8>,
+    },
     CreateDirectory {
         path: Vec<u8>,
     },
@@ -91,6 +99,8 @@ impl ExpectedFsEffect {
             Self::AppendFile { .. } => HostOpV1::FsAppendFile,
             Self::Metadata { .. } => HostOpV1::FsMetadata,
             Self::ReadLink { .. } => HostOpV1::FsReadLink,
+            Self::CreateSymbolicLink { .. } => HostOpV1::FsCreateSymbolicLink,
+            Self::CreateHardLink { .. } => HostOpV1::FsCreateHardLink,
             Self::CreateDirectory { .. } => HostOpV1::FsCreateDirectory,
             Self::RemoveFile { .. } => HostOpV1::FsRemoveFile,
             Self::RemoveDirectory { .. } => HostOpV1::FsRemoveDirectory,
@@ -99,13 +109,19 @@ impl ExpectedFsEffect {
         }
     }
 
-    fn resolution(&self, operation: FsOpKind) -> Option<(&[u8], bool)> {
+    /// The path that a resolution for `operation` must name, and whether it is
+    /// the last one. `second` says that the effect has resolved a path before.
+    fn resolution(&self, operation: FsOpKind, second: bool) -> Option<(&[u8], bool)> {
         match (self, operation) {
+            (Self::CreateHardLink { existing, path }, FsOpKind::CreateHardLink) => {
+                Some(if second { (path, true) } else { (existing, false) })
+            }
             (Self::ReadFile { path }, FsOpKind::Read)
             | (Self::WriteFile { path, .. }, FsOpKind::Write)
             | (Self::AppendFile { path, .. }, FsOpKind::Append)
             | (Self::Metadata { path }, FsOpKind::Metadata)
             | (Self::ReadLink { path }, FsOpKind::ReadLink)
+            | (Self::CreateSymbolicLink { path, .. }, FsOpKind::CreateSymbolicLink)
             | (Self::CreateDirectory { path }, FsOpKind::CreateDirectory)
             | (Self::RemoveFile { path }, FsOpKind::RemoveFile)
             | (Self::RemoveDirectory { path, .. }, FsOpKind::RemoveDirectory)
@@ -127,8 +143,8 @@ impl ExpectedFsEffect {
     /// independently of the interpreter's splitter: a path whose final
     /// `/`-separated piece is empty or `.` requires one. Each rename side
     /// carries its own spelling's bit.
-    fn expected_directory_leaf(&self, operation: FsOpKind) -> bool {
-        self.resolution(operation).is_some_and(|(path, _)| {
+    fn expected_directory_leaf(&self, operation: FsOpKind, second: bool) -> bool {
+        self.resolution(operation, second).is_some_and(|(path, _)| {
             matches!(path.rsplit(|byte| *byte == b'/').next(), Some([] | [b'.']))
         })
     }
@@ -157,6 +173,8 @@ pub struct ScriptedPosixHost {
     fs_actions_after_resolve: u64,
     expected_fs: VecDeque<ExpectedFsEffect>,
     pending_fs: Option<ExpectedFsEffect>,
+    /// Whether the front effect has resolved the first of its two paths.
+    first_path_resolved: bool,
     assertion_error: Option<String>,
 }
 
@@ -190,6 +208,7 @@ impl ScriptedPosixHost {
             fs_actions_after_resolve: 0,
             expected_fs: VecDeque::new(),
             pending_fs: None,
+            first_path_resolved: false,
             assertion_error: None,
         }
     }
@@ -435,15 +454,16 @@ impl HostHandler for ScriptedPosixHost {
         let components = &target.components;
         let expected = self.expected_fs.front().cloned();
         let mut completes_expected = true;
+        let second = std::mem::take(&mut self.first_path_resolved);
         if let Some(expected) = &expected {
-            if let Some((expected_path, completes)) = expected.resolution(op) {
+            if let Some((expected_path, completes)) = expected.resolution(op, second) {
                 completes_expected = completes;
                 let expected_components = expected_path
                     .split(|byte| *byte == b'/')
                     .filter(|part| !part.is_empty() && *part != b".")
                     .map(ToOwned::to_owned)
                     .collect::<Vec<_>>();
-                let expected_directory_leaf = expected.expected_directory_leaf(op);
+                let expected_directory_leaf = expected.expected_directory_leaf(op, second);
                 if &expected_components != components
                     || expected_directory_leaf != target.directory_leaf()
                 {
@@ -469,7 +489,7 @@ impl HostHandler for ScriptedPosixHost {
             Ok(_) if completes_expected => {
                 self.pending_fs = self.expected_fs.pop_front();
             }
-            Ok(_) => {}
+            Ok(_) => self.first_path_resolved = true,
             Err(ResolveError::Io(_)) => {
                 self.expected_fs.pop_front();
             }
@@ -533,6 +553,44 @@ impl HostHandler for ScriptedPosixHost {
         self.inner.fs_read_link_at(parent, leaf)
     }
 
+    fn fs_create_symbolic_link_at(
+        &mut self,
+        text: &[u8],
+        parent: &Self::Handle,
+        leaf: &[u8],
+        directory_leaf: bool,
+    ) -> io::Result<()> {
+        let expected = self.take_pending(HostOpV1::FsCreateSymbolicLink);
+        if !matches!(
+            &expected,
+            Some(ExpectedFsEffect::CreateSymbolicLink { text: expected, .. }) if expected == text
+        ) {
+            self.fail_assertion(format!(
+                "interpreter FS link text diverged: expected={expected:?}, text={text:?}"
+            ));
+        }
+        self.inner
+            .fs_create_symbolic_link_at(text, parent, leaf, directory_leaf)
+    }
+
+    fn fs_create_hard_link_at(
+        &mut self,
+        from_parent: &Self::Handle,
+        from_leaf: &[u8],
+        to_parent: &Self::Handle,
+        to_leaf: &[u8],
+        directory_leaf: bool,
+    ) -> io::Result<()> {
+        let expected = self.take_pending(HostOpV1::FsCreateHardLink);
+        let sides = match &expected {
+            Some(ExpectedFsEffect::CreateHardLink { existing, path }) => Some((existing, path)),
+            _ => None,
+        };
+        verify_two_leaves(self, sides, from_leaf, to_leaf, &expected);
+        self.inner
+            .fs_create_hard_link_at(from_parent, from_leaf, to_parent, to_leaf, directory_leaf)
+    }
+
     fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
         self.take_pending(HostOpV1::FsCreateDirectory);
         self.inner.fs_create_directory_at(parent, leaf)
@@ -573,7 +631,14 @@ impl HostHandler for ScriptedPosixHost {
         to_leaf: &[u8],
     ) -> io::Result<()> {
         let expected = self.take_pending(HostOpV1::FsRename);
-        verify_rename_assertion(self, expected.as_ref(), from_leaf, to_leaf);
+        let sides = match &expected {
+            Some(ExpectedFsEffect::Rename {
+                source,
+                destination,
+            }) => Some((source, destination)),
+            _ => None,
+        };
+        verify_two_leaves(self, sides, from_leaf, to_leaf, &expected);
         self.inner
             .fs_rename_at(from_parent, from_leaf, to_parent, to_leaf)
     }
@@ -633,11 +698,13 @@ fn verify_append_assertion(
     }
 }
 
-fn verify_rename_assertion(
+/// Checks the names of an operation on two paths.
+fn verify_two_leaves(
     host: &mut ScriptedPosixHost,
-    expected: Option<&ExpectedFsEffect>,
+    sides: Option<(&Vec<u8>, &Vec<u8>)>,
     from_leaf: &[u8],
     to_leaf: &[u8],
+    expected: &Option<ExpectedFsEffect>,
 ) {
     // The leaf a spelling names is its last component; an empty or `.`
     // piece (a trailing `/` or `/.`) names no entry.
@@ -645,16 +712,12 @@ fn verify_rename_assertion(
         path.rsplit(|byte| *byte == b'/')
             .find(|part| !part.is_empty() && *part != b".")
     }
-    let matches = match expected {
-        Some(ExpectedFsEffect::Rename {
-            source,
-            destination,
-        }) => named_leaf(source) == Some(from_leaf) && named_leaf(destination) == Some(to_leaf),
-        _ => false,
-    };
+    let matches = sides.is_some_and(|(from, to)| {
+        named_leaf(from) == Some(from_leaf) && named_leaf(to) == Some(to_leaf)
+    });
     if !matches {
         host.fail_assertion(format!(
-            "interpreter FS rename payload diverged: expected={expected:?}, \
+            "interpreter FS names diverged: expected={expected:?}, \
              from_leaf={from_leaf:?}, to_leaf={to_leaf:?}"
         ));
     }

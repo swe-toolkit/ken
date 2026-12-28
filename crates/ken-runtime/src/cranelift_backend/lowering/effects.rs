@@ -393,6 +393,8 @@ fn runtime_producible_constructors(
         system_names,
         system_processors,
         process_identity,
+        file_operation_create_symbolic_link,
+        file_operation_create_hard_link,
         resource_kind_symbols,
     } = symbols;
     // The program constructs the ITree/Coproduct spine and the sleep request
@@ -466,6 +468,8 @@ fn runtime_producible_constructors(
         system_names,
         system_processors,
         process_identity,
+        file_operation_create_symbolic_link,
+        file_operation_create_hard_link,
     ]
     .into_iter()
     .cloned()
@@ -4930,7 +4934,9 @@ impl<'a> Lowering<'a> {
         const SEAT_3: EffectSeatSlot = EffectSeatSlot::Argument(3);
         // The request and its synthesized FileError use the same path seat.
         let recursive_remove = operation == ken_host::HostOpV1::FsRemoveDirectory;
-        let fs_path_ordinal = u32::from(recursive_remove);
+        let fs_path_ordinal = u32::from(
+            recursive_remove || operation == ken_host::HostOpV1::FsCreateSymbolicLink,
+        );
         let pointer_type = builder.func.dfg.value_type(
             self.function_local
                 .host_dispatch_context
@@ -5269,6 +5275,8 @@ impl<'a> Lowering<'a> {
             | ken_host::HostOpV1::FsAppendFile
             | ken_host::HostOpV1::FsMetadata
             | ken_host::HostOpV1::FsRename
+            | ken_host::HostOpV1::FsCreateSymbolicLink
+            | ken_host::HostOpV1::FsCreateHardLink
             | ken_host::HostOpV1::FsReadLink
             | ken_host::HostOpV1::FsChangeMode
             | ken_host::HostOpV1::FsOpen
@@ -5362,7 +5370,12 @@ impl<'a> Lowering<'a> {
                     builder
                         .ins()
                         .stack_store(contents.len, request, request_offset(4));
-                } else if operation == ken_host::HostOpV1::FsRename {
+                } else if matches!(
+                    operation,
+                    ken_host::HostOpV1::FsRename
+                        | ken_host::HostOpV1::FsCreateSymbolicLink
+                        | ken_host::HostOpV1::FsCreateHardLink
+                ) {
                     let destination =
                         self.wire_bytes_seat(builder, &seats, SEAT_1)?;
                     if let Some((invalid, resource_code)) = destination.refusal {
@@ -6514,6 +6527,8 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::FsRemoveFile
                     | ken_host::HostOpV1::FsRemoveDirectory
                     | ken_host::HostOpV1::FsRename
+                    | ken_host::HostOpV1::FsCreateSymbolicLink
+                    | ken_host::HostOpV1::FsCreateHardLink
                     | ken_host::HostOpV1::FsChangeMode
                     | ken_host::HostOpV1::FsOpen
             ) {
@@ -6567,6 +6582,16 @@ impl<'a> Lowering<'a> {
                     ken_host::HostOpV1::FsReadLink => (
                         SynthesizedFixedConstructorRole::FileOperationReadLink,
                         self.process_symbols.file_operation_read_link.clone(),
+                    ),
+                    ken_host::HostOpV1::FsCreateSymbolicLink => (
+                        SynthesizedFixedConstructorRole::FileOperationCreateSymbolicLink,
+                        self.process_symbols
+                            .file_operation_create_symbolic_link
+                            .clone(),
+                    ),
+                    ken_host::HostOpV1::FsCreateHardLink => (
+                        SynthesizedFixedConstructorRole::FileOperationCreateHardLink,
+                        self.process_symbols.file_operation_create_hard_link.clone(),
                     ),
                     _ => unreachable!("validated FS result operation"),
                 };

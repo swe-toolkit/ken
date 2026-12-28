@@ -43,6 +43,8 @@ fn ruled_h_names_import_at_the_original_checked_ids_only() {
                 "rename_file",
                 "file_metadata",
                 "read_link",
+                "create_symbolic_link",
+                "create_hard_link",
             ],
         ),
         ("Capability.System.IO", &["writeAt", "writeAll", "setLength", "sync"]),
@@ -216,6 +218,14 @@ fn admitted_scoped_families_expose_only_qualified_checked_constructors() {
             roles.file_operation_change_mode,
         ),
         ("FileOperation.OpReadLink", roles.file_operation_read_link),
+        (
+            "FileOperation.OpCreateSymbolicLink",
+            roles.file_operation_create_symbolic_link,
+        ),
+        (
+            "FileOperation.OpCreateHardLink",
+            roles.file_operation_create_hard_link,
+        ),
     ] {
         assert_eq!(
             baseline.globals[path], native_id,
@@ -256,6 +266,8 @@ fn admitted_scoped_families_expose_only_qualified_checked_constructors() {
                 "OpRename",
                 "OpChangeMode",
                 "OpReadLink",
+                "OpCreateSymbolicLink",
+                "OpCreateHardLink",
             ],
         ),
     ] {
@@ -404,6 +416,8 @@ fn the_path_operation_cases_match_exhaustively_at_strict_entry() {
         "OpRename",
         "OpChangeMode",
         "OpReadLink",
+        "OpCreateSymbolicLink",
+        "OpCreateHardLink",
     ]
     .map(|case| format!("FileOperation.{case} |-> True"))
     .join(" ; ");

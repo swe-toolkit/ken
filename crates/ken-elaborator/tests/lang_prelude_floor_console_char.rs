@@ -12,7 +12,7 @@ use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{GlobalId, Term};
 
 const MODES: [&str; 3] = ["strict-roots", "legacy-roots", "legacy-file"];
-const PACKAGED: [(&str, &str); 114] = [
+const PACKAGED: [(&str, &str); 116] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -46,6 +46,8 @@ const PACKAGED: [(&str, &str); 114] = [
     ("Capability.Filesystem.Authority", "rename_file"),
     ("Capability.Filesystem.Authority", "file_metadata"),
     ("Capability.Filesystem.Authority", "read_link"),
+    ("Capability.Filesystem.Authority", "create_symbolic_link"),
+    ("Capability.Filesystem.Authority", "create_hard_link"),
     ("Capability.System.Buffer", "freeze"),
     ("Capability.System.Buffer", "thaw"),
     ("Capability.System.Buffer", "BufferWindow"),

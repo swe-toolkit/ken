@@ -4605,6 +4605,8 @@ pub(super) fn static_response_shape_matches(
         | Op::FsRemoveFile
         | Op::FsRemoveDirectory
         | Op::FsRename
+        | Op::FsCreateSymbolicLink
+        | Op::FsCreateHardLink
         | Op::FsChangeMode
         | Op::FsOpen
         | Op::FsOpenStandardStream

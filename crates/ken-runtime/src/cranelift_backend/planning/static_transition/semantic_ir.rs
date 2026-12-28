@@ -205,6 +205,9 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     SystemNames,
     SystemProcessors,
     ProcessIdentity,
+    /// The operations that make a link append after every earlier role.
+    FileOperationCreateSymbolicLink,
+    FileOperationCreateHardLink,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -341,6 +344,8 @@ impl SynthesizedFixedConstructorRole {
         Self::SystemNames,
         Self::SystemProcessors,
         Self::ProcessIdentity,
+        Self::FileOperationCreateSymbolicLink,
+        Self::FileOperationCreateHardLink,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -449,6 +454,8 @@ impl SynthesizedFixedConstructorRole {
             Self::SystemNames => &symbols.system_names,
             Self::SystemProcessors => &symbols.system_processors,
             Self::ProcessIdentity => &symbols.process_identity,
+            Self::FileOperationCreateSymbolicLink => &symbols.file_operation_create_symbolic_link,
+            Self::FileOperationCreateHardLink => &symbols.file_operation_create_hard_link,
         }
     }
 }
@@ -1049,6 +1056,8 @@ pub(super) fn build_synthesized_constructor_inventory(
         SynthesizedFixedConstructorRole::SystemNames,
         SynthesizedFixedConstructorRole::SystemProcessors,
         SynthesizedFixedConstructorRole::ProcessIdentity,
+        SynthesizedFixedConstructorRole::FileOperationCreateSymbolicLink,
+        SynthesizedFixedConstructorRole::FileOperationCreateHardLink,
     ];
 
     let mut identities = BTreeMap::new();

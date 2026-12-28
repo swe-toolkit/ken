@@ -21,6 +21,10 @@ struct FsEnv {
     change_entry_mode: ken_kernel::GlobalId,
     file_metadata: ken_kernel::GlobalId,
     read_link: ken_kernel::GlobalId,
+    remove_file: ken_kernel::GlobalId,
+    rename_file: ken_kernel::GlobalId,
+    create_symbolic_link: ken_kernel::GlobalId,
+    create_hard_link: ken_kernel::GlobalId,
     afull: ken_kernel::GlobalId,
     create_or_truncate: ken_kernel::GlobalId,
     ok: ken_kernel::GlobalId,
@@ -42,6 +46,10 @@ fn fs_env() -> FsEnv {
         change_entry_mode: get("change_entry_mode"),
         file_metadata: get("file_metadata"),
         read_link: get("read_link"),
+        remove_file: get("remove_file"),
+        rename_file: get("rename_file"),
+        create_symbolic_link: get("create_symbolic_link"),
+        create_hard_link: get("create_hard_link"),
         afull: get("AFull"),
         create_or_truncate: get("CreatePolicy.CreateOrTruncate"),
         ok: console.ok_id,
@@ -60,6 +68,11 @@ enum DriverOp<'a> {
     ChangeEntryMode(i64),
     Metadata,
     ReadLink,
+    RemoveFile,
+    /// The operand of `drive` is the first, and this is the second.
+    Rename(&'a [u8]),
+    SymbolicLink(&'a [u8]),
+    HardLink(&'a [u8]),
 }
 
 fn drive(
@@ -78,6 +91,10 @@ fn drive(
         DriverOp::ChangeEntryMode(_) => env.change_entry_mode,
         DriverOp::Metadata => env.file_metadata,
         DriverOp::ReadLink => env.read_link,
+        DriverOp::RemoveFile => env.remove_file,
+        DriverOp::Rename(_) => env.rename_file,
+        DriverOp::SymbolicLink(_) => env.create_symbolic_link,
+        DriverOp::HardLink(_) => env.create_hard_link,
     };
     let mut tree = ken_interp::eval(
         &[],
@@ -118,7 +135,11 @@ fn drive(
             &env.elab.env,
             &mut store,
         );
-    } else if let DriverOp::Append(bytes) = op {
+    } else if let DriverOp::Append(bytes)
+    | DriverOp::Rename(bytes)
+    | DriverOp::SymbolicLink(bytes)
+    | DriverOp::HardLink(bytes) = op
+    {
         let bytes = EvalVal::Bytes(bytes.to_vec());
         tree = ken_interp::apply(tree, bytes, &env.elab.env, &mut store);
     } else if let DriverOp::ChangeMode(mode) | DriverOp::ChangeEntryMode(mode) = op {
@@ -951,6 +972,80 @@ fn the_text_of_a_link_in_the_model() {
             Some(CapabilityDenied::RightNotHeld { op: FsOpKind::ReadLink, .. })
         ));
     }
+}
+
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: against the in-memory host and through the interpreter's dispatch, the
+/// answer to each step of one sequence that makes links and second names, removes and
+/// renames names, and reads through those that are left; and the entries at its end.
+/// CLAIMED: the host answers as the kernel does in `rt_fs_make_a_link`: names lead to
+/// a node, and the node goes with its last name. THE GAP: the host has no permissions
+/// and no file systems, and reports no link count.
+#[test]
+fn the_in_memory_host_gives_one_node_several_names() {
+    let env = fs_env();
+    let shown = |value: &EvalVal| -> Vec<u8> {
+        match value {
+            EvalVal::Ctor { id, args, .. } if *id == env.ok => match args.last() {
+                Some(EvalVal::Bytes(bytes)) => bytes.to_vec(),
+                _ => b"done".to_vec(),
+            },
+            _ => b"refused".to_vec(),
+        }
+    };
+    let mut host = CaptureHost::new(Vec::new());
+    host.insert_file(b"f".to_vec(), b"one".to_vec());
+    host.insert_directory(b"d".to_vec());
+    let cap = host
+        .mint_scoped_fs_cap(AUTH_FULL, b"", RightSet::ALL, SymlinkPolicy::FollowWithinScope)
+        .unwrap();
+    let long = [b'x'; 4096];
+    for (path, op, expected) in [
+        (&b"f"[..], DriverOp::HardLink(b"d/twin"), &b"done"[..]),
+        (b"f", DriverOp::Append(b" two"), b"done"),
+        (b"d/twin", DriverOp::Read, b"one two"),
+        (b"f", DriverOp::HardLink(b"d/twin"), b"refused"),
+        (b"f", DriverOp::HardLink(b"new/"), b"refused"),
+        (b"f/", DriverOp::HardLink(b"new"), b"refused"),
+        (b"d", DriverOp::HardLink(b"new"), b"refused"),
+        (b"no", DriverOp::HardLink(b"new"), b"refused"),
+        // Another name of the same file: both stay.
+        (b"f", DriverOp::Rename(b"d/twin"), b"done"),
+        (b"f", DriverOp::Read, b"one two"),
+        (b"f", DriverOp::RemoveFile, b"done"),
+        (b"f", DriverOp::Read, b"refused"),
+        (b"d/twin", DriverOp::Read, b"one two"),
+        (b"", DriverOp::SymbolicLink(b"new"), b"refused"),
+        (&long, DriverOp::SymbolicLink(b"new"), b"refused"),
+        (b"gone", DriverOp::SymbolicLink(b"new/"), b"refused"),
+        (b"gone", DriverOp::SymbolicLink(b"d"), b"refused"),
+        (b"gone\xff", DriverOp::SymbolicLink(b"link"), b"done"),
+        (b"gone", DriverOp::SymbolicLink(b"link"), b"refused"),
+        (b"link", DriverOp::HardLink(b"second"), b"done"),
+        (b"link", DriverOp::RemoveFile, b"done"),
+        (b"second", DriverOp::ReadLink, b"gone\xff"),
+        (b"d/twin", DriverOp::Rename(b"second"), b"done"),
+        (b"second", DriverOp::Read, b"one two"),
+        (b"d/twin", DriverOp::RemoveFile, b"refused"),
+    ] {
+        let what = format!("{:?}", String::from_utf8_lossy(&path[..path.len().min(20)]));
+        let answer = shown(&drive(&env, &mut host, &cap, path, op));
+        assert_eq!(
+            String::from_utf8_lossy(&answer),
+            String::from_utf8_lossy(expected),
+            "{what}, after {} calls",
+            host.fs_trace().len()
+        );
+    }
+    let left: Vec<_> = host.fs_nodes().into_iter().collect();
+    assert_eq!(
+        left,
+        [
+            (b"d".to_vec(), VirtualFsNode::Directory),
+            (b"second".to_vec(), VirtualFsNode::File(b"one two".to_vec())),
+        ]
+    );
 }
 
 #[cfg(unix)]

@@ -47,6 +47,8 @@ int main(void) {
     printf("SYS_UNLINKAT=%lld\n", (long long)SYS_unlinkat);
     printf("SYS_RENAMEAT=%lld\n", (long long)SYS_renameat);
     printf("SYS_READLINKAT=%lld\n", (long long)SYS_readlinkat);
+    printf("SYS_SYMLINKAT=%lld\n", (long long)SYS_symlinkat);
+    printf("SYS_LINKAT=%lld\n", (long long)SYS_linkat);
     printf("SYS_FCHMODAT=%lld\n", (long long)SYS_fchmodat);
     printf("SYS_STATX=%lld\n", (long long)SYS_statx);
     printf("SYS_GETDENTS64=%lld\n", (long long)SYS_getdents64);

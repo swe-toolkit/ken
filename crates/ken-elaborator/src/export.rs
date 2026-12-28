@@ -619,6 +619,8 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::FsRemoveFile
         | ken_host::HostOpV1::FsRemoveDirectory
         | ken_host::HostOpV1::FsRename
+        | ken_host::HostOpV1::FsCreateSymbolicLink
+        | ken_host::HostOpV1::FsCreateHardLink
         | ken_host::HostOpV1::FsChangeMode
         | ken_host::HostOpV1::FsOpen
         | ken_host::HostOpV1::FsHandleMetadata
@@ -747,6 +749,8 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::FsRemoveFile => "FsRemoveFile",
         ken_host::HostOpV1::FsRemoveDirectory => "FsRemoveDirectory",
         ken_host::HostOpV1::FsRename => "FsRename",
+        ken_host::HostOpV1::FsCreateSymbolicLink => "FsCreateSymbolicLink",
+        ken_host::HostOpV1::FsCreateHardLink => "FsCreateHardLink",
         ken_host::HostOpV1::FsChangeMode => "FsChangeMode",
         ken_host::HostOpV1::FsOpen => "FsOpen",
         ken_host::HostOpV1::FsHandleMetadata => "FsHandleMetadata",
@@ -2567,6 +2571,16 @@ proc second (_value : Unit)
                 "FsRemoveDirectory",
             ),
             (ken_host::HostOpV1::FsRename, 0x0309, "FsRename"),
+            (
+                ken_host::HostOpV1::FsCreateSymbolicLink,
+                0x0319,
+                "FsCreateSymbolicLink",
+            ),
+            (
+                ken_host::HostOpV1::FsCreateHardLink,
+                0x031a,
+                "FsCreateHardLink",
+            ),
             (ken_host::HostOpV1::FsChangeMode, 0x030a, "FsChangeMode"),
             (ken_host::HostOpV1::FsOpen, 0x030b, "FsOpen"),
             (

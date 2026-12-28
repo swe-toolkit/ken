@@ -226,6 +226,8 @@ struct FsRecursivePathRequestV1 {
     path: SliceV1,
 }
 
+/// A capability and two byte strings: the two paths of a rename or of a hard
+/// link, or the text and the path of a symbolic link.
 #[repr(C)]
 struct FsRenameRequestV1 {
     capability: u64,
@@ -1160,6 +1162,40 @@ impl HostEffectBackendV1 for ProcessHost {
             &source.leaf,
             &destination.parent,
             &destination.leaf,
+        )
+        .map_err(host_error)
+    }
+
+    fn fs_create_symbolic_link(
+        &mut self,
+        grant: &CapabilityGrantV1,
+        text: &[u8],
+        path: &[u8],
+    ) -> Result<(), FileErrorCauseV1> {
+        let target = Self::entry(grant, path)?;
+        crate::create_symbolic_link(text, &target.parent, &target.leaf, target.directory_leaf)
+            .map_err(host_error)
+    }
+
+    fn fs_create_hard_link(
+        &mut self,
+        grant: &CapabilityGrantV1,
+        existing: &[u8],
+        path: &[u8],
+    ) -> Result<(), FileErrorCauseV1> {
+        // The order of `fs_rename`. The slash of `existing` never reaches the
+        // kernel, because there it follows a link.
+        let existing = Self::entry(grant, existing)?;
+        let target = Self::entry(grant, path)?;
+        if existing.directory_leaf {
+            Self::refuse_non_directory_leaf(&existing)?;
+        }
+        crate::create_hard_link(
+            &existing.parent,
+            &existing.leaf,
+            &target.parent,
+            &target.leaf,
+            target.directory_leaf,
         )
         .map_err(host_error)
     }
@@ -2708,7 +2744,9 @@ unsafe fn decode_native_request_v1(
                 },
             )
         }
-        HostOpV1::FsRename if request_size == std::mem::size_of::<FsRenameRequestV1>() => {
+        HostOpV1::FsRename | HostOpV1::FsCreateSymbolicLink | HostOpV1::FsCreateHardLink
+            if request_size == std::mem::size_of::<FsRenameRequestV1>() =>
+        {
             if !request.cast::<FsRenameRequestV1>().is_aligned() {
                 return Err(-1);
             }
@@ -2720,12 +2758,23 @@ unsafe fn decode_native_request_v1(
             else {
                 return Err(-1);
             };
+            let (source, destination) = (source.to_vec(), destination.to_vec());
             (
                 Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
                 crate::ResourceInputsV1::None,
-                CanonicalRequestV1::FsRename {
-                    source: source.to_vec(),
-                    destination: destination.to_vec(),
+                match op {
+                    HostOpV1::FsCreateSymbolicLink => CanonicalRequestV1::FsCreateSymbolicLink {
+                        text: source,
+                        path: destination,
+                    },
+                    HostOpV1::FsCreateHardLink => CanonicalRequestV1::FsCreateHardLink {
+                        existing: source,
+                        path: destination,
+                    },
+                    _ => CanonicalRequestV1::FsRename {
+                        source,
+                        destination,
+                    },
                 },
             )
         }

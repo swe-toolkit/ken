@@ -255,7 +255,9 @@ pub fn operation_idempotence (operation : Operation) : Idempotence =
         FileOperation.OpRemoveDirectory ↦ NonIdempotent;
         FileOperation.OpRename ↦ NonIdempotent;
         FileOperation.OpChangeMode ↦ Idempotent;
-        FileOperation.OpReadLink ↦ Idempotent
+        FileOperation.OpReadLink ↦ Idempotent;
+        FileOperation.OpCreateSymbolicLink ↦ NonIdempotent;
+        FileOperation.OpCreateHardLink ↦ NonIdempotent
       };
     ProcessOp process_operation ↦
       match process_operation {

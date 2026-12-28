@@ -588,7 +588,7 @@ fn omitted (tools : Tools) (source : Bytes) (entry : Entry) : Option Bytes =
       }
   }
 
--- Ken cannot make a link or a special file.
+-- This `cp` makes no link, and Ken cannot make a special file.
 fn uncopied (entry : Entry) (source : Bytes) : Bytes =
   bytes_concat
     (match entry_kind entry {

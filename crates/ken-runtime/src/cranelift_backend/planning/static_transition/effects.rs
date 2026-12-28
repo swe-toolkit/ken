@@ -516,7 +516,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 80] = [
+    [ken_host::HostOpV1; 82] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -570,6 +570,8 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::FsRemoveFile,
     ken_host::HostOpV1::FsRemoveDirectory,
     ken_host::HostOpV1::FsRename,
+    ken_host::HostOpV1::FsCreateSymbolicLink,
+    ken_host::HostOpV1::FsCreateHardLink,
     ken_host::HostOpV1::FsChangeMode,
     ken_host::HostOpV1::FsOpen,
     ken_host::HostOpV1::FsOpenStandardStream,
@@ -634,6 +636,8 @@ fn host_effect_seat_contract(
                 | Op::FsRemoveFile
                 | Op::FsRemoveDirectory
                 | Op::FsRename
+                | Op::FsCreateSymbolicLink
+                | Op::FsCreateHardLink
                 | Op::FsChangeMode
                 | Op::FsOpen
                 | Op::ProcessPlanOpen
@@ -782,6 +786,8 @@ fn host_effect_seat_contract(
         | (Op::FsWriteFile, 2)
         | (Op::FsAppendFile, 1)
         | (Op::FsRename, 1)
+        | (Op::FsCreateSymbolicLink, 0)
+        | (Op::FsCreateHardLink, 1)
         // ABI-S6 D5a-surface D1: `read -> write` measured this payload at the
         // carried refusal and the existing guarded observer consumes it. This
         // is the one newly evidenced byte-span row; no other Mapping seat is
@@ -802,6 +808,8 @@ fn host_effect_seat_contract(
         | (Op::FsCreateDirectory, 0)
         | (Op::FsRemoveFile, 0)
         | (Op::FsRename, 0)
+        | (Op::FsCreateSymbolicLink, 1)
+        | (Op::FsCreateHardLink, 0)
         | (Op::FsChangeMode, 0)
         | (Op::FsOpen, 0) => Some(bytes),
         // The `recursive` flag. A carried `Bool` has no constructor identity.
@@ -943,6 +951,8 @@ fn host_effect_seat_contract(
             | Op::FsRemoveDirectory
             | Op::FsRename
             | Op::FsChangeMode
+            | Op::FsCreateSymbolicLink
+            | Op::FsCreateHardLink
             | Op::FsOpen
             | Op::FsOpenStandardStream
             | Op::FsReadDirectoryBatch

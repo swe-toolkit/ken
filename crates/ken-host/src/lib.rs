@@ -840,6 +840,45 @@ mod linux {
         )
         .map_err(io::Error::from)
     }
+
+    /// The name for a call that makes an entry. With a slash at its end the
+    /// kernel makes nothing: it answers `ENOENT` if no entry is there and
+    /// `EEXIST` over any entry, and it does not follow a link there.
+    fn new_name(leaf: &PathComponent, directory_leaf: bool) -> Vec<u8> {
+        let mut name = leaf.as_bytes().to_vec();
+        if directory_leaf {
+            name.push(b'/');
+        }
+        name
+    }
+
+    pub(super) fn create_symbolic_link(
+        text: &[u8],
+        parent: &Handle,
+        leaf: &PathComponent,
+        directory_leaf: bool,
+    ) -> io::Result<()> {
+        fs::symlinkat(text, &*parent.0, new_name(leaf, directory_leaf)).map_err(io::Error::from)
+    }
+
+    /// Without `AT_SYMLINK_FOLLOW`, so a link at `from_leaf` gets the second
+    /// name itself.
+    pub(super) fn create_hard_link(
+        from_parent: &Handle,
+        from_leaf: &PathComponent,
+        to_parent: &Handle,
+        to_leaf: &PathComponent,
+        directory_leaf: bool,
+    ) -> io::Result<()> {
+        fs::linkat(
+            &*from_parent.0,
+            from_leaf.as_bytes(),
+            &*to_parent.0,
+            new_name(to_leaf, directory_leaf),
+            AtFlags::empty(),
+        )
+        .map_err(io::Error::from)
+    }
 }
 
 /// An opaque host-owned descriptor rooted at an authorized filesystem node.
@@ -1735,12 +1774,99 @@ pub fn rename(
     }
 }
 
+/// Makes a symbolic link that holds `text`, which is not looked at. It never
+/// replaces an entry. `directory_leaf` says that the path ended in a slash.
+pub fn create_symbolic_link(
+    text: &[u8],
+    parent: &RootedHandle,
+    leaf: &PathComponent,
+    directory_leaf: bool,
+) -> HostResult<()> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::create_symbolic_link(text, &parent.inner, leaf, directory_leaf).map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (text, parent, leaf, directory_leaf);
+        unsupported()
+    }
+}
+
+/// Gives the entry `from_leaf` the second name `to_leaf`. It follows no link and
+/// never replaces an entry. `directory_leaf` says that the path of the new name
+/// ended in a slash.
+pub fn create_hard_link(
+    from_parent: &RootedHandle,
+    from_leaf: &PathComponent,
+    to_parent: &RootedHandle,
+    to_leaf: &PathComponent,
+    directory_leaf: bool,
+) -> HostResult<()> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::create_hard_link(
+            &from_parent.inner,
+            from_leaf,
+            &to_parent.inner,
+            to_leaf,
+            directory_leaf,
+        )
+        .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (from_parent, from_leaf, to_parent, to_leaf, directory_leaf);
+        unsupported()
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_support;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Promise class: normative compatibility vector (spec 38 §1.12: the host's error).
+    ///
+    /// MEASURED: a second name in `/dev/shm` for a file in the temporary folder, whose
+    /// devices differ, and for one in `/dev/shm` itself. CLAIMED: an entry gets no name
+    /// on another file system, and the answer is Linux's `EXDEV`. THE GAP: two mounts
+    /// below one root have no row, for a test cannot make a mount.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_hard_link_does_not_leave_its_file_system() {
+        use std::os::unix::fs::MetadataExt;
+        struct Folder(std::path::PathBuf);
+        impl Drop for Folder {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let folder = |parent: &std::path::Path| {
+            let path = parent.join(format!("ken-hard-link-{}", std::process::id()));
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("f"), b"one").unwrap();
+            Folder(path)
+        };
+        let here = folder(&std::env::temp_dir());
+        let there = folder(std::path::Path::new("/dev/shm"));
+        let device = |folder: &Folder| std::fs::metadata(&folder.0).unwrap().dev();
+        assert_ne!(device(&here), device(&there), "precondition: two file systems");
+        let root = |folder: &Folder| open_root(&RootPath::new(&folder.0).unwrap()).unwrap();
+        let leaf = |name: &[u8]| PathComponent::new(name).unwrap();
+        let link = |from: &Folder| {
+            create_hard_link(&root(from), &leaf(b"f"), &root(&there), &leaf(b"new"), false)
+                .map_err(|error| error.into_io_error().raw_os_error())
+        };
+        assert_eq!(link(&here), Err(Some(18)));
+        assert!(!there.0.join("new").exists());
+        assert_eq!(link(&there), Ok(()));
+        assert_eq!(std::fs::metadata(there.0.join("f")).unwrap().nlink(), 2);
+    }
 
     /// Promise class: durable invariant. MEASURED: F_GETFD on the descriptor
     /// returned by the public resource-open path for each OpenRequest mode.
@@ -2049,7 +2175,7 @@ mod tests {
         // trips `parse_probe`'s "duplicate probe fact". Those pre-existing gates
         // are the real first line for duplicates; this anchor is not, and does
         // not claim to be.
-        const EXPECTED_ABI_FACT_NAMES: [&str; 45] = [
+        const EXPECTED_ABI_FACT_NAMES: [&str; 47] = [
             "POINTER_WIDTH",
             "POINTER_ALIGNMENT",
             "C_CHAR_WIDTH",
@@ -2088,6 +2214,8 @@ mod tests {
             "SYS_UNLINKAT",
             "SYS_RENAMEAT",
             "SYS_READLINKAT",
+            "SYS_SYMLINKAT",
+            "SYS_LINKAT",
             "SYS_FCHMODAT",
             "SYS_STATX",
             "SYS_GETDENTS64",

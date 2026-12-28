@@ -276,6 +276,10 @@ canonical_runtime_roles! {
     system_names => "MkSystemNames",
     system_processors => "MkSystemProcessors",
     process_identity => "MkProcessIdentity",
+    file_operation_create_symbolic_link => "OpCreateSymbolicLink",
+    file_operation_create_hard_link => "OpCreateHardLink",
+    op_fs_create_symbolic_link => "CreateSymbolicLink",
+    op_fs_create_hard_link => "CreateHardLink",
 }
 
 /// A zeroed placeholder `PreludeEnv` for `ElabEnv` construction. `GlobalId(0)`
@@ -1171,7 +1175,7 @@ fn register_prelude_inductives(elab: &mut ElabEnv) -> Result<(), ElabError> {
     )
     .map_err(|e| ElabError::Internal(format!("prelude IOError failed: {}", e)))?;
     elab.elaborate_decl(
-        "data FileOperation = OpReadFile | OpWriteFile | OpAppendFile | OpMetadata | OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpRename | OpChangeMode | OpReadLink",
+        "data FileOperation = OpReadFile | OpWriteFile | OpAppendFile | OpMetadata | OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpRename | OpChangeMode | OpReadLink | OpCreateSymbolicLink | OpCreateHardLink",
     )
     .map_err(|e| ElabError::Internal(format!("prelude FileOperation failed: {}", e)))?;
     elab.elaborate_decl("data FileError = MkFileError FileOperation (Option Bytes) IOError")
@@ -2746,6 +2750,10 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![]),
                 // The standard stream to hold. It takes no capability.
                 named(vec![Term::indformer(elab.globals["Stream"], vec![])]),
+                // `CreateSymbolicLink`: the capability, the text and the path.
+                named(vec![cap_a(), bytes_t.clone(), bytes_t.clone()]),
+                // `CreateHardLink`: the capability and the two paths.
+                named(vec![cap_a(), bytes_t.clone(), bytes_t.clone()]),
             ]
         },
     })
@@ -2834,6 +2842,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateSystemProcessors",
         "PrivateSystemIdentity",
         "PrivateFsOpenStandardStream",
+        "CreateSymbolicLink",
+        "CreateHardLink",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -3077,7 +3087,9 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateSystemNames |-> Result IOError SystemNames; \
            PrivateSystemProcessors |-> Result IOError SystemProcessors; \
            PrivateSystemIdentity |-> Result IOError ProcessIdentity; \
-           PrivateFsOpenStandardStream stream |-> Result IOError (Resource ResourceKind.FsHandle) \
+           PrivateFsOpenStandardStream stream |-> Result IOError (Resource ResourceKind.FsHandle); \
+           CreateSymbolicLink cap text path |-> Result FileError Unit; \
+           CreateHardLink cap existing path |-> Result FileError Unit \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3164,6 +3176,18 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude rename_file failed: {}", e)))?;
+    elab.elaborate_decl(
+        "proc create_symbolic_link (a : Auth) (cap : Cap a) (text : Bytes) (path : Bytes) : FS a (Result FileError Unit) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (CreateSymbolicLink a cap text path) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude create_symbolic_link failed: {}", e)))?;
+    elab.elaborate_decl(
+        "proc create_hard_link (a : Auth) (cap : Cap a) (existing : Bytes) (path : Bytes) : FS a (Result FileError Unit) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (CreateHardLink a cap existing path) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude create_hard_link failed: {}", e)))?;
     elab.elaborate_decl(
         "proc change_mode (a : Auth) (cap : Cap a) (path : Bytes) (mode : Int) : FS a (Result FileError Unit) visits [FS] = \
          Vis (FSOp a) (fs_resp a) (Result FileError Unit) (ChangeMode a cap path mode False) \

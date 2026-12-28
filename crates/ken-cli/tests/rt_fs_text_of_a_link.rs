@@ -56,7 +56,9 @@ fn operation_text (operation : FileOperation) : String =
     FileOperation.OpRemoveDirectory |-> "! OpRemoveDirectory ";
     FileOperation.OpRename |-> "! OpRename ";
     FileOperation.OpChangeMode |-> "! OpChangeMode ";
-    FileOperation.OpReadLink |-> "! OpReadLink "
+    FileOperation.OpReadLink |-> "! OpReadLink ";
+    FileOperation.OpCreateSymbolicLink |-> "! OpCreateSymbolicLink ";
+    FileOperation.OpCreateHardLink |-> "! OpCreateHardLink "
   }
 
 fn operand_text (operand : Option Bytes) : Bytes =

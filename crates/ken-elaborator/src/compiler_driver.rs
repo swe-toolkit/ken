@@ -4004,6 +4004,12 @@ fn emit_native_program_preparation(
                 system_names: host_spine.system_names.to_string(),
                 system_processors: host_spine.system_processors.to_string(),
                 process_identity: host_spine.process_identity.to_string(),
+                file_operation_create_symbolic_link: host_spine
+                    .file_operation_create_symbolic_link
+                    .to_string(),
+                file_operation_create_hard_link: host_spine
+                    .file_operation_create_hard_link
+                    .to_string(),
                 resource_kind_symbols: host_spine.resource_kind_symbols.clone().map(|symbol| symbol.to_string()),
                 io_errors: host_spine
                     .io_errors
@@ -5241,6 +5247,8 @@ fn checked_host_operation_pairs(
         (roles.op_fs_rename, ken_host::HostOpV1::FsRename),
         (roles.op_fs_change_mode, ken_host::HostOpV1::FsChangeMode),
         (roles.op_fs_read_link, ken_host::HostOpV1::FsReadLink),
+        (roles.op_fs_create_symbolic_link, ken_host::HostOpV1::FsCreateSymbolicLink),
+        (roles.op_fs_create_hard_link, ken_host::HostOpV1::FsCreateHardLink),
         (prelude.private_fs_open_id, ken_host::HostOpV1::FsOpen),
         (prelude.private_fs_open_directory_id, ken_host::HostOpV1::FsOpenDirectory),
         (prelude.private_fs_read_directory_batch_id, ken_host::HostOpV1::FsReadDirectoryBatch),
@@ -5483,6 +5491,8 @@ fn checked_host_spine_v1(
         system_names: resolve_id(roles.system_names)?,
         system_processors: resolve_id(roles.system_processors)?,
         process_identity: resolve_id(roles.process_identity)?,
+        file_operation_create_symbolic_link: resolve_id(roles.file_operation_create_symbolic_link)?,
+        file_operation_create_hard_link: resolve_id(roles.file_operation_create_hard_link)?,
         process_take_pipe_write_constructor: resolve_id(prelude.px10_op_ids[3])?,
         // Order is the contract — the roster documents it at the capture site.
         io_errors: [
@@ -5780,6 +5790,9 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         &spine.system_names,
         &spine.system_processors,
         &spine.process_identity,
+        // The operations that make a link append in order.
+        &spine.file_operation_create_symbolic_link,
+        &spine.file_operation_create_hard_link,
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());
@@ -11373,6 +11386,14 @@ mod d1b_role_c1_roster_identity {
             ("system_names", record.spine.system_names.clone()),
             ("system_processors", record.spine.system_processors.clone()),
             ("process_identity", record.spine.process_identity.clone()),
+            (
+                "file_operation_create_symbolic_link",
+                record.spine.file_operation_create_symbolic_link.clone(),
+            ),
+            (
+                "file_operation_create_hard_link",
+                record.spine.file_operation_create_hard_link.clone(),
+            ),
             ("file_error", record.spine.file_error.clone()),
             (
                 "file_operation_read",
@@ -11543,6 +11564,8 @@ mod d1b_role_c1_roster_identity {
             "op_fs_rename",
             "op_fs_change_mode",
             "op_fs_read_link",
+            "op_fs_create_symbolic_link",
+            "op_fs_create_hard_link",
         ] {
             let expected = canonical
                 .get(field)
@@ -11576,6 +11599,8 @@ mod d1b_role_c1_roster_identity {
             "op_fs_rename",
             "op_fs_change_mode",
             "op_fs_read_link",
+            "op_fs_create_symbolic_link",
+            "op_fs_create_hard_link",
         ]);
         let uncovered: Vec<&&'static str> = canonical
             .keys()

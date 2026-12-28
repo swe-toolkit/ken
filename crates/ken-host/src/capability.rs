@@ -367,6 +367,10 @@ pub enum FsCapabilityOperation {
     WriteExisting,
     /// Read the text of a link.
     ReadLink,
+    CreateSymbolicLink,
+    /// Give an entry a second name. The name passes on both the reading and the
+    /// writing of the file, so the maker must hold both rights.
+    CreateHardLink,
 }
 
 impl FsCapabilityOperation {
@@ -376,7 +380,10 @@ impl FsCapabilityOperation {
             Self::Write | Self::Append => RightSet::WRITE.union(RightSet::CREATE),
             Self::Metadata | Self::ReadLink => RightSet::METADATA,
             Self::Enumerate => RightSet::ENUMERATE,
-            Self::CreateDirectory => RightSet::CREATE,
+            Self::CreateDirectory | Self::CreateSymbolicLink => RightSet::CREATE,
+            Self::CreateHardLink => RightSet::READ
+                .union(RightSet::WRITE)
+                .union(RightSet::CREATE),
             Self::RemoveFile | Self::RemoveDirectory => RightSet::DELETE,
             Self::RenameSource | Self::RenameDestination => RightSet::WRITE.union(RightSet::DELETE),
             Self::ChangeMode => RightSet::CHANGE_MODE,
@@ -393,6 +400,8 @@ impl FsCapabilityOperation {
                 | Self::RenameSource
                 | Self::RenameDestination
                 | Self::ReadLink
+                | Self::CreateSymbolicLink
+                | Self::CreateHardLink
         )
     }
 }

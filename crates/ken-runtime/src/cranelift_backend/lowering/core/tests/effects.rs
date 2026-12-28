@@ -3911,6 +3911,8 @@ fn every_native_tested_host_operation_has_a_gapless_seat_contract_derived_from_i
         ken_host::HostOpV1::FsRemoveFile,
         ken_host::HostOpV1::FsRemoveDirectory,
         ken_host::HostOpV1::FsRename,
+        ken_host::HostOpV1::FsCreateSymbolicLink,
+        ken_host::HostOpV1::FsCreateHardLink,
         ken_host::HostOpV1::FsChangeMode,
         ken_host::HostOpV1::FsOpen,
         ken_host::HostOpV1::ProcessPlanOpen,
@@ -3947,6 +3949,8 @@ fn every_native_tested_host_operation_has_a_gapless_seat_contract_derived_from_i
     for operation in [
         ken_host::HostOpV1::FsAppendFile,
         ken_host::HostOpV1::FsRename,
+        ken_host::HostOpV1::FsCreateSymbolicLink,
+        ken_host::HostOpV1::FsCreateHardLink,
     ] {
         for (slot, expected) in [
             (
@@ -6273,6 +6277,8 @@ fn ac_4_byte_span_seats_are_activated_exactly_where_evidence_proved_them() {
             (ken_host::HostOpV1::FsWriteFile, EffectSeatSlot::Argument(2)),
             (ken_host::HostOpV1::FsAppendFile, EffectSeatSlot::Argument(1)),
             (ken_host::HostOpV1::FsRename, EffectSeatSlot::Argument(1)),
+            (ken_host::HostOpV1::FsCreateSymbolicLink, EffectSeatSlot::Argument(0)),
+            (ken_host::HostOpV1::FsCreateHardLink, EffectSeatSlot::Argument(1)),
             (
                 ken_host::HostOpV1::MappingWriteView,
                 EffectSeatSlot::Argument(2),
@@ -6294,6 +6300,8 @@ fn ac_4_byte_span_seats_are_activated_exactly_where_evidence_proved_them() {
             (ken_host::HostOpV1::FsRemoveFile, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::FsRemoveDirectory, EffectSeatSlot::Argument(1)),
             (ken_host::HostOpV1::FsRename, EffectSeatSlot::Argument(0)),
+            (ken_host::HostOpV1::FsCreateSymbolicLink, EffectSeatSlot::Argument(1)),
+            (ken_host::HostOpV1::FsCreateHardLink, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::FsChangeMode, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::FsOpen, EffectSeatSlot::Argument(0)),
         ],

@@ -4336,6 +4336,14 @@ pub enum FsTrace {
     ReadLink {
         path: Vec<u8>,
     },
+    CreateSymbolicLink {
+        text: Vec<u8>,
+        path: Vec<u8>,
+    },
+    CreateHardLink {
+        existing: Vec<u8>,
+        path: Vec<u8>,
+    },
     CreateDirectory {
         path: Vec<u8>,
     },
@@ -4535,6 +4543,26 @@ pub trait HostHandler {
         from_leaf: &[u8],
         to_parent: &Self::Handle,
         to_leaf: &[u8],
+    ) -> io::Result<()>;
+    /// Makes the link `leaf` in `parent` with this text. It never replaces an
+    /// entry. If the path ended in a slash (`directory_leaf`), it makes nothing:
+    /// `AlreadyExists` for any entry there, and `NotFound` for none.
+    fn fs_create_symbolic_link_at(
+        &mut self,
+        text: &[u8],
+        parent: &Self::Handle,
+        leaf: &[u8],
+        directory_leaf: bool,
+    ) -> io::Result<()>;
+    /// Gives the entry `from_leaf` a second name, under the same rules for that
+    /// name. A link gets it itself, and a directory gets none.
+    fn fs_create_hard_link_at(
+        &mut self,
+        from_parent: &Self::Handle,
+        from_leaf: &[u8],
+        to_parent: &Self::Handle,
+        to_leaf: &[u8],
+        directory_leaf: bool,
     ) -> io::Result<()>;
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()>;
     /// Classify `leaf` beneath `parent` without opening it for reading or
@@ -5278,6 +5306,50 @@ impl HostHandler for PosixHost {
         }
     }
 
+    fn fs_create_symbolic_link_at(
+        &mut self,
+        text: &[u8],
+        parent: &Self::Handle,
+        leaf: &[u8],
+        directory_leaf: bool,
+    ) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            let leaf = PathComponent::new(leaf)?;
+            Ok(ken_host::create_symbolic_link(text, parent, &leaf, directory_leaf)?)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (text, parent, leaf, directory_leaf);
+            Err(host_abi_unsupported())
+        }
+    }
+
+    fn fs_create_hard_link_at(
+        &mut self,
+        from_parent: &Self::Handle,
+        from_leaf: &[u8],
+        to_parent: &Self::Handle,
+        to_leaf: &[u8],
+        directory_leaf: bool,
+    ) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            Ok(ken_host::create_hard_link(
+                from_parent,
+                &PathComponent::new(from_leaf)?,
+                to_parent,
+                &PathComponent::new(to_leaf)?,
+                directory_leaf,
+            )?)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (from_parent, from_leaf, to_parent, to_leaf, directory_leaf);
+            Err(host_abi_unsupported())
+        }
+    }
+
     fn fs_probe_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         {
@@ -5321,6 +5393,7 @@ pub struct CaptureHost {
     fs_modes: BTreeMap<VfsNodeId, u16>,
     fs_metadata_script: BTreeMap<VfsNodeId, HostFileMetadata>,
     fs_entries: BTreeMap<(VfsNodeId, Vec<u8>), VfsNodeId>,
+    /// One of the names of each node; a file or a link may have others.
     fs_parents: BTreeMap<VfsNodeId, (VfsNodeId, Vec<u8>)>,
     next_fs_node: VfsNodeId,
     fs_trace: Vec<FsTrace>,
@@ -5606,6 +5679,44 @@ impl CaptureHost {
             self.fs_parents.insert(id, (parent, leaf.clone()));
             id
         }
+    }
+
+    fn path_in(&self, parent: VfsNodeId, leaf: &[u8]) -> Vec<u8> {
+        let mut path = self.virtual_path(parent);
+        if !path.is_empty() {
+            path.push(b'/');
+        }
+        path.extend_from_slice(leaf);
+        path
+    }
+
+    /// Takes one name away. The node goes with its last name.
+    fn unlink(&mut self, parent: VfsNodeId, leaf: &[u8]) {
+        let Some(id) = self.fs_entries.remove(&(parent, leaf.to_vec())) else {
+            return;
+        };
+        let other = self.fs_entries.iter().find(|(_, node)| **node == id);
+        match other.map(|(name, _)| name.clone()) {
+            Some(name) => {
+                self.fs_parents.insert(id, name);
+            }
+            None => {
+                self.fs_parents.remove(&id);
+                self.fs_nodes.remove(&id);
+                self.fs_modes.remove(&id);
+            }
+        }
+    }
+
+    /// Refuses a name for a new entry as the kernel does.
+    fn free_name(&self, parent: VfsNodeId, leaf: &[u8], directory_leaf: bool) -> io::Result<()> {
+        if self.fs_entries.contains_key(&(parent, leaf.to_vec())) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        if directory_leaf {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(())
     }
 
     fn virtual_path(&self, mut node: VfsNodeId) -> Vec<u8> {
@@ -6040,15 +6151,12 @@ impl HostHandler for CaptureHost {
         let Some(id) = self.fs_entries.get(&(*parent, leaf.to_vec())).copied() else {
             return Err(io::Error::from(io::ErrorKind::NotFound));
         };
-        let path = self.virtual_path(id);
+        let path = self.path_in(*parent, leaf);
         self.fs_trace.push(FsTrace::RemoveFile { path });
         if matches!(self.fs_nodes.get(&id), Some(VirtualFsNode::Directory)) {
             return Err(io::Error::from(io::ErrorKind::IsADirectory));
         }
-        self.fs_entries.remove(&(*parent, leaf.to_vec()));
-        self.fs_parents.remove(&id);
-        self.fs_nodes.remove(&id);
-        self.fs_modes.remove(&id);
+        self.unlink(*parent, leaf);
         Ok(())
     }
 
@@ -6082,15 +6190,12 @@ impl HostHandler for CaptureHost {
                 .filter_map(|((p, n), child)| (*p == id).then_some((n.clone(), *child)))
                 .collect();
             for (name, child) in children {
-                host.fs_entries.remove(&(id, name));
                 remove_tree(host, child);
+                host.unlink(id, &name);
             }
-            host.fs_parents.remove(&id);
-            host.fs_nodes.remove(&id);
-            host.fs_modes.remove(&id);
         }
-        self.fs_entries.remove(&(*parent, leaf.to_vec()));
         remove_tree(self, id);
+        self.unlink(*parent, leaf);
         Ok(())
     }
 
@@ -6101,21 +6206,78 @@ impl HostHandler for CaptureHost {
         to_parent: &Self::Handle,
         to_leaf: &[u8],
     ) -> io::Result<()> {
-        let Some(id) = self.fs_entries.remove(&(*from_parent, from_leaf.to_vec())) else {
+        let from_name = (*from_parent, from_leaf.to_vec());
+        let to_name = (*to_parent, to_leaf.to_vec());
+        let Some(id) = self.fs_entries.get(&from_name).copied() else {
             return Err(io::Error::from(io::ErrorKind::NotFound));
         };
-        let mut from = self.virtual_path(id); // parent map still names the old entry
-        let mut to = self.virtual_path(*to_parent);
-        if !to.is_empty() {
-            to.push(b'/');
-        }
-        to.extend_from_slice(to_leaf);
         self.fs_trace.push(FsTrace::Rename {
-            from: std::mem::take(&mut from),
-            to,
+            from: self.path_in(*from_parent, from_leaf),
+            to: self.path_in(*to_parent, to_leaf),
         });
+        match self.fs_entries.get(&to_name).copied() {
+            // As the kernel: a rename onto another name of the same file
+            // changes nothing.
+            Some(there) if there == id => return Ok(()),
+            Some(there) if !matches!(self.fs_nodes.get(&there), Some(VirtualFsNode::Directory)) => {
+                self.unlink(*to_parent, to_leaf);
+            }
+            _ => {}
+        }
+        self.fs_entries.remove(&from_name);
+        self.fs_entries.insert(to_name.clone(), id);
+        self.fs_parents.insert(id, to_name);
+        Ok(())
+    }
+
+    fn fs_create_symbolic_link_at(
+        &mut self,
+        text: &[u8],
+        parent: &Self::Handle,
+        leaf: &[u8],
+        directory_leaf: bool,
+    ) -> io::Result<()> {
+        self.fs_trace.push(FsTrace::CreateSymbolicLink {
+            text: text.to_vec(),
+            path: self.path_in(*parent, leaf),
+        });
+        // Linux's answers for a text that no link can have.
+        match text.len() {
+            0 => return Err(io::ErrorKind::NotFound.into()),
+            1..=4095 => {}
+            _ => return Err(io::Error::from_raw_os_error(36)),
+        }
+        self.free_name(*parent, leaf, directory_leaf)?;
+        let id = self.next_fs_node;
+        self.next_fs_node += 1;
+        self.fs_nodes.insert(id, VirtualFsNode::Symlink(text.to_vec()));
+        self.fs_entries.insert((*parent, leaf.to_vec()), id);
+        self.fs_parents.insert(id, (*parent, leaf.to_vec()));
+        Ok(())
+    }
+
+    fn fs_create_hard_link_at(
+        &mut self,
+        from_parent: &Self::Handle,
+        from_leaf: &[u8],
+        to_parent: &Self::Handle,
+        to_leaf: &[u8],
+        directory_leaf: bool,
+    ) -> io::Result<()> {
+        self.fs_trace.push(FsTrace::CreateHardLink {
+            existing: self.path_in(*from_parent, from_leaf),
+            path: self.path_in(*to_parent, to_leaf),
+        });
+        let from_name = (*from_parent, from_leaf.to_vec());
+        let Some(id) = self.fs_entries.get(&from_name).copied() else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
+        self.free_name(*to_parent, to_leaf, directory_leaf)?;
+        if matches!(self.fs_nodes.get(&id), Some(VirtualFsNode::Directory)) {
+            // Linux's `EPERM`.
+            return Err(io::Error::from_raw_os_error(1));
+        }
         self.fs_entries.insert((*to_parent, to_leaf.to_vec()), id);
-        self.fs_parents.insert(id, (*to_parent, to_leaf.to_vec()));
         Ok(())
     }
 
@@ -6214,6 +6376,8 @@ pub struct FSIds {
     pub rename_id: GlobalId,
     pub change_mode_id: GlobalId,
     pub read_link_id: GlobalId,
+    pub create_symbolic_link_id: GlobalId,
+    pub create_hard_link_id: GlobalId,
     pub private_fs_open_id: GlobalId,
     pub private_fs_open_directory_id: GlobalId,
     pub private_fs_read_directory_batch_id: GlobalId,
@@ -6311,6 +6475,8 @@ pub struct FSIds {
     pub op_rename_id: GlobalId,
     pub op_change_mode_id: GlobalId,
     pub op_read_link_id: GlobalId,
+    pub op_create_symbolic_link_id: GlobalId,
+    pub op_create_hard_link_id: GlobalId,
     pub mk_file_metadata_id: GlobalId,
     pub mk_dir_entry_id: GlobalId,
     pub directory_entries_id: GlobalId,
@@ -6356,6 +6522,8 @@ impl FSIds {
             rename_id: roles.op_fs_rename,
             change_mode_id: roles.op_fs_change_mode,
             read_link_id: roles.op_fs_read_link,
+            create_symbolic_link_id: roles.op_fs_create_symbolic_link,
+            create_hard_link_id: roles.op_fs_create_hard_link,
             private_fs_open_id: prelude.private_fs_open_id,
             private_fs_open_directory_id: prelude.private_fs_open_directory_id,
             private_fs_read_directory_batch_id: prelude.private_fs_read_directory_batch_id,
@@ -6455,6 +6623,8 @@ impl FSIds {
             op_rename_id: roles.file_operation_rename,
             op_change_mode_id: roles.file_operation_change_mode,
             op_read_link_id: roles.file_operation_read_link,
+            op_create_symbolic_link_id: roles.file_operation_create_symbolic_link,
+            op_create_hard_link_id: roles.file_operation_create_hard_link,
             mk_file_metadata_id: roles.file_metadata,
             mk_dir_entry_id: roles.dir_entry,
             directory_entries_id: roles.directory_entries,
@@ -6924,6 +7094,24 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
         self.resolve_target(grant, &target, op, last)
     }
 
+    /// The directory and the name of an operand that names an entry, and
+    /// whether it ends in a slash. Nothing is asked about the entry.
+    fn named_entry(
+        &mut self,
+        grant: &ken_host::CapabilityGrantV1,
+        path: &[u8],
+        op: FsOpKind,
+    ) -> Result<(H::Handle, Vec<u8>, bool), ken_host::FileErrorCauseV1> {
+        let target = fs_target_components(path)
+            .map_err(|error| ken_host::FileErrorCauseV1::Capability(map_denial_v1(error)))?;
+        match self.resolve_target(grant, &target, op, ken_host::LastLinkV1::Entry)? {
+            Resolution::Parent(parent, leaf) => Ok((parent, leaf, target.directory_leaf())),
+            Resolution::Existing(_) => Err(ken_host::FileErrorCauseV1::Io(
+                ken_host::IoErrorIdentityV1::InvalidInput,
+            )),
+        }
+    }
+
     fn resolve_target(
         &mut self,
         grant: &ken_host::CapabilityGrantV1,
@@ -6938,6 +7126,8 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
             && matches!(
                 op,
                 FsOpKind::CreateDirectory
+                    | FsOpKind::CreateSymbolicLink
+                    | FsOpKind::CreateHardLink
                     | FsOpKind::RemoveDirectory
                     | FsOpKind::RenameSource
                     | FsOpKind::RenameDestination
@@ -6987,6 +7177,10 @@ fn map_denial_v1(error: CapabilityDenied) -> ken_host::CapabilityDeniedV1 {
                     FsOpKind::Spawn => ken_host::FsCapabilityOperationV1::Spawn,
                     FsOpKind::WriteExisting => ken_host::FsCapabilityOperationV1::WriteExisting,
                     FsOpKind::ReadLink => ken_host::FsCapabilityOperationV1::ReadLink,
+                    FsOpKind::CreateSymbolicLink => {
+                        ken_host::FsCapabilityOperationV1::CreateSymbolicLink
+                    }
+                    FsOpKind::CreateHardLink => ken_host::FsCapabilityOperationV1::CreateHardLink,
                 },
                 held_rights,
             }
@@ -7023,6 +7217,10 @@ fn from_denial_v1(error: &ken_host::CapabilityDeniedV1) -> CapabilityDenied {
                 ken_host::FsCapabilityOperationV1::Spawn => FsOpKind::Spawn,
                 ken_host::FsCapabilityOperationV1::WriteExisting => FsOpKind::WriteExisting,
                 ken_host::FsCapabilityOperationV1::ReadLink => FsOpKind::ReadLink,
+                ken_host::FsCapabilityOperationV1::CreateSymbolicLink => {
+                    FsOpKind::CreateSymbolicLink
+                }
+                ken_host::FsCapabilityOperationV1::CreateHardLink => FsOpKind::CreateHardLink,
             },
             held_rights: *held_rights,
         },
@@ -7284,6 +7482,42 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         }
         self.handler
             .fs_rename_at(&from_parent, &from_leaf, &to_parent, &to_leaf)
+            .map_err(host_error_v1)
+    }
+
+    fn fs_create_symbolic_link(
+        &mut self,
+        grant: &ken_host::CapabilityGrantV1,
+        text: &[u8],
+        path: &[u8],
+    ) -> Result<(), ken_host::FileErrorCauseV1> {
+        let (parent, leaf, directory_leaf) =
+            self.named_entry(grant, path, FsOpKind::CreateSymbolicLink)?;
+        self.handler
+            .fs_create_symbolic_link_at(text, &parent, &leaf, directory_leaf)
+            .map_err(host_error_v1)
+    }
+
+    fn fs_create_hard_link(
+        &mut self,
+        grant: &ken_host::CapabilityGrantV1,
+        existing: &[u8],
+        path: &[u8],
+    ) -> Result<(), ken_host::FileErrorCauseV1> {
+        // The order of `fs_rename`, and the native lane has the same one.
+        let (from_parent, from_leaf, from_directory) =
+            self.named_entry(grant, existing, FsOpKind::CreateHardLink)?;
+        let (to_parent, to_leaf, directory_leaf) =
+            self.named_entry(grant, path, FsOpKind::CreateHardLink)?;
+        if from_directory {
+            if let Err(error) = self.handler.fs_probe_directory_at(&from_parent, &from_leaf) {
+                if error.kind() == io::ErrorKind::NotADirectory {
+                    return Err(host_error_v1(error));
+                }
+            }
+        }
+        self.handler
+            .fs_create_hard_link_at(&from_parent, &from_leaf, &to_parent, &to_leaf, directory_leaf)
             .map_err(host_error_v1)
     }
 
@@ -7728,6 +7962,24 @@ fn fs_dispatch<H: HostHandler>(
                 destination: bytes_at(3)?,
             },
             fs.op_rename_id,
+        )
+    } else if op_id == fs.create_symbolic_link_id {
+        (
+            ken_host::HostOpV1::FsCreateSymbolicLink,
+            ken_host::CanonicalRequestV1::FsCreateSymbolicLink {
+                text: bytes_at(2)?,
+                path: bytes_at(3)?,
+            },
+            fs.op_create_symbolic_link_id,
+        )
+    } else if op_id == fs.create_hard_link_id {
+        (
+            ken_host::HostOpV1::FsCreateHardLink,
+            ken_host::CanonicalRequestV1::FsCreateHardLink {
+                existing: bytes_at(2)?,
+                path: bytes_at(3)?,
+            },
+            fs.op_create_hard_link_id,
         )
     } else if op_id == fs.change_mode_id {
         let path = bytes_at(2)?;
@@ -10305,6 +10557,8 @@ mod px5b_effect_observation_tests {
             rename_id: id(),
             change_mode_id: id(),
             read_link_id: id(),
+            create_symbolic_link_id: id(),
+            create_hard_link_id: id(),
             private_fs_open_id: id(),
             private_fs_open_directory_id: id(),
             private_fs_read_directory_batch_id: id(),
@@ -10397,6 +10651,8 @@ mod px5b_effect_observation_tests {
             op_rename_id: id(),
             op_change_mode_id: id(),
             op_read_link_id: id(),
+            op_create_symbolic_link_id: id(),
+            op_create_hard_link_id: id(),
             nil_id: id(),
             cons_id: id(),
             mk_file_metadata_id: id(),

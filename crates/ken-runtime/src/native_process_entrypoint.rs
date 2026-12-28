@@ -103,6 +103,8 @@ pub struct NativeProcessSymbols {
     pub system_names: RuntimeSymbol,
     pub system_processors: RuntimeSymbol,
     pub process_identity: RuntimeSymbol,
+    pub file_operation_create_symbolic_link: RuntimeSymbol,
+    pub file_operation_create_hard_link: RuntimeSymbol,
 }
 
 impl NativeProcessSymbols {
@@ -236,6 +238,10 @@ impl NativeProcessSymbols {
             system_names: "ctor:prelude::SystemNames::MkSystemNames".to_string(),
             system_processors: "ctor:prelude::SystemProcessors::MkSystemProcessors".to_string(),
             process_identity: "ctor:prelude::ProcessIdentity::MkProcessIdentity".to_string(),
+            file_operation_create_symbolic_link:
+                "ctor:prelude::FileOperation::OpCreateSymbolicLink".to_string(),
+            file_operation_create_hard_link: "ctor:prelude::FileOperation::OpCreateHardLink"
+                .to_string(),
         }
     }
 }

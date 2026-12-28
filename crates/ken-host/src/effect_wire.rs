@@ -232,6 +232,16 @@ fn put_request(
             put_bytes(out, source)?;
             put_bytes(out, destination)?;
         }
+        CanonicalRequestV1::FsCreateSymbolicLink { text, path } => {
+            put_u8(out, 85);
+            put_bytes(out, text)?;
+            put_bytes(out, path)?;
+        }
+        CanonicalRequestV1::FsCreateHardLink { existing, path } => {
+            put_u8(out, 86);
+            put_bytes(out, existing)?;
+            put_bytes(out, path)?;
+        }
         CanonicalRequestV1::FsChangeMode { path, mode, entry } => {
             put_u8(out, 14);
             put_bytes(out, path)?;
@@ -725,6 +735,8 @@ fn fs_operation_tag(operation: FsCapabilityOperationV1) -> u8 {
         FsCapabilityOperationV1::Spawn => 17,
         FsCapabilityOperationV1::WriteExisting => 18,
         FsCapabilityOperationV1::ReadLink => 19,
+        FsCapabilityOperationV1::CreateSymbolicLink => 20,
+        FsCapabilityOperationV1::CreateHardLink => 21,
     }
 }
 
@@ -1108,6 +1120,14 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         50 => CanonicalRequestV1::FsOpenDirectory { path: cursor.bytes()? },
         51 => CanonicalRequestV1::FsReadDirectoryBatch,
         80 => CanonicalRequestV1::FsReadLink { path: cursor.bytes()? },
+        85 => CanonicalRequestV1::FsCreateSymbolicLink {
+            text: cursor.bytes()?,
+            path: cursor.bytes()?,
+        },
+        86 => CanonicalRequestV1::FsCreateHardLink {
+            existing: cursor.bytes()?,
+            path: cursor.bytes()?,
+        },
         10 => CanonicalRequestV1::FsCreateDirectory {
             path: cursor.bytes()?,
         },
@@ -1604,6 +1624,8 @@ fn get_fs_operation(
         17 => Ok(FsCapabilityOperationV1::Spawn),
         18 => Ok(FsCapabilityOperationV1::WriteExisting),
         19 => Ok(FsCapabilityOperationV1::ReadLink),
+        20 => Ok(FsCapabilityOperationV1::CreateSymbolicLink),
+        21 => Ok(FsCapabilityOperationV1::CreateHardLink),
         _ => Err(EffectTraceWireError),
     }
 }
@@ -2627,6 +2649,8 @@ mod tests {
             (17, FsCapabilityOperationV1::Spawn),
             (18, FsCapabilityOperationV1::WriteExisting),
             (19, FsCapabilityOperationV1::ReadLink),
+            (20, FsCapabilityOperationV1::CreateSymbolicLink),
+            (21, FsCapabilityOperationV1::CreateHardLink),
         ] {
             let denial = CapabilityDeniedV1::RightNotHeld { operation, held_rights: 0x55 };
             let mut encoded = Vec::new();
@@ -2656,6 +2680,42 @@ mod tests {
         assert_eq!(cursor.position, encoded.len());
         let mut cursor = Cursor { bytes: &[80], position: 0 };
         assert_eq!(get_request(&mut cursor), Err(EffectTraceWireError));
+    }
+
+    /// Promise class: normative compatibility vector. MEASURED: each request to make
+    /// a link has its own wire tag and comes back with the same two strings in their
+    /// places, and with one string it is rejected. CLAIMED: an observed link names both
+    /// operands exactly at the canonical wire boundary. THE GAP: the codec makes no
+    /// link.
+    #[test]
+    fn requests_to_make_a_link_round_trip() {
+        let (first, second) = (vec![b'a', 0xff], vec![b'b']);
+        for (tag, request) in [
+            (
+                85,
+                CanonicalRequestV1::FsCreateSymbolicLink {
+                    text: first.clone(),
+                    path: second.clone(),
+                },
+            ),
+            (
+                86,
+                CanonicalRequestV1::FsCreateHardLink {
+                    existing: first,
+                    path: second,
+                },
+            ),
+        ] {
+            let mut encoded = Vec::new();
+            put_request(&mut encoded, &request).unwrap();
+            let one = [tag, 2, 0, 0, 0, 0, 0, 0, 0, b'a', 0xff];
+            assert_eq!(encoded, [&one[..], &[1, 0, 0, 0, 0, 0, 0, 0, b'b']].concat());
+            let mut cursor = Cursor { bytes: &encoded, position: 0 };
+            assert_eq!(get_request(&mut cursor), Ok(request));
+            assert_eq!(cursor.position, encoded.len());
+            let mut cursor = Cursor { bytes: &one, position: 0 };
+            assert_eq!(get_request(&mut cursor), Err(EffectTraceWireError));
+        }
     }
 
     /// Promise class: normative compatibility vector. MEASURED: every open mode

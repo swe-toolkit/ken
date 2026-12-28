@@ -93,6 +93,8 @@ pub enum HostOpV1 {
     FsReadDirectoryBatch = 0x0316,
     FsReadLink = 0x0317,
     FsOpenStandardStream = 0x0318,
+    FsCreateSymbolicLink = 0x0319,
+    FsCreateHardLink = 0x031A,
     ResourceRelease = 0x0401,
     BufferAllocate = 0x0402,
     BufferFreeze = 0x0403,
@@ -236,7 +238,9 @@ impl HostOpV1 {
             Self::FsOpenDirectory => Some(Self::FsReadDirectoryBatch),
             Self::FsReadDirectoryBatch => Some(Self::FsReadLink),
             Self::FsReadLink => Some(Self::FsOpenStandardStream),
-            Self::FsOpenStandardStream => Some(Self::ResourceRelease),
+            Self::FsOpenStandardStream => Some(Self::FsCreateSymbolicLink),
+            Self::FsCreateSymbolicLink => Some(Self::FsCreateHardLink),
+            Self::FsCreateHardLink => Some(Self::ResourceRelease),
             Self::ResourceRelease => Some(Self::BufferAllocate),
             Self::BufferAllocate => Some(Self::BufferFreeze),
             Self::BufferFreeze => Some(Self::MappingAllocate),
@@ -328,6 +332,8 @@ impl HostOpV1 {
             Self::FsReadDirectoryBatch => HostOpAvailabilityV1::NativeTested,
             Self::FsReadLink => HostOpAvailabilityV1::NativeTested,
             Self::FsOpenStandardStream => HostOpAvailabilityV1::NativeTested,
+            Self::FsCreateSymbolicLink => HostOpAvailabilityV1::NativeTested,
+            Self::FsCreateHardLink => HostOpAvailabilityV1::NativeTested,
             Self::FsCreateDirectory => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveFile => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveDirectory => HostOpAvailabilityV1::NativeTested,
@@ -430,6 +436,8 @@ impl HostOpV1 {
             Self::FsReadDirectoryBatch => false,
             Self::FsReadLink => false,
             Self::FsOpenStandardStream => false,
+            Self::FsCreateSymbolicLink => false,
+            Self::FsCreateHardLink => false,
             Self::FsCreateDirectory => false,
             Self::FsRemoveFile => false,
             Self::FsRemoveDirectory => false,
@@ -509,7 +517,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 80] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 82] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -536,6 +544,8 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 80] = [
     HostOpV1::FsReadDirectoryBatch,
     HostOpV1::FsReadLink,
     HostOpV1::FsOpenStandardStream,
+    HostOpV1::FsCreateSymbolicLink,
+    HostOpV1::FsCreateHardLink,
     HostOpV1::ResourceRelease,
     HostOpV1::BufferAllocate,
     HostOpV1::BufferFreeze,
@@ -868,7 +878,7 @@ pub fn host_effect_wire_layout_v1(
                 bytes[1],
             ]
         }
-        HostOpV1::FsRename => {
+        HostOpV1::FsRename | HostOpV1::FsCreateSymbolicLink | HostOpV1::FsCreateHardLink => {
             let source = slice("source")?;
             let destination = slice("destination")?;
             vec![
@@ -3276,6 +3286,25 @@ pub trait HostEffectBackendV1 {
     ) -> Result<(), FileErrorCauseV1> {
         Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
     }
+    /// Make a symbolic link that holds `text`. It never replaces an entry.
+    fn fs_create_symbolic_link(
+        &mut self,
+        _grant: &CapabilityGrantV1,
+        _text: &[u8],
+        _path: &[u8],
+    ) -> Result<(), FileErrorCauseV1> {
+        Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
+    }
+    /// Give the entry at `existing` the second name `path`. A link there gets
+    /// the name itself. It never replaces an entry.
+    fn fs_create_hard_link(
+        &mut self,
+        _grant: &CapabilityGrantV1,
+        _existing: &[u8],
+        _path: &[u8],
+    ) -> Result<(), FileErrorCauseV1> {
+        Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
+    }
     /// Under `entry` the mode of the entry that `path` names is changed, and a
     /// link there is `Unsupported`; otherwise a final link is put to the policy.
     fn fs_change_mode(
@@ -3592,6 +3621,14 @@ impl HostOpV1 {
                 crate::FsCapabilityOperation::RenameSource,
                 crate::AUTH_FULL,
             ),
+            Self::FsCreateSymbolicLink => CapabilityRequirementV1::Fixed(
+                crate::FsCapabilityOperation::CreateSymbolicLink,
+                crate::AUTH_FULL,
+            ),
+            Self::FsCreateHardLink => CapabilityRequirementV1::Fixed(
+                crate::FsCapabilityOperation::CreateHardLink,
+                crate::AUTH_FULL,
+            ),
             Self::FsChangeMode => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::ChangeMode,
                 crate::AUTH_FULL,
@@ -3725,6 +3762,8 @@ impl HostOpV1 {
             | Self::FsRemoveFile
             | Self::FsRemoveDirectory
             | Self::FsRename
+            | Self::FsCreateSymbolicLink
+            | Self::FsCreateHardLink
             | Self::FsChangeMode
             | Self::FsOpen
             | Self::ProcessPlanOpen
@@ -3983,6 +4022,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::FsRemoveFile
                     | HostOpV1::FsRemoveDirectory
                     | HostOpV1::FsRename
+                    | HostOpV1::FsCreateSymbolicLink
+                    | HostOpV1::FsCreateHardLink
                     | HostOpV1::FsChangeMode
                     | HostOpV1::FsOpen
                     | HostOpV1::ProcessPlanOpen
@@ -4062,6 +4103,14 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 CanonicalRequestV1::FsRemoveDirectory { .. }
             )
             | (HostOpV1::FsRename, CanonicalRequestV1::FsRename { .. })
+            | (
+                HostOpV1::FsCreateSymbolicLink,
+                CanonicalRequestV1::FsCreateSymbolicLink { .. }
+            )
+            | (
+                HostOpV1::FsCreateHardLink,
+                CanonicalRequestV1::FsCreateHardLink { .. }
+            )
             | (
                 HostOpV1::FsChangeMode,
                 CanonicalRequestV1::FsChangeMode { .. }
@@ -4351,6 +4400,27 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             .fs_rename(grant.expect("validated FS capability"), source, destination)
             .map(|()| CanonicalReplyV1::Unit)
             .map_err(|cause| file_error(operation, source, cause)),
+        (
+            HostOpV1::FsCreateSymbolicLink,
+            CanonicalRequestV1::FsCreateSymbolicLink { text, path },
+        ) => {
+            // The kernel cannot be given such a text, so no walk begins for it.
+            if text.contains(&0) {
+                Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput))
+            } else {
+                let grant = grant.expect("validated FS capability");
+                backend.fs_create_symbolic_link(grant, text, path)
+            }
+            .map(|()| CanonicalReplyV1::Unit)
+            .map_err(|cause| file_error(operation, path, cause))
+        }
+        (
+            HostOpV1::FsCreateHardLink,
+            CanonicalRequestV1::FsCreateHardLink { existing, path },
+        ) => backend
+            .fs_create_hard_link(grant.expect("validated FS capability"), existing, path)
+            .map(|()| CanonicalReplyV1::Unit)
+            .map_err(|cause| file_error(operation, existing, cause)),
         (HostOpV1::FsChangeMode, CanonicalRequestV1::FsChangeMode { path, mode, entry }) => backend
             .fs_change_mode(grant.expect("validated FS capability"), path, *mode, *entry)
             .map(|()| CanonicalReplyV1::Unit)
@@ -5378,6 +5448,12 @@ fn map_capability_denial(error: crate::CapabilityDenied) -> CapabilityDeniedV1 {
                         FsCapabilityOperationV1::WriteExisting
                     }
                     crate::FsCapabilityOperation::ReadLink => FsCapabilityOperationV1::ReadLink,
+                    crate::FsCapabilityOperation::CreateSymbolicLink => {
+                        FsCapabilityOperationV1::CreateSymbolicLink
+                    }
+                    crate::FsCapabilityOperation::CreateHardLink => {
+                        FsCapabilityOperationV1::CreateHardLink
+                    }
                 },
                 held_rights,
             }
@@ -5409,6 +5485,8 @@ fn request_path(request: &CanonicalRequestV1) -> Vec<u8> {
         | CanonicalRequestV1::FsRemoveFile { path }
         | CanonicalRequestV1::FsRemoveDirectory { path, .. } => path.clone(),
         CanonicalRequestV1::FsRename { source, .. } => source.clone(),
+        CanonicalRequestV1::FsCreateSymbolicLink { path, .. } => path.clone(),
+        CanonicalRequestV1::FsCreateHardLink { existing, .. } => existing.clone(),
         CanonicalRequestV1::FsChangeMode { path, .. } | CanonicalRequestV1::FsOpen { path, .. } => {
             path.clone()
         }
@@ -5564,6 +5642,14 @@ pub enum CanonicalRequestV1 {
         source: Vec<u8>,
         destination: Vec<u8>,
     },
+    FsCreateSymbolicLink {
+        text: Vec<u8>,
+        path: Vec<u8>,
+    },
+    FsCreateHardLink {
+        existing: Vec<u8>,
+        path: Vec<u8>,
+    },
     FsChangeMode {
         path: Vec<u8>,
         mode: u16,
@@ -5685,6 +5771,8 @@ pub enum FsCapabilityOperationV1 {
     Spawn,
     WriteExisting,
     ReadLink,
+    CreateSymbolicLink,
+    CreateHardLink,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -6621,6 +6709,24 @@ mod tests {
             self.0.push(HostOpV1::FsRename);
             Ok(())
         }
+        fn fs_create_symbolic_link(
+            &mut self,
+            _: &CapabilityGrantV1,
+            _: &[u8],
+            _: &[u8],
+        ) -> Result<(), FileErrorCauseV1> {
+            self.0.push(HostOpV1::FsCreateSymbolicLink);
+            Ok(())
+        }
+        fn fs_create_hard_link(
+            &mut self,
+            _: &CapabilityGrantV1,
+            _: &[u8],
+            _: &[u8],
+        ) -> Result<(), FileErrorCauseV1> {
+            self.0.push(HostOpV1::FsCreateHardLink);
+            Ok(())
+        }
         fn fs_change_mode(
             &mut self,
             _: &CapabilityGrantV1,
@@ -6769,6 +6875,8 @@ mod tests {
             HostOpV1::FsOpen,
             HostOpV1::FsOpenDirectory,
             HostOpV1::FsReadLink,
+            HostOpV1::FsCreateSymbolicLink,
+            HostOpV1::FsCreateHardLink,
             HostOpV1::ProcessPlanOpen,
             HostOpV1::NetListen,
             HostOpV1::NetConnect,
@@ -7020,6 +7128,153 @@ mod tests {
                 assert_eq!(&reply.outcome, expected, "{policy:?}, {rights:?}");
                 assert_eq!(backend.0, calls, "{policy:?}, {rights:?}");
             }
+        }
+    }
+
+    /// Promise class: durable capability invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: at the dispatcher, the answer to each request that makes a link and
+    /// the calls that reach the backend, for a grant with exactly the rights of the
+    /// operation, with every right, with every right but one of them, once for each,
+    /// and with every right but only partial authority. CLAIMED: a symbolic link needs
+    /// the right to create, and a hard link those to read, to write and to create,
+    /// because its second name passes on both the reading and the writing.
+    /// THE GAP: the backend is a recorder; no link is made.
+    #[test]
+    fn making_a_link_needs_exactly_its_rights() {
+        use crate::RightSet;
+        let symbolic = CanonicalRequestV1::FsCreateSymbolicLink {
+            text: b"text".to_vec(),
+            path: b"new".to_vec(),
+        };
+        let hard = CanonicalRequestV1::FsCreateHardLink {
+            existing: b"old".to_vec(),
+            path: b"new".to_vec(),
+        };
+        let made = CanonicalOutcomeV1::Success(CanonicalReplyV1::Unit);
+        for (operation, request, asked, named, needed) in [
+            (
+                HostOpV1::FsCreateSymbolicLink,
+                symbolic,
+                FsCapabilityOperationV1::CreateSymbolicLink,
+                "new",
+                vec![RightSet::CREATE],
+            ),
+            (
+                HostOpV1::FsCreateHardLink,
+                hard,
+                FsCapabilityOperationV1::CreateHardLink,
+                "old",
+                vec![RightSet::READ, RightSet::WRITE, RightSet::CREATE],
+            ),
+        ] {
+            let refused = |cause| {
+                CanonicalOutcomeV1::Error(SemanticErrorV1::File(FileErrorIdentityV1 {
+                    operation,
+                    relative_path: named.as_bytes().to_vec(),
+                    cause: FileErrorCauseV1::Capability(cause),
+                }))
+            };
+            let exactly = needed
+                .iter()
+                .fold(RightSet::NONE, |rights, right| rights.union(*right));
+            let mut rows = vec![
+                (exactly, crate::AUTH_FULL, made.clone(), vec![operation]),
+                (RightSet::ALL, crate::AUTH_FULL, made.clone(), vec![operation]),
+                (
+                    RightSet::ALL,
+                    crate::AUTH_PARTIAL,
+                    refused(CapabilityDeniedV1::AuthorityInsufficient),
+                    vec![],
+                ),
+            ];
+            for right in &needed {
+                let rights = RightSet::from_bits(RightSet::ALL.bits() & !right.bits());
+                let cause = CapabilityDeniedV1::RightNotHeld {
+                    operation: asked,
+                    held_rights: rights.bits(),
+                };
+                rows.push((rights, crate::AUTH_FULL, refused(cause), vec![]));
+            }
+            for (rights, authority, expected, calls) in rows {
+                let (outcome, reached) = answer_of_a_grant(rights, authority, operation, &request);
+                assert_eq!(outcome, expected, "{operation:?}, {rights:?}, {authority:?}");
+                assert_eq!(reached, calls, "{operation:?}, {rights:?}, {authority:?}");
+            }
+        }
+    }
+
+    /// What the dispatcher answers a grant with these rights, and which calls reach
+    /// the backend.
+    fn answer_of_a_grant(
+        rights: crate::RightSet,
+        authority: crate::Authority,
+        operation: HostOpV1,
+        request: &CanonicalRequestV1,
+    ) -> (CanonicalOutcomeV1, Vec<HostOpV1>) {
+        let mut revocation = RevocationDomain::default();
+        let mut capabilities = CapabilityTableV1::default();
+        let scope = crate::FsScope::root(
+            rights,
+            crate::FsHandle::Virtual(0),
+            crate::FsIdentity::Virtual(0),
+            crate::SymlinkPolicy::NoFollow,
+        );
+        let token = capabilities.insert(CapabilityGrantV1::mint_root(
+            CapabilityTraceIdentity("test:make-a-link".to_string()),
+            crate::Cap::mint_scoped(authority, "FS", scope),
+            &mut revocation,
+        ));
+        let mut backend = AllOpsBackend::default();
+        let reply = dispatch_host_op_v1(
+            &mut backend,
+            &capabilities,
+            &revocation,
+            &mut ResourceTableV1::default(),
+            operation,
+            Some(token),
+            ResourceInputsV1::None,
+            request,
+        )
+        .unwrap();
+        (reply.outcome, backend.0)
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: the answer to a symbolic link whose text has a zero octet, with and
+    /// without the right to create, and that no call reaches the backend. CLAIMED: the
+    /// right is asked first, and such a text is refused before any walk.
+    /// THE GAP: a host that is called directly has its own refusal.
+    #[test]
+    fn a_link_text_with_a_zero_octet_reaches_no_host() {
+        let operation = HostOpV1::FsCreateSymbolicLink;
+        let request = CanonicalRequestV1::FsCreateSymbolicLink {
+            text: b"a\0b".to_vec(),
+            path: b"new".to_vec(),
+        };
+        for (rights, cause) in [
+            (
+                crate::RightSet::CREATE,
+                FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput),
+            ),
+            (
+                crate::RightSet::READ,
+                FileErrorCauseV1::Capability(CapabilityDeniedV1::RightNotHeld {
+                    operation: FsCapabilityOperationV1::CreateSymbolicLink,
+                    held_rights: crate::RightSet::READ.bits(),
+                }),
+            ),
+        ] {
+            let (outcome, reached) =
+                answer_of_a_grant(rights, crate::AUTH_FULL, operation, &request);
+            let refused = SemanticErrorV1::File(FileErrorIdentityV1 {
+                operation,
+                relative_path: b"new".to_vec(),
+                cause,
+            });
+            assert_eq!(outcome, CanonicalOutcomeV1::Error(refused), "{rights:?}");
+            assert_eq!(reached, [], "{rights:?}");
         }
     }
 
@@ -7291,6 +7546,20 @@ mod tests {
                 HostOpV1::FsReadLink,
                 CanonicalRequestV1::FsReadLink {
                     path: b"a".to_vec(),
+                },
+            ),
+            (
+                HostOpV1::FsCreateSymbolicLink,
+                CanonicalRequestV1::FsCreateSymbolicLink {
+                    text: b"a".to_vec(),
+                    path: b"b".to_vec(),
+                },
+            ),
+            (
+                HostOpV1::FsCreateHardLink,
+                CanonicalRequestV1::FsCreateHardLink {
+                    existing: b"a".to_vec(),
+                    path: b"b".to_vec(),
                 },
             ),
             (
@@ -8531,6 +8800,8 @@ mod tests {
             "FsSync|0311|native|FsSyncRequestV1|2|HostReplyV1|1",
             "FsReadLink|0317|native|FsPathRequestV1|2|HostReplyV1|1",
             "FsOpenStandardStream|0318|native|ConsoleStreamRequestV1|1|HostReplyV1|1",
+            "FsCreateSymbolicLink|0319|native|FsRenameRequestV1|3|HostReplyV1|1",
+            "FsCreateHardLink|031a|native|FsRenameRequestV1|3|HostReplyV1|1",
             "ResourceRelease|0401|native|ResourceRequestV1|1|HostReplyV1|1",
             "BufferAllocate|0402|native|BufferAllocateRequestV1|1|HostReplyV1|1",
             "BufferFreeze|0403|native|BufferFreezeRequestV1|4|HostReplyV1|1",

@@ -756,6 +756,8 @@ fn native_process_symbols_from_record(
         system_names: spine.system_names.clone(),
         system_processors: spine.system_processors.clone(),
         process_identity: spine.process_identity.clone(),
+        file_operation_create_symbolic_link: spine.file_operation_create_symbolic_link.clone(),
+        file_operation_create_hard_link: spine.file_operation_create_hard_link.clone(),
     }
 }
 

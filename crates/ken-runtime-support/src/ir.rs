@@ -361,6 +361,9 @@ runtime_host_spine_v1! {
     system_names,
     system_processors,
     process_identity,
+    // The operations that make a link append in order.
+    file_operation_create_symbolic_link,
+    file_operation_create_hard_link,
 }
 
 /// The decoded, validated checked-runtime role record.
