@@ -1042,6 +1042,25 @@ fn a_function_is_written_out_whatever_its_other_argument_holds() {
     }
 }
 
+/// The same function stays where no argument is a constant, and is written out
+/// where one is, whichever it is: so it is the constant that takes it away, not the
+/// function's size or form.
+#[test]
+fn a_constant_for_either_parameter_and_nothing_less_writes_a_function_out() {
+    let folds = KINDS.to_string()
+        + &chooses("f0", "a : Rose) (t : Rose", "add_int (tips a) (tips t)");
+    let known = "(MkRose (7 : Int) (Nil Rose))";
+    for (a, t, stays, two) in [
+        (TREE, TREE, true, 10),
+        (known, TREE, false, 12),
+        (TREE, known, false, 12),
+    ] {
+        let program = Program::new(exits(&folds, &format!("f0 {a} {t} n")));
+        assert_eq!(program.declares("f0"), stays, "f0 {a} {t}");
+        program.ends(&[("ab", Exit("", "", two)), ("abcd", Exit("", "", 28))]);
+    }
+}
+
 /// A constant for one parameter is enough, though another keeps its fold. A flag
 /// that chooses the tree, and a tree with numbers of the run in it, are constants
 /// too as far as they are known.
