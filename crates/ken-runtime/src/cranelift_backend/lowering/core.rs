@@ -3893,7 +3893,10 @@ impl<'a> Lowering<'a> {
             "BoundaryCarrier",
             format!(
                 "a carried recursive hypothesis is an eliminated value, not a callable, \
-                 so it takes no arguments, but the call provides {arguments}"
+                 so it takes no arguments, but the call provides {arguments}; \
+                 if this performs an action that was kept in a list or another data \
+                 value, keep a description of the action there and let a match \
+                 perform it"
             ),
         ))
     }

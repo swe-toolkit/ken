@@ -1045,7 +1045,9 @@ few calls; it belongs to the runtime, not to this tool.
 - **One octet at a time is slow, and the law that allows more is there.**
   Sending every octet through its own `visible_step` doubled the time of
   `-A`. `visible_chunked` is the reason the whole chunk may be sent at once.
-- **The native build gave no answer.** `ken native-build` was stopped after 30
-  minutes, with no program and no diagnostic, as with `examples/wc` and
-  `examples/head`. The cause is not known. The tool runs in the interpreter and
-  makes no native claim.
+- **The tool builds natively.** `ken native-build` took 87 s of processor time with
+  a debug build of `ken`. The program equals `ken run` in exit status and output for
+  five command lines: `-ns` with a FILE, a FILE and then standard input, a missing
+  FILE before another one, 300,000 octets of every value, and `-A` on 5,000 of them.
+  A row of this tool's test repeats that; the other rows run under `ken run` only.
+  The 300,000 octets take the program 0.05 s and `ken run` 18 s.
