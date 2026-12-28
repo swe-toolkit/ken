@@ -1271,7 +1271,7 @@ sentinel beside the current contract.
 - family closure: use the exact 13 `IOError.C`, 4 `CreatePolicy.C`, and 12
   `ResourceError.C` entries of the constructor table in
   `prelude-floor-reuses-exact-types-and-constructors`. For every one of these
-  28 `T.C` entries independently, reuse its accepted expression or pattern arm
+  29 `T.C` entries independently, reuse its accepted expression or pattern arm
   from `closed-floor-accepts-arbitrary-global-does-not` in both routes,
   and record the exact checked ID. After the accepted six-type prefix, use two
   additional fresh strict-roots units:
@@ -1291,7 +1291,7 @@ sentinel beside the current contract.
      parent IDs against the pre-source `T.C` record. The accepted local
      `C` has a distinct checked ID and the new `LocalCase` parent. Never
      combine different leaves into one unit; a collision in one leaf must
-     not hide another's observation. This 28-leaf local-binding matrix runs in
+     not hide another's observation. This 29-leaf local-binding matrix runs in
      strict roots; the cross-route bare-use result is pinned by `NotFound` above.
 
   The nullary policy and resource cases instantiate the strict-roots local
@@ -1315,7 +1315,7 @@ sentinel beside the current contract.
 
   For `IOError.NotFound` the same arm uses `data LocalCase = NotFound`,
   `const local_case : LocalCase = NotFound`, and a later
-  `const checked_after : IOError = IOError.NotFound`. All 28 local-leaf
+  `const checked_after : IOError = IOError.NotFound`. All 29 local-leaf
   acceptances must succeed **in the presence of their qualified checked-ID
   control**. Merely rejecting the bare use as the floor constructor does
   not prove the spelling is unreserved.
@@ -1324,7 +1324,7 @@ sentinel beside the current contract.
   respective checked parents. Bare `NotFound` rejects at surface name
   resolution **after** the accepted prefix in both routes. Each
   admitted-parent collision rejects at introduction while its paired renamed
-  local family accepts in each route. For all 28 scoped leaves, strict roots
+  local family accepts in each route. For all 29 scoped leaves, strict roots
   refuse the isolated bare floor use; the same-leaf local constructor accepts
   with a distinct checked parent and ID, and the qualified `T.C` still resolves
   to its original checked ID **after** the local binding. Both routes
@@ -1334,7 +1334,7 @@ sentinel beside the current contract.
 - controls: in each route, the qualified `NotFound` client is the positive
   control for its bare-name refusal. Admitting `IOError` unscoped accepts the
   isolated bare `NotFound` arm and **must redden this case** while the qualified
-  positive remains accepted. Reserving **any one** of the 28 bare `C` spellings
+  positive remains accepted. Reserving **any one** of the 29 bare `C` spellings
   in B rejects that leaf's local `data LocalCase = C` arm at introduction; its
   qualified `T.C` positive and bare floor-use refusal alone would still pass.
   Removing any admitted parent lets its same-name collision arm accept or
