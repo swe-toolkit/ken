@@ -39,8 +39,8 @@ ken run examples/sort/sort.ken.md -- [OPTION]... [FILE]...
 
 `-S`, `-T`, `--parallel`, `--batch-size` and `--compress-program` set how GNU
 `sort` uses memory, disks and processors. Their arguments are checked and have
-no other effect. `+N -M` is an old form of `-k`. These are all the options of
-GNU `sort`.
+no other effect. Two old forms are taken too: `+N -M` for `-k`, and `-y` with or
+without a number, which does nothing. These are all the options of GNU `sort`.
 
 All these orders are [one order](#one-order), made from the options and proved
 to be total and transitive. So the result is the one of the catalog's reference
@@ -160,7 +160,7 @@ import Data.Sums.Combinators (is_some)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
-import Data.Text.ShellEscape (shell_escape_bytes)
+import Data.Text.ShellEscape (shell_escape_always_bytes, shell_escape_bytes)
 
 import Data.Text.VersionOrder (version_key)
 
@@ -232,32 +232,48 @@ Options and operands may come in any order. The arguments are read from left to
 right, and the first one that is refused ends the run. After `--` every argument
 is an operand, and a lone `-` is one anywhere.
 
-Two names in the environment change this. If `POSIXLY_CORRECT` is set, even to
-nothing, the first operand ends the options. If `_POSIX2_VERSION` is a number
-from 200112 to 200808, `+N` is a file name and not a key.
+Two names in the environment change this. `POSIXLY_CORRECT` counts if it is set,
+even to nothing, and `_POSIX2_VERSION` if it is a number from 200112 to 200808.
+
+- **`POSIXLY_CORRECT` alone:** the first operand ends the options. After it only
+  `-o` with a name is still one, and not even that after `--`, `-c` or `-C`.
+- **`_POSIX2_VERSION` alone:** `+N` is a file name, unless an end `-M` follows.
+  After one such pair, every later `+N` is a key.
+- **Both:** the first operand ends the options, `-o` too, and `+N` is always a
+  file name.
 
 ```ken
--- Whether an operand ends the options, and whether `+N` is a key.
-data Rules = MkRules Bool Bool
+-- When `+N` is a key: always, only with an end after it, or never.
+data OldKeys = AlwaysKey | KeyWithEnd | NeverKey
+
+-- Whether an operand ends the options, and when `+N` is a key.
+data Rules = MkRules Bool OldKeys
 
 fn rules_of (env : List (Prod Bytes Bytes)) : Rules =
-  MkRules
-    (match environment_value b"POSIXLY_CORRECT" env {
-      None ↦ False;
-      Some _ ↦ True
-    })
-    (match environment_value b"_POSIX2_VERSION" env {
-      None ↦ True;
-      Some text ↦
-        match count_at (bytes_to_list text) {
-          NoCount ↦ True;
-          MkCount version rest ↦
-            bool_not
-              (bool_and
-                (is_empty rest)
-                (bool_and (leq_int 200112 version) (leq_int version 200808)))
-        }
-    })
+  let posix : Bool =
+    is_some Bytes (environment_value b"POSIXLY_CORRECT" env)
+  in
+    MkRules
+      posix
+      (match is_newer_version (environment_value b"_POSIX2_VERSION" env) {
+        False ↦ AlwaysKey;
+        True ↦
+          match posix {
+            True ↦ NeverKey;
+            False ↦ KeyWithEnd
+          }
+      })
+
+fn is_newer_version (held : Option Bytes) : Bool =
+  match held {
+    None ↦ False;
+    Some text ↦
+      match count_at (bytes_to_list text) {
+        NoCount ↦ False;
+        MkCount version rest ↦
+          bool_and (is_empty rest) (bool_and (leq_int 200112 version) (leq_int version 200808))
+      }
+  }
 
 fn is_empty (octets : List UInt8) : Bool =
   match octets {
@@ -289,8 +305,12 @@ const no_settings : Settings =
 data Ending = Refusal ExitCode Bytes | OwnText Bytes
 
 -- What an option leaves: settings, or a wish for the next argument as its value, with
--- the message if there is none.
-data Step = Continue Settings | WantsValue Valued Settings Ending | Stop Ending
+-- the message if there is none. PassesDigits drops that argument if it is a number.
+data Step =
+  Continue Settings
+  | WantsValue Valued Settings Ending
+  | PassesDigits Settings Ending
+  | Stop Ending
 
 fn read_arguments
       (rules : Rules) (seen : Settings) (argv : List Bytes)
@@ -301,20 +321,26 @@ fn read_arguments
       match argument_kind rules seen first {
         Operand ends ↦
           match ends {
-            True ↦ Ok Ending Settings (with_operands seen argv);
+            True ↦
+              match takes_late_output rules seen {
+                True ↦ read_late_outputs seen argv;
+                False ↦ Ok Ending Settings (with_operands seen argv)
+              };
             False ↦ read_arguments rules (with_operand seen first) rest
           };
         EndOfOptions ↦ Ok Ending Settings (with_operands seen rest);
         OldKey start ↦
           match rest {
-            Nil ↦ Ok Ending Settings (with_key seen (MkKey True start (None Edge)));
+            Nil ↦ Ok Ending Settings (with_lone_key rules seen first start);
             Cons second more ↦
               match old_end second {
-                NoOldEnd ↦
-                  read_arguments rules (with_key seen (MkKey True start (None Edge))) rest;
+                NoOldEnd ↦ read_arguments rules (with_lone_key rules seen first start) rest;
                 BadOldEnd problem ↦ Err Ending Settings (trouble problem);
                 OldEnd end ↦
-                  read_arguments rules (with_key seen (MkKey True start (Some Edge end))) more
+                  read_arguments
+                    (after_a_pair rules)
+                    (with_key seen (MkKey True start (Some Edge end)))
+                    more
               }
           };
         Options step ↦
@@ -329,9 +355,87 @@ fn read_arguments
                     Err ending ↦ Err Ending Settings ending;
                     Ok later ↦ read_arguments rules later more
                   }
+              };
+            PassesDigits next lacking ↦
+              match rest {
+                Nil ↦ Err Ending Settings lacking;
+                Cons value more ↦
+                  match only_digits (bytes_to_list value) {
+                    True ↦ read_arguments rules next more;
+                    False ↦ read_arguments rules next rest
+                  }
               }
           }
       }
+  }
+
+-- Whether `-o` still counts after the first operand, where that ends the options.
+fn takes_late_output (rules : Rules) (seen : Settings) : Bool =
+  match rules {
+    MkRules _ old_keys ↦
+      match old_keys {
+        AlwaysKey ↦
+          match seen {
+            MkSettings letters _ _ _ _ ↦
+              match checking_letter letters {
+                None ↦ True;
+                Some _ ↦ False
+              }
+          };
+        KeyWithEnd ↦ False;
+        NeverKey ↦ False
+      }
+  }
+
+fn read_late_outputs (seen : Settings) (argv : List Bytes) : Result Ending Settings =
+  match argv {
+    Nil ↦ Ok Ending Settings seen;
+    Cons first rest ↦
+      match late_output first {
+        None ↦ read_late_outputs (with_operand seen first) rest;
+        Some attached ↦
+          match attached {
+            b"" ↦
+              match rest {
+                Nil ↦ Ok Ending Settings (with_operand seen first);
+                Cons name more ↦
+                  match with_value Output seen name {
+                    Err ending ↦ Err Ending Settings ending;
+                    Ok next ↦ read_late_outputs next more
+                  }
+              };
+            _ ↦
+              match with_value Output seen attached {
+                Err ending ↦ Err Ending Settings ending;
+                Ok next ↦ read_late_outputs next rest
+              }
+          }
+      }
+  }
+
+-- What follows `-o` in the argument.
+fn late_output (argument : Bytes) : Option Bytes =
+  match starts_with b"-o" argument {
+    False ↦ None Bytes;
+    True ↦ Some Bytes (part argument 2 (sub_int (bytes_length argument) 2))
+  }
+
+-- `+N` without an end, as a key or as an operand.
+fn with_lone_key
+      (rules : Rules) (seen : Settings) (argument : Bytes) (start : Edge)
+    : Settings =
+  match rules {
+    MkRules _ old_keys ↦
+      match old_keys {
+        AlwaysKey ↦ with_key seen (MkKey True start (None Edge));
+        KeyWithEnd ↦ with_operand seen argument;
+        NeverKey ↦ with_operand seen argument
+      }
+  }
+
+fn after_a_pair (rules : Rules) : Rules =
+  match rules {
+    MkRules posix _ ↦ MkRules posix AlwaysKey
   }
 
 -- `Operand True` ends the options.
@@ -359,16 +463,19 @@ fn argument_kind (rules : Rules) (seen : Settings) (argument : Bytes) : Argument
               };
             43 ↦
               match old_keys {
-                False ↦ Operand posix;
-                True ↦
-                  match old_start rest {
-                    None ↦ Operand posix;
-                    Some start ↦ OldKey start
-                  }
+                NeverKey ↦ Operand posix;
+                AlwaysKey ↦ old_key_or_operand posix rest;
+                KeyWithEnd ↦ old_key_or_operand posix rest
               };
             _ ↦ Operand posix
           }
       }
+  }
+
+fn old_key_or_operand (posix : Bool) (text : List UInt8) : Argument =
+  match old_start text {
+    None ↦ Operand posix;
+    Some start ↦ OldKey start
   }
 
 fn with_operand (seen : Settings) (operand : Bytes) : Settings =
@@ -391,10 +498,13 @@ fn with_key (seen : Settings) (key : Key) : Settings =
 ```
 
 Letters may share an argument. A letter with a value takes the rest of the
-argument, or else the next one. `-c` and `-C` exclude each other at once.
+argument, or else the next one. But `-y` takes the next one only if that holds
+nothing but digits; any other is read as if `-y` were not there. `-c` and `-C`
+exclude each other at once.
 
 ```ken
-data Letter = Flag | Takes Valued | Unknown
+-- OldSize is `-y`.
+data Letter = Flag | Takes Valued | OldSize | Unknown
 
 fn letter_kind (letter : UInt8) : Letter =
   match letter {
@@ -403,11 +513,18 @@ fn letter_kind (letter : UInt8) : Letter =
     111 ↦ Takes Output;
     83 ↦ Takes (MemorySize b"-S");
     84 ↦ Takes Unused;
+    121 ↦ OldSize;
     _ ↦
       match has letter b"bcCdfghimMnrRsuVz" {
         True ↦ Flag;
         False ↦ Unknown
       }
+  }
+
+fn only_digits (octets : List UInt8) : Bool =
+  match octets {
+    Nil ↦ True;
+    Cons first rest ↦ bool_and (is_digit first) (only_digits rest)
   }
 
 fn has (octet : UInt8) (letters : Bytes) : Bool = contains octet (bytes_to_list letters)
@@ -435,15 +552,19 @@ fn read_letters (seen : Settings) (letters : List UInt8) : Step =
           };
         Takes option ↦
           match more {
-            Nil ↦
-              WantsValue
-                option
-                seen
-                (misuse (around b"option requires an argument -- '" (one_octet letter) b"'"));
+            Nil ↦ WantsValue option seen (lacks_value letter);
             Cons _ _ ↦ stepped (with_value option seen (list_to_bytes more))
+          };
+        OldSize ↦
+          match more {
+            Nil ↦ PassesDigits seen (lacks_value letter);
+            Cons _ _ ↦ Continue seen
           }
       }
   }
+
+fn lacks_value (letter : UInt8) : Ending =
+  misuse (around b"option requires an argument -- '" (one_octet letter) b"'")
 
 fn stepped (changed : Result Ending Settings) : Step =
   match changed {
@@ -1386,7 +1507,10 @@ fn work_of
             Work
             (trouble
               (bytes_concat
-                (around b"extra operand " (quote_operand_bytes extra) b" not allowed with -")
+                (around
+                  b"extra operand "
+                  (shell_escape_always_bytes extra)
+                  b" not allowed with -")
                 letter));
         None ↦
           match output {
@@ -3468,7 +3592,7 @@ proc with_named_inputs
                       (misuse
                         (around
                           b"extra operand "
-                          (quote_operand_bytes extra)
+                          (shell_escape_always_bytes extra)
                           b"\nfile operands cannot be combined with --files0-from")));
                 Nil ↦
                   host_bind
@@ -3961,7 +4085,7 @@ fn disorder (plan : Plan) (name : Bytes) (number : Int) (line : Bytes) : Bytes =
   match plan {
     MkPlan _ _ _ _ nul ↦
       bytes_join
-        (Cons Bytes (shell_escape_bytes name)
+        (Cons Bytes name
         (Cons Bytes (around b":" (decimal number) b": disorder: ")
         (Cons Bytes (with_end nul line)
         (Nil Bytes))))
@@ -4330,8 +4454,8 @@ fn is_broken_pipe (cause : IOError) : Bool =
 
 ## Messages
 
-A name is printed bare in a message unless it needs quotes. The reason is the C
-library's text for the host's error.
+A name is printed bare in a message unless it needs quotes, and always bare by
+`-c`. The reason is the C library's text for the host's error.
 
 ```ken
 proc finish_early (ending : Ending) : HostIO AFull ExitCode visits [Console] =
