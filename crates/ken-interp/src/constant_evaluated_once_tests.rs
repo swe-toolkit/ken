@@ -56,6 +56,69 @@ fn ten_uses_enter_the_body_once() {
     }
 }
 
+/// MEASURED: entries to the body of the first of seven constants, where each
+/// later one reads the one before several times. In `in_a_type` a type names the
+/// last constant and the first holds an overflow; in `beside_a_type` a type in
+/// the first constant has the overflow, and the values are plain numbers.
+/// `in_both` names the first constant in a type and in a value. CLAIMED: a
+/// primitive without an answer does not stop a constant from being kept, so the
+/// work does not grow with the number of ways through the chain; a type and a
+/// value keep one each. GAP: the first constant's body, not those after it.
+#[test]
+fn a_constant_without_an_answer_is_kept_for_types_and_for_values() {
+    const SUM: &str = "add_int8 (int_to_int8_raw 100) (int_to_int8_raw 100)";
+    let mut declarations = [
+        "data At : Int8 → Type where { MkAt : (k : Int8) → At k }",
+        "data Kept a = MkKept Nat",
+        "data Both = MkBoth Int8 Nat",
+        "fn low (b : Both) : Int8 = match b { MkBoth a _ ↦ a }",
+        "fn count (b : Both) : Nat = match b { MkBoth _ n ↦ n }",
+        "fn kept (t : Type) (k : Kept t) : Nat = match k { MkKept n ↦ n }",
+        "fn pick (a : Nat) (b : Nat) : Nat = match a { Zero ↦ Zero; Suc _ ↦ b }",
+        "const one : Nat = Suc Zero",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    declarations.push(format!("const c0 : Both = MkBoth ({SUM}) one"));
+    // Erasure marks the type in this body, so the row counts a call of it.
+    declarations.push(format!(
+        "fn with_type (n : Nat) : Nat = kept (At ({SUM})) (MkKept (At ({SUM})) n)"
+    ));
+    declarations.push("const d0 : Nat = with_type one".to_owned());
+    for step in 1..=6 {
+        let (c, d) = (format!("c{}", step - 1), format!("d{}", step - 1));
+        declarations.push(format!(
+            "const c{step} : Both = MkBoth (low {c}) (pick (count {c}) (count {c}))"
+        ));
+        declarations.push(format!("const d{step} : Nat = pick {d} {d}"));
+    }
+    for named in [
+        "const in_a_type : Nat = kept (At (low c6)) (MkKept (At (low c6)) one)",
+        "const beside_a_type : Nat = d6",
+        "const in_both : Nat = pick (count c0) (kept (At (low c0)) (MkKept (At (low c0)) one))",
+    ] {
+        declarations.push(named.to_owned());
+    }
+    let env = elaborated(&declarations.iter().map(String::as_str).collect::<Vec<_>>());
+    let one = eval(
+        &[],
+        &constant(&env, "one"),
+        &env.env,
+        &mut EvalStore::for_prelude(&env.prelude_env),
+    );
+    for (name, first, entries) in [
+        ("in_a_type", "c0", 1),
+        ("beside_a_type", "d0", 1),
+        ("in_both", "c0", 2),
+    ] {
+        assert_eq!(
+            counted(&env, body(&env, first), &constant(&env, name)),
+            (one.clone(), entries),
+            "{name}"
+        );
+    }
+}
+
 /// MEASURED: entries to a constant's body when five host operations each write
 /// it, in one program scope and with no scope around the run. CLAIMED: the
 /// value outlives the host step that first used it. The second count shows that
