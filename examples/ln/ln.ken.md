@@ -1181,8 +1181,9 @@ file.
 
 **TARGET of a symbolic link may lead outside the working directory,** where the
 tool cannot look. From out there a path can still lead back to the old entry. The
-tool then follows TARGET from the directory of the new link. If it cannot do that
-either, it [refuses](#divergences-from-gnu) to replace a file, but not to replace a
+tool then follows TARGET from the directory of the new link. If that ends at the old
+entry itself, the new link would lead to itself, and the entry stays. Another name of
+its file is no such end. If the tool cannot follow TARGET from there either, it [refuses](#divergences-from-gnu) to replace a file, but not to replace a
 link.
 
 ```ken
@@ -1355,25 +1356,62 @@ proc compare_from_link
   match is_absolute source {
     True ↦ host_pure AFull Sameness Untold;
     False ↦
-      host_bind
-        AFull
-        Sight
-        Sameness
-        (look cap working (spelled (Within (dir_name (spelled spot)) source)))
-        (λsight.
-          host_pure
-            AFull
-            Sameness
-            (match sight {
-              Hidden ↦ Untold;
-              Nothing ↦ Different;
+      let from_link : Bytes =
+        spelled (Within (dir_name (spelled spot)) source)
+      in
+        host_bind
+          AFull
+          Sight
+          Sameness
+          (look cap working from_link)
+          (λsight.
+            match sight {
+              Hidden ↦ host_pure AFull Sameness Untold;
+              Nothing ↦ host_pure AFull Sameness Different;
               Seen entry ↦
                 match one_file entry present {
-                  True ↦ Same;
-                  False ↦ Different
+                  False ↦ host_pure AFull Sameness Different;
+                  True ↦
+                    match has_one_name present {
+                      True ↦ host_pure AFull Sameness Same;
+                      False ↦ compare_places cap working from_link spot
+                    }
                 }
-            }))
+            })
   }
+
+-- Whether the path leads to the old entry itself and not to another name of its file.
+proc compare_places
+      (cap : Cap AFull) (working : Bytes) (path : Bytes) (spot : Spot)
+    : HostIO AFull Sameness
+    visits [FS] =
+  host_bind
+    AFull
+    Way
+    Sameness
+    (way_inside cap working path)
+    (λway.
+      match way {
+        OutOfSight ↦ host_pure AFull Sameness Untold;
+        NoFile _ ↦ host_pure AFull Sameness Untold;
+        Path place ↦
+          match bytes_deceq_eq (base_name place) (base_name (spelled spot)) {
+            False ↦ host_pure AFull Sameness Different;
+            True ↦
+              host_bind
+                AFull
+                Sight
+                Sameness
+                (look_inside cap working (dir_name place))
+                (λone.
+                  host_bind
+                    AFull
+                    Sight
+                    Sameness
+                    (look_inside cap working (dir_name (spelled spot)))
+                    (λother. host_pure AFull Sameness (same_if_one one other)))
+          }
+      })
 
 fn is_absolute (path : Bytes) : Bool =
   match bytes_to_list path {
@@ -2003,10 +2041,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   to itself, and its contents would be gone. GNU looks there and refuses only in
   that case. An old link is replaced all the same, and so is a file if TARGET, seen
   from the directory of the new link, leads to a place inside.
-- **`-sf` with a TARGET that is the old entry only as seen from the directory of the new
-  link,** as in `ln -sf ../d/x d`. The file stays, with GNU's `are the same file`. From
-  the working directory GNU finds no such file, and replaces this one by a link that
-  leads to itself.
+- **`-sf` with a TARGET that is the old entry itself only as seen from the directory of
+  the new link,** as in `ln -sf ../d/x d`. The file stays, with GNU's `are the same
+  file`. From the working directory GNU finds no such file, and replaces this one by a
+  link that leads to itself.
 - **`-sf` with an absolute TARGET, or one through `..`, whose directory is given by
   a link,** as in `ln -sf "$PWD/ld/x" d/x` where `ld` leads to `d`. The file stays,
   with GNU's `are the same file`. If the file has a second name, GNU replaces this

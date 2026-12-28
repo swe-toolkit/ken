@@ -642,7 +642,8 @@ fn other_spellings_of_a_name_match_gnu() {
 /// compatibility vector. `-f` where a directory is a link, over a file with a second name.
 /// The same name in the directory that a DIRECTORY leads to is refused however both are
 /// spelled. A LINK in full counts the link itself: it is refused for a TARGET through the
-/// same link, and replaced for one through the directory behind it, as GNU does it.
+/// same link, and replaced for one through the directory behind it, as GNU does it. So is
+/// an entry whose file has another name that TARGET leads to from the new link.
 #[test]
 fn links_in_linked_folders_match_gnu() {
     check_group("links_in_linked_folders_match_gnu", "linked folders");
@@ -752,6 +753,11 @@ fn each_divergence_is_as_stated() {
         row("-sf ../d/x ld")
             .given("ln d/x h")
             .fails("'../d/x' and 'ld/x' are the same file"),
+        row("-sf ../y d/sub/x")
+            .given("mkdir d/sub")
+            .given("ln d/x d/sub/x")
+            .given("ln -s sub/x d/y")
+            .fails("'../y' and 'd/sub/x' are the same file"),
         // GNU looks at the link `ld` itself, takes the names for two and replaces this one by
         // a link that leads to itself or to nothing.
         row("-sf <W>/ld/x d/x")

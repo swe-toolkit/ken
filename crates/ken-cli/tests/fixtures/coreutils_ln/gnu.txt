@@ -799,6 +799,28 @@ given ln f h
 given ln -s . here
 ! ln: '<W>/here/f' and 'here/f' are the same file
 exit 1
+$ -sf ../x d/sub/x
+given mkdir d/sub
+given ln d/x d/sub/x
+~ d/sub/x ../x
+$ -sf ../x d/sub
+given mkdir d/sub
+given ln d/x d/sub/x
+~ d/sub/x ../x
+$ -sfv ../x ldd/sub/x
+given mkdir d/sub
+given ln d/x d/sub/x
+given ln -s ld ldd
+out 'ldd/sub/x' -> '../x'
+~ d/sub/x ../x
+$ -sf ../../ld/x ld/sub
+given mkdir d/sub
+given ln d/x d/sub/x
+~ d/sub/x ../../ld/x
+$ -sf ../x d/sub/z
+given mkdir d/sub
+given ln d/x d/sub/z
+~ d/sub/z ../x
 == replacing
 $ -sf d/x f
 ~ f d/x
