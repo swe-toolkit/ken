@@ -376,20 +376,12 @@ fn a_match_that_picks_a_number_agrees() {
     agrees(&program(helpers, &bracket(body)), [(0, ""), (0, "y")]);
 }
 
-/// Promise class: transition sentinel. It retires when a body can match a
-/// captured `Option`; the program must then agree with `ken run`.
 #[test]
-fn a_match_on_a_captured_option_is_refused_by_name() {
+fn a_match_on_a_captured_option_agrees() {
     let helpers = r#"proc hold (o : Option Int) : HostIO AFull Bracket visits [FS, Console] =
   withBuffer AFull Unit Unit (8 : Int) (λ_. match o { None ↦ say (t "n") passed; Some _ ↦ say (t "y") passed })"#;
     let action = "hold (match input { MkProcessInput args _ _ ↦ match args { Nil ↦ None Int; Cons _ _ ↦ Some Int (1 : Int) } })";
-    let built = Stage::new(&program(helpers, action)).build();
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert_eq!(built.status.code(), Some(1), "{built:?}");
-    assert!(
-        stderr.contains("PendingCallAdmission: refused pending call: UnsupportedRouteEdge"),
-        "{stderr}"
-    );
+    agrees(&program(helpers, action), [(0, "n"), (0, "y")]);
 }
 
 /// Both engines acquire, write and release, in that order, with equal requests and

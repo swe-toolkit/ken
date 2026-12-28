@@ -1226,11 +1226,11 @@ from the invoking runner is outside that program observation.
 > `rt_native_settlement_placement_key.rs::f_argv_env_pipe_matches_fresh_interpreter`
 > row compares native and fresh-interpreter exit, terminal and effect
 > observations on its own generated child-probe argv-env pipe input.
-> That row uses a stated deployment profile raising Invocation Nodes
-> from the starter's 64 to 80; at the starter profile,
-> `r_nodes_starter_argv_refuses_on_invocation_nodes` measures the same
-> program building and running natively, then ending in typed
-> Invocation Nodes capacity exhaustion.
+> That row uses a stated deployment profile raising Invocation Words
+> from the starter's 256 to 320; with 48 Invocation Nodes in place of
+> the starter's 64, `r_nodes_argv_refuses_on_fewer_invocation_nodes`
+> measures the same program building and running natively, then ending
+> in typed Invocation Nodes capacity exhaustion.
 > Its fixture and argument list differ from the `px10-argv-env` seed,
 > so this is bounded parity evidence for the same operation path, not
 > execution of that exact seed or parity for all Process programs.

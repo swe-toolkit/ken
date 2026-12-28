@@ -1,0 +1,215 @@
+program capabilities FS AFull, Net Loopback, RootExecution Allow
+
+import Capability.Net.Datagram
+  (SocketAddress,
+    socket_ipv4,
+    Nonblocking,
+    DatagramFit,
+    DatagramReceipt,
+    datagram_local_address,
+    receive_datagram,
+    send_datagram,
+    send_datagram_nonblocking,
+    with_datagram_socket)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withBuffer)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+import Data.Vector.Vector (VCons, VNil)
+
+const Socket : Type = Resource ResourceKind.SocketDatagram
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+fn failed (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+const any_port : SocketAddress =
+  socket_ipv4
+    (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
+    (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
+    (VCons UInt8 (Suc Zero) (0 : UInt8)
+    (VCons UInt8 Zero (1 : UInt8)
+    (VNil UInt8)))))
+    (0 : UInt16)
+
+proc checked
+      (r : Type)
+      (action : HostIO AFull (Result ResourceError r))
+      (code : UInt8)
+      (next : r → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError r)
+    Body
+    action
+    (λanswer.
+      match answer {
+        Ok value ↦ next value;
+        Err _ ↦ failed code
+      })
+
+-- The sender gets the text that went back to it. Another text is sent to its own
+-- address afterwards, so that it gets that one, and does not wait, if the first
+-- went somewhere else.
+proc delivered
+      (receiver : Socket) (sender : Socket) (buffer : BufferHandle)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  checked
+    SocketAddress
+    (datagram_local_address AFull sender)
+    (40 : UInt8)
+    (λown.
+      checked
+        BufferSpan
+        (thaw AFull buffer (0 : Int) (bytes_encode "other"))
+        (41 : UInt8)
+        (λspan.
+          checked
+            Unit
+            (send_datagram AFull receiver own buffer span)
+            (42 : UInt8)
+            (λ_.
+              checked
+                DatagramReceipt
+                (receive_datagram AFull sender buffer (MkBufferWindow (0 : Int) (16 : Int)))
+                (43 : UInt8)
+                (λreceipt.
+                  match receipt {
+                    DatagramReceipt.EmptyDatagram _ ↦ failed (44 : UInt8);
+                    DatagramReceipt.ReceivedDatagram got _ _ _ ↦
+                      checked
+                        Bytes
+                        (freeze AFull buffer got)
+                        (45 : UInt8)
+                        (λtext.
+                          match bytes_deceq_eq text (bytes_encode "first") {
+                            True ↦ failed (77 : UInt8);
+                            False ↦ failed (78 : UInt8)
+                          })
+                  }))))
+
+-- The receipt names its sender. The first text goes back to that address.
+proc exchanged
+      (receiver : Socket) (sender : Socket) (buffer : BufferHandle)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  checked
+    SocketAddress
+    (datagram_local_address AFull receiver)
+    (11 : UInt8)
+    (λpeer.
+      checked
+        BufferSpan
+        (thaw AFull buffer (0 : Int) (bytes_encode "first"))
+        (12 : UInt8)
+        (λspan.
+          checked
+            Unit
+            (send_datagram AFull sender peer buffer span)
+            (13 : UInt8)
+            (λ_.
+              checked
+                DatagramReceipt
+                (receive_datagram AFull receiver buffer (MkBufferWindow (0 : Int) (16 : Int)))
+                (14 : UInt8)
+                (λreceipt.
+                  match receipt {
+                    DatagramReceipt.EmptyDatagram _ ↦ failed (30 : UInt8);
+                    DatagramReceipt.ReceivedDatagram got count fit named ↦
+                      match named {
+                        None ↦ failed (31 : UInt8);
+                        Some address ↦
+                          checked
+                            (Nonblocking Unit)
+                            (send_datagram_nonblocking AFull receiver address buffer got)
+                            (32 : UInt8)
+                            (λsent.
+                              match sent {
+                                Nonblocking.Completed _ ↦ delivered receiver sender buffer;
+                                Nonblocking.WouldBlock ↦ failed (33 : UInt8)
+                              })
+                      }
+                  }))))
+
+fn settled (outcome : Result ResourceError Bracket) : HostIO AFull Body =
+  match outcome {
+    Ok (ResourceBracketOk _) ↦ passed;
+    Ok (ResourceBracketBodyError code) ↦ failed code;
+    Ok (ResourceBracketReleaseError _) ↦ failed (1 : UInt8);
+    Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed (1 : UInt8);
+    Err _ ↦ failed (2 : UInt8)
+  }
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result ResourceError Bracket)
+        ExitCode
+        (with_datagram_socket
+          AFull
+          UInt8
+          Unit
+          cap
+          any_port
+          (λreceiver.
+            host_bind
+              AFull
+              (Result ResourceError Bracket)
+              Body
+              (with_datagram_socket
+                AFull
+                UInt8
+                Unit
+                cap
+                any_port
+                (λsender.
+                  host_bind
+                    AFull
+                    (Result ResourceError Bracket)
+                    Body
+                    (withBuffer
+                      AFull
+                      UInt8
+                      Unit
+                      (16 : Int)
+                      (λbuffer. exchanged receiver sender buffer))
+                    settled))
+              settled))
+        (λoutcome.
+          match outcome {
+            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok (ResourceBracketBodyError code) ↦
+              host_pure AFull ExitCode (ExitCode.Failure code);
+            Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 1);
+            Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+              host_pure AFull ExitCode (ExitCode.Failure 1);
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2)
+          })
+  }

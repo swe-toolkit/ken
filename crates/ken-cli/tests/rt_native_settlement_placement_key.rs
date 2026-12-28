@@ -26,15 +26,11 @@ const LIVE: &str = include_str!("fixtures/px10_live_child.ken");
 const NULL_STDOUT: &str = include_str!("fixtures/rnspk_v_argv_stdout_null.ken");
 
 fn b2_native_profile() -> ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3 {
-    // Explicit deployment policy, not a change to the starter. Scratch
-    // observation at the emitted allocator's successful capacity-checked
-    // stores measured peak Invocation Nodes: argv 73, live 68, null 57;
-    // peak Words: argv 249, live 240, null 225 (all below starter 256).
-    // Starter Nodes are 64. Round the maximum peak up to the next multiple
-    // of 16: 80 leaves 7 nodes of headroom above argv's observed 73.
-    // Every other limit stays at starter.
+    // Explicit deployment policy, not a change to the starter. The starter's 64
+    // invocation nodes are enough since a chosen step is performed where it
+    // stands (RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP); argv needed 73 before.
+    // Every limit but the next one stays at starter.
     let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
-    profile.invocation.nodes = 80;
     // KERNEL-UINT8-INT-LITERAL-COMPUTATION: with closed Int arithmetic
     // computed by the kernel, live's measured peak Invocation Words rose
     // above starter 256 (traps requesting 313 at 312; completes at 316).
@@ -221,13 +217,14 @@ fn f_live_child_matches_fresh_interpreter() {
 }
 
 /// Promise class: durable capacity discriminator. MEASURED: the same checked
-/// argv program that passes the F parity row builds and executes under the
-/// exact starter profile, then reports typed Invocation Nodes exhaustion at
-/// the starter's 64-node ceiling. CLAIMED: B2's single Nodes raise is needed
-/// for native parity, not an incidental widening. THE GAP: this one row does
-/// not measure other limits; the three F rows run with them all at starter.
+/// argv program that passes the F parity row at the starter's 64 invocation
+/// nodes builds and executes with 48, then reports typed Invocation Nodes
+/// exhaustion at that limit. CLAIMED: the F rows run under a limit that is
+/// enforced, and a program that needs more reports it. THE GAP: this one row
+/// does not measure other limits.
 #[test]
-fn r_nodes_starter_argv_refuses_on_invocation_nodes() {
+fn r_nodes_argv_refuses_on_fewer_invocation_nodes() {
+    const NODES: usize = 48;
     // The identical argv F source needed a stated 16 MiB worker (measured
     // 8 MiB on the earlier fixture), not the ambient harness stack.
     std::thread::Builder::new()
@@ -250,15 +247,17 @@ fn r_nodes_starter_argv_refuses_on_invocation_nodes() {
             let roots =
                 [std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                     .join("../../catalog/packages")];
+            let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
+            profile.invocation.nodes = NODES;
             let built = ken_cli::build_native_program_with_roots(
                 &source,
                 ken_cli::SourceFormat::Ken,
                 &roots,
                 "rnspk_r_nodes_argv",
                 root.path().join("native"),
-                ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+                profile,
             )
-            .expect("R-NODES native artifact builds under starter policy");
+            .expect("R-NODES native artifact builds with fewer nodes");
             let observed = ken_runtime::run_bound_process_effect_observation(
                 &built.artifact,
                 &ken_runtime::NativeEffectRunOptionsV1 {
@@ -271,7 +270,7 @@ fn r_nodes_starter_argv_refuses_on_invocation_nodes() {
             .expect("R-NODES native artifact runs and returns a typed observation");
             assert_ne!(
                 observed.exit_status, 0,
-                "starter did not refuse: {observed:?}"
+                "the lower limit did not refuse: {observed:?}"
             );
             assert!(observed
                 .effect_trace
@@ -281,7 +280,7 @@ fn r_nodes_starter_argv_refuses_on_invocation_nodes() {
                 Some(ken_runtime::TerminalErrorV1::CapacityExhausted(fault)) => {
                     assert_eq!(fault.scope, ken_runtime::CapacityScopeV1::Invocation);
                     assert_eq!(fault.resource, ken_runtime::CapacityResourceV1::Nodes);
-                    assert_eq!(fault.limit, 64);
+                    assert_eq!(fault.limit, NODES as u128);
                     assert!(fault.requested > fault.limit, "{fault:?}");
                     eprintln!(
                         "B2 R-NODES requested={} limit={}",

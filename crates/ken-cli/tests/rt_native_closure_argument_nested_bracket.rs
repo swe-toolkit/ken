@@ -8,9 +8,11 @@
 //! enters. Every matching row compares the artifact with the interpreter.
 //!
 //! Two places read the captured words out of a transported environment: the
-//! checked-IH application and the composed return. **Both are emitted here and
-//! neither is executed**, by these programs or by any found while this was
-//! written, with or without a function parameter. A matching exit status is
+//! checked-IH application and the composed return. A program reaches them only
+//! if the step inside the nest is not performed where it stands: here, a read
+//! beside a bracket in one choice, or a bracket after a checked step. **Both are emitted here and neither is
+//! executed**, by these programs or by any found while this was written, with
+//! or without a function parameter. A matching exit status is
 //! therefore no evidence for the order of those words. The order is pinned at
 //! compile time, by the refusals in `a_misplaced_captured_word_fails_the_build`.
 
@@ -38,8 +40,8 @@ fn program(name: &str) -> String {
 }
 
 /// The program with each read at an offset that is known only at run time, and
-/// is zero. A read at a literal offset may reduce to a bare host call, and then
-/// the build has no composed return for a captured word to be read at.
+/// is zero. `readAt` checks such an offset first, so the read is a choice
+/// between a step and an answer, and is performed where it stands.
 fn at_a_run_time_offset(name: &str) -> String {
     let literal = program(name);
     let offset = "(sub_int (uint8_to_int acc) (uint8_to_int acc))";
@@ -47,6 +49,35 @@ fn at_a_run_time_offset(name: &str) -> String {
         .replace("(0 : Int) b", &format!("{offset} b"))
         .replace("(0 : Int)\n", &format!("{offset}\n"));
     assert_ne!(computed, literal, "{name} reads at a literal offset");
+    computed
+}
+
+/// The program with each read in one arm of a choice whose other arm, which no
+/// run takes, opens a buffer. A choice with a bracket in it is not performed
+/// where it stands. The answer goes through the function's workers, and the
+/// build reads captured words there.
+fn beside_a_bracket(name: &str) -> String {
+    let mut computed = at_a_run_time_offset(name);
+    let read = "(readAt AFull file (sub_int (uint8_to_int acc) (uint8_to_int acc)) buffer \
+                (MkBufferWindow (0 : Int) (5 : Int)))";
+    for buffer in ["buffer", "b1"] {
+        let read = read.replace("buffer (Mk", &format!("{buffer} (Mk"));
+        computed = computed.replace(
+            &read,
+            &format!(
+                "(match leq_int (uint8_to_int acc) (200 : Int) {{
+                      True ↦ {read};
+                      False ↦
+                        host_bind AFull (Result ResourceError (ResourceBracketResult Unit UInt8)) RP
+                          (withBuffer AFull Unit UInt8 (8 : Int)
+                            (λ_. host_pure AFull B (ok (1 : UInt8))))
+                          (λ_. host_pure AFull RP
+                            (Ok ResourceError ReadProgress ReadProgress.ReadEof))
+                    }})"
+            ),
+        );
+    }
+    assert!(computed.contains("leq_int"), "{name} reads into its buffer");
     computed
 }
 
@@ -129,12 +160,26 @@ fn assert_matches_printing(
     observed
 }
 
-/// Compares the program as it stands, and again at a run-time offset, where
-/// the build reads captured words at a composed return and nowhere else.
-fn assert_matches_at_each_offset(name: &str, runs: &[(Option<&str>, i32)]) {
+/// Compares the program as it stands, at a run-time offset, and with the read
+/// beside a bracket. In the last form the build reads captured words. Returns
+/// where: at a composed return or at an application, which also depends on what
+/// else the compiler inlines.
+fn assert_matches_at_each_route(
+    name: &str,
+    runs: &[(Option<&str>, i32)],
+) -> StaticRunWordObservations {
     assert_matches(&program(name), runs);
-    let observed = assert_matches(&at_a_run_time_offset(name), runs);
-    assert_reads_only_at(&observed, Site::ComposedReturn);
+    assert_matches(&at_a_run_time_offset(name), runs);
+    let observed = assert_matches(&beside_a_bracket(name), runs);
+    assert!(
+        !observed.reads.is_empty(),
+        "{name}: no captured word was read"
+    );
+    assert!(
+        observed.reads.iter().all(|(_, words)| *words > 0),
+        "{name}: {observed:?}"
+    );
+    observed
 }
 
 /// The build reads captured words at `site` and nowhere else.
@@ -151,14 +196,15 @@ fn assert_reads_only_at(observed: &StaticRunWordObservations, site: Site) {
 
 /// Promise class: durable invariant, with the emitted site as a transition
 /// sentinel for the two routes the module comment names. MEASURED: the artifact
-/// exits as the interpreter does, with the read at a literal offset and at a
-/// run-time one. At the run-time one the build assembles the parameter's
-/// captured words at a composed return. CLAIMED: the inner bracket's answer
+/// exits as the interpreter does, with the read at a literal offset, at a
+/// run-time one, and beside a bracket. In the last form the build assembles the
+/// parameter's captured words at a composed return. CLAIMED: the inner bracket's answer
 /// reaches the copy of the worker that the outer bracket enters. THE GAP: the
 /// composed return is emitted and not executed.
 #[test]
 fn the_answer_of_an_inner_bracket_returns_to_the_outer_one() {
-    assert_matches_at_each_offset("answer_from_read.ken", &[(None, 16)]);
+    let observed = assert_matches_at_each_route("answer_from_read.ken", &[(None, 16)]);
+    assert_reads_only_at(&observed, Site::ComposedReturn);
 }
 
 /// Promise class: durable invariant. MEASURED: as in the first row, but the
@@ -172,10 +218,11 @@ fn a_nest_settled_in_an_inner_bind_reaches_the_outer_step() {
     assert_matches(&program("settled_in_an_inner_bind.ken"), &[(None, 16)]);
 }
 
-/// As above, for an inner body that performs a second read before it answers.
+/// As the first row, for an inner body that performs a second read before it
+/// answers.
 #[test]
 fn an_inner_body_that_reads_twice_returns_to_the_outer_bracket() {
-    assert_matches_at_each_offset("second_read.ken", &[(None, 16)]);
+    assert_matches_at_each_route("second_read.ken", &[(None, 16)]);
 }
 
 /// Promise class: durable invariant. MEASURED: one program passes two different
@@ -185,7 +232,7 @@ fn an_inner_body_that_reads_twice_returns_to_the_outer_bracket() {
 /// one type.
 #[test]
 fn two_closures_each_keep_their_own_nest() {
-    assert_matches_at_each_offset("two_functions.ken", &[(Some("x"), 16), (None, 9)]);
+    assert_matches_at_each_route("two_functions.ken", &[(Some("x"), 16), (None, 9)]);
 }
 
 /// Promise class: durable invariant. MEASURED: the function captured two
@@ -196,20 +243,34 @@ fn two_closures_each_keep_their_own_nest() {
 /// the worker's own frame, not from the transported environment.
 #[test]
 fn the_parameter_is_applied_after_the_inner_bracket() {
-    assert_matches_at_each_offset("two_captured_words.ken", &[(None, 72)]);
+    let observed = assert_matches_at_each_route("two_captured_words.ken", &[(None, 72)]);
+    assert_reads_only_at(&observed, Site::ComposedReturn);
     assert_matches(&program("inner_bracket_cannot_open.ken"), &[(None, 87)]);
 }
 
+/// The inner bracket opens after a step whose answer is checked, so it is not
+/// performed where it stands.
+const AFTER_A_CHECKED_STEP: &str = "inner_bracket_after_a_checked_step.ken";
+
 /// Promise class: durable invariant, with the emitted site as a transition
-/// sentinel. MEASURED: a source file, a sink file and a buffer are nested, the
-/// body reads and then writes, and the artifact exits as the interpreter does.
-/// The build assembles the captured words at a checked-IH application. CLAIMED:
-/// a response in the nest calls the functions of its own specialization. THE
-/// GAP: the application is emitted and not executed.
+/// sentinel. MEASURED: the artifact exits as the interpreter does, and the build
+/// assembles the captured words at a checked-IH application. CLAIMED: the inner
+/// bracket's answer calls the functions of its own specialization. THE GAP: the
+/// application is emitted and not executed.
+#[test]
+fn an_inner_bracket_after_a_checked_step_returns_to_the_outer_one() {
+    let observed = assert_matches(&program(AFTER_A_CHECKED_STEP), &[(None, 72)]);
+    assert_reads_only_at(&observed, Site::Application);
+}
+
+/// Promise class: durable invariant. MEASURED: a source file, a sink file and a
+/// buffer are nested, the body reads and then writes, and the artifact exits as
+/// the interpreter does. CLAIMED: a response in the nest calls the functions of
+/// its own specialization. THE GAP: both steps are performed where they stand,
+/// so no captured word is read at an application here.
 #[test]
 fn a_copy_through_a_buffer_in_two_open_files_builds() {
-    let observed = assert_matches(&program("copy_through_buffer.ken"), &[(None, 98)]);
-    assert_reads_only_at(&observed, Site::Application);
+    assert_matches(&program("copy_through_buffer.ken"), &[(None, 98)]);
 }
 
 /// Promise class: durable invariant. MEASURED: the nest sits in a closure that
@@ -317,15 +378,15 @@ fn refused_under(source: &str, mutation: Mutation) -> String {
 /// planned position, not on the emitted load.
 #[test]
 fn a_misplaced_captured_word_fails_the_build() {
-    let words = &at_a_run_time_offset("two_captured_words.ken");
-    let copy = &program("copy_through_buffer.ken");
+    let words = &beside_a_bracket("two_captured_words.ken");
+    let checked = &program(AFTER_A_CHECKED_STEP);
     const POSITION: &str =
         "a static argument run word disagrees with its captured environment's position";
     const SLOT: &str = "a transported static run word's entry slot is not that word's slot in \
                         the destination's worker frame";
     for (source, mutation, text) in [
         (words, Mutation::SwapAt(Site::ComposedReturn), POSITION),
-        (copy, Mutation::SwapAt(Site::Application), POSITION),
+        (checked, Mutation::SwapAt(Site::Application), POSITION),
         (words, Mutation::MoveTransportSlot(1), SLOT),
         (words, Mutation::MoveTransportSlot(-7), SLOT),
         (words, Mutation::MoveTransportSlot(1000), SLOT),
@@ -344,7 +405,7 @@ fn exchanged_operands_of_an_application_fail_the_build() {
     let output = tempfile::tempdir().expect("isolated artifact directory");
     let (built, _, applications) = ken_runtime::with_checked_ih_direct_application_mutation(
         CheckedIhDirectApplicationMutation::PermuteCaptures,
-        || build(&program("copy_through_buffer.ken"), output.path()),
+        || build(&program(AFTER_A_CHECKED_STEP), output.path()),
     );
     assert!(applications > 0, "the control reached no application");
     let refusal = built.expect_err("exchanged operands must fail the build");

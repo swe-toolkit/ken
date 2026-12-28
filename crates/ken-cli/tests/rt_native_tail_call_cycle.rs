@@ -9,7 +9,7 @@
 //! build made into loops, with every call it kept between their members.
 //! **CLAIMED:** a tail call to another unit of the cycle leaves no native frame
 //! behind, whether or not the loop runs a bracket, and passes on its arguments,
-//! its result and a fault. **GAP:** three programs. `rt_native_loop_node_release`
+//! its result and a fault. **GAP:** four programs. `rt_native_loop_node_release`
 //! pins the other thing a long loop needs: that its iterations' nodes are
 //! released.
 //!
@@ -136,6 +136,26 @@ proc main
     visits [FS] =
   match input { MkProcessInput arguments _ _ ↦ serve_loop arguments }
 "#;
+
+/// `CYCLE_WITH_BUFFER` with a write in the bracket instead of `thaw`. `thaw`
+/// checks its operands first, so it is a choice between a step and an answer,
+/// which is performed where it stands, and the loop is then one unit that calls
+/// itself. The write has nothing to choose, so the loop stays a cycle through
+/// several units.
+fn cycle_with_a_write_in_a_buffer() -> String {
+    let mut source = CYCLE_WITH_BUFFER.to_owned();
+    for (old, new) in [
+        ("import Capability.Process.Exit (host_bind, host_pure)", "import Capability.Console.Text (write)\n\nimport Capability.Process.Exit (host_bind, host_console, host_pure)"),
+        ("\n\nimport Capability.System.Buffer (BufferHandle, thaw)", ""),
+        ("(Result ResourceError BufferSpan)", "(Result IOError Unit)"),
+        ("(thaw AFull buffer (2 : Int) (bytes_encode \"hello\"))", "(host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"h\")))"),
+        ("λbuffer.", "λ_."),
+    ] {
+        assert_eq!(source.matches(old).count(), 1, "{old}");
+        source = source.replacen(old, new, 1);
+    }
+    source.replace("visits [FS] =", "visits [FS, Console] =")
+}
 
 /// Each turn prints its argument and the one before it, and adds 1000 divided
 /// by the length of each. The members of the cycle have different inputs.
@@ -311,14 +331,27 @@ fn a_cycle_of_tail_calls_runs_in_constant_native_stack() {
 }
 
 /// AC-2. The stack is stated below the default because the interpreter takes
-/// about 20 s for 100 turns of this program: with 512 KiB, a call per turn dies
-/// of SIGSEGV after 77 turns, so 150 separate the two.
+/// about 20 s for 100 turns of this program. The native run alone then takes
+/// 5,000 turns: that leaves 104 bytes of the 512 KiB for a turn, and a call per
+/// turn took about 6,800.
+#[test]
+fn a_loop_with_a_bracket_in_it_runs_in_constant_native_stack() {
+    const STACK_BYTES: libc::rlim_t = 512 * 1024;
+    let built = build(CYCLE_WITH_BUFFER);
+    built.assert_lanes(STACK_BYTES, &["x"; 20], "", End::Exit(7));
+    let expected = (String::new(), End::Exit(7));
+    assert_eq!(built.native(STACK_BYTES, &vec!["x"; 5_000]), expected, "native");
+}
+
+/// AC-2, where the loop is a cycle through several units.
 #[test]
 fn a_cycle_with_a_bracket_in_it_runs_in_constant_native_stack() {
     const STACK_BYTES: libc::rlim_t = 512 * 1024;
-    let built = build(CYCLE_WITH_BUFFER);
+    let built = build(&cycle_with_a_write_in_a_buffer());
     built.assert_one_loop_without_kept_calls();
-    built.assert_lanes(STACK_BYTES, &["x"; 150], "", End::Exit(7));
+    built.assert_lanes(STACK_BYTES, &["x"; 20], &"h".repeat(20), End::Exit(7));
+    let expected = ("h".repeat(5_000), End::Exit(7));
+    assert_eq!(built.native(STACK_BYTES, &vec!["x"; 5_000]), expected, "native");
 }
 
 /// The total is 2500, so a word that reached the wrong input exits 9 or prints

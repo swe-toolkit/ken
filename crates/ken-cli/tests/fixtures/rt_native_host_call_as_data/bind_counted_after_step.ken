@@ -1,0 +1,88 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyErr,
+    ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketOk,
+    ResourceBracketResult,
+    withBuffer)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
+
+const Said : Type = Result IOError Unit
+
+const Act : Type = HostIO AFull Said
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+proc say (text : String) : Act visits [Console] =
+  host_console AFull Said (write ConsoleStream.Stdout (bytes_encode text))
+
+proc ticks (left : Nat) : HostIO AFull Unit visits [Console] =
+  match left {
+    Zero ↦ host_pure AFull Unit MkUnit;
+    Suc rest ↦ host_bind AFull Said Unit (say "t\n") (λ_. ticks rest)
+  }
+
+fn count (acts : List Act) : Nat =
+  match acts {
+    Nil ↦ Zero;
+    Cons _ rest ↦ Suc (count rest)
+  }
+
+fn status (outcome : Bracket) : ExitCode =
+  match outcome {
+    Ok (ResourceBracketOk _) ↦ ExitCode.Failure (5 : UInt8);
+    Ok _ ↦ ExitCode.Failure (6 : UInt8);
+    Err _ ↦ ExitCode.Failure (7 : UInt8)
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (99 : UInt8));
+        Cons name _ ↦
+          host_bind
+            AFull
+            Bracket
+            ExitCode
+            (withBuffer
+              AFull
+              Unit
+              Unit
+              (8 : Int)
+              (λ_.
+                host_bind
+                  AFull
+                  Said
+                  Body
+                  (say "one\n")
+                  (λseen.
+                    match seen {
+                      Err _ ↦ failed;
+                      Ok _ ↦
+                        match count
+                          (Cons
+                            Act
+                            (host_bind AFull Unit Said (ticks (Suc Zero)) (λ_.say "after\n"))
+                            (Nil Act)) {
+                          Zero ↦ failed;
+                          Suc _ ↦ passed
+                        }
+                    })))
+            (λoutcome. host_pure AFull ExitCode (status outcome))
+      }
+  }
