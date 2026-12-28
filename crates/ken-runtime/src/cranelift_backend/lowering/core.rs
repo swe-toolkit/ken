@@ -3158,8 +3158,8 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     } else {
         None
     };
-    // Runtime-selected calls use the activation's checked one-use authority;
-    // neither helper is a planner trap or a host-effect dispatch.
+    // The call of a static worker in an ordinary program carries a one-use ticket
+    // of its activation; neither helper is a planner trap or a host-effect dispatch.
     let mut ticket_sig = module.make_signature();
     ticket_sig.params.push(AbiParam::new(module.target_config().pointer_type()));
     ticket_sig.params.push(AbiParam::new(types::I64));

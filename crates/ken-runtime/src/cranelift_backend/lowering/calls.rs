@@ -585,16 +585,22 @@ impl<'a> Lowering<'a> {
                 ));
             }
 
-            // Issue only after the selected route has resolved and passed its
-            // body check. This authenticates the selected direct worker call;
-            // it does not claim to capture a separate copied pending value.
-            let ticket = self.issue_selected_call_ticket(builder, &target)?;
+            // An ordinary program issues its ticket only after the route has
+            // resolved and passed its body check. A library declares no ticket
+            // helper and needs none: the target is this one declared function,
+            // and the call is direct. A choice at run time is a labelled select,
+            // which has no ticket in either.
+            let ticket = self
+                .function_local
+                .selected_call_issue
+                .map(|issue| self.issue_selected_call_ticket(builder, issue, &target))
+                .transpose()?;
             let emitted = self.with_grafted_spine_call_source(static_origin, |this| {
                 this.call_declared_unit_target(
                     builder,
                     target,
                     &inputs,
-                    Some(ticket),
+                    ticket,
                     #[cfg(test)]
                     None,
                 )
@@ -2618,15 +2624,15 @@ impl<'a> Lowering<'a> {
             Ok(())
         }
 
-        pub(super) fn issue_selected_call_ticket(
+        fn issue_selected_call_ticket(
             &mut self,
             builder: &mut FunctionBuilder<'_>,
+            issue: cranelift_codegen::ir::FuncRef,
             target: &units::DeclaredUnitCall,
         ) -> Result<cranelift_codegen::ir::Value, CraneliftBackendError> {
             let services = self.function_local.services_pointer.ok_or_else(|| {
                 backend_module(LoweringCause::PlannerInvariant, "selected call has no published activation services".to_string())
             })?;
-            let issue = self.function_local.selected_call_issue.ok_or_else(selected_call_refusal)?;
             let pointer_type = builder.func.dfg.value_type(services);
             let ticket = builder.create_sized_stack_slot(StackSlotData::new(
                 StackSlotKind::ExplicitSlot,
@@ -2664,7 +2670,9 @@ impl<'a> Lowering<'a> {
             let services = self.function_local.services_pointer.ok_or_else(|| {
                 backend_module(LoweringCause::PlannerInvariant, "selected gate has no published activation services".to_string())
             })?;
-            let consume = self.function_local.selected_call_consume.ok_or_else(selected_call_refusal)?;
+            let consume = self.function_local.selected_call_consume.ok_or_else(|| {
+                backend_module(LoweringCause::PlannerInvariant, "a ticket was issued without the helper that consumes it".to_string())
+            })?;
             #[cfg(test)]
             let callee = if SELECTED_TICKET_GATE_MUTATION.with(std::cell::Cell::get)
                 == SelectedTicketGateMutation::WrongTarget
@@ -3775,15 +3783,6 @@ thread_local! {
     /// time): the imported `write` the selected arm calls before its member.
     static FLOW_ARM_MARKER_WRITE: std::cell::Cell<Option<cranelift_module::FuncId>> =
         const { std::cell::Cell::new(None) };
-}
-
-/// Only a library export has no selected-call helper.
-fn selected_call_refusal() -> CraneliftBackendError {
-    unsupported(
-        LoweringCause::Fragment,
-        "SelectedCall",
-        "a library function may not choose a call at run time",
-    )
 }
 
 /// Declare (or clear) the arm marker's imported `write` for one module.
