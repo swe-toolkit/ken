@@ -1044,7 +1044,7 @@ fn package_starter_executable_artifact_with_authority(
         // exactly what `D7` removed, so the archive is no longer optional here —
         // ⚠ and the pre-existing smoke positives are what said so, by failing to
         // link rather than by failing to run.
-        Some(&ken_runtime_staticlib()?),
+        &[ken_runtime_staticlib()?],
     )?;
 
     let executable_bytes = fs::read(&executable_path).map_err(|err| {
@@ -1144,7 +1144,7 @@ fn link_process_starter_object_artifact(
         &object_path,
         &stub_path,
         &executable_path,
-        Some(&ken_runtime_staticlib()?),
+        &[ken_runtime_staticlib()?],
     )?;
     Ok(executable_path)
 }
@@ -1202,9 +1202,14 @@ fn build_px8tr_nested_post_effect_artifact(
 
 /// Build a process artifact only from an identity-bound `RuntimeProgram` and
 /// checked entrypoint metadata. The production surface cannot accept naked IR.
+///
+/// `libraries` holds the archives that define the program's library functions. The
+/// caller has checked them (`49-library-artifact-contract.md` section 6), and these
+/// octets are what is linked.
 pub fn build_bound_process_starter_executable_artifact(
     program: &RuntimeProgram,
     entrypoint: &BoundProcessEntrypoint,
+    libraries: &[Vec<u8>],
     output_dir: impl AsRef<Path>,
     profile: crate::boundary_resource_profile::BoundaryResourceProfileV3,
 ) -> Result<BoundProcessExecutableArtifact, ObjectLinkerPackagingError> {
@@ -1325,12 +1330,26 @@ pub fn build_bound_process_starter_executable_artifact(
         )
     })?;
     let executable_path = output_dir.join(&options.executable_relative_path);
+    let mut archives = Vec::with_capacity(libraries.len() + 1);
+    for (index, library) in libraries.iter().enumerate() {
+        let path = output_dir.join(format!("library-{index}.a"));
+        fs::write(&path, library).map_err(|err| {
+            packaging_error(
+                ObjectLinkerPackagingStage::LinkerOrFinalizer,
+                "library_path",
+                format!("could not write a checked library archive: {err}"),
+            )
+        })?;
+        archives.push(path);
+    }
+    // Last, because it defines names that the libraries use.
+    archives.push(ken_runtime_staticlib()?);
     link_starter_executable(
         &options.linker_command,
         &object_path,
         &stub_path,
         &executable_path,
-        Some(&ken_runtime_staticlib()?),
+        &archives,
     )?;
     let executable_bytes = fs::read(&executable_path).map_err(|err| {
         packaging_error(
@@ -1620,14 +1639,14 @@ fn link_starter_executable(
     object_path: &Path,
     stub_path: &Path,
     executable_path: &Path,
-    static_library: Option<&Path>,
+    static_libraries: &[PathBuf],
 ) -> Result<(), ObjectLinkerPackagingError> {
     link_starter_executable_with_symbols(
         linker,
         object_path,
         stub_path,
         executable_path,
-        static_library,
+        static_libraries,
         false,
     )
 }
@@ -1639,7 +1658,7 @@ fn link_starter_executable_with_symbols(
     object_path: &Path,
     stub_path: &Path,
     executable_path: &Path,
-    static_library: Option<&Path>,
+    static_libraries: &[PathBuf],
     retain_symbols: bool,
 ) -> Result<(), ObjectLinkerPackagingError> {
     let mut command = Command::new(linker);
@@ -1648,9 +1667,9 @@ fn link_starter_executable_with_symbols(
         command.arg("-s");
     }
     command.arg(object_path).arg(stub_path);
-    if let Some(static_library) = static_library {
+    if !static_libraries.is_empty() {
         command
-            .arg(static_library)
+            .args(static_libraries)
             .arg("-ldl")
             .arg("-lpthread")
             .arg("-lm");
@@ -3602,7 +3621,7 @@ mod tests {
             &output_dir.join(&options.object_relative_path),
             &output_dir.join(&options.stub_relative_path),
             &executable,
-            Some(&ken_runtime_staticlib().expect("same runtime support archive")),
+            &[ken_runtime_staticlib().expect("same runtime support archive")],
             true,
         )
         .expect("symbol control links the same object, stub and archive without stripping");
@@ -3921,7 +3940,7 @@ mod tests {
             fs::write(&object_path, object.object_bytes).expect("compiled object written");
             fs::write(&stub_path, starter_c_stub(&profile)).expect("real starter stub written");
             link_starter_executable(&options.linker_command, &object_path, &stub_path,
-                &linked_path, Some(&ken_runtime_staticlib().expect("runtime support archive")))
+                &linked_path, &[ken_runtime_staticlib().expect("runtime support archive")])
                 .expect("real starter links with same activation ABI");
             let linked = Command::new(&linked_path).output().expect("linked gate runs");
             assert_eq!(linked.status.code(), Some(1));

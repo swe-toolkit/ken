@@ -30,6 +30,7 @@ mod self_tail_call;
 mod tail_call_cycle;
 mod scratch_slots;
 mod defined_helpers;
+mod library_call;
 pub(in crate::cranelift_backend) mod library_export;
 #[cfg(feature = "px8-ds-test-support")]
 pub use self_tail_call::{with_self_tail_call_observations, SelfTailCallObservation};
@@ -1331,6 +1332,7 @@ struct ArtifactHelpers<'h> {
     text_nfc: FuncId,
     native_int: &'h crate::native_int_clif::NativeIntLocalFuncs,
     boundary_value_abi: &'h crate::boundary_value_clif::BoundaryLocalFuncs,
+    library_calls: &'h library_call::LibraryCalls<FuncId>,
 }
 
 #[derive(Clone, Copy)]
@@ -1394,6 +1396,11 @@ impl ArtifactHelpers<'_> {
             // ⛔ Sourced by the activation-services record, which the `S6`/`D6`
             // reland introduces. Fail closed until then.
             boundary_arena: None,
+            library_calls: library_call::declare_library_calls_in_func(
+                self.library_calls,
+                module,
+                func,
+            ),
             native_int_binop: Some(module.declare_func_in_func(self.native_int.binop, func)),
             native_int_compare: Some(module.declare_func_in_func(self.native_int.compare, func)),
             native_int_intern: Some(module.declare_func_in_func(self.native_int.intern, func)),
@@ -1641,6 +1648,8 @@ struct FunctionLocalRefs {
     /// ⇒ Every boundary-carrier call fails closed until then — ⭐ which is
     /// strictly better than the native arena it used to be handed silently.
     boundary_arena: Option<cranelift_codegen::ir::Value>,
+    /// The functions of other objects, by their native names.
+    library_calls: library_call::LibraryCalls<FuncRef>,
     native_int_binop: Option<FuncRef>,
     native_int_compare: Option<FuncRef>,
     native_int_intern: Option<FuncRef>,

@@ -1,0 +1,3 @@
+crates/ken-cli/tests/rt_native_library_import.rs	catalog/packages/	ken-cli::rt_native_library_import
+crates/ken-cli/tests/rt_native_library_import.rs	spec/40-runtime/49-library-artifact-contract.md	-
+crates/ken-elaborator/src/compiler_driver/library_import.rs	spec/40-runtime/49-library-artifact-contract.md	-

@@ -125,10 +125,15 @@ impl Library {
         for export in &library.companion().exports {
             paths.push(library.path(&format!("small.{}.kenexport", export.name())));
         }
-        assert!(files
-            .lines()
-            .map(Path::new)
-            .eq(paths.iter().map(PathBuf::as_path)));
+        let octets = std::fs::read(library.path("small.kenlib")).unwrap();
+        let hash = Sha256::digest(&octets[..octets.len() - 32]);
+        let hash = hash.iter().map(|octet| format!("{octet:02x}"));
+        let mut lines = paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>();
+        lines.push(format!("companion_hash {}", hash.collect::<String>()));
+        assert!(files.lines().eq(&lines), "{files}");
         library
     }
 

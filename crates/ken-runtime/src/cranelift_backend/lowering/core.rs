@@ -2444,16 +2444,18 @@ pub(in crate::cranelift_backend) fn compile_expr_into_object_module<'a, M: Modul
 pub(in crate::cranelift_backend) enum RootAdapter<'s> {
     /// No input. `public_scalar`: the answer is decoded for a scalar launcher.
     Value { public_scalar: bool },
-    /// The process input and the capability of a checked `main`.
-    Process,
+    /// The process input and the capability of a checked `main`, and the functions
+    /// of the libraries that the program is linked with.
+    Process(&'s crate::LibraryFunctions),
     /// The carriers of one library export.
     Library(&'s crate::LibraryExportShape),
 }
 
 impl RootAdapter<'_> {
     fn executable(process_mode: bool, public_scalar: bool) -> Self {
+        static NONE: crate::LibraryFunctions = BTreeMap::new();
         if process_mode {
-            Self::Process
+            Self::Process(&NONE)
         } else {
             Self::Value { public_scalar }
         }
@@ -2666,7 +2668,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         process_symbols,
         match root {
             RootAdapter::Value { .. } => AbiRootIngress::Value,
-            RootAdapter::Process => AbiRootIngress::Process,
+            RootAdapter::Process(_) => AbiRootIngress::Process,
             RootAdapter::Library(shape) => {
                 AbiRootIngress::Arguments(super::library_export::argument_count(shape)?)
             },
@@ -3129,7 +3131,13 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         &native_int,
         &boundary_plan,
     )?;
-    let process_mode = matches!(root, RootAdapter::Process);
+    let process_mode = matches!(root, RootAdapter::Process(_));
+    let library_calls = match root {
+        RootAdapter::Process(functions) => {
+            super::library_call::define_library_calls(&mut module, functions)?
+        }
+        RootAdapter::Value { .. } | RootAdapter::Library(_) => Default::default(),
+    };
     let host_dispatch = if process_mode {
         let mut host_sig = module.make_signature();
         host_sig
@@ -3272,6 +3280,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         text_nfc,
         native_int: &native_int,
         boundary_value_abi: &boundary_value_abi,
+        library_calls: &library_calls,
     };
     let root_function_local = helpers.declare_in_func(&mut module, &mut ctx.func, None);
     // Independent validation inputs are captured before graph construction.

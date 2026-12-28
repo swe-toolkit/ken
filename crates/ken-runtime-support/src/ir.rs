@@ -65,6 +65,36 @@ pub struct RuntimeMetadata {
     pub runtime_checks: BTreeSet<RuntimeSymbol>,
     pub capabilities: BTreeSet<RuntimeSymbol>,
     pub effects: BTreeSet<String>,
+    /// The functions of separately compiled libraries that the program may call, by
+    /// their native names (`49-library-artifact-contract.md` section 3). A
+    /// `PrimitiveCall` of a name that stands here is a call into a library.
+    pub library_functions: LibraryFunctions,
+}
+
+pub type LibraryFunctions = BTreeMap<String, LibraryExportShape>;
+
+/// The types that cross the boundary of a library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryScalar {
+    Int,
+    Bool,
+}
+
+impl LibraryScalar {
+    /// The type's spelling in the contract's encodings.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Int => "Int",
+            Self::Bool => "Bool",
+        }
+    }
+}
+
+/// `arguments` is not empty: the driver refuses a constant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryExportShape {
+    pub arguments: Vec<LibraryScalar>,
+    pub result: LibraryScalar,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

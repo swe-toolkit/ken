@@ -3015,6 +3015,72 @@ fn elaborate_unit(
     })
 }
 
+/// Put a separately compiled library in the place of the file unit `module`. Its
+/// exports are the unit's public names; an import finds a loaded unit and looks for
+/// no source. `exports` are checked declarations of `elab`, and `results` stands for
+/// all declarations of the library, by which a report knows whose they are.
+pub(crate) fn install_library_unit(
+    elab: &mut ElabEnv,
+    module: &str,
+    exports: &[(String, ken_kernel::GlobalId)],
+    results: Vec<crate::elab::ElabResult>,
+) -> Result<(), ElabError> {
+    let owner = ModuleUnitOwner::File(module.to_string());
+    let span = Span::zero();
+    if elab.module_state.loaded_units.contains_key(module) {
+        return Err(ElabError::ModuleOwnerClash {
+            path: module.to_string(),
+            owner: owner.description(),
+            claimant: "another library".to_string(),
+            span,
+        });
+    }
+    elab.module_state
+        .require_module_path_available(module, &owner, &span)?;
+    let mut table = HashMap::new();
+    let mut ids = HashMap::new();
+    for (name, id) in exports {
+        let canonical = format!("{module}.{name}");
+        elab.globals.insert(canonical.clone(), *id);
+        elab.effect_rows
+            .insert(canonical.clone(), crate::effects::RowType::empty());
+        elab.effect_rows_by_id
+            .insert(*id, crate::effects::RowType::empty());
+        table.insert(name.clone(), canonical);
+        ids.insert(name.clone(), *id);
+    }
+    let member_ids: ProviderExportIds = HashMap::from([(module.to_string(), ids)]);
+    let scope = elab.module_state.fresh_root_scope();
+    let state = &mut elab.module_state;
+    let module = module.to_string();
+    state.file_export_tables.insert(
+        module.clone(),
+        HashMap::from([(module.clone(), table.clone())]),
+    );
+    state
+        .file_export_ids
+        .insert(module.clone(), member_ids.clone());
+    state.file_inline_paths.insert(module.clone(), HashSet::new());
+    state.export_provenance.insert(
+        module.clone(),
+        ExportProvenance {
+            inline_paths: HashSet::new(),
+            file_root: Some(module.clone()),
+            member_ids,
+        },
+    );
+    state.exports.insert(module.clone(), table);
+    state.loaded_unit_scopes.insert(module.clone(), scope);
+    let ids = exports.iter().map(|(_, id)| *id).collect();
+    state.loaded_units.insert(module.clone(), ids);
+    state.loaded_unit_results.insert(module.clone(), results);
+    state
+        .loaded_unit_dependencies
+        .insert(module.clone(), Vec::new());
+    state.record_module_paths([module], &owner);
+    Ok(())
+}
+
 /// Load one file unit through the active-stack gate. Import edges are
 /// discovered before `expand_scope`, so a cyclic unit is rejected before any
 /// of that unit's declarations are admitted to the flat kernel environment.
@@ -3374,6 +3440,7 @@ pub(crate) fn prepare_isolated_strict_scope_v1(
     for (dependency, owner, span) in &imports {
         if declared_inline_import(owner, None, dependency, &local_modules).is_none()
             && roots.is_empty()
+            && !elab.module_state.loaded_units.contains_key(dependency)
         {
             return Err(ElabError::UnboundName {
                 name: dependency.clone(),

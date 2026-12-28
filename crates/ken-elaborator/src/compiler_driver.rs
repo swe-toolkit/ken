@@ -32,11 +32,15 @@ use crate::{ElabEnv, ElabError, ElabResult};
 mod bracket_regions;
 #[cfg(test)]
 mod closure_index_tests;
+mod library_import;
 mod native_library;
 #[cfg(test)]
 mod px10_plan_census_tests;
 use bracket_regions::collect_normalized_bracket_regions;
 pub use bracket_regions::NormalizedBracketRegion;
+pub use library_import::{
+    import_libraries, ImportedLibraries, LibraryImport, LibraryImportCheck,
+};
 pub use native_library::{
     build_native_library, elaborate_library_sources, NativeLibraryBuildOutput,
     NativeLibraryCompanion, NativeLibraryExport,
@@ -320,6 +324,12 @@ pub enum NativeProgramBuildError {
     /// A library export that the profile of `49-library-artifact-contract.md`
     /// does not admit.
     LibraryExport { name: String, reason: String },
+    /// A library that `49-library-artifact-contract.md` section 6 refuses.
+    LibraryImport {
+        library: String,
+        check: LibraryImportCheck,
+        reason: String,
+    },
 }
 
 impl fmt::Display for NativeProgramBuildError {
@@ -331,6 +341,11 @@ impl fmt::Display for NativeProgramBuildError {
             Self::Packaging(error) => error.fmt(f),
             Self::Unavailable(lane) => write!(f, "{}: {}", lane.lane, lane.reason),
             Self::LibraryExport { name, reason } => write!(f, "library export {name}: {reason}"),
+            Self::LibraryImport {
+                library,
+                check,
+                reason,
+            } => write!(f, "library {library}: {check}: {reason}"),
         }
     }
 }
@@ -2906,6 +2921,7 @@ pub struct ElaboratedNativeProgramV1 {
     examples: Vec<ElabResult>,
     example_ids: BTreeSet<GlobalId>,
     selection: NativeMainSelection,
+    libraries: ImportedLibraries,
 }
 
 /// The carrier owns the entry spelling; admission borrows it only while
@@ -2931,6 +2947,7 @@ impl ElaboratedNativeProgramV1 {
             examples: Vec::new(),
             example_ids: BTreeSet::new(),
             selection: NativeMainSelection::Isolated,
+            libraries: ImportedLibraries::default(),
         }
     }
 
@@ -2955,12 +2972,27 @@ impl ElaboratedNativeProgramV1 {
             examples: Vec::new(),
             example_ids: BTreeSet::new(),
             selection: NativeMainSelection::LoadedUnit(entry.to_string()),
+            libraries: ImportedLibraries::default(),
         })
+    }
+
+    /// `libraries` were imported into the environment before the program was
+    /// elaborated in it.
+    pub fn with_libraries(self, libraries: ImportedLibraries) -> Self {
+        Self { libraries, ..self }
     }
 }
 
 fn elaborate_native_program_sources(
     sources: Vec<CompilerSource>,
+) -> Result<ElaboratedNativeProgramV1, NativeProgramBuildError> {
+    elaborate_native_program_with_libraries(sources, &[])
+}
+
+/// Elaborate the sources of a program after the libraries that it calls.
+pub fn elaborate_native_program_with_libraries(
+    sources: Vec<CompilerSource>,
+    imports: &[LibraryImport],
 ) -> Result<ElaboratedNativeProgramV1, NativeProgramBuildError> {
     if sources.is_empty() {
         return Err(NativeProgramBuildError::Driver(
@@ -2970,6 +3002,7 @@ fn elaborate_native_program_sources(
     let mut env = ElabEnv::new()
         .map_err(CompilerDriverError::Elaboration)
         .map_err(NativeProgramBuildError::Driver)?;
+    let libraries = import_libraries(&mut env, imports)?;
     let mut declarations = Vec::new();
     let mut examples = Vec::new();
     let mut example_ids = BTreeSet::new();
@@ -2996,6 +3029,7 @@ fn elaborate_native_program_sources(
         examples,
         example_ids,
         selection: NativeMainSelection::Isolated,
+        libraries,
     })
 }
 
@@ -3066,6 +3100,7 @@ fn prepare_native_program_from_elaborated(
         examples,
         example_ids,
         selection,
+        libraries,
     } = elaborated;
     let manifest = CompilerManifest::new(package_name, Vec::new());
     require_native_package_name(package_name)?;
@@ -3104,8 +3139,9 @@ fn prepare_native_program_from_elaborated(
     // empty effect row is still a HostIO computation (`Ret`), so it must use
     // the same finite checked-host producer boundary as effectful programs.
     let main_has_host_effect = true;
-    let (symbols, symbol_table) = stable_symbols_for_env(package_name, &env, true)
+    let (mut symbols, mut symbol_table) = stable_symbols_for_env(package_name, &env, true)
         .map_err(NativeProgramBuildError::Driver)?;
+    libraries.name(&mut symbols, &mut symbol_table);
     let plan =
         native_entrypoint_plan(&checked, &symbols).map_err(NativeProgramBuildError::Driver)?;
     let plan_bytes = canonical_native_entrypoint_plan_bytes(&plan);
@@ -3127,7 +3163,7 @@ fn prepare_native_program_from_elaborated(
     );
     admitted_ids.sort();
     admitted_ids.dedup();
-    let mut package = emit_package_from_env(
+    let mut package = emit_package_with_libraries(
         &manifest,
         &sources,
         &env,
@@ -3135,6 +3171,7 @@ fn prepare_native_program_from_elaborated(
         &obligations,
         &example_ids,
         Some(plan_bytes),
+        &libraries,
     )
     .map_err(NativeProgramBuildError::Driver)?;
     if main_has_host_effect {
@@ -3174,6 +3211,7 @@ fn prepare_native_program_from_elaborated(
             kind: CompilerTargetKind::Executable,
             body: None,
         },
+        &libraries,
     )?;
     let join_answer_symbols = crate::erasure::CheckedJoinAnswerSymbols {
         int: symbols
@@ -3322,6 +3360,7 @@ fn prepare_native_program_from_elaborated(
             .map_err(NativeProgramBuildError::Erasure)?
     };
     retain_trust_of_declarations(&mut runtime_program);
+    runtime_program.erased_core.metadata.library_functions = libraries.runtime_functions();
     #[cfg(test)]
     let normalized_host_view = (Box::new(normalized_host_package), normalized_body_view_selection);
     Ok(NativeProgramPreparationV1 {
@@ -3340,6 +3379,7 @@ fn prepare_native_program_from_elaborated(
         open_obligation_reports,
         bracket_regions,
         resolution_report,
+        libraries,
     })
 }
 
@@ -3408,6 +3448,7 @@ fn normalize_native_closure(
     symbols: &BTreeMap<GlobalId, StableSymbol>,
     symbol_table: &StableSymbolTable,
     root: NativeRoot,
+    libraries: &ImportedLibraries,
 ) -> Result<NormalizedNativeClosure, NativeProgramBuildError> {
     let selector = TargetSelector::StableSymbol {
         package_identity: package.header.package_identity.clone(),
@@ -3510,6 +3551,8 @@ fn normalize_native_closure(
             }
         }
     }
+    // Another object holds the bodies of these.
+    barrier_ids.extend(libraries.ids().filter(|id| !env.env.is_recursive_transparent(*id)));
     // Read membership from the checked environment, not the barrier view.
     let type_level = native_body_type_level_folds(&env.env);
     let (kept_functions, normalization_env) = crate::omega_erasure::kept_functions(
@@ -3569,7 +3612,7 @@ fn normalize_native_closure(
         (method == 0 && family.constructors.len() == 2 && family.constructors[1].id == would_block)
             .then_some(family.id)
     });
-    let bodies: Vec<_> = env
+    let mut bodies: Vec<_> = env
         .env
         .decls()
         .filter_map(|decl| match decl {
@@ -3580,6 +3623,7 @@ fn normalize_native_closure(
             _ => None,
         })
         .collect();
+    bodies.extend(libraries.checked_bodies(&env.env, &bodies));
     let mut work = crate::omega_erasure::KeptWork::of(
         &env.env,
         &normalization_env,
@@ -3621,15 +3665,29 @@ fn normalize_native_closure(
         };
         let body = root.body_of(*id, body);
         work.enter_definition(*id);
-        let normalized_body = crate::omega_erasure::normalize_runtime_body(
-            &normalization_env,
-            &env.env,
-            &mut ken_kernel::Context::new(),
-            body,
-            &type_level,
-            &work,
-            &mut normalized_omega_memo,
-        );
+        let mut normalize = |body: &Term| {
+            crate::omega_erasure::normalize_runtime_body(
+                &normalization_env,
+                &env.env,
+                &mut ken_kernel::Context::new(),
+                body,
+                &type_level,
+                &work,
+                &mut normalized_omega_memo,
+            )
+        };
+        let mut normalized_body = normalize(body);
+        // Only now are the helpers unfolded that may complete a call or split one.
+        if let Some(written_out) = libraries.write_out_calls(&normalized_body, env) {
+            normalized_body = normalize(&written_out);
+            if libraries.lacks_arguments(&normalized_body) {
+                return Err(NativeProgramBuildError::Driver(
+                    CompilerDriverError::Elaboration(ElabError::Internal(format!(
+                        "{symbol} still calls a library function with too few arguments"
+                    ))),
+                ));
+            }
+        }
         // Extract only from the actual normalized body, before rewriting its
         // checked declaration or erasing it. A group is keyed by the Ok
         // resource binder. The current linear bind has one static finalizer
@@ -3749,6 +3807,7 @@ pub struct NativeProgramPreparationV1 {
     open_obligation_reports: Vec<String>,
     bracket_regions: Vec<NormalizedBracketRegion>,
     resolution_report: Option<String>,
+    libraries: ImportedLibraries,
 }
 
 impl NativeProgramPreparationV1 {
@@ -3858,6 +3917,7 @@ fn emit_native_program_preparation(
     output_dir: impl AsRef<Path>,
     profile: ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3,
 ) -> Result<NativeProgramBuildOutput, NativeProgramBuildError> {
+    let output_dir = output_dir.as_ref();
     let plan = preparation.plan.as_ref();
     let host_spine = preparation.host_spine.as_ref();
     let NativeProgramPreparationV1 {
@@ -3984,6 +4044,7 @@ fn emit_native_program_preparation(
                 bool_true: host_spine.bool_true.to_string(),
             },
         },
+        preparation.libraries.archives(),
         output_dir,
         // Deployment policy enters as a required argument above; this emitter
         // carries the exact profile and never invents a smoke fallback.
@@ -4004,9 +4065,19 @@ fn emit_native_program_preparation(
         open_obligation_reports,
         bracket_regions: _,
         resolution_report: _,
+        libraries,
         #[cfg(test)]
         normalized_host_view: _,
     } = preparation;
+    if !libraries.is_empty() {
+        let path = output_dir.join("library-trust.txt");
+        std::fs::write(&path, libraries.trust_report()).map_err(|error| {
+            NativeProgramBuildError::Driver(CompilerDriverError::Io(format!(
+                "cannot write {}: {error}",
+                path.display()
+            )))
+        })?;
+    }
     let package = *package;
     let plan = *plan;
     let closure = *closure;
@@ -4652,10 +4723,42 @@ fn emit_package_from_env(
     example_ids: &BTreeSet<GlobalId>,
     native_entrypoint_plan: Option<Vec<u8>>,
 ) -> Result<CheckedCorePackage, CompilerDriverError> {
+    emit_package_with_libraries(
+        manifest,
+        sources,
+        env,
+        admitted,
+        obligations,
+        example_ids,
+        native_entrypoint_plan,
+        &ImportedLibraries::default(),
+    )
+}
+
+/// The functions of `libraries` stand in the package as operations, without their
+/// checked definitions: a native package that has them has a native entrypoint plan.
+#[allow(clippy::too_many_arguments)]
+fn emit_package_with_libraries(
+    manifest: &CompilerManifest,
+    sources: &[CompilerSource],
+    env: &ElabEnv,
+    admitted: &[GlobalId],
+    obligations: &[(GlobalId, String, ObligationTriple)],
+    example_ids: &BTreeSet<GlobalId>,
+    native_entrypoint_plan: Option<Vec<u8>>,
+    libraries: &ImportedLibraries,
+) -> Result<CheckedCorePackage, CompilerDriverError> {
+    let admitted = &admitted
+        .iter()
+        .copied()
+        .filter(|id| !libraries.gives(*id))
+        .collect::<Vec<_>>()[..];
     let package_identity = package_identity(&manifest.package_name);
     let mut semantic = CheckedCoreSemanticInputs::default();
     let native_primitives = native_entrypoint_plan.is_some();
-    let (symbols, table) = stable_symbols_for_env(&manifest.package_name, env, native_primitives)?;
+    let (mut symbols, mut table) =
+        stable_symbols_for_env(&manifest.package_name, env, native_primitives)?;
+    libraries.name(&mut symbols, &mut table);
 
     // Encode admitted content against exactly the package's symbol set. The
     // shared elaboration environment can still resolve an earlier source's
@@ -4744,6 +4847,7 @@ fn emit_package_from_env(
     if native_primitives {
         add_native_primitive_metadata(env, &symbols, example_ids, &mut semantic);
     }
+    libraries.describe(&mut semantic);
     apply_manifest_target_metadata(manifest, &mut semantic);
     add_trusted_base_metadata(env, &symbols, example_ids, &mut semantic);
     add_obligation_metadata(
@@ -4775,13 +4879,16 @@ fn emit_package_from_env(
         );
     }
 
-    let header = CheckedCorePackageHeader::v0(
+    let mut header = CheckedCorePackageHeader::v0(
         PRODUCER,
         KERNEL_REF,
         SPEC_REF,
         PRIMITIVE_REGISTRY_REF,
         package_identity,
     );
+    header
+        .dependency_semantic_hashes
+        .clone_from(&semantic.dependency_semantic_hashes);
     let package = emit_checked_core_package(
         header,
         CheckedCoreArtifactInputs {

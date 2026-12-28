@@ -10242,7 +10242,7 @@ pub(super) fn define_root_adapter<M: Module>(
     adapter_id: FuncId,
     adapter: core::RootAdapter<'_>,
 ) -> Result<(), CraneliftBackendError> {
-    let process_mode = matches!(adapter, core::RootAdapter::Process);
+    let process_mode = matches!(adapter, core::RootAdapter::Process(_));
     compiler.open_aggregate_events(adapter_id)?;
     let root = compiler.static_transition_plan.root_emittable_unit()?;
     let root_id = bundle.function(root.function()).ok_or_else(|| {
@@ -10386,7 +10386,7 @@ pub(super) fn define_root_adapter<M: Module>(
                 inputs = compiler.library_arguments(&mut builder, ingress.arguments, shape)?;
                 Some((ingress.result, shape.result))
             }
-            core::RootAdapter::Value { .. } | core::RootAdapter::Process => None,
+            core::RootAdapter::Value { .. } | core::RootAdapter::Process(_) => None,
         };
         let result = compiler.call_declared_unit(
             &mut builder,

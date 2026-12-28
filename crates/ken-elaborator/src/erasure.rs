@@ -226,6 +226,8 @@ fn erase_checked_package_with_host_root(
         runtime_checks: runtime_checks_for_targets(package, &targets),
         capabilities: capabilities_for_targets(package, &targets),
         effects: effects_for_targets(package, &targets),
+        // The driver knows the libraries.
+        library_functions: BTreeMap::new(),
     };
 
     let mut declarations = Vec::new();

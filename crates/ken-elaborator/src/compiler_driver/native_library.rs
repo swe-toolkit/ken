@@ -6,8 +6,8 @@
 //!
 //! The companion file holds the fields of section 2.2 in their order and then the
 //! 32 octets of `companion_hash`, which is the SHA-256 of all octets before it. The
-//! provider's checked package is **not** in the file, only its three identities: how
-//! the package travels is decided with the program that imports a library.
+//! provider's checked package is not supplied, only its three identities. Its saved
+//! exports are what a consumer checks, and `companion_hash` is what it pins.
 
 use std::path::PathBuf;
 
@@ -18,8 +18,8 @@ use super::*;
 use crate::checked_core::CanonicalSink;
 use crate::saved_export::{saved_export_digest, write_saved_export};
 
-const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
-const COMPANION_VERSION: u64 = 0;
+pub(super) const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
+pub(super) const COMPANION_VERSION: u64 = 0;
 const COMPANION_SPEC_REF: &str = "spec/40-runtime/49-library-artifact-contract.md";
 const NAME_KIND: &str = "KenNativeLibraryExportName";
 const NAME_VERSION: u64 = 0;
@@ -77,11 +77,15 @@ impl NativeLibraryCompanion {
         out.finish()
     }
 
+    /// What a program that imports the library expects.
+    pub fn companion_hash(&self) -> [u8; 32] {
+        Sha256::digest(self.fields()).into()
+    }
+
     /// The octets of the companion file.
     pub fn octets(&self) -> Vec<u8> {
         let mut octets = self.fields();
-        let hash = Sha256::digest(&octets);
-        octets.extend(hash);
+        octets.extend(self.companion_hash());
         octets
     }
 }
@@ -94,8 +98,9 @@ fn encode_shape(shape: &LibraryExportShape, out: &mut CanonicalSink) {
 }
 
 /// The export's Global symbol (section 3).
-fn native_name(
-    package: &CheckedCorePackage,
+pub(super) fn native_name(
+    package_identity: &StableSymbol,
+    core_semantic_hash: u64,
     symbol: &StableSymbol,
     shape: &LibraryExportShape,
 ) -> String {
@@ -103,19 +108,19 @@ fn native_name(
     out.str(NAME_KIND);
     out.u64(NAME_VERSION);
     out.str(ken_runtime::LIBRARY_ABI_PROFILE_ID);
-    package.header.package_identity.encode(&mut out);
-    out.u64(package.core_semantic_hash);
+    package_identity.encode(&mut out);
+    out.u64(core_semantic_hash);
     symbol.encode(&mut out);
     encode_shape(shape, &mut out);
     format!("ken_lib_v0_{}", hex(&Sha256::digest(out.finish())))
 }
 
-fn hex(octets: &[u8]) -> String {
+pub(super) fn hex(octets: &[u8]) -> String {
     octets.iter().map(|octet| format!("{octet:02x}")).collect()
 }
 
 /// Covers every layout that a library shares with the program that links it.
-fn runtime_support_abi_identity() -> String {
+pub(super) fn runtime_support_abi_identity() -> String {
     let mut out = CanonicalSink::new();
     for (name, value) in ken_runtime::library_abi::library_abi_facts() {
         out.str(&name);
@@ -167,6 +172,7 @@ pub fn build_native_library(
         examples,
         example_ids,
         selection: _,
+        libraries: _,
     } = library;
     let resolution_report = report
         .then(|| {
@@ -243,9 +249,15 @@ pub fn build_native_library(
                 kind: CompilerTargetKind::Library,
                 body: Some(body),
             },
+            &ImportedLibraries::default(),
         )?;
         let program = erase_library_export(&manifest, &name, &symbol, &shape, closure)?;
-        let native_name = native_name(&provider, &symbol, &shape);
+        let native_name = native_name(
+            &provider.header.package_identity,
+            provider.core_semantic_hash,
+            &symbol,
+            &shape,
+        );
         let object = ken_runtime::emit_library_export_object(
             &program,
             &symbol.to_string(),
@@ -300,7 +312,7 @@ pub fn build_native_library(
 /// The name of an operator may hold a `/`. What is no letter, digit, `_` or `'` is
 /// written as `%` and two hexadecimal digits for each octet, so two exports never
 /// have the same file.
-fn saved_export_file_name(package_name: &str, export: &str) -> String {
+pub(super) fn saved_export_file_name(package_name: &str, export: &str) -> String {
     let export = export
         .chars()
         .map(|c| match c {
@@ -428,7 +440,7 @@ fn library_roots(
     Ok(roots)
 }
 
-fn scalar_type(env: &ElabEnv, scalar: LibraryScalar) -> Term {
+pub(super) fn scalar_type(env: &ElabEnv, scalar: LibraryScalar) -> Term {
     match scalar {
         LibraryScalar::Int => Term::const_(env.numeric_env.int_id, vec![]),
         LibraryScalar::Bool => Term::indformer(env.numeric_env.bool_id, vec![]),
@@ -438,7 +450,7 @@ fn scalar_type(env: &ElabEnv, scalar: LibraryScalar) -> Term {
 /// The admitted shape of a checked type, or why there is none. The two types are
 /// known by their identity, so an alias of `Int` is `Int` and another type of that
 /// spelling is not.
-fn export_shape(env: &ElabEnv, ty: &Term) -> Result<LibraryExportShape, String> {
+pub(super) fn export_shape(env: &ElabEnv, ty: &Term) -> Result<LibraryExportShape, String> {
     let scalar = |ty: &Term| {
         [LibraryScalar::Int, LibraryScalar::Bool]
             .into_iter()
