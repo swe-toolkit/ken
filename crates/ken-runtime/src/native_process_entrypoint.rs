@@ -9,7 +9,7 @@
 use std::io::{self, Write};
 
 use crate::{
-    run_process_expr_with_cranelift, NativeSeedEnvironment, RuntimeExpr, RuntimeGroundValue,
+    run_process_expr_with_cranelift, ConstructorDigests, NativeSeedEnvironment, RuntimeExpr, RuntimeGroundValue,
     RuntimeObservation, RuntimeSymbol, RuntimeTrap, RuntimeValue,
 };
 
@@ -23,6 +23,9 @@ pub const EXIT_FAILURE_CONSTRUCTOR: &str = "ctor:prelude::ExitCode::Failure";
 /// Resolved constructor identities for one checked program package.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeProcessSymbols {
+    /// From which the constructors get their numbers. `None` if no driver gave them;
+    /// [`crate::cranelift_backend`] makes no object of a program or a library then.
+    pub constructor_digests: Option<ConstructorDigests>,
     pub process_input: RuntimeSymbol,
     pub list_nil: RuntimeSymbol,
     pub list_cons: RuntimeSymbol,
@@ -116,6 +119,7 @@ impl NativeProcessSymbols {
 
     pub(crate) fn legacy_prelude() -> Self {
         Self {
+            constructor_digests: None,
             process_input: PROCESS_INPUT_CONSTRUCTOR.to_string(),
             list_nil: LIST_NIL_CONSTRUCTOR.to_string(),
             list_cons: LIST_CONS_CONSTRUCTOR.to_string(),

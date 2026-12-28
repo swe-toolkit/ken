@@ -230,6 +230,9 @@ pub fn build_native_library(
     let package = emit(Some(b"KenNativeLibraryV0".to_vec()))?;
     let (symbols, symbol_table) = stable_symbols_for_env(package_name, &env, true)
         .map_err(NativeProgramBuildError::Driver)?;
+    let constructor_digests =
+        constructor_digests(&provider.header.package_identity, &env, &symbols)
+            .map_err(NativeProgramBuildError::Driver)?;
 
     // The order of the companion's entries, for everything that is written.
     roots.sort_by_cached_key(|root| symbols.get(&root.id).map(canonical_symbol_bytes));
@@ -264,7 +267,8 @@ pub fn build_native_library(
             },
             &ImportedLibraries::default(),
         )?;
-        let program = erase_library_export(&manifest, &name, &symbol, &shape, closure)?;
+        let mut program = erase_library_export(&manifest, &name, &symbol, &shape, closure)?;
+        program.erased_core.metadata.constructor_digests = Some(constructor_digests.clone());
         let native_name = native_name(
             &provider.header.package_identity,
             provider.core_semantic_hash,

@@ -34,6 +34,7 @@ use crate::checked_core::{
     canonical_decl_bytes, canonical_term_bytes, decode_stable_symbol, CanonicalCursor,
     CanonicalSink, StableSymbol, StableSymbolTable, SymbolNamespace,
 };
+use crate::compiler_driver::{stable_symbols_for_env, CompilerDriverError};
 use crate::numbers::NumericEnv;
 use crate::{ElabEnv, NfcString, NumericLitVal};
 
@@ -256,6 +257,25 @@ fn is_literal(env: &GlobalEnv, id: GlobalId) -> bool {
     )
 }
 
+/// The saved name of every declaration and constructor: its package is `prelude` or
+/// `source`. A literal has another one, which only [`Named`] gives it.
+pub(crate) fn saved_symbols(
+    env: &ElabEnv,
+) -> Result<BTreeMap<GlobalId, StableSymbol>, CompilerDriverError> {
+    let (mut symbols, _) = stable_symbols_for_env(SOURCE, env, false)?;
+    for (id, symbol) in &mut symbols {
+        if env.prelude_env.pre_source_names.contains_key(id) {
+            symbol.components[0] = PRELUDE.into();
+        }
+    }
+    Ok(symbols)
+}
+
+/// Whether a saved name is one of the prelude's.
+pub(crate) fn is_of_prelude(symbol: &StableSymbol) -> bool {
+    first_component(symbol) == Some(PRELUDE)
+}
+
 impl Named {
     fn name(&mut self, id: GlobalId, symbol: StableSymbol) {
         self.table.insert_global(id, symbol.clone());
@@ -281,14 +301,10 @@ impl Named {
         env: &ElabEnv,
         keep: impl Fn(GlobalId) -> bool,
     ) -> Result<Self, SavedExportError> {
-        let (symbols, _) = crate::compiler_driver::stable_symbols_for_env(SOURCE, env, false)
-            .map_err(|error| SavedExportError::Names(error.to_string()))?;
-        let pre_source = &env.prelude_env.pre_source_names;
+        let symbols =
+            saved_symbols(env).map_err(|error| SavedExportError::Names(error.to_string()))?;
         let mut named = Self::default();
-        for (id, mut symbol) in symbols.into_iter().filter(|(id, _)| keep(*id)) {
-            if pre_source.contains_key(&id) {
-                symbol.components[0] = PRELUDE.into();
-            }
+        for (id, symbol) in symbols.into_iter().filter(|(id, _)| keep(*id)) {
             named.name(id, symbol);
         }
         for decl in env.env.decls().filter(|decl| keep(decl.id())) {
@@ -603,7 +619,7 @@ fn write(env: &GlobalEnv, named: &Named, root: GlobalId) -> Result<Vec<u8>, Save
     let (prelude, source): (BTreeMap<_, _>, BTreeMap<_, _>) = reached
         .heads
         .into_iter()
-        .partition(|(symbol, _)| first_component(symbol) == Some(PRELUDE));
+        .partition(|(symbol, _)| is_of_prelude(symbol));
 
     let mut out = CanonicalSink::new();
     out.str(SAVED_EXPORT_KIND);

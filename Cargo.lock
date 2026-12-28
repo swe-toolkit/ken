@@ -687,6 +687,7 @@ dependencies = [
  "ken-host",
  "ken-runtime-support",
  "object",
+ "sha2",
  "tempfile",
  "unicode-normalization",
 ]

@@ -32,6 +32,7 @@ use crate::{ElabEnv, ElabError, ElabResult};
 mod bracket_regions;
 #[cfg(test)]
 mod closure_index_tests;
+mod constructor_digests;
 #[cfg(test)]
 mod delegated_tests;
 mod library_import;
@@ -39,6 +40,7 @@ mod native_library;
 #[cfg(test)]
 mod px10_plan_census_tests;
 use bracket_regions::collect_normalized_bracket_regions;
+use constructor_digests::constructor_digests;
 pub use bracket_regions::NormalizedBracketRegion;
 pub use library_import::{
     import_libraries, ImportedLibraries, LibraryImport, LibraryImportCheck,
@@ -3136,6 +3138,8 @@ fn prepare_native_program_from_elaborated(
     let main_has_host_effect = true;
     let (mut symbols, mut symbol_table) = stable_symbols_for_env(package_name, &env, true)
         .map_err(NativeProgramBuildError::Driver)?;
+    let constructor_digests = constructor_digests(&package_identity(package_name), &env, &symbols)
+        .map_err(NativeProgramBuildError::Driver)?;
     libraries.name(&mut symbols, &mut symbol_table);
     let plan =
         native_entrypoint_plan(&checked, &symbols).map_err(NativeProgramBuildError::Driver)?;
@@ -3356,6 +3360,7 @@ fn prepare_native_program_from_elaborated(
     };
     retain_trust_of_declarations(&mut runtime_program);
     runtime_program.erased_core.metadata.library_functions = libraries.runtime_functions();
+    runtime_program.erased_core.metadata.constructor_digests = Some(constructor_digests);
     #[cfg(test)]
     let normalized_host_view = (Box::new(normalized_host_package), normalized_body_view_selection);
     Ok(NativeProgramPreparationV1 {
@@ -3952,6 +3957,12 @@ fn emit_native_program_preparation(
             ),
             ret_constructor: plan.ret_constructor.to_string(),
             process_symbols: ken_runtime::NativeProcessSymbols {
+                constructor_digests: preparation
+                    .runtime_program
+                    .erased_core
+                    .metadata
+                    .constructor_digests
+                    .clone(),
                 process_input: plan.process_input_constructor.to_string(),
                 list_nil: plan.list_nil_constructor.to_string(),
                 list_cons: plan.list_cons_constructor.to_string(),

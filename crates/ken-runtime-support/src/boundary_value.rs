@@ -1940,12 +1940,11 @@ pub struct BoundaryValueStore {
     symbol_ids: BTreeMap<RuntimeSymbol, u64>,
     /// ⭐⭐ **`D2` — the ONE identity authority, as this store sees it.**
     ///
-    /// A carrier `TagId` / record-field name id is an **artifact-static
-    /// identity**: a packed span into the plan's own name arena, issued by
-    /// `constructor_symbol_identity` / `record_field_identity`. ⛔ It is **not
-    /// computable from the symbol string** — no formula here could reproduce
-    /// it — so this store does not derive one. It is **told**, and it refuses
-    /// symbols it was never told about.
+    /// A carrier `TagId` / record-field name id is a number that the planner cuts
+    /// out of a hash (`constructor_symbol_identity` / `record_field_identity`).
+    /// ⛔ It is **not computable from the symbol string** here: a constructor's
+    /// hash is of its saved name and its package. So this store does not derive
+    /// one. It is **told**, and it refuses symbols it was never told about.
     ///
     /// ⚠ **Why this is not `symbol_ids` under another name.** `intern_symbol`
     /// *mints*: dense insertion-order numbering, per store instance, minting on
@@ -2575,8 +2574,7 @@ impl BoundaryValueStore {
                 Ok(Value::String(text))
             }
             BoundaryClass::Constructor => {
-                // The node stores the planner's artifact-local carrier
-                // identity, not this store's dense canonical-value symbol id.
+                // The node stores the planner's carrier identity, not this store's dense canonical-value symbol id.
                 // Resolve through the planner-issued reverse view, then intern
                 // only into the store's distinct canonical-value namespace.
                 let identity = self

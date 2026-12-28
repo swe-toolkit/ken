@@ -1370,10 +1370,13 @@ impl<'src> Planner<'src> {
             );
         self.plan
             .semantic
-            .validate_synthesized_constructor_inventory()?;
+            .install_bool_constructor_inventory(bool_identities);
         self.plan
             .semantic
-            .install_bool_constructor_inventory(bool_identities);
+            .number_names(symbols.constructor_digests.as_ref())?;
+        self.plan
+            .semantic
+            .validate_synthesized_constructor_inventory()?;
         self.plan.semantic.validate_bool_constructor_inventory()?;
         // Scheduling is over and every occurrence has its owner: neither changes
         // again, so the readers below share one index.

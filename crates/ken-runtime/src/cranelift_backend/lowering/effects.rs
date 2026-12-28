@@ -317,6 +317,7 @@ fn runtime_producible_constructors(
     symbols: &crate::NativeProcessSymbols,
 ) -> BTreeSet<crate::RuntimeSymbol> {
     let crate::NativeProcessSymbols {
+        constructor_digests: _,
         process_input,
         list_nil,
         list_cons,

@@ -9721,14 +9721,12 @@ impl<'a> Lowering<'a> {
         })
     }
 
-    /// ⭐ **THE ONE SIGNEDNESS VIEW over `pack_identity`'s `u64`.**
+    /// **The one signedness view over the number of a constructor or a field.**
     ///
-    /// The planner's `pack_identity` is *"the ONE injective encoding"* and it
-    /// yields a `u64`; Cranelift's `iconst` takes an `i64`. ⛔ This bit-preserving
-    /// reinterpretation is a **view over that one encoding, never a sibling
-    /// beside it** — a second packing spelled at a call site is precisely how
-    /// `D2`'s single authority would be undone at the bridge rather than at the
-    /// source.
+    /// The planner's `name_numbers` is the one maker of these numbers and it yields a
+    /// `u64`; Cranelift's `iconst` takes an `i64`. The top bit is clear, so both hold
+    /// the same number. A second derivation spelled at a call site is how `D2`'s
+    /// single authority would be undone at the bridge rather than at the source.
     ///
     /// ⚠ It is deliberately spelled once, so there is exactly one `as i64` to
     /// review and exactly one to get wrong.

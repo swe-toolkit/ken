@@ -2753,8 +2753,8 @@ mod tests {
         nested_resource_bracket, nodes_of_shape, substrate_case, substrate_constructor, trap, unit,
     };
     use super::super::semantic_ir::{
-        build_semantic_plane, DenseRange, RuntimeExprShape, SemanticAtomKind,
-        SemanticOperandElement, SemanticOwner, SemanticSourceKind,
+        build_semantic_plane, name_numbers, DenseRange, Name, RuntimeExprShape,
+        SemanticAtomKind, SemanticOperandElement, SemanticOwner, SemanticSourceKind,
     };
 
 
@@ -3433,6 +3433,7 @@ mod tests {
         )
         .unwrap();
         reordered.install_bool_constructor_inventory(reordered_bool_roles);
+        reordered.number_names(None).unwrap();
         assert_eq!(reordered, plan.semantic);
 
         let mut changed_frames = plan.nodes.clone();
@@ -3467,6 +3468,7 @@ mod tests {
         )
         .unwrap();
         changed.install_bool_constructor_inventory(changed_bool_roles);
+        changed.number_names(None).unwrap();
         assert_eq!(
             changed, plan.semantic,
             "dynamic activation state changed semantic programs or bodies"
@@ -4049,9 +4051,8 @@ mod tests {
     /// bytes are equal have equal `content` spans.
     /// **CLAIMED:** a producer and an eliminator at *different occurrences*
     /// derive the *same* artifact-static identity for the same spelling.
-    /// **THE GAP:** the identity must be a function of the span alone — which
-    /// is why `pack_identity` is the sole encoding and why the newtypes wrap the
-    /// span rather than carrying any second field.
+    /// **THE GAP:** the identity must be a function of the span alone. The plane
+    /// keeps the numbers by span, and refuses two spellings with one number.
     ///
     /// ⛔ **The non-vacuity guard is the load-bearing half of this test.** A
     /// fixture in which no spelling repeats satisfies the canonicalization
@@ -4203,61 +4204,86 @@ mod tests {
         );
     }
 
-    /// `RT-FNSPLIT-C1` `D1` — the one identity ABI encoding is injective and
-    /// reserves zero.
+    /// The number of a constructor or a field is cut out of the digest of its name.
     ///
-    /// ⚠ `start = 0, len = 0` is a **legitimate** identity (the empty name at
-    /// offset zero), which is the entire reason the encoding adds one. Without
-    /// the `+1` that identity would encode as `0` and be indistinguishable from
-    /// uninitialized ABI memory.
+    /// Promise class: normative compatibility vector. Objects that were compiled apart
+    /// compare these numbers, so another cut is another ABI.
     #[test]
-    fn boundary_c1_identity_abi_word_round_trips_and_reserves_zero() {
-        // Promise class: normative compatibility vector — the encoding is the
-        // contract between the planner and the carrier's emitted ABI.
-        for (start, len) in [
-            (0u32, 0u32),
-            (0, 1),
-            (1, 0),
-            (7, 3),
-            (u32::MAX, u32::MAX - 1),
-        ] {
-            let span = DenseRange { start, len };
-            let packed = ConstructorIdentity(span).tag_abi_word().unwrap();
-            assert_ne!(packed, 0, "({start},{len}) encoded as the invalid sentinel");
+    fn a_number_is_the_first_eight_octets_of_the_digest_without_the_top_bit() {
+        let mut digest = [0xff; 32];
+        digest[..8].copy_from_slice(&[0x81, 2, 3, 4, 5, 6, 7, 8]);
+        let field = [&[0, 0, 0, 0, 0, 0, 0, 9][..], &[0xff; 24]].concat();
+        let names = [
+            (Name::Constructor("one"), digest),
+            (Name::Field("one"), field.try_into().unwrap()),
+        ];
+        let expected = [
+            (Name::Constructor("one"), 0x0102_0304_0506_0708),
+            (Name::Field("one"), 9),
+        ];
+        assert_eq!(name_numbers(names).unwrap(), BTreeMap::from(expected));
+    }
+
+    /// The two digests that no name may have. A made-up digest stands for each: no name
+    /// with such a hash is known.
+    ///
+    /// Promise class: durable invariant. MEASURED: the answer to digests that differ
+    /// from an accepted one in the octets that the rule reads. CLAIMED: an object never
+    /// holds the number zero, and never one number for two names. GAP: none; the
+    /// planner has no other maker of numbers.
+    #[test]
+    fn a_number_of_zero_and_a_number_of_two_names_are_refused() {
+        let digest = |head: u8, last_read: u8, behind: u8| {
+            let mut digest = [behind; 32];
+            digest[..8].copy_from_slice(&[head, 0, 0, 0, 0, 0, 0, last_read]);
+            digest
+        };
+        let (one, two) = (Name::Constructor("one"), Name::Constructor("two"));
+        assert!(name_numbers([(one, digest(0, 1, 7))]).is_ok());
+        for zero in [digest(0, 0, 7), digest(0x80, 0, 7)] {
             assert_eq!(
-                super::super::semantic_ir::unpack_identity(packed).unwrap(),
-                span,
-                "({start},{len}) did not round trip"
+                name_numbers([(one, zero)]).unwrap_err(),
+                planner_capacity_error("the number of Constructor(\"one\") is zero")
             );
         }
+        assert!(name_numbers([(one, digest(0, 1, 7)), (two, digest(0, 2, 7))]).is_ok());
+        assert!(name_numbers([(one, digest(0, 1, 7)), (one, digest(0, 1, 7))]).is_ok());
+        for other in [two, Name::Field("one")] {
+            let same = [(one, digest(0, 1, 7)), (other, digest(0x80, 1, 8))];
+            assert_eq!(
+                name_numbers(same).unwrap_err(),
+                planner_capacity_error(format!("{one:?} and {other:?} have one number"))
+            );
+        }
+    }
 
-        // Both namespaces share the one encoding, so a field identity and a
-        // constructor identity over the same span agree numerically. That is
-        // intended: the separation is carried by the *type*, not by the number.
-        let span = DenseRange { start: 9, len: 4 };
-        assert_eq!(
-            ConstructorIdentity(span).tag_abi_word().unwrap(),
-            FieldIdentity(span).name_abi_word().unwrap()
-        );
-
-        assert_eq!(
-            super::super::semantic_ir::unpack_identity(0).unwrap_err(),
-            planner_error("semantic identity is the reserved invalid sentinel")
-        );
-
-        // ⭐ Capacity loudness. The `+1` that reserves zero costs exactly one
-        // encodable span at the very top of the range, and the refusal must be
-        // a loud capacity error rather than a wrap to the sentinel — a silent
-        // wrap would hand emitted code the "invalid" word for a valid symbol.
-        assert_eq!(
-            ConstructorIdentity(DenseRange {
-                start: u32::MAX,
-                len: u32::MAX
-            })
-            .tag_abi_word()
-            .unwrap_err(),
-            planner_capacity_error("semantic identity encoding exhausted")
-        );
+    /// A program of a package gives every constructor a digest. One without is refused,
+    /// and not numbered in another way: its object would agree only with itself.
+    ///
+    /// Promise class: durable invariant.
+    #[test]
+    fn a_constructor_without_a_digest_is_refused() {
+        let expr = nested_resource_bracket(3);
+        let plan = plan_static_transition_graph(&expr, &BTreeMap::new()).unwrap();
+        let catalog = plan.semantic.carrier_identity_catalog().unwrap();
+        let digests = catalog.iter().enumerate().map(|(at, (name, _))| {
+            let mut digest = [0; 32];
+            digest[7] = u8::try_from(at % 250).unwrap() + 1;
+            digest[6] = u8::try_from(at / 250).unwrap();
+            // No label's digest starts with two zero octets.
+            (name.clone(), digest)
+        });
+        let digests = digests.collect::<BTreeMap<_, _>>();
+        let mut plane = plan.semantic.clone();
+        plane.number_names(Some(&digests)).unwrap();
+        for (name, _) in catalog.iter().filter(|(name, _)| name.starts_with("ctor:")) {
+            let mut without = digests.clone();
+            without.remove(name);
+            assert_eq!(
+                plane.number_names(Some(&without)).unwrap_err(),
+                planner_error(format!("the package gives {name} no digest"))
+            );
+        }
     }
 
     #[test]

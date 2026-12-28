@@ -1,0 +1,57 @@
+//! What native code takes a constructor's number from.
+//!
+//! The number has to be the same in two objects that were compiled apart, so it is
+//! made from names alone: the package that declares the type, and the constructor's
+//! saved name (`spec/40-runtime/46-checked-core-package.md` section 1.3). A type of
+//! the prelude is one type in every package. `ken-runtime` cuts the number out of
+//! the digest and refuses two names with one number.
+
+use ken_runtime::ConstructorDigests;
+use sha2::{Digest, Sha256};
+
+use super::*;
+use crate::checked_core::CanonicalSink;
+use crate::saved_export::{is_of_prelude, saved_symbols};
+
+const KIND: &str = "KenConstructorIdentity";
+const VERSION: u64 = 0;
+
+/// The digests by the names that the constructors have in the runtime program, which
+/// `symbols` gives them.
+pub(super) fn constructor_digests(
+    package_identity: &StableSymbol,
+    env: &ElabEnv,
+    symbols: &BTreeMap<GlobalId, StableSymbol>,
+) -> Result<ConstructorDigests, CompilerDriverError> {
+    let saved = saved_symbols(env)?;
+    let mut digests = ConstructorDigests::new();
+    for decl in env.env.decls() {
+        let Decl::Inductive(family) = decl else {
+            continue;
+        };
+        for constructor in &family.constructors {
+            let missing = CompilerDriverError::MissingStableSymbol { id: constructor.id };
+            let (Some(symbol), Some(saved)) =
+                (symbols.get(&constructor.id), saved.get(&constructor.id))
+            else {
+                return Err(missing);
+            };
+            digests.insert(symbol.to_string(), constructor_digest(package_identity, saved));
+        }
+    }
+    Ok(digests)
+}
+
+fn constructor_digest(package_identity: &StableSymbol, saved: &StableSymbol) -> [u8; 32] {
+    let mut out = CanonicalSink::new();
+    out.str(KIND);
+    out.u64(VERSION);
+    if is_of_prelude(saved) {
+        out.str("prelude");
+    } else {
+        out.str("source");
+        package_identity.encode(&mut out);
+    }
+    saved.encode(&mut out);
+    Sha256::digest(out.finish()).into()
+}
