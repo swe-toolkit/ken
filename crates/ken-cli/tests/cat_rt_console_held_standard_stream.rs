@@ -296,27 +296,46 @@ fn a_description_tells_one_file_from_two_and_follows_its_size() {
     assert_eq!(said, format!("{grown}\n{output}\n"));
 }
 
-/// The rights of spec 38 §1.18.
+/// The object and the rights of each of the three streams (spec 38 §1.18).
 ///
-/// Promise class: normative compatibility vector. MEASURED: in both lanes, a write
-/// to held standard input and a read of held standard output and error, each on a
-/// descriptor that itself allows both, and the file afterwards. CLAIMED: the rights
-/// are those of the stream, whatever the descriptor allows. THE GAP: `setLength`,
-/// `sync` and a listing ask for rights that are absent here too, and are not called.
+/// Promise class: normative compatibility vector. MEASURED: in both lanes, with a
+/// file of its own behind each stream, the description of each beside what the
+/// system tells this test; then a write to held standard input and a read of held
+/// standard output and error, each on a descriptor that itself allows both, and the
+/// files afterwards. CLAIMED: the program holds the stream it chose, with the rights
+/// of that stream, whatever the descriptor allows. THE GAP: `setLength`, `sync` and
+/// a listing ask for rights that are absent here too, and are not called.
 #[test]
-fn a_held_stream_has_the_rights_of_its_stream() {
-    let (_folder, path) = letters();
-    let open = || File::options().read(true).write(true).open(&path).unwrap();
-    let said = both("write in read out describe out", || (open(), open()));
-    let file = described("file", &open());
-    // READ is 1, WRITE is 2 and METADATA is 32.
-    assert_eq!(
-        said,
-        format!("needs right 2, holds 33\nneeds right 1, holds 32\n{file}\n")
-    );
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), LETTERS);
-    let said = both("read err", || (Stdio::null(), Stdio::null()));
-    assert_eq!(said, "needs right 1, holds 32\n");
+fn each_held_stream_is_the_chosen_one_with_its_own_rights() {
+    const BEGUN: &str = "begun\n";
+    for (lane, mut command) in acting().lanes() {
+        let (folder, input) = letters();
+        let [output, errors] = ["output", "errors"].map(|name| folder.path().join(name));
+        std::fs::write(&output, "text for output\n").unwrap();
+        std::fs::write(&errors, BEGUN).unwrap();
+        // The program says what it finds on standard error, so it adds to that file.
+        let open = |path: &Path| File::options().read(true).append(true).open(path).unwrap();
+        let [is_errors, is_input, is_output] =
+            [&errors, &input, &output].map(|path| described("file", &open(path)));
+        let ran = command
+            .args("describe err describe in describe out write in read out read err".split(' '))
+            .stdin(open(&input))
+            .stdout(open(&output))
+            .stderr(open(&errors))
+            .status()
+            .unwrap();
+        let text = |path: &Path| std::fs::read_to_string(path).unwrap();
+        // READ is 1, WRITE is 2 and METADATA is 32.
+        let refused = "needs right 2, holds 33\nneeds right 1, holds 32\nneeds right 1, holds 32\n";
+        assert_eq!(
+            text(&errors),
+            format!("{BEGUN}{is_errors}\n{is_input}\n{is_output}\n{refused}"),
+            "{lane}"
+        );
+        assert_eq!(ran.code(), Some(0), "{lane}");
+        assert_eq!(text(&input), LETTERS, "{lane}");
+        assert_eq!(text(&output), "text for output\n", "{lane}");
+    }
 }
 
 /// A mapping of held standard input, which has no grant behind it.
