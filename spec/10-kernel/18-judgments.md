@@ -566,9 +566,15 @@ surface `Axiom` expressions. Idiomatic Ken adds **no** postulates; classical
 axioms, if used, appear here and are visible (`16 §1.3` — Ω is
 intuitionistic, excluded middle is not assumed).
 
-Literals are not listed. An entry for an opaque primitive type stands for
-its values too. A literal at a data type adds no assumption: the constructor
-applied to literals has the same type and can replace it.
+Literals are not listed. The entry for an opaque primitive type `N : Type ℓ`
+is the assumption that `N` is a type and that it has values. It means this
+whether or not `Σ` holds a literal at `N`: one may be declared at any time,
+and the report does not change. The entry for a postulated type assumes no
+value of it, and §4.2 admits no literal there. A literal at a data type adds
+nothing to these entries. The type of each argument of its constructor is an
+opaque primitive type, so a value of it is assumed already. The constructor
+applied to such values has the same type as the literal and can replace it
+in every derivation, since a literal at a data type has no reduction.
 
 For a checked certificate `p`, `postulates_reachable(env,p)` traverses
 its core term and the transitive δ-closure of referenced **transparent**
