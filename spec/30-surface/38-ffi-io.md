@@ -1093,6 +1093,13 @@ otherwise. It is total: its result is `Bool`, not `Result IOError Bool`. This
 states the already-shipped Console operation, not a new operation or a new
 capability.
 
+At process startup, both lanes leave open standard streams as they are and
+replace each closed descriptor among 0, 1 and 2 with `/dev/null` opened for
+reading and writing. This happens before obtaining the working directory or
+opening any capability root. If native startup cannot make the replacement,
+it exits with status 1 before running the Ken program. A positive
+`ConsoleOp.Read` on standard input replaced this way answers `Eof`.
+
 The signal posture depends on the executable path. In `ken run`, the CLI parent
 re-executes a worker child, and the Ken program runs in the worker. Rust's
 startup ignores SIGPIPE before `main` in both parent and worker. Rust's
@@ -1103,10 +1110,9 @@ caught signal 33 in the threaded worker is glibc's reservation, not a
 Ken-established disposition or public signal contract. The fatal re-raise
 paths terminate the process; they leave no live edge state for a child.
 
-Ignoring SIGPIPE allows a closed stdout to reach the existing
-`IOError.BrokenPipe` result path, rather than terminating the program by
-SIGPIPE. Both `ken run` and the C-started artifact have their own tested
-closed-stdout path. C startup leaves the inherited signal mask unchanged.
+Ignoring SIGPIPE allows a write to a stdout pipe whose reader has gone to
+reach the existing `IOError.BrokenPipe` result path, rather than terminating
+the program by SIGPIPE. C startup leaves the inherited signal mask unchanged.
 A native program may add blocks while a signal claim is live; release
 removes only the blocks that claim added (§1.16.7; [claim owner]). The
 claim keeps the inherited dispositions for the five claimable signals.
@@ -3895,6 +3901,70 @@ carry no `Cap` argument; the `System` label uses that existing carrier
 without extending `AmbientOp` or granting filesystem authority. The label
 shows that a program asks for a system fact, not what the program does with
 the answer. Neither the operation nor its reply grants a capability.
+
+### 1.18 Holding a standard stream
+
+`Capability.System.Resource` exports `withStandardStream` beside
+`withResource`:
+
+```text
+proc withStandardStream (a : Auth) (e : Type) (r : Type) (stream : ConsoleStream)
+    (body : Resource ResourceKind.FsHandle → HostIO a (ResourceBodyResult e r))
+  : HostIO a (Result IOError (ResourceBracketResult e r)) visits [Console, FS]
+```
+
+The stream selects the current standard input, output, or error descriptor.
+The bracket acquires an `FsHandle` by duplicating that descriptor, with
+close-on-exec set and a descriptor number of at least 3. It opens no path.
+If duplication fails, acquisition returns `Err` with the system error
+mapped to `IOError`; the body is not called. On success the bracket uses
+the existing body and release outcomes of `ResourceBracketResult`.
+Release closes only the duplicate and leaves the original stream open.
+A stream that was closed at startup is already `/dev/null` (§1.10); the
+bracket does not return a special closed-stream error for it.
+
+| Stream | Handle rights |
+|---|---|
+| `ConsoleStream.Stdin` | Read and metadata |
+| `ConsoleStream.Stdout`, `ConsoleStream.Stderr` | Metadata only |
+
+The bracket takes no `Cap` argument. The rights are independent of the
+program's FS authority: `ANone` suffices. The handle has no originating
+grant, so revoking an FS grant does not end it. There is no write or
+directory-enumeration right. An otherwise valid `writeAt` on held standard
+input or `readAt` on held standard output or error returns
+`ResourceError.RightNotHeld`. A writable mapping is not allowed. Read-only
+mapping uses the ordinary read right (§1.9) without adding a grant.
+
+`resourceMetadata` describes the held object at the time of each call,
+including its current size, device and inode where supplied by the existing
+metadata contract. It does not report a kind inferred from the stream's
+name. `readAt` and `readRange` use their ordinary positioned-read semantics.
+`ConsoleOp.Read` on standard input reads from the stream's current position;
+`readAt` does not move that position. It may read earlier octets of the
+same open file, including octets the parent has already read. It cannot
+open another file and does not add a seek operation.
+
+For a positive, otherwise valid `readAt` request at offset zero on held
+standard input, the Linux results below use the existing `FileKind` and
+`ResourceError` families. The read column describes an actual transfer
+attempt, not a zero-length short circuit. An error in that column is the
+payload of `Err`.
+
+| Standard input object | Metadata kind | Read at offset zero |
+|---|---|---|
+| Readable regular file | `KFile` | Octets starting at zero, or end if empty |
+| Pipe | `KFifo` | `ResourceHostIO (IOError.Other 29)` (`ESPIPE`, illegal seek) |
+| Terminal | `KCharDevice` | `ResourceHostIO (IOError.Other 29)` (`ESPIPE`) |
+| Socket | `KSocket` | `ResourceHostIO (IOError.Other 29)` (`ESPIPE`) |
+| `/dev/null`, including a replacement for closed input | `KCharDevice` | End |
+| Directory | `KDirectory` | `ResourceHostIO IOError.IsDirectory` (`EISDIR`) |
+| Regular file open only for writing | `KFile` | `ResourceHostIO (IOError.Other 9)` (`EBADF`) |
+
+`FsOpenStandardStream` (`0x0318`) is the host operation, with label `FS`.
+The checked operation is the last, private constructor of `FSOp`; it carries
+one `ConsoleStream` and no `Cap`. The bracket's row is `[Console, FS]`
+(§36 §2.1); neither the operation nor the bracket adds a `ConsoleOp` case.
 
 ## 2. The FFI surface — the `foreign` declaration
 

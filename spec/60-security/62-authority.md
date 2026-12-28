@@ -59,6 +59,9 @@ anywhere. A computation can act on the world *only* with an authority it was
 is, by its type, **inert** — it can compute, nothing else. This is the
 structural precondition for every authority claim below.
 
+The caller passes a standard stream to the program, and the handle from
+`withStandardStream` (`38 §1.18`) has neither a path nor a write right.
+
 **This is the L5 capability-passing translation (`36 §2.5`), not a new gate.** A
 function of row `ρ` elaborates to take one `Cap E` parameter per **un-handled**
 effect `E ∈ ρ_open` as a leading argument; a `perform_E op` is well-formed
