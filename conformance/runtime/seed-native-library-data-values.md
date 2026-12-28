@@ -1,17 +1,16 @@
 # Native library data values — seed cases
 
 Format: `../README.md`.
-Spec: `spec/40-runtime/49-library-artifact-contract.md` §§2–7.4;
-`spec/40-runtime/47-erasure-runtime-ir.md` §1.
+Spec: Chapter 49 §§2–7.4 and Chapter 47 §1 at exact text tip
+`07905719c872c5770be5e39e0c7ea685baa2c1ab`.
 
 ## Scope and evidence boundary
 
-This seed covers the data-value cases in Chapter 49 §7.4, §4.2 erasure,
-the `Float` shape refusal, the constructor-number control, the constructor
-order discriminator and its neighboring refusals, and the companion-version
-transition. The companion version is 2; it selects `ken-library-static-v1`.
-Companion versions 0 and 1 are refused.
-The native-name scheme remains version 1; it is a separate field.
+This seed covers Chapter 49 §7.4 data values, §4.2 erasure, the `Float`
+shape and version refusals, constructor identity and order, canonical type
+and companion inputs, and native-name scheme 1. The companion version is 2;
+it selects `ken-library-static-v1`. Versions 0 and 1 are refused. The
+saved-export format remains v0.
 
 The companion-version expectations follow the Architect's exact approved
 version-2 passages in `evt_6tv2n9r6bnjnm`. These are contract expectations,
@@ -269,10 +268,87 @@ beyond the stated Chapter 49 observations.
 - why: the refusal cases distinguish stale or mismatched inputs; they do
   not freeze a provider's source order across a coherent rebuild.
 
+## Canonical identity and type-shape inputs
+
+### runtime/native-library/data-values-native-name-scheme-v1
+
+- promise class: normative compatibility vector.
+- spec: §49 §§2, 3, 6.
+- given: use a fixed v2 library fixture with one `Int → Int` export. Derive
+  the expected native name independently from §3's complete preimage,
+  including name-scheme version 1 and profile `ken-library-static-v1`. For
+  the negative, replace only the recorded name with scheme 0 and recompute
+  the companion hash and request pin.
+- expect: the recorded name is `ken_lib_v1_` plus 64 lowercase hex digits;
+  the consumer accepts the independently derived name. The pinned scheme-0
+  variant is refused at step 6 as an export-binding mismatch.
+- why: companion version 2, profile version 1, and name-scheme version 1
+  identify different parts of the contract.
+
+### runtime/native-library/data-values-type-table-canonical-order
+
+- promise class: normative compatibility vector.
+- spec: §49 §§2.2, 6.
+- given: construct a malformed v2 companion with two type-table entries
+  sharing one public name but carrying distinct saved symbols. Use the
+  canonical hash and pin computed after sorting by public-name bytes, then
+  by the byte order of canonical symbol encodings. Present the entries in
+  both orders; include a unique-name control with all other fields valid.
+- expect: both permutations pass step 1 using the same companion hash. Each
+  duplicate-name table refuses at step 4 as invalid; the unique-name control
+  is accepted.
+- why: the hash has a deterministic tie-break before step 4 rejects duplicate
+  public names.
+
+### runtime/native-library/data-values-type-shape-counts-support-families
+
+- promise class: normative compatibility vector.
+- spec: §49 §3.1; §46 §1.3.
+- given: export `Vec Int n` from a family with type parameter `A` and an
+  `Int` index `n`. Its saved `data` group contains a generated support family
+  for `A`. Supply the
+  independently computed type string for that family reach, including the
+  support family. Pair it with a valid companion whose type string omits
+  that declaration; refresh each envelope hash and pin.
+- expect: accept the correctly counted shape. Refuse the omitted-support
+  variant at step 4 as a type-shape mismatch.
+- why: generated support families are declarations in the reached set.
+
+### runtime/native-library/data-values-type-shape-does-not-count-literal
+
+- promise class: normative compatibility vector.
+- spec: §49 §3.1; §46 §1.3.
+- given: use `Vec Int 0` where `Nil`'s constructor target index contains
+  the literal `0` and the saved export has its literal-table entry. Supply
+  the independently computed type string whose reached declarations include
+  the constructor payload, with the literal represented by its saved symbol
+  and not as another declaration. Pair it with a companion whose type string
+  adds the literal as a separate declaration; refresh each hash and pin.
+- expect: accept the correctly computed shape. Refuse the literal-counted
+  variant at step 4 as a type-shape mismatch.
+- why: literals occur in declaration payloads but are not declarations in
+  the type-shape reach count.
+
+### runtime/native-library/data-values-type-shape-excludes-export-body
+
+- promise class: durable invariant.
+- spec: §49 §3.1; §46 §1.3.
+- given: build two v2 versions of one package with the same exported
+  `Vec Int n` type and saved family declarations, but different function
+  bodies. One body reaches an additional helper not reachable from `Vec`.
+  Derive each type string from the family reach; keep each companion and pin
+  valid.
+- expect: both type strings are identical, and both imports pass step 4.
+- why: the type-shape reach begins at the family, not at the exported
+  function body.
+
 ## Provenance
 
 Clean-room provenance is first-party: the Steward's frame
-`docs/program/issues/SPEC-NATIVE-LIBRARY-DATA-VALUES.md`, the exact text
-`01baae6d2e48b9fbe8b6ca12d7c380b549dd4424`, Architect ruling
-`evt_6tv2n9r6bnjnm`, and Chapter 49's own acceptance observations. No external
-references, `local/refs`, or copyleft material were consulted.
+`docs/program/issues/SPEC-NATIVE-LIBRARY-DATA-VALUES.md`, the version-2 text
+at `07905719c872c5770be5e39e0c7ea685baa2c1ab` on approved fixity base
+`067b22652f76cbf4e900c7505a9760c878416cf0`, and Architect rulings
+`evt_6tv2n9r6bnjnm` and `evt_34w5wz2d3cph6`. Original seed commit
+`b6de816a03d86bc8e9802cdae9c6e8f758f5afd2` replays unchanged in `079`; this
+review adds the canonical-input cases. No external references, `local/refs`,
+or copyleft material were consulted.
