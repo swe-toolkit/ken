@@ -4,17 +4,22 @@
 //!
 //! A library carries its own copies of the helpers that read and write the
 //! activation's arenas. The arenas' layouts therefore belong to the identity,
-//! beside the services record and the native `Int`.
+//! beside the services record and the native `Int`. So does the record of a loop,
+//! which stands in the library's own frame and which the runtime support writes.
 
 use std::mem::{offset_of, size_of};
 
+use crate::activation_abi::{
+    KEN_REGION_CAPACITY_ALLOC, KEN_REGION_CAPACITY_BYTES, KEN_REGION_CAPACITY_LIMBS,
+};
 use crate::activation_services::{
     ActivationServiceField, UnitCallFrameField, ACTIVATION_SERVICES_BYTES, UNIT_CALL_FRAME_BYTES,
 };
 use crate::boundary_value::{
-    BoundaryClass, BoundaryTag, NodeField, RegionHeaderField, BOUNDARY_NODE_STRIDE,
-    BOUNDARY_REGION_HEADER_BYTES, BOUNDARY_TAG_BITS,
+    BoundaryClass, BoundaryTag, NodeField, RegionHeaderField, BOUNDARY_INT_REGION_LIMBS,
+    BOUNDARY_NODE_STRIDE, BOUNDARY_REGION_HEADER_BYTES, BOUNDARY_TAG_BITS,
 };
+use crate::loop_release::{LOOP_STATE_BYTES, LOOP_TRIGGERS};
 use crate::native_int::{
     NativeBigEntryV1, NativeIntArenaV1, NativeIntV1, NATIVE_INT_BIG_TAG_V1, NATIVE_INT_SMALL_TAG_V1,
 };
@@ -82,6 +87,14 @@ pub fn library_abi_facts() -> Vec<(String, u64)> {
         layout!(NativeBigEntryV1: next, slot, sign, len, limbs),
         size_of::<NativeBigEntryV1>() as u64,
     );
+    // A generated loop reserves this record, and the runtime writes all of it.
+    facts.push(("loop_state.bytes".to_string(), LOOP_STATE_BYTES as u64));
+    facts.extend(
+        LOOP_TRIGGERS
+            .iter()
+            .enumerate()
+            .map(|(row, (_, _, at))| (format!("loop_state.trigger{row}"), *at as u64)),
+    );
     facts.push((
         "boundary_tag_bits".to_string(),
         u64::from(BOUNDARY_TAG_BITS),
@@ -98,6 +111,16 @@ pub fn library_abi_facts() -> Vec<(String, u64)> {
     );
     facts.push(("native_int_tag.small".to_string(), NATIVE_INT_SMALL_TAG_V1));
     facts.push(("native_int_tag.big".to_string(), NATIVE_INT_BIG_TAG_V1));
+    // Numbers that generated code hands to the runtime support.
+    facts.extend(
+        [
+            ("int_marker.region_limbs", BOUNDARY_INT_REGION_LIMBS),
+            ("region_capacity.alloc", KEN_REGION_CAPACITY_ALLOC),
+            ("region_capacity.limbs", KEN_REGION_CAPACITY_LIMBS),
+            ("region_capacity.bytes", KEN_REGION_CAPACITY_BYTES),
+        ]
+        .map(|(name, value)| (name.to_string(), value)),
+    );
     facts
 }
 
@@ -117,6 +140,7 @@ mod tests {
             .map(|(name, _)| name)
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(names.len(), facts.len());
+        assert!(facts.contains(&("loop_state.bytes".to_string(), LOOP_STATE_BYTES as u64)));
         for record in [
             "services",
             "unit_call_frame",
