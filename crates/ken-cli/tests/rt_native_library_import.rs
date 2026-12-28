@@ -706,6 +706,7 @@ theorem f_adds (n : Int) : Equal Int (f n) (add_int n one) = Refl
             .output()
             .unwrap();
         let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{error}");
         assert!(error.contains(refusal), "{error}");
     }
 }
@@ -749,7 +750,10 @@ struct Companion {
     head: Vec<u8>,
     exports: Vec<Export>,
     archive_digest: Vec<u8>,
-    /// Everything after the archive's digest.
+    runtime_support_abi: String,
+    target_abi: Vec<u8>,
+    imports: Vec<String>,
+    /// Everything after the import set.
     tail: Vec<u8>,
 }
 
@@ -819,6 +823,9 @@ impl Companion {
             head,
             exports,
             archive_digest: reader.raw(32).to_vec(),
+            runtime_support_abi: reader.text(),
+            target_abi: reader.raw(32).to_vec(),
+            imports: (0..reader.number()).map(|_| reader.text()).collect(),
             tail: reader.0.to_vec(),
         }
     }
@@ -834,6 +841,10 @@ impl Companion {
             out.extend(&export.saved_export_digest);
         }
         out.extend(&self.archive_digest);
+        put(&mut out, &self.runtime_support_abi);
+        out.extend(&self.target_abi);
+        out.extend((self.imports.len() as u64).to_be_bytes());
+        self.imports.iter().for_each(|name| put(&mut out, name));
         out.extend(&self.tail);
         let hash = Sha256::digest(&out);
         out.extend(hash);
@@ -981,6 +992,42 @@ pub fn f (n : Int) : Int = kept n trusted
     companion.exports[0].native_name = format!("ken_lib_v0_{}", "0".repeat(64));
     other.rewrite(&companion);
     refused(&other, &["export binding"]);
+}
+
+/// Step 6 of section 6 for the three fields that say what the library was built for.
+/// Each companion is well formed, the request expects it, and all else in it is true.
+#[test]
+fn a_library_built_for_something_else_is_refused() {
+    let built = library();
+    let built_for = |reason: &str, change: &dyn Fn(&mut Companion)| {
+        let mut other = library();
+        assert_eq!(other.hash, built.hash);
+        let mut companion = other.companion();
+        change(&mut companion);
+        other.rewrite(&companion);
+        assert_ne!(other.hash, built.hash);
+        refused(&other, &["export binding", reason]);
+    };
+    built_for("the library is for another target", &|companion| {
+        companion.target_abi[31] ^= 1;
+    });
+    built_for("the library is for another runtime support", &|companion| {
+        let digest = companion.runtime_support_abi.pop().unwrap();
+        companion
+            .runtime_support_abi
+            .push(if digest == '0' { '1' } else { '0' });
+    });
+    let imports = "the import set is not that of the profile";
+    // The archive's symbols are compared with the profile and not with this field.
+    built_for(imports, &|companion| {
+        let at = companion.imports.iter().position(|name| name == "malloc");
+        companion.imports.remove(at.unwrap());
+    });
+    built_for(imports, &|companion| {
+        let name = "ken_host_dispatch_v1".to_string();
+        let at = companion.imports.binary_search(&name).unwrap_err();
+        companion.imports.insert(at, name);
+    });
 }
 
 fn saved_export(source: &Path, name: &str) -> Vec<u8> {
