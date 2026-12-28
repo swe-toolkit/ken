@@ -2293,6 +2293,33 @@ mod tests {
         assert!(get_request(&mut truncated).is_err());
     }
 
+    /// Promise class: normative compatibility vector. MEASURED: the octets of the
+    /// request for each stream, both ways, and that a request without a stream
+    /// octet or with another one is refused. CLAIMED: the
+    /// trace names the stream that was asked for, with append-only tag 84. THE GAP:
+    /// this is the request codec, not the native call.
+    #[test]
+    fn opening_a_standard_stream_has_tag_eighty_four_and_names_the_stream() {
+        for (stream, octet) in [
+            (ConsoleStreamV1::Stdin, 0),
+            (ConsoleStreamV1::Stdout, 1),
+            (ConsoleStreamV1::Stderr, 2),
+        ] {
+            let request = CanonicalRequestV1::FsOpenStandardStream { stream };
+            let expected = [84, octet];
+            let mut encoded = Vec::new();
+            put_request(&mut encoded, &request).unwrap();
+            assert_eq!(encoded, expected);
+            let mut cursor = Cursor { bytes: &expected, position: 0 };
+            assert_eq!(get_request(&mut cursor).unwrap(), request);
+            assert_eq!(cursor.position, expected.len());
+        }
+        for refused in [&[84][..], &[84, 3], &[84, u8::MAX]] {
+            let mut cursor = Cursor { bytes: refused, position: 0 };
+            assert!(get_request(&mut cursor).is_err(), "{refused:?}");
+        }
+    }
+
     /// Promise class: normative compatibility vector. MEASURED: each of the
     /// three trace-wire address family bytes equals its separately authored
     /// catalog binding. CLAIMED: trace and native ABI agree on family tags.
