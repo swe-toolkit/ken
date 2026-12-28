@@ -589,22 +589,34 @@ fn a_held_stream_is_no_folder() {
     }
 }
 
-/// The row of the bracket (spec 36 §2.1).
+/// The row of the bracket (spec 36 §2.1), and where its name comes from.
 ///
 /// Promise class: durable invariant. MEASURED: `ken check` of a caller that declares
-/// both labels, and of the same caller with either label alone. CLAIMED: a reader of
-/// a program's row sees that it looks at a standard stream. THE GAP: one caller.
+/// both labels, of the same caller with either label alone, and of the same without
+/// the import of the bracket: which are refused, and what each refusal names. CLAIMED:
+/// a reader of a program's row sees that it looks at a standard stream, and the
+/// bracket is no name of the prelude. THE GAP: one caller.
 #[test]
 fn a_caller_names_both_effects() {
     // Inside the checkout, so the caller resolves the catalog.
     let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    for (row, accepted) in [("Console, FS", true), ("FS", false), ("Console", false)] {
+    let bracket = ", withStandardStream";
+    for (row, import, refusal) in [
+        ("Console, FS", bracket, None),
+        ("FS", bracket, Some("EffectEscapes in 'caller': Console ")),
+        ("Console", bracket, Some("EffectEscapes in 'caller': FS ")),
+        (
+            "Console, FS",
+            "",
+            Some("UnboundName { name: \"withStandardStream\""),
+        ),
+    ] {
         let source = folder.path().join("caller.ken");
         let text = format!(
             "program capabilities FS ANone\n\n\
              import Capability.Process.Exit (host_bind, host_pure)\n\n\
              import Capability.System.Resource\n  \
-             (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withStandardStream)\n\n\
+             (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult{import})\n\n\
              const Held : Type = Result IOError (ResourceBracketResult Unit Unit)\n\n\
              proc caller : HostIO ANone Held visits [{row}] =\n  \
              withStandardStream ANone Unit Unit ConsoleStream.Stdin\n    \
@@ -622,8 +634,8 @@ fn a_caller_names_both_effects() {
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&checked.stderr);
-        assert_eq!(checked.status.success(), accepted, "[{row}]: {said}");
-        let escapes = said.contains("EffectEscapes in 'caller'");
-        assert_eq!(escapes, !accepted, "[{row}]: {said}");
+        let what = format!("[{row}]{import}: {said}");
+        assert_eq!(checked.status.success(), refusal.is_none(), "{what}");
+        assert!(said.contains(refusal.unwrap_or_default()), "{what}");
     }
 }
