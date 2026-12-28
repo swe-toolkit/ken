@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [SPEC-APPLICATION-STREAM-SERVICE-LIFECYCLE]
-blocks: []
+blocks: [CAT-COLLECTIONS-BALANCED-MAP]
 github: null
 origin: "L3b successor to the STREAM-SERVICE catalog child. docs/program/06-catalog-campaign.md, Client pair: kv_service persistence policy. CAT-PROTOCOL-ENCODING-RECORD-LOG origin: the Ergo slice that persists kv_service follows the package. Architect follow-up evt_19x5qrtjadhyk (spec 76 octet_code duplicates spec 73.1 octet_value). Steward-framed."
 ---
