@@ -277,6 +277,10 @@ claim with no conformance case is a claim no one can rely on
   `38 §1.12`: raw, complete and fresh link text; intermediate and final
   component behavior under both policies; the `FS` effect row; and the
   metadata-right boundary at dispatch.
+- `surface/ffi-io/seed-filesystem-link-creation.md` — RT-FS-MAKE-A-LINK
+  `38 §1.12`: raw symbolic-link text and scope, hard-link alias behavior,
+  no-replacement and path-suffix errors, exact create rights, and the two
+  HostOp identities.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.
