@@ -7,7 +7,7 @@ size: M
 tier: T2
 gate: architect
 depends_on: []
-blocks: []
+blocks: [APP-COREUTILS-TR-DROP-IN]
 github: null
 origin: "Parity slot (operator 2026-12-18, 2026-12-22: one landed tool to feature parity), after uname. Steward-framed 2026-12-27; GNU 9.7 measured the same day."
 ---
@@ -72,8 +72,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-1.** Rows for every case the script prints, in the interpreter: stdout,
   stderr and exit.
 - **AC-2.** Rows: a field that two reads split, and a line longer than one read.
-- **AC-3.** `cut -b1` answers for the first line of a pipe that stays open. 256 KiB
-  of short lines take no more memory than 64 KiB.
+- **AC-3.** `cut -b1` answers for the first line of a pipe that stays open. An input
+  of 80 KiB of short lines takes less than 56 KiB more memory than one of 24 KiB,
+  which is the difference of their sizes. The interpreter itself allocates a little for
+  each read, and a tool that keeps the input needs about 100 KiB more. An input of
+  256 KiB runs too near the time limit of a CI test.
 - **AC-4.** Mutations, each red on a named row: join two ranges that only touch;
   print a line without a delimiter under `-s`; end an unterminated last line
   without a newline.

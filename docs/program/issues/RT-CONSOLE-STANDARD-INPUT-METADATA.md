@@ -1,12 +1,12 @@
 ---
 id: RT-CONSOLE-STANDARD-INPUT-METADATA
 title: "A Ken program cannot learn whether its standard input is a file or a pipe, nor read it at an offset, so tail -f must give up a file that a shell opened for it. Two host operations on standard input: its metadata and a read at an offset"
-status: ready
+status: active
 owner: foundation
 size: M
 tier: T1
 gate: architect
-depends_on: [APP-COREUTILS-TAIL-DROP-IN]
+depends_on: [APP-COREUTILS-TAIL-DROP-IN, RT-NATIVE-CLOSED-STANDARD-STREAMS]
 blocks: []
 github: null
 origin: "ergo-implementer evt_2ec39988cs75k, APP-COREUTILS-TAIL-FOLLOW. Steward-framed 2026-12-27."

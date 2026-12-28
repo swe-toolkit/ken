@@ -1,13 +1,13 @@
 ---
 id: APP-COREUTILS-UNAME
 title: "The coreutils uname tool does not exist: print the name, release, version and machine of the system"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2
 gate: qa
 depends_on: [RT-HOST-FACTS-OF-THE-SYSTEM]
-blocks: []
+blocks: [APP-COREUTILS-NPROC]
 github: null
 origin: "Process slot (operator 2026-12-18), after realpath. Steward-framed 2026-12-27; GNU 9.7 measured the same day."
 ---

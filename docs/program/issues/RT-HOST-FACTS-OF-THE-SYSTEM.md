@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [RT-FS-TEXT-OF-A-LINK]
-blocks: [APP-COREUTILS-UNAME]
+blocks: [APP-COREUTILS-UNAME, APP-COREUTILS-NPROC]
 github: null
 origin: "Steward 2026-12-27, runway of the process slot in the coreutils cycle (operator 2026-12-18): every process tool that is left needs a fact that no operation gives."
 ---

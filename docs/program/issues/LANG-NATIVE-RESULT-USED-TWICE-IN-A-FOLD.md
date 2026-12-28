@@ -56,19 +56,28 @@ match leq_int (leaves t) 2 { True ↦ whole; False ↦ bytes_concat whole b" (lo
   It builds with the fold written out in each arm, with the answer used in one arm
   only, and with a match that no second fold decides. Whether the cause is the
   same is not checked.
+- **A third program, with another code** (Adversary `evt_wxsftkyg6nj4`; programs and
+  `run.sh` in
+  `/workspaces/ken/tmp/adversary-scratch/depth-of-two-optional-children/`). `depth`
+  over `data T = Leaf | Node (Option T) (Option T)`, one more than the larger of the
+  two children's depths, is refused with E0079
+  `checked_computational_ih_call_mismatch`, "computational IH call slot/arity
+  binding is stale", also for a tree that a loop builds. The sum in place of the
+  larger, one optional child, `Node T T` and a list of children are equal. Whether
+  the cause is the same is not checked.
 - It was refused before UNION-25 too. It is never a wrong answer.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0.** Say whether `max-two` and `bound-once` have one cause, and take the
-  repair to the Architect before code. If they have two, `bound-once` comes back
-  to the Steward as a package of its own.
+- **AC-0.** Say whether `max-two`, `bound-once` and `depth` have one cause, and take
+  the repair to the Architect before code. One that has another cause comes back to
+  the Steward as a package of its own.
 - **AC-1.** `max-two` and the form with `add_int x (add_int x rest)` equal
   `ken run` for 0 to 3 arguments, and so does a node with three such children. The
-  four neighbours still do. With one cause, `bound-once` and
-  `bound-once-other-order` equal `ken run` too.
+  four neighbours still do. With one cause, `bound-once`,
+  `bound-once-other-order`, `depth` and `one-answer-twice` equal `ken run` too.
 - **AC-2.** The recursive result is computed once for each child: a row counts the
   work, or shows the time for a tree 20 deep.
 - **AC-3.** The message prints the field that differs.

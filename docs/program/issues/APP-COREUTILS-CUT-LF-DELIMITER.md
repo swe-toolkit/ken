@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CUT-LF-DELIMITER
 title: "examples/cut accepts LF as its delimiter and prints every line unchanged, exit 0, where LC_ALL=C cut prints the selected lines. Refuse an LF delimiter with exit 2"
-status: active
+status: closed
 owner: ergo
 size: S
 tier: T2
@@ -13,6 +13,10 @@ origin: "Adversary evt_55wngqq84b56e on APP-COREUTILS-TAIL-CUT 2cd119ee7 (silent
 ---
 
 # cut: refuse an LF delimiter
+
+**Closed without landing (Steward, 2026-12-28).** `APP-COREUTILS-CUT-DROP-IN` takes
+its place: `cut` answers as GNU does, so with an LF delimiter the fields are the
+lines of the whole input. The refusal asked for here is withdrawn.
 
 ## Objective
 
