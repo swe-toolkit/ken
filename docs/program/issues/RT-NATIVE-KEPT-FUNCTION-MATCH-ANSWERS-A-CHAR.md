@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-KEPT-FUNCTION-MATCH-ANSWERS-A-CHAR
 title: "A native build refuses a program that built before, because a match that answers a Char or a record with a proof counts as one that native code cannot take"
-status: ready
+status: active
 owner: verify
 size: S
 tier: T1
