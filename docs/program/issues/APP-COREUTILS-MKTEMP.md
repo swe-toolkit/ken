@@ -73,6 +73,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   with the stated error when the bound is reached.
 - **AC-4.** One native build is tried with `mktemp aXXXX`. The handoff gives the
   first refusal, or that it builds, or that it did not finish and the time.
+  Beside it, the pages of `readlink` and `realpath` no longer say "does not build
+  natively": both build once `RT-NATIVE-READLINK-LINK-TEXT` has landed.
 - **AC-5.** Mutations, each red on a named row and green on restore: a taken name
   is overwritten; the file is left behind after a write error; the first run of X's
   is replaced. CI is green.

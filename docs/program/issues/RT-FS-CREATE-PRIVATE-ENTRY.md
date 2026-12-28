@@ -1,13 +1,13 @@
 ---
 id: RT-FS-CREATE-PRIVATE-ENTRY
 title: "A Ken program cannot make a file or a directory that only its owner can open: every new file starts as 0666 and every new directory as 0777, less the umask"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T1
 gate: architect
 depends_on: [RT-FS-MAKE-A-LINK]
-blocks: [APP-COREUTILS-MKTEMP]
+blocks: [APP-COREUTILS-MKTEMP, RT-FS-SET-TIMES]
 github: null
 origin: "Steward 2026-12-28 (coreutils cycle; filesystem slot): mktemp needs it. The practical text tools that are left need GNU's source or bitwise integer operations. L3b, as the first half of mktemp."
 ---
@@ -28,7 +28,8 @@ directory that has mode 0700, less the umask, in `ken run` and natively.
 - **`change_mode` afterwards is not enough.** Between the two calls another user can
   open the file, and keeps the open file after the change.
 - **Who needs it:** `mktemp`, the next tool of the filesystem slot. Later, a tool
-  that writes a new file beside an old one, such as `sort -o` or `cp`, can use it too.
+  that writes a new file beside an old one, such as `sort -o` or `cp`, can use it
+  too.
 - **The model to follow:** `RT-FS-MAKE-A-LINK`, the last work of this kind, with the
   list of places that the compiler does not point out.
 

@@ -1,7 +1,7 @@
 ---
 id: KERNEL-ADMISSION-COPIES-TERMS
 title: "The kernel spends three quarters of its checking time on copying and freeing terms: every ken check, ken run and native build pays for it"
-status: active
+status: merged
 owner: foundation
 size: M
 tier: T1

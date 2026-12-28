@@ -16,8 +16,7 @@ origin: "verify-implementer evt_54rvqkszwqr7c (section 4) and Architect evt_ewnc
 
 ## Objective
 
-The ordinary program below builds natively and equals `ken run`, and the native build
-of the whole `readlink` ends.
+The ordinary program below builds natively and equals `ken run`.
 
 ```ken
 proc pick (args : List Bytes) : HostIO AFull Body visits [FS, Console] =
@@ -38,8 +37,8 @@ proc pick (args : List Bytes) : HostIO AFull Body visits [FS, Console] =
 | `a2`, with the rule of the `readlink` package on | 1.2 MB | 182 KB |
 | `a0`, a bracket in the arm beside | builds | refused with that rule on |
 | a chain of five two-case steps | 1.8 MB | 0.23 MB |
-| `v2`, `readlink` resolving the whole path | no end in 1,060 s | builds |
-| the whole `readlink` | refused | about 420 s, 30 of 30 equal |
+| the whole `readlink`, with the rule of its package | builds in 104 s, 7.8 MB | about 420 s |
+| `v2`, only its part that follows links | refused after 972 s, N0002: one function is too large | builds |
 | `rp32`, `realpath` | builds; its `walk` has 131,620 instructions | no end in 500 s; 922,446 |
 
 - **Cause.** On the host route a choice between plain steps is no reason to perform a
@@ -55,6 +54,10 @@ proc pick (args : List Bytes) : HostIO AFull Body visits [FS, Console] =
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
+- No known tool is stopped by `v2` (verify-implementer, `evt_1s2m5qy0m57bq`).
+  `readlink` has the same `walk` and builds; the reason is not known. `v2` is a
+  measurement here, not a condition.
+
 ## AC-0 (Architect), before code
 
 - When is the outer bind performed, if something in its scrutinee will be?
@@ -65,8 +68,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - **AC-1.** `e1` and `c1` build and equal `ken run`, for each arm, with standard
   output normal and full. `a0` and `a2` still build.
-- **AC-2.** `readlink` builds natively and equals `ken run` in the rows of its
-  package. The time is stated.
+- **AC-2.** `readlink` still builds and equals `ken run` in the rows of its package.
+  Its size does not grow by more than a tenth. The result of `v2` is stated.
 - **AC-3.** The largest function of `rp32` does not grow by more than a tenth, and no
   program of the scan is lost or changes its answer.
 - **Mutation.** The rule of today turns `e1` red. CI is green.
@@ -74,7 +77,7 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 ## Stop
 
 - A repair of `e1` that keeps `rp32` needs another plan for the whole function. Land
-  `e1` without `v2`, if the Architect agrees, and report the rest.
+  `e1` alone, if the Architect agrees, and report the rest.
 
 Checks: 4 fired: the Architect built `e1` and `c1` with the switch. 6 fired: the
 random programs, not only the reduced ones, are the population for a lost program.

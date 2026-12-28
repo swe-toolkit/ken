@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-STUCK-MATCH-IN-AN-EQUATION-SIDE
 title: "ken run refuses to move a value along a proved equation when a side matches on a division by zero under another function's name, though native prints the answer"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
