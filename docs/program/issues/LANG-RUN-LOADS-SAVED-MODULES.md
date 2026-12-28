@@ -1,7 +1,7 @@
 ---
 id: LANG-RUN-LOADS-SAVED-MODULES
 title: "ken run checks every imported catalog module again from source before the program starts: 4.6 seconds for wc. Let it load saved modules as ken check does"
-status: ready
+status: active
 owner: language
 size: S
 tier: T1

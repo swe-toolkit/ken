@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-REALPATH-DOT-AFTER-A-MISSING-NAME
 title: "realpath -s refuses missing/./x, which GNU prints as missing/x"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2
