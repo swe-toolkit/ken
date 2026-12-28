@@ -6,16 +6,20 @@
 //! "UnsupportedRouteEdge", depending only on where the program made the choice.
 //! There it is now performed where it stands (Architect `evt_7ywbvdve241v9`).
 //!
-//! Promise class: durable invariant. The interpreter is the oracle for a native
-//! program (`spec/40-runtime/45-native-backend.md` section 4). MEASURED: every
-//! program first gives its stated output under `ken run`; the native program
-//! then gives the same stdout, stderr and exit status for no, one and two
-//! operands, with standard output normal and full. Two programs are also
-//! compared by their ordered effects. CLAIMED: of a choice, exactly the chosen
-//! arm is performed, once; the other opens nothing; and a resource is released
-//! before the program goes on. THE GAP: the resource is a buffer and the step a
-//! write to the console. `a_choice_after_a_stored_step_stays_data` and the
-//! programs under `controls` were built before too.
+//! Promise class: durable invariant, but for one row. The interpreter is the
+//! oracle for a native program (`spec/40-runtime/45-native-backend.md` section 4).
+//! MEASURED, in each row that calls `assert_same`: the program first gives its
+//! stated output under `ken run`; the native program then gives the same stdout,
+//! stderr and exit status for no, one and two operands, with standard output
+//! normal and full. Two of these programs are also compared by their ordered
+//! effects. CLAIMED: of a choice, exactly the chosen arm is performed, once; the
+//! other opens nothing; and a resource is released before the program goes on.
+//! THE GAP: the resource is a buffer and the step a write to the console.
+//! `a_choice_after_a_stored_step_stays_data` and the programs under `controls`
+//! were built before too.
+//!
+//! The one row is `a_pipe_closed_beside_a_buffer_is_still_refused`, a transition
+//! sentinel. It says there what it measures and what retires it.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -158,6 +162,21 @@ impl Built {
         Self { folder, output }
     }
 
+    /// The path of the native program, which must have been built.
+    #[track_caller]
+    fn executable(&self) -> String {
+        assert!(self.output.status.success(), "{:?}", self.output);
+        let said = String::from_utf8(self.output.stdout.clone()).unwrap();
+        said.trim().to_string()
+    }
+
+    /// What `ken run` does with the program: see `run`.
+    fn interpret(&self, operands: &[&str], full: bool) -> (Option<i32>, String, String) {
+        let mut command = Command::new(KEN);
+        command.args(["run", "program.ken", "--"]);
+        self.run(command, operands, full)
+    }
+
     /// The exit status, stdout and stderr of a program that gets `operands`.
     fn run(
         &self,
@@ -193,13 +212,10 @@ const OPERANDS: [&[&str]; 3] = [&[], &["a"], &["a", "bc"]];
 #[track_caller]
 fn assert_same(source: &str, expected: [(&str, i32); 3]) {
     let built = Built::new(source);
-    assert!(built.output.status.success(), "{:?}", built.output);
-    let executable = String::from_utf8(built.output.stdout.clone()).unwrap();
+    let executable = built.executable();
     for (operands, (stdout, full)) in OPERANDS.into_iter().zip(expected) {
         for to_full in [false, true] {
-            let mut command = Command::new(KEN);
-            command.args(["run", "program.ken", "--"]);
-            let interpreted = built.run(command, operands, to_full);
+            let interpreted = built.interpret(operands, to_full);
             let (code, said) = if to_full {
                 (full, "")
             } else {
@@ -210,16 +226,15 @@ fn assert_same(source: &str, expected: [(&str, i32); 3]) {
                 (Some(code), said),
                 "{operands:?}"
             );
-            let native = built.run(Command::new(executable.trim()), operands, to_full);
+            let native = built.run(Command::new(&executable), operands, to_full);
             assert_eq!(native, interpreted, "{operands:?}");
         }
     }
 }
 
-/// The build is refused with `reason` and leaves no file.
+/// The build of a program is refused with `reason` and leaves no file.
 #[track_caller]
-fn assert_refused(source: &str, reason: &str) {
-    let built = Built::new(source);
+fn assert_refused(built: &Built, reason: &str) {
     let said = String::from_utf8_lossy(&built.output.stderr);
     assert_eq!(built.output.status.code(), Some(1), "{said}");
     assert!(said.contains(reason), "{said}");
@@ -425,18 +440,37 @@ fn only_the_chosen_arm_opens_its_buffer() {
     assert_effects("rt-beside-twice-step", &source, &["a"], &[ConsoleWrite; 3]);
 }
 
-/// Another cause: here a step stored as data comes before the choice. The same
-/// program with a pure answer in place of the close is built.
+/// The limit of the rule: here a step that is stored as data comes before the
+/// choice, so the choice stays data, and the build is refused for another cause.
+///
+/// Promise class: transition sentinel. MEASURED: the native build refuses the
+/// program with the stated text, though `ken run` runs it to its end.
+/// With a pure answer in place of the close it is built, and both lanes end as
+/// `ken run` does with the close. CLAIMED: the choice between a buffer and the
+/// close is what native code refuses, and the program is a valid one. It stands
+/// here because its choice has the form that this file is about.
+///
+/// It is retired when a native build takes the program, whichever package does
+/// that: the row then becomes an ordinary comparison of both lanes. A refusal with
+/// another text is a change to look at, not a reason to retire it.
 #[test]
 fn a_pipe_closed_beside_a_buffer_is_still_refused() {
-    let reason = "plain Match branches declare different recursive body units";
-    assert_refused(PIPE_CLOSE, reason);
+    let ends = (Some(0), String::new(), String::new());
+    let refused = Built::new(PIPE_CLOSE);
+    assert_refused(
+        &refused,
+        "plain Match branches declare different recursive body units",
+    );
+    assert_eq!(refused.interpret(&[], false), ends);
+
     let (before, after) = PIPE_CLOSE
         .split_once("False ↦ close_pipe_read AFull pipe")
         .unwrap();
     let pure = "False ↦ host_pure AFull (Result ResourceError Unit) (Ok ResourceError Unit MkUnit)";
-    let built = Built::new(&format!("{before}{pure}{after}"));
-    assert!(built.output.status.success(), "{:?}", built.output);
+    let control = Built::new(&format!("{before}{pure}{after}"));
+    assert_eq!(control.interpret(&[], false), ends);
+    let native = Command::new(control.executable());
+    assert_eq!(control.run(native, &[], false), ends);
 }
 
 /// The same choice where it was built before.
