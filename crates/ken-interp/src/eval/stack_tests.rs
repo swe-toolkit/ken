@@ -154,8 +154,9 @@ fn comparing_million_cell_spines_fits_a_small_stated_stack() {
     });
 }
 
-/// MEASURED: `{:?}` of a 1M-cell spine on a 256 KiB stack, and the exact
-/// `{:?}` and `{:#?}` text of a one-cell spine. CLAIMED: printing a long
+/// MEASURED: `{:?}` of a 1M-cell spine on a 256 KiB stack, the exact
+/// `{:?}` and `{:#?}` text of a one-cell spine, and the `{:?}` text of a stuck
+/// match. CLAIMED: printing a long
 /// value does not recurse per cell, and keeps the derived layout in both
 /// modes. THE GAP: `{:#?}` indents by depth, so its output for a deep spine
 /// is quadratic in size; only its layout is checked, on the small value.
@@ -173,6 +174,13 @@ fn debug_printing_a_million_cell_spine_fits_a_small_stated_stack() {
         assert_eq!(
             format!("{small:#?}"),
             "Ctor {\n    id: g2,\n    args: [\n        Int(\n            0,\n        ),\n        Int(\n            3,\n        ),\n        Ctor {\n            id: g1,\n            args: [\n                Int(\n                    0,\n                ),\n            ],\n        },\n    ],\n}"
+        );
+        assert_eq!(
+            format!("{:?}", stuck_matches(1, 3, true)),
+            format!(
+                "StuckMatch {{ fam: g4, methods: [{:?}], parts: [Int(3), Int(3)] }}",
+                Term::var(0)
+            )
         );
     });
 }

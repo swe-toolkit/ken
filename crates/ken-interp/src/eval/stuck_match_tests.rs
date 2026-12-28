@@ -197,6 +197,46 @@ fn stuck_matches_over_two_types_do_not_agree() {
     assert!(!eq_type_eq(&of_side, &of_bool));
 }
 
+/// Promise class: durable invariant (`42 §3.2`). MEASURED: a stuck match inside
+/// another value, against one that differs in the matched type, in one branch, in
+/// the number of branches, in one part or in the number of parts, and against an
+/// equal one made apart. CLAIMED: the equality of values and the agreement of types
+/// each look at all five. THE GAP: the matches are made by hand, and evaluation
+/// makes none whose equal branches come with another number of parts.
+#[test]
+fn a_stuck_match_inside_a_value_is_compared_in_everything_it_keeps() {
+    let holding = |fam: u32, branches: &[usize], parts: &[i64]| EvalVal::Ctor {
+        id: GlobalId(1),
+        args: Fields::new(vec![EvalVal::StuckMatch {
+            fam: GlobalId(fam),
+            methods: branches.iter().map(|n| Rc::new(Term::var(*n))).collect(),
+            parts: Fields::new(parts.iter().map(|n| EvalVal::Int(*n)).collect()),
+        }]),
+    };
+    let one = holding(4, &[0, 1], &[7, 8]);
+    for (other, equal, difference) in [
+        (holding(4, &[0, 1], &[7, 8]), true, "none"),
+        (holding(5, &[0, 1], &[7, 8]), false, "the matched type"),
+        (holding(4, &[0, 2], &[7, 8]), false, "a branch"),
+        (holding(4, &[0], &[7, 8]), false, "the number of branches"),
+        (holding(4, &[0, 1], &[7, 9]), false, "a part"),
+        (holding(4, &[0, 1], &[7]), false, "the number of parts"),
+    ] {
+        assert_eq!(one == other, equal, "{difference}");
+        assert_eq!(other == one, equal, "{difference}, the other way");
+        assert_eq!(
+            values_agree(&one, &other, false),
+            equal,
+            "in a type: {difference}"
+        );
+        assert_eq!(
+            values_agree(&other, &one, false),
+            equal,
+            "in a type: {difference}"
+        );
+    }
+}
+
 /// Promise class: transition sentinel. It retires when a stuck match keeps an
 /// argument or a projection that follows it. MEASURED and CLAIMED: today both
 /// lose the match, and so agree with nothing. THE GAP: `42 §3.1` allows more.
