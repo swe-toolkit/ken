@@ -94,6 +94,8 @@ pub(super) struct In<'a> {
     octets: &'a [u8],
     numbers: &'a Numbers,
     depth: usize,
+    /// The declaration numbers that were read, until someone takes them.
+    pub(super) read: Vec<GlobalId>,
 }
 
 type Read<T> = Result<T, String>;
@@ -104,6 +106,7 @@ impl<'a> In<'a> {
             octets,
             numbers,
             depth: 0,
+            read: Vec::new(),
         }
     }
 
@@ -142,7 +145,7 @@ impl<'a> In<'a> {
     }
 
     /// The length of a list. Every entry takes at least one octet.
-    fn count(&mut self) -> Read<usize> {
+    pub(super) fn count(&mut self) -> Read<usize> {
         let count = usize::get(self)?;
         if count > self.octets.len() {
             return Err("a list is longer than the file".into());
@@ -204,7 +207,10 @@ impl Octets for GlobalId {
             _ => return Err("an unknown kind of declaration number".into()),
         };
         match first.checked_add(offset) {
-            Some(id) if id < end => Ok(GlobalId(id)),
+            Some(id) if id < end => {
+                from.read.push(GlobalId(id));
+                Ok(GlobalId(id))
+            }
             _ => Err("a declaration number is outside its module".into()),
         }
     }

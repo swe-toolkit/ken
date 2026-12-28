@@ -1,6 +1,8 @@
 //! The `ken` command-line driver.
 
 mod cli_errors;
+#[cfg(target_os = "linux")]
+mod module_folder;
 mod repl;
 mod resolution_report;
 #[cfg(unix)]
@@ -834,22 +836,10 @@ fn elaborate_cli_file(
         }
         std::process::exit(1);
     });
+    let literate = discovered.canonical.to_string_lossy().ends_with(".ken.md");
 
-    let mut elab_env = match ken_elaborator::ElabEnv::new() {
-        Ok(e) => e,
-        Err(e) => {
-            emit_coded_error(
-                e.code(),
-                format_args!("ken check: elaborator init failed: {e:?}"),
-            );
-            if let Some(report) = report.as_deref_mut() {
-                report.abort();
-            }
-            std::process::exit(1);
-        }
-    };
-
-    let results_result = match &discovered.kind {
+    // The elaboration of the program, in an environment that has the prelude.
+    let elaborate = |elab_env: &mut ken_elaborator::ElabEnv| match &discovered.kind {
         ken_elaborator::modules::SourcePathKind::CatalogUnit(unit) => {
             let roots = [unit.root.clone()];
             elab_env
@@ -861,11 +851,41 @@ fn elaborate_cli_file(
         }
         ken_elaborator::modules::SourcePathKind::Isolated(root) => {
             let roots: Vec<_> = root.iter().cloned().collect();
-            if discovered.canonical.to_string_lossy().ends_with(".ken.md") {
+            if literate {
                 elab_env.elaborate_isolated_ken_md_file_strict_v1(&roots, &src)
             } else {
                 elab_env.elaborate_isolated_file_strict_v1(&roots, &src)
             }
+        }
+    };
+    let folder = module_folder(report.is_some()).unwrap_or_else(|error| {
+        emit_cli_error(error);
+        if let Some(report) = report.as_deref_mut() {
+            report.abort();
+        }
+        std::process::exit(1);
+    });
+    let checked = match folder {
+        None => ken_elaborator::ElabEnv::new().map(|mut elab_env| {
+            let results = elaborate(&mut elab_env);
+            (elab_env, results)
+        }),
+        #[cfg(target_os = "linux")]
+        Some(path) => check_with_folder(&path, &discovered.kind, &src, literate, elaborate),
+        #[cfg(not(target_os = "linux"))]
+        Some(path) => match path {},
+    };
+    let (elab_env, results_result) = match checked {
+        Ok(checked) => checked,
+        Err(e) => {
+            emit_coded_error(
+                e.code(),
+                format_args!("ken check: elaborator init failed: {e:?}"),
+            );
+            if let Some(report) = report.as_deref_mut() {
+                report.abort();
+            }
+            std::process::exit(1);
         }
     };
 
@@ -888,6 +908,70 @@ fn elaborate_cli_file(
 
     (discovered.kind, elab_env, results)
 }
+
+/// Where saved modules are, if this run may use them. A run with a resolution
+/// report checks every module from source.
+#[cfg(target_os = "linux")]
+fn module_folder(with_report: bool) -> Result<Option<PathBuf>, CliError> {
+    let path = module_folder::chosen().map_err(CliError::CheckModuleCache)?;
+    Ok(path.filter(|_| !with_report))
+}
+
+/// Only Linux names the running executable, which names the folder.
+#[cfg(not(target_os = "linux"))]
+fn module_folder(_with_report: bool) -> Result<Option<std::convert::Infallible>, CliError> {
+    Ok(None)
+}
+
+/// Check a program with the saved modules below `path`, and save the ones that it
+/// had to check from source.
+#[cfg(target_os = "linux")]
+fn check_with_folder(
+    path: &Path,
+    kind: &ken_elaborator::modules::SourcePathKind,
+    text: &str,
+    literate: bool,
+    elaborate: impl Fn(&mut ken_elaborator::ElabEnv) -> CheckResults,
+) -> Result<(ken_elaborator::ElabEnv, CheckResults), ken_elaborator::ElabError> {
+    use ken_elaborator::modules::{self, SourcePathKind};
+    let (root, program) = match kind {
+        SourcePathKind::CatalogUnit(unit) => {
+            (Some(&unit.root), modules::Program::Unit(&unit.entry))
+        }
+        SourcePathKind::Isolated(root) => {
+            (root.as_ref(), modules::Program::Isolated { text, literate })
+        }
+    };
+    let roots: Vec<PathBuf> = root.into_iter().cloned().collect();
+    let sources = modules::Sources::read(&roots, program);
+    let keys = sources.keys();
+    // A program without imports has no use for the folder, and finding the name of
+    // this compiler takes a while.
+    let folder = Some(path).filter(|_| !keys.is_empty());
+    let folder = folder.and_then(module_folder::ModuleFolder::open);
+    let file = |key: &modules::ModuleKey| key.open(&folder.as_ref()?.read(&key.hex())?);
+    let files = keys
+        .iter()
+        .filter_map(|(module, key)| Some((module.clone(), file(key)?)))
+        .collect();
+    let run = modules::check_with_saved_modules(sources, files, elaborate)?;
+    if let Some(folder) = &folder {
+        let saved = run.elab.module_state.saved_modules.as_ref();
+        let mut written = false;
+        for (module, octets) in saved.into_iter().flat_map(|saved| saved.made_now()) {
+            if let Some(key) = keys.get(module) {
+                folder.write(&key.hex(), &key.seal(octets));
+                written = true;
+            }
+        }
+        if written {
+            folder.trim();
+        }
+    }
+    Ok((run.elab, run.results))
+}
+
+type CheckResults = Result<Vec<ken_elaborator::ElabResult>, ken_elaborator::ElabError>;
 
 /// `ken check <file>` — FR-3 (`docs/program/wp/ds-1-findings-remediation.md`):
 /// a library check-mode for pure-library catalog entries, which have no

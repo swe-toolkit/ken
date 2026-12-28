@@ -608,6 +608,7 @@ dependencies = [
  "libc",
  "num-bigint",
  "object",
+ "rustix",
  "serde_json",
  "sha2",
  "tempfile",

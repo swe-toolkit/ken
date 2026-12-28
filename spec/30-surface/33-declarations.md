@@ -322,6 +322,60 @@ the runner. Neither header designates nor declares a runtime entry point. An
 entry declaration is a separate construct that a program file may co-host;
 this section defines no entry syntax (MRES-4a/4e).
 
+#### 3.2.2 Saved modules
+
+`ken check` may save an imported unit that it has checked from source, and
+load it in a later run instead of elaborating it again. This never changes
+the answer: standard output, standard error and exit status are those of a run
+that elaborates every unit from source. Without saved units the run only takes
+longer.
+
+**What exit status 0 means.** The file named on the command line was elaborated
+from source in this run, and this run's kernel admitted every declaration that
+it depends on. The other declarations of the imported units were admitted by
+the same `ken` executable, from the same source, when they were saved. A saved
+unit is no assumption: the kernel admits a declaration from it by the same
+judgment as one from source (`../10-kernel/18-judgments.md` §4), and a
+declaration that is not admitted is not in the environment. Every declaration
+without a body is admitted, so the list of what is assumed is complete.
+
+A run that leaves declarations out gives the answer only if it accepts the
+program and nothing depended on their absence. Otherwise the program is checked
+again with every saved declaration.
+
+**When a saved unit holds.** It holds for exactly:
+
+- the `ken` executable that wrote it, by its octets, and so its prelude;
+- the unit's dotted path, whether its file is `.ken` or `.ken.md`, and the
+  octets of its source;
+- the path and the saved identity of each unit that it imports, in order.
+
+A change in any unit that it reaches therefore ends it. The imports are read
+from the source in each run, never from the saved unit. What the importing
+program admits (§5.5.1) is not among these: the loader asks the instance rule
+again for each use of an instance that the saved unit records. A saved unit that
+is damaged, or that the loader or the kernel refuses, is not used, and the run
+says nothing about it.
+
+**Who is trusted.** The kernel does not see the surface facts beside the
+declarations, such as names, effect rows, fixities and instance heads. A forged
+saved unit cannot prove a false proposition to a run that admits it, but it can
+change what a program means. So a saved unit is only for the user and the
+executable that wrote it: a folder or a file that belongs to another user, or
+that others can write, is not used. Whoever can write there is trusted as much
+as the executable itself. A saved unit is not the compiled interface of
+`../60-security/63-supply-chain.md` §2. It is never part of a package, and no
+tool fetches or ships it.
+
+**Where it is kept.** The environment variable `KEN_MODULE_CACHE` is `off`, and
+then nothing is read or saved, or an absolute path. Any other value is refused
+with `cli.check_module_cache` (`../50-stdlib/70-diagnostic-codes.md`). Without
+the variable the folder is `ken/modules` below `XDG_CACHE_HOME`, or below
+`.cache` in the user's home. A folder that cannot be used is the same as none.
+`ken` may delete saved units at any time to limit their size.
+
+A run with a resolution report elaborates every unit from source.
+
 ### 3.3 Name resolution (surface-only; never reaches the kernel)
 
 Resolution is a **surface / elaboration** pass; a name still unresolved after it

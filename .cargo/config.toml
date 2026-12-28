@@ -16,3 +16,9 @@ jobs = 4
 #
 # [target.aarch64-apple-darwin]
 # rustflags = ["-C", "link-arg=-fuse-ld=lld"]    # brew install llvm (ld64.lld)
+
+# Tests share the user's home. With saved modules, the result of one would depend
+# on what another left there. The rows about saved modules name a folder of their
+# own.
+[env]
+KEN_MODULE_CACHE = "off"

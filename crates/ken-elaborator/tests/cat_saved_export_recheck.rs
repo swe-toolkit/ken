@@ -23,6 +23,7 @@ use ken_elaborator::saved_export::{
     ReadExport, SavedExportError, MAX_SAVED_DEPTH,
 };
 use ken_elaborator::{ElabEnv, NumericLitVal};
+use ken_kernel::{declare_postulate, Level, Term};
 
 /// The stack that `read_saved_export` asks for, and that the `ken` tool gives
 /// its elaboration. Stated, because the rows on depth depend on it.
@@ -967,6 +968,29 @@ fn no_changed_octet_is_accepted_as_something_else() {
         // A constructor that nothing else names may have another name.
         assert_eq!(accepted + refused, octets.len());
         assert!(refused > accepted, "{accepted} accepted, {refused} refused");
+    });
+}
+
+/// SOURCE: AC-5 of `LANG-CHECK-LOADS-SAVED-MODULES`. The reader compares names,
+/// so an environment with a declaration that has none is no prelude to it, and
+/// the writer has nothing to call such a declaration.
+#[test]
+fn a_declaration_without_a_name_is_refused_as_such() {
+    on_stated_stack(|| {
+        let octets = saved(&elaborated(FLAGS), "flip");
+        let mut env = ElabEnv::new().expect("prelude");
+        let ty = Term::ty(Level::zero());
+        let nameless = declare_postulate(&mut env.env, "it".into(), Vec::new(), ty)
+            .expect("a postulate of the kernel");
+        for error in [
+            read_saved_export(&env, &octets, saved_export_digest(&octets)).err(),
+            write_saved_export(&env, nameless).err(),
+        ] {
+            assert!(
+                matches!(error, Some(SavedExportError::Names(_))),
+                "{error:?}"
+            );
+        }
     });
 }
 

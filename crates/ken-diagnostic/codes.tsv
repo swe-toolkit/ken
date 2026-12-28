@@ -145,6 +145,7 @@ C0025	cli.resolution_report_write	active	CliError::ResolutionReportWrite
 C0026	cli.native_build_missing_export	active	CliError::NativeBuildMissingExport
 C0027	cli.native_build_import_library	active	CliError::NativeBuildImportLibrary
 C0028	cli.native_build_library_with_import	active	CliError::NativeBuildLibraryWithImport
+C0029	cli.check_module_cache	active	CliError::CheckModuleCache
 H0001	host.root_execution_denied	active	TerminalErrorV1::RootExecutionDenied
 H0002	host.home_root_resolution_failed	active	TerminalErrorV1::HomeRootResolutionFailed
 H0003	host.malformed_host_abi_field	active	TerminalErrorV1::MalformedHostAbiField
