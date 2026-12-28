@@ -26,7 +26,7 @@
 use std::collections::HashSet;
 
 use crate::check::{infer_motive_level, Sort};
-use crate::conv::{normalize, whnf};
+use crate::conv::{convert, level_eq, normalize, whnf};
 use crate::env::{
     AllSupportSort, ConstructorDecl, Context, GlobalEnv, InductiveDecl, ParameterPolarity,
 };
@@ -488,6 +488,72 @@ fn check_positivity_inner(
         }
     }
     Ok(())
+}
+
+/// Every occurrence of `ind` in the constructor argument `a` is the family at its
+/// own parameters and level parameters, applied to all its indices (`14 §1`). The
+/// motive of its eliminator is about such values only: an induction hypothesis for
+/// any other one would have no type.
+///
+/// `ctx` holds `Δ_p` and the arguments before `a`. `a` is a type in it and has
+/// passed [`check_positivity`], so an occurrence stands in one of the forms below;
+/// in any other form it is refused.
+pub(crate) fn check_own_parameters(
+    env: &GlobalEnv,
+    ind: &InductiveDecl,
+    ctx: &Context,
+    a: &Term,
+) -> KernelResult<()> {
+    let a = whnf(env, ctx, a);
+    if !occurs_delta(env, ind.id, &a) {
+        return Ok(());
+    }
+    let own = match &a {
+        Term::Pi(first, second) | Term::Sigma(first, second) | Term::Lam(first, second) => {
+            check_own_parameters(env, ind, ctx, first)?;
+            let mut inner = ctx.clone();
+            inner.push((**first).clone());
+            return check_own_parameters(env, ind, &inner, second);
+        }
+        Term::App(_, _) | Term::IndFormer { .. } => {
+            let (head, args) = peel_app(&a);
+            match head {
+                Term::IndFormer { id, .. } if id != ind.id => {
+                    return args
+                        .iter()
+                        .try_for_each(|arg| check_own_parameters(env, ind, ctx, arg));
+                }
+                Term::IndFormer { level_args, .. } => {
+                    level_args.len() == ind.level_params.len()
+                        && level_args
+                            .iter()
+                            .zip(&ind.level_params)
+                            .all(|(arg, own)| level_eq(arg, &Level::Var(*own)))
+                        && args.len() == ind.params.len() + ind.indices.len()
+                        && ind
+                            .params
+                            .iter()
+                            .zip(&args)
+                            .enumerate()
+                            .all(|(i, (ty, arg))| {
+                                let ty = weaken(ty, (ctx.len() - i) as i64);
+                                convert(env, ctx, &ty, arg, &Term::var(ctx.len() - 1 - i))
+                            })
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    };
+    if own {
+        Ok(())
+    } else {
+        Err(KernelError::IllFormedDecl(
+            "a constructor argument holds the family at other parameters than its own; \
+             a parameter is the same in the whole family, and what varies is an index"
+                .into(),
+        ))
+    }
 }
 
 /// The recursive arguments of a constructor: `(arg_position, branching_tel,

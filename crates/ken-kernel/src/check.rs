@@ -18,7 +18,8 @@ use crate::env::{
 };
 use crate::error::{KernelError, KernelResult};
 use crate::inductive::{
-    build_all_support_decl, check_positivity, check_support_positivity, method_type_in,
+    build_all_support_decl, check_own_parameters, check_positivity, check_support_positivity,
+    method_type_in,
 };
 use crate::subst::{apply_args, subst0, subst_levels, subst_outer, subst_tel, weaken};
 use crate::term::{GlobalId, Level, LevelVar, Term};
@@ -1467,8 +1468,9 @@ fn validate_inductive_decl_inner(
     ind: &InductiveDecl,
     terminal_support: bool,
 ) -> KernelResult<()> {
-    // Admission has three independent clauses (14 §1): ordinary signatures,
-    // strict positivity, and constructor universes.
+    // Admission has four independent clauses (14 §1): ordinary signatures,
+    // strict positivity, recursion at the family's own parameters, and
+    // constructor universes.
     if terminal_support {
         check_support_positivity(env, ind)?;
     } else {
@@ -1498,6 +1500,7 @@ fn validate_inductive_decl_inner(
                     family: ind.level.clone(),
                 });
             }
+            check_own_parameters(env, ind, &ctor_ctx, argument)?;
             ctor_ctx.push(argument.clone());
         }
     }
