@@ -150,31 +150,43 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
   runtime identity matching is Ward-delegated / out of Ken.
 - spec: `71 §2.3`; `38 §1.18`.
 - given: one checked target whose denotation-derived `Σ` contains
-  `FsOpenStandardStream`, `FsHandleMetadata`, `FsReadAt`, and
-  `ResourceRelease`, but not `FsOpen` or `BufferAllocate`. A second target's
-  `Σ` contains both `FsOpen` and `FsOpenStandardStream`, plus
-  `FsHandleMetadata`, `FsReadAt`, and `ResourceRelease`, but not `FsWriteAt`
-  or `BufferAllocate`.
-- expect: the direct `ResourceLifetimeObligation` contains exactly one
-  `FsHandle` plan, bound at `Successful(FsOpenStandardStream, Target)`. Its
-  `require_same_at` is the canonical ordered subsequence
-  `[(FsHandleMetadata, Target), (FsReadAt, File),
-  (ResourceRelease, Target)]`. There is no `FsOpen` plan or Buffer plan.
-- expect: for the second target, the direct body contains two `FsHandle`
-  plans in that order. Both have the `require_same_at` sequence
-  `[(FsHandleMetadata, Target), (FsReadAt, File),
-  (ResourceRelease, Target)]`. A Buffer plan appears only when
-  `BufferAllocate ∈ Σ`. The two plans retain separate `bind_at` values.
-- Ward-deferred discriminator: with distinct acquisition identities `r1` and
-  `r2`, compare `FsOpen(r1); FsOpenStandardStream(r2); ResourceRelease(r1);
-  ResourceRelease(r2)` with the same trace except that the first release
-  carries `r2`. The monitor must accept the first and reject the second;
-  substituting `r2` leaves `r1` unsettled and settles `r2` twice.
+  `FsOpenStandardStream`, `BufferAllocate`, `FsHandleMetadata`, `FsReadAt`,
+  and `ResourceRelease`, but not `FsOpen`, `FsWriteAt`, or `BufferFreeze`. A
+  second target's `Σ` contains both `FsOpen` and `FsOpenStandardStream`, plus
+  `BufferAllocate`, `FsHandleMetadata`, `FsReadAt`, and `ResourceRelease`, but
+  not `FsWriteAt` or `BufferFreeze`.
+- expect: the first target's direct `plans` sequence is exactly one `FsHandle`
+  plan, bound at `Successful(FsOpenStandardStream, Target)`, followed by one
+  `Buffer` plan. The `FsHandle` plan's `require_same_at` is the canonical
+  ordered subsequence `[(FsHandleMetadata, Target), (FsReadAt, File),
+  (ResourceRelease, Target)]`. The Buffer plan binds at
+  `Successful(BufferAllocate, Target)` and requires
+  `[(FsReadAt, Buffer), (ResourceRelease, Target)]`. There is no `FsOpen`
+  plan.
+- expect: the second target's direct `plans` sequence is exactly two
+  `FsHandle` plans in `FsOpen`, then `FsOpenStandardStream` order, followed by
+  one `Buffer` plan. Their `bind_at` values are `Successful(FsOpen, Target)`,
+  `Successful(FsOpenStandardStream, Target)`, and
+  `Successful(BufferAllocate, Target)`. Both `FsHandle` plans have the
+  `require_same_at` sequence `[(FsHandleMetadata, Target), (FsReadAt, File),
+  (ResourceRelease, Target)]`. The Buffer plan requires
+  `[(FsReadAt, Buffer), (ResourceRelease, Target)]`.
+- Ward-deferred discriminator: with distinct acquisition identities `r1`,
+  `r2`, and buffer identity `b`, compare the trace
+  `FsOpen(r1); FsOpenStandardStream(r2); BufferAllocate(b);
+  FsHandleMetadata(r1); FsHandleMetadata(r2); FsReadAt(r1,b); FsReadAt(r2,b);
+  ResourceRelease(r1); ResourceRelease(r2); ResourceRelease(b)`
+  with the same trace except that the first release carries `r2`. The two
+  reads carry canonical bindings `[(File, r1), (Buffer, b)]` and
+  `[(File, r2), (Buffer, b)]`. The monitor must accept the first trace and
+  reject the second; substituting `r2` leaves `r1` unsettled and settles `r2`
+  twice.
 - expect: external Ward matches every use and settlement to the plan whose
   acquisition bound that identity. The closed set of use sites is the global
   `FsHandle` inventory in `71 §2.3`, filtered by exact `Σ`. Runtime monitor
   execution remains out of Ken.
-- why: the first target proves the second origin is sufficient by itself. The
+- why: the first target proves `FsOpenStandardStream` is sufficient as the
+  sole `FsHandle` origin, while still acquiring the required Buffer. The
   two-origin plan order makes both same-kind origins explicit; the deferred
   identity pair distinguishes per-acquisition matching from operation-name
   matching or a single shared `FsHandle` plan.
