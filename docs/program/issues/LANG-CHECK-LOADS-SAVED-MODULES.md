@@ -1,7 +1,7 @@
 ---
 id: LANG-CHECK-LOADS-SAVED-MODULES
 title: "ken check checks every imported catalog module again from source: 3.7 of the 4.5 seconds for wc. Load a module that was checked before, and let the kernel admit what the program needs"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1
