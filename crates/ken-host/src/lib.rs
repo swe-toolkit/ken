@@ -35,6 +35,7 @@ mod effect_wire;
 mod environment_v1;
 #[cfg(target_os = "linux")]
 mod facility_v1;
+mod file_time_v1;
 #[cfg(target_os = "linux")]
 mod look_v1;
 mod mapping_v1;
@@ -60,6 +61,7 @@ pub use abi_v1::{
 };
 pub use capability::*;
 pub use effect_v1::*;
+pub use file_time_v1::FileTimeV1;
 #[cfg(target_os = "linux")]
 pub use net_v1::{
     DatagramReceivedV1, DatagramSocketV1, SocketAddressV1, SocketFamilyV1, StreamOptionV1,
