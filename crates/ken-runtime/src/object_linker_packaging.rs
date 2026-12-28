@@ -2932,7 +2932,7 @@ fn native_platform_target_name() -> String {
     format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
 }
 
-fn packaging_error(
+pub(crate) fn packaging_error(
     stage: ObjectLinkerPackagingStage,
     field: &'static str,
     reason: impl Into<String>,
@@ -2947,7 +2947,7 @@ fn packaging_error(
     }
 }
 
-fn packaging_error_with_cause(
+pub(crate) fn packaging_error_with_cause(
     stage: ObjectLinkerPackagingStage,
     cause: LoweringCause,
     field: &'static str,

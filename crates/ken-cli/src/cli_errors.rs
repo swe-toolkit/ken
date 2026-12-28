@@ -17,6 +17,7 @@ pub(crate) enum CliError {
     NativeBuildResourceProfileRead(io::Error),
     NativeBuildInvalidResourceProfile(String),
     NativeBuildSourceRead(PathBuf, io::Error),
+    NativeBuildMissingExport,
     FmtPathNotUtf8(OsString),
     FmtUnknownOption(String),
     FmtMissingPaths,
@@ -62,6 +63,7 @@ ken_diagnostic::define_error_codes! {
     Self::ElaborationWorkerStackOverflow [] => ("C0023", "cli.elaboration_worker_stack_overflow"),
     Self::ResolutionReportCreate(..) => ("C0024", "cli.resolution_report_create"),
     Self::ResolutionReportWrite(..) => ("C0025", "cli.resolution_report_write"),
+    Self::NativeBuildMissingExport [] => ("C0026", "cli.native_build_missing_export"),
     ;
 }
 
@@ -96,6 +98,9 @@ impl fmt::Display for CliError {
             }
             Self::NativeBuildInvalidResourceProfile(error) => {
                 write!(f, "ken native-build: invalid resource profile: {error}")
+            }
+            Self::NativeBuildMissingExport => {
+                write!(f, "ken native-build --library: missing <export> argument")
             }
             Self::NativeBuildSourceRead(path, error) => {
                 write!(

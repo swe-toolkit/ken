@@ -30,6 +30,7 @@ mod self_tail_call;
 mod tail_call_cycle;
 mod scratch_slots;
 mod defined_helpers;
+pub(in crate::cranelift_backend) mod library_export;
 #[cfg(feature = "px8-ds-test-support")]
 pub use self_tail_call::{with_self_tail_call_observations, SelfTailCallObservation};
 #[cfg(feature = "px8-ds-test-support")]
@@ -1321,11 +1322,12 @@ struct ArtifactHelpers<'h> {
     seed_material: &'h seed_material::SeedMaterial,
     constant_texts: cranelift_module::DataId,
     host_dispatch: Option<FuncId>,
-    selected_call_issue: FuncId,
+    /// Absent from a library export, whose import set has no selected call.
+    selected_call_issue: Option<FuncId>,
     control_stack: ControlStackHelpers<FuncId>,
     record_region_capacity: FuncId,
     loop_release: FuncId,
-    selected_call_consume: FuncId,
+    selected_call_consume: Option<FuncId>,
     text_nfc: FuncId,
     native_int: &'h crate::native_int_clif::NativeIntLocalFuncs,
     boundary_value_abi: &'h crate::boundary_value_clif::BoundaryLocalFuncs,
@@ -1365,7 +1367,9 @@ impl ArtifactHelpers<'_> {
             host_dispatch: self
                 .host_dispatch
                 .map(|id| module.declare_func_in_func(id, func)),
-            selected_call_issue: Some(module.declare_func_in_func(self.selected_call_issue, func)),
+            selected_call_issue: self
+                .selected_call_issue
+                .map(|id| module.declare_func_in_func(id, func)),
             control_stack: Some(ControlStackHelpers {
                 push: module.declare_func_in_func(self.control_stack.push, func),
                 top: module.declare_func_in_func(self.control_stack.top, func),
@@ -1376,9 +1380,9 @@ impl ArtifactHelpers<'_> {
             record_region_capacity: Some(
                 module.declare_func_in_func(self.record_region_capacity, func),
             ),
-            selected_call_consume: Some(
-                module.declare_func_in_func(self.selected_call_consume, func),
-            ),
+            selected_call_consume: self
+                .selected_call_consume
+                .map(|id| module.declare_func_in_func(id, func)),
             text_nfc: Some(module.declare_func_in_func(self.text_nfc, func)),
             // ⛔ Dataflow results, not identities: `None` here is correct, and
             // each function derives its own from its entry block.

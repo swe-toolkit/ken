@@ -3454,6 +3454,11 @@ impl CanonicalSink {
         self.bytes.extend_from_slice(value);
     }
 
+    /// Octets of a length that the format fixes.
+    pub(crate) fn raw(&mut self, value: &[u8]) {
+        self.bytes.extend_from_slice(value);
+    }
+
     pub(crate) fn seq_len(&mut self, len: usize) {
         self.u64(len as u64);
     }

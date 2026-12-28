@@ -39,4 +39,8 @@ libc = { version = "=0.2.186", default-features = false }
 ken-host = { path = "../ken-host" }
 ken-runtime = { path = "../ken-runtime", features = ["px8-ds-test-support", "casl-closure-argument-lexical-shift"] }
 num-bigint = "=0.4.6"
+# Reads the symbols of a built library.
+object = { version = "0.36", default-features = false, features = ["read_core", "archive", "elf", "std", "unaligned"] }
+# Recomputes the digests of a library's companion.
+sha2 = "=0.10.9"
 tempfile = "3"

@@ -2383,13 +2383,11 @@ pub(in crate::cranelift_backend) fn compile_expr_into_module<'a, M: Module>(
         seed_env,
         declarations,
         staged_process_input,
-        process_mode,
+        RootAdapter::executable(process_mode, false),
         &resolved,
         &crate::CheckedBinderIhFields::default(),
         native_join_plan,
         oriented_subcontinuation_plan,
-        false,
-        false,
         &BTreeSet::new(),
         &refused,
         &mut source_exprs,
@@ -2430,17 +2428,36 @@ pub(in crate::cranelift_backend) fn compile_expr_into_object_module<'a, M: Modul
         seed_env,
         declarations,
         staged_process_input,
-        process_mode,
+        RootAdapter::executable(process_mode, true),
         &resolved,
         &crate::CheckedBinderIhFields::default(),
         native_join_plan,
         oriented_subcontinuation_plan,
-        !process_mode,
-        process_mode,
         &BTreeSet::new(),
         &refused,
         &mut source_exprs,
     )
+}
+
+/// What stands between a module's caller and its root unit.
+#[derive(Clone, Copy)]
+pub(in crate::cranelift_backend) enum RootAdapter<'s> {
+    /// No input. `public_scalar`: the answer is decoded for a scalar launcher.
+    Value { public_scalar: bool },
+    /// The process input and the capability of a checked `main`.
+    Process,
+    /// The carriers of one library export.
+    Library(&'s crate::LibraryExportShape),
+}
+
+impl RootAdapter<'_> {
+    fn executable(process_mode: bool, public_scalar: bool) -> Self {
+        if process_mode {
+            Self::Process
+        } else {
+            Self::Value { public_scalar }
+        }
+    }
 }
 
 /// The legacy prelude authority, named for the one lane entitled to it.
@@ -2484,13 +2501,11 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_module<'a, M: Modu
         seed_env,
         declarations,
         staged_process_input,
-        process_mode,
+        RootAdapter::executable(process_mode, false),
         process_symbols,
         binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
-        false,
-        false,
         forced_carrier_joins,
         refused_scalar_join,
         source_exprs,
@@ -2507,7 +2522,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
     seed_env: &'a NativeSeedEnvironment,
     declarations: BTreeMap<&'a str, &'a RuntimeDeclaration>,
     staged_process_input: Option<&RuntimeValue>,
-    process_mode: bool,
+    root: RootAdapter<'_>,
     process_symbols: &crate::NativeProcessSymbols,
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
@@ -2524,13 +2539,11 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
         seed_env,
         declarations,
         staged_process_input,
-        process_mode,
+        root,
         process_symbols,
         binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
-        !process_mode,
-        process_mode,
         forced_carrier_joins,
         refused_scalar_join,
         source_exprs,
@@ -2546,13 +2559,11 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     seed_env: &'a NativeSeedEnvironment,
     declarations: BTreeMap<&'a str, &'a RuntimeDeclaration>,
     staged_process_input: Option<&RuntimeValue>,
-    process_mode: bool,
+    root: RootAdapter<'_>,
     process_symbols: &crate::NativeProcessSymbols,
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
-    project_public_scalar_root: bool,
-    _root_trap_process_sentinel: bool,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
     refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
@@ -2565,13 +2576,11 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         seed_env,
         declarations,
         staged_process_input,
-        process_mode,
+        root,
         process_symbols,
         binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
-        project_public_scalar_root,
-        _root_trap_process_sentinel,
         forced_carrier_joins,
         refused_scalar_join,
         source_exprs,
@@ -2590,13 +2599,11 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     seed_env: &'a NativeSeedEnvironment,
     declarations: BTreeMap<&'a str, &'a RuntimeDeclaration>,
     staged_process_input: Option<&RuntimeValue>,
-    process_mode: bool,
+    root: RootAdapter<'_>,
     process_symbols: &crate::NativeProcessSymbols,
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
-    project_public_scalar_root: bool,
-    _root_trap_process_sentinel: bool,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
     refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
@@ -2657,10 +2664,12 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         expr,
         &declarations,
         process_symbols,
-        if process_mode {
-            AbiRootIngress::Process
-        } else {
-            AbiRootIngress::Value
+        match root {
+            RootAdapter::Value { .. } => AbiRootIngress::Value,
+            RootAdapter::Process => AbiRootIngress::Process,
+            RootAdapter::Library(shape) => {
+                AbiRootIngress::Arguments(super::library_export::argument_count(shape)?)
+            },
         },
         true,
         forced_carrier_joins,
@@ -3120,6 +3129,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         &native_int,
         &boundary_plan,
     )?;
+    let process_mode = matches!(root, RootAdapter::Process);
     let host_dispatch = if process_mode {
         let mut host_sig = module.make_signature();
         host_sig
@@ -3148,8 +3158,11 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     ticket_sig.params.push(AbiParam::new(types::I64));
     ticket_sig.params.push(AbiParam::new(module.target_config().pointer_type()));
     ticket_sig.returns.push(AbiParam::new(types::I64));
-    let selected_call_issue = module
-        .declare_function("ken_selected_call_v1_issue", Linkage::Import, &ticket_sig)
+    // A library's import set holds neither selected-call helper.
+    let selects_calls = !matches!(root, RootAdapter::Library(_));
+    let selected_call_issue = selects_calls
+        .then(|| module.declare_function("ken_selected_call_v1_issue", Linkage::Import, &ticket_sig))
+        .transpose()
         .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
     #[cfg(feature = "px8-ds-test-support")]
     super::calls::declare_flow_arm_marker(&mut module)?;
@@ -3191,8 +3204,9 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     consume_sig.params.push(AbiParam::new(types::I64));
     consume_sig.params.push(AbiParam::new(types::I64));
     consume_sig.returns.push(AbiParam::new(types::I64));
-    let selected_call_consume = module
-        .declare_function("ken_selected_call_v1_consume", Linkage::Import, &consume_sig)
+    let selected_call_consume = selects_calls
+        .then(|| module.declare_function("ken_selected_call_v1_consume", Linkage::Import, &consume_sig))
+        .transpose()
         .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
     let text_nfc = primitive::declare_text_nfc(&mut module)?;
     // ⭐ `RT-FNSPLIT-B2F` `D1` — forward-declare the WHOLE target-unit bundle
@@ -3602,14 +3616,24 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         compiler.finish_grafted_spine_control_graph()?;
         compiler.require_complete_join_plan_consumption()?;
         compiler.require_complete_dynamic_splice_edge_consumption()?;
+        if matches!(root, RootAdapter::Library(_))
+            && !matches!(
+                root_result.decoder,
+                Some(super::ResultDecoder::Boundary | super::ResultDecoder::TrapOnly)
+            )
+        {
+            return Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                "a library export did not answer a carrier word".to_string(),
+            ));
+        }
         super::units::define_root_adapter(
             &mut module,
             &mut compiler,
             helpers,
             unit_bundle,
             func_id,
-            process_mode,
-            project_public_scalar_root,
+            root,
         )?;
         compiler.tail_calls.define_held_functions(&mut module)?;
         compiler
