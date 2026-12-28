@@ -13,7 +13,7 @@ use std::path::Path;
 use ken_kernel::{Context, Decl, GlobalEnv, GlobalId, Term};
 
 use crate::checked_core::{
-    canonical_decl_bytes, canonical_symbol_bytes, canonical_term_bytes,
+    canonical_decl_bytes, canonical_symbol_bytes, canonical_temporal_bytes, canonical_term_bytes,
     checked_core_declaration_body_view, emit_checked_core_package, semantic_fingerprint,
     validate_checked_core_package, validated_checked_core_package, validated_declaration_body_view,
     validated_declaration_body_view_with_type_arguments, AssumptionTrustKind,
@@ -32,6 +32,8 @@ use crate::{ElabEnv, ElabError, ElabResult};
 mod bracket_regions;
 #[cfg(test)]
 mod closure_index_tests;
+#[cfg(test)]
+mod delegated_tests;
 mod library_import;
 mod native_library;
 #[cfg(test)]
@@ -765,12 +767,11 @@ pub fn compile_checked_target_denotation(
         .iter()
         .map(|result| result.def_id)
         .collect::<Vec<_>>();
-    let mut admitted = declarations.iter().flat_map(|result| {
-        result.auxiliary_ids.iter().copied().chain(std::iter::once(result.def_id))
-    }).collect::<Vec<_>>();
-    let mut results = declarations;
-    results.extend(examples);
-    let obligations = owned_v2_obligations(&results);
+    let mut admitted = declarations
+        .iter()
+        .flat_map(ElabResult::admitted_ids)
+        .collect::<Vec<_>>();
+    let obligations = PackageObligations::of(&declarations, &examples);
     let source_declarations = declaration_ids.iter().copied().collect::<BTreeSet<_>>();
     let target_id = env.globals.get(target_name).copied().ok_or_else(|| {
         CheckedTargetDenotationError::MissingSourceTarget {
@@ -1432,7 +1433,7 @@ fn compile_ken_package_sources_with_env(
     let mut env = ElabEnv::new()?;
     let mut admitted = Vec::new();
     let mut example_ids = BTreeSet::new();
-    let mut results = Vec::new();
+    let mut obligations = PackageObligations::default();
     let mut headed_source = None;
     let rooted = sources.iter().any(|source| !source.roots.is_empty());
     for source in &sources {
@@ -1445,15 +1446,10 @@ fn compile_ken_package_sources_with_env(
         }
         let (declarations, examples, source_example_ids) =
             elaborate_package_source(&mut env, source, &mut headed_source)?;
-        for result in &declarations {
-            admitted.extend(result.auxiliary_ids.iter().copied());
-            admitted.push(result.def_id);
-        }
+        admitted.extend(declarations.iter().flat_map(ElabResult::admitted_ids));
         example_ids.extend(source_example_ids);
-        results.extend(declarations);
-        results.extend(examples);
+        obligations.add(&declarations, &examples);
     }
-    let obligations = owned_v2_obligations(&results);
 
     let package = emit_package_from_env(
         manifest,
@@ -3104,19 +3100,18 @@ fn prepare_native_program_from_elaborated(
     } = elaborated;
     let manifest = CompilerManifest::new(package_name, Vec::new());
     require_native_package_name(package_name)?;
-    let mut admitted_ids = Vec::new();
-    for result in &declarations {
-        admitted_ids.extend(result.auxiliary_ids.iter().copied());
-        admitted_ids.push(result.def_id);
-    }
+    let mut admitted_ids = declarations
+        .iter()
+        .flat_map(ElabResult::admitted_ids)
+        .collect::<Vec<_>>();
     let root_results = if report {
         declarations.clone()
     } else {
         Vec::new()
     };
+    let obligations = PackageObligations::of(&declarations, &examples);
     let mut results = declarations;
     results.extend(examples);
-    let obligations = owned_v2_obligations(&results);
     let open_obligation_reports = crate::render_open_obligations(&results);
     let selected = match &selection {
         NativeMainSelection::Isolated => crate::program_admission::MainSelection::Isolated,
@@ -4574,6 +4569,47 @@ fn flatten_lanes(lanes: &BTreeMap<StableSymbol, Vec<UnavailableLane>>) -> Vec<Un
         .collect()
 }
 
+/// What the declarations of a package leave to be shown.
+#[derive(Default)]
+struct PackageObligations {
+    /// Each obligation that the kernel holds open, with its owner.
+    checked: Vec<(GlobalId, String, ObligationTriple)>,
+    /// Each obligation that a `temporal` declaration delegates.
+    delegated: Vec<DelegatedObligation>,
+}
+
+struct DelegatedObligation {
+    /// The name of the declaration.
+    owner: String,
+    /// As the export of `71` names it, such as `f.temporal.0`.
+    id: String,
+    goal: Vec<u8>,
+}
+
+impl PackageObligations {
+    fn of(declarations: &[ElabResult], examples: &[ElabResult]) -> Self {
+        let mut obligations = Self::default();
+        obligations.add(declarations, examples);
+        obligations
+    }
+
+    /// An example is not shipped. What it leaves open is reported, but a
+    /// property that it states is no claim of the package.
+    fn add(&mut self, declarations: &[ElabResult], examples: &[ElabResult]) {
+        self.checked.extend(owned_v2_obligations(declarations));
+        self.checked.extend(owned_v2_obligations(examples));
+        for result in declarations {
+            let delegated = result.temporal_obligations.iter();
+            self.delegated
+                .extend(delegated.map(|obligation| DelegatedObligation {
+                    owner: result.name.clone(),
+                    id: obligation.id.clone(),
+                    goal: canonical_temporal_bytes(&obligation.formula),
+                }));
+        }
+    }
+}
+
 fn owned_v2_obligations(results: &[ElabResult]) -> Vec<(GlobalId, String, ObligationTriple)> {
     results
         .iter()
@@ -4640,6 +4676,45 @@ fn add_obligation_metadata(
                 status,
                 origin,
                 affects_runtime_meaning: true,
+            },
+        );
+    }
+    Ok(())
+}
+
+/// Record each `temporal` declaration as a delegated obligation (`46` §6). It
+/// stands beside the checked declarations: it has a name in the package, but no
+/// entry among them and none in the trusted base.
+fn add_delegated_metadata(
+    package_name: &str,
+    delegated: &[DelegatedObligation],
+    symbols: &BTreeMap<GlobalId, StableSymbol>,
+    semantic: &mut CheckedCoreSemanticInputs,
+) -> Result<(), CompilerDriverError> {
+    for DelegatedObligation { owner, id, goal } in delegated {
+        // The name may be one that a checked declaration has as well, such as
+        // one of the prelude's. That declaration keeps the symbol.
+        let mut origin = declaration_symbol(package_name, owner);
+        if symbols.values().any(|symbol| *symbol == origin) {
+            origin = declaration_symbol(package_name, &format!("{owner}#temporal"));
+        }
+        let obligation = StableSymbol::obligation(id.clone());
+        if let Some(prior) = semantic.obligation_metadata.get(&obligation) {
+            return Err(CompilerDriverError::DuplicateObligationId {
+                obligation,
+                first_owner: prior.origin.clone(),
+                second_owner: origin,
+            });
+        }
+        semantic.symbols.insert(origin.clone());
+        semantic.symbols.insert(obligation.clone());
+        semantic.obligations.insert(obligation.clone(), goal.clone());
+        semantic.obligation_metadata.insert(
+            obligation,
+            ObligationMetadata {
+                status: ObligationStatus::Delegated,
+                origin,
+                affects_runtime_meaning: false,
             },
         );
     }
@@ -4719,7 +4794,7 @@ fn emit_package_from_env(
     sources: &[CompilerSource],
     env: &ElabEnv,
     admitted: &[GlobalId],
-    obligations: &[(GlobalId, String, ObligationTriple)],
+    obligations: &PackageObligations,
     example_ids: &BTreeSet<GlobalId>,
     native_entrypoint_plan: Option<Vec<u8>>,
 ) -> Result<CheckedCorePackage, CompilerDriverError> {
@@ -4743,7 +4818,7 @@ fn emit_package_with_libraries(
     sources: &[CompilerSource],
     env: &ElabEnv,
     admitted: &[GlobalId],
-    obligations: &[(GlobalId, String, ObligationTriple)],
+    obligations: &PackageObligations,
     example_ids: &BTreeSet<GlobalId>,
     native_entrypoint_plan: Option<Vec<u8>>,
     libraries: &ImportedLibraries,
@@ -4851,12 +4926,18 @@ fn emit_package_with_libraries(
     apply_manifest_target_metadata(manifest, &mut semantic);
     add_trusted_base_metadata(env, &symbols, example_ids, &mut semantic);
     add_obligation_metadata(
-        obligations,
+        &obligations.checked,
         &symbols,
         &package_table,
         &table,
         example_ids,
         &outside,
+        &mut semantic,
+    )?;
+    add_delegated_metadata(
+        &manifest.package_name,
+        &obligations.delegated,
+        &symbols,
         &mut semantic,
     )?;
     if let Some(plan) = native_entrypoint_plan {
@@ -8275,7 +8356,7 @@ mod tests {
             .iter()
             .map(|result| result.def_id)
             .collect::<Vec<_>>();
-        let obligations = owned_v2_obligations(&results);
+        let obligations = PackageObligations::of(&results, &[]);
         Ok(emit_package_from_env(
             &CompilerManifest::new(K2_PACKAGE, vec![]),
             &[],
@@ -8864,7 +8945,15 @@ proc main
             let target = declaration_symbol(pkg, name);
             let manifest = CompilerManifest::new(pkg, vec![ManifestTarget::executable(target.clone())]);
             let package =
-                emit_package_from_env(&manifest, &[], &env, &[id], &[], &BTreeSet::new(), None)
+                emit_package_from_env(
+                    &manifest,
+                    &[],
+                    &env,
+                    &[id],
+                    &PackageObligations::default(),
+                    &BTreeSet::new(),
+                    None,
+                )
                     .expect("emit checked generic target and data metadata");
             let data = &package.artifact.semantic.data_metadata[&declaration_symbol(pkg, "Rose")];
             let branch = &data.constructors[1];
@@ -11820,7 +11909,15 @@ const zz_example : String = ac0_need
             let manifest =
                 CompilerManifest::new(name, vec![ManifestTarget::executable(target.clone())]);
             let package =
-                emit_package_from_env(&manifest, &[], &env, &[id], &[], &BTreeSet::new(), None)
+                emit_package_from_env(
+                    &manifest,
+                    &[],
+                    &env,
+                    &[id],
+                    &PackageObligations::default(),
+                    &BTreeSet::new(),
+                    None,
+                )
                     .expect("producer emits the checked Ω plan");
             let program =
                 crate::erasure::erase_checked_core_package_for_target(&package, [&target])
@@ -11866,7 +11963,15 @@ const zz_example : String = ac0_need
             let manifest =
                 CompilerManifest::new(name, vec![ManifestTarget::executable(target.clone())]);
             let package =
-                emit_package_from_env(&manifest, &[], &env, &[id], &[], &BTreeSet::new(), None)
+                emit_package_from_env(
+                    &manifest,
+                    &[],
+                    &env,
+                    &[id],
+                    &PackageObligations::default(),
+                    &BTreeSet::new(),
+                    None,
+                )
                     .expect("producer emits Nat plan");
             let program =
                 crate::erasure::erase_checked_core_package_for_target(&package, [&target])
@@ -11898,7 +12003,7 @@ mod native_program_example_exclusion {
     const PLAIN: &str = "```ken\nconst base : Bool = True\n```\n";
     const WITH_EXAMPLE: &str = "```ken\nconst base : Bool = True\n```\n\
         ```ken example\nconst zz_ex : Bool = base\n```\n";
-    const MAIN: &str = "program capabilities FS APartial\n\
+    pub(super) const MAIN: &str = "program capabilities FS APartial\n\
         fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)\n\
           : HostIO APartial ExitCode = host_pure APartial ExitCode ExitCode.Success\n";
 
@@ -11918,7 +12023,7 @@ mod native_program_example_exclusion {
     // measured 3,936 KiB resident on a fixed 256 MiB Builder stack, leaving
     // 258,208 KiB of numerical headroom. The default 2 MiB harness stack
     // overflows on this new full-program preparation fixture.
-    fn on_native_stack(f: impl FnOnce() + Send + 'static) {
+    pub(super) fn on_native_stack(f: impl FnOnce() + Send + 'static) {
         std::thread::Builder::new()
             .stack_size(256 * 1024 * 1024)
             .spawn(f)

@@ -184,7 +184,7 @@ pub fn build_native_library(
     // The same declarations as in the package of a program.
     let mut admitted = declarations
         .iter()
-        .flat_map(|result| result.auxiliary_ids.iter().copied().chain([result.def_id]))
+        .flat_map(ElabResult::admitted_ids)
         .chain(
             env.env
                 .decls()
@@ -194,9 +194,9 @@ pub fn build_native_library(
         .collect::<Vec<_>>();
     admitted.sort();
     admitted.dedup();
+    let obligations = PackageObligations::of(&declarations, &examples);
     let mut results = declarations;
     results.extend(examples);
-    let obligations = owned_v2_obligations(&results);
     let open_obligation_reports = crate::render_open_obligations(&results);
     let manifest = CompilerManifest::new(package_name, Vec::new());
     let emit = |native: Option<Vec<u8>>| {
