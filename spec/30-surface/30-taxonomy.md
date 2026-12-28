@@ -468,7 +468,7 @@ Increment 3a admits six more complete scoped families:
 `FileKind.KDirectory`/`FileKind.KSymlink`/`FileKind.KOther`/
 `FileKind.KFifo`/`FileKind.KSocket`/`FileKind.KBlockDevice`/
 `FileKind.KCharDevice`,
-`FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`, the eleven exact
+`FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`, the thirteen exact
 checked path-operation cases of `FileOperation` as `FileOperation.Op*` paths
 (§38 §1.12), and `StateOp.Get`/`StateOp.Put` (§36 §4.2). The `State`
 label is not a second checked operation type: `StateOp s` is that
@@ -692,6 +692,8 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `change_entry_mode` | H | `Capability.Filesystem.Authority`. |
 | `change_mode` | H | `Capability.Filesystem.Authority`. |
 | `create_directory` | H | `Capability.Filesystem.Authority`. |
+| `create_symbolic_link` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
+| `create_hard_link` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
 | `inject_r` | H: `Core.Effect.Coproduct`; exact HostIO uses may still rewrite to `host_console a R act` | Import the checked generic injection for direct coproduct trees; HostIO rewrite imports `Capability.Process.Exit`. |
 | `intToInt8` | H | The same eight-name `Data.Numeric.FixedWidth` home; not a separate two-name route. |
 | `withDirectory` | H | `Capability.Filesystem.Authority`; checked directory bracket (§38 §1.14). |

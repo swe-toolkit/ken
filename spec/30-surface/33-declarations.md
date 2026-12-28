@@ -584,11 +584,12 @@ is a **surface error** (`24`) — it never reaches the kernel:
   `FileError` is unscoped: `MkFileError` remains bare and reserved with
   its exact parent. `ReadResult`, `FileKind`, `FileMetadata`, `DirEntry`
   and `FileOperation` are scoped complete families: their public cases
-  use `T.C` only, never a bare reservation. `FileOperation` has eleven exact
-  checked path-operation cases (§38 §1.12), with `OpReadLink` last. The ten
-  prior path-operation cases keep their checked identities, native
-  stable-symbol leaves and runtime IDs. The six retired leaves have no
-  stable symbol or runtime ID.
+  use `T.C` only, never a bare reservation. `FileOperation` has thirteen
+  exact checked path-operation cases (§38 §1.12), with
+  `OpCreateSymbolicLink` and `OpCreateHardLink` appended in that order
+  after `OpReadLink`. The eleven prior cases keep their checked identities,
+  native stable-symbol leaves and runtime IDs. The six retired leaves have
+  no stable symbol or runtime ID.
   `ConsoleOp` is scoped as the complete
   `ConsoleOp.Read`, `ConsoleOp.Write`, `ConsoleOp.Flush` and
   `ConsoleOp.IsTerminal` family; no bare case joins B. `StateOp` is

@@ -1654,23 +1654,25 @@ also enter the scoped floor. Native metadata and directory replies select
 their checked constructors; source uses only `FileKind.KFile` and its seven
 sibling qualified cases, `FileMetadata.MkFileMetadata` and
 `DirEntry.MkDirEntry`.
-`FileOperation` has eleven exact checked path-operation cases and is named
+`FileOperation` has thirteen exact checked path-operation cases and is named
 by source in `Capability.System.Error` (§33 §3.3). It moved from that
 package home to the scoped floor in Increment 3a. Its complete cases
 are available as `FileOperation.OpReadFile`, `FileOperation.OpWriteFile`,
 `FileOperation.OpAppendFile`, `FileOperation.OpMetadata`,
 `FileOperation.OpReadDirectory`, `FileOperation.OpCreateDirectory`,
 `FileOperation.OpRemoveFile`, `FileOperation.OpRemoveDirectory`,
-`FileOperation.OpRename`, `FileOperation.OpChangeMode`, and
-`FileOperation.OpReadLink`.
+`FileOperation.OpRename`, `FileOperation.OpChangeMode`,
+`FileOperation.OpReadLink`, `FileOperation.OpCreateSymbolicLink`, and
+`FileOperation.OpCreateHardLink`.
 `FileOperation` names only path operations; handle operations report through
 `ResourceError` and have no `FileOperation` case.
 Only these five I/O family names enter the counted floor from this
 paragraph; none of their constructor leaves joins bare protected B.
 `StateOp.Get` and `StateOp.Put` are likewise scoped (§36 §4.2).
-The ten prior path-operation cases keep their native stable-symbol leaves
-and runtime IDs. `FileOperation.OpReadLink` is appended last. The six
-retired leaves have no stable symbol or runtime ID.
+The eleven prior path-operation cases keep their native stable-symbol
+leaves and runtime IDs. `OpCreateSymbolicLink` and `OpCreateHardLink`
+are appended in that order after `OpReadLink`. The six retired leaves
+have no stable symbol or runtime ID.
 
 `FileMetadata` grows in place, retaining its scoped-floor family and the
 qualified `FileMetadata.MkFileMetadata` constructor. The complete
@@ -1780,9 +1782,10 @@ already held directory below the root: `change_mode` acts on that directory
 subject to the ordinary checks, and a write returns `IsDirectory`.
 
 `create_directory`, `remove_file`, `remove_directory`, `rename_file` (on
-both operands), and a `CreatePolicy.CreateNew` write act on the final entry
+both operands), `create_symbolic_link`, `create_hard_link` (on both path
+operands), and a `CreatePolicy.CreateNew` write act on the final entry
 itself (`Entry`) under either policy. This never follows the final symlink,
-even with a trailing `/` or `/.`; the operation's existing suffix rules
+even with a trailing `/` or `/.`; the operation's own suffix rules
 still apply. Without a suffix, creating over a symlink is `AlreadyExists`,
 even if it dangles; removing or renaming one leaves the entry it leads to
 alone; and `remove_directory` on one is `NotDirectory`, recursive or not.
@@ -1813,9 +1816,52 @@ it is resolved under the grant like any other path. A program that follows
 links by hand this way does not get the sticky-directory owner check for
 the link whose text it read.
 
-Nine checked FS wrappers (`append_file`, `change_mode`, `change_entry_mode`,
-`create_directory`, `remove_directory`, `remove_file`, `rename_file`,
-`file_metadata` and `read_link`) are homed in `Capability.Filesystem.Authority`;
+`create_symbolic_link (a : Auth) (cap : Cap a) (text : Bytes) (path : Bytes)`
+and `create_hard_link (a : Auth) (cap : Cap a) (existing : Bytes) (path : Bytes)`
+visit `FS` and answer `Result FileError Unit`. Both require `AFull` and make
+one entry, `path`. They never replace an entry: one that is there, also a
+dangling symlink, gives `AlreadyExists`. A missing parent gives `NotFound`.
+Earlier components obey the same rules as for `create_directory`.
+
+`create_symbolic_link` requires the create right. It stores every octet of
+`text`, neither decoded nor resolved. The text may be absolute, lead out
+of the FS root, or name nothing. A text with a zero byte gives
+`InvalidInput`; an empty one, or one too long for the host, gives the host's
+error. **The text gives no authority:** a Ken operation that follows the
+link later is held to its own grant. Another program that follows it is
+not, nor is a later run whose FS root is named through it.
+
+`create_hard_link` requires the read, write and create rights: a second
+name passes on both the reading and the writing of the file. `existing`
+and `path` both lie under the FS root. A final symlink at `existing` gets
+the second name itself, and what it leads to is not looked at. A
+directory, and two names on different file systems, give the host's error.
+The host's `EPERM` and `EXDEV` are `IOError.Other 1` and
+`IOError.Other 18`, respectively.
+
+With a trailing `/`, `path` gives `AlreadyExists` if an entry is there and
+`NotFound` if not: nothing is created. `existing` with a trailing `/` gives
+`NotDirectory` for an entry that is no directory, also for a symlink that
+leads to one. Either operand with a trailing `/.`, and the FS root, give
+`InvalidInput`. Errors carry the operation's case, and `Some path` for a
+symbolic link or `Some existing` for a hard link.
+`Capability.System.Error` classifies both operations as `NonIdempotent`.
+
+The host operations, labeled `FS`, are `FsCreateSymbolicLink` (`0x0319`)
+and `FsCreateHardLink` (`0x031A`). Their checked operations are appended
+to `FSOp` in that order after the standard-stream operation (§1.18).
+Both resolve the parent of each path operand and share the
+`FsRenameRequestV1` layout of a capability and two byte strings. Their
+canonical requests are `FsCreateSymbolicLink { text, path }` and
+`FsCreateHardLink { existing, path }`, respectively. The host
+creation call receives a trailing `/` on `path` and answers for that name
+without a separate lookup. The host hard-link call does not receive a
+trailing `/` on `existing` and does not follow the final symlink there.
+
+Eleven checked FS wrappers (`append_file`, `change_mode`,
+`change_entry_mode`, `create_directory`, `remove_directory`, `remove_file`,
+`rename_file`, `file_metadata`, `read_link`, `create_symbolic_link` and
+`create_hard_link`) are homed in `Capability.Filesystem.Authority`;
 `writeAt` and `writeAll` in `Capability.System.IO`; `freeze` in
 `Capability.System.Buffer`;
 `resourceMetadata` in `Capability.System.Resource`; `flush` and
@@ -3966,8 +4012,8 @@ payload of `Err`.
 | Regular file open only for writing | `KFile` | `ResourceHostIO (IOError.Other 9)` (`EBADF`) |
 
 `FsOpenStandardStream` (`0x0318`) is the host operation, with label `FS`.
-The checked operation is the last, private constructor of `FSOp`; it carries
-one `ConsoleStream` and no `Cap`. The bracket's row is `[Console, FS]`
+The checked operation is a private constructor of `FSOp`; it carries one
+`ConsoleStream` and no `Cap`. The bracket's row is `[Console, FS]`
 (§36 §2.1); neither the operation nor the bracket adds a `ConsoleOp` case.
 
 ## 2. The FFI surface — the `foreign` declaration
