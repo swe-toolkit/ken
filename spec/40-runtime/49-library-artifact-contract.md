@@ -109,7 +109,8 @@ For `companion_hash`, concatenate these fields in order:
    (32 §6). Another word or a larger precedence is an invalid field. A
    claimed shape can be encoded before its admission is decided at §6 step 4.
 4. The type table: `u64be` of the entry count, then the entries in
-   ascending UTF-8 order of public name. Each entry is `enc(public name)`
+   ascending UTF-8 order of public name, and entries of one name in the byte
+   order of their symbol encodings. Each entry is `enc(public name)`
    followed by the canonical saved symbol of a data type or constructor.
 5. The 32 raw bytes of `native_archive_digest`, then `enc` of the runtime
    support ABI identity string and the 32 raw bytes of `target_abi_identity`.
@@ -192,7 +193,9 @@ followed by 64 lowercase hex digits of SHA-256 over the following bytes:
    step 2, following 46 §1.3's Reach rule from those families, not from the
    exported function body. In the symbol order of 46 §1.3, encode each
    reached declaration once as its saved symbol and the 32 raw octets of
-   SHA-256 of its canonical declaration payload.
+   SHA-256 of its canonical declaration payload. Generated support families
+   count as declarations. Literals do not: a payload that uses one names it
+   by a symbol that holds its type and value.
 
 | Type | Encoding in step 2 |
 |---|---|
