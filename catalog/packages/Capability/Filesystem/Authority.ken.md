@@ -23,7 +23,9 @@ export FS,
   remove_file,
   rename_file,
   file_metadata,
-  read_link
+  read_link,
+  set_times,
+  set_entry_times
 
 proc capability_read
       (a : Auth) (cap : Cap a) (path : Bytes)

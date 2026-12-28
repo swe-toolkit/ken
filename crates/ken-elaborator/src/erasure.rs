@@ -3251,6 +3251,7 @@ pub(crate) struct CheckedHostSpineV1 {
     pub process_identity: StableSymbol,
     pub file_operation_create_symbolic_link: StableSymbol,
     pub file_operation_create_hard_link: StableSymbol,
+    pub file_operation_set_times: StableSymbol,
     pub resource_kind_symbols: [StableSymbol; ken_host::RESOURCE_KIND_COUNT_V1],
     /// Checked constructor for the parent write end of child stdin. Both take
     /// constructors share ProcessTakePipe but have different source arities.
@@ -14379,6 +14380,10 @@ mod px7l_tests {
                 &family("FileOperation"),
                 "CreateHardLink",
             ),
+            file_operation_set_times: StableSymbol::constructor(
+                &family("FileOperation"),
+                "SetTimes",
+            ),
             process_take_pipe_write_constructor: StableSymbol::constructor(
                 &family("FSOp"),
                 "PrivateProcessTakePipeWrite",
@@ -15593,6 +15598,7 @@ mod d1b_role_b_decoder_alignment {
             process_identity: sentinel("process_identity"),
             file_operation_create_symbolic_link: sentinel("file_operation_create_symbolic_link"),
             file_operation_create_hard_link: sentinel("file_operation_create_hard_link"),
+            file_operation_set_times: sentinel("file_operation_set_times"),
             process_take_pipe_write_constructor: sentinel("take_stdin"),
             io_errors: (0..13)
                 .map(|i| sentinel(&format!("io_error_{i}")))
@@ -15755,6 +15761,10 @@ mod d1b_role_b_decoder_alignment {
             (
                 spine.file_operation_create_hard_link.as_str(),
                 "file_operation_create_hard_link",
+            ),
+            (
+                spine.file_operation_set_times.as_str(),
+                "file_operation_set_times",
             ),
         ];
         for (decoded_symbol, field) in pairs {

@@ -6728,11 +6728,8 @@ fn a_two_limb_int_is_read_exactly_in_either_phase() {
     let (plan, origin) = planned_root_occurrence(&fixture);
     let seed_env =
         NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
-    let (_module, code) = ac_c7_try_compile_edge_with_operands(
-        &seed_env,
-        plan,
-        4,
-        |compiler, builder, operands| {
+    let (_module, code) =
+        ac_c7_try_compile_edge_with_operands(&seed_env, plan, 4, |compiler, builder, operands| {
             let [output, sign, len, source] = operands else {
                 panic!("the rig passes four words");
             };
@@ -6740,7 +6737,9 @@ fn a_two_limb_int_is_read_exactly_in_either_phase() {
             let pointer_type = builder.func.dfg.value_type(boundary_arena);
             let flags = MemFlags::trusted();
             let binding = crate::boundary_value::ARENA_NATIVE_INT;
-            let arena = builder.ins().load(pointer_type, flags, boundary_arena, binding);
+            let arena = builder
+                .ins()
+                .load(pointer_type, flags, boundary_arena, binding);
             compiler.function_local.native_int_arena = Some(arena);
             let pair = builder.create_sized_stack_slot(StackSlotData::new(
                 StackSlotKind::ExplicitSlot,
@@ -6755,7 +6754,10 @@ fn a_two_limb_int_is_read_exactly_in_either_phase() {
             Lowering::require_i64(builder, builder.inst_results(call)[0], 0);
             let marker = builder.ins().stack_load(types::I64, pair, 0);
             let value = builder.ins().stack_load(types::I64, pair, 8);
-            compiler.function_local.native_int_tags.insert(value, marker);
+            compiler
+                .function_local
+                .native_int_tags
+                .insert(value, marker);
             let native = Lowered::Int { value, known: None };
             let carried = compiler.transfer_into_carrier(builder, origin, &native)?;
             for (at, operand) in [
@@ -6770,9 +6772,8 @@ fn a_two_limb_int_is_read_exactly_in_either_phase() {
                 }
             }
             Ok(carried.word)
-        },
-    )
-    .expect("both readers emit");
+        })
+        .expect("both readers emit");
     // SAFETY: the rig's signature is (arena, four words) -> word, and the module
     // that owns the code is alive.
     let run: extern "C" fn(*const u64, *mut u64, u64, u64, *const u64) -> i64 =
@@ -6789,7 +6790,10 @@ fn a_two_limb_int_is_read_exactly_in_either_phase() {
             limbs.len() as u64,
             limbs.as_ptr(),
         );
-        (crate::boundary_value::BoundaryWord(word as u64).tag(), output)
+        (
+            crate::boundary_value::BoundaryWord(word as u64).tag(),
+            output,
+        )
     };
 
     let immediate = Some(BoundaryTag::ImmediateInt);

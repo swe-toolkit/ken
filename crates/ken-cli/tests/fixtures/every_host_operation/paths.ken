@@ -12,6 +12,7 @@ import Capability.Filesystem.Authority
     remove_directory,
     remove_file,
     rename_file,
+    set_times,
     write_file)
 
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
@@ -179,5 +180,17 @@ proc main
                           Done
                           (rename_file AFull cap (t "made/file") (t "made/moved")))
                         (5 : UInt8)
-                        (λ_. read_back cap)))))
+                        (λ_.
+                          and_then
+                            (host_fs
+                              AFull
+                              Done
+                              (set_times
+                                AFull
+                                cap
+                                (t "made/moved")
+                                FileTime.Now
+                                (FileTime.At (Instant.MkInstant (7 : Int)))))
+                            (40 : UInt8)
+                            (λ_. read_back cap))))))
   }

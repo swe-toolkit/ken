@@ -4039,6 +4039,7 @@ fn emit_native_program_preparation(
                 file_operation_create_hard_link: host_spine
                     .file_operation_create_hard_link
                     .to_string(),
+                file_operation_set_times: host_spine.file_operation_set_times.to_string(),
                 resource_kind_symbols: host_spine.resource_kind_symbols.clone().map(|symbol| symbol.to_string()),
                 io_errors: host_spine
                     .io_errors
@@ -5277,6 +5278,7 @@ fn checked_host_operation_pairs(
         (roles.op_fs_read_link, ken_host::HostOpV1::FsReadLink),
         (roles.op_fs_create_symbolic_link, ken_host::HostOpV1::FsCreateSymbolicLink),
         (roles.op_fs_create_hard_link, ken_host::HostOpV1::FsCreateHardLink),
+        (roles.op_fs_set_times, ken_host::HostOpV1::FsSetTimes),
         (prelude.private_fs_open_id, ken_host::HostOpV1::FsOpen),
         (prelude.private_fs_open_directory_id, ken_host::HostOpV1::FsOpenDirectory),
         (prelude.private_fs_read_directory_batch_id, ken_host::HostOpV1::FsReadDirectoryBatch),
@@ -5521,6 +5523,7 @@ fn checked_host_spine_v1(
         process_identity: resolve_id(roles.process_identity)?,
         file_operation_create_symbolic_link: resolve_id(roles.file_operation_create_symbolic_link)?,
         file_operation_create_hard_link: resolve_id(roles.file_operation_create_hard_link)?,
+        file_operation_set_times: resolve_id(roles.file_operation_set_times)?,
         process_take_pipe_write_constructor: resolve_id(prelude.px10_op_ids[3])?,
         // Order is the contract — the roster documents it at the capture site.
         io_errors: [
@@ -5821,6 +5824,8 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         // The operations that make a link append in order.
         &spine.file_operation_create_symbolic_link,
         &spine.file_operation_create_hard_link,
+        // The operation that sets times appends after them.
+        &spine.file_operation_set_times,
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());
@@ -6384,6 +6389,7 @@ mod native_pre_source_stable_symbols {
             "Instant",
             "IOError",
             "CreatePolicy",
+            "FileTime",
             "ResourceError",
         ] {
             let family_id = env.globals[family_name];
@@ -11275,7 +11281,7 @@ mod d1b_role_c1_roster_identity {
         // both the wrong id and its symbol are otherwise valid. None of these
         // roles occupies a checked-runtime record field, so their projection
         // is checked against the pre-source global identity instead.
-        let entry_abi_roles: [(&str, &str, GlobalId); 21] = [
+        let entry_abi_roles: [(&str, &str, GlobalId); 24] = [
             (
                 "process_input_type",
                 "ProcessInput",
@@ -11349,6 +11355,13 @@ mod d1b_role_c1_roster_identity {
                 "CreatePolicy.CreateNewPrivate",
                 roles.create_new_private,
             ),
+            (
+                "file_time_unchanged",
+                "FileTime.Unchanged",
+                roles.file_time_unchanged,
+            ),
+            ("file_time_now", "FileTime.Now", roles.file_time_now),
+            ("file_time_at", "FileTime.At", roles.file_time_at),
         ];
         for (field, spelling, id) in &entry_abi_roles {
             assert_eq!(
@@ -11431,6 +11444,10 @@ mod d1b_role_c1_roster_identity {
             (
                 "file_operation_create_hard_link",
                 record.spine.file_operation_create_hard_link.clone(),
+            ),
+            (
+                "file_operation_set_times",
+                record.spine.file_operation_set_times.clone(),
             ),
             ("file_error", record.spine.file_error.clone()),
             (
@@ -11604,6 +11621,7 @@ mod d1b_role_c1_roster_identity {
             "op_fs_read_link",
             "op_fs_create_symbolic_link",
             "op_fs_create_hard_link",
+            "op_fs_set_times",
         ] {
             let expected = canonical
                 .get(field)
@@ -11639,6 +11657,7 @@ mod d1b_role_c1_roster_identity {
             "op_fs_read_link",
             "op_fs_create_symbolic_link",
             "op_fs_create_hard_link",
+            "op_fs_set_times",
         ]);
         let uncovered: Vec<&&'static str> = canonical
             .keys()

@@ -90,6 +90,12 @@ pub enum ExpectedFsEffect {
         path: Vec<u8>,
         mode: u16,
     },
+    SetTimes {
+        path: Vec<u8>,
+        accessed: ken_host::FileTimeV1,
+        modified: ken_host::FileTimeV1,
+        entry: bool,
+    },
 }
 
 impl ExpectedFsEffect {
@@ -107,6 +113,7 @@ impl ExpectedFsEffect {
             Self::RemoveDirectory { .. } => HostOpV1::FsRemoveDirectory,
             Self::Rename { .. } => HostOpV1::FsRename,
             Self::ChangeMode { .. } => HostOpV1::FsChangeMode,
+            Self::SetTimes { .. } => HostOpV1::FsSetTimes,
         }
     }
 
@@ -126,6 +133,7 @@ impl ExpectedFsEffect {
             | (Self::CreateDirectory { path, .. }, FsOpKind::CreateDirectory)
             | (Self::RemoveFile { path }, FsOpKind::RemoveFile)
             | (Self::RemoveDirectory { path, .. }, FsOpKind::RemoveDirectory)
+            | (Self::SetTimes { path, .. }, FsOpKind::SetTimes)
             | (Self::ChangeMode { path, .. }, FsOpKind::ChangeMode) => {
                 Some((path, true))
             }
@@ -456,6 +464,14 @@ impl HostHandler for ScriptedPosixHost {
         let expected = self.expected_fs.front().cloned();
         let mut completes_expected = true;
         let second = std::mem::take(&mut self.first_path_resolved);
+        if let Some(ExpectedFsEffect::SetTimes { entry, .. }) = &expected {
+            if ken_host::LastLinkV1::of_change(*entry) != last {
+                self.fail_assertion(format!(
+                    "interpreter FS set times takes a last link otherwise: \
+                     expected={expected:?}, last={last:?}"
+                ));
+            }
+        }
         if let Some(expected) = &expected {
             if let Some((expected_path, completes)) = expected.resolution(op, second) {
                 completes_expected = completes;
@@ -668,6 +684,26 @@ impl HostHandler for ScriptedPosixHost {
             ));
         }
         self.inner.fs_change_mode_at(handle, mode)
+    }
+
+    fn fs_set_times_at(
+        &mut self,
+        handle: &Self::Handle,
+        accessed: ken_host::FileTimeV1,
+        modified: ken_host::FileTimeV1,
+    ) -> io::Result<()> {
+        let expected = self.take_pending(HostOpV1::FsSetTimes);
+        if !matches!(
+            expected,
+            Some(ExpectedFsEffect::SetTimes { accessed: first, modified: second, .. })
+                if first == accessed && second == modified
+        ) {
+            self.fail_assertion(format!(
+                "interpreter FS set times payload diverged: expected={expected:?}, \
+                 accessed={accessed:?}, modified={modified:?}"
+            ));
+        }
+        self.inner.fs_set_times_at(handle, accessed, modified)
     }
 }
 

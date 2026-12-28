@@ -24,6 +24,8 @@ struct FsPathRequestV1 { uint64_t capability; struct SliceV1 path; };
 struct FsCreateDirectoryRequestV1 { uint64_t capability; struct SliceV1 path; uint64_t private; };
 struct FsRecursivePathRequestV1 { uint64_t capability; uint64_t recursive; struct SliceV1 path; };
 struct FsRenameRequestV1 { uint64_t capability; struct SliceV1 source; struct SliceV1 destination; };
+struct FileTimeWireV1 { uint64_t kind; uint64_t negative; uint64_t low; uint64_t high; };
+struct FsSetTimesRequestV1 { uint64_t capability; struct SliceV1 path; struct FileTimeWireV1 accessed; struct FileTimeWireV1 modified; uint64_t entry; };
 struct FsChangeModeRequestV1 { uint64_t capability; struct SliceV1 path; uint16_t mode; uint64_t entry; };
 struct FsOpenRequestV1 { uint64_t capability; struct SliceV1 path; uint64_t mode; };
 struct ResourceRequestV1 { uint64_t resource; };
@@ -164,6 +166,8 @@ int main(void) {
     FACT_SIZE(FsCreateDirectoryRequestV1); FACT_ALIGN(FsCreateDirectoryRequestV1); FACT_OFFSET(FsCreateDirectoryRequestV1, capability); FACT_OFFSET(FsCreateDirectoryRequestV1, path); FACT_OFFSET(FsCreateDirectoryRequestV1, private);
     FACT_SIZE(FsRecursivePathRequestV1); FACT_ALIGN(FsRecursivePathRequestV1); FACT_OFFSET(FsRecursivePathRequestV1, capability); FACT_OFFSET(FsRecursivePathRequestV1, recursive); FACT_OFFSET(FsRecursivePathRequestV1, path);
     FACT_SIZE(FsRenameRequestV1); FACT_ALIGN(FsRenameRequestV1); FACT_OFFSET(FsRenameRequestV1, capability); FACT_OFFSET(FsRenameRequestV1, source); FACT_OFFSET(FsRenameRequestV1, destination);
+    FACT_SIZE(FileTimeWireV1); FACT_ALIGN(FileTimeWireV1); FACT_OFFSET(FileTimeWireV1, kind); FACT_OFFSET(FileTimeWireV1, negative); FACT_OFFSET(FileTimeWireV1, low); FACT_OFFSET(FileTimeWireV1, high);
+    FACT_SIZE(FsSetTimesRequestV1); FACT_ALIGN(FsSetTimesRequestV1); FACT_OFFSET(FsSetTimesRequestV1, capability); FACT_OFFSET(FsSetTimesRequestV1, path); FACT_OFFSET(FsSetTimesRequestV1, accessed); FACT_OFFSET(FsSetTimesRequestV1, modified); FACT_OFFSET(FsSetTimesRequestV1, entry);
     FACT_SIZE(FsChangeModeRequestV1); FACT_ALIGN(FsChangeModeRequestV1); FACT_OFFSET(FsChangeModeRequestV1, capability); FACT_OFFSET(FsChangeModeRequestV1, path); FACT_OFFSET(FsChangeModeRequestV1, mode); FACT_OFFSET(FsChangeModeRequestV1, entry);
     FACT_SIZE(FsOpenRequestV1); FACT_ALIGN(FsOpenRequestV1); FACT_OFFSET(FsOpenRequestV1, capability); FACT_OFFSET(FsOpenRequestV1, path); FACT_OFFSET(FsOpenRequestV1, mode);
     FACT_SIZE(ResourceRequestV1); FACT_ALIGN(ResourceRequestV1); FACT_OFFSET(ResourceRequestV1, resource);

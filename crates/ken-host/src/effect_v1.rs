@@ -95,6 +95,7 @@ pub enum HostOpV1 {
     FsOpenStandardStream = 0x0318,
     FsCreateSymbolicLink = 0x0319,
     FsCreateHardLink = 0x031A,
+    FsSetTimes = 0x031B,
     ResourceRelease = 0x0401,
     BufferAllocate = 0x0402,
     BufferFreeze = 0x0403,
@@ -240,7 +241,8 @@ impl HostOpV1 {
             Self::FsReadLink => Some(Self::FsOpenStandardStream),
             Self::FsOpenStandardStream => Some(Self::FsCreateSymbolicLink),
             Self::FsCreateSymbolicLink => Some(Self::FsCreateHardLink),
-            Self::FsCreateHardLink => Some(Self::ResourceRelease),
+            Self::FsCreateHardLink => Some(Self::FsSetTimes),
+            Self::FsSetTimes => Some(Self::ResourceRelease),
             Self::ResourceRelease => Some(Self::BufferAllocate),
             Self::BufferAllocate => Some(Self::BufferFreeze),
             Self::BufferFreeze => Some(Self::MappingAllocate),
@@ -334,6 +336,7 @@ impl HostOpV1 {
             Self::FsOpenStandardStream => HostOpAvailabilityV1::NativeTested,
             Self::FsCreateSymbolicLink => HostOpAvailabilityV1::NativeTested,
             Self::FsCreateHardLink => HostOpAvailabilityV1::NativeTested,
+            Self::FsSetTimes => HostOpAvailabilityV1::NativeTested,
             Self::FsCreateDirectory => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveFile => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveDirectory => HostOpAvailabilityV1::NativeTested,
@@ -438,6 +441,7 @@ impl HostOpV1 {
             Self::FsOpenStandardStream => false,
             Self::FsCreateSymbolicLink => false,
             Self::FsCreateHardLink => false,
+            Self::FsSetTimes => false,
             Self::FsCreateDirectory => false,
             Self::FsRemoveFile => false,
             Self::FsRemoveDirectory => false,
@@ -517,7 +521,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 82] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 83] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -546,6 +550,7 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 82] = [
     HostOpV1::FsOpenStandardStream,
     HostOpV1::FsCreateSymbolicLink,
     HostOpV1::FsCreateHardLink,
+    HostOpV1::FsSetTimes,
     HostOpV1::ResourceRelease,
     HostOpV1::BufferAllocate,
     HostOpV1::BufferFreeze,
@@ -896,6 +901,17 @@ pub fn host_effect_wire_layout_v1(
                 destination[0],
                 destination[1],
             ]
+        }
+        HostOpV1::FsSetTimes => {
+            let path = slice("path")?;
+            let mut offsets = vec![checked_u32(field("capability")?)?, path[0], path[1]];
+            for time in ["accessed", "modified"] {
+                for part in ["kind", "negative", "low", "high"] {
+                    offsets.push(checked_u32(field(time)? + offset("FileTimeWireV1", part)?)?);
+                }
+            }
+            offsets.push(checked_u32(field("entry")?)?);
+            offsets
         }
         HostOpV1::FsChangeMode => {
             let path = slice("path")?;
@@ -3314,6 +3330,19 @@ pub trait HostEffectBackendV1 {
     ) -> Result<(), FileErrorCauseV1> {
         Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
     }
+    /// Under `entry` the times of the entry that `path` names are set, also if that
+    /// is a link; otherwise a final link is put to the policy. The dispatcher hands
+    /// over no time that is out of range.
+    fn fs_set_times(
+        &mut self,
+        _grant: &CapabilityGrantV1,
+        _path: &[u8],
+        _accessed: crate::FileTimeV1,
+        _modified: crate::FileTimeV1,
+        _entry: bool,
+    ) -> Result<(), FileErrorCauseV1> {
+        Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
+    }
     /// Under `entry` the mode of the entry that `path` names is changed, and a
     /// link there is `Unsupported`; otherwise a final link is put to the policy.
     fn fs_change_mode(
@@ -3638,6 +3667,10 @@ impl HostOpV1 {
                 crate::FsCapabilityOperation::CreateHardLink,
                 crate::AUTH_FULL,
             ),
+            Self::FsSetTimes => CapabilityRequirementV1::Fixed(
+                crate::FsCapabilityOperation::SetTimes,
+                crate::AUTH_FULL,
+            ),
             Self::FsChangeMode => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::ChangeMode,
                 crate::AUTH_FULL,
@@ -3773,6 +3806,7 @@ impl HostOpV1 {
             | Self::FsRename
             | Self::FsCreateSymbolicLink
             | Self::FsCreateHardLink
+            | Self::FsSetTimes
             | Self::FsChangeMode
             | Self::FsOpen
             | Self::ProcessPlanOpen
@@ -3889,6 +3923,19 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
     resource: ResourceInputsV1,
     request: &CanonicalRequestV1,
 ) -> Result<HostDispatchReplyV1, TerminalErrorV1> {
+    // A time that no host can be asked for is refused before any right is checked.
+    if let (
+        HostOpV1::FsSetTimes,
+        CanonicalRequestV1::FsSetTimes {
+            accessed, modified, ..
+        },
+    ) = (operation, request)
+    {
+        if [accessed, modified].contains(&&crate::FileTimeV1::OutOfRange) {
+            let cause = FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput);
+            return Ok(path_denied(operation, request, cause));
+        }
+    }
     let required_net = match (operation.capability_requirement(), request) {
         (CapabilityRequirementV1::Net, CanonicalRequestV1::NetListen { address } | CanonicalRequestV1::NetListenReusable { address } | CanonicalRequestV1::NetConnect { address } | CanonicalRequestV1::NetDatagramBind { address }) => Some(address),
         (CapabilityRequirementV1::Net, _) => return Err(TerminalErrorV1::MalformedHostAbiField),
@@ -4033,6 +4080,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::FsRename
                     | HostOpV1::FsCreateSymbolicLink
                     | HostOpV1::FsCreateHardLink
+                    | HostOpV1::FsSetTimes
                     | HostOpV1::FsChangeMode
                     | HostOpV1::FsOpen
                     | HostOpV1::ProcessPlanOpen
@@ -4120,6 +4168,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 HostOpV1::FsCreateHardLink,
                 CanonicalRequestV1::FsCreateHardLink { .. }
             )
+            | (HostOpV1::FsSetTimes, CanonicalRequestV1::FsSetTimes { .. })
             | (
                 HostOpV1::FsChangeMode,
                 CanonicalRequestV1::FsChangeMode { .. }
@@ -4430,6 +4479,20 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             .fs_create_hard_link(grant.expect("validated FS capability"), existing, path)
             .map(|()| CanonicalReplyV1::Unit)
             .map_err(|cause| file_error(operation, existing, cause)),
+        (
+            HostOpV1::FsSetTimes,
+            CanonicalRequestV1::FsSetTimes {
+                path,
+                accessed,
+                modified,
+                entry,
+            },
+        ) => {
+            let grant = grant.expect("validated FS capability");
+            backend.fs_set_times(grant, path, *accessed, *modified, *entry)
+        }
+        .map(|()| CanonicalReplyV1::Unit)
+        .map_err(|cause| file_error(operation, path, cause)),
         (HostOpV1::FsChangeMode, CanonicalRequestV1::FsChangeMode { path, mode, entry }) => backend
             .fs_change_mode(grant.expect("validated FS capability"), path, *mode, *entry)
             .map(|()| CanonicalReplyV1::Unit)
@@ -5463,6 +5526,7 @@ fn map_capability_denial(error: crate::CapabilityDenied) -> CapabilityDeniedV1 {
                     crate::FsCapabilityOperation::CreateHardLink => {
                         FsCapabilityOperationV1::CreateHardLink
                     }
+                    crate::FsCapabilityOperation::SetTimes => FsCapabilityOperationV1::SetTimes,
                 },
                 held_rights,
             }
@@ -5496,9 +5560,9 @@ fn request_path(request: &CanonicalRequestV1) -> Vec<u8> {
         CanonicalRequestV1::FsRename { source, .. } => source.clone(),
         CanonicalRequestV1::FsCreateSymbolicLink { path, .. } => path.clone(),
         CanonicalRequestV1::FsCreateHardLink { existing, .. } => existing.clone(),
-        CanonicalRequestV1::FsChangeMode { path, .. } | CanonicalRequestV1::FsOpen { path, .. } => {
-            path.clone()
-        }
+        CanonicalRequestV1::FsSetTimes { path, .. }
+        | CanonicalRequestV1::FsChangeMode { path, .. }
+        | CanonicalRequestV1::FsOpen { path, .. } => path.clone(),
         _ => Vec::new(),
     }
 }
@@ -5662,6 +5726,12 @@ pub enum CanonicalRequestV1 {
         existing: Vec<u8>,
         path: Vec<u8>,
     },
+    FsSetTimes {
+        path: Vec<u8>,
+        accessed: crate::FileTimeV1,
+        modified: crate::FileTimeV1,
+        entry: bool,
+    },
     FsChangeMode {
         path: Vec<u8>,
         mode: u16,
@@ -5785,6 +5855,7 @@ pub enum FsCapabilityOperationV1 {
     ReadLink,
     CreateSymbolicLink,
     CreateHardLink,
+    SetTimes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -6740,6 +6811,17 @@ mod tests {
             self.0.push(HostOpV1::FsCreateHardLink);
             Ok(())
         }
+        fn fs_set_times(
+            &mut self,
+            _: &CapabilityGrantV1,
+            _: &[u8],
+            _: crate::FileTimeV1,
+            _: crate::FileTimeV1,
+            _: bool,
+        ) -> Result<(), FileErrorCauseV1> {
+            self.0.push(HostOpV1::FsSetTimes);
+            Ok(())
+        }
         fn fs_change_mode(
             &mut self,
             _: &CapabilityGrantV1,
@@ -6890,6 +6972,7 @@ mod tests {
             HostOpV1::FsReadLink,
             HostOpV1::FsCreateSymbolicLink,
             HostOpV1::FsCreateHardLink,
+            HostOpV1::FsSetTimes,
             HostOpV1::ProcessPlanOpen,
             HostOpV1::NetListen,
             HostOpV1::NetConnect,
@@ -7141,6 +7224,89 @@ mod tests {
                 assert_eq!(&reply.outcome, expected, "{policy:?}, {rights:?}");
                 assert_eq!(backend.0, calls, "{policy:?}, {rights:?}");
             }
+        }
+    }
+
+    /// Promise class: durable capability invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: at the dispatcher, the answer to a request for the times of an entry and
+    /// the calls that reach the backend, for a grant with the write right alone, with every
+    /// right but that to change a mode, with every right but the write right, with partial
+    /// authority, and without any right; for a time of each kind, and for one out of range
+    /// in each of the two places. CLAIMED: the write right is needed and enough, and a time
+    /// out of range is refused before any right is looked at. THE GAP: the backend is a
+    /// recorder; no time is set.
+    #[test]
+    fn setting_times_needs_the_write_right_alone() {
+        use crate::FileTimeV1::{At, Now, OutOfRange, Unchanged};
+        use crate::RightSet;
+        let operation = HostOpV1::FsSetTimes;
+        let set = CanonicalOutcomeV1::Success(CanonicalReplyV1::Unit);
+        let refused = |cause| {
+            CanonicalOutcomeV1::Error(SemanticErrorV1::File(FileErrorIdentityV1 {
+                operation,
+                relative_path: b"f".to_vec(),
+                cause,
+            }))
+        };
+        let without = |right: RightSet| RightSet::from_bits(RightSet::ALL.bits() & !right.bits());
+        let not_held = |rights: RightSet| {
+            refused(FileErrorCauseV1::Capability(
+                CapabilityDeniedV1::RightNotHeld {
+                    operation: FsCapabilityOperationV1::SetTimes,
+                    held_rights: rights.bits(),
+                },
+            ))
+        };
+        let given = At {
+            seconds: -1,
+            nanoseconds: 999_999_999,
+        };
+        let insufficient = CapabilityDeniedV1::AuthorityInsufficient;
+        let invalid = FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput);
+        for (rights, authority, times, answer) in [
+            (RightSet::WRITE, crate::AUTH_FULL, [given, Now], set.clone()),
+            (
+                without(RightSet::CHANGE_MODE),
+                crate::AUTH_FULL,
+                [Unchanged, given],
+                set,
+            ),
+            (
+                without(RightSet::WRITE),
+                crate::AUTH_FULL,
+                [Now, Now],
+                not_held(without(RightSet::WRITE)),
+            ),
+            (
+                RightSet::ALL,
+                crate::AUTH_PARTIAL,
+                [Now, Now],
+                refused(FileErrorCauseV1::Capability(insufficient)),
+            ),
+            (
+                RightSet::NONE,
+                crate::AUTH_FULL,
+                [OutOfRange, Now],
+                refused(invalid.clone()),
+            ),
+            (
+                RightSet::NONE,
+                crate::AUTH_FULL,
+                [Unchanged, OutOfRange],
+                refused(invalid),
+            ),
+        ] {
+            let request = CanonicalRequestV1::FsSetTimes {
+                path: b"f".to_vec(),
+                accessed: times[0],
+                modified: times[1],
+                entry: false,
+            };
+            let (outcome, calls) = answer_of_a_grant(rights, authority, operation, &request);
+            assert_eq!(outcome, answer, "{rights:?} {authority:?} {times:?}");
+            let reached = matches!(answer, CanonicalOutcomeV1::Success(_));
+            assert_eq!(calls.len(), usize::from(reached), "{rights:?} {times:?}");
         }
     }
 
@@ -7574,6 +7740,15 @@ mod tests {
                 CanonicalRequestV1::FsCreateHardLink {
                     existing: b"a".to_vec(),
                     path: b"b".to_vec(),
+                },
+            ),
+            (
+                HostOpV1::FsSetTimes,
+                CanonicalRequestV1::FsSetTimes {
+                    path: b"a".to_vec(),
+                    accessed: crate::FileTimeV1::Unchanged,
+                    modified: crate::FileTimeV1::Now,
+                    entry: false,
                 },
             ),
             (
@@ -8815,6 +8990,7 @@ mod tests {
             "FsOpenStandardStream|0318|native|ConsoleStreamRequestV1|1|HostReplyV1|1",
             "FsCreateSymbolicLink|0319|native|FsRenameRequestV1|3|HostReplyV1|1",
             "FsCreateHardLink|031a|native|FsRenameRequestV1|3|HostReplyV1|1",
+            "FsSetTimes|031b|native|FsSetTimesRequestV1|5|HostReplyV1|1",
             "ResourceRelease|0401|native|ResourceRequestV1|1|HostReplyV1|1",
             "BufferAllocate|0402|native|BufferAllocateRequestV1|1|HostReplyV1|1",
             "BufferFreeze|0403|native|BufferFreezeRequestV1|4|HostReplyV1|1",
@@ -8831,6 +9007,8 @@ mod tests {
             "layout=OFFSET_FsCreateDirectoryRequestV1_private|24",
             "layout=OFFSET_FsChangeModeRequestV1_mode|24",
             "layout=OFFSET_FsChangeModeRequestV1_entry|32",
+            "layout=OFFSET_FsSetTimesRequestV1_modified|56",
+            "layout=OFFSET_FileTimeWireV1_negative|8",
             "layout=OFFSET_ResourceRequestV1_resource|0",
             "layout=SIZE_HostReplyV1|",
             "layout=SIZE_ResourceErrorReplyV1|64",

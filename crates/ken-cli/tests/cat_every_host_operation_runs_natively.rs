@@ -100,7 +100,8 @@ fn performed_by(operation: HostOpV1) -> Program {
         | HostOpV1::FsChangeMode
         | HostOpV1::FsReadLink
         | HostOpV1::FsCreateSymbolicLink
-        | HostOpV1::FsCreateHardLink => Program::Paths,
+        | HostOpV1::FsCreateHardLink
+        | HostOpV1::FsSetTimes => Program::Paths,
         HostOpV1::FsOpen
         | HostOpV1::FsOpenStandardStream
         | HostOpV1::FsHandleMetadata

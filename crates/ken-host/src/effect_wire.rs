@@ -244,6 +244,18 @@ fn put_request(
             put_bytes(out, existing)?;
             put_bytes(out, path)?;
         }
+        CanonicalRequestV1::FsSetTimes {
+            path,
+            accessed,
+            modified,
+            entry,
+        } => {
+            put_u8(out, 87);
+            put_bytes(out, path)?;
+            put_file_time(out, *accessed);
+            put_file_time(out, *modified);
+            put_u8(out, u8::from(*entry));
+        }
         CanonicalRequestV1::FsChangeMode { path, mode, entry } => {
             put_u8(out, 14);
             put_bytes(out, path)?;
@@ -740,6 +752,7 @@ fn fs_operation_tag(operation: FsCapabilityOperationV1) -> u8 {
         FsCapabilityOperationV1::ReadLink => 19,
         FsCapabilityOperationV1::CreateSymbolicLink => 20,
         FsCapabilityOperationV1::CreateHardLink => 21,
+        FsCapabilityOperationV1::SetTimes => 22,
     }
 }
 
@@ -1132,6 +1145,12 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
             existing: cursor.bytes()?,
             path: cursor.bytes()?,
         },
+        87 => CanonicalRequestV1::FsSetTimes {
+            path: cursor.bytes()?,
+            accessed: get_file_time(cursor)?,
+            modified: get_file_time(cursor)?,
+            entry: get_bool(cursor)?,
+        },
         10 => CanonicalRequestV1::FsCreateDirectory {
             path: cursor.bytes()?,
             private: get_bool(cursor)?,
@@ -1341,6 +1360,43 @@ fn get_option<'a, T>(
     } else {
         Ok(None)
     }
+}
+
+/// A given time is its signed seconds and then its nanoseconds, both big-endian as
+/// the times of a metadata row are.
+fn put_file_time(out: &mut Vec<u8>, time: crate::FileTimeV1) {
+    match time {
+        crate::FileTimeV1::Unchanged => put_u8(out, 0),
+        crate::FileTimeV1::Now => put_u8(out, 1),
+        crate::FileTimeV1::At {
+            seconds,
+            nanoseconds,
+        } => {
+            put_u8(out, 2);
+            out.extend_from_slice(&seconds.to_be_bytes());
+            out.extend_from_slice(&nanoseconds.to_be_bytes());
+        }
+        crate::FileTimeV1::OutOfRange => put_u8(out, 3),
+    }
+}
+
+fn get_file_time(cursor: &mut Cursor<'_>) -> Result<crate::FileTimeV1, EffectTraceWireError> {
+    fn octets<const N: usize>(cursor: &mut Cursor<'_>) -> Result<[u8; N], EffectTraceWireError> {
+        cursor.take(N)?.try_into().map_err(|_| EffectTraceWireError)
+    }
+    Ok(match cursor.u8()? {
+        0 => crate::FileTimeV1::Unchanged,
+        1 => crate::FileTimeV1::Now,
+        2 => crate::FileTimeV1::At {
+            seconds: i64::from_be_bytes(octets(cursor)?),
+            nanoseconds: match u32::from_be_bytes(octets(cursor)?) {
+                nanoseconds @ 0..=999_999_999 => nanoseconds,
+                _ => return Err(EffectTraceWireError),
+            },
+        },
+        3 => crate::FileTimeV1::OutOfRange,
+        _ => return Err(EffectTraceWireError),
+    })
 }
 
 fn get_metadata_time(cursor: &mut Cursor<'_>) -> Result<i128, EffectTraceWireError> {
@@ -1632,6 +1688,7 @@ fn get_fs_operation(
         19 => Ok(FsCapabilityOperationV1::ReadLink),
         20 => Ok(FsCapabilityOperationV1::CreateSymbolicLink),
         21 => Ok(FsCapabilityOperationV1::CreateHardLink),
+        22 => Ok(FsCapabilityOperationV1::SetTimes),
         _ => Err(EffectTraceWireError),
     }
 }
@@ -2714,6 +2771,7 @@ mod tests {
             (19, FsCapabilityOperationV1::ReadLink),
             (20, FsCapabilityOperationV1::CreateSymbolicLink),
             (21, FsCapabilityOperationV1::CreateHardLink),
+            (22, FsCapabilityOperationV1::SetTimes),
         ] {
             let denial = CapabilityDeniedV1::RightNotHeld { operation, held_rights: 0x55 };
             let mut encoded = Vec::new();
@@ -2743,6 +2801,76 @@ mod tests {
         assert_eq!(cursor.position, encoded.len());
         let mut cursor = Cursor { bytes: &[80], position: 0 };
         assert_eq!(get_request(&mut cursor), Err(EffectTraceWireError));
+    }
+
+    /// Promise class: normative compatibility vector. MEASURED: a request for the times
+    /// of an entry has its own wire tag, each of the four kinds of time has its own octet,
+    /// and a given time has twelve more; each comes back the same, and a fifth kind, a
+    /// second of a billion nanoseconds and a missing flag are rejected. CLAIMED: an
+    /// observed request keeps each time in its place at the canonical wire boundary. THE
+    /// GAP: the codec sets no time.
+    #[test]
+    fn requests_for_times_round_trip() {
+        use crate::FileTimeV1::{At, Now, OutOfRange, Unchanged};
+        let given = At {
+            seconds: -2,
+            nanoseconds: 1,
+        };
+        let octets = |time| match time {
+            Unchanged => vec![0],
+            Now => vec![1],
+            At { .. } => [
+                &[2, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe][..],
+                &[0, 0, 0, 1],
+            ]
+            .concat(),
+            OutOfRange => vec![3],
+        };
+        for (accessed, modified, entry) in [
+            (given, Unchanged, false),
+            (Now, given, true),
+            (OutOfRange, Now, false),
+        ] {
+            let request = CanonicalRequestV1::FsSetTimes {
+                path: b"f".to_vec(),
+                accessed,
+                modified,
+                entry,
+            };
+            let mut encoded = Vec::new();
+            put_request(&mut encoded, &request).unwrap();
+            let start = [87, 1, 0, 0, 0, 0, 0, 0, 0, b'f'];
+            let expected = [
+                &start[..],
+                &octets(accessed),
+                &octets(modified),
+                &[u8::from(entry)],
+            ]
+            .concat();
+            assert_eq!(encoded, expected);
+            let mut cursor = Cursor {
+                bytes: &encoded,
+                position: 0,
+            };
+            assert_eq!(get_request(&mut cursor), Ok(request));
+            assert_eq!(cursor.position, encoded.len());
+            let mut cursor = Cursor {
+                bytes: &encoded[..encoded.len() - 1],
+                position: 0,
+            };
+            assert_eq!(get_request(&mut cursor), Err(EffectTraceWireError));
+        }
+        let billion = 1_000_000_000_u32.to_be_bytes();
+        for time in [
+            vec![4],
+            [&[2, 0, 0, 0, 0, 0, 0, 0, 0][..], &billion].concat(),
+        ] {
+            let mut cursor = Cursor {
+                bytes: &time,
+                position: 0,
+            };
+            assert!(get_file_time(&mut cursor).is_err(), "{time:?}");
+        }
     }
 
     /// Promise class: normative compatibility vector. MEASURED: each request to make

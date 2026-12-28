@@ -647,6 +647,15 @@ impl HostHandler for RowHost {
             .fs_create_hard_link_at(from_parent, from_leaf, to_parent, to_leaf, directory_leaf)
     }
 
+    fn fs_set_times_at(
+        &mut self,
+        handle: &Self::Handle,
+        accessed: ken_host::FileTimeV1,
+        modified: ken_host::FileTimeV1,
+    ) -> io::Result<()> {
+        self.posix.fs_set_times_at(handle, accessed, modified)
+    }
+
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()> {
         self.posix.fs_change_mode_at(handle, mode)
     }

@@ -47,7 +47,8 @@ pub enum LastLinkV1 {
     /// create-directory, the two that make a link, remove and rename. It never
     /// follows.
     Entry,
-    /// `change_entry_mode`: it holds the entry itself and never follows.
+    /// `change_entry_mode` and `set_entry_times`: they hold the entry itself and
+    /// never follow.
     HoldEntry,
     /// The operation describes the entry: `file_metadata` and `read_link`. It
     /// follows only when the path asks for a directory (`x/`, `x/.`).
@@ -70,9 +71,9 @@ impl LastLinkV1 {
         }
     }
 
-    /// The rule of a mode change: `change_entry_mode` if `entry` is set, and
-    /// otherwise `change_mode`.
-    pub fn of_mode_change(entry: bool) -> Self {
+    /// The rule of a change to an entry: `change_entry_mode` and `set_entry_times`
+    /// if `entry` is set, and otherwise `change_mode` and `set_times`.
+    pub fn of_change(entry: bool) -> Self {
         if entry {
             Self::HoldEntry
         } else {
@@ -80,8 +81,9 @@ impl LastLinkV1 {
         }
     }
 
-    /// What a mode change answers for a link that it holds. `HoldEntry` gives
-    /// the kernel's own answer, since Linux keeps no mode for a link.
+    /// What an operation answers for a link that it holds and does not take.
+    /// `HoldEntry` is a mode change here and gives the kernel's own answer, since
+    /// Linux keeps no mode for a link.
     pub fn held_link_refusal(self) -> FileErrorCauseV1 {
         match self {
             Self::HoldEntry => FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported),

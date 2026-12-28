@@ -417,6 +417,7 @@ fn runtime_producible_constructors(
         process_identity,
         file_operation_create_symbolic_link,
         file_operation_create_hard_link,
+        file_operation_set_times,
         resource_kind_symbols,
     } = symbols;
     // The program constructs the ITree/Coproduct spine and the sleep request
@@ -492,6 +493,7 @@ fn runtime_producible_constructors(
         process_identity,
         file_operation_create_symbolic_link,
         file_operation_create_hard_link,
+        file_operation_set_times,
     ]
     .into_iter()
     .cloned()
@@ -2172,7 +2174,6 @@ impl<'a> Lowering<'a> {
     ///
     /// The integer is read where it lies: a carried one through the carrier's view,
     /// a native one through the one decoder of native integers.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn read_two_limb_int(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -2240,7 +2241,9 @@ impl<'a> Lowering<'a> {
         }
         let zero = builder.ins().iconst(types::I64, 0);
         // The length is at least 1.
-        let fits = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, len, 2);
+        let fits = builder
+            .ins()
+            .icmp_imm(IntCC::UnsignedLessThanOrEqual, len, 2);
         let longer = [zero.into(), zero.into(), zero.into(), zero.into()];
         builder.ins().brif(fits, first, &[], done, &longer);
 
@@ -3593,6 +3596,104 @@ impl<'a> Lowering<'a> {
                 site: "a signal claim list seat",
             }),
         }
+    }
+
+    /// The four words of a `FileTime` seat: its kind, and for a given time the sign and
+    /// the limbs of its nanoseconds. The time and the `Instant` in it may each be known
+    /// here or arrive as a carried word. The host says which counts are a time.
+    fn lower_file_time(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        seats: &ClaimedEffectSeats<'_>,
+        ordinal: u32,
+    ) -> Result<[cranelift_codegen::ir::Value; 4], CraneliftBackendError> {
+        const NANOSECONDS: &str = "the nanoseconds of a file time";
+        let malformed = || {
+            unsupported(
+                LoweringCause::PlannerInvariant,
+                "FsSetTimes",
+                "expected an exact checked FileTime",
+            )
+        };
+        let (seat, operand) = seats.operand(EffectSeatSlot::Argument(ordinal))?;
+        match operand {
+            LoweringOperand::Specialized(value @ Lowered::Constructor { args, .. }) => {
+                let kind = file_time_kind(value).ok_or_else(malformed)?;
+                match args.as_slice() {
+                    [] if kind != FILE_TIME_AT => {
+                        let zero = builder.ins().iconst(types::I64, 0);
+                        let kind = builder.ins().iconst(types::I64, kind);
+                        Ok([kind, zero, zero, zero])
+                    }
+                    [instant] if kind == FILE_TIME_AT => {
+                        let instant = instant.specialized_at("the instant of a file time")?;
+                        let nanoseconds = self
+                            .checked_unary_effect_field(instant, &self.process_symbols.mk_instant)?
+                            .clone();
+                        let nanoseconds = LoweringOperand::Specialized(nanoseconds);
+                        let read = self.read_two_limb_int(builder, &nanoseconds, NANOSECONDS)?;
+                        Ok(Self::given_file_time(builder, read))
+                    }
+                    _ => Err(malformed()),
+                }
+            }
+            LoweringOperand::Specialized(_) => Err(malformed()),
+            LoweringOperand::Carried(word) => {
+                let word = *word;
+                let paths = self
+                    .static_transition_plan
+                    .host_effect_constructor_dispatch(seat.operation, seat.slot)?
+                    .ok_or_else(malformed)?;
+                let kinds = self.emit_carried_constructor_dispatch(builder, word, &paths, None)?;
+                let zero = builder.ins().iconst(types::I64, 0);
+                let given = builder.create_block();
+                let done = builder.create_block();
+                for _ in 0..4 {
+                    builder.append_block_param(done, types::I64);
+                }
+                let is_given = builder.ins().icmp_imm(
+                    cranelift_codegen::ir::condcodes::IntCC::Equal,
+                    kinds[0],
+                    FILE_TIME_AT,
+                );
+                let plain = [kinds[0].into(), zero.into(), zero.into(), zero.into()];
+                builder.ins().brif(is_given, given, &[], done, &plain);
+
+                builder.switch_to_block(given);
+                let instant = self.emit_carrier_field(builder, word, 0)?;
+                self.refuse_private_recursive_residual(builder, instant)?;
+                let expected = self
+                    .synthesized_fixed_identity(SynthesizedFixedConstructorRole::MkInstant)?
+                    .tag_abi_word()?;
+                let tag = self.emit_carrier_tag(builder, instant)?;
+                Self::require_i64(builder, tag, expected as i64);
+                let fields = self.emit_carrier_field_count(builder, instant)?;
+                Self::require_i64(builder, fields, 1);
+                let nanoseconds = self.emit_carrier_field(builder, instant, 0)?;
+                let nanoseconds = LoweringOperand::Carried(nanoseconds);
+                let read = self.read_two_limb_int(builder, &nanoseconds, NANOSECONDS)?;
+                let words = Self::given_file_time(builder, read).map(Into::into);
+                builder.ins().jump(done, &words);
+
+                builder.switch_to_block(done);
+                let words = builder.block_params(done);
+                Ok([words[0], words[1], words[2], words[3]])
+            }
+            LoweringOperand::Residual(_) => {
+                Err(CraneliftBackendError::ResidualRepresentationRequired {
+                    site: "a file time seat",
+                })
+            }
+        }
+    }
+
+    fn given_file_time(
+        builder: &mut FunctionBuilder<'_>,
+        read: TwoLimbInt,
+    ) -> [cranelift_codegen::ir::Value; 4] {
+        let too_long = builder.ins().iconst(types::I64, FILE_TIME_AT + 1);
+        let kind = builder.ins().isub(too_long, read.fits);
+        [kind, read.negative, read.low, read.high]
     }
 
     /// Marshal Option Int without conflating absence, out-of-domain Some,
@@ -5427,6 +5528,7 @@ impl<'a> Lowering<'a> {
             | ken_host::HostOpV1::FsCreateSymbolicLink
             | ken_host::HostOpV1::FsCreateHardLink
             | ken_host::HostOpV1::FsReadLink
+            | ken_host::HostOpV1::FsSetTimes
             | ken_host::HostOpV1::FsChangeMode
             | ken_host::HostOpV1::FsOpen
             | ken_host::HostOpV1::FsOpenDirectory
@@ -5546,6 +5648,23 @@ impl<'a> Lowering<'a> {
                         request,
                         request_offset(4),
                     );
+                } else if operation == ken_host::HostOpV1::FsSetTimes {
+                    let mut at = 3;
+                    for ordinal in [1, 2] {
+                        for word in self.lower_file_time(builder, &seats, ordinal)? {
+                            builder.ins().stack_store(word, request, request_offset(at));
+                            at += 1;
+                        }
+                    }
+                    let entry = self.wire_bool_seat(
+                        builder,
+                        &seats,
+                        EffectSeatSlot::Argument(3),
+                        "FS set times has a malformed entry Bool",
+                    )?;
+                    builder
+                        .ins()
+                        .stack_store(entry, request, request_offset(at));
                 } else if operation == ken_host::HostOpV1::FsChangeMode {
                     let (mode, valid_int) =
                         self.narrow_positioned_int_seat(builder, &seats, 1, "change mode")?;
@@ -6678,6 +6797,7 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::FsRename
                     | ken_host::HostOpV1::FsCreateSymbolicLink
                     | ken_host::HostOpV1::FsCreateHardLink
+                    | ken_host::HostOpV1::FsSetTimes
                     | ken_host::HostOpV1::FsChangeMode
                     | ken_host::HostOpV1::FsOpen
             ) {
@@ -6727,6 +6847,10 @@ impl<'a> Lowering<'a> {
                     ken_host::HostOpV1::FsChangeMode => (
                         SynthesizedFixedConstructorRole::FileOperationChangeMode,
                         self.process_symbols.file_operation_change_mode.clone(),
+                    ),
+                    ken_host::HostOpV1::FsSetTimes => (
+                        SynthesizedFixedConstructorRole::FileOperationSetTimes,
+                        self.process_symbols.file_operation_set_times.clone(),
                     ),
                     ken_host::HostOpV1::FsReadLink => (
                         SynthesizedFixedConstructorRole::FileOperationReadLink,

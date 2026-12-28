@@ -4578,6 +4578,11 @@ pub enum FsTrace {
         path: Vec<u8>,
         mode: u16,
     },
+    SetTimes {
+        path: Vec<u8>,
+        accessed: ken_host::FileTimeV1,
+        modified: ken_host::FileTimeV1,
+    },
 }
 
 /// Observable virtual-FS state used by `CaptureHost`.
@@ -4786,6 +4791,13 @@ pub trait HostHandler {
         directory_leaf: bool,
     ) -> io::Result<()>;
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()>;
+    /// Sets both times of the held entry, also if that is a link.
+    fn fs_set_times_at(
+        &mut self,
+        handle: &Self::Handle,
+        accessed: ken_host::FileTimeV1,
+        modified: ken_host::FileTimeV1,
+    ) -> io::Result<()>;
     /// Classify `leaf` beneath `parent` without opening it for reading or
     /// writing: Ok for a directory (readable or not), NotADirectory for a
     /// non-directory, and NotFound for a missing leaf.
@@ -4855,17 +4867,27 @@ fn resolve_error(cause: ken_host::FileErrorCauseV1) -> ResolveError {
 /// What an operation gets from the grant's root, or from a followed link that
 /// led back to it. Metadata describes the held root itself. A read or a
 /// listing reopens it read-only with `O_DIRECTORY`, as the native lane does,
-/// so it shares no offset with the held handle. The root is no entry that any
-/// other operation can act on.
+/// so it shares no offset with the held handle. Of the changes to an entry the
+/// root takes only new times, which lock nobody out of it.
 #[cfg(target_os = "linux")]
 fn root_resolution(
     root: &RootedHandle,
     op: FsOpKind,
 ) -> Result<Resolution<RootedHandle>, ResolveError> {
     match op {
-        FsOpKind::Metadata => Ok(Resolution::Existing(root.clone())),
+        FsOpKind::Metadata | FsOpKind::SetTimes => Ok(Resolution::Existing(root.clone())),
         FsOpKind::Read | FsOpKind::Enumerate => reopened(root),
         _ => Err(ResolveError::Io(io::ErrorKind::InvalidInput.into())),
+    }
+}
+
+/// A mode change never acts on a link that it holds. Times are set on one only
+/// where the operation is for the entry itself.
+fn refuses_held_link(op: FsOpKind, last: ken_host::LastLinkV1) -> bool {
+    match op {
+        FsOpKind::ChangeMode => true,
+        FsOpKind::SetTimes => last != ken_host::LastLinkV1::HoldEntry,
+        _ => false,
     }
 }
 
@@ -5224,14 +5246,14 @@ impl HostHandler for PosixHost {
                     directory,
                     is_root: true,
                 } => return root_resolution(&directory, op),
-                // Only metadata and a mode change use the hold as it is, and
+                // Only metadata and a change to the entry use the hold as it is, and
                 // a write has no file there to act on.
                 ken_host::ResolvedV1::Held {
                     directory,
                     is_root: false,
                 } => {
                     return match op {
-                        FsOpKind::Metadata | FsOpKind::ChangeMode => {
+                        FsOpKind::Metadata | FsOpKind::ChangeMode | FsOpKind::SetTimes => {
                             Ok(Resolution::Existing(directory))
                         }
                         _ if writes_leaf => {
@@ -5285,9 +5307,12 @@ impl HostHandler for PosixHost {
                     },
                 ));
             }
-            // The leaf of a metadata or mode-change operation is only held,
-            // never opened for reading.
-            let holds_leaf = matches!(op, FsOpKind::Metadata | FsOpKind::ChangeMode);
+            // The leaf of an operation that describes or changes the entry is only
+            // held, never opened for reading.
+            let holds_leaf = matches!(
+                op,
+                FsOpKind::Metadata | FsOpKind::ChangeMode | FsOpKind::SetTimes
+            );
             let request = match (holds_leaf, directory_leaf || op == FsOpKind::Enumerate) {
                 (true, true) => HostOpenRequest::MetadataDirectory,
                 (true, false) => HostOpenRequest::Metadata,
@@ -5296,8 +5321,8 @@ impl HostHandler for PosixHost {
             };
             let handle = openat_handle(&parent, &name, request)?;
             // The hold succeeds on a link that the walk left alone or that
-            // appeared after it. A mode change never acts on one.
-            if op == FsOpKind::ChangeMode
+            // appeared after it.
+            if refuses_held_link(op, last)
                 && ken_host::metadata(&handle)
                     .map_err(|error| ResolveError::Io(error.into_io_error()))?
                     .kind
@@ -5586,6 +5611,23 @@ impl HostHandler for PosixHost {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (parent, leaf);
+            Err(host_abi_unsupported())
+        }
+    }
+
+    fn fs_set_times_at(
+        &mut self,
+        handle: &Self::Handle,
+        accessed: ken_host::FileTimeV1,
+        modified: ken_host::FileTimeV1,
+    ) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            Ok(ken_host::set_times(handle, accessed, modified)?)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (handle, accessed, modified);
             Err(host_abi_unsupported())
         }
     }
@@ -6176,7 +6218,7 @@ impl HostHandler for CaptureHost {
             ken_host::ResolvedV1::Held { is_root: true, .. }
                 if !matches!(
                     op,
-                    FsOpKind::Metadata | FsOpKind::Read | FsOpKind::Enumerate
+                    FsOpKind::Metadata | FsOpKind::Read | FsOpKind::Enumerate | FsOpKind::SetTimes
                 ) =>
             {
                 return Err(ResolveError::Io(io::ErrorKind::InvalidInput.into()));
@@ -6213,7 +6255,7 @@ impl HostHandler for CaptureHost {
             (Some(_), Some(_)) if directory_leaf && writes_leaf => {
                 refused(io::ErrorKind::IsADirectory)
             }
-            (Some(_), Some(VirtualFsNode::Symlink(_))) if op == FsOpKind::ChangeMode => {
+            (Some(_), Some(VirtualFsNode::Symlink(_))) if refuses_held_link(op, last) => {
                 Err(resolve_error(last.held_link_refusal()))
             }
             // Only a create-new write arrives here with a link, which it must
@@ -6544,6 +6586,24 @@ impl HostHandler for CaptureHost {
         self.fs_modes.insert(*handle, mode);
         Ok(())
     }
+
+    /// Only the trace tells of the times: a virtual entry has none.
+    fn fs_set_times_at(
+        &mut self,
+        handle: &Self::Handle,
+        accessed: ken_host::FileTimeV1,
+        modified: ken_host::FileTimeV1,
+    ) -> io::Result<()> {
+        if !self.fs_nodes.contains_key(handle) {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        self.fs_trace.push(FsTrace::SetTimes {
+            path: self.virtual_path(*handle),
+            accessed,
+            modified,
+        });
+        Ok(())
+    }
 }
 
 fn stream_index(stream: ConsoleStream) -> usize {
@@ -6612,6 +6672,7 @@ pub struct FSIds {
     pub removedirectory_id: GlobalId,
     pub rename_id: GlobalId,
     pub change_mode_id: GlobalId,
+    pub set_times_id: GlobalId,
     pub read_link_id: GlobalId,
     pub create_symbolic_link_id: GlobalId,
     pub create_hard_link_id: GlobalId,
@@ -6715,6 +6776,9 @@ pub struct FSIds {
     pub op_read_link_id: GlobalId,
     pub op_create_symbolic_link_id: GlobalId,
     pub op_create_hard_link_id: GlobalId,
+    pub op_set_times_id: GlobalId,
+    /// `FileTime`: unchanged, now, and the given time around an `Instant`.
+    pub file_time_ids: [GlobalId; 3],
     pub mk_file_metadata_id: GlobalId,
     pub mk_dir_entry_id: GlobalId,
     pub directory_entries_id: GlobalId,
@@ -6759,6 +6823,7 @@ impl FSIds {
             removedirectory_id: roles.op_fs_remove_directory,
             rename_id: roles.op_fs_rename,
             change_mode_id: roles.op_fs_change_mode,
+            set_times_id: roles.op_fs_set_times,
             read_link_id: roles.op_fs_read_link,
             create_symbolic_link_id: roles.op_fs_create_symbolic_link,
             create_hard_link_id: roles.op_fs_create_hard_link,
@@ -6864,6 +6929,12 @@ impl FSIds {
             op_read_link_id: roles.file_operation_read_link,
             op_create_symbolic_link_id: roles.file_operation_create_symbolic_link,
             op_create_hard_link_id: roles.file_operation_create_hard_link,
+            op_set_times_id: roles.file_operation_set_times,
+            file_time_ids: [
+                roles.file_time_unchanged,
+                roles.file_time_now,
+                roles.file_time_at,
+            ],
             mk_file_metadata_id: roles.file_metadata,
             mk_dir_entry_id: roles.dir_entry,
             directory_entries_id: roles.directory_entries,
@@ -7071,6 +7142,28 @@ fn decode_bool(value: &EvalVal, ids: &ConsoleIds) -> Option<bool> {
     match value {
         EvalVal::Ctor { id, .. } if *id == ids.true_id => Some(true),
         EvalVal::Ctor { id, .. } if *id == ids.false_id => Some(false),
+        _ => None,
+    }
+}
+
+/// Decode a `FileTime`. The host says which counts of nanoseconds are a time.
+fn decode_file_time(value: &EvalVal, fs: &FSIds) -> Option<ken_host::FileTimeV1> {
+    let [unchanged, now, given] = fs.file_time_ids;
+    let EvalVal::Ctor { id, args } = value else {
+        return None;
+    };
+    match &args[..] {
+        [] if *id == unchanged => Some(ken_host::FileTimeV1::Unchanged),
+        [] if *id == now => Some(ken_host::FileTimeV1::Now),
+        [EvalVal::Ctor { id: instant, args }]
+            if *id == given && *instant == fs.metadata_instant_id =>
+        {
+            let [nanoseconds] = &args[..] else {
+                return None;
+            };
+            let nanoseconds = eval_to_bigint(nanoseconds)?.to_i128();
+            Some(ken_host::FileTimeV1::at(nanoseconds))
+        }
         _ => None,
     }
 }
@@ -7424,6 +7517,7 @@ fn map_denial_v1(error: CapabilityDenied) -> ken_host::CapabilityDeniedV1 {
                         ken_host::FsCapabilityOperationV1::CreateSymbolicLink
                     }
                     FsOpKind::CreateHardLink => ken_host::FsCapabilityOperationV1::CreateHardLink,
+                    FsOpKind::SetTimes => ken_host::FsCapabilityOperationV1::SetTimes,
                 },
                 held_rights,
             }
@@ -7464,6 +7558,7 @@ fn from_denial_v1(error: &ken_host::CapabilityDeniedV1) -> CapabilityDenied {
                     FsOpKind::CreateSymbolicLink
                 }
                 ken_host::FsCapabilityOperationV1::CreateHardLink => FsOpKind::CreateHardLink,
+                ken_host::FsCapabilityOperationV1::SetTimes => FsOpKind::SetTimes,
             },
             held_rights: *held_rights,
         },
@@ -7768,6 +7863,26 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
             .map_err(host_error_v1)
     }
 
+    fn fs_set_times(
+        &mut self,
+        grant: &ken_host::CapabilityGrantV1,
+        path: &[u8],
+        accessed: ken_host::FileTimeV1,
+        modified: ken_host::FileTimeV1,
+        entry: bool,
+    ) -> Result<(), ken_host::FileErrorCauseV1> {
+        let last = ken_host::LastLinkV1::of_change(entry);
+        let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::SetTimes, last)?
+        else {
+            return Err(ken_host::FileErrorCauseV1::Io(
+                ken_host::IoErrorIdentityV1::InvalidInput,
+            ));
+        };
+        self.handler
+            .fs_set_times_at(&handle, accessed, modified)
+            .map_err(host_error_v1)
+    }
+
     fn fs_change_mode(
         &mut self,
         grant: &ken_host::CapabilityGrantV1,
@@ -7775,7 +7890,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         mode: u16,
         entry: bool,
     ) -> Result<(), ken_host::FileErrorCauseV1> {
-        let last = ken_host::LastLinkV1::of_mode_change(entry);
+        let last = ken_host::LastLinkV1::of_change(entry);
         let Resolution::Existing(handle) = self.resolve(grant, path, FsOpKind::ChangeMode, last)? else {
             return Err(ken_host::FileErrorCauseV1::Io(
                 ken_host::IoErrorIdentityV1::InvalidInput,
@@ -8239,6 +8354,26 @@ fn fs_dispatch<H: HostHandler>(
                 path: bytes_at(3)?,
             },
             fs.op_create_hard_link_id,
+        )
+    } else if op_id == fs.set_times_id {
+        let path = bytes_at(2)?;
+        let time = |at: usize| args.get(at).and_then(|value| decode_file_time(value, fs));
+        let (Some(accessed), Some(modified), Some(entry)) = (
+            time(3),
+            time(4),
+            args.get(5).and_then(|value| decode_bool(value, ids)),
+        ) else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::FsSetTimes,
+            ken_host::CanonicalRequestV1::FsSetTimes {
+                path,
+                accessed,
+                modified,
+                entry,
+            },
+            fs.op_set_times_id,
         )
     } else if op_id == fs.change_mode_id {
         let path = bytes_at(2)?;
@@ -10818,6 +10953,7 @@ mod px5b_effect_observation_tests {
             removedirectory_id: id(),
             rename_id: id(),
             change_mode_id: id(),
+            set_times_id: id(),
             read_link_id: id(),
             create_symbolic_link_id: id(),
             create_hard_link_id: id(),
@@ -10916,6 +11052,8 @@ mod px5b_effect_observation_tests {
             op_read_link_id: id(),
             op_create_symbolic_link_id: id(),
             op_create_hard_link_id: id(),
+            op_set_times_id: id(),
+            file_time_ids: [id(), id(), id()],
             nil_id: id(),
             cons_id: id(),
             mk_file_metadata_id: id(),
@@ -15189,6 +15327,33 @@ mod trailing_slash_directory_leaf_tests {
                 }
             }
         }
+        // The one change that the root takes: no time locks anyone out of it.
+        for (path, entry) in ROOT_SPELLINGS
+            .into_iter()
+            .zip([false, true].into_iter().cycle())
+        {
+            let seconds = i64::try_from(path.len()).unwrap();
+            let request = CanonicalRequestV1::FsSetTimes {
+                path: path.to_vec(),
+                accessed: ken_host::FileTimeV1::Unchanged,
+                modified: ken_host::FileTimeV1::At {
+                    seconds,
+                    nanoseconds: 7,
+                },
+                entry,
+            };
+            let outcome = dispatch(
+                HostOpV1::FsSetTimes,
+                ResourceInputsV1::None,
+                request.clone(),
+            )
+            .outcome;
+            let about = std::fs::metadata(directory).unwrap();
+            let modified = (about.mtime(), about.mtime_nsec());
+            if file_error_cause(&outcome).is_some() || modified != (seconds, 7) {
+                wrong.push(format!("{request:?}: {outcome:?}, {modified:?}"));
+            }
+        }
         let after = scope_bytes(directory);
         if before != after {
             wrong.push(format!("an entry row changed the scope: {before:?} -> {after:?}"));
@@ -15213,9 +15378,11 @@ mod trailing_slash_directory_leaf_tests {
     /// directory open lists exactly its entries, a read-only open acquires
     /// a handle, and every remove, create, rename, write open, change-mode,
     /// write and append is Io(InvalidInput) with the scope's bytes and the
-    /// root's mode unchanged.
+    /// root's mode unchanged; both ways to set times succeed and give the
+    /// root the time.
     /// CLAIMED: the interpreter lane resolves a target with no named
-    /// component to the grant's root for read-only operations only.
+    /// component to the grant's root for read-only operations and for its
+    /// times only.
     /// THE GAP: no Ken program is evaluated; FsReadFile on the root is not
     /// a row.
     #[test]

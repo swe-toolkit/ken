@@ -46,6 +46,8 @@ fn ruled_h_names_import_at_the_original_checked_ids_only() {
                 "read_link",
                 "create_symbolic_link",
                 "create_hard_link",
+                "set_times",
+                "set_entry_times",
             ],
         ),
         ("Capability.System.IO", &["writeAt", "writeAll", "setLength", "sync"]),
@@ -227,6 +229,7 @@ fn admitted_scoped_families_expose_only_qualified_checked_constructors() {
             "FileOperation.OpCreateHardLink",
             roles.file_operation_create_hard_link,
         ),
+        ("FileOperation.OpSetTimes", roles.file_operation_set_times),
     ] {
         assert_eq!(
             baseline.globals[path], native_id,
@@ -269,6 +272,7 @@ fn admitted_scoped_families_expose_only_qualified_checked_constructors() {
                 "OpReadLink",
                 "OpCreateSymbolicLink",
                 "OpCreateHardLink",
+                "OpSetTimes",
             ],
         ),
     ] {
@@ -419,6 +423,7 @@ fn the_path_operation_cases_match_exhaustively_at_strict_entry() {
         "OpReadLink",
         "OpCreateSymbolicLink",
         "OpCreateHardLink",
+        "OpSetTimes",
     ]
     .map(|case| format!("FileOperation.{case} |-> True"))
     .join(" ; ");

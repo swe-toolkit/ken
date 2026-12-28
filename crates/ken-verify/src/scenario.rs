@@ -2276,6 +2276,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpSetTimes |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2331,6 +2332,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpSetTimes |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2387,6 +2389,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpSetTimes |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2498,6 +2501,28 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         }
       }
     }
+  }
+"#;
+
+    /// Sets the times of a file, of a link itself and of a missing name. `FIRST` stands
+    /// for the first operation.
+    const SET_TIMES_SOURCE: &str = r#"program capabilities FS AFull
+import Capability.Filesystem.Authority (set_entry_times, set_times)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      host_bind AFull (Result FileError Unit) ExitCode
+        (host_fs AFull (Result FileError Unit) (FIRST))
+        (\_. host_bind AFull (Result FileError Unit) ExitCode
+          (host_fs AFull (Result FileError Unit)
+            (set_entry_times AFull cap (bytes_encode "link") FileTime.Unchanged
+              (FileTime.At (Instant.MkInstant (18446744074709551616 : Int)))))
+          (\_. host_bind AFull (Result FileError Unit) ExitCode
+            (host_fs AFull (Result FileError Unit)
+              (set_times AFull cap (bytes_encode "missing") FileTime.Unchanged FileTime.Unchanged))
+            (\_. host_pure AFull ExitCode ExitCode.Success)))
   }
 "#;
 
@@ -3528,6 +3553,43 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                 },
             ],
             expected_fs: paths.map(|path| ExpectedFsEffect::ReadLink { path }).to_vec(),
+        }
+    }
+
+    fn set_times_scenario(first: &str, effect: ExpectedFsEffect) -> Scenario {
+        use ken_host::FileTimeV1::{At, Unchanged};
+        let read_link = read_link_scenario();
+        let identity = "rt-fs-set-times-real-artifact".to_string();
+        Scenario {
+            process_input: RawProcessInput {
+                arguments: Vec::new(),
+                environment: Vec::new(),
+            },
+            entry: CheckedProgramEntry {
+                catalog_roots: fixture_catalog_roots(),
+                identity: identity.clone(),
+                package_name: identity,
+                source: SET_TIMES_SOURCE.replace("FIRST", first),
+            },
+            expected_fs: vec![
+                effect,
+                ExpectedFsEffect::SetTimes {
+                    path: b"link".to_vec(),
+                    accessed: Unchanged,
+                    modified: At {
+                        seconds: 18_446_744_074,
+                        nanoseconds: 709_551_616,
+                    },
+                    entry: true,
+                },
+                ExpectedFsEffect::SetTimes {
+                    path: b"missing".to_vec(),
+                    accessed: Unchanged,
+                    modified: Unchanged,
+                    entry: false,
+                },
+            ],
+            ..read_link
         }
     }
 
@@ -5467,6 +5529,77 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
         let evidence = NativeTestedEvidence::from_run(HostOpV1::FsReadLink, &run);
         assert_eq!(
             confirm_native_tested_transition(HostOpV1::FsReadLink, evidence),
+            Ok(HostOpAvailabilityV1::NativeTested)
+        );
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: one program sets the times of a file, of a link itself and of a missing
+    /// name, under the interpreter and as a real artifact on twin roots. The two traces
+    /// are equal and hold the times, `entry` and a `NotFound`. A native trace with one
+    /// other time or the other `entry` is refused, and so is a program that asks for
+    /// another time, for the two in each other's place or for the entry itself.
+    /// CLAIMED: native `FsSetTimes` asks as the interpreter does, and a scenario tells
+    /// both times and `entry`. THE GAP: what the files get is shown by
+    /// `cat_rt_fs_set_times`.
+    #[test]
+    fn times_match_across_real_twin_roots_and_are_told_apart() {
+        use ken_host::FileTimeV1::{At, Now};
+        const FIRST: &str = "set_times AFull cap (bytes_encode \"file.bin\") \
+             (FileTime.At (Instant.MkInstant (7 : Int))) FileTime.Now";
+        let seventh = At {
+            seconds: 0,
+            nanoseconds: 7,
+        };
+        let expected = ExpectedFsEffect::SetTimes {
+            path: b"file.bin".to_vec(),
+            accessed: seventh,
+            modified: Now,
+            entry: false,
+        };
+        let run = run_scenario(&set_times_scenario(FIRST, expected.clone()))
+            .expect("real set-times differential");
+        run.compare_exact().expect("equal traces");
+        assert!(run.exact_artifact_executed);
+        assert_eq!(run.interpreter.exit_status, 0);
+        let [first, _, missing] = run.interpreter.effect_trace.as_slice() else {
+            panic!("three operations: {:?}", run.interpreter.effect_trace)
+        };
+        let asked = |accessed, modified, entry| CanonicalRequestV1::FsSetTimes {
+            path: b"file.bin".to_vec(),
+            accessed,
+            modified,
+            entry,
+        };
+        assert_eq!(first.request, asked(seventh, Now, false));
+        assert!(matches!(
+            &missing.outcome,
+            CanonicalOutcomeV1::Error(SemanticErrorV1::File(error))
+                if error.operation == HostOpV1::FsSetTimes
+                    && error.relative_path == b"missing"
+                    && error.cause == FileErrorCauseV1::Io(ken_host::IoErrorIdentityV1::NotFound)
+        ));
+        for wrong in [
+            asked(Now, Now, false),
+            asked(seventh, seventh, false),
+            asked(seventh, Now, true),
+        ] {
+            let mut native = run.native.clone();
+            native.effect_trace[0].request = wrong;
+            assert!(compare_canonical_exact(&run.interpreter, &native).is_err());
+        }
+        for program in [
+            FIRST.replace("(7 : Int)", "(8 : Int)"),
+            FIRST.replace("FileTime.Now", "FileTime.Unchanged"),
+            FIRST.replace("set_times", "set_entry_times"),
+        ] {
+            let wrong = set_times_scenario(&program, expected.clone());
+            assert!(run_scenario(&wrong).is_err(), "{program}");
+        }
+        let evidence = NativeTestedEvidence::from_run(HostOpV1::FsSetTimes, &run);
+        assert_eq!(
+            confirm_native_tested_transition(HostOpV1::FsSetTimes, evidence),
             Ok(HostOpAvailabilityV1::NativeTested)
         );
     }

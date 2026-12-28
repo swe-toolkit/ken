@@ -23602,7 +23602,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         EntropyRandomBytes => RowSummand::Entropy,
         FsReadFile | FsWriteFile | FsAppendFile | FsMetadata | FsOpenDirectory | FsReadDirectoryBatch
         | FsCreateDirectory | FsRemoveFile | FsRemoveDirectory | FsRename | FsChangeMode | FsReadLink
-        | FsOpenStandardStream | FsCreateSymbolicLink | FsCreateHardLink
+        | FsOpenStandardStream | FsCreateSymbolicLink | FsCreateHardLink | FsSetTimes
         | FsOpen | FsHandleMetadata | FsReadAt | FsWriteAt | FsSetLength | FsSync
         | ResourceRelease
         | BufferAllocate | BufferFreeze | MappingAllocate | MappingReadView

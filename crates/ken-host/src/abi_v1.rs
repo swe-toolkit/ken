@@ -242,6 +242,57 @@ struct FsRenameRequestV1 {
     destination: SliceV1,
 }
 
+/// A time as generated code writes it: a kind, and for a given time the sign and
+/// the two limbs of its nanoseconds. Only the host divides.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FileTimeWireV1 {
+    kind: u64,
+    negative: u64,
+    low: u64,
+    high: u64,
+}
+
+impl FileTimeWireV1 {
+    /// `None` for a record that no generated code writes.
+    fn decoded(self) -> Option<crate::FileTimeV1> {
+        let Self {
+            kind,
+            negative,
+            low,
+            high,
+        } = self;
+        match (kind, negative, low, high) {
+            (FILE_TIME_UNCHANGED, 0, 0, 0) => Some(crate::FileTimeV1::Unchanged),
+            (FILE_TIME_NOW, 0, 0, 0) => Some(crate::FileTimeV1::Now),
+            (FILE_TIME_AT, 0 | 1, _, _) => {
+                let magnitude = u128::from(high) << 64 | u128::from(low);
+                Some(crate::FileTimeV1::at(match negative {
+                    0 => i128::try_from(magnitude).ok(),
+                    _ => 0_i128.checked_sub_unsigned(magnitude),
+                }))
+            }
+            (FILE_TIME_OUT_OF_RANGE, 0, 0, 0) => Some(crate::FileTimeV1::OutOfRange),
+            _ => None,
+        }
+    }
+}
+
+const FILE_TIME_UNCHANGED: u64 = 0;
+const FILE_TIME_NOW: u64 = 1;
+const FILE_TIME_AT: u64 = 2;
+/// The nanoseconds have more than two limbs.
+const FILE_TIME_OUT_OF_RANGE: u64 = 3;
+
+#[repr(C)]
+struct FsSetTimesRequestV1 {
+    capability: u64,
+    path: SliceV1,
+    accessed: FileTimeWireV1,
+    modified: FileTimeWireV1,
+    entry: u64,
+}
+
 #[repr(C)]
 struct FsChangeModeRequestV1 {
     capability: u64,
@@ -1209,6 +1260,35 @@ impl HostEffectBackendV1 for ProcessHost {
         .map_err(host_error)
     }
 
+    fn fs_set_times(
+        &mut self,
+        grant: &CapabilityGrantV1,
+        path: &[u8],
+        accessed: crate::FileTimeV1,
+        modified: crate::FileTimeV1,
+        entry: bool,
+    ) -> Result<(), FileErrorCauseV1> {
+        let last = LastLinkV1::of_change(entry);
+        let held = match Self::target(grant, path, last)? {
+            // The working root as well: no time locks anyone out of it.
+            ScopedTarget::Held(held) | ScopedTarget::Root(held) => held,
+            ScopedTarget::Leaf(target) => {
+                let request = Self::metadata_request(&target);
+                let held =
+                    crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
+                // A link that the walk left alone or that appeared after it. The entry
+                // checked is the entry changed.
+                if !entry
+                    && crate::metadata(&held).map_err(host_error)?.kind == crate::FileKind::Symlink
+                {
+                    return Err(last.held_link_refusal());
+                }
+                held
+            }
+        };
+        crate::set_times(&held, accessed, modified).map_err(host_error)
+    }
+
     fn fs_change_mode(
         &mut self,
         grant: &CapabilityGrantV1,
@@ -1216,7 +1296,7 @@ impl HostEffectBackendV1 for ProcessHost {
         mode: u16,
         entry: bool,
     ) -> Result<(), FileErrorCauseV1> {
-        let last = LastLinkV1::of_mode_change(entry);
+        let last = LastLinkV1::of_change(entry);
         let target = match Self::target(grant, path, last)? {
             ScopedTarget::Leaf(target) => target,
             ScopedTarget::Held(held) => {
@@ -2811,6 +2891,34 @@ unsafe fn decode_native_request_v1(
                 },
             )
         }
+        HostOpV1::FsSetTimes if request_size == std::mem::size_of::<FsSetTimesRequestV1>() => {
+            if !request.cast::<FsSetTimesRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*(request.cast::<FsSetTimesRequestV1>()) };
+            let (Some(path), Some(accessed), Some(modified)) = (
+                unsafe { borrowed_slice(&wire.path) },
+                wire.accessed.decoded(),
+                wire.modified.decoded(),
+            ) else {
+                return Err(-1);
+            };
+            let entry = match wire.entry {
+                0 => false,
+                1 => true,
+                _ => return Err(-1),
+            };
+            (
+                Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
+                crate::ResourceInputsV1::None,
+                CanonicalRequestV1::FsSetTimes {
+                    path: path.to_vec(),
+                    accessed,
+                    modified,
+                    entry,
+                },
+            )
+        }
         HostOpV1::FsChangeMode if request_size == std::mem::size_of::<FsChangeModeRequestV1>() => {
             if !request.cast::<FsChangeModeRequestV1>().is_aligned() {
                 return Err(-1);
@@ -4025,6 +4133,8 @@ mod tests {
         size_align!("FsCreateDirectoryRequestV1", FsCreateDirectoryRequestV1);
         size_align!("FsRecursivePathRequestV1", FsRecursivePathRequestV1);
         size_align!("FsRenameRequestV1", FsRenameRequestV1);
+        size_align!("FileTimeWireV1", FileTimeWireV1);
+        size_align!("FsSetTimesRequestV1", FsSetTimesRequestV1);
         size_align!("FsChangeModeRequestV1", FsChangeModeRequestV1);
         size_align!("FsOpenRequestV1", FsOpenRequestV1);
         size_align!("ResourceRequestV1", ResourceRequestV1);
@@ -4104,6 +4214,15 @@ mod tests {
         offset!("FsRenameRequestV1", FsRenameRequestV1, capability);
         offset!("FsRenameRequestV1", FsRenameRequestV1, source);
         offset!("FsRenameRequestV1", FsRenameRequestV1, destination);
+        offset!("FileTimeWireV1", FileTimeWireV1, kind);
+        offset!("FileTimeWireV1", FileTimeWireV1, negative);
+        offset!("FileTimeWireV1", FileTimeWireV1, low);
+        offset!("FileTimeWireV1", FileTimeWireV1, high);
+        offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, capability);
+        offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, path);
+        offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, accessed);
+        offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, modified);
+        offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, entry);
         offset!("FsChangeModeRequestV1", FsChangeModeRequestV1, capability);
         offset!("FsChangeModeRequestV1", FsChangeModeRequestV1, path);
         offset!("FsChangeModeRequestV1", FsChangeModeRequestV1, mode);
@@ -4226,6 +4345,14 @@ mod tests {
                 row.2 == "native",
                 operation.availability() == crate::HostOpAvailabilityV1::NativeTested
             );
+        }
+        for (name, kind) in [
+            ("file_time.unchanged", FILE_TIME_UNCHANGED),
+            ("file_time.now", FILE_TIME_NOW),
+            ("file_time.at", FILE_TIME_AT),
+            ("file_time.out_of_range", FILE_TIME_OUT_OF_RANGE),
+        ] {
+            assert_eq!(effect_binding("tag", name), kind, "{name}");
         }
         assert_eq!(effect_binding("tag", "reply.unit"), REPLY_UNIT);
         assert_eq!(effect_binding("tag", "reply.bool"), REPLY_BOOL);
@@ -6224,6 +6351,33 @@ mod tests {
                 }
             }
         }
+        // The one change that the root takes: no time locks anyone out of it.
+        for (path, entry) in ROOT_SPELLINGS
+            .into_iter()
+            .zip([false, true].into_iter().cycle())
+        {
+            let seconds = i64::try_from(path.len()).unwrap();
+            let request = CanonicalRequestV1::FsSetTimes {
+                path: path.to_vec(),
+                accessed: crate::FileTimeV1::Unchanged,
+                modified: crate::FileTimeV1::At {
+                    seconds,
+                    nanoseconds: 7,
+                },
+                entry,
+            };
+            let outcome = dispatch(
+                HostOpV1::FsSetTimes,
+                ResourceInputsV1::None,
+                request.clone(),
+            )
+            .outcome;
+            let about = std::fs::metadata(directory).unwrap();
+            let modified = (about.mtime(), about.mtime_nsec());
+            if file_error_cause(&outcome).is_some() || modified != (seconds, 7) {
+                wrong.push(format!("{request:?}: {outcome:?}, {modified:?}"));
+            }
+        }
         let after = scope_bytes(directory);
         if before != after {
             wrong.push(format!("an entry row changed the scope: {before:?} -> {after:?}"));
@@ -6247,9 +6401,10 @@ mod tests {
     /// directory, a directory open lists exactly its entries, a read-only
     /// open acquires a handle, and every remove, create, rename, write
     /// open, change-mode, write and append is Io(InvalidInput) with the
-    /// scope's bytes and the root's mode unchanged.
+    /// scope's bytes and the root's mode unchanged; both ways to set times
+    /// succeed and give the root the time.
     /// CLAIMED: the native lane resolves a target with no named component
-    /// to the grant's root for read-only operations only.
+    /// to the grant's root for read-only operations and for its times only.
     /// THE GAP: the raw wire decode before the dispatcher and a generated
     /// artifact are not exercised; FsReadFile on the root is not a row.
     #[cfg(target_os = "linux")]
@@ -8216,6 +8371,100 @@ mod tests {
             map_anonymous_error_v1(IoErrorIdentityV1::InvalidInput),
             crate::SemanticErrorV1::Io(IoErrorIdentityV1::InvalidInput),
         );
+    }
+
+    /// Promise class: normative compatibility vector.
+    ///
+    /// MEASURED: what the decoder makes of a request for times: every kind of time in
+    /// each place, a given time of one and of two limbs and either sign, the first and
+    /// the last count of 128 signed bits and one more, and each word that means nothing,
+    /// a nonzero unused one among them. CLAIMED: the four words of a time arrive as the
+    /// count that they stand for or as no request. THE GAP: that the compiler emits these
+    /// words is shown by `cat_rt_fs_set_times`.
+    #[test]
+    fn the_words_of_a_time_are_decoded_and_bounded() {
+        use crate::FileTimeV1::{At, Now, OutOfRange, Unchanged};
+        let path = b"f";
+        let decoded = |accessed: [u64; 4], modified: [u64; 4], entry: u64| {
+            let wire = |[kind, negative, low, high]: [u64; 4]| FileTimeWireV1 {
+                kind,
+                negative,
+                low,
+                high,
+            };
+            let request = FsSetTimesRequestV1 {
+                capability: 1,
+                path: SliceV1 {
+                    data: path.as_ptr(),
+                    len: path.len(),
+                },
+                accessed: wire(accessed),
+                modified: wire(modified),
+                entry,
+            };
+            let size = std::mem::size_of::<FsSetTimesRequestV1>();
+            let request = std::ptr::from_ref(&request).cast();
+            // SAFETY: the record and the slice in it live through the call.
+            match unsafe { decode_native_request_v1(HostOpV1::FsSetTimes, request, size) } {
+                Ok((
+                    _,
+                    _,
+                    CanonicalRequestV1::FsSetTimes {
+                        path,
+                        accessed,
+                        modified,
+                        entry,
+                    },
+                )) => {
+                    assert_eq!(path, b"f");
+                    Some((accessed, modified, entry))
+                }
+                Ok(other) => panic!("another request: {:?}", other.2),
+                Err(status) => {
+                    assert_eq!(status, -1);
+                    None
+                }
+            }
+        };
+        let at = |seconds, nanoseconds| At {
+            seconds,
+            nanoseconds,
+        };
+        let now = [1, 0, 0, 0];
+        const TOP: u64 = 1 << 63;
+        for (words, time) in [
+            ([0, 0, 0, 0], Some(Unchanged)),
+            (now, Some(Now)),
+            ([2, 0, 0, 0], Some(at(0, 0))),
+            ([2, 0, 7, 0], Some(at(0, 7))),
+            ([2, 1, 1, 0], Some(at(-1, 999_999_999))),
+            (
+                [2, 0, 1_000_000_000, 1],
+                Some(at(18_446_744_074, 709_551_616)),
+            ),
+            (
+                [2, 1, 1_000_000_000, 1],
+                Some(at(-18_446_744_075, 290_448_384)),
+            ),
+            // The ends of 128 signed bits, and one more.
+            ([2, 0, u64::MAX, TOP - 1], Some(OutOfRange)),
+            ([2, 0, 0, TOP], Some(OutOfRange)),
+            ([2, 1, 0, TOP], Some(OutOfRange)),
+            ([2, 1, 1, TOP], Some(OutOfRange)),
+            ([3, 0, 0, 0], Some(OutOfRange)),
+            ([4, 0, 0, 0], None),
+            ([2, 2, 1, 0], None),
+            ([0, 1, 0, 0], None),
+            ([0, 0, 1, 0], None),
+            ([1, 0, 0, 1], None),
+            ([3, 0, 1, 0], None),
+        ] {
+            let first = time.map(|time| (time, Now, false));
+            let second = time.map(|time| (Now, time, true));
+            assert_eq!(decoded(words, now, 0), first, "accessed {words:?}");
+            assert_eq!(decoded(now, words, 1), second, "modified {words:?}");
+        }
+        assert_eq!(decoded(now, now, 2), None, "a third word for the entry");
     }
 
     /// Promise class: durable invariant. MEASURED: what the decoder makes of the
