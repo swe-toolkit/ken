@@ -685,11 +685,11 @@ last one:
 
 ## Authoring findings
 
-- **The tool does not build natively.** `ken native-build` stopped after 113 s,
-  on a loaded machine and with a compiler that was not optimized, with `a
-  carried recursive hypothesis is an eliminated value, not a callable, so it
-  takes no arguments, but the call provides 1`. `realpath` stops with the same
-  words.
+- **The tool builds natively, and the build is slow.** `ken native-build` took
+  1 minute 44 s on a loaded machine, and the object file has 7.8 million octets.
+  The native tool was compared with `ken run` for links, a file that is no link,
+  missing names, a link to itself, `-f`, `-e`, `-m`, `-n` and `-v`, with standard
+  output normal and full. Both gave the same output and exit code.
 - **The host's `read_link` alone is not enough.** It refuses an absolute FILE, a
   `..` in FILE, and an absolute link on the way, although all of these may lead
   to a link below the working directory. So the tool walks to the last name

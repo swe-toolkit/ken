@@ -2182,6 +2182,14 @@ enum RuleTwoRoute {
     Host,
 }
 
+/// See [`PerformedScrutinee::plain_ending`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlainEnding {
+    Answer,
+    Operation,
+    Neither,
+}
+
 /// Read-only routing for a value bind's HostIO scrutinee. This does not
 /// allocate plan ordinals or borrow a mutable lowering collector.
 struct PerformedScrutinee<'a> {
@@ -2348,6 +2356,26 @@ impl PerformedScrutinee<'_> {
         })
     }
 
+    /// How the arm of a match that is performed ends: in a pure answer, in a plain
+    /// host operation, which is one that opens no bracket, or in neither. The arm
+    /// is read through its `let`s, which run before what they scope (`42 §2`).
+    fn plain_ending(&self, arm: &CheckedCoreBodyTerm) -> PlainEnding {
+        let mut leaf = arm;
+        while let CheckedCoreBodyTerm::Let { body, .. } = leaf {
+            leaf = body;
+        }
+        if self.pure_ret(leaf) {
+            PlainEnding::Answer
+        } else if self
+            .static_vis_operation(leaf)
+            .is_some_and(|op| !self.bracket_node(op.constructor))
+        {
+            PlainEnding::Operation
+        } else {
+            PlainEnding::Neither
+        }
+    }
+
     fn branch_body<'a>(
         &self,
         view: &checked_core::CheckedCoreMatchView,
@@ -2369,9 +2397,14 @@ impl PerformedScrutinee<'_> {
     }
 
     /// D0 classification. `performed` is set by a performing-member call leaf
-    /// on an accepted path, and by a static Vis arm where
+    /// on an accepted path, and by a static Vis arm of a data split where
     /// [`Self::performs_chosen_steps`] holds; elsewhere such an arm is not a
     /// witness. An arm is read through its `let`s.
+    /// A bind's Ret arm may have a [`Self::plain_ending`] too, and is never a
+    /// witness by it. But not within a bind that the body route performs: that one
+    /// stands in something that stays data, a bind's scrutinee or the continuation
+    /// of a stored operation. Performing more of it leaves a closure there that no
+    /// call can reach, or a step outside its bracket.
     /// `depth` counts the binders between the owner's formals and `term`.
     /// `under_split` is true beneath an arm of a non-computational Match.
     fn direct(
@@ -2394,8 +2427,13 @@ impl PerformedScrutinee<'_> {
                 if computational {
                     let Some(ret) = checked_bind_ret_case(view, &self.spine.ret) else { return Ok(false) };
                     let Some(arm) = self.branch_body(view, &view.branches[ret])? else { return Ok(false) };
-                    Ok(self.direct(&view.scrutinee, depth, under_split, performed)?
-                        && self.direct(arm, inside(&view.branches[ret]), under_split, performed)?)
+                    if !self.direct(&view.scrutinee, depth, under_split, performed)? {
+                        return Ok(false);
+                    }
+                    let ends_plainly = !self.performs_chosen_steps()
+                        && self.plain_ending(arm) != PlainEnding::Neither;
+                    Ok(ends_plainly
+                        || self.direct(arm, inside(&view.branches[ret]), under_split, performed)?)
                 } else {
                     if view.branches.is_empty() {
                         return Ok(false);
@@ -2403,21 +2441,13 @@ impl PerformedScrutinee<'_> {
                     for branch in &view.branches {
                         // An arm that stops at a nested pattern is not a direct arm.
                         let Some(arm) = self.branch_body(view, branch)? else { return Ok(false) };
-                        // A `let` in an arm runs before the computation it
-                        // scopes (`42 §2`).
-                        let mut leaf = arm;
-                        while let CheckedCoreBodyTerm::Let { body, .. } = leaf {
-                            leaf = body;
-                        }
                         // A static non-bracket Vis arm is a host computation;
                         // rule two lowers the whole split once and joins the
                         // following frame after it, so no arm copies it.
-                        let static_vis = self
-                            .static_vis_operation(leaf)
-                            .is_some_and(|op| !self.bracket_node(op.constructor));
-                        *performed |= static_vis && self.performs_chosen_steps();
-                        if !self.pure_ret(leaf)
-                            && !static_vis
+                        let ending = self.plain_ending(arm);
+                        *performed |=
+                            ending == PlainEnding::Operation && self.performs_chosen_steps();
+                        if ending == PlainEnding::Neither
                             && !self.direct(arm, inside(branch), true, performed)?
                         {
                             return Ok(false);
