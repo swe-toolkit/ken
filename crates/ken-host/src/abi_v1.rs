@@ -8255,7 +8255,8 @@ mod tests {
     /// MEASURED: what the decoder makes of each word for a create policy, an open mode and
     /// the flag of a directory, up to the first one that means nothing. CLAIMED: a native
     /// program's private creation arrives as one, and no word is taken for another. THE
-    /// GAP: that the compiler emits these words is shown by `rt_fs_create_private_entry`.
+    /// GAP: that the compiler emits these words is shown by
+    /// `cat_rt_fs_create_private_entry`.
     #[test]
     fn the_words_of_a_creation_are_decoded_and_bounded() {
         use crate::FsOpenModeV1::{Metadata, Read, WriteCreate, WriteExisting};

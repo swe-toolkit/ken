@@ -3998,7 +3998,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
     /// directory and report the creation as private; the comparison with a plain creation
     /// fails, and so does the run of a scenario that expects one. CLAIMED: a private
     /// creation cannot pass for a plain one, or the reverse. THE GAP: the mode that the
-    /// directory gets is shown by `rt_fs_create_private_entry`.
+    /// directory gets is shown by `cat_rt_fs_create_private_entry`.
     #[test]
     fn a_private_directory_creation_is_told_from_a_plain_one() {
         let scenario = |private| {
