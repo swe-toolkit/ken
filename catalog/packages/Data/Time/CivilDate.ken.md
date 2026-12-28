@@ -2393,6 +2393,20 @@ rule. It covers every slot by splitting joins and repeats, checking one
 year at a time, and transporting the three divisibility tests across
 400-year offsets. A separate slot-count argument checks the year carry.
 
+The checker compares two closed numbers by computing both, so a few proofs
+here keep large numbers behind variables of a general lemma:
+
+- `layout_slots` adds the first part of a join before the rest, because
+  `bin_add` reads its first argument twice when the second is one, and the
+  other order takes about 2000 additions for eleven months. `quarter_slots`
+  and `century_slots` compute their counts through it.
+- `one_century_size` goes through `size_from_count`, because the two sides of
+  its equality written out in the proof itself are compared as lists of 1200
+  months at each step.
+- `project_by_boundary` goes through `slot_date_at_equal`, because the same
+  transport written with the number 4800 in place of `edge` makes the checker
+  divide 4800 by 12, digit by digit, twice.
+
 ```ken
 theorem fields_rule_step
       (date : CivilDay)
@@ -2415,21 +2429,21 @@ theorem fields_rule_step_here
     era
     p
     (bin_add
+      one_bin
       (bin_add
+        n11
         (bin_add
-          (bin_add (bin_mul n1200 (bin_of_nat three)) (bin_mul n48 (bin_of_nat twenty_four)))
-          (bin_mul (BinOf months_in_year) (bin_of_nat three)))
-        n11)
-      one_bin)
+          (bin_mul (BinOf months_in_year) (bin_of_nat three))
+          (bin_add (bin_mul n48 (bin_of_nat twenty_four)) (bin_mul n1200 (bin_of_nat three))))))
     (join_slot_counts
       (MonthDays m31)
       after_first_january
       one_bin
       (bin_add
+        n11
         (bin_add
-          (bin_add (bin_mul n1200 (bin_of_nat three)) (bin_mul n48 (bin_of_nat twenty_four)))
-          (bin_mul (BinOf months_in_year) (bin_of_nat three)))
-        n11)
+          (bin_mul (BinOf months_in_year) (bin_of_nat three))
+          (bin_add (bin_mul n48 (bin_of_nat twenty_four)) (bin_mul n1200 (bin_of_nat three)))))
       Proved
       (join_slot_counts
         (after_january True)
@@ -2438,8 +2452,8 @@ theorem fields_rule_step_here
         (CalendarRepeat three (century_layout False))))
         n11
         (bin_add
-          (bin_add (bin_mul n1200 (bin_of_nat three)) (bin_mul n48 (bin_of_nat twenty_four)))
-          (bin_mul (BinOf months_in_year) (bin_of_nat three)))
+          (bin_mul (BinOf months_in_year) (bin_of_nat three))
+          (bin_add (bin_mul n48 (bin_of_nat twenty_four)) (bin_mul n1200 (bin_of_nat three))))
         (january_rest_slots True)
         (join_slot_counts
           (CalendarRepeat three (year_layout False))
@@ -2447,7 +2461,7 @@ theorem fields_rule_step_here
             (CalendarRepeat twenty_four (four_year_layout True))
             (CalendarRepeat three (century_layout False)))
           (bin_mul (BinOf months_in_year) (bin_of_nat three))
-          (bin_add (bin_mul n1200 (bin_of_nat three)) (bin_mul n48 (bin_of_nat twenty_four)))
+          (bin_add (bin_mul n48 (bin_of_nat twenty_four)) (bin_mul n1200 (bin_of_nat three)))
           (repeat_slot_counts
             three
             (year_layout False)
@@ -2464,24 +2478,15 @@ theorem fields_rule_step_here
     (project_by_boundary
       era
       (bin_add
-        (bin_add
-          (bin_add
-            (bin_add (bin_mul n1200 (bin_of_nat three)) (bin_mul n48 (bin_of_nat twenty_four)))
-            (bin_mul (BinOf months_in_year) (bin_of_nat three)))
-          n11)
-        one_bin)
-      (boundary_combine
-        (BinOf months_in_year)
-        (BinOf century_year_count)
-        (BinOf four_years_count)
-        (bin_of_nat three)
-        (bin_of_nat three)
-        (bin_of_nat twenty_four)
-        n11
         one_bin
-        (BinOf era_year_count)
-        Refl
-        Refl))
+        (bin_add
+          n11
+          (bin_add
+            (bin_mul (BinOf months_in_year) (bin_of_nat three))
+            (bin_add
+              (bin_mul n48 (bin_of_nat twenty_four))
+              (bin_mul n1200 (bin_of_nat three))))))
+      Refl)
     (λi small.
       era_width_from_sound
         (rule_width era)
@@ -3773,7 +3778,7 @@ theorem positive_repeat
 fn layout_slots (shape : CalendarLayout) : BinNat =
   match shape {
     MonthDays days ↦ one_bin;
-    CalendarJoin a b ↦ bin_add (layout_slots b) (layout_slots a);
+    CalendarJoin a b ↦ bin_add (layout_slots a) (layout_slots b);
     CalendarRepeat n block ↦ bin_mul (layout_slots block) (bin_of_nat n)
   }
 
@@ -3824,13 +3829,13 @@ theorem count_join
       (ha : Equal Nat (nat_of_bin (layout_slots a)) (length Nat (list_widths a)))
       (hb : Equal Nat (nat_of_bin (layout_slots b)) (length Nat (list_widths b)))
     : Equal Nat
-        (nat_of_bin (bin_add (layout_slots b) (layout_slots a)))
+        (nat_of_bin (bin_add (layout_slots a) (layout_slots b)))
         (length Nat (list_append Nat (list_widths a) (list_widths b))) =
   let
-    x : BinNat = layout_slots b;
-    y : BinNat = layout_slots a;
-    n : Nat = length Nat (list_widths b);
-    m : Nat = length Nat (list_widths a);
+    x : BinNat = layout_slots a;
+    y : BinNat = layout_slots b;
+    n : Nat = length Nat (list_widths a);
+    m : Nat = length Nat (list_widths b);
     s : Nat = length Nat (list_append Nat (list_widths a) (list_widths b));
     na : Nat = nat_of_bin x;
     nb : Nat = nat_of_bin y
@@ -3846,14 +3851,18 @@ theorem count_join
         (add na nb)
         (add n nb)
         s
-        (add_same_right na n nb hb)
+        (add_same_right na n nb ha)
         (trans
           Nat
           (add n nb)
           (add n m)
           s
-          (cong Nat Nat nb m (add n) ha)
-          (sym Nat s (add n m) (length_of_append (list_widths a) (list_widths b)))))
+          (cong Nat Nat nb m (add n) hb)
+          (sym
+            Nat
+            s
+            (add n m)
+            ((proof length for list_append) Nat (list_widths a) (list_widths b)))))
 
 theorem count_repeat
       (n : Nat)
@@ -4927,18 +4936,18 @@ theorem join_slot_counts
       (y : BinNat)
       (ha : Equal BinNat (layout_slots a) x)
       (hb : Equal BinNat (layout_slots b) y)
-    : Equal BinNat (layout_slots (CalendarJoin a b)) (bin_add y x) =
+    : Equal BinNat (layout_slots (CalendarJoin a b)) (bin_add x y) =
   let
     u : BinNat = layout_slots a;
     v : BinNat = layout_slots b
   in
     trans
       BinNat
-      (bin_add v u)
-      (bin_add y u)
-      (bin_add y x)
-      (cong BinNat BinNat v y (λn. bin_add n u) hb)
-      (cong BinNat BinNat u x (bin_add y) ha)
+      (bin_add u v)
+      (bin_add x v)
+      (bin_add x y)
+      (cong BinNat BinNat u x (λn. bin_add n v) ha)
+      (cong BinNat BinNat v y (bin_add x) hb)
 
 theorem repeat_slot_counts
       (n : Nat)
@@ -4998,16 +5007,25 @@ theorem one_quarter_size
     : Equal Nat (slots (four_year_layout leap)) (year_index four) =
   slots_to_years (four_year_layout leap) four (quarter_slots leap)
 
+theorem size_from_count
+      (shape : CalendarLayout)
+      (count : BinNat)
+      (years : Nat)
+      (known : Equal BinNat (layout_slots shape) count)
+      (worth : Equal Nat (nat_of_bin count) (year_index years))
+    : Equal Nat (slots shape) (year_index years) =
+  trans
+    Nat
+    (slots shape)
+    (nat_of_bin count)
+    (year_index years)
+    (span_of shape count known)
+    worth
+
 theorem one_century_size
       (leap : Bool)
     : Equal Nat (slots (century_layout leap)) (year_index hundred) =
-  trans
-    Nat
-    (slots (century_layout leap))
-    (nat_of_bin n1200)
-    (year_index hundred)
-    (span_of (century_layout leap) n1200 (century_slots leap))
-    century_months
+  size_from_count (century_layout leap) n1200 hundred (century_slots leap) century_months
 
 theorem century_months : Equal Nat (nat_of_bin n1200) (year_index hundred) =
   (proof value for bin_mul) (BinOf months_in_year) (BinOf century_year_count)
@@ -5347,199 +5365,21 @@ theorem initial_month_rule
     : follows (rule_width era) Zero (CalendarJoin (MonthDays m31) remaining) =
   (january_rule era BinZero True Proved, rule)
 
-theorem bin_add_assoc
-      (a : BinNat) (b : BinNat) (c : BinNat)
-    : Equal BinNat (bin_add (bin_add a b) c) (bin_add a (bin_add b c)) =
-  let
-    x : Nat = nat_of_bin a;
-    y : Nat = nat_of_bin b;
-    z : Nat = nat_of_bin c;
-    ab : BinNat = bin_add a b;
-    bc : BinNat = bin_add b c;
-    l : BinNat = bin_add ab c;
-    r : BinNat = bin_add a bc;
-    u : Nat = add (add x y) z;
-    v : Nat = add x (add y z);
-    left : Equal Nat (nat_of_bin l) u =
-      trans
-        Nat
-        (nat_of_bin l)
-        (add (nat_of_bin ab) z)
-        u
-        ((proof value for bin_add) ab c)
-        (add_same_right (nat_of_bin ab) (add x y) z ((proof value for bin_add) a b));
-    right : Equal Nat (nat_of_bin r) v =
-      trans
-        Nat
-        (nat_of_bin r)
-        (add x (nat_of_bin bc))
-        v
-        ((proof value for bin_add) a bc)
-        (cong Nat Nat (nat_of_bin bc) (add y z) (add x) ((proof value for bin_add) b c))
-  in
-    bin_from_value
-      l
-      r
-      (trans
-        Nat
-        (nat_of_bin l)
-        u
-        (nat_of_bin r)
-        left
-        (trans
-          Nat
-          u
-          v
-          (nat_of_bin r)
-          (sym Nat v u ((proof assoc for add) x y z))
-          (sym Nat (nat_of_bin r) v right)))
-
-theorem bin_factor_add
-      (m : BinNat) (a : BinNat) (b : BinNat)
-    : Equal BinNat (bin_add (bin_mul m a) (bin_mul m b)) (bin_mul m (bin_add a b)) =
-  let
-    x : Nat = nat_of_bin m;
-    y : Nat = nat_of_bin a;
-    z : Nat = nat_of_bin b;
-    ma : BinNat = bin_mul m a;
-    mb : BinNat = bin_mul m b;
-    ab : BinNat = bin_add a b;
-    l : BinNat = bin_add ma mb;
-    r : BinNat = bin_mul m ab;
-    u : Nat = add (mul x y) (mul x z);
-    v : Nat = mul x (add y z);
-    left : Equal Nat (nat_of_bin l) u =
-      trans
-        Nat
-        (nat_of_bin l)
-        (add (nat_of_bin ma) (nat_of_bin mb))
-        u
-        ((proof value for bin_add) ma mb)
-        (trans
-          Nat
-          (add (nat_of_bin ma) (nat_of_bin mb))
-          (add (mul x y) (nat_of_bin mb))
-          u
-          (add_same_right
-            (nat_of_bin ma)
-            (mul x y)
-            (nat_of_bin mb)
-            ((proof value for bin_mul) m a))
-          (cong
-            Nat
-            Nat
-            (nat_of_bin mb)
-            (mul x z)
-            (add (mul x y))
-            ((proof value for bin_mul) m b)));
-    right : Equal Nat (nat_of_bin r) v =
-      trans
-        Nat
-        (nat_of_bin r)
-        (mul x (nat_of_bin ab))
-        v
-        ((proof value for bin_mul) m ab)
-        (mul_same_left x (nat_of_bin ab) (add y z) ((proof value for bin_add) a b))
-  in
-    bin_from_value
-      l
-      r
-      (trans
-        Nat
-        (nat_of_bin l)
-        u
-        (nat_of_bin r)
-        left
-        (trans
-          Nat
-          u
-          v
-          (nat_of_bin r)
-          (sym Nat v u (mul_add_distrib_r x y z))
-          (sym Nat (nat_of_bin r) v right)))
-
-theorem year_times_one (m : BinNat) : Equal BinNat (bin_mul m one_bin) m =
-  let
-    v : Nat = nat_of_bin m;
-    p : BinNat = bin_mul m one_bin
-  in
-    bin_from_value
-      p
-      m
-      (trans
-        Nat
-        (nat_of_bin p)
-        (mul v (Suc Zero))
-        v
-        ((proof value for bin_mul) m one_bin)
-        ((proof one_r for mul) v))
-
-theorem block_sum_then_year
-      (m : BinNat)
-      (a : BinNat)
-      (b : BinNat)
-      (c : BinNat)
-      (pre : BinNat)
-      (head : BinNat)
-      (first_year : Equal BinNat (bin_add pre head) m)
-    : Equal BinNat
-        (bin_add
-          (bin_add (bin_add (bin_add (bin_mul m a) (bin_mul m b)) (bin_mul m c)) pre)
-          head)
-        (bin_mul m (bin_add (bin_add (bin_add a b) c) one_bin)) =
-  let
-    q : BinNat = bin_add a b;
-    p : BinNat = bin_add q c;
-    ma : BinNat = bin_mul m a;
-    mb : BinNat = bin_mul m b;
-    mc : BinNat = bin_mul m c;
-    mp : BinNat = bin_mul m p;
-    mq : BinNat = bin_mul m q;
-    tail : BinNat = bin_add (bin_add ma mb) mc;
-    exact : BinNat = bin_mul m (bin_add p one_bin);
-    same_tail : Equal BinNat tail mp =
-      trans
-        BinNat
-        tail
-        (bin_add mq mc)
-        mp
-        (cong BinNat BinNat (bin_add ma mb) mq (λu. bin_add u mc) (bin_factor_add m a b))
-        (bin_factor_add m q c);
-    before : BinNat = bin_add (bin_add tail pre) head;
-    grouped : BinNat = bin_add tail (bin_add pre head);
-    joined : BinNat = bin_add tail m
-  in
-    trans
-      BinNat
-      before
-      grouped
-      exact
-      (bin_add_assoc tail pre head)
-      (trans
-        BinNat
-        grouped
-        joined
-        exact
-        (cong BinNat BinNat (bin_add pre head) m (bin_add tail) first_year)
-        (trans
-          BinNat
-          joined
-          (bin_add mp m)
-          exact
-          (cong BinNat BinNat tail mp (λu. bin_add u m) same_tail)
-          (trans
-            BinNat
-            (bin_add mp m)
-            (bin_add mp (bin_mul m one_bin))
-            exact
-            (cong
-              BinNat
-              BinNat
-              m
-              (bin_mul m one_bin)
-              (bin_add mp)
-              (sym BinNat (bin_mul m one_bin) m (year_times_one m)))
-            (bin_factor_add m p one_bin))))
+theorem slot_date_at_equal
+      (era : BinNat)
+      (slot : BinNat)
+      (edge : BinNat)
+      (start : CivilFields)
+      (same : Equal BinNat slot edge)
+      (at_edge : Equal CivilFields (slot_date era edge january) start)
+    : Equal CivilFields (slot_date era slot january) start =
+  trans
+    CivilFields
+    (slot_date era slot january)
+    (slot_date era edge january)
+    start
+    (cong BinNat CivilFields slot edge (λs. slot_date era s january) same)
+    at_edge
 
 theorem project_by_boundary
       (era : BinNat)
@@ -5548,69 +5388,13 @@ theorem project_by_boundary
     : Equal CivilFields
         (slot_date era boundary january)
         (first_of_month (abs_year era (BinOf era_year_count)) january) =
-  let edge : BinNat =
-    bin_mul (BinOf months_in_year) (BinOf era_year_count)
-  in
-    trans
-      CivilFields
-      (slot_date era boundary january)
-      (slot_date era edge january)
-      (first_of_month (abs_year era (BinOf era_year_count)) january)
-      (cong BinNat CivilFields boundary edge (λs. slot_date era s january) same)
-      (slot_overflow_value era)
-
-theorem boundary_combine
-      (m : BinNat)
-      (u : BinNat)
-      (v : BinNat)
-      (c : BinNat)
-      (k : BinNat)
-      (j : BinNat)
-      (p : BinNat)
-      (head : BinNat)
-      (n : BinNat)
-      (first_year : Equal BinNat (bin_add p head) m)
-      (years : Equal
-        BinNat
-        (bin_add (bin_add (bin_add (bin_mul u k) (bin_mul v j)) c) one_bin)
-        n)
-    : Equal BinNat
-        (bin_add
-          (bin_add
-            (bin_add
-              (bin_add (bin_mul (bin_mul m u) k) (bin_mul (bin_mul m v) j))
-              (bin_mul m c))
-            p)
-          head)
-        (bin_mul m n) =
-  let
-    a : BinNat = bin_mul u k;
-    b : BinNat = bin_mul v j;
-    l : BinNat = bin_mul (bin_mul m u) k;
-    r : BinNat = bin_mul (bin_mul m v) j;
-    f : BinNat → BinNat → BinNat =
-      λx y. bin_add (bin_add (bin_add (bin_add x y) (bin_mul m c)) p) head;
-    tally : BinNat = bin_add (bin_add (bin_add a b) c) one_bin
-  in
-    trans
-      BinNat
-      (f l r)
-      (f (bin_mul m a) r)
-      (bin_mul m n)
-      (cong BinNat BinNat l (bin_mul m a) (λx. f x r) (bin_mul_assoc_right m u k))
-      (trans
-        BinNat
-        (f (bin_mul m a) r)
-        (f (bin_mul m a) (bin_mul m b))
-        (bin_mul m n)
-        (cong BinNat BinNat r (bin_mul m b) (f (bin_mul m a)) (bin_mul_assoc_right m v j))
-        (trans
-          BinNat
-          (f (bin_mul m a) (bin_mul m b))
-          (bin_mul m tally)
-          (bin_mul m n)
-          (block_sum_then_year m a b c p head first_year)
-          (cong BinNat BinNat tally n (bin_mul m) years)))
+  slot_date_at_equal
+    era
+    boundary
+    (bin_mul (BinOf months_in_year) (BinOf era_year_count))
+    (first_of_month (abs_year era (BinOf era_year_count)) january)
+    same
+    (slot_overflow_value era)
 
 theorem step_for
       (shape : CalendarLayout)
