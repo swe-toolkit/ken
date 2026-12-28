@@ -2125,9 +2125,15 @@ and `-c` each range of LIST adds about 0.03 ms for each octet that no earlier ra
 holds, and under `-f` it does so once for each field.
 
 The peak is that of the checking. After its first read, a run with `-b1` holds at
-most 5.0 MiB more on 64 KiB and 5.1 MiB more on 256 KiB. That small growth is the
-reading loop's: `repeat_turns` keeps one old state for each doubling that is not
-finished, so the growth is with the logarithm of the number of reads.
+most 5.0 MiB more on 64 KiB and 5.1 MiB more on 256 KiB. So 192 KiB more input takes
+0.1 MiB more memory. That is the reading loop's: `repeat_turns` keeps one old state
+for each doubling that is not finished, so the growth is with the logarithm of the
+number of reads.
+
+The test compares 24 KiB with 80 KiB, because a run on 256 KiB comes too near the
+time that a test may take. Its limit is the 56 KiB of input that are added. There
+`-b1` and `-sf1` each take 41 KB more. A tool that keeps what it has read goes over
+that limit.
 
 The native program that the debug build makes needs 2.5 s and 33 MiB for `-b1` on
 1 MiB, and 20 s and 40 MiB on 8 MiB. It keeps about 4 KiB for each read, also when
@@ -2150,7 +2156,7 @@ nothing is printed. The tool holds no more than here, so that is the runtime's.
 - **A constructor called `Pair`** is refused as ambiguous where it is used, because
   the prelude has a `Pair`. The declaration itself is taken without a word.
 - **The tool builds natively,** in 7 minutes with a debug build of `ken` on a busy
-  machine. That program equals GNU in all 662 recorded rows and in 2477 random
+  machine. That program equals GNU in all 662 recorded rows and in 1232 random
   command lines on random input. The test's rows run it under `ken run` only.
 - **Copied code.** The option loop, the proof about the reads and the record of
   output follow `examples/head`. No catalog package holds an option parser.
