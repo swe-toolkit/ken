@@ -862,17 +862,14 @@ fn a_file_that_does_not_close_is_reported() {
     check_rows("a_file_that_does_not_close_is_reported", &rows);
 }
 
-/// Promise class: transition sentinel for the divergences in the tool's text. Each row says
-/// what GNU does. A row retires when the tool or the host gains what it lacks here.
+/// Promise class: transition sentinel. APP-COREUTILS-SORT-DROP-IN gives the tool these options
+/// and retires this test.
 #[test]
-fn each_divergence_is_as_stated() {
-    let row = |args: &str| Row::new("", args);
-    let later =
-        |args: &str, name: &str| row(args).fails(&format!("option '{name}' is not supported yet"));
-    let sorted = "a 10\na 9\nb 3\nc 2\n";
-    let gone = |args: &str| row(args).into(Out::Gone).exits(2);
+fn options_of_the_second_part_are_refused() {
+    let later = |args: &str, name: &str| {
+        Row::new("", args).fails(&format!("option '{name}' is not supported yet"))
+    };
     let rows = [
-        // The second part of the options.
         later("-g f", "-g"),
         later("-ng f", "-g"),
         later("-R f", "-R"),
@@ -885,6 +882,19 @@ fn each_divergence_is_as_stated() {
         later("--files0-from=names", "--files0-from"),
         later("--sort=g f", "--sort=general-numeric"),
         later("--sort=random f", "--sort=random"),
+    ];
+    check_rows("options_of_the_second_part_are_refused", &rows);
+}
+
+/// Promise class: normative compatibility vector. The accepted divergences, as the tool's text
+/// states them. Each row says what GNU does. Only a new decision on a divergence changes its
+/// row.
+#[test]
+fn each_divergence_is_as_stated() {
+    let row = |args: &str| Row::new("", args);
+    let sorted = "a 10\na 9\nb 3\nc 2\n";
+    let gone = |args: &str| row(args).into(Out::Gone).exits(2);
+    let rows = [
         // GNU goes where these paths lead.
         row("/dev/null").fails("cannot read: /dev/null: Capability denied"),
         row("dir/../f").fails("cannot read: dir/../f: Capability denied"),
