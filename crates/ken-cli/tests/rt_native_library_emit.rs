@@ -96,8 +96,12 @@ fn ken(directory: &Path, exports: &[&str]) -> Output {
         .unwrap()
 }
 
+/// `text` in a folder that finds no catalog above it.
 fn source(text: &str) -> tempfile::TempDir {
-    let directory = tempfile::tempdir().unwrap();
+    source_in(tempfile::tempdir().unwrap(), text)
+}
+
+fn source_in(directory: tempfile::TempDir, text: &str) -> tempfile::TempDir {
     std::fs::write(directory.path().join("small.ken"), text).unwrap();
     directory
 }
@@ -606,6 +610,16 @@ fn a_carrier_that_the_contract_does_not_know_traps() {
     answers[5].is_int(&number("9"));
 }
 
+/// A fault of the function itself. The activation goes on after it.
+#[test]
+fn a_division_by_zero_in_an_export_traps() {
+    let quotient = "pub fn quotient (a : Int) (b : Int) : Int = div_int a b\n";
+    let library = Library::new(quotient, &["quotient"]);
+    let answers = library.answers(&["quotient s7 s0", "quotient s7 s2"].map(String::from));
+    assert_eq!(answers[0], Answer::Trap);
+    answers[1].is_int(&number("3"));
+}
+
 /// The consumer owns the store, and a full one is a trap that names what is full.
 #[test]
 fn a_store_that_is_too_small_is_a_trap_with_a_report() {
@@ -686,8 +700,8 @@ fn a_library_of_a_catalog_module_has_the_name_of_the_module() {
 
 #[test]
 fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
-    let refused = |text: &str, exports: &[&str], reason: &str| {
-        let directory = source(text);
+    let refused_in = |directory: tempfile::TempDir, exports: &[&str], reason: &str| {
+        let text = std::fs::read_to_string(directory.path().join("small.ken")).unwrap();
         let built = ken(directory.path(), exports);
         let error = String::from_utf8(built.stderr).unwrap();
         assert_eq!(built.status.code(), Some(1), "{text}: {error}");
@@ -697,6 +711,8 @@ fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
         );
         assert!(!directory.path().join("out").exists(), "{text}");
     };
+    let refused =
+        |text: &str, exports: &[&str], reason: &str| refused_in(source(text), exports, reason);
     for (text, reason) in [
         (
             "pub fn f (l : List Int) : Int = (0 : Int)",
@@ -733,6 +749,27 @@ fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
         "it is not a function with a body",
     );
     refused(SUCCESSOR, &["f", "f"], "it is named twice");
+    refused(
+        "pub proc f (n : Int) : ITree ConsoleOp console_resp (Result IOError Unit) visits [Console] =
+  ITree.Vis ConsoleOp console_resp (Result IOError Unit)
+    (ConsoleOp.Write ConsoleStream.Stdout b\"x\")
+    (λreply. ITree.Ret ConsoleOp console_resp (Result IOError Unit) reply)",
+        &["f"],
+        "it has effects",
+    );
+    // Under the workspace, so that the program finds the catalog.
+    let program = source_in(
+        tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap(),
+        "program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+pub fn f (n : Int) : Int = n
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode ExitCode.Success
+",
+    );
+    refused_in(program, &["f"], "its source is a program, not a library");
     // An alias is the type that it stands for.
     let alias = "def Count = Int\npub fn f (n : Count) : Count = n\n";
     assert_eq!(
