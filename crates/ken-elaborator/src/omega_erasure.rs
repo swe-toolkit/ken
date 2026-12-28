@@ -3549,7 +3549,6 @@ thread_local! {
     static VISIT_INFER_NODES: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
-#[cfg(test)]
 fn node_count(term: &Term) -> usize {
     1 + term.children().into_iter().map(node_count).sum::<usize>()
 }

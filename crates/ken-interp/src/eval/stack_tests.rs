@@ -94,6 +94,21 @@ fn stuck_sum(steps: usize, innermost: i64) -> EvalVal {
     value
 }
 
+/// Matches on one another. Where `mentioned`, each branch mentions the match
+/// before it too, so there are `2^steps` ways through the chain.
+fn stuck_matches(steps: usize, innermost: i64, mentioned: bool) -> EvalVal {
+    let methods: Rc<[Rc<Term>]> = vec![Rc::new(Term::var(0))].into();
+    let mut value = EvalVal::Int(innermost);
+    for _ in 0..steps {
+        value = EvalVal::StuckMatch {
+            fam: GlobalId(4),
+            methods: methods.clone(),
+            parts: Fields::new(vec![value; 1 + usize::from(mentioned)]),
+        };
+    }
+    value
+}
+
 /// Counts what `Debug` writes without keeping it.
 struct Counted(usize);
 
@@ -114,6 +129,7 @@ fn dropping_a_million_cell_spine_fits_a_small_stated_stack() {
     on_stated_stack(WALKER_STACK_BYTES, || {
         drop(spine(SPINE_CELLS, 0));
         drop(pair_spine(SPINE_CELLS));
+        drop(stuck_matches(SPINE_CELLS, 0, true));
     });
 }
 
@@ -132,11 +148,15 @@ fn comparing_million_cell_spines_fits_a_small_stated_stack() {
         assert!(pair_spine(SPINE_CELLS) == pair_spine(SPINE_CELLS));
         assert!(stuck_sum(SPINE_CELLS, 0) == stuck_sum(SPINE_CELLS, 0));
         assert!(stuck_sum(SPINE_CELLS, 0) != stuck_sum(SPINE_CELLS, 1));
+        let matches = |innermost| stuck_matches(SPINE_CELLS, innermost, false);
+        assert!(matches(0) == matches(0));
+        assert!(matches(0) != matches(1));
     });
 }
 
-/// MEASURED: `{:?}` of a 1M-cell spine on a 256 KiB stack, and the exact
-/// `{:?}` and `{:#?}` text of a one-cell spine. CLAIMED: printing a long
+/// MEASURED: `{:?}` of a 1M-cell spine on a 256 KiB stack, the exact
+/// `{:?}` and `{:#?}` text of a one-cell spine, and the `{:?}` text of a stuck
+/// match. CLAIMED: printing a long
 /// value does not recurse per cell, and keeps the derived layout in both
 /// modes. THE GAP: `{:#?}` indents by depth, so its output for a deep spine
 /// is quadratic in size; only its layout is checked, on the small value.
@@ -154,6 +174,13 @@ fn debug_printing_a_million_cell_spine_fits_a_small_stated_stack() {
         assert_eq!(
             format!("{small:#?}"),
             "Ctor {\n    id: g2,\n    args: [\n        Int(\n            0,\n        ),\n        Int(\n            3,\n        ),\n        Ctor {\n            id: g1,\n            args: [\n                Int(\n                    0,\n                ),\n            ],\n        },\n    ],\n}"
+        );
+        assert_eq!(
+            format!("{:?}", stuck_matches(1, 3, true)),
+            format!(
+                "StuckMatch {{ fam: g4, methods: [{:?}], parts: [Int(3), Int(3)] }}",
+                Term::var(0)
+            )
         );
     });
 }
@@ -173,6 +200,9 @@ fn agreement_and_publication_of_a_million_cell_spine_fit_a_small_stated_stack() 
             &spine_over(SPINE_CELLS, 0, EvalVal::Int(1)),
             false
         ));
+        let matches = |innermost| stuck_matches(SPINE_CELLS, innermost, true);
+        assert!(values_agree(&matches(0), &matches(0), false));
+        assert!(!values_agree(&matches(0), &matches(1), false));
         // Keep the converted record image out of this row's drop: dropping
         // it is the K3 value's own walk (see THE GAP).
         let image = to_rt(&a);

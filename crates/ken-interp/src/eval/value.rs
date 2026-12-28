@@ -12,7 +12,7 @@ use std::fmt::{self, Write as _};
 use std::ops::Deref;
 use std::rc::Rc;
 
-use super::EvalVal;
+use super::{same_branches, EvalVal};
 
 /// The applied arguments of a saturated constructor (params, then the
 /// constructor-specific fields).
@@ -134,7 +134,10 @@ impl fmt::Debug for PairPart {
 fn owns_spine(value: &EvalVal) -> bool {
     matches!(
         value,
-        EvalVal::Ctor { .. } | EvalVal::Pair { .. } | EvalVal::StuckPrim { .. }
+        EvalVal::Ctor { .. }
+            | EvalVal::Pair { .. }
+            | EvalVal::StuckPrim { .. }
+            | EvalVal::StuckMatch { .. }
     )
 }
 
@@ -144,7 +147,9 @@ fn owns_spine(value: &EvalVal) -> bool {
 fn release(mut pending: Vec<EvalVal>) {
     while let Some(mut value) = pending.pop() {
         match &mut value {
-            EvalVal::Ctor { args, .. } | EvalVal::StuckPrim { args, .. } => {
+            EvalVal::Ctor { args, .. }
+            | EvalVal::StuckPrim { args, .. }
+            | EvalVal::StuckMatch { parts: args, .. } => {
                 if let Some(values) = Rc::get_mut(&mut args.0) {
                     pending.append(values);
                 }
@@ -166,7 +171,7 @@ fn release(mut pending: Vec<EvalVal>) {
 
 /// Structural equality over `work` (pairs still to compare, last first),
 /// the same relation the derived `PartialEq` computes. `Ctor`/`Pair` links and
-/// the operands of a stuck primitive are expanded on the worklist. Every other
+/// the operands of a stuck operation are expanded on the worklist. Every other
 /// variant uses its derived comparison, which re-enters here only through a
 /// non-spine container.
 fn all_equal(mut work: Vec<(&EvalVal, &EvalVal)>) -> bool {
@@ -178,6 +183,23 @@ fn all_equal(mut work: Vec<(&EvalVal, &EvalVal)>) -> bool {
                     return false;
                 }
                 work.extend(aa.iter().zip(ab.iter()).rev());
+            }
+            (
+                EvalVal::StuckMatch {
+                    fam: fa,
+                    methods: ma,
+                    parts: pa,
+                },
+                EvalVal::StuckMatch {
+                    fam: fb,
+                    methods: mb,
+                    parts: pb,
+                },
+            ) => {
+                if fa != fb || pa.len() != pb.len() || !same_branches(ma, mb) {
+                    return false;
+                }
+                work.extend(pa.iter().zip(pb.iter()).rev());
             }
             (EvalVal::Pair { fst: af, snd: asd }, EvalVal::Pair { fst: bf, snd: bsd }) => {
                 work.push((&**asd, &**bsd));
@@ -468,6 +490,20 @@ fn push_value<'v>(stack: &mut Vec<Task<'v>>, value: &'v EvalVal, pretty: bool) {
             stack,
             "StuckPrim",
             vec![("id", Leaf(id)), ("args", List(args))],
+            pretty,
+        ),
+        EvalVal::StuckMatch {
+            fam,
+            methods,
+            parts,
+        } => push_struct(
+            stack,
+            "StuckMatch",
+            vec![
+                ("fam", Leaf(fam)),
+                ("methods", Leaf(methods)),
+                ("parts", List(parts)),
+            ],
             pretty,
         ),
     }

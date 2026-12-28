@@ -17,6 +17,10 @@ const GROWN_FUNCTION_NODES: usize = 512;
 const STEPS_PER_NODE: usize = 3;
 const STEPS_PER_NODE_OPEN: usize = 8;
 
+/// The most nodes of arguments that may be looked at to learn what native code
+/// needs for one answer. A family may hold itself at ever larger arguments.
+const ANSWER_ARGUMENT_NODES: usize = 4096;
+
 /// The functions beside the recursive ones that native code compiles once, and
 /// the view in which they and `barriers`, the recursive ones, are opaque.
 /// `answers` are the primitive types a kept function may answer, `absent` those
@@ -449,7 +453,15 @@ fn match_answer(
     if matches!(answer, Term::Type(_) | Term::Omega(_)) || is_proof(ctx, &answer) {
         MatchAnswer::NotRun
     } else {
-        let need = need_of_type(env, ctx, &answer, &mut Vec::new(), absent, Asked::Answer);
+        let ask =
+            |around: &mut Around| need_of_type(env, ctx, &answer, around, absent, Asked::Answer);
+        let mut need = ask(&mut Around::default());
+        if need == Need::Constant {
+            need = ask(&mut Around {
+                left: Some(ANSWER_ARGUMENT_NODES),
+                ..Around::default()
+            });
+        }
         MatchAnswer::Runs(need)
     }
 }
@@ -555,7 +567,14 @@ fn plain_signature(
 /// through: a primitive value, or a constructor whose fields are plain. A family
 /// with indices, a proof and a pair are not.
 fn plain(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalId]) -> bool {
-    need_of_type(env, ctx, ty, &mut Vec::new(), absent, Asked::Parameter) == Need::Nothing
+    need_of_type(
+        env,
+        ctx,
+        ty,
+        &mut Around::default(),
+        absent,
+        Asked::Parameter,
+    ) == Need::Nothing
 }
 
 /// What `need_of_type` is asked about.
@@ -569,10 +588,22 @@ enum Asked {
     Inside,
 }
 
+/// The families around a type, whose own fields are being asked about already.
+#[derive(Default)]
+struct Around {
+    /// Each with its arguments and the length of the context that they stand in.
+    families: Vec<(GlobalId, Vec<Term>, usize)>,
+    /// `None` asks for any arguments: a parameter stands for itself in a field, and
+    /// its argument is asked about as a type. With `Some`, a field is asked about with
+    /// the arguments in it, and they are not asked about: a number or a function there
+    /// is no type, and native code stores none of them. So many of their nodes may
+    /// still be looked at.
+    left: Option<usize>,
+}
+
 /// What native code needs to take a value of `ty` from the run. It takes a
 /// primitive value, and a constructor as far as it takes the fields. The host
-/// computation tree it does not, because one of its fields is a function. `within`
-/// are the families around `ty`, whose own fields are being asked about already. A
+/// computation tree it does not, because one of its fields is a function. A
 /// type in `absent` needs a constant: native code has no value for it, so one of
 /// its constants must not be left in a call.
 ///
@@ -582,7 +613,7 @@ fn need_of_type(
     env: &GlobalEnv,
     ctx: &Context,
     ty: &Term,
-    within: &mut Vec<GlobalId>,
+    around: &mut Around,
     absent: &[GlobalId],
     asked: Asked,
 ) -> Need {
@@ -590,7 +621,9 @@ fn need_of_type(
     let (head, args) = peel_app(&whnf(env, ctx, ty));
     let id = match head {
         // A parameter of a family around it; its argument is asked about there.
-        Term::Var(_) if args.is_empty() && !within.is_empty() => return Need::Nothing,
+        Term::Var(_) if around.left.is_none() && args.is_empty() && !around.families.is_empty() => {
+            return Need::Nothing
+        }
         Term::Const { id, .. } => {
             let primitive = matches!(
                 env.lookup(id),
@@ -609,7 +642,7 @@ fn need_of_type(
             let mut inner = ctx.clone();
             inner.push((*first).clone());
             if is_proof(&inner, &second) {
-                return need_of_type(env, ctx, &first, within, absent, asked);
+                return need_of_type(env, ctx, &first, around, absent, asked);
             }
             if asked == Asked::Answer {
                 return Need::Constant;
@@ -617,9 +650,9 @@ fn need_of_type(
             let first = if is_proof(ctx, &first) {
                 Need::Nothing
             } else {
-                need_of_type(env, ctx, &first, within, absent, asked)
+                need_of_type(env, ctx, &first, around, absent, asked)
             };
-            let second = need_of_type(env, &inner, &second, within, absent, asked);
+            let second = need_of_type(env, &inner, &second, around, absent, asked);
             return Need::PairInside.max(first).max(second);
         }
         Term::IndFormer { id, .. } => id,
@@ -637,34 +670,58 @@ fn need_of_type(
         Asked::Parameter => Asked::Parameter,
         Asked::Answer | Asked::Inside => Asked::Inside,
     };
-    let part = |ctx: &Context, ty: &Term, within: &mut Vec<GlobalId>| {
+    let part = |ctx: &Context, ty: &Term, around: &mut Around| {
         if asked == Asked::Inside && is_proof(ctx, ty) {
             Need::Nothing
         } else {
-            need_of_type(env, ctx, ty, within, absent, asked)
+            need_of_type(env, ctx, ty, around, absent, asked)
         }
     };
     let mut need = Need::Nothing;
-    for arg in &args[..family.params.len().min(args.len())] {
-        need = need.max(part(ctx, arg, within));
-    }
-    if need == Need::Constant || within.contains(&id) {
-        return need;
-    }
-    within.push(id);
-    'fields: for constructor in &family.constructors {
-        let mut ctx = Context::new();
-        for param in &family.params {
-            ctx.push(param.clone());
+    let given = &args[..family.params.len().min(args.len())];
+    if let Some(left) = &mut around.left {
+        let same = |(outer, outer_given, depth): &(GlobalId, Vec<Term>, usize)| {
+            let deeper = (ctx.len() - depth) as i64;
+            let mut pairs = outer_given.iter().zip(given);
+            *outer == id && pairs.all(|(a, b)| weaken(a, deeper) == *b)
+        };
+        if around.families.iter().any(same) {
+            return Need::Nothing;
         }
-        for field in &constructor.args {
-            need = need.max(part(&ctx, field, within));
+        let nodes = 1 + given.iter().map(node_count).sum::<usize>();
+        if given.len() < family.params.len() || *left < nodes {
+            return Need::Constant;
+        }
+        *left -= nodes;
+    } else {
+        for arg in given {
+            need = need.max(part(ctx, arg, around));
+        }
+        if need == Need::Constant || around.families.iter().any(|(outer, ..)| *outer == id) {
+            return need;
+        }
+    }
+    around.families.push((id, given.to_vec(), ctx.len()));
+    'fields: for constructor in &family.constructors {
+        let mut ctx = match around.left {
+            Some(_) => ctx.clone(),
+            None => family.params.iter().fold(Context::new(), |mut ctx, param| {
+                ctx.push(param.clone());
+                ctx
+            }),
+        };
+        for (position, field) in constructor.args.iter().enumerate() {
+            let field = match around.left {
+                Some(_) => subst_outer(field, family.params.len(), given, position),
+                None => field.clone(),
+            };
+            need = need.max(part(&ctx, &field, around));
             if need == Need::Constant {
                 break 'fields;
             }
-            ctx.push(field.clone());
+            ctx.push(field);
         }
     }
-    within.pop();
+    around.families.pop();
     need
 }
