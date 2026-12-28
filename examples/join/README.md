@@ -12,8 +12,8 @@ both files are sorted on their first field. Each printed line is the key, the
 rest of the `FILE1` record's fields and the rest of the `FILE2` record's
 fields, one space apart, followed by one LF.
 
-The records are cut as `examples/sort` cuts them: `Data.Text.Lines.lines` of
-the whole file, each record taken without its LF, and a nonempty unterminated
+The records are those that `Data.Text.Lines.lines` cuts from the whole file,
+each record taken without its LF, and a nonempty unterminated
 tail is the last record. A record's fields are its maximal runs of bytes other
 than space and tab. Leading blanks, trailing blanks and runs of blanks make no
 empty field, and CR, VT and FF are field bytes. The key is the first field, or

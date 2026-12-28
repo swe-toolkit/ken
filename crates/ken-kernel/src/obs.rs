@@ -15,7 +15,7 @@
 //! (stuck) — sound: a stuck `Eq`/`cast` simply does not reduce.
 
 use crate::check::{classify, Sort};
-use crate::conv::{convert_type, convert_type_deferred_operands, whnf};
+use crate::conv::{convert_type, convert_type_deferred_operands, whnf, whnf_owned, whnf_ref};
 use crate::env::{Context, GlobalEnv};
 use crate::inductive::peel_app;
 use crate::subst::{apply_args, shift, subst0, subst_levels, subst_outer, subst_tel, weaken};
@@ -122,7 +122,7 @@ fn type_eq(env: &GlobalEnv, ctx: &Context, a: &Term, b: &Term) -> Option<Term> {
 /// codomain, where a β-redex can have a λ head. An undecided sort leaves Eq
 /// neutral rather than authorizing a Type-only reduction.
 fn omega_sort(env: &GlobalEnv, ctx: &Context, ty: &Term) -> Option<bool> {
-    omega_sort_whnf(env, ctx, &whnf(env, ctx, ty))
+    omega_sort_whnf(env, ctx, &whnf_ref(env, ctx, ty))
 }
 
 fn spine_head(mut term: &Term) -> &Term {
@@ -194,8 +194,8 @@ pub fn eq_reduce(env: &GlobalEnv, ctx: &Context, ty: &Term, a: &Term, b: &Term) 
             if level_args.is_empty()
                 && env.uint8_literal_carrier().is_some_and(|c| c.uint8 == *id) =>
         {
-            let (x, _) = crate::conv::uint8_literal_value(env, ctx, &whnf(env, ctx, a))?;
-            let (y, _) = crate::conv::uint8_literal_value(env, ctx, &whnf(env, ctx, b))?;
+            let (x, _) = crate::conv::uint8_literal_value(env, ctx, &whnf_ref(env, ctx, a))?;
+            let (y, _) = crate::conv::uint8_literal_value(env, ctx, &whnf_ref(env, ctx, b))?;
             Some(if x == y {
                 top_term(env)
             } else {
@@ -221,9 +221,9 @@ pub fn eq_reduce(env: &GlobalEnv, ctx: &Context, ty: &Term, a: &Term, b: &Term) 
 /// independently-written comparison; pinned by a cross-layer test, not left
 /// as an inspection-only claim.
 fn eq_at_registered_literal(env: &GlobalEnv, ctx: &Context, a: &Term, b: &Term) -> Option<Term> {
-    let a_w = whnf(env, ctx, a);
-    let b_w = whnf(env, ctx, b);
-    match (&a_w, &b_w) {
+    let a_w = whnf_ref(env, ctx, a);
+    let b_w = whnf_ref(env, ctx, b);
+    match (&*a_w, &*b_w) {
         (Term::IntLit(m), Term::IntLit(n)) => Some(if m == n {
             top_term(env)
         } else {
@@ -412,8 +412,8 @@ fn eq_at_sigma(
     p: &Term,
     q: &Term,
 ) -> Option<Term> {
-    let p1 = whnf(env, ctx, &Term::proj1(p.clone()));
-    let q1 = whnf(env, ctx, &Term::proj1(q.clone()));
+    let p1 = whnf_owned(env, ctx, Term::proj1(p.clone()));
+    let q1 = whnf_owned(env, ctx, Term::proj1(q.clone()));
     let eq_fst = Term::Eq(
         Box::new(a1.clone()),
         Box::new(p1.clone()),
@@ -422,7 +422,7 @@ fn eq_at_sigma(
     let b1_p1 = subst0(b1, &p1);
     let b1_q1 = subst0(b1, &q1);
     if omega_sort(env, ctx, &b1_q1)? {
-        let target = weaken(&whnf(env, ctx, &Term::proj2(q.clone())), 1);
+        let target = weaken(&whnf_owned(env, ctx, Term::proj2(q.clone())), 1);
         let second = Term::Eq(
             Box::new(weaken(&b1_q1, 1)),
             Box::new(target.clone()),
@@ -451,12 +451,12 @@ fn eq_at_sigma(
         Box::new(weaken(&b1_p1, 1)),
         Box::new(weaken(&b1_q1, 1)),
         Box::new(proof),
-        Box::new(weaken(&whnf(env, ctx, &Term::proj2(p.clone())), 1)),
+        Box::new(weaken(&whnf_owned(env, ctx, Term::proj2(p.clone())), 1)),
     );
     let second = Term::Eq(
         Box::new(weaken(&b1_q1, 1)),
         Box::new(p2_cast),
-        Box::new(weaken(&whnf(env, ctx, &Term::proj2(q.clone())), 1)),
+        Box::new(weaken(&whnf_owned(env, ctx, Term::proj2(q.clone())), 1)),
     );
     Some(Term::sigma(eq_fst, second))
 }
@@ -528,9 +528,9 @@ fn closed_level(level: &Level) -> bool {
 /// and unsupported same-former pairs remain neutral; distinct rigid heads
 /// reduce to `Bottom`, not an unproved equality.
 fn eq_at_type(env: &GlobalEnv, ctx: &Context, a: &Term, b: &Term) -> Option<Term> {
-    let a_w = whnf(env, ctx, a);
-    let b_w = whnf(env, ctx, b);
-    match (&a_w, &b_w) {
+    let a_w = whnf_ref(env, ctx, a);
+    let b_w = whnf_ref(env, ctx, b);
+    match (&*a_w, &*b_w) {
         (Term::Type(l1), Term::Type(l2)) | (Term::Omega(l1), Term::Omega(l2)) => {
             if l1.equiv(l2) {
                 Some(top_term(env))
@@ -829,8 +829,8 @@ fn eq_at_inductive(env: &GlobalEnv, ctx: &Context, ty: &Term, a: &Term, b: &Term
     };
     let ind = env.inductive(d_id)?;
     let m = ind.params.len();
-    let a_w = whnf(env, ctx, a);
-    let b_w = whnf(env, ctx, b);
+    let a_w = whnf_ref(env, ctx, a);
+    let b_w = whnf_ref(env, ctx, b);
     let (a_head, a_args) = peel_app(&a_w);
     let (b_head, b_args) = peel_app(&b_w);
     let (a_ctor, a_level_args, a_ctor_args) = match a_head {

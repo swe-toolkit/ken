@@ -18,8 +18,8 @@ prove that any chunking gives the result of the whole input.
 
 ## Motivation
 
-The coreutils `wc` and `head -n` tools, and the record splitting for `sort` and
-`uniq`, all see a file as bytes. `wc` counts newline bytes, words separated by
+The coreutils `wc` and `head -n` tools, and the record splitting for `comm` and
+`join`, all see a file as bytes. `wc` counts newline bytes, words separated by
 ASCII whitespace, and bytes. `head -n` copies the input up to and including its
 `n`-th newline. Neither decodes text, so this package works on `List UInt8` and
 reaches `Bytes` through the structural view `bytes_to_list`.
@@ -3121,7 +3121,7 @@ own convertible copy, as the second example does.
    `join_field_cons`, `rejoined_byte` and `split_nonempty`. `fields_select`
    holds by reflexivity.
 7. **Consumers.** The coreutils `wc`, `head`, `tail` and `cut` clients, and
-   record splitting for `sort` and `uniq`.
+   record splitting for `comm` and `join`.
 8. **Validation.** `crates/ken-elaborator/tests/cat_data_text_lines.rs`
    checks the trust identity set and runs the seed's cases: the evaluated
    rows, including the reset-flag control, the classifier sweep over all 256

@@ -12,8 +12,8 @@ records only in `FILE2`, and records in both. A record in the second column is
 preceded by one tab, and a record in the third by two. Each printed record is
 followed by one LF.
 
-The records are cut as `examples/sort` cuts them: `Data.Text.Lines.lines` of
-the whole file, each record compared without its LF, and a nonempty
+The records are those that `Data.Text.Lines.lines` cuts from the whole file,
+each record compared without its LF, and a nonempty
 unterminated tail is the last record. The rows are
 `Algorithm.Sorting.SortedCompare.sorted_compare` with `bytes_ord_leq`, the
 order `sort` prints in, and each row's constructor names its column:

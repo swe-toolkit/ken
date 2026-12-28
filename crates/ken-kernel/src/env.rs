@@ -39,7 +39,9 @@ struct ContextEntry {
 /// [`Context::define`]. Every other extension yields an assumption.
 #[derive(Clone, Default)]
 pub struct Context {
-    entries: Vec<ContextEntry>,
+    /// Shared with the contexts that extend this one, so that entering a binder
+    /// copies no type.
+    entries: Vec<Arc<ContextEntry>>,
 }
 
 impl Context {
@@ -70,7 +72,7 @@ impl Context {
 
     /// Make the existing variable at `level` an assumption of type `ty`.
     pub fn assume_at_level(&mut self, level: usize, ty: Term) {
-        self.entries[level] = ContextEntry { ty, value: None };
+        self.entries[level] = ContextEntry { ty, value: None }.into();
     }
 
     /// Number of bindings (the de Bruijn depth).
@@ -84,17 +86,25 @@ impl Context {
 
     /// Extend with the assumption `x : ty` (ty is in the current context).
     pub fn push(&mut self, ty: Term) {
-        self.entries.push(ContextEntry { ty, value: None });
+        self.entries.push(ContextEntry { ty, value: None }.into());
     }
 
     /// Extend with the local definition `x : ty := value`, both in the current
     /// context. The caller has classified `ty` and checked `value` at it.
     pub(crate) fn push_definition(&mut self, ty: Term, value: Term) {
-        self.entries.push(ContextEntry { ty, value: Some(value) });
+        self.entries.push(
+            ContextEntry {
+                ty,
+                value: Some(value),
+            }
+            .into(),
+        );
     }
 
     pub fn pop(&mut self) -> Option<Term> {
-        self.entries.pop().map(|entry| entry.ty)
+        self.entries
+            .pop()
+            .map(|entry| Arc::unwrap_or_clone(entry).ty)
     }
 
     /// Drop every entry newer than the oldest `len`.
@@ -104,7 +114,7 @@ impl Context {
 
     fn entry(&self, i: usize) -> Option<&ContextEntry> {
         let level = self.entries.len().checked_sub(i.checked_add(1)?)?;
-        self.entries.get(level)
+        self.entries.get(level).map(|entry| &**entry)
     }
 
     /// Type of de Bruijn variable `i`, or `None` if out of range (raw-wf fail).
@@ -1032,19 +1042,24 @@ impl GlobalEnv {
     /// For an inductive former this is the `former_type`; for a constructor use
     /// [`GlobalEnv::constructor`] is used instead.
     pub fn const_type(&self, id: GlobalId) -> Option<(&[LevelVar], Term)> {
-        let decl = self.lookup(id)?;
-        match decl {
+        self.const_type_ref(id)
+            .map(|(level_params, ty)| (level_params, ty.clone()))
+    }
+
+    /// [`GlobalEnv::const_type`], borrowed.
+    pub(crate) fn const_type_ref(&self, id: GlobalId) -> Option<(&[LevelVar], &Term)> {
+        Some(match self.lookup(id)? {
             Decl::Transparent {
                 level_params, ty, ..
-            } => Some((level_params, ty.clone())),
-            Decl::Opaque {
+            }
+            | Decl::Opaque {
                 level_params, ty, ..
-            } => Some((level_params, ty.clone())),
-            Decl::Primitive {
+            }
+            | Decl::Primitive {
                 level_params, ty, ..
-            } => Some((level_params, ty.clone())),
-            Decl::Inductive(ind) => Some((&ind.level_params, ind.former_type.clone())),
-        }
+            } => (level_params, ty),
+            Decl::Inductive(ind) => (&ind.level_params, &ind.former_type),
+        })
     }
 
     /// Whether `id` lies on a cycle of references between transparent bodies.
@@ -1196,10 +1211,16 @@ impl GlobalEnv {
 
     /// The body of a transparent definition, for δ-unfolding (`11 §4`).
     pub fn transparent_body(&self, id: GlobalId) -> Option<(Vec<LevelVar>, Term)> {
+        self.transparent_body_ref(id)
+            .map(|(level_params, body)| (level_params.to_vec(), body.clone()))
+    }
+
+    /// [`GlobalEnv::transparent_body`], borrowed.
+    pub(crate) fn transparent_body_ref(&self, id: GlobalId) -> Option<(&[LevelVar], &Term)> {
         match self.lookup(id)? {
             Decl::Transparent {
                 level_params, body, ..
-            } => Some((level_params.clone(), body.clone())),
+            } => Some((level_params, body)),
             _ => None,
         }
     }

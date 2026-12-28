@@ -1,0 +1,4172 @@
+# What GNU sort 9.7 gave with LC_ALL=C. Each command ran in a new folder with these files, an
+# empty folder `dir` and a symbolic link `lf` to `f`.
+# Below a command: what the folder has besides, or how it is run; the lines on stdout and,
+# after `!`, on stderr, where `|` marks a last line without an end; the entries that changed;
+# and the exit code if it is not 0. `{x*3}` stands for xxx. `given fill NAME TEXT COUNT` is a
+# file with the text so many times. `in TEXT` is standard input, `limit N` the size that no file
+# may pass, and `p2v TEXT` the value of _POSIX2_VERSION.
++ f b\s3\na\s10\nc\s2\na\s9\n
++ t x:3:q\ny:10:p\nx:2:r\nz::a\n
++ m \s\sb\n\sa\n\tc\nB\nA\n_z\n-a\n
++ h 10K\n2M\n512\n1G\n-3K\n2k\n1.5K\n0\n\nx\n
++ mo JAN\ndec\n\sfeb\nzzz\nMarch\nMAY1\n\n
++ g 1e3\n0x10\n-inf\nnan\ninf\n12\n1.5e-2\n\nabc\n+7\n-0\n0\n
++ v a1.10\na1.9\na1.09\nb-2.0~rc1\nb-2.0\nfile.tar.gz\nfile1.txt\nfile10.txt\nfile2.txt\n.h\n..\n.\n\n1.01\n1.1\n~\n
++ s1 a\nb\nb\nd\n
++ s2 b\nc\n
++ z b\x00a\x00c
++ d a\x01b\nab\nA\sb\na-b\na\sb\n
++ nn no\snewline\na
++ n 1\n01\n1.0\n-1\n+1\n.5\n0.50\n1,000\n\s7\n
++ e ""
++ names f\x00s2\x00
++ names0 f\x00\x00s2
++ namesnl s1\ns2\n
+== frame 1
+$ f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -r f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -n f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k2 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ -k2n f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -k 2,2n f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -k2,2n -k1,1 f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -k2nr f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k2n -r f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -k2,2 -r f
+out a 9
+out b 3
+out c 2
+out a 10
+$ -k1,1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1,1 -s f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1,1 -u f
+out a 10
+out b 3
+out c 2
+$ -k1,1r -u f
+out c 2
+out b 3
+out a 10
+$ -k1.2 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ -k1.2,1.3 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ -k2.2 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ -k2.2b f
+out a 9
+out b 3
+out c 2
+out a 10
+$ -k2b,2 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ -k2,2b f
+out a 10
+out c 2
+out b 3
+out a 9
+$ -b -k2.2 f
+out a 9
+out b 3
+out c 2
+out a 10
+$ -t: -k2 t
+out y:10:p
+out x:2:r
+out x:3:q
+out z::a
+$ -t: -k2,2 t
+out z::a
+out y:10:p
+out x:2:r
+out x:3:q
+$ -t: -k2n t
+out z::a
+out x:2:r
+out x:3:q
+out y:10:p
+$ -t: -k2,2n -k3r t
+out z::a
+out x:2:r
+out x:3:q
+out y:10:p
+$ -t: -k3 t
+out z::a
+out y:10:p
+out x:3:q
+out x:2:r
+$ -t : -k 2.1,2.1 t
+out y:10:p
+out x:2:r
+out x:3:q
+out z::a
+$ -t "" t
+! sort: empty tab
+exit 2
+$ -t ab t
+! sort: multi-character tab 'ab'
+exit 2
+$ -t \\0 t
+out x:2:r
+out x:3:q
+out y:10:p
+out z::a
+$ -t \\t t
+! sort: multi-character tab '\\\\t'
+exit 2
+$ -t: -t: t
+out x:2:r
+out x:3:q
+out y:10:p
+out z::a
+$ -t: -t, t
+! sort: incompatible tabs
+exit 2
+$ -tx -k2 t
+out y:10:p
+out z::a
+out x:2:r
+out x:3:q
+$ -k0 f
+! sort: field number is zero: invalid field specification '0'
+exit 2
+$ -k1.0 f
+! sort: character offset is zero: invalid field specification '1.0'
+exit 2
+$ -k1,0 f
+! sort: field number is zero: invalid field specification '1,0'
+exit 2
+$ -k1,1.0 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k f
+! sort: invalid number at field start: invalid count at start of 'f'
+exit 2
+$ -k "" f
+! sort: invalid number at field start: invalid count at start of ''
+exit 2
+$ -k x f
+! sort: invalid number at field start: invalid count at start of 'x'
+exit 2
+$ -k1x f
+! sort: stray character in field spec: invalid field specification '1x'
+exit 2
+$ -k1, f
+! sort: invalid number after ',': invalid count at start of ''
+exit 2
+$ -k1. f
+! sort: invalid number after '.': invalid count at start of ''
+exit 2
+$ -k1,2x f
+! sort: stray character in field spec: invalid field specification '1,2x'
+exit 2
+$ -k-1 f
+! sort: invalid number at field start: invalid count at start of '-1'
+exit 2
+$ -k+1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k \s1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k99999999999999999999 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k3,1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1,1 -k1,1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1nd f
+! sort: options '-dn' are incompatible
+exit 2
+$ -k1bdfr f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -b m
+out -a
+out A
+out B
+out _z
+out  a
+out   b
+out \tc
+$ -d m
+out \tc
+out   b
+out  a
+out A
+out B
+out -a
+out _z
+$ -f m
+out \tc
+out   b
+out  a
+out -a
+out A
+out B
+out _z
+$ -i m
+out   b
+out  a
+out -a
+out A
+out B
+out _z
+out \tc
+$ -bf m
+out -a
+out  a
+out A
+out   b
+out B
+out \tc
+out _z
+$ -df m
+out \tc
+out   b
+out  a
+out -a
+out A
+out B
+out _z
+$ -fu m
+out \tc
+out   b
+out  a
+out -a
+out A
+out B
+out _z
+$ -d d
+out A b
+out a b
+out a\x01b
+out a-b
+out ab
+== frame 2
+$ -i d
+out A b
+out a b
+out a-b
+out a\x01b
+out ab
+$ -di d
+out A b
+out a b
+out a\x01b
+out a-b
+out ab
+$ -fs m
+out \tc
+out   b
+out  a
+out -a
+out A
+out B
+out _z
+$ -n n
+out -1
+out +1
+out .5
+out 0.50
+out 01
+out 1
+out 1,000
+out 1.0
+out  7
+$ -nu n
+out -1
+out +1
+out .5
+out 1
+out  7
+$ -ns n
+out -1
+out +1
+out .5
+out 0.50
+out 1
+out 01
+out 1.0
+out 1,000
+out  7
+$ -nr n
+out  7
+out 1.0
+out 1,000
+out 1
+out 01
+out 0.50
+out .5
+out +1
+out -1
+$ -h h
+out -3K
+out
+out 0
+out x
+out 512
+out 1.5K
+out 2k
+out 10K
+out 2M
+out 1G
+$ -hr h
+out 1G
+out 2M
+out 10K
+out 2k
+out 1.5K
+out 512
+out x
+out 0
+out
+out -3K
+$ -hu h
+out -3K
+out 0
+out 512
+out 1.5K
+out 2k
+out 10K
+out 2M
+out 1G
+$ -h n
+out -1
+out +1
+out .5
+out 0.50
+out 01
+out 1
+out 1,000
+out 1.0
+out  7
+$ -M mo
+out
+out zzz
+out JAN
+out  feb
+out March
+out MAY1
+out dec
+$ -Mr mo
+out dec
+out MAY1
+out March
+out  feb
+out JAN
+out zzz
+out
+$ -Mu mo
+out zzz
+out JAN
+out  feb
+out March
+out MAY1
+out dec
+$ -V v
+out
+out .
+out ..
+out .h
+out ~
+out 1.01
+out 1.1
+out a1.09
+out a1.9
+out a1.10
+out b-2.0~rc1
+out b-2.0
+out file.tar.gz
+out file1.txt
+out file2.txt
+out file10.txt
+$ -Vr v
+out file10.txt
+out file2.txt
+out file1.txt
+out file.tar.gz
+out b-2.0
+out b-2.0~rc1
+out a1.10
+out a1.9
+out a1.09
+out 1.1
+out 1.01
+out ~
+out .h
+out ..
+out .
+out
+$ -Vu v
+out
+out .
+out ..
+out .h
+out ~
+out 1.01
+out a1.9
+out a1.10
+out b-2.0~rc1
+out b-2.0
+out file.tar.gz
+out file1.txt
+out file2.txt
+out file10.txt
+$ -V f
+out a 9
+out a 10
+out b 3
+out c 2
+$ -nh f
+! sort: options '-hn' are incompatible
+exit 2
+$ -nM f
+! sort: options '-Mn' are incompatible
+exit 2
+$ -nV f
+! sort: options '-nV' are incompatible
+exit 2
+$ -dn f
+! sort: options '-dn' are incompatible
+exit 2
+$ -in f
+! sort: options '-in' are incompatible
+exit 2
+$ -dM f
+! sort: options '-dM' are incompatible
+exit 2
+$ -fn f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -fV v
+out
+out .
+out ..
+out .h
+out ~
+out 1.01
+out 1.1
+out a1.09
+out a1.9
+out a1.10
+out b-2.0~rc1
+out b-2.0
+out file.tar.gz
+out file1.txt
+out file2.txt
+out file10.txt
+$ -dV v
+out
+out .
+out ..
+out ~
+out 1.1
+out 1.01
+out a1.9
+out a1.09
+out a1.10
+out b-2.0
+out b-2.0~rc1
+out file1.txt
+out file2.txt
+out file10.txt
+out file.tar.gz
+out .h
+$ -bn f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -c f
+! sort: f:2: disorder: a 10
+exit 1
+$ -c s1
+$ -cu s1
+! sort: s1:3: disorder: b
+exit 1
+$ -C f
+exit 1
+$ -C s1
+$ -Cu s1
+exit 1
+$ -cr f
+! sort: f:3: disorder: c 2
+exit 1
+$ -cn n
+! sort: n:2: disorder: 01
+exit 1
+$ -c s1 s2
+! sort: extra operand 's2' not allowed with -c
+exit 2
+$ -c -C f
+! sort: options '-cC' are incompatible
+exit 2
+$ -C -c f
+! sort: options '-cC' are incompatible
+exit 2
+$ -c -o O f
+! sort: options '-co' are incompatible
+exit 2
+$ -C -o O f
+! sort: options '-Co' are incompatible
+exit 2
+$ -ck2 f
+! sort: f:2: disorder: a 10
+exit 1
+$ -c -k1,1 f
+! sort: f:2: disorder: a 10
+exit 1
+$ -cs -k1,1 f
+! sort: f:2: disorder: a 10
+exit 1
+$ -c e
+$ -c nn
+! sort: nn:2: disorder: a
+exit 1
+$ -c none
+! sort: open failed: none: No such file or directory
+exit 2
+$ -c dir
+! sort: read failed: dir: Is a directory
+exit 2
+$ --check f
+! sort: f:2: disorder: a 10
+exit 1
+$ --check=quiet f
+exit 1
+$ --check=silent f
+exit 1
+$ --check=diagnose-first f
+! sort: f:2: disorder: a 10
+exit 1
+$ --check=q f
+exit 1
+$ --check=x f
+! sort: invalid argument 'x' for '--check'
+! Valid arguments are:
+!   - 'quiet', 'silent'
+!   - 'diagnose-first'
+! Try 'sort --help' for more information.
+exit 1
+$ -m s1 s2
+out a
+out b
+out b
+out b
+out c
+out d
+$ -mu s1 s2
+out a
+out b
+out c
+out d
+$ -mr s1 s2
+out b
+out c
+out a
+out b
+out b
+out d
+$ -m f s2
+out b
+out b 3
+out a 10
+out c
+out c 2
+out a 9
+$ -m s1
+out a
+out b
+out b
+out d
+$ -m
+$ -m s1 none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -m s1 dir
+! sort: read failed: dir: Is a directory
+exit 2
+== frame 3
+$ -o O f
+file O a\s10\na\s9\nb\s3\nc\s2\n
+$ -o f f
+file f a\s10\na\s9\nb\s3\nc\s2\n
+$ -of f
+file f a\s10\na\s9\nb\s3\nc\s2\n
+$ -o f -m s1 f
+file f a\nb\nb\nb\s3\na\s10\nc\s2\na\s9\nd\n
+$ -o none/x f
+! sort: open failed: none/x: No such file or directory
+exit 2
+$ -o dir f
+! sort: open failed: dir: Is a directory
+exit 2
+$ -o O none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -o "" f
+! sort: open failed: '': No such file or directory
+exit 2
+$ -o O -o O f
+file O a\s10\na\s9\nb\s3\nc\s2\n
+$ -o O -o P f
+! sort: multiple output files specified
+exit 2
+$ --output=O f
+file O a\s10\na\s9\nb\s3\nc\s2\n
+$ -u f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -u s1 s2
+out a
+out b
+out c
+out d
+$ -us s1
+out a
+out b
+out d
+$ -z z
+out| a\x00b\x00c\x00
+$ -zr z
+out| c\x00b\x00a\x00
+$ -z -t \\0 -k1 z
+out| a\x00b\x00c\x00
+$ -zc z
+!| sort:\sz:2:\sdisorder:\sa\x00
+exit 1
+$ nn
+out a
+out no newline
+$ nn s1
+out a
+out a
+out b
+out b
+out d
+out no newline
+$ e
+$ e e
+$ s1 s2
+out a
+out b
+out b
+out b
+out c
+out d
+$ none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ none s1
+! sort: cannot read: none: No such file or directory
+exit 2
+$ s1 none e nope
+! sort: cannot read: none: No such file or directory
+exit 2
+$ dir
+! sort: read failed: dir: Is a directory
+exit 2
+$ f dir
+! sort: read failed: dir: Is a directory
+exit 2
+$ ""
+! sort: cannot read: '': No such file or directory
+exit 2
+$ lf
+out a 10
+out a 9
+out b 3
+out c 2
+$ lf none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -- f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -- -r
+! sort: cannot read: -r: No such file or directory
+exit 2
+$ f -r
+out c 2
+out b 3
+out a 9
+out a 10
+$ f -k2
+out a 10
+out c 2
+out b 3
+out a 9
+$ -x f
+! sort: invalid option -- 'x'
+! Try 'sort --help' for more information.
+exit 2
+$ -xy f
+! sort: invalid option -- 'x'
+! Try 'sort --help' for more information.
+exit 2
+$ -rx f
+! sort: invalid option -- 'x'
+! Try 'sort --help' for more information.
+exit 2
+$ --foo f
+! sort: unrecognized option '--foo'
+! Try 'sort --help' for more information.
+exit 2
+$ --r f
+! sort: option '--r' is ambiguous; possibilities: '--random-sort' '--random-source' '--reverse'
+! Try 'sort --help' for more information.
+exit 2
+$ --re f
+out c 2
+out b 3
+out a 9
+out a 10
+$ --ran f
+! sort: option '--ran' is ambiguous; possibilities: '--random-sort' '--random-source'
+! Try 'sort --help' for more information.
+exit 2
+$ --ver
+! sort: option '--ver' is ambiguous; possibilities: '--version-sort' '--version'
+! Try 'sort --help' for more information.
+exit 2
+$ --k=2 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ --key=2 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ --key 2n f
+out c 2
+out b 3
+out a 9
+out a 10
+$ --reverse=1 f
+! sort: option '--reverse' doesn't allow an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --ignore-c m
+out \tc
+out   b
+out  a
+out -a
+out A
+out B
+out _z
+$ --ignore f
+! sort: option '--ignore' is ambiguous; possibilities: '--ignore-leading-blanks' '--ignore-case' '--ignore-nonprinting'
+! Try 'sort --help' for more information.
+exit 2
+$ --ignore-l m
+out -a
+out A
+out B
+out _z
+out  a
+out   b
+out \tc
+$ --dict m
+out \tc
+out   b
+out  a
+out A
+out B
+out -a
+out _z
+$ --human h
+out -3K
+out
+out 0
+out x
+out 512
+out 1.5K
+out 2k
+out 10K
+out 2M
+out 1G
+$ --month mo
+out
+out zzz
+out JAN
+out  feb
+out March
+out MAY1
+out dec
+$ --num n
+out -1
+out +1
+out .5
+out 0.50
+out 01
+out 1
+out 1,000
+out 1.0
+out  7
+$ --version-sort v
+out
+out .
+out ..
+out .h
+out ~
+out 1.01
+out 1.1
+out a1.09
+out a1.9
+out a1.10
+out b-2.0~rc1
+out b-2.0
+out file.tar.gz
+out file1.txt
+out file2.txt
+out file10.txt
+$ --stable -k1,1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --unique s1
+out a
+out b
+out d
+$ --zero-t z
+out| a\x00b\x00c\x00
+$ --merge s1 s2
+out a
+out b
+out b
+out b
+out c
+out d
+$ --field-s=: -k2 t
+out y:10:p
+out x:2:r
+out x:3:q
+out z::a
+$ --sort=numeric n
+out -1
+out +1
+out .5
+out 0.50
+out 01
+out 1
+out 1,000
+out 1.0
+out  7
+$ --sort=n n
+out -1
+out +1
+out .5
+out 0.50
+out 01
+out 1
+out 1,000
+out 1.0
+out  7
+== frame 4
+$ --sort=human-numeric h
+out -3K
+out
+out 0
+out x
+out 512
+out 1.5K
+out 2k
+out 10K
+out 2M
+out 1G
+$ --sort=month mo
+out
+out zzz
+out JAN
+out  feb
+out March
+out MAY1
+out dec
+$ --sort=version v
+out
+out .
+out ..
+out .h
+out ~
+out 1.01
+out 1.1
+out a1.09
+out a1.9
+out a1.10
+out b-2.0~rc1
+out b-2.0
+out file.tar.gz
+out file1.txt
+out file2.txt
+out file10.txt
+$ --sort=v v
+out
+out .
+out ..
+out .h
+out ~
+out 1.01
+out 1.1
+out a1.09
+out a1.9
+out a1.10
+out b-2.0~rc1
+out b-2.0
+out file.tar.gz
+out file1.txt
+out file2.txt
+out file10.txt
+$ --sort=x f
+! sort: invalid argument 'x' for '--sort'
+! Valid arguments are:
+!   - 'general-numeric'
+!   - 'human-numeric'
+!   - 'month'
+!   - 'numeric'
+!   - 'random'
+!   - 'version'
+! Try 'sort --help' for more information.
+exit 1
+$ --sort= f
+! sort: ambiguous argument '' for '--sort'
+! Valid arguments are:
+!   - 'general-numeric'
+!   - 'human-numeric'
+!   - 'month'
+!   - 'numeric'
+!   - 'random'
+!   - 'version'
+! Try 'sort --help' for more information.
+exit 1
+$ --sort f
+! sort: invalid argument 'f' for '--sort'
+! Valid arguments are:
+!   - 'general-numeric'
+!   - 'human-numeric'
+!   - 'month'
+!   - 'numeric'
+!   - 'random'
+!   - 'version'
+! Try 'sort --help' for more information.
+exit 1
+$ --sort=n -r n
+out  7
+out 1.0
+out 1,000
+out 1
+out 01
+out 0.50
+out .5
+out +1
+out -1
+$ -n --sort=month mo
+! sort: options '-Mn' are incompatible
+exit 2
+$ -S 1M f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S 1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S 10% f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S 1b f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S 1K f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S 1Q f
+! sort: -S argument '1Q' too large
+exit 2
+$ -S 1x f
+! sort: invalid suffix in -S argument '1x'
+exit 2
+$ -S x f
+! sort: invalid -S argument 'x'
+exit 2
+$ -S -1 f
+! sort: invalid -S argument '-1'
+exit 2
+$ -S "" f
+! sort: invalid -S argument ''
+exit 2
+$ -S 99999999999999999999999 f
+! sort: -S argument '99999999999999999999999' too large
+exit 2
+$ --buffer-size=1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -T . f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -T none f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -T . -T dir f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --parallel=1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --parallel=0 f
+! sort: number in parallel must be nonzero
+exit 2
+$ --parallel=x f
+! sort: invalid --parallel argument 'x'
+exit 2
+$ --parallel=99999999999999999999 f
+! sort: memory exhausted
+exit 2
+$ --batch-size=2 s1 s2
+out a
+out b
+out b
+out b
+out c
+out d
+$ --batch-size=1 f
+! sort: invalid --batch-size argument '1'
+! sort: minimum --batch-size argument is '2'
+exit 2
+$ --batch-size=0 f
+! sort: invalid --batch-size argument '0'
+! sort: minimum --batch-size argument is '2'
+exit 2
+$ --batch-size=x f
+! sort: invalid --batch-size argument 'x'
+exit 2
+$ --compress-program=cat f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --compress-program=none f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --compress-program=a --compress-program=b f
+! sort: multiple compress programs specified
+exit 2
+$ +1 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -2 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +0 -1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ +1n f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -1 f
+! sort: invalid option -- '1'
+! Try 'sort --help' for more information.
+exit 2
+$ +1 -k1 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ -nru f n
+out  7
+out 1
+out .5
+out b 3
+out -1
+$ -k2 -n -r f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k2 -k1r -n f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -k1,1b -k2 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -t\s -k2 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ -t\s -k2,2n -k1,1r f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -s f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -sr f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -ur f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -ru -k1,1 f
+out c 2
+out b 3
+out a 10
+$ -k1,1n n
+out -1
+out +1
+out .5
+out 0.50
+out 01
+out 1
+out 1,000
+out 1.0
+out  7
+$ -k1.3n n
+out  7
+out +1
+out -1
+out .5
+out 01
+out 1
+out 1,000
+out 1.0
+out 0.50
+$ -k2,2.1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1,1.2 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1,2.0 f
+out a 10
+out a 9
+out b 3
+out c 2
+$
+in b\na\n
+out a
+out b
+$ -
+in b\na
+out a
+out b
+$ s1 - s2
+in zz\naa\n
+out a
+out aa
+out b
+out b
+out b
+out c
+out d
+out zz
+$ - -
+in b\na\n
+out a
+out b
+$ -c -
+in b\na\n
+! sort: -:2: disorder: a
+exit 1
+$ -o O -
+in b\na\n
+file O a\nb\n
+== option pairs
+$ -df
+in ""
+$ -di
+in ""
+$ -dh
+in ""
+! sort: options '-dh' are incompatible
+exit 2
+$ -dM
+in ""
+! sort: options '-dM' are incompatible
+exit 2
+$ -dn
+in ""
+! sort: options '-dn' are incompatible
+exit 2
+$ -dV
+in ""
+$ -db
+in ""
+$ -fi
+in ""
+$ -fh
+in ""
+$ -fM
+in ""
+$ -fn
+in ""
+$ -fV
+in ""
+$ -fb
+in ""
+$ -ih
+in ""
+! sort: options '-hi' are incompatible
+exit 2
+$ -iM
+in ""
+! sort: options '-iM' are incompatible
+exit 2
+$ -in
+in ""
+! sort: options '-in' are incompatible
+exit 2
+$ -iV
+in ""
+$ -ib
+in ""
+$ -hM
+in ""
+! sort: options '-hM' are incompatible
+exit 2
+$ -hn
+in ""
+! sort: options '-hn' are incompatible
+exit 2
+$ -hV
+in ""
+! sort: options '-hV' are incompatible
+exit 2
+$ -hb
+in ""
+$ -Mn
+in ""
+! sort: options '-Mn' are incompatible
+exit 2
+$ -MV
+in ""
+! sort: options '-MV' are incompatible
+exit 2
+$ -Mb
+in ""
+$ -nV
+in ""
+! sort: options '-nV' are incompatible
+exit 2
+$ -nb
+in ""
+$ -Vb
+in ""
+$ -fnV f
+! sort: options '-fnV' are incompatible
+exit 2
+$ -bdfinr f
+! sort: options '-dfn' are incompatible
+exit 2
+$ -k1fhi f
+! sort: options '-fhi' are incompatible
+exit 2
+== options
+$ -k
+! sort: option requires an argument -- 'k'
+! Try 'sort --help' for more information.
+exit 2
+$ -t
+! sort: option requires an argument -- 't'
+! Try 'sort --help' for more information.
+exit 2
+$ -o
+! sort: option requires an argument -- 'o'
+! Try 'sort --help' for more information.
+exit 2
+$ -T
+! sort: option requires an argument -- 'T'
+! Try 'sort --help' for more information.
+exit 2
+$ --key
+! sort: option '--key' requires an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --output
+! sort: option '--output' requires an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --sort
+! sort: option '--sort' requires an argument
+! Try 'sort --help' for more information.
+exit 2
+$ -k0 --foo
+! sort: field number is zero: invalid field specification '0'
+exit 2
+$ -k0 -t ab
+! sort: field number is zero: invalid field specification '0'
+exit 2
+$ -dn -k0
+! sort: field number is zero: invalid field specification '0'
+exit 2
+$ -dn none
+! sort: options '-dn' are incompatible
+exit 2
+$ -dn -k1 f
+! sort: options '-dn' are incompatible
+exit 2
+$ -dn -k1n f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -dn -k1b f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -dk1n f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1n -d f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -o none/x none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -o none/x dir
+! sort: open failed: none/x: No such file or directory
+exit 2
+$ -o O dir
+! sort: read failed: dir: Is a directory
+file O ""
+exit 2
+$ -o dir none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -o f none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -o f dir
+! sort: read failed: dir: Is a directory
+exit 2
+$ -o dir/x f
+file dir/x a\s10\na\s9\nb\s3\nc\s2\n
+$ -o - f
+file - a\s10\na\s9\nb\s3\nc\s2\n
+$ -o lf f
+file f a\s10\na\s9\nb\s3\nc\s2\n
+$ -o s1 f
+given chmod 400 s1
+! sort: open failed: s1: Permission denied
+exit 2
+$ s1
+given chmod 000 s1
+! sort: cannot read: s1: Permission denied
+exit 2
+$ dir none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ none dir
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -m dir none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -m none dir
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -m ""
+! sort: cannot read: '': No such file or directory
+exit 2
+$ -o "" none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -Cz
+in b\x00a
+exit 1
+$ -o O -m s1 s2
+file O a\nb\nb\nb\nc\nd\n
+$
+in b\x00b\na\x00b\na\x00a\n
+out a\x00a
+out a\x00b
+out b\x00b
+$ -zr
+in a\nb
+out a
+out| b\x00
+$ -z
+in a\n
+out a
+out| \x00
+$ -z
+in a\n\x00
+out a
+out| \x00
+$ -u
+in b\n\na
+out
+out a
+out b
+$ -z
+in ""
+$ f +1
+p2v 200809
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 f
+p2v  200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 f
+p2v 200112x
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 f
+p2v 99999999999999999999
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -1.0 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ +1 -2.0 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1.1 -1.2 -s
+in a\sbc\sd\nb\sbb\sc\n
+out a bc d
+out b bb c
+$ +1.1 -1.3 -s
+in a\sbc\sd\nb\sbb\sc\n
+out b bb c
+out a bc d
+$ +1.1 -2.1 -s
+in a\sbc\sd\nb\sbb\sc\n
+out b bb c
+out a bc d
+$ +1b -1.2 -s
+in a\sbd\sd\nb\s\sbc\sc\n
+out b  bc c
+out a bd d
+$ +1b -1.2b -s
+in a\sbd\sd\nb\s\sbc\sc\n
+out b  bc c
+out a bd d
+$ +1.0 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -2 -3 f
+! sort: invalid option -- '3'
+! Try 'sort --help' for more information.
+exit 2
+$ +1 -- f
+out a 10
+out c 2
+out b 3
+out a 9
+$ -- f +1
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ -o O f -- s1
+file O a\na\s10\na\s9\nb\nb\nb\s3\nc\s2\nd\n
+$ -k1,1bfn f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -ik1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --sort=v -k1 f
+out a 9
+out a 10
+out b 3
+out c 2
+$ --sort=h -n s1
+! sort: options '-hn' are incompatible
+exit 2
+$ --compress-program= f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --compress f
+$ -T "" f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --temporary-directory=none f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --field-separator=ab t
+! sort: multi-character tab 'ab'
+exit 2
+$ -t\\0 -t\\0 t
+out x:2:r
+out x:3:q
+out y:10:p
+out z::a
+$ -t\\0 -t: t
+! sort: incompatible tabs
+exit 2
+$ --stable=1 f
+! sort: option '--stable' doesn't allow an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --h
+! sort: option '--h' is ambiguous; possibilities: '--human-numeric-sort' '--help'
+! Try 'sort --help' for more information.
+exit 2
+$ --v
+! sort: option '--v' is ambiguous; possibilities: '--version-sort' '--version'
+! Try 'sort --help' for more information.
+exit 2
+$ --vers=1
+! sort: option '--vers=1' is ambiguous; possibilities: '--version-sort' '--version'
+! Try 'sort --help' for more information.
+exit 2
+$ --version-s v
+out
+out .
+out ..
+out .h
+out ~
+out 1.01
+out 1.1
+out a1.09
+out a1.9
+out a1.10
+out b-2.0~rc1
+out b-2.0
+out file.tar.gz
+out file1.txt
+out file2.txt
+out file10.txt
+$ --m f
+! sort: option '--m' is ambiguous; possibilities: '--merge' '--month-sort'
+! Try 'sort --help' for more information.
+exit 2
+$ --d f
+! sort: option '--d' is ambiguous; possibilities: '--debug' '--dictionary-order'
+! Try 'sort --help' for more information.
+exit 2
+$ --f f
+! sort: option '--f' is ambiguous; possibilities: '--files0-from' '--field-separator'
+! Try 'sort --help' for more information.
+exit 2
+$ --c f
+! sort: option '--c' is ambiguous; possibilities: '--check' '--compress-program'
+! Try 'sort --help' for more information.
+exit 2
+$ --co f
+$ --b f
+! sort: option '--b' is ambiguous; possibilities: '--batch-size' '--buffer-size'
+! Try 'sort --help' for more information.
+exit 2
+$ --p=1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --t=: f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --z z
+out| a\x00b\x00c\x00
+$ --o O f
+file O a\s10\na\s9\nb\s3\nc\s2\n
+$ --me f
+out b 3
+out a 10
+out c 2
+out a 9
+$ ---
+! sort: unrecognized option '---'
+! Try 'sort --help' for more information.
+exit 2
+$ ---k
+! sort: unrecognized option '---k'
+! Try 'sort --help' for more information.
+exit 2
+$ - f
+out a 10
+out a 9
+out b 3
+out c 2
+$ - s1
+in a
+out a
+out a
+out b
+out b
+out d
+$ -o O -o P --foo
+! sort: multiple output files specified
+exit 2
+$ -t ab --foo
+! sort: multi-character tab 'ab'
+exit 2
+$ -t a -t b --foo
+! sort: incompatible tabs
+exit 2
+$ --sort=x --foo
+! sort: invalid argument 'x' for '--sort'
+! Valid arguments are:
+!   - 'general-numeric'
+!   - 'human-numeric'
+!   - 'month'
+!   - 'numeric'
+!   - 'random'
+!   - 'version'
+! Try 'sort --help' for more information.
+exit 1
+$ --compress-program=a --compress-program=b --foo
+! sort: multiple compress programs specified
+exit 2
+$ +\s1 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +\t1 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ ++1 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -\s2 f
+! sort: invalid option -- ' '
+! Try 'sort --help' for more information.
+exit 2
+$ +1 - f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -2b f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -2.x f
+! sort: invalid number after '.': invalid count at start of 'x'
+exit 2
+$ +1 -2,3 f
+! sort: stray character in field spec: invalid field specification '-2,3'
+exit 2
+$ +1 -2nd f
+! sort: options '-dn' are incompatible
+exit 2
+$ +1 -2f f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -2 -k2,2 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +01 -02 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1b.2 f
+! sort: cannot read: +1b.2: No such file or directory
+exit 2
+$ +1.2.3 f
+! sort: cannot read: +1.2.3: No such file or directory
+exit 2
+$ +1.2b f
+out a 10
+out a 9
+out b 3
+out c 2
+$ +b f
+! sort: cannot read: +b: No such file or directory
+exit 2
+$ +1M f
+out a 10
+out a 9
+out b 3
+out c 2
+$ +1c f
+! sort: cannot read: +1c: No such file or directory
+exit 2
+$ f +1 -2 s1
+out a
+out b
+out b
+out d
+out a 10
+out c 2
+out b 3
+out a 9
+$ -k \s+1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k +\s1 f
+! sort: invalid number at field start: invalid count at start of '+ 1'
+exit 2
+$ -k \n1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1,\s2 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1\s f
+! sort: stray character in field spec: invalid field specification '1 '
+exit 2
+$ -k1\s,2 f
+! sort: stray character in field spec: invalid field specification '1 ,2'
+exit 2
+$ -k \xe9 f
+! sort: invalid number at field start: invalid count at start of '\\351'
+exit 2
+$ -hk1n f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -m -u -s -r f
+out b 3
+out a 10
+out c 2
+out a 9
+$ --sort=numeric-sort n
+! sort: invalid argument 'numeric-sort' for '--sort'
+! Valid arguments are:
+!   - 'general-numeric'
+!   - 'human-numeric'
+!   - 'month'
+!   - 'numeric'
+!   - 'random'
+!   - 'version'
+! Try 'sort --help' for more information.
+exit 1
+$ -to t
+out x:2:r
+out x:3:q
+out y:10:p
+out z::a
+$ -t : -k2,2 t
+out z::a
+out y:10:p
+out x:2:r
+out x:3:q
+$ -oO f
+file O a\s10\na\s9\nb\s3\nc\s2\n
+$ -rk2,2n f
+out c 2
+out b 3
+out a 9
+out a 10
+$ -- - f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -
+$ "" -k0
+! sort: field number is zero: invalid field specification '0'
+exit 2
+$ f ""
+! sort: cannot read: '': No such file or directory
+exit 2
+$ -k0.x f
+! sort: field number is zero: invalid field specification '0.x'
+exit 2
+$ -k1.0x f
+! sort: character offset is zero: invalid field specification '1.0x'
+exit 2
+$ -k0, f
+! sort: field number is zero: invalid field specification '0,'
+exit 2
+$ -k1,0.x f
+! sort: field number is zero: invalid field specification '1,0.x'
+exit 2
+$ -k1.2.0 f
+! sort: stray character in field spec: invalid field specification '1.2.0'
+exit 2
+== numbers
+$ -S
+! sort: option requires an argument -- 'S'
+! Try 'sort --help' for more information.
+exit 2
+$ --batch-size
+! sort: option '--batch-size' requires an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --parallel
+! sort: option '--parallel' requires an argument
+! Try 'sort --help' for more information.
+exit 2
+$ -S 1 -S x f
+! sort: invalid -S argument 'x'
+exit 2
+$ --batch-size=2 --batch-size=1 f
+! sort: invalid --batch-size argument '1'
+! sort: minimum --batch-size argument is '2'
+exit 2
+$ -S 1P f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S 1p f
+! sort: invalid suffix in -S argument '1p'
+exit 2
+$ -S 1E f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S 16E f
+! sort: -S argument '16E' too large
+exit 2
+$ -S 1Z f
+! sort: -S argument '1Z' too large
+exit 2
+$ -S 18446744073709551615b f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S 18446744073709551616b f
+! sort: invalid suffix in -S argument '18446744073709551616b'
+exit 2
+$ -S 18446744073709551615 f
+! sort: -S argument '18446744073709551615' too large
+exit 2
+$ -S 18014398509481984 f
+! sort: -S argument '18014398509481984' too large
+exit 2
+$ -S 100% f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S +1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S \s1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S 1kb f
+! sort: invalid suffix in -S argument '1kb'
+exit 2
+$ -S 1.5 f
+! sort: invalid suffix in -S argument '1.5'
+exit 2
+$ -S % f
+! sort: invalid -S argument '%'
+exit 2
+$ -S 1%% f
+! sort: invalid suffix in -S argument '1%%'
+exit 2
+$ -S 1e f
+! sort: invalid suffix in -S argument '1e'
+exit 2
+$ -S 1%b f
+! sort: invalid suffix in -S argument '1%b'
+exit 2
+$ --buffer-size=1x f
+! sort: invalid suffix in --buffer-size argument '1x'
+exit 2
+$ --buffer-size=1Q f
+! sort: --buffer-size argument '1Q' too large
+exit 2
+$ --parallel=2 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --parallel=1k f
+! sort: invalid suffix in --parallel argument '1k'
+exit 2
+$ --parallel=-1 f
+! sort: invalid --parallel argument '-1'
+exit 2
+$ --parallel=+1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --parallel=\s1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --parallel= f
+! sort: invalid --parallel argument ''
+exit 2
+$ --parallel=00 f
+! sort: number in parallel must be nonzero
+exit 2
+$ --batch-size=1k f
+! sort: invalid suffix in --batch-size argument '1k'
+exit 2
+$ --batch-size=-2 f
+! sort: invalid --batch-size argument '-2'
+exit 2
+$ --batch-size=+2 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --batch-size= f
+! sort: invalid --batch-size argument ''
+exit 2
+$ -k1.2.3 f
+! sort: stray character in field spec: invalid field specification '1.2.3'
+exit 2
+$ -k1.-2 f
+! sort: invalid number after '.': invalid count at start of '-2'
+exit 2
+$ -k1,+2 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1,-2 f
+! sort: invalid number after ',': invalid count at start of '-2'
+exit 2
+$ -k1,2,3 f
+! sort: stray character in field spec: invalid field specification '1,2,3'
+exit 2
+$ -k1b,2x f
+! sort: stray character in field spec: invalid field specification '1b,2x'
+exit 2
+$ -k1Vfbdi,1r f
+out c 2
+out b 3
+out a 10
+out a 9
+$ -k 1,1n,2 f
+! sort: stray character in field spec: invalid field specification '1,1n,2'
+exit 2
+$ -k1n.2 f
+! sort: stray character in field spec: invalid field specification '1n.2'
+exit 2
+$ -k18446744073709551615 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --parallel=0 --foo
+! sort: number in parallel must be nonzero
+exit 2
+$ --batch-size=1 --foo
+! sort: invalid --batch-size argument '1'
+! sort: minimum --batch-size argument is '2'
+exit 2
+$ -S x --foo
+! sort: invalid -S argument 'x'
+exit 2
+$ -S b f
+! sort: invalid -S argument 'b'
+exit 2
+$ -S \sK f
+! sort: invalid -S argument ' K'
+exit 2
+$ -S +K f
+! sort: invalid -S argument '+K'
+exit 2
+$ -S 1bb f
+! sort: invalid suffix in -S argument '1bb'
+exit 2
+$ -S - f
+! sort: invalid -S argument '-'
+exit 2
+$ -S k f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -S KK f
+! sort: invalid suffix in -S argument 'KK'
+exit 2
+$ -S 1'x f
+! sort: invalid suffix in -S argument '1'x'
+exit 2
+$ -S 99999999999999999999999x f
+! sort: invalid suffix in -S argument '99999999999999999999999x'
+exit 2
+$ -S 0Q f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --parallel=K f
+! sort: invalid --parallel argument 'K'
+exit 2
+$ --parallel=99999999999999999999x f
+! sort: invalid suffix in --parallel argument '99999999999999999999x'
+exit 2
+$ --parallel=01 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --batch-size=99999999999999999999x f
+! sort: invalid suffix in --batch-size argument '99999999999999999999x'
+exit 2
+$ --batch-size=1x --foo
+! sort: invalid suffix in --batch-size argument '1x'
+exit 2
+$ -S 50000000000% f
+out a 10
+out a 9
+out b 3
+out c 2
+== check
+$ -o O -c -dn
+! sort: options '-dn' are incompatible
+exit 2
+$ -c s1 s2 -dn
+! sort: options '-dn' are incompatible
+exit 2
+$ -c s1 s2 -k0
+! sort: field number is zero: invalid field specification '0'
+exit 2
+$ -c s1
+given chmod 000 s1
+! sort: open failed: s1: Permission denied
+exit 2
+$ -m -c f
+! sort: f:2: disorder: a 10
+exit 1
+$ -c -m f
+! sort: f:2: disorder: a 10
+exit 1
+$ -c --check=silent f
+! sort: options '-cC' are incompatible
+exit 2
+$ -c --check=diagnose-first f
+! sort: f:2: disorder: a 10
+exit 1
+$ --check=silent --check=diagnose f
+! sort: options '-cC' are incompatible
+exit 2
+$ -c ""
+! sort: open failed: '': No such file or directory
+exit 2
+$ -cu -k1,1 f
+! sort: f:2: disorder: a 10
+exit 1
+$ -cs f
+! sort: f:2: disorder: a 10
+exit 1
+$ -cr s1
+! sort: s1:2: disorder: b
+exit 1
+$ -c -
+$ -C
+in b\na
+exit 1
+$ -c lf
+! sort: lf:2: disorder: a 10
+exit 1
+$ -cz f
+$ -cz
+in b\x00a
+!| sort:\s-:2:\sdisorder:\sa\x00
+exit 1
+$ -c +1 f
+! sort: f:2: disorder: a 10
+exit 1
+$ -o O -c f
+! sort: options '-co' are incompatible
+exit 2
+$ -c
+in b\x00b\na\x00b\n
+! sort: -:2: disorder: a\x00b
+exit 1
+$ --check= f
+! sort: ambiguous argument '' for '--check'
+! Valid arguments are:
+!   - 'quiet', 'silent'
+!   - 'diagnose-first'
+! Try 'sort --help' for more information.
+exit 1
+$ --check f f
+! sort: extra operand 'f' not allowed with -c
+exit 2
+$ --check=d f
+! sort: f:2: disorder: a 10
+exit 1
+$ --check=s f
+exit 1
+$ -cC --foo
+! sort: options '-cC' are incompatible
+exit 2
+$ -C --foo -c
+! sort: unrecognized option '--foo'
+! Try 'sort --help' for more information.
+exit 2
+$ -c -o O s1 s2
+! sort: extra operand 's2' not allowed with -c
+exit 2
+$ -c -C -o O
+! sort: options '-cC' are incompatible
+exit 2
+$ --check=x -k0
+! sort: invalid argument 'x' for '--check'
+! Valid arguments are:
+!   - 'quiet', 'silent'
+!   - 'diagnose-first'
+! Try 'sort --help' for more information.
+exit 1
+$ --check=quiet f f
+! sort: extra operand 'f' not allowed with -C
+exit 2
+$ --check=q --check=silent f
+exit 1
+$ -c --check=q f
+! sort: options '-cC' are incompatible
+exit 2
+$ -c nope dir
+! sort: extra operand 'dir' not allowed with -c
+exit 2
+$ -C none
+! sort: open failed: none: No such file or directory
+exit 2
+$ -C dir
+! sort: read failed: dir: Is a directory
+exit 2
+$ -c "" ""
+! sort: extra operand '' not allowed with -c
+exit 2
+$ -c -
+in b\na
+! sort: -:2: disorder: a
+exit 1
+$ -c
+in b\n\na\n
+! sort:\s-:2:\sdisorder:\s
+exit 1
+$ -cu
+in b\n\n
+! sort:\s-:2:\sdisorder:\s
+exit 1
+$ -cu
+in \n\n
+! sort:\s-:2:\sdisorder:\s
+exit 1
+$ -cr
+in c\nb\n
+$ -c -k1,1
+in a\s1\na\s0\n
+! sort: -:2: disorder: a 0
+exit 1
+$ -c -s -k1,1
+in a\s1\na\s0\n
+$ -c -u -k1,1
+in a\s1\na\s0\n
+! sort: -:2: disorder: a 0
+exit 1
+$ -c -r -k1,1
+in a\s1\na\s0\n
+== old keys
+$ +1
+$ +1.1 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1.2n f
+out a 10
+out a 9
+out b 3
+out c 2
+$ +1b f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +0b f
+out a 10
+out a 9
+out b 3
+out c 2
+$ +0.1b f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -2.1 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -2n f
+out c 2
+out b 3
+out a 9
+out a 10
+$ +1 -2.1n f
+out c 2
+out b 3
+out a 9
+out a 10
+$ +0 -1b f
+out a 10
+out a 9
+out b 3
+out c 2
+$ +0 -0 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ +1 -1 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ +1 -x f
+! sort: invalid option -- 'x'
+! Try 'sort --help' for more information.
+exit 2
+$ +1 -2x f
+! sort: stray character in field spec: invalid field specification '-2x'
+exit 2
+$ +1 -2. f
+! sort: invalid number after '.': invalid count at start of ''
+exit 2
+$ +x f
+! sort: cannot read: +x: No such file or directory
+exit 2
+$ + f
+! sort: cannot read: +: No such file or directory
+exit 2
+$ +1x f
+! sort: cannot read: +1x: No such file or directory
+exit 2
+$ +1. f
+! sort: cannot read: +1.: No such file or directory
+exit 2
+$ +1.x f
+! sort: cannot read: +1.x: No such file or directory
+exit 2
+$ +-1 f
+! sort: cannot read: +-1: No such file or directory
+exit 2
+$ +99999999999999999999999 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ +0 -99999999999999999999999 f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -- +1 f
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ f +1
+out a 10
+out c 2
+out b 3
+out a 9
+$ f +1 -2
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 f
+posix
+out a 10
+out c 2
+out b 3
+out a 9
+$ f +1
+posix
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ f -r
+posix
+! sort: cannot read: -r: No such file or directory
+exit 2
+$ f -k2
+posix
+! sort: cannot read: -k2: No such file or directory
+exit 2
+$ +1 f
+p2v 199209
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 f
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 f
+p2v 200809
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 f
+p2v 200808
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 -2 f
+p2v 200809
+out a 10
+out c 2
+out b 3
+out a 9
+$ f +1
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 f
+p2v x
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 f
+p2v
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 f
+p2v 300000
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 f
+posix
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ f +1
+posix
+p2v 199209
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ -r +1 f
+out a 9
+out b 3
+out c 2
+out a 10
+$ -n +1 f
+out c 2
+out b 3
+out a 9
+out a 10
+$ +1 -r f
+out a 9
+out b 3
+out c 2
+out a 10
+$ +1 -2 -r f
+out a 9
+out b 3
+out c 2
+out a 10
+$ +1 -2 +0 -1 f
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -k1 -2 f
+! sort: invalid option -- '2'
+! Try 'sort --help' for more information.
+exit 2
+$ -k1 -2 f
+! sort: invalid option -- '2'
+! Try 'sort --help' for more information.
+exit 2
+$ +1nd f
+! sort: options '-dn' are incompatible
+exit 2
+$ +1,2 f
+! sort: cannot read: +1,2: No such file or directory
+exit 2
+$ f +1
+p2v 199209
+out a 10
+out c 2
+out b 3
+out a 9
+$ +1 -r -2 f
+! sort: invalid option -- '2'
+! Try 'sort --help' for more information.
+exit 2
+$ +0 -0 -s
+in b\s1\na\s2\n
+out a 2
+out b 1
+$ -t, +0 -0 -s
+in b,1\na,2\n
+out a,2
+out b,1
+$ +1 -0 -s
+in b\s2\nb\s1\n
+out b 2
+out b 1
+== fields
+$ -k2
+in a\s\sb\na\sb\n\sa\n
+out  a
+out a  b
+out a b
+$ -k2
+in a\x0bb\s1\na\x0cc\s0\na\x0dd\s2\n
+out a\x0cc 0
+out a\x0bb 1
+out a\x0dd 2
+$ -k3
+in x\ty\s2\nx\ty\s1\n
+out x\ty 1
+out x\ty 2
+$ -z -k2
+in a\nz\s1\x00b\ny\s2\x00c\sx\s3\x00
+out b
+out y 2\x00a
+out| z\s1\x00c\sx\s3\x00
+$ -z -k2,2 -s
+in a\nz\s1\x00b\ny\s2\x00c\sx\s3\x00
+out b
+out y 2\x00a
+out| z\s1\x00c\sx\s3\x00
+$ -b
+in \sb\n\nc\n\t\na\n
+out
+out \t
+out a
+out  b
+out c
+$ -zb
+in \nb\x00\sa\x00
+out  a\x00
+out| b\x00
+$ -zn
+in \n2\x00\s1\x00
+out  1\x00
+out| 2\x00
+$ -zM
+in \nfeb\x00\sjan\x00
+out  jan\x00
+out| feb\x00
+$ -zh
+in \n2K\x00\s1K\x00
+out  1K\x00
+out| 2K\x00
+$ -k2n
+in a\s\s2\nb\s1\n
+out b 1
+out a  2
+$ -k2.3
+in x\s\sbc\ny\sad\n
+out x  bc
+out y ad
+$ -k2.3b
+in x\s\sbc\ny\sad\n
+out x  bc
+out y ad
+$ -k1.2,1.2
+in xab\nyba\n
+out xab
+out yba
+$ -k2,2.2
+in a\sbc\sd\nb\sbb\sc\n
+out a bc d
+out b bb c
+$ -k2,2.3
+in a\sbc\sd\nb\sbb\sc\n
+out b bb c
+out a bc d
+$ -k2,2.1b
+in a\sbc\sd\nb\sbb\sc\n
+out a bc d
+out b bb c
+$ -k2,2.2b
+in a\sbd\sd\nb\s\sbc\sc\n
+out b  bc c
+out a bd d
+$ -k2b,2.2
+in a\sbd\sd\nb\s\sbc\sc\n
+out b  bc c
+out a bd d
+$ -k2b,2.2b
+in a\sbd\sd\nb\s\sbc\sc\n
+out b  bc c
+out a bd d
+$ -b -k2,2.2
+in a\sbd\sd\nb\s\sbc\sc\n
+out b  bc c
+out a bd d
+$ -t, -k2,2
+in 1,2,3\n1,,4\n
+out 1,,4
+out 1,2,3
+$ -t, -k2b,2
+in 1,\sb,3\n1,\sa,4\n1,c\n
+out 1, a,4
+out 1, b,3
+out 1,c
+$ -t, -k2.2,3.1 -s
+in 1,ab,3\n1,ac,2\n
+out 1,ab,3
+out 1,ac,2
+$ -t, -k2.2,2.9 -s
+in 1,ab,3\n1,ab,2\n
+out 1,ab,2
+out 1,ab,3
+$ -t, -k2.4,3 -s
+in 1,ab,3\n1,ab,2\n
+out 1,ab,2
+out 1,ab,3
+$ -t, -k2,3.0 -s
+in 1,ab,3\n1,ab,2\n
+out 1,ab,2
+out 1,ab,3
+$ -k3,2
+in b\na\n
+out a
+out b
+$ -k1.2,1.1 -s
+in b1\na2\n
+out b1
+out a2
+$ -k1.9 -s
+in b1\na2\n
+out b1
+out a2
+$ -k1.2b,1.2b
+in ab\nac\n
+out ab
+out ac
+$ -t\s -k2
+in a\sb\n\sa\sc\n
+out  a c
+out a b
+$ -t\t -k2
+in a\tb\na\ta\n
+out a\ta
+out a\tb
+$ -t\\ -k2
+in a\\c\na\\b\n
+out a\\b
+out a\\c
+$ -t\\\\ f
+! sort: multi-character tab '\\\\\\\\'
+exit 2
+$ -t\n f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -t\xc3\xa9 f
+! sort: multi-character tab '\\303\\251'
+exit 2
+$
+in \xc3\xa9\nz\nA\n
+out A
+out z
+out \xc3\xa9
+$ -r -o O
+in a\nb
+file O b\na\n
+$ -k3 -k1r
+in a\sb\sc\nd\se\sa\n
+out d e a
+out a b c
+$ -k2b,2.2b -s
+in a\s\sbd\nb\sbc\n
+out b bc
+out a  bd
+$ -k2b,2.2 -s
+in a\s\sbd\nb\sbc\n
+out a  bd
+out b bc
+$ -b -k2,2.2 -s
+in a\s\sbd\nb\sbc\n
+out b bc
+out a  bd
+$ -t, -k2b,2.2b -s
+in 1,\s\sbd\n2,\sbc\n
+out 2, bc
+out 1,  bd
+$ -t, -k2b,2.2 -s
+in 1,\s\sbd\n2,\sbc\n
+out 1,  bd
+out 2, bc
+$ -k3,3 -k1,1r
+in c\sb\sa\na\sb\sc\n
+out c b a
+out a b c
+$ -b -k1,1 m
+out -a
+out A
+out B
+out _z
+out  a
+out   b
+out \tc
+$ -b -k2 -r f
+out a 9
+out b 3
+out c 2
+out a 10
+$ -r -k2b f
+out a 10
+out c 2
+out b 3
+out a 9
+$ -n -k2,2 -k1,1r f
+out c 2
+out b 3
+out a 9
+out a 10
+== orders
+$ -ns
+in 1\n-0\n0\n-\n+\n--1\n-\s1\n-1\n
+out -1
+out -0
+out 0
+out -
+out +
+out --1
+out - 1
+out 1
+$ -ns
+in 1.\n1\n.\n-.\n-.1\n.1\n0.\n00.10\n
+out -.1
+out .
+out -.
+out 0.
+out .1
+out 00.10
+out 1.
+out 1
+$ -ns
+in 1.2.3\n1.2.1\n1\s2\n1\n
+out 1 2
+out 1
+out 1.2.3
+out 1.2.1
+$ -ns
+in 1e5\n2\n1E5\n
+out 1e5
+out 1E5
+out 2
+$ -ns
+in \x0b1\n0\n
+out \x0b1
+out 0
+$ -ns
+in 1\x002\n1\x001\n1\n
+out 1\x002
+out 1\x001
+out 1
+$ -n
+in 99999999999999999999.1\n99999999999999999999.01\n
+out 99999999999999999999.01
+out 99999999999999999999.1
+$ -hs
+in 1k\n1K\n1M\n1m\n2\n1G\n1g\n1T\n1t\n1P\n1p\n1E\n1Z\n1Y\n1R\n1Q\n1e\n1z\n1y\n1r\n1q\n
+out 1m
+out 1g
+out 1t
+out 1p
+out 1e
+out 1z
+out 1y
+out 1r
+out 1q
+out 2
+out 1k
+out 1K
+out 1M
+out 1G
+out 1T
+out 1P
+out 1E
+out 1Z
+out 1Y
+out 1R
+out 1Q
+$ -hs
+in 1Ki\n1K\n1KB\n3\n1\sK\n1024K\n1M\n0M\n0\n0K\n-0K\n-1K\n-1M\n-1\n-2\n.5K\n1.K\n.K\nK\n00K\n0.0K\n0.1K\n
+out -1M
+out -1K
+out -2
+out -1
+out 0M
+out 0
+out 0K
+out -0K
+out .K
+out K
+out 00K
+out 0.0K
+out 1 K
+out 3
+out 0.1K
+out .5K
+out 1Ki
+out 1K
+out 1KB
+out 1.K
+out 1024K
+out 1M
+$ -hs
+in +1K\n0\n-K\n-.K\n--1K\n1,000K\n2\n1B\n1b\n1d\n
+out +1K
+out 0
+out -K
+out -.K
+out --1K
+out 1,000K
+out 1B
+out 1b
+out 1d
+out 2
+$ -hs
+in \s1K\n\t2\n1.5K\n1.50K\n1.05K\n
+out \t2
+out  1K
+out 1.05K
+out 1.5K
+out 1.50K
+$ -Mr
+in jan\nfeb\nmar\napr\nmay\njun\njul\naug\nsep\noct\nnov\ndec\n
+out dec
+out nov
+out oct
+out sep
+out aug
+out jul
+out jun
+out may
+out apr
+out mar
+out feb
+out jan
+$ -Ms
+in ja\njanx\nJanuary\nj\san\n\sjan\n\tfeb\nxjan\nde\x00c\n
+out ja
+out j an
+out xjan
+out de\x00c
+out janx
+out January
+out  jan
+out \tfeb
+$ -Mf
+in jan\nfeb\n
+out jan
+out feb
+$ -M -s
+in jan\s5\nfeb\s1\n
+out jan 5
+out feb 1
+$ -M -s
+in \x0bjan\nfeb\nx\n
+out \x0bjan
+out x
+out feb
+$ -f
+in a\nB\nb\nA\n
+out A
+out a
+out B
+out b
+$ -fs
+in a\nB\nb\nA\n
+out a
+out A
+out B
+out b
+$ -fs
+in \xe9\n\xc9\nz\n
+out z
+out \xc9
+out \xe9
+$ -is
+in a\xffb\na\x01c\naa\n
+out aa
+out a\xffb
+out a\x01c
+$ -ds
+in a\xffb\na\x01c\naa\n
+out aa
+out a\xffb
+out a\x01c
+$ -ds
+in a\tc\na-b\na\sd\n
+out a\tc
+out a d
+out a-b
+$ -is
+in a\tc\na-b\na\sd\n
+out a d
+out a-b
+out a\tc
+$ -is
+in a~\na\x7f\na\na\s\n
+out a\x7f
+out a
+out a\s
+out a~
+$ -dfs
+in -b\na\n_B\n
+out a
+out -b
+out _B
+$ -fV
+in a\nB\n
+out a
+out B
+$ -dVs
+in a-2\na1\n
+out a1
+out a-2
+$ -iVs
+in a-2\na1\n
+out a1
+out a-2
+$ -f -u
+in a\nb\nA\nB\n1\n
+out 1
+out a
+out b
+$ -fu -k1,1 m
+out \tc
+out   b
+out  a
+out -a
+out A
+out B
+out _z
+$ -k1n,1
+in 2\n10\n1\n
+out 1
+out 2
+out 10
+$ -k5n
+in x\ny\n
+out x
+out y
+== output
+$ f
+full
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ e
+full
+$ -c s1
+full
+$ big
+given fill big abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n 90
+full
+! sort: write failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ big
+given fill big abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n 64
+full
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ big
+given fill big abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n 65
+full
+! sort: write failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ big
+given fill big abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n 63
+full
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ -m big
+given fill big abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n 64
+full
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ -m big
+given fill big abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n 63
+full
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ -o f f
+limit 0
+! sort: fflush failed: f: File too large
+! sort: write error
+file f ""
+exit 2
+$ -o f f
+limit 4
+! sort: fflush failed: f: File too large
+! sort: write error
+file f a\s10
+exit 2
+$ -o O f
+limit 0
+! sort: fflush failed: O: File too large
+! sort: write error
+file O ""
+exit 2
+$ -o O f
+limit 4
+! sort: fflush failed: O: File too large
+! sort: write error
+file O a\s10
+exit 2
+$ -o O -m f s1
+limit 4
+! sort: fflush failed: O: File too large
+! sort: write error
+file O a\nb\n
+exit 2
+$ -o big big
+given fill big abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n 90
+limit 5000
+! sort: fflush failed: big: File too large
+! sort: write error
+file big {abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n*78}abcdefgh
+exit 2
+$ -o O big
+given fill big abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n 90
+limit 5000
+! sort: fflush failed: O: File too large
+! sort: write error
+file O {abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n*78}abcdefgh
+exit 2
+$ -o O big
+given fill big abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n 64
+limit 0
+! sort: fflush failed: O: File too large
+! sort: write error
+file O ""
+exit 2
+$ -o O big
+given fill big abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijk\n 63
+limit 0
+! sort: fflush failed: O: File too large
+! sort: write error
+file O ""
+exit 2
+$ -o f f
+given fault ftruncate EIO
+! sort: f: error truncating: Input/output error
+exit 2
+$ -o f f
+given fault ftruncate EINVAL
+! sort: f: error truncating: Invalid argument
+exit 2
+$ -o f f none
+! sort: cannot read: none: No such file or directory
+exit 2
+$ -o f dir f
+! sort: read failed: dir: Is a directory
+exit 2
+$ -o f f dir
+! sort: read failed: dir: Is a directory
+exit 2
+$ -m f dir
+! sort: read failed: dir: Is a directory
+exit 2
+$ -o O -z z
+file O a\x00b\x00c\x00
+$ -o O e
+file O ""
+$ -o f e
+file f ""
+$ -o none/x -m s1
+! sort: open failed: none/x: No such file or directory
+exit 2
+$ -o o2 f
+given link o2 none
+file none a\s10\na\s9\nb\s3\nc\s2\n
+$ -o o2 f
+given link o2 dir
+! sort: open failed: o2: Is a directory
+exit 2
+$ -o q/x f
+given chmod 500 q
+given mkdir q
+! sort: open failed: q/x: Permission denied
+exit 2
+$ -o O -u s1
+file O a\nb\nd\n
+$ -o dir/ f
+! sort: open failed: dir/: Is a directory
+exit 2
+$ -o f/ f
+! sort: open failed: f/: Is a directory
+exit 2
+$ -o O/ f
+! sort: open failed: O/: Is a directory
+exit 2
+$ -o ./f f
+file f a\s10\na\s9\nb\s3\nc\s2\n
+$ f/
+! sort: cannot read: f/: Not a directory
+exit 2
+$ ./f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -o O a b
+given fill b b 8091
+given fill a a 99
+limit 4096
+! sort: write failed: O: File too large
+! sort: write error
+file O aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n{b*3996}
+exit 2
+$ -o O a b
+given fill b b 8090
+given fill a a 99
+limit 4096
+! sort: fflush failed: O: File too large
+! sort: write error
+file O aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n{b*3996}
+exit 2
+$ -o O a b
+given fill b b 8092
+given fill a a 99
+limit 4096
+! sort: write failed: O: File too large
+! sort: write error
+file O aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n{b*3996}
+exit 2
+$ -o O a b
+given fill b b 8091
+given fill a a 99
+limit 8191
+! sort: write failed: O: File too large
+! sort: write error
+file O aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n{b*8091}
+exit 2
+$ -o O a b
+given fill b b 4191
+given fill a a 3999
+limit 4096
+! sort: write failed: O: File too large
+! sort: write error
+file O {a*3999}\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+exit 2
+$ -o O a b
+given fill b b 4191
+given fill a a 3999
+limit 5000
+! sort: write failed: O: File too large
+! sort: write error
+file O {a*3999}\n{b*1000}
+exit 2
+$ -o O a
+given fill a a 4095
+limit 0
+! sort: write failed: O: File too large
+! sort: write error
+file O ""
+exit 2
+$ -o O a
+given fill a a 4094
+limit 0
+! sort: fflush failed: O: File too large
+! sort: write error
+file O ""
+exit 2
+$ -o O f
+given fault ftruncate EIO
+! sort: O: error truncating: Input/output error
+file O ""
+exit 2
+$ -o none/x/ f
+! sort: open failed: none/x/: No such file or directory
+exit 2
+$ -o f/x/ f
+! sort: open failed: f/x/: Not a directory
+exit 2
+$ -o lf/ f
+! sort: open failed: lf/: Is a directory
+exit 2
+$ -o O/. f
+! sort: open failed: O/.: No such file or directory
+exit 2
+$ -o O// f
+! sort: open failed: O//: Is a directory
+exit 2
+$ -o dir/x/ f
+! sort: open failed: dir/x/: Is a directory
+exit 2
+== merge
+$ -m
+in b\na\n
+out b
+out a
+$ -m -
+in b\na\n
+out b
+out a
+$ -m - s1
+in b\na
+out a
+out b
+out a
+out b
+out b
+out d
+$ -m s1 s1
+out a
+out a
+out b
+out b
+out b
+out b
+out d
+out d
+$ -m s1 - s2
+out a
+out b
+out b
+out b
+out c
+out d
+$ -m s1 e s2
+out a
+out b
+out b
+out b
+out c
+out d
+$ -mu f f
+out b 3
+out a 10
+out b 3
+out a 10
+out c 2
+out a 9
+out c 2
+out a 9
+$ -mu
+in b\nb\na\nb\nB\nb\n
+out b
+out a
+out b
+out B
+out b
+$ -mfu
+in b\nb\na\nb\nB\nb\n
+out b
+out a
+out b
+$ -mfs
+in b\nb\na\nb\nB\nb\n
+out b
+out b
+out a
+out b
+out B
+out b
+$ -m f s1 s2 nn n
+out 1
+out 01
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out a
+out b
+out b
+out b
+out b 3
+out a 10
+out c
+out c 2
+out a 9
+out d
+out no newline
+out a
+$ -m --batch-size=2 f s1 s2 nn n
+out 1
+out 01
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out a
+out b
+out b
+out b
+out b 3
+out a 10
+out c
+out c 2
+out a 9
+out d
+out no newline
+out a
+$ -m --batch-size=2 n nn s2 s1 f
+out 1
+out 01
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out a
+out b
+out b
+out b
+out b 3
+out a 10
+out c
+out c 2
+out a 9
+out d
+out no newline
+out a
+$ -mr --batch-size=2 n nn s2 s1 f
+out no newline
+out b 3
+out b
+out c
+out a 10
+out c 2
+out a 9
+out a
+out a
+out b
+out b
+out d
+out 1
+out 01
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+$ -mu --batch-size=2 n nn s2 s1 f f n
+out 1
+out 01
+out 1
+out 01
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out a
+out b
+out b 3
+out a 10
+out b 3
+out a 10
+out c
+out c 2
+out a 9
+out c 2
+out a 9
+out d
+out no newline
+out a
+$ -mu n nn s2 s1 f f n
+out 1
+out 01
+out 1
+out 01
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out a
+out b
+out b 3
+out a 10
+out b 3
+out a 10
+out c
+out c 2
+out a 9
+out c 2
+out a 9
+out d
+out no newline
+out a
+$ -ms -k1,1 f s1 f
+out a
+out b 3
+out a 10
+out b
+out b
+out b 3
+out a 10
+out c 2
+out a 9
+out c 2
+out a 9
+out d
+$ -m f s1 s2 nn n m d v h t mo g f s1 s2 nn n m d v h t mo g
+out   b
+out   b
+out  a
+out \tc
+out  a
+out \tc
+out 1
+out 01
+out 1
+out 01
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out 10K
+out 10K
+out 1e3
+out 0x10
+out -inf
+out 1e3
+out 0x10
+out -inf
+out 2M
+out 2M
+out 512
+out 1G
+out -3K
+out 2k
+out 1.5K
+out 0
+out
+out 512
+out 1G
+out -3K
+out 2k
+out 1.5K
+out 0
+out
+out B
+out A
+out B
+out A
+out JAN
+out JAN
+out _z
+out -a
+out _z
+out -a
+out a
+out a
+out a\x01b
+out a\x01b
+out a1.10
+out a1.10
+out a1.9
+out a1.09
+out a1.9
+out a1.09
+out ab
+out A b
+out a-b
+out a b
+out ab
+out A b
+out a-b
+out a b
+out b
+out b
+out b
+out b
+out b
+out b
+out b 3
+out a 10
+out b 3
+out a 10
+out b-2.0~rc1
+out b-2.0
+out b-2.0~rc1
+out b-2.0
+out c
+out c
+out c 2
+out a 9
+out c 2
+out a 9
+out d
+out d
+out dec
+out  feb
+out dec
+out  feb
+out file.tar.gz
+out file.tar.gz
+out file1.txt
+out file1.txt
+out file10.txt
+out file10.txt
+out file2.txt
+out .h
+out ..
+out .
+out
+out 1.01
+out 1.1
+out file2.txt
+out .h
+out ..
+out .
+out
+out 1.01
+out 1.1
+out nan
+out inf
+out 12
+out 1.5e-2
+out
+out abc
+out +7
+out -0
+out 0
+out nan
+out inf
+out 12
+out 1.5e-2
+out
+out abc
+out +7
+out -0
+out 0
+out no newline
+out a
+out no newline
+out a
+out x
+out x
+out x:3:q
+out x:3:q
+out y:10:p
+out x:2:r
+out y:10:p
+out x:2:r
+out z::a
+out z::a
+out zzz
+out March
+out MAY1
+out
+out zzz
+out March
+out MAY1
+out
+out ~
+out ~
+$ -mu f s1 s2 nn n m d v h t mo g f s1 s2 nn n m d v h t mo g
+out   b
+out  a
+out \tc
+out  a
+out \tc
+out 1
+out 01
+out 1
+out 01
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out 10K
+out 1e3
+out 0x10
+out -inf
+out 1e3
+out 0x10
+out -inf
+out 2M
+out 512
+out 1G
+out -3K
+out 2k
+out 1.5K
+out 0
+out
+out 512
+out 1G
+out -3K
+out 2k
+out 1.5K
+out 0
+out
+out B
+out A
+out B
+out A
+out JAN
+out _z
+out -a
+out _z
+out -a
+out a
+out a\x01b
+out a1.10
+out a1.9
+out a1.09
+out a1.9
+out a1.09
+out ab
+out A b
+out a-b
+out a b
+out ab
+out A b
+out a-b
+out a b
+out b
+out b 3
+out a 10
+out b 3
+out a 10
+out b-2.0~rc1
+out b-2.0
+out b-2.0~rc1
+out b-2.0
+out c
+out c 2
+out a 9
+out c 2
+out a 9
+out d
+out dec
+out  feb
+out dec
+out  feb
+out file.tar.gz
+out file1.txt
+out file10.txt
+out file2.txt
+out .h
+out ..
+out .
+out
+out 1.01
+out 1.1
+out file2.txt
+out .h
+out ..
+out .
+out
+out 1.01
+out 1.1
+out nan
+out inf
+out 12
+out 1.5e-2
+out
+out abc
+out +7
+out -0
+out 0
+out nan
+out inf
+out 12
+out 1.5e-2
+out
+out abc
+out +7
+out -0
+out 0
+out no newline
+out a
+out no newline
+out a
+out x
+out x:3:q
+out y:10:p
+out x:2:r
+out y:10:p
+out x:2:r
+out z::a
+out zzz
+out March
+out MAY1
+out
+out zzz
+out March
+out MAY1
+out
+out ~
+$ -mf f s1 s2 nn n m d v h t mo g f s1 s2 nn n m d v h t mo g
+out   b
+out   b
+out  a
+out \tc
+out  a
+out \tc
+out 1
+out 01
+out 1
+out 01
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out 10K
+out 10K
+out 1e3
+out 0x10
+out -inf
+out 1e3
+out 0x10
+out -inf
+out 2M
+out 2M
+out 512
+out 1G
+out -3K
+out 2k
+out 1.5K
+out 0
+out
+out 512
+out 1G
+out -3K
+out 2k
+out 1.5K
+out 0
+out
+out a
+out a
+out a\x01b
+out a\x01b
+out a1.10
+out a1.10
+out a1.9
+out a1.09
+out a1.9
+out a1.09
+out ab
+out A b
+out a-b
+out a b
+out ab
+out A b
+out a-b
+out a b
+out B
+out A
+out B
+out A
+out b
+out b
+out b
+out b
+out b
+out b
+out b 3
+out a 10
+out b 3
+out a 10
+out b-2.0~rc1
+out b-2.0
+out b-2.0~rc1
+out b-2.0
+out c
+out c
+out c 2
+out a 9
+out c 2
+out a 9
+out d
+out d
+out file.tar.gz
+out file.tar.gz
+out file1.txt
+out file1.txt
+out file10.txt
+out file10.txt
+out file2.txt
+out .h
+out ..
+out .
+out
+out 1.01
+out 1.1
+out file2.txt
+out .h
+out ..
+out .
+out
+out 1.01
+out 1.1
+out JAN
+out dec
+out  feb
+out JAN
+out dec
+out  feb
+out nan
+out inf
+out 12
+out 1.5e-2
+out
+out abc
+out +7
+out -0
+out 0
+out nan
+out inf
+out 12
+out 1.5e-2
+out
+out abc
+out +7
+out -0
+out 0
+out no newline
+out a
+out no newline
+out a
+out x
+out x
+out x:3:q
+out x:3:q
+out y:10:p
+out x:2:r
+out y:10:p
+out x:2:r
+out z::a
+out z::a
+out zzz
+out March
+out MAY1
+out
+out zzz
+out March
+out MAY1
+out
+out _z
+out -a
+out _z
+out -a
+out ~
+out ~
+$ -m --batch-size=2 f s1 s2 nn n m d v h t mo g f s1 s2 nn n m d v h t mo g
+out   b
+out   b
+out  a
+out \tc
+out  a
+out \tc
+out 1
+out 01
+out 1
+out 01
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out 1.0
+out -1
+out +1
+out .5
+out 0.50
+out 1,000
+out  7
+out 10K
+out 10K
+out 1e3
+out 0x10
+out -inf
+out 1e3
+out 0x10
+out -inf
+out 2M
+out 2M
+out 512
+out 1G
+out -3K
+out 2k
+out 1.5K
+out 0
+out
+out 512
+out 1G
+out -3K
+out 2k
+out 1.5K
+out 0
+out
+out B
+out A
+out B
+out A
+out JAN
+out JAN
+out _z
+out -a
+out _z
+out -a
+out a
+out a
+out a\x01b
+out a\x01b
+out a1.10
+out a1.10
+out a1.9
+out a1.09
+out a1.9
+out a1.09
+out ab
+out A b
+out a-b
+out a b
+out ab
+out A b
+out a-b
+out a b
+out b
+out b
+out b
+out b
+out b
+out b
+out b 3
+out a 10
+out b 3
+out a 10
+out b-2.0~rc1
+out b-2.0
+out b-2.0~rc1
+out b-2.0
+out c
+out c
+out c 2
+out a 9
+out c 2
+out a 9
+out d
+out d
+out dec
+out  feb
+out dec
+out  feb
+out file.tar.gz
+out file.tar.gz
+out file1.txt
+out file1.txt
+out file10.txt
+out file10.txt
+out file2.txt
+out .h
+out ..
+out .
+out
+out 1.01
+out 1.1
+out file2.txt
+out .h
+out ..
+out .
+out
+out 1.01
+out 1.1
+out nan
+out inf
+out 12
+out 1.5e-2
+out
+out abc
+out +7
+out -0
+out 0
+out nan
+out inf
+out 12
+out 1.5e-2
+out
+out abc
+out +7
+out -0
+out 0
+out no newline
+out a
+out no newline
+out a
+out x
+out x
+out x:3:q
+out x:3:q
+out y:10:p
+out x:2:r
+out y:10:p
+out x:2:r
+out z::a
+out z::a
+out zzz
+out March
+out MAY1
+out
+out zzz
+out March
+out MAY1
+out
+out ~
+out ~
+$ -ms -k1,1 f s1
+out a
+out b 3
+out a 10
+out b
+out b
+out c 2
+out a 9
+out d
+$ -ms -k1,1 s1 f
+out a
+out b
+out b
+out b 3
+out a 10
+out c 2
+out a 9
+out d
+$ -mu -k1,1 s1 f
+out a
+out b
+out a 10
+out c 2
+out a 9
+out d
+$ -mu -k1,1 f s1
+out a
+out b 3
+out a 10
+out b
+out c 2
+out a 9
+out d

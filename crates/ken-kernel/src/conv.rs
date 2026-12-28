@@ -17,10 +17,13 @@
 //! definition the gate has already certified.
 
 use crate::env::{Context, GlobalEnv};
-use crate::inductive::{iota_reduct_in, peel_app};
+#[cfg(test)]
+use crate::inductive::peel_app;
+use crate::inductive::{app_spine, iota_reduct_in};
 use crate::subst::{subst0, subst_levels, weaken};
 use crate::term::{GlobalId, Level, Term};
 use num_bigint::BigInt;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 /// Decidable level equality (`12 §1`, §6.1) — the semilattice normal form.
@@ -37,11 +40,11 @@ fn level_args_eq(a: &[Level], b: &[Level]) -> bool {
 /// instantiated (δ-reduction, `11 §4`). Returns `None` if `c` is not
 /// transparent (opaque/primitive/inductive — no δ).
 fn unfold_const(env: &GlobalEnv, id: crate::term::GlobalId, level_args: &[Level]) -> Option<Term> {
-    let (params, body) = env.transparent_body(id)?;
+    let (params, body) = env.transparent_body_ref(id)?;
     // The sole δ-expansion site: every reached δ unfold is observed here (a
     // causal count, not the distinct-head-capture proxy). Test-only.
     probe_unfold();
-    Some(subst_levels(&body, &params, level_args))
+    Some(subst_levels(body, params, level_args))
 }
 
 /// Whether a weak-head reduction made **ι-progress**: a successfully taken
@@ -63,21 +66,41 @@ struct WhnfProgress {
 /// wrapper over [`whnf_progress`] that discards the ι-progress flag, so its
 /// result is byte-for-byte identical to the historical `whnf`.
 pub fn whnf(env: &GlobalEnv, ctx: &Context, t: &Term) -> Term {
-    whnf_progress(env, ctx, t).0
+    whnf_ref(env, ctx, t).into_owned()
+}
+
+/// [`whnf`] of a term the caller gives away.
+pub(crate) fn whnf_owned(env: &GlobalEnv, ctx: &Context, t: Term) -> Term {
+    whnf_progress_mode(env, ctx, &t, false, false)
+        .0
+        .unwrap_or(t)
+}
+
+/// [`whnf`] of a term the caller only looks at.
+pub(crate) fn whnf_ref<'t>(env: &GlobalEnv, ctx: &Context, t: &'t Term) -> Cow<'t, Term> {
+    whnf_progress_ref(env, ctx, t).0
 }
 
 /// Conversion's first pass: reduce β/ι/etc. but leave a transparent global
 /// application folded at the head, so congruence can inspect its spine first.
 /// A nested reduction may commit δ only if its consumer fires; otherwise the
 /// stuck component is rebuilt in this same deferred-head mode.
-fn whnf_defer_head_delta(env: &GlobalEnv, ctx: &Context, t: &Term) -> (Term, WhnfProgress) {
-    whnf_progress_mode(env, ctx, t, true, true)
+fn whnf_defer_head_delta_ref<'t>(
+    env: &GlobalEnv,
+    ctx: &Context,
+    t: &'t Term,
+) -> (Cow<'t, Term>, WhnfProgress) {
+    or_unchanged(t, whnf_progress_mode(env, ctx, t, true, true))
 }
 
 /// Retry full head δ in conversion, retaining deferred heads inside stuck
 /// eliminators so a symbolic recursive call reaches its own δ-origin ledger.
-fn whnf_progress_for_conversion(env: &GlobalEnv, ctx: &Context, t: &Term) -> (Term, WhnfProgress) {
-    whnf_progress_mode(env, ctx, t, false, true)
+fn whnf_progress_for_conversion_ref<'t>(
+    env: &GlobalEnv,
+    ctx: &Context,
+    t: &'t Term,
+) -> (Cow<'t, Term>, WhnfProgress) {
+    or_unchanged(t, whnf_progress_mode(env, ctx, t, false, true))
 }
 
 /// Only a transparent head needs a second pass: it may expose a constructor
@@ -90,31 +113,79 @@ fn deferred_head_is_transparent_const(env: &GlobalEnv, term: &Term) -> bool {
     while let Term::App(f, _) = head {
         head = f;
     }
-    matches!(head, Term::Const { id, .. } if env.transparent_body(*id).is_some())
+    matches!(head, Term::Const { id, .. } if is_transparent(env, *id))
 }
 
-/// Reduce a nested component once in deferred mode. If its folded head can
-/// discharge the consumer, retry δ on that result rather than reducing the
-/// original component again. The caller commits both progress flags only when
-/// the consumer fires; otherwise it rebuilds from the deferred term/flag.
+/// A component of an eliminator, reduced once in deferred mode. If its folded
+/// head can discharge the consumer, δ is retried on that result rather than on
+/// the original component. The caller commits both progress flags only when the
+/// consumer fires; otherwise it rebuilds from the deferred term and flag.
 /// Public `whnf` puts its eager result in the deferred slot, with no retry.
-/// The optional retry avoids cloning a stuck neutral component merely to test
-/// its consumer, which matters for large eliminator methods or deep spines.
-fn whnf_nested_component(
-    env: &GlobalEnv,
-    ctx: &Context,
-    component: &Term,
-    defer_stuck_nested_delta: bool,
-) -> (Term, WhnfProgress, Option<(Term, WhnfProgress)>) {
-    if defer_stuck_nested_delta {
-        let (deferred, progress) = whnf_defer_head_delta(env, ctx, component);
-        let eager = deferred_head_is_transparent_const(env, &deferred)
-            .then(|| whnf_progress_for_conversion(env, ctx, &deferred));
-        (deferred, progress, eager)
-    } else {
-        let (eager, progress) = whnf_progress(env, ctx, component);
-        (eager, progress, None)
+struct Nested<'t> {
+    component: &'t Term,
+    /// `None`: the component took no step.
+    deferred: Option<Term>,
+    progress: WhnfProgress,
+    eager: Option<(Term, WhnfProgress)>,
+}
+
+impl<'t> Nested<'t> {
+    fn reduce(
+        env: &GlobalEnv,
+        ctx: &Context,
+        component: &'t Term,
+        defer_stuck_nested_delta: bool,
+    ) -> Self {
+        let (deferred, progress) = whnf_progress_mode(
+            env,
+            ctx,
+            component,
+            defer_stuck_nested_delta,
+            defer_stuck_nested_delta,
+        );
+        let folded = deferred.as_ref().unwrap_or(component);
+        let eager = if defer_stuck_nested_delta && deferred_head_is_transparent_const(env, folded) {
+            Some(retry_head_delta(env, ctx, folded))
+        } else {
+            None
+        };
+        Nested {
+            component,
+            deferred,
+            progress,
+            eager,
+        }
     }
+
+    /// The component as its consumer sees it.
+    fn seen(&self) -> &Term {
+        match (&self.eager, &self.deferred) {
+            (Some((eager, _)), _) => eager,
+            (None, Some(deferred)) => deferred,
+            (None, None) => self.component,
+        }
+    }
+
+    /// The ι progress that a firing consumer commits.
+    fn fired(&self) -> bool {
+        self.progress.iota
+            || self
+                .eager
+                .as_ref()
+                .is_some_and(|(_, progress)| progress.iota)
+    }
+
+    /// The component as its consumer sees it, given away.
+    fn into_seen(self) -> Cow<'t, Term> {
+        let reduced = self.eager.map(|(eager, _)| eager).or(self.deferred);
+        reduced.map_or(Cow::Borrowed(self.component), Cow::Owned)
+    }
+}
+
+#[inline(never)]
+fn retry_head_delta(env: &GlobalEnv, ctx: &Context, folded: &Term) -> (Term, WhnfProgress) {
+    let (eager, progress) = whnf_progress_for_conversion_ref(env, ctx, folded);
+    (eager.into_owned(), progress)
 }
 
 /// The payload of a canonical UInt8 literal (`16 §2.2`): `t` must already be
@@ -130,9 +201,9 @@ pub(crate) fn uint8_literal_value(env: &GlobalEnv, ctx: &Context, t: &Term) -> O
     if *id != carrier.narrow || !level_args.is_empty() {
         return None;
     }
-    let (x_w, progress) = whnf_progress(env, ctx, x);
-    match x_w {
-        Term::IntLit(n) => u8::try_from(&n).ok().map(|byte| (byte, progress.iota)),
+    let (x_w, progress) = whnf_progress_ref(env, ctx, x);
+    match &*x_w {
+        Term::IntLit(n) => u8::try_from(n).ok().map(|byte| (byte, progress.iota)),
         _ => None,
     }
 }
@@ -166,7 +237,7 @@ fn literal_operation_reduct(
         _ => None,
     };
     if let Some(L::Uint8ToInt) = registered(f_w) {
-        let (v_w, vp) = whnf_progress(env, ctx, arg);
+        let (v_w, vp) = whnf_progress_ref(env, ctx, arg);
         let (byte, xp) = uint8_literal_value(env, ctx, &v_w)?;
         return Some((Term::IntLit(BigInt::from(byte)), vp.iota || xp));
     }
@@ -174,8 +245,8 @@ fn literal_operation_reduct(
         return None;
     };
     let op = registered(head)?;
-    let (l_w, lp) = whnf_progress(env, ctx, lhs);
-    let (r_w, rp) = whnf_progress(env, ctx, arg);
+    let (l_w, lp) = whnf_progress_ref(env, ctx, lhs);
+    let (r_w, rp) = whnf_progress_ref(env, ctx, arg);
     let mut iota = lp.iota || rp.iota;
     let reduct = match op {
         L::Uint8ToInt => return None,
@@ -196,7 +267,7 @@ fn literal_operation_reduct(
         | L::ModInt
         | L::EqInt { .. }
         | L::LeqInt { .. } => {
-            let (Term::IntLit(m), Term::IntLit(n)) = (&l_w, &r_w) else {
+            let (Term::IntLit(m), Term::IntLit(n)) = (&*l_w, &*r_w) else {
                 return None;
             };
             let zero = BigInt::from(0u8);
@@ -223,6 +294,58 @@ fn literal_operation_reduct(
     Some((reduct, iota))
 }
 
+/// K3: only the registered String -> List Char operation on an immutable checked
+/// String literal computes. No other primitive call, nor a neutral String
+/// argument, gains reduction. Also reports the argument's ι progress.
+#[inline(never)]
+fn literal_char_view_reduct(
+    env: &GlobalEnv,
+    ctx: &Context,
+    f_w: &Term,
+    arg: &Term,
+) -> Option<(Term, bool)> {
+    let Term::Const { id: op, level_args } = f_w else {
+        return None;
+    };
+    if !level_args.is_empty() {
+        return None;
+    }
+    let (char_type, nil, cons) = env.literal_char_view(*op)?;
+    // The original argument remains in the stuck App. Its reductions count
+    // toward the δ-origin ledger only when the checked-literal result
+    // consumes it.
+    let (argument, progress) = whnf_progress_ref(env, ctx, arg);
+    let Term::Const {
+        id: literal,
+        level_args,
+    } = &*argument
+    else {
+        return None;
+    };
+    if !level_args.is_empty() {
+        return None;
+    }
+    let value = env.checked_literal(*literal)?;
+    let char_ty = Term::const_(char_type, vec![]);
+    let mut result = Term::app(Term::constructor(nil, vec![]), char_ty.clone());
+    for scalar in value.as_str().chars().rev() {
+        result = Term::app(
+            Term::app(
+                Term::app(Term::constructor(cons, vec![]), char_ty.clone()),
+                Term::Ascript(
+                    Box::new(Term::Pair(
+                        Box::new(Term::IntLit((scalar as u32).into())),
+                        Box::new(Term::const_(env.tt_id(), vec![])),
+                    )),
+                    Box::new(char_ty.clone()),
+                ),
+            ),
+            result,
+        );
+    }
+    Some((result, progress.iota))
+}
+
 /// The sole weak-head reducer, additionally reporting [`WhnfProgress`]. The
 /// reduced `Term` is exactly what the historical `whnf` produced; the only
 /// addition is the `iota` flag — set iff an `iota_reduct` was successfully
@@ -232,324 +355,346 @@ fn literal_operation_reduct(
 /// `ctx` must be the context `t` is scoped in: a variable reached at the head
 /// unfolds to that context's definition, so a mismatched context would read
 /// another variable's value.
-fn whnf_progress(env: &GlobalEnv, ctx: &Context, t: &Term) -> (Term, WhnfProgress) {
-    whnf_progress_mode(env, ctx, t, false, false)
+fn whnf_progress_ref<'t>(
+    env: &GlobalEnv,
+    ctx: &Context,
+    t: &'t Term,
+) -> (Cow<'t, Term>, WhnfProgress) {
+    or_unchanged(t, whnf_progress_mode(env, ctx, t, false, false))
+}
+
+/// The reducer's answer for `t`, with `t` itself where no step was taken.
+fn or_unchanged<'t>(
+    t: &'t Term,
+    (reduced, progress): (Option<Term>, WhnfProgress),
+) -> (Cow<'t, Term>, WhnfProgress) {
+    (reduced.map_or(Cow::Borrowed(t), Cow::Owned), progress)
 }
 
 /// `defer_head_delta` applies along the function spine. In conversion-only
 /// mode a nested component is rolled back to deferred-head form if its
 /// consumer stays stuck; the public reducer still commits eager δ. Local
 /// definitions are not deferred: every mode unfolds one at the head.
+///
+/// `None` says that no step was taken, in `t` or in a component of it: `t` is
+/// its own weak-head form, and nobody need copy it to say so. Each kind of head
+/// has a function of its own, which keeps the stack that one level of nesting
+/// takes small.
+///
+/// With `defer_head_delta` off, the answer is never a transparent constant:
+/// [`leaf_step`] unfolds one. So no consumer below has to unfold a component.
 fn whnf_progress_mode(
     env: &GlobalEnv,
     ctx: &Context,
     t: &Term,
     defer_head_delta: bool,
     defer_stuck_nested_delta: bool,
-) -> (Term, WhnfProgress) {
+) -> (Option<Term>, WhnfProgress) {
     probe_reducer_entry();
-    let mut cur = t.clone();
     let mut iota = false;
+    // The term as far as it is reduced: `t` itself until a step is taken.
+    let mut reduced: Option<Term> = None;
     loop {
-        match &cur {
-            Term::App(f, a) => {
-                let (f_w, fp) =
-                    whnf_progress_mode(env, ctx, f, defer_head_delta, defer_stuck_nested_delta);
-                iota |= fp.iota;
-                // ADR 0013 Layer 2, `16 §2.2`: a registered literal operation
-                // computes only when every operand, after whnf in ctx, is a
-                // canonical literal and its guard holds. Dispatch is by the
-                // registered identity, never by symbol; otherwise neutral.
-                if let Some((reduct, operand_iota)) = literal_operation_reduct(env, ctx, &f_w, a) {
-                    iota |= operand_iota;
-                    cur = reduct;
-                    continue;
-                }
-                // K3: only the registered String -> List Char operation on
-                // an immutable checked String literal. No other primitive
-                // call, nor a neutral String argument, gains reduction.
-                if let Term::Const { id: op, level_args } = &f_w {
-                    if level_args.is_empty() {
-                        if let Some((char_type, nil, cons)) = env.literal_char_view(*op) {
-                            let (argument, progress) = whnf_progress(env, ctx, a);
-                            // The original argument remains in the stuck App.
-                            // Its reductions count toward the δ-origin ledger
-                            // only when the checked-literal result consumes it.
-                            if let Term::Const {
-                                id: literal,
-                                level_args: literal_levels,
-                            } = argument
-                            {
-                                if literal_levels.is_empty() {
-                                    if let Some(value) = env.checked_literal(literal) {
-                                        iota |= progress.iota;
-                                        let char_ty = Term::const_(char_type, vec![]);
-                                        let mut result = Term::app(
-                                            Term::constructor(nil, vec![]),
-                                            char_ty.clone(),
-                                        );
-                                        for scalar in value.as_str().chars().rev() {
-                                            result = Term::app(
-                                                Term::app(
-                                                    Term::app(
-                                                        Term::constructor(cons, vec![]),
-                                                        char_ty.clone(),
-                                                    ),
-                                                    Term::Ascript(
-                                                        Box::new(Term::Pair(
-                                                            Box::new(Term::IntLit((scalar as u32).into())),
-                                                            Box::new(Term::const_(env.tt_id(), vec![])),
-                                                        )),
-                                                        Box::new(char_ty.clone()),
-                                                    ),
-                                                ),
-                                                result,
-                                            );
-                                        }
-                                        cur = result;
-                                        continue;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                match &f_w {
-                    Term::Lam(_, body) => {
-                        cur = subst0(body, a);
-                        continue;
-                    }
-                    Term::Const { id, level_args }
-                        if !defer_head_delta && env.transparent_body(*id).is_some() =>
-                    {
-                        if let Some(body) = unfold_const(env, *id, level_args) {
-                            cur = Term::app(body, (**a).clone());
-                            continue;
-                        }
-                        return (Term::app(f_w, (**a).clone()), WhnfProgress { iota });
-                    }
-                    // stuck neutral application
-                    _ => return (Term::app(f_w, (**a).clone()), WhnfProgress { iota }),
-                }
+        let cur = reduced.as_ref().unwrap_or(t);
+        let step = match cur {
+            Term::App(f, a) => app_step(
+                env,
+                ctx,
+                f,
+                a,
+                defer_head_delta,
+                defer_stuck_nested_delta,
+                &mut iota,
+            ),
+            Term::Proj1(p) | Term::Proj2(p) => {
+                proj_step(env, ctx, cur, p, defer_stuck_nested_delta, &mut iota)
             }
-            Term::Proj1(p) => {
-                let (p_d, dp, p_e) = whnf_nested_component(env, ctx, p, defer_stuck_nested_delta);
-                let p_w = p_e.as_ref().map_or(&p_d, |(e, _)| e);
-                match p_w {
-                    Term::Pair(a, _) => {
-                        iota |= dp.iota || p_e.as_ref().is_some_and(|(_, ep)| ep.iota);
-                        cur = (**a).clone();
-                        continue;
-                    }
-                    // The legacy explicit δ retry is public-whnf only. In
-                    // conversion, a stuck projectee must take the folded
-                    // catch-all below, even when it is a transparent Const.
-                    Term::Const { id, level_args }
-                        if !defer_stuck_nested_delta && env.transparent_body(*id).is_some() =>
-                    {
-                        if let Some(body) = unfold_const(env, *id, level_args) {
-                            cur = Term::proj1(body);
-                            continue;
-                        }
-                        iota |= dp.iota;
-                        return (Term::proj1(p_d), WhnfProgress { iota });
-                    }
-                    _ => {
-                        iota |= dp.iota;
-                        return (Term::proj1(p_d), WhnfProgress { iota });
-                    }
-                }
+            Term::Elim { .. } => elim_step(env, ctx, cur, defer_stuck_nested_delta, &mut iota),
+            Term::QuotElim { .. } => {
+                quot_elim_step(env, ctx, cur, defer_stuck_nested_delta, &mut iota)
             }
-            Term::Proj2(p) => {
-                let (p_d, dp, p_e) = whnf_nested_component(env, ctx, p, defer_stuck_nested_delta);
-                let p_w = p_e.as_ref().map_or(&p_d, |(e, _)| e);
-                match p_w {
-                    Term::Pair(_, b) => {
-                        iota |= dp.iota || p_e.as_ref().is_some_and(|(_, ep)| ep.iota);
-                        cur = (**b).clone();
-                        continue;
-                    }
-                    Term::Const { id, level_args }
-                        if !defer_stuck_nested_delta && env.transparent_body(*id).is_some() =>
-                    {
-                        if let Some(body) = unfold_const(env, *id, level_args) {
-                            cur = Term::proj2(body);
-                            continue;
-                        }
-                        iota |= dp.iota;
-                        return (Term::proj2(p_d), WhnfProgress { iota });
-                    }
-                    _ => {
-                        iota |= dp.iota;
-                        return (Term::proj2(p_d), WhnfProgress { iota });
-                    }
-                }
+            Term::Eq(..) => eq_step(env, ctx, cur, defer_stuck_nested_delta, &mut iota),
+            Term::Cast(..) => cast_step(env, ctx, cur, defer_stuck_nested_delta, &mut iota),
+            _ => leaf_step(env, ctx, cur, defer_head_delta),
+        };
+        match step {
+            Step::Next(term) => reduced = Some(term),
+            Step::Stuck(rebuilt) => {
+                return (rebuilt.or(reduced), WhnfProgress { iota });
             }
-            Term::Elim {
-                fam,
-                level_args,
-                params,
-                motive,
-                methods,
-                indices,
-                scrut,
-            } => {
-                let (s_d, dp, s_e) =
-                    whnf_nested_component(env, ctx, scrut, defer_stuck_nested_delta);
-                let s_w = s_e.as_ref().map_or(&s_d, |(e, _)| e);
-                let (head, all_args) = peel_app(s_w);
-                if let Term::Constructor { id, .. } = head {
-                    if let Some((ind, k)) = env.constructor(id) {
-                        if ind.id == *fam {
-                            if let Ok(reduct) = iota_reduct_in(
-                                env,
-                                ctx, ind, k, level_args, params, motive, methods, &all_args,
-                            ) {
-                                // This ι step subsumes both nested progress
-                                // flags (`14 §7.2`).
-                                iota = true;
-                                probe_iota();
-                                cur = reduct;
-                                continue;
-                            }
-                        }
-                    }
-                }
-                // A stuck scrutinee cannot commit eager nested δ; keep its
-                // deferred head for the structural child comparison instead.
-                // Indices don't gate ι firing (`14 §7.2`).
-                iota |= dp.iota;
-                return (
-                    Term::Elim {
-                        fam: *fam,
-                        level_args: level_args.clone(),
-                        params: params.clone(),
-                        motive: motive.clone(),
-                        methods: methods.clone(),
-                        indices: indices.clone(),
-                        scrut: Box::new(s_d),
-                    },
-                    WhnfProgress { iota },
-                );
-            }
-            Term::Const { id, level_args }
-                if !defer_head_delta && env.transparent_body(*id).is_some() =>
-            {
-                if let Some(body) = unfold_const(env, *id, level_args) {
-                    cur = body;
-                    continue;
-                }
-                return (cur, WhnfProgress { iota });
-            }
-            Term::Let { body, val, .. } => {
-                cur = subst0(body, val);
-                continue;
-            }
-            Term::Ascript(t, _) => {
-                cur = (**t).clone();
-                continue;
-            }
-            // --- K2 observational reductions (`16 §8.1`) ---
-            Term::Eq(ty, x, y) => {
-                // `Eq A a b` reduces by recursion on `whnf(A)` (`15 §2`, `16
-                // §2.2`); a neutral `A` leaves it a neutral proposition.
-                let (ty_d, dp, ty_e) =
-                    whnf_nested_component(env, ctx, ty, defer_stuck_nested_delta);
-                let ty_w = ty_e.as_ref().map_or(&ty_d, |(e, _)| e);
-                if let Some(r) = crate::obs::eq_reduce(env, ctx, ty_w, x, y) {
-                    iota |= dp.iota || ty_e.as_ref().is_some_and(|(_, ep)| ep.iota);
-                    cur = r;
-                    continue;
-                }
-                iota |= dp.iota;
-                return (
-                    Term::Eq(Box::new(ty_d), (*x).clone(), (*y).clone()),
-                    WhnfProgress { iota },
-                );
-            }
-            Term::Cast(a, b, e, t) => {
-                // `cast A B e t` reduces by recursion on `whnf(A)`,`whnf(B)`
-                // (`16 §3.2`); mismatched/neutral heads or a neutral proof leave
-                // it a neutral cast.
-                let (a_d, ad, a_e) = whnf_nested_component(env, ctx, a, defer_stuck_nested_delta);
-                let (b_d, bd, b_e) = whnf_nested_component(env, ctx, b, defer_stuck_nested_delta);
-                let a_w = a_e.as_ref().map_or(&a_d, |(e, _)| e);
-                let b_w = b_e.as_ref().map_or(&b_d, |(e, _)| e);
-                if let Some(r) = crate::obs::cast_reduce(env, ctx, a_w, b_w, e, t) {
-                    iota |= ad.iota
-                        || a_e.as_ref().is_some_and(|(_, ep)| ep.iota)
-                        || bd.iota
-                        || b_e.as_ref().is_some_and(|(_, ep)| ep.iota);
-                    cur = r;
-                    continue;
-                }
-                iota |= ad.iota || bd.iota;
-                return (
-                    Term::Cast(Box::new(a_d), Box::new(b_d), (*e).clone(), (*t).clone()),
-                    WhnfProgress { iota },
-                );
-            }
-            Term::J(motive, base, eq) => {
-                // A well-typed `J` always reduces: `infer_j` guarantees that
-                // `eq` infers to `Eq`, so `j_reduce` returns the base on `refl`
-                // and a `Cast` otherwise (`15 §4`). This rebuild is reachable
-                // only for ill-typed raw input; structural conversion keeps
-                // that residual fail-closed by providing no `J` arm.
-                if let Some(r) = crate::obs::j_reduce(env, ctx, motive, base, eq) {
-                    cur = r;
-                    continue;
-                }
-                return (
-                    Term::J((*motive).clone(), (*base).clone(), (*eq).clone()),
-                    WhnfProgress { iota },
-                );
-            }
-            Term::QuotElim {
-                motive,
-                method,
-                respect,
-                scrut,
-            } => {
-                // Quotient/truncation i-reduction: `elim_/ M f r [a] ⇝ f a`
-                // (`16 §5`); `elim_trunc P f |a| ⇝ f a` (truncation elim encoded
-                // as `QuotElim` on a `TruncProj` scrut, `16 §6`). A neutral
-                // scrutinee leaves the eliminator neutral.
-                let (s_d, dp, s_e) =
-                    whnf_nested_component(env, ctx, scrut, defer_stuck_nested_delta);
-                let s_w = s_e.as_ref().map_or(&s_d, |(e, _)| e);
-                match s_w {
-                    Term::QuotClass(a0) => {
-                        iota |= dp.iota || s_e.as_ref().is_some_and(|(_, ep)| ep.iota);
-                        cur = Term::app((**method).clone(), (**a0).clone());
-                        continue;
-                    }
-                    Term::TruncProj(a0) => {
-                        iota |= dp.iota || s_e.as_ref().is_some_and(|(_, ep)| ep.iota);
-                        cur = Term::app((**method).clone(), (**a0).clone());
-                        continue;
-                    }
-                    _ => {}
-                }
-                iota |= dp.iota;
-                return (
-                    Term::QuotElim {
-                        motive: (*motive).clone(),
-                        method: (*method).clone(),
-                        respect: (*respect).clone(),
-                        scrut: Box::new(s_d),
-                    },
-                    WhnfProgress { iota },
-                );
-            }
-            // δ-local (`17 §3.2`): a defined variable at the head unfolds to
-            // its value; an assumption is a neutral head.
-            Term::Var(i) => match ctx.unfold_definition(*i) {
-                Some(value) => cur = value,
-                None => return (cur, WhnfProgress { iota }),
-            },
-            // already in weak-head normal form
-            _ => return (cur, WhnfProgress { iota }),
         }
+    }
+}
+
+/// One step of the weak-head reducer.
+enum Step {
+    /// The term reduces to this one.
+    Next(Term),
+    /// The term is stuck. If a component of it did reduce: the term with that
+    /// component put back.
+    Stuck(Option<Term>),
+}
+
+#[inline(never)]
+fn app_step(
+    env: &GlobalEnv,
+    ctx: &Context,
+    f: &Term,
+    a: &Term,
+    defer_head_delta: bool,
+    defer_stuck_nested_delta: bool,
+    iota: &mut bool,
+) -> Step {
+    let (reduced, progress) =
+        whnf_progress_mode(env, ctx, f, defer_head_delta, defer_stuck_nested_delta);
+    *iota |= progress.iota;
+    match applied_reduct(env, ctx, reduced.as_ref().unwrap_or(f), a, iota) {
+        Some(reduct) => Step::Next(reduct),
+        // stuck neutral application
+        None => Step::Stuck(reduced.map(|f| Term::app(f, a.clone()))),
+    }
+}
+
+/// The reduct of a reduced head at an argument, if the pair is a redex.
+#[inline(never)]
+fn applied_reduct(
+    env: &GlobalEnv,
+    ctx: &Context,
+    f_w: &Term,
+    a: &Term,
+    iota: &mut bool,
+) -> Option<Term> {
+    // ADR 0013 Layer 2, `16 §2.2`: a registered literal operation
+    // computes only when every operand, after whnf in ctx, is a
+    // canonical literal and its guard holds. Dispatch is by the
+    // registered identity, never by symbol; otherwise neutral.
+    // K3: likewise the registered String -> List Char operation.
+    if let Some((reduct, operand_iota)) = literal_operation_reduct(env, ctx, f_w, a)
+        .or_else(|| literal_char_view_reduct(env, ctx, f_w, a))
+    {
+        *iota |= operand_iota;
+        return Some(reduct);
+    }
+    match f_w {
+        Term::Lam(_, body) => Some(subst0(body, a)),
+        _ => None,
+    }
+}
+
+#[inline(never)]
+fn proj_step(
+    env: &GlobalEnv,
+    ctx: &Context,
+    cur: &Term,
+    p: &Term,
+    defer_stuck_nested_delta: bool,
+    iota: &mut bool,
+) -> Step {
+    let first = matches!(cur, Term::Proj1(_));
+    let project = if first { Term::proj1 } else { Term::proj2 };
+    let p_n = Nested::reduce(env, ctx, p, defer_stuck_nested_delta);
+    if matches!(p_n.seen(), Term::Pair(..)) {
+        *iota |= p_n.fired();
+        return component_of_pair(p_n.into_seen(), first).map_or(Step::Stuck(None), Step::Next);
+    }
+    // In conversion a stuck projectee stays folded, even when it is a
+    // transparent constant.
+    *iota |= p_n.progress.iota;
+    Step::Stuck(p_n.deferred.map(project))
+}
+
+fn component_of_pair(pair: Cow<'_, Term>, first: bool) -> Option<Term> {
+    match pair {
+        Cow::Owned(Term::Pair(a, b)) => Some(if first { *a } else { *b }),
+        Cow::Borrowed(Term::Pair(a, b)) => Some((**if first { a } else { b }).clone()),
+        _ => None,
+    }
+}
+
+#[inline(never)]
+fn elim_step(
+    env: &GlobalEnv,
+    ctx: &Context,
+    cur: &Term,
+    defer_stuck_nested_delta: bool,
+    iota: &mut bool,
+) -> Step {
+    let Term::Elim { scrut, .. } = cur else {
+        return Step::Stuck(None);
+    };
+    let s_n = Nested::reduce(env, ctx, scrut, defer_stuck_nested_delta);
+    if let Some(reduct) = constructor_reduct(env, ctx, cur, s_n.seen()) {
+        // This ι step subsumes both nested progress flags (`14 §7.2`).
+        *iota = true;
+        probe_iota();
+        return Step::Next(reduct);
+    }
+    // A stuck scrutinee cannot commit eager nested δ; keep its
+    // deferred head for the structural child comparison instead.
+    // Indices don't gate ι firing (`14 §7.2`).
+    *iota |= s_n.progress.iota;
+    Step::Stuck(s_n.deferred.map(|scrut| with_scrutinee(cur, scrut)))
+}
+
+/// The reduct of an eliminator at a scrutinee headed by a constructor of its family.
+#[inline(never)]
+fn constructor_reduct(env: &GlobalEnv, ctx: &Context, elim: &Term, scrut: &Term) -> Option<Term> {
+    let Term::Elim {
+        fam,
+        level_args,
+        params,
+        motive,
+        methods,
+        ..
+    } = elim
+    else {
+        return None;
+    };
+    let (Term::Constructor { id, .. }, args) = app_spine(scrut) else {
+        return None;
+    };
+    let (ind, k) = env.constructor(*id)?;
+    if ind.id != *fam {
+        return None;
+    }
+    let args: Vec<Term> = args.into_iter().cloned().collect();
+    iota_reduct_in(env, ctx, ind, k, level_args, params, motive, methods, &args).ok()
+}
+
+/// Quotient/truncation ι-reduction: `elim_/ M f r [a] ⇝ f a` (`16 §5`);
+/// `elim_trunc P f |a| ⇝ f a` (truncation elim encoded as `QuotElim` on a
+/// `TruncProj` scrut, `16 §6`). A neutral scrutinee leaves it neutral.
+#[inline(never)]
+fn quot_elim_step(
+    env: &GlobalEnv,
+    ctx: &Context,
+    cur: &Term,
+    defer_stuck_nested_delta: bool,
+    iota: &mut bool,
+) -> Step {
+    let Term::QuotElim { method, scrut, .. } = cur else {
+        return Step::Stuck(None);
+    };
+    let s_n = Nested::reduce(env, ctx, scrut, defer_stuck_nested_delta);
+    if let Term::QuotClass(a0) | Term::TruncProj(a0) = s_n.seen() {
+        *iota |= s_n.fired();
+        return Step::Next(Term::app((**method).clone(), (**a0).clone()));
+    }
+    *iota |= s_n.progress.iota;
+    Step::Stuck(s_n.deferred.map(|scrut| with_scrutinee(cur, scrut)))
+}
+
+/// `Eq A a b` reduces by recursion on `whnf(A)` (`15 §2`, `16 §2.2`); a
+/// neutral `A` leaves it a neutral proposition.
+#[inline(never)]
+fn eq_step(
+    env: &GlobalEnv,
+    ctx: &Context,
+    cur: &Term,
+    defer_stuck_nested_delta: bool,
+    iota: &mut bool,
+) -> Step {
+    let Term::Eq(ty, x, y) = cur else {
+        return Step::Stuck(None);
+    };
+    let ty_n = Nested::reduce(env, ctx, ty, defer_stuck_nested_delta);
+    if let Some(reduct) = crate::obs::eq_reduce(env, ctx, ty_n.seen(), x, y) {
+        *iota |= ty_n.fired();
+        return Step::Next(reduct);
+    }
+    *iota |= ty_n.progress.iota;
+    Step::Stuck(
+        ty_n.deferred
+            .map(|ty| Term::Eq(Box::new(ty), x.clone(), y.clone())),
+    )
+}
+
+/// `cast A B e t` reduces by recursion on `whnf(A)`, `whnf(B)` (`16 §3.2`);
+/// mismatched/neutral heads or a neutral proof leave it a neutral cast.
+#[inline(never)]
+fn cast_step(
+    env: &GlobalEnv,
+    ctx: &Context,
+    cur: &Term,
+    defer_stuck_nested_delta: bool,
+    iota: &mut bool,
+) -> Step {
+    let Term::Cast(a, b, e, t) = cur else {
+        return Step::Stuck(None);
+    };
+    let a_n = Nested::reduce(env, ctx, a, defer_stuck_nested_delta);
+    let b_n = Nested::reduce(env, ctx, b, defer_stuck_nested_delta);
+    if let Some(reduct) = crate::obs::cast_reduce(env, ctx, a_n.seen(), b_n.seen(), e, t) {
+        *iota |= a_n.fired() || b_n.fired();
+        return Step::Next(reduct);
+    }
+    *iota |= a_n.progress.iota || b_n.progress.iota;
+    Step::Stuck(match (a_n.deferred, b_n.deferred) {
+        (None, None) => None,
+        (a_d, b_d) => Some(Term::Cast(
+            a_d.map_or_else(|| a.clone(), Box::new),
+            b_d.map_or_else(|| b.clone(), Box::new),
+            e.clone(),
+            t.clone(),
+        )),
+    })
+}
+
+/// A head with no component to reduce first.
+#[inline(never)]
+fn leaf_step(env: &GlobalEnv, ctx: &Context, cur: &Term, defer_head_delta: bool) -> Step {
+    let reduct = match cur {
+        Term::Const { id, level_args } if !defer_head_delta => unfold_const(env, *id, level_args),
+        Term::Let { body, val, .. } => Some(subst0(body, val)),
+        Term::Ascript(t, _) => Some((**t).clone()),
+        // A well-typed `J` always reduces: `infer_j` guarantees that
+        // `eq` infers to `Eq`, so `j_reduce` returns the base on `refl`
+        // and a `Cast` otherwise (`15 §4`). It is stuck only for ill-typed
+        // raw input; structural conversion keeps that residual fail-closed by
+        // providing no `J` arm.
+        Term::J(motive, base, eq) => crate::obs::j_reduce(env, ctx, motive, base, eq),
+        // δ-local (`17 §3.2`): a defined variable at the head unfolds to
+        // its value; an assumption is a neutral head.
+        Term::Var(i) => ctx.unfold_definition(*i),
+        // already in weak-head normal form
+        _ => None,
+    };
+    reduct.map_or(Step::Stuck(None), Step::Next)
+}
+
+/// A stuck eliminator with its reduced scrutinee put back.
+#[inline(never)]
+fn with_scrutinee(eliminator: &Term, scrut: Term) -> Term {
+    match eliminator {
+        Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            ..
+        } => Term::Elim {
+            fam: *fam,
+            level_args: level_args.clone(),
+            params: params.clone(),
+            motive: motive.clone(),
+            methods: methods.clone(),
+            indices: indices.clone(),
+            scrut: Box::new(scrut),
+        },
+        Term::QuotElim {
+            motive,
+            method,
+            respect,
+            ..
+        } => Term::QuotElim {
+            motive: motive.clone(),
+            method: method.clone(),
+            respect: respect.clone(),
+            scrut: Box::new(scrut),
+        },
+        _ => scrut,
     }
 }
 
@@ -778,7 +923,7 @@ fn normalize_j_evidence(
 /// treated as "not a proposition" (conversion never crashes).
 fn is_omega_type(env: &GlobalEnv, ctx: &Context, ty: &Term) -> bool {
     crate::check::infer(env, ctx, ty)
-        .map(|t| matches!(whnf(env, ctx, &t), Term::Omega(_)))
+        .map(|t| matches!(&*whnf_ref(env, ctx, &t), Term::Omega(_)))
         .unwrap_or(false)
 }
 
@@ -947,8 +1092,8 @@ fn mentions_var_below(term: &Term, fresh: usize) -> bool {
 fn symbolic_since(
     env: &GlobalEnv,
     ctx: &Context,
-    left: (&Term, &[Term]),
-    right: (&Term, &[Term]),
+    left: (&Term, &[&Term]),
+    right: (&Term, &[&Term]),
     entry_depth: usize,
 ) -> bool {
     let Some(fresh) = ctx.len().checked_sub(entry_depth) else {
@@ -998,9 +1143,9 @@ fn is_transparent(env: &GlobalEnv, id: GlobalId) -> bool {
 }
 
 fn delta_origin_pair(env: &GlobalEnv, a: &Term, b: &Term) -> Option<ConstPair> {
-    let (ha, _) = peel_app(a);
-    let (hb, _) = peel_app(b);
-    match (&ha, &hb) {
+    let (ha, _) = app_spine(a);
+    let (hb, _) = app_spine(b);
+    match (ha, hb) {
         (Term::Const { id: ia, .. }, Term::Const { id: ib, .. })
             if is_transparent(env, *ia)
                 && is_transparent(env, *ib)
@@ -1250,14 +1395,14 @@ fn convert_path(
     if is_omega_type(env, ctx, ty) {
         return true;
     }
-    let ty_w = whnf(env, ctx, ty);
-    match &ty_w {
+    let ty_w = whnf_ref(env, ctx, ty);
+    match &*ty_w {
         Term::Pi(dom, cod) => {
             // Π-η (`13 §6.2` step 3): compare `f x` and `g x` at the codomain,
             // for a fresh `x : dom` (`f ≡ λx. f x`). The ledger threads through
             // η so a pair seen above η is still remembered below it.
-            let a_w = whnf(env, ctx, a);
-            let b_w = whnf(env, ctx, b);
+            let a_w = whnf_ref(env, ctx, a);
+            let b_w = whnf_ref(env, ctx, b);
             let a_ext = weaken(&a_w, 1);
             let b_ext = weaken(&b_w, 1);
             let lhs = Term::app(a_ext, Term::var(0));
@@ -1268,24 +1413,24 @@ fn convert_path(
         }
         Term::Sigma(dom, cod) => {
             // Σ-η (`13 §6.2` step 3): compare both projections.
-            let a_w = whnf(env, ctx, a);
-            let b_w = whnf(env, ctx, b);
-            let a1 = whnf(env, ctx, &Term::proj1(a_w.clone()));
-            let b1 = whnf(env, ctx, &Term::proj1(b_w.clone()));
+            let a_w = whnf_ref(env, ctx, a);
+            let b_w = whnf_ref(env, ctx, b);
+            let a1 = whnf_owned(env, ctx, Term::proj1(a_w.clone().into_owned()));
+            let b1 = whnf_owned(env, ctx, Term::proj1(b_w.clone().into_owned()));
             if !convert_path(env, ctx, dom, &a1, &b1, path, memo) {
                 return false;
             }
             let cod_a1 = subst0(cod, &a1); // B[a1/x]
-            let a2 = whnf(env, ctx, &Term::proj2(a_w.clone()));
-            let b2 = whnf(env, ctx, &Term::proj2(b_w.clone()));
+            let a2 = whnf_owned(env, ctx, Term::proj2(a_w.into_owned()));
+            let b2 = whnf_owned(env, ctx, Term::proj2(b_w.into_owned()));
             convert_path(env, ctx, &cod_a1, &a2, &b2, path, memo)
         }
         _ => {
             // (4) Unit-η (`17 §2`): any two values of the registered `Unit`
             // are equal. No other `data` family has η (`14 §4`), so this is
             // keyed on the registered identity, never on constructor shape.
-            let (ty_head, _ty_args) = crate::inductive::peel_app(&ty_w);
-            if let Term::IndFormer { id, .. } = &ty_head {
+            let (ty_head, _ty_args) = app_spine(&ty_w);
+            if let Term::IndFormer { id, .. } = ty_head {
                 if env.unit_type() == Some(*id) {
                     return true;
                 }
@@ -1316,9 +1461,9 @@ pub(crate) fn convert_type_deferred_operands(
         || conv_struct_deferred(
             env,
             ctx,
-            a_w.clone(),
+            a_w,
             WhnfProgress::default(),
-            b_w.clone(),
+            b_w,
             WhnfProgress::default(),
             &[],
             None,
@@ -1364,9 +1509,9 @@ fn conv_struct_path_memo(
         return verdict;
     }
 
-    let (a_deferred, ad) = whnf_defer_head_delta(env, ctx, a);
-    let (b_deferred, bd) = whnf_defer_head_delta(env, ctx, b);
-    conv_struct_deferred(env, ctx, a_deferred, ad, b_deferred, bd, path, memo)
+    let (a_deferred, ad) = whnf_defer_head_delta_ref(env, ctx, a);
+    let (b_deferred, bd) = whnf_defer_head_delta_ref(env, ctx, b);
+    conv_struct_deferred(env, ctx, &a_deferred, ad, &b_deferred, bd, path, memo)
 }
 
 /// Structural conversion after deferred-head reduction. A caller that already
@@ -1375,22 +1520,22 @@ fn conv_struct_path_memo(
 fn conv_struct_deferred(
     env: &GlobalEnv,
     ctx: &Context,
-    a_deferred: Term,
+    a_deferred: &Term,
     ad: WhnfProgress,
-    b_deferred: Term,
+    b_deferred: &Term,
     bd: WhnfProgress,
     path: &[DeltaPathEntry],
     memo: Option<&RetryMemo<'_>>,
 ) -> bool {
     #[cfg(test)]
     {
-        debug_assert_deferred_fixed_point(env, ctx, &a_deferred, ad);
-        debug_assert_deferred_fixed_point(env, ctx, &b_deferred, bd);
+        debug_assert_deferred_fixed_point(env, ctx, a_deferred, ad);
+        debug_assert_deferred_fixed_point(env, ctx, b_deferred, bd);
     }
     if a_deferred == b_deferred {
         return true;
     }
-    if let Some(verdict) = retry_memo_verdict(memo, ctx, path, &a_deferred, &b_deferred) {
+    if let Some(verdict) = retry_memo_verdict(memo, ctx, path, a_deferred, b_deferred) {
         return verdict;
     }
 
@@ -1398,8 +1543,8 @@ fn conv_struct_deferred(
     // hidden under β in the source is just as eligible for spine congruence
     // as one visible before weak-head reduction. A failed spine comparison
     // falls through to δ retry (e.g. a constant ignoring that argument).
-    let (ha, args_a) = peel_app(&a_deferred);
-    let (hb, args_b) = peel_app(&b_deferred);
+    let (ha, args_a) = app_spine(a_deferred);
+    let (hb, args_b) = app_spine(b_deferred);
     let mut failed_spine = None;
     let mut converted_spine = Vec::new();
     if let (
@@ -1411,7 +1556,7 @@ fn conv_struct_deferred(
             id: ib,
             level_args: lb,
         },
-    ) = (&ha, &hb)
+    ) = (ha, hb)
     {
         if ia == ib
             && is_transparent(env, *ia)
@@ -1419,7 +1564,7 @@ fn conv_struct_deferred(
             && args_a.len() == args_b.len()
         {
             let mut mismatch = None;
-            for (x, y) in args_a.iter().zip(&args_b) {
+            for (&x, &y) in args_a.iter().zip(&args_b) {
                 if !conv_struct_path_memo(env, ctx, x, y, path, memo) {
                     mismatch = Some((x, y));
                     break;
@@ -1440,7 +1585,7 @@ fn conv_struct_deferred(
         Term::Const { id, .. } => is_transparent(env, *id),
         _ => false,
     };
-    let retry = transparent_head(&ha) || transparent_head(&hb);
+    let retry = transparent_head(ha) || transparent_head(hb);
     // Only decided pairs precede the mismatch. They belong to this node's δ
     // retry, not to the original spine's other arguments or sibling callers.
     let retry_entries = if retry {
@@ -1472,7 +1617,7 @@ fn conv_struct_deferred(
     };
     let retry_memo = retry_entries.as_ref().or(memo);
     let origin = if retry {
-        delta_origin_pair(env, &a_deferred, &b_deferred)
+        delta_origin_pair(env, a_deferred, b_deferred)
     } else {
         None
     };
@@ -1480,14 +1625,14 @@ fn conv_struct_deferred(
         probe_capture();
     }
     let (a, ap) = if retry {
-        whnf_progress_for_conversion(env, ctx, &a_deferred)
+        whnf_progress_for_conversion_ref(env, ctx, a_deferred)
     } else {
-        (a_deferred, WhnfProgress::default())
+        (Cow::Borrowed(a_deferred), WhnfProgress::default())
     };
     let (b, bp) = if retry {
-        whnf_progress_for_conversion(env, ctx, &b_deferred)
+        whnf_progress_for_conversion_ref(env, ctx, b_deferred)
     } else {
-        (b_deferred, WhnfProgress::default())
+        (Cow::Borrowed(b_deferred), WhnfProgress::default())
     };
     let iota_progress = ad.iota || bd.iota || ap.iota || bp.iota;
 
@@ -1504,7 +1649,7 @@ fn conv_struct_deferred(
     let child_path: &[DeltaPathEntry] = match origin {
         Some(_)
             if hard_entry.is_some_and(|entry| {
-                symbolic_since(env, ctx, (&ha, &args_a), (&hb, &args_b), entry.depth)
+                symbolic_since(env, ctx, (ha, &args_a), (hb, &args_b), entry.depth)
             }) =>
         {
             probe_refusal();
@@ -1549,7 +1694,7 @@ fn conv_struct_deferred(
     let hard_storage: Vec<DeltaPathEntry>;
     let child_path: &[DeltaPathEntry] = if !child_path.is_empty()
         && matches!(
-            (&a, &b),
+            (&*a, &*b),
             (Term::Elim { .. }, Term::Elim { .. })
                 | (Term::QuotElim { .. }, Term::QuotElim { .. })
                 | (Term::Proj1(_), Term::Proj1(_))
@@ -1571,7 +1716,7 @@ fn conv_struct_deferred(
         child_path
     };
 
-    match (&a, &b) {
+    match (&*a, &*b) {
         (Term::Type(l1), Term::Type(l2)) => level_eq(l1, l2),
         // Proposition-universe congruence (`17 §3.3`, §3.6), deliberately
         // distinct from proof irrelevance: these are two universe terms, not
@@ -1643,8 +1788,8 @@ fn conv_struct_deferred(
             // back to structural congruence if the function's type can't be
             // inferred (then this matches the K1 behaviour exactly).
             if let Ok(tf) = crate::check::infer(env, ctx, f1) {
-                let tf_w = whnf(env, ctx, &tf);
-                if let Term::Pi(dom, _cod) = &tf_w {
+                let tf_w = whnf_ref(env, ctx, &tf);
+                if let Term::Pi(dom, _cod) = &*tf_w {
                     return convert_path(env, ctx, dom, a1, a2, child_path, retry_memo);
                 }
             }
@@ -1664,18 +1809,18 @@ fn conv_struct_deferred(
             conv_struct_deferred(
                 env,
                 ctx,
-                (**a1).clone(),
+                a1,
                 WhnfProgress::default(),
-                (**a2).clone(),
+                a2,
                 WhnfProgress::default(),
                 child_path,
                 retry_memo,
             ) && conv_struct_deferred(
                 env,
                 ctx,
-                (**b1).clone(),
+                b1,
                 WhnfProgress::default(),
-                (**b2).clone(),
+                b2,
                 WhnfProgress::default(),
                 child_path,
                 retry_memo,
@@ -1790,6 +1935,24 @@ fn conv_struct_deferred(
         (Term::IntLit(m), Term::IntLit(n)) => m == n,
         _ => false,
     }
+}
+
+#[cfg(test)]
+fn whnf_progress(env: &GlobalEnv, ctx: &Context, t: &Term) -> (Term, WhnfProgress) {
+    let (reduced, progress) = whnf_progress_ref(env, ctx, t);
+    (reduced.into_owned(), progress)
+}
+
+#[cfg(test)]
+fn whnf_defer_head_delta(env: &GlobalEnv, ctx: &Context, t: &Term) -> (Term, WhnfProgress) {
+    let (reduced, progress) = whnf_defer_head_delta_ref(env, ctx, t);
+    (reduced.into_owned(), progress)
+}
+
+#[cfg(test)]
+fn whnf_progress_for_conversion(env: &GlobalEnv, ctx: &Context, t: &Term) -> (Term, WhnfProgress) {
+    let (reduced, progress) = whnf_progress_for_conversion_ref(env, ctx, t);
+    (reduced.into_owned(), progress)
 }
 
 #[cfg(test)]
