@@ -1587,9 +1587,10 @@ impl Scope {
 }
 
 /// The most bindings that sharing the fields of one value may add. Each is a `let`
-/// around the rest of the body, and native code refuses a value behind more than 64
-/// of these. A value that needs more is written at each use, fields and all.
-const MOST_SHARED_FIELDS: usize = 16;
+/// around the rest of the body, and every function made there captures those it reads,
+/// so many of them cost time and memory in the native build. A value that needs more
+/// is written at each use, fields and all.
+const MOST_SHARED_FIELDS: usize = 64;
 
 /// Weak-head reduction in the reference evaluator's order (`42 §3`): the same
 /// reductions as the kernel's, except that a computation which can fault is

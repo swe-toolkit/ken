@@ -2423,15 +2423,6 @@ fn frame_header(
 
 // ─── RT-FNSPLIT-B2F AC-11 — per-transfer representability, at the EMITTED slots ─
 
-/// The deepest value-flow chain the producer walk will follow before failing
-/// closed.
-///
-/// ⛔ The origin graph is a tree of positional children, so this cannot be hit
-/// by a cycle. It is a capacity guard: exceeding it **rejects**, because a walk
-/// that gave up and returned "representable" would be a fail-open default, and
-/// a fail-open default is the exact defect the amended `AC-2` was ruled on.
-const MAX_PRODUCER_DEPTH: usize = 64;
-
 /// **`AC-11` — every boundary transfer `B2F` emits is representable, established
 /// HERE rather than inherited from `C4`.**
 ///
@@ -2543,7 +2534,7 @@ fn require_representable_producers(
     sources: &[SemanticSourceSeed],
     origin: StaticOriginId,
 ) -> Result<(), CraneliftBackendError> {
-    for producer in producers_of(plane, sources, origin, 0)? {
+    for producer in producers_of(plane, sources, origin)? {
         let seed = source_for(sources, producer)?;
         result_carrier(seed.source)?;
     }
@@ -2567,52 +2558,50 @@ fn require_representable_producers(
 /// checked and the arm is not. ⛔ That is a stated residual, not a covered case,
 /// and widening it needs the case-body origin layout established first — over-
 /// reading those positions would reject representable programs.
+///
+/// The walk keeps its own list, so neither the number of `Let`s in front of a
+/// value nor the number of nested `If`s is limited. The origins are a tree, so
+/// it meets each at most once; one that meets more is refused.
 fn producers_of(
     plane: &SemanticPlane,
     sources: &[SemanticSourceSeed],
     origin: StaticOriginId,
-    depth: usize,
 ) -> Result<Vec<StaticOriginId>, CraneliftBackendError> {
-    if depth > MAX_PRODUCER_DEPTH {
-        return Err(planner_capacity_error(
-            "value-flow producer chain is deeper than the walk admits",
-        ));
-    }
-    let seed = source_for(sources, origin)?;
-    let SemanticSourceKind::Expression(shape) = seed.source else {
-        // A transition-kind source is protocol-produced, not a source
-        // expression; it is its own producer.
-        return Ok(vec![origin]);
-    };
-    // ⛔ The pass-through set is an ALLOW-LIST of relations, not a deny-list of
-    // shapes: an unrecognised shape is treated as its own producer and still has
-    // its carrier checked, so a new `RuntimeExprShape` cannot acquire a
-    // pass-through it was never given.
-    let forwarded: &[usize] = match shape {
-        // `[cond, then, else]` -- the value is one of the two branches, and
-        // neither introduces a binder. This is the Architect's named
-        // discriminator, `If { Bool(true), imported, imported }`.
-        RuntimeExprShape::If => &[1, 2],
-        // `[value, body]` -- the value that flows out is the body's.
-        RuntimeExprShape::Let => &[1],
-        _ => &[],
-    };
-    if forwarded.is_empty() {
-        return Ok(vec![origin]);
-    }
-    let children = child_origins_of(plane, origin)?;
     let mut producers = Vec::new();
-    for index in forwarded {
-        let Some(child) = children.get(*index) else {
-            // ⛔ Fails closed. A shape declared pass-through whose children are
-            // not where its layout says they are means the two disagree, and
-            // treating the occurrence as its own producer here would silently
-            // restore exactly the top-level-shape check this walk replaces.
-            return Err(planner_error(
-                "a pass-through occurrence lacks the child its layout declares",
-            ));
+    let mut pending = vec![origin];
+    let mut met = 0usize;
+    while let Some(origin) = pending.pop() {
+        met += 1;
+        if met > sources.len() {
+            return Err(planner_error("the producers of a value do not form a tree"));
+        }
+        // The pass-through set is an ALLOW-LIST of relations, not a deny-list of
+        // shapes: an unrecognised shape is treated as its own producer and still
+        // has its carrier checked, so a new `RuntimeExprShape` cannot acquire a
+        // pass-through it was never given. A source that is no expression is
+        // protocol-produced; it is its own producer too.
+        let forwarded: &[usize] = match source_for(sources, origin)?.source {
+            // `[cond, then, else]`: the value is one of the two branches, and
+            // neither introduces a binder.
+            SemanticSourceKind::Expression(RuntimeExprShape::If) => &[1, 2],
+            // `[value, body]`: the value that flows out is the body's.
+            SemanticSourceKind::Expression(RuntimeExprShape::Let) => &[1],
+            _ => &[],
         };
-        producers.extend(producers_of(plane, sources, *child, depth + 1)?);
+        if forwarded.is_empty() {
+            producers.push(origin);
+            continue;
+        }
+        let children = child_origins_of(plane, origin)?;
+        // The last is taken first, so the producers come in the order of the source.
+        for index in forwarded.iter().rev() {
+            // Fails closed: a shape whose children are not where its layout says
+            // they are must not count as its own producer, since that would be the
+            // top-level check that this walk replaces.
+            pending.push(*children.get(*index).ok_or_else(|| {
+                planner_error("a pass-through occurrence lacks the child its layout declares")
+            })?);
+        }
     }
     Ok(producers)
 }
