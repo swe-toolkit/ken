@@ -267,6 +267,42 @@ fn answer (n : Int) : Int =
     }
 }
 
+/// §2.3 and `33 §4.3`: a module may publish one declaration under two names. The builder
+/// lists both with one symbol, which only §2.2's other collections forbid, and a program
+/// may use either name for the other.
+#[test]
+fn a_type_and_a_constructor_may_have_two_names() {
+    let library = "pub data Turn = Left | Right
+export Turn as Way
+export Left
+export Left as Port
+export Right
+pub fn next (t : Turn) : Turn = match t { Left ↦ Right; Right ↦ Left }
+pub fn first (n : Int) : Turn = Left
+";
+    let program = "import L (Turn, Way, Left, Port, Right, next, first)
+
+fn by_way (t : Way) : Int = match t { Port ↦ (1 : Int); Right ↦ (2 : Int) }
+fn by_turn (t : Turn) : Int = match t { Left ↦ (3 : Int); Right ↦ (4 : Int) }
+fn place (left : Int) (a : Int) : Int = add_int (mul_int left (10 : Int)) a
+fn answer (n : Int) : Int = place (place (place
+  (by_way (first n)) (by_way (next Left))) (by_turn (next Port))) (by_turn (next (next Port)))
+";
+    let (_, libraries) = all_answer(
+        &[("L", library, &["next", "first"])],
+        program,
+        &[(&["0"], "1243\n")],
+    );
+    let companion = libraries[0].companion();
+    let of = |name: &str| {
+        let entry = companion.types.iter().find(|(listed, _)| listed == name);
+        &entry.unwrap_or_else(|| panic!("{name} is not listed")).1
+    };
+    assert_eq!(of("Turn"), of("Way"));
+    assert_eq!(of("Left"), of("Port"));
+    assert_eq!(companion.types.len(), 5);
+}
+
 /// §2.3 and §7.4: two libraries may spell a type alike. Each type keeps its own
 /// constructors, and one is no value of the other.
 #[test]
