@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LET-CONSTRUCTOR-FIELD-REPEATED
 title: "A let value that is a constructor or a pair is written at each use together with the work in its fields: a program that ken run completes ends with exit 1. Compute the fields once"
-status: ready
+status: active
 owner: language
 size: S
 tier: T1

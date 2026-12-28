@@ -1,13 +1,13 @@
 ---
 id: RT-FS-MAKE-A-LINK
 title: "A Ken program can read a link but cannot make one: ln cannot be written, and cp -r leaves every link of the source out"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T1
 gate: architect
 depends_on: [RT-FS-TEXT-OF-A-LINK]
-blocks: [APP-COREUTILS-LN]
+blocks: [APP-COREUTILS-LN, RT-FS-CREATE-PRIVATE-ENTRY]
 github: null
 origin: "Steward 2026-12-28 (coreutils cycle; filesystem slot): no operation makes a symbolic or a hard link. cp states it as a divergence. L3b, taken over from L3 as the first half of ln."
 ---

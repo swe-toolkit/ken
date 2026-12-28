@@ -313,3 +313,12 @@ select and run the processor's SHA instructions.
 **Trust.** Nothing is added to `ken-kernel` or to `trusted_base()`. The kernel
 checks every declaration that is read. The digest says that the file is the one
 that the caller asked for; it does not make a declaration true.
+
+## Constructor numbers (`ken-runtime`)
+
+The native code generator takes the number of a constructor from the SHA-256 digest
+of its name, so that two objects compiled apart give one constructor one number.
+`sha2` becomes a direct dependency of `ken-runtime` as well, with the same pin
+`=0.10.9`. The lockfile gains no package, only the edge from `ken-runtime`.
+
+**Trust.** Nothing is added to `ken-kernel` or to `trusted_base()`.

@@ -1,7 +1,7 @@
 ---
 id: SPEC-NATIVE-LIBRARY-DATA-VALUES
 title: "A compiled library takes and gives only Int and Bool, which about 10 of the catalog's 880 public functions use. Specify how text and closed first-order data types cross the library boundary"
-status: active
+status: merged
 owner: spec
 size: M
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-SORT-DROP-IN
 title: "The rest of GNU sort 9.7: floating numbers, random order, --debug and --files0-from. With it the sort tool is a drop-in replacement"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T1
@@ -41,7 +41,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - `-g`, `-R`, `--random-source`, `--debug`, `--files0-from` and
   `--sort=general-numeric` and `--sort=random`, each with its unique beginnings.
-- `-g` compares the numbers exactly as written, without rounding.
+- `-g` compares the numbers exactly as written, without rounding. A number that GNU
+  takes as infinite or as zero is so here too.
 - `-R` orders by a function of the key and of random octets, so that lines with equal
   keys stay together. Without `--random-source` the octets come from `random_bytes`.
 - The proof of the first part covers these orders too. No new axiom.

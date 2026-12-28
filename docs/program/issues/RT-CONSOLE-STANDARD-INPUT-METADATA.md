@@ -1,7 +1,7 @@
 ---
 id: RT-CONSOLE-STANDARD-INPUT-METADATA
 title: "A Ken program cannot learn whether its standard input is a file or a pipe, nor read it at an offset, so tail -f must give up a file that a shell opened for it. Two host operations on standard input: its metadata and a read at an offset"
-status: active
+status: merged
 owner: foundation
 size: M
 tier: T1

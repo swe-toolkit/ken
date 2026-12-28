@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LARGE-INTEGERS-SEARCHED-ONE-BY-ONE
 title: "Each new integer of more than 64 bits is compared with every earlier one in native code, so a loop over large integers takes quadratic time"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

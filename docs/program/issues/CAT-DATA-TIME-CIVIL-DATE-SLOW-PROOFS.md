@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-TIME-CIVIL-DATE-SLOW-PROOFS
 title: "ken check of date takes 21.7 seconds, and four proofs of Data.Time.CivilDate take 12.2 of them: date, pr and stat pay for it"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
