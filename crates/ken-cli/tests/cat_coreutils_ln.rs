@@ -629,6 +629,15 @@ fn replacements_match_gnu() {
     check_group("replacements_match_gnu", "replacing");
 }
 
+/// APP-COREUTILS-LN-SAME-NAME-BY-ANOTHER-PATH, AC-1. Promise class: normative compatibility
+/// vector. `-sf` where the old entry is one of two names of a file and TARGET is absolute or
+/// goes through `..`. The same name is refused however TARGET is spelled, and stays with its
+/// file. Another name, another file and a missing one are not taken for it.
+#[test]
+fn other_spellings_of_a_name_match_gnu() {
+    check_group("other_spellings_of_a_name_match_gnu", "other spellings");
+}
+
 /// AC-1. Promise class: normative compatibility vector. Names of 255 and 256 octets, and
 /// paths and texts of 4,095 and 4,096, the most that the kernel takes and one more.
 #[test]
@@ -725,6 +734,14 @@ fn each_divergence_is_as_stated() {
             .given("write d/f D")
             .fails(&untold("../../x", "d/x"))
             .changes("~ d/f f"),
+        // GNU looks at the link `ld` itself, takes the names for two and replaces this one by
+        // a link that leads to itself or to nothing.
+        row("-sf <W>/ld/x d/x")
+            .given("ln d/x h")
+            .fails("'<W>/ld/x' and 'd/x' are the same file"),
+        row("-sf ../w/ld/x d")
+            .given("ln d/x h")
+            .fails("'../w/ld/x' and 'd/x' are the same file"),
         // A link is.
         row("-sfn /usr ld").changes("~ ld /usr"),
         row("-sfn ../x ld").changes("~ ld ../x"),

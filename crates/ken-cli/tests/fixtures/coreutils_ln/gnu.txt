@@ -508,6 +508,119 @@ $ -Lf lf lf
 = lf f
 $ -Lf f lf
 = lf f
+== other spellings
+$ -sf <W>/f f
+given ln f h
+! ln: '<W>/f' and 'f' are the same file
+exit 1
+$ -sf <W>/f .
+given ln f h
+! ln: '<W>/f' and './f' are the same file
+exit 1
+$ -sf ../w/f f
+given ln f h
+! ln: '../w/f' and 'f' are the same file
+exit 1
+$ -sf ../w/f .
+given ln f h
+! ln: '../w/f' and './f' are the same file
+exit 1
+$ -sf d/../f f
+given ln f h
+! ln: 'd/../f' and 'f' are the same file
+exit 1
+$ -sf <W>//./d/../f f
+given ln f h
+! ln: '<W>//./d/../f' and 'f' are the same file
+exit 1
+$ -sf <W>/../w/f f
+given ln f h
+! ln: '<W>/../w/f' and 'f' are the same file
+exit 1
+$ -sfT <W>/f f
+given ln f h
+! ln: '<W>/f' and 'f' are the same file
+exit 1
+$ -sfn <W>/f f
+given ln f h
+! ln: '<W>/f' and 'f' are the same file
+exit 1
+$ -sft . <W>/f
+given ln f h
+! ln: '<W>/f' and './f' are the same file
+exit 1
+$ -sf <W>/f ./f
+given ln f h
+! ln: '<W>/f' and './f' are the same file
+exit 1
+$ -sf <W>/d/x d/x
+given ln d/x h
+! ln: '<W>/d/x' and 'd/x' are the same file
+exit 1
+$ -sf <W>/d/x d
+given ln d/x h
+! ln: '<W>/d/x' and 'd/x' are the same file
+exit 1
+$ -sf ../w/d/x d/x
+given ln d/x h
+! ln: '../w/d/x' and 'd/x' are the same file
+exit 1
+$ -sf <W>/g f
+given ln f h
+~ f <W>/g
+$ -sf ../w/g f
+given ln f h
+~ f ../w/g
+$ -sf <W>/h f
+given ln f h
+~ f <W>/h
+$ -sf <W>/f d/f
+given ln f d/f
+~ d/f <W>/f
+$ -sf <W>/f d
+given ln f d/f
+~ d/f <W>/f
+$ -sf ../w/f d
+given ln f d/f
+~ d/f ../w/f
+$ -sf <W>/d/f f
+given ln f d/f
+~ f <W>/d/f
+$ -sf <W>/none/f f
+given ln f h
+~ f <W>/none/f
+$ -sf <W>/f g f d
+given ln f h
+~ d/f f
+~ d/g g
+$ -sf ./d/../f f
+given ln f h
+! ln: './d/../f' and 'f' are the same file
+exit 1
+$ -sf ld/../f f
+given ln f h
+! ln: 'ld/../f' and 'f' are the same file
+exit 1
+$ -sf d/../d/x d/x
+given ln d/x h
+! ln: 'd/../d/x' and 'd/x' are the same file
+exit 1
+$ -sf d/k/../../f f
+given ln f h
+given ln d/x d/h
+given mkdir d/k
+given ln f d/k/f
+! ln: 'd/k/../../f' and 'f' are the same file
+exit 1
+$ -sf d/k/../x d/k/x
+given mkdir d/k
+given ln d/x d/k/x
+~ d/k/x d/k/../x
+$ -sf d/k/../x d/x
+given mkdir d/k
+given ln d/x d/k/x
+! ln: 'd/k/../x' and 'd/x' are the same file
+exit 1
 == replacing
 $ -sf d/x f
 ~ f d/x
