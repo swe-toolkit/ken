@@ -1,5 +1,5 @@
-=== funcid49
-function u2:49(i64, i64) -> i64 system_v {
+=== funcid50
+function u2:50(i64, i64) -> i64 system_v {
     ss0 = explicit_slot 8, align = 8
     ss1 = explicit_slot 8, align = 8
     ss2 = explicit_slot 48, align = 8
@@ -60,46 +60,46 @@ function u2:49(i64, i64) -> i64 system_v {
     sig37 = (i64, i64) -> i64 system_v
     sig38 = (i64, i64) -> i64 system_v
     sig39 = (i64, i64) -> i64 system_v
-    fn0 = u0:40 sig0
-    fn1 = u0:41 sig1
-    fn2 = u0:42 sig2
-    fn3 = u0:43 sig3
-    fn4 = u0:44 sig4
-    fn5 = u0:46 sig5
-    fn6 = u0:47 sig6
-    fn7 = u0:48 sig7
-    fn8 = colocated u0:5 sig8
-    fn9 = colocated u0:6 sig9
-    fn10 = colocated u0:4 sig10
-    fn11 = colocated u0:7 sig11
-    fn12 = colocated u0:8 sig12
-    fn13 = colocated u0:9 sig13
+    fn0 = u0:41 sig0
+    fn1 = u0:42 sig1
+    fn2 = u0:43 sig2
+    fn3 = u0:44 sig3
+    fn4 = u0:45 sig4
+    fn5 = u0:47 sig5
+    fn6 = u0:48 sig6
+    fn7 = u0:49 sig7
+    fn8 = colocated u0:6 sig8
+    fn9 = colocated u0:7 sig9
+    fn10 = colocated u0:5 sig10
+    fn11 = colocated u0:8 sig11
+    fn12 = colocated u0:9 sig12
+    fn13 = colocated u0:10 sig13
     fn14 = colocated u0:3 sig14
-    fn15 = colocated u0:11 sig15
-    fn16 = colocated u0:15 sig16
-    fn17 = colocated u0:16 sig17
-    fn18 = colocated u0:17 sig18
-    fn19 = colocated u0:18 sig19
-    fn20 = colocated u0:14 sig20
-    fn21 = colocated u0:19 sig21
-    fn22 = colocated u0:20 sig22
-    fn23 = colocated u0:23 sig23
-    fn24 = colocated u0:24 sig24
-    fn25 = colocated u0:25 sig25
-    fn26 = colocated u0:26 sig26
-    fn27 = colocated u0:27 sig27
-    fn28 = colocated u0:21 sig28
-    fn29 = colocated u0:28 sig29
-    fn30 = colocated u0:32 sig30
-    fn31 = colocated u0:33 sig31
-    fn32 = colocated u0:30 sig32
-    fn33 = colocated u0:31 sig33
-    fn34 = colocated u0:29 sig34
-    fn35 = colocated u0:38 sig35
-    fn36 = colocated u0:39 sig36
-    fn37 = colocated u0:50 sig37
-    fn38 = colocated u0:49 sig38
-    fn39 = colocated u0:50 sig39
+    fn15 = colocated u0:12 sig15
+    fn16 = colocated u0:16 sig16
+    fn17 = colocated u0:17 sig17
+    fn18 = colocated u0:18 sig18
+    fn19 = colocated u0:19 sig19
+    fn20 = colocated u0:15 sig20
+    fn21 = colocated u0:20 sig21
+    fn22 = colocated u0:21 sig22
+    fn23 = colocated u0:24 sig23
+    fn24 = colocated u0:25 sig24
+    fn25 = colocated u0:26 sig25
+    fn26 = colocated u0:27 sig26
+    fn27 = colocated u0:28 sig27
+    fn28 = colocated u0:22 sig28
+    fn29 = colocated u0:29 sig29
+    fn30 = colocated u0:33 sig30
+    fn31 = colocated u0:34 sig31
+    fn32 = colocated u0:31 sig32
+    fn33 = colocated u0:32 sig33
+    fn34 = colocated u0:30 sig34
+    fn35 = colocated u0:39 sig35
+    fn36 = colocated u0:40 sig36
+    fn37 = colocated u0:51 sig37
+    fn38 = colocated u0:50 sig38
+    fn39 = colocated u0:51 sig39
 
 block0(v0: i64, v1: i64):
     v2 = load.i64 notrap aligned v0
@@ -544,8 +544,8 @@ block52(v113: i64):
     return v185  ; v185 = 0
 }
 
-=== funcid50
-function u2:50(i64, i64) -> i64 system_v {
+=== funcid51
+function u2:51(i64, i64) -> i64 system_v {
     ss0 = explicit_slot 8, align = 8
     ss1 = explicit_slot 8, align = 8
     ss2 = explicit_slot 8, align = 8
@@ -622,45 +622,45 @@ function u2:50(i64, i64) -> i64 system_v {
     sig36 = (i64, i64, i64) -> i64 system_v
     sig37 = (i64, i64) -> i64 system_v
     sig38 = (i64, i64) -> i64 system_v
-    fn0 = u0:40 sig0
-    fn1 = u0:41 sig1
-    fn2 = u0:42 sig2
-    fn3 = u0:43 sig3
-    fn4 = u0:44 sig4
-    fn5 = u0:46 sig5
-    fn6 = u0:47 sig6
-    fn7 = u0:48 sig7
-    fn8 = colocated u0:5 sig8
-    fn9 = colocated u0:6 sig9
-    fn10 = colocated u0:4 sig10
-    fn11 = colocated u0:7 sig11
-    fn12 = colocated u0:8 sig12
-    fn13 = colocated u0:9 sig13
+    fn0 = u0:41 sig0
+    fn1 = u0:42 sig1
+    fn2 = u0:43 sig2
+    fn3 = u0:44 sig3
+    fn4 = u0:45 sig4
+    fn5 = u0:47 sig5
+    fn6 = u0:48 sig6
+    fn7 = u0:49 sig7
+    fn8 = colocated u0:6 sig8
+    fn9 = colocated u0:7 sig9
+    fn10 = colocated u0:5 sig10
+    fn11 = colocated u0:8 sig11
+    fn12 = colocated u0:9 sig12
+    fn13 = colocated u0:10 sig13
     fn14 = colocated u0:3 sig14
-    fn15 = colocated u0:11 sig15
-    fn16 = colocated u0:15 sig16
-    fn17 = colocated u0:16 sig17
-    fn18 = colocated u0:17 sig18
-    fn19 = colocated u0:18 sig19
-    fn20 = colocated u0:14 sig20
-    fn21 = colocated u0:19 sig21
-    fn22 = colocated u0:20 sig22
-    fn23 = colocated u0:23 sig23
-    fn24 = colocated u0:24 sig24
-    fn25 = colocated u0:25 sig25
-    fn26 = colocated u0:26 sig26
-    fn27 = colocated u0:27 sig27
-    fn28 = colocated u0:21 sig28
-    fn29 = colocated u0:28 sig29
-    fn30 = colocated u0:32 sig30
-    fn31 = colocated u0:33 sig31
-    fn32 = colocated u0:30 sig32
-    fn33 = colocated u0:31 sig33
-    fn34 = colocated u0:29 sig34
-    fn35 = colocated u0:38 sig35
-    fn36 = colocated u0:39 sig36
-    fn37 = colocated u0:49 sig37
-    fn38 = colocated u0:50 sig38
+    fn15 = colocated u0:12 sig15
+    fn16 = colocated u0:16 sig16
+    fn17 = colocated u0:17 sig17
+    fn18 = colocated u0:18 sig18
+    fn19 = colocated u0:19 sig19
+    fn20 = colocated u0:15 sig20
+    fn21 = colocated u0:20 sig21
+    fn22 = colocated u0:21 sig22
+    fn23 = colocated u0:24 sig23
+    fn24 = colocated u0:25 sig24
+    fn25 = colocated u0:26 sig25
+    fn26 = colocated u0:27 sig26
+    fn27 = colocated u0:28 sig27
+    fn28 = colocated u0:22 sig28
+    fn29 = colocated u0:29 sig29
+    fn30 = colocated u0:33 sig30
+    fn31 = colocated u0:34 sig31
+    fn32 = colocated u0:31 sig32
+    fn33 = colocated u0:32 sig33
+    fn34 = colocated u0:30 sig34
+    fn35 = colocated u0:39 sig35
+    fn36 = colocated u0:40 sig36
+    fn37 = colocated u0:50 sig37
+    fn38 = colocated u0:51 sig38
 
 block0(v0: i64, v1: i64):
     v2 = load.i64 notrap aligned v0
