@@ -1,0 +1,1142 @@
+# What GNU ln 9.7 gave with LC_ALL=C. Each command ran in a new folder <W> with this tree.
+# Below a command: what the folder has besides, or how it is run; the lines on stdout and,
+# after `!`, on stderr; the entries that changed; and the exit code if it is not 0.
+# `= NAME OLD`: NAME is now the entry that was at OLD. `~ NAME TEXT`: NAME is a new
+# symbolic link. `{x*3}` stands for xxx.
+# `given fault CALL NUMBER`: the system call CALL fails with this error number each time.
++ dir d
++ dir e
++ file f A
++ file g B
++ file d/x X
++ link lf f
++ link ld d
++ link dang none
+== frame
+$
+! ln: missing file operand
+! Try 'ln --help' for more information.
+exit 1
+$ f
+! ln: failed to create hard link './f': File exists
+exit 1
+$ -s d/x
+~ x d/x
+$ f n
+= n f
+$ -s f n
+~ n f
+$ f g
+! ln: failed to create hard link 'g': File exists
+exit 1
+$ -s f g
+! ln: failed to create symbolic link 'g': File exists
+exit 1
+$ -f f g
+= g f
+$ -sf f g
+~ g f
+$ -f f f
+! ln: 'f' and 'f' are the same file
+exit 1
+$ -sf f f
+! ln: 'f' and 'f' are the same file
+exit 1
+$ f f
+! ln: failed to create hard link 'f': File exists
+exit 1
+$ f d
+= d/f f
+$ f g d
+= d/f f
+= d/g g
+$ -s f g d
+~ d/f f
+~ d/g g
+$ f g n
+! ln: target 'n': No such file or directory
+exit 1
+$ f g h
+! ln: target 'h': No such file or directory
+exit 1
+$ d n
+! ln: d: hard link not allowed for directory
+exit 1
+$ -s d n
+~ n d
+$ none n
+! ln: failed to access 'none': No such file or directory
+exit 1
+$ -s none n
+~ n none
+$ lf n
+= n lf
+$ -L lf n
+= n f
+$ -P lf n
+= n lf
+$ dang n
+= n dang
+$ -L dang n
+! ln: failed to access 'dang': No such file or directory
+exit 1
+$ -s e ld
+~ d/e e
+$ -sn e ld
+! ln: failed to create symbolic link 'ld': File exists
+exit 1
+$ -sfn e ld
+~ ld e
+$ -sfT e ld
+~ ld e
+$ -sT e ld
+! ln: failed to create symbolic link 'ld': File exists
+exit 1
+$ -sfT e d
+! ln: d: cannot overwrite directory
+exit 1
+$ -T f d
+! ln: failed to create hard link 'd': File exists
+exit 1
+$ -t d f g
+= d/f f
+= d/g g
+$ -t d
+! ln: missing file operand
+! Try 'ln --help' for more information.
+exit 1
+$ -t none f
+! ln: failed to access 'none': No such file or directory
+exit 1
+$ -t f g
+! ln: target 'f' is not a directory
+exit 1
+$ -T f g d
+! ln: extra operand 'd'
+! Try 'ln --help' for more information.
+exit 1
+$ -T f
+! ln: missing destination file operand after 'f'
+! Try 'ln --help' for more information.
+exit 1
+$ -t d -T f
+! ln: cannot combine --target-directory and --no-target-directory
+exit 1
+$ -v f n
+out 'n' => 'f'
+= n f
+$ -sv f n
+out 'n' -> 'f'
+~ n f
+$ -sv f g d
+out 'd/f' -> 'f'
+out 'd/g' -> 'g'
+~ d/f f
+~ d/g g
+$ -vf f g
+out 'g' => 'f'
+= g f
+$ -sfv f g
+out 'g' -> 'f'
+~ g f
+$ -s "" n
+! ln: failed to create symbolic link 'n' -> '': No such file or directory
+exit 1
+$ -s f ""
+! ln: failed to create symbolic link '': No such file or directory
+exit 1
+$ "" n
+! ln: failed to access '': No such file or directory
+exit 1
+$ f ""
+! ln: failed to create hard link '' => 'f': No such file or directory
+exit 1
+$ f n/
+! ln: failed to create hard link 'n/' => 'f': No such file or directory
+exit 1
+$ -s f n/
+! ln: failed to create symbolic link 'n/': No such file or directory
+exit 1
+$ f d/
+= d/f f
+$ f/ n
+! ln: failed to access 'f/': Not a directory
+exit 1
+$ lf/ n
+! ln: failed to access 'lf/': Not a directory
+exit 1
+$ f none/n
+! ln: failed to create hard link 'none/n' => 'f': No such file or directory
+exit 1
+$ -s f none/n
+! ln: failed to create symbolic link 'none/n': No such file or directory
+exit 1
+$ f f d
+! ln: failed to create hard link 'd/f': File exists
+= d/f f
+exit 1
+$ -f f f d
+! ln: will not overwrite just-created 'd/f' with 'f'
+= d/f f
+exit 1
+$ -s d/x d
+! ln: failed to create symbolic link 'd/x': File exists
+exit 1
+$ d/x d/x d
+! ln: failed to create hard link 'd/x': File exists
+! ln: failed to create hard link 'd/x': File exists
+exit 1
+$ -sf d/x d
+! ln: 'd/x' and 'd/x' are the same file
+exit 1
+$ d f e
+! ln: d: hard link not allowed for directory
+= e/f f
+exit 1
+$ none f d
+! ln: failed to access 'none': No such file or directory
+= d/f f
+exit 1
+$ -s a\sb'c n
+~ n a\sb'c
+$ -x f n
+! ln: invalid option -- 'x'
+! Try 'ln --help' for more information.
+exit 1
+$ --bogus f n
+! ln: unrecognized option '--bogus'
+! Try 'ln --help' for more information.
+exit 1
+$ -f d n
+! ln: d: hard link not allowed for directory
+exit 1
+$ -s f dang
+! ln: failed to create symbolic link 'dang': File exists
+exit 1
+$ -sf f dang
+~ dang f
+$ f dang
+! ln: failed to create hard link 'dang': File exists
+exit 1
+$ -f f dang
+= dang f
+$ -f f lf
+= lf f
+$ -f f ld
+= d/f f
+$ -f lf f
+= f lf
+$ -s f .
+! ln: failed to create symbolic link './f': File exists
+exit 1
+$ -s d/x .
+~ x d/x
+$ d/x
+= x d/x
+$ -s ..
+! ln: failed to create symbolic link './..': File exists
+exit 1
+$ -s d/
+! ln: failed to create symbolic link './d': File exists
+exit 1
+== names
+$ -s f ld/
+~ d/f f
+$ -sn f ld/
+~ d/f f
+$ -sfn f ld/
+~ d/f f
+$ -sT f ld/
+! ln: failed to create symbolic link 'ld/': File exists
+exit 1
+$ -sfT f ld/
+! ln: ld/: cannot overwrite directory
+exit 1
+$ -s f dang/
+! ln: failed to create symbolic link 'dang/': File exists
+exit 1
+$ -sf f dang/
+! ln: failed to create symbolic link 'dang/': File exists
+exit 1
+$ -s f lf/
+! ln: failed to create symbolic link 'lf/': File exists
+exit 1
+$ -sf f lf/
+! ln: failed to access 'lf/': Not a directory
+exit 1
+$ -sf f g/
+! ln: failed to access 'g/': Not a directory
+exit 1
+$ -sf f n/
+! ln: failed to create symbolic link 'n/': No such file or directory
+exit 1
+$ -s f n/.
+! ln: failed to create symbolic link 'n/.': No such file or directory
+exit 1
+$ -s f d/.
+~ d/f f
+$ -s f ld/.
+~ d/f f
+$ -s f g/.
+! ln: failed to create symbolic link 'g/.': Not a directory
+exit 1
+$ -sf f g/.
+! ln: failed to access 'g/.': Not a directory
+exit 1
+$ -sT f d/.
+! ln: failed to create symbolic link 'd/.': File exists
+exit 1
+$ -sfT f d/.
+! ln: d/.: cannot overwrite directory
+exit 1
+$ -sfT f .
+! ln: .: cannot overwrite directory
+exit 1
+$ -sT f ..
+! ln: failed to create symbolic link '..': File exists
+exit 1
+$ -sfT f ..
+! ln: ..: cannot overwrite directory
+exit 1
+$ -s ../f d
+~ d/f ../f
+$ -s x/ d
+! ln: failed to create symbolic link 'd/x': File exists
+exit 1
+$ -s x// d
+! ln: failed to create symbolic link 'd/x': File exists
+exit 1
+$ -s . d
+! ln: failed to create symbolic link 'd/.': File exists
+exit 1
+$ -s .. d
+! ln: failed to create symbolic link 'd/..': File exists
+exit 1
+$ -sf .. d
+! ln: d/..: cannot overwrite directory
+exit 1
+$ -s x/. d
+! ln: failed to create symbolic link 'd/.': File exists
+exit 1
+$ -s "" d
+! ln: failed to create symbolic link 'd' -> '': No such file or directory
+exit 1
+$ "" d
+! ln: failed to access '': No such file or directory
+exit 1
+$ d/. e
+! ln: d/.: hard link not allowed for directory
+exit 1
+$ f/. e
+! ln: failed to access 'f/.': Not a directory
+exit 1
+$ f/ e
+! ln: failed to access 'f/': Not a directory
+exit 1
+$ . n
+! ln: .: hard link not allowed for directory
+exit 1
+$ .. n
+! ln: ..: hard link not allowed for directory
+exit 1
+$ ld n
+= n ld
+$ ld/ n
+! ln: ld/: hard link not allowed for directory
+exit 1
+$ f g ld
+= d/f f
+= d/g g
+$ -s f g ld/
+~ d/f f
+~ d/g g
+$ -n f g ld
+! ln: target 'ld': Not a directory
+exit 1
+$ -n f g ld/
+= d/f f
+= d/g g
+$ f g lf
+! ln: target 'lf': Not a directory
+exit 1
+$ f g dang
+! ln: target 'dang': No such file or directory
+exit 1
+$ f g g/
+! ln: target 'g/': Not a directory
+exit 1
+$ f g none/n
+! ln: target 'none/n': No such file or directory
+exit 1
+$ f g ""
+! ln: target '': No such file or directory
+exit 1
+$ -t ld f
+= d/f f
+$ -nt ld f
+! ln: target 'ld': Not a directory
+exit 1
+$ -t dang f
+! ln: failed to access 'dang': No such file or directory
+exit 1
+$ -t lf f
+! ln: target 'lf' is not a directory
+exit 1
+$ -t g/ f
+! ln: failed to access 'g/': Not a directory
+exit 1
+$ -t d/x/y f
+! ln: failed to access 'd/x/y': Not a directory
+exit 1
+$ -t "" f
+! ln: failed to access '': No such file or directory
+exit 1
+$ -s f ld/n
+~ d/n f
+$ -s f lf/n
+! ln: failed to create symbolic link 'lf/n': Not a directory
+exit 1
+$ -f f ld/x
+= d/x f
+$ ld/x n
+= n d/x
+$ -v d//x e
+out 'e/x' => 'd//x'
+= e/x d/x
+$ -sv d/x/ e
+out 'e/x' -> 'd/x/'
+~ e/x d/x/
+$ -sv f d//
+out 'd/f' -> 'f'
+~ d/f f
+$ -sv f ./d
+out './d/f' -> 'f'
+~ d/f f
+$ -sv f d/.
+out 'd/./f' -> 'f'
+~ d/f f
+$ -sv f ld
+out 'ld/f' -> 'f'
+~ d/f f
+$ -v d/x
+out './x' => 'd/x'
+= x d/x
+$ -s f loop
+given ln -s loop loop
+! ln: failed to create symbolic link 'loop': File exists
+exit 1
+$ f loop/n
+given ln -s loop loop
+! ln: failed to create hard link 'loop/n' => 'f': Too many levels of symbolic links
+exit 1
+$ f g loop
+given ln -s loop loop
+! ln: target 'loop': Too many levels of symbolic links
+exit 1
+$ -t loop f
+given ln -s loop loop
+! ln: failed to access 'loop': Too many levels of symbolic links
+exit 1
+$ loop n
+given ln -s loop loop
+= n loop
+$ -s f dn
+given ln -s d/none dn
+! ln: failed to create symbolic link 'dn': File exists
+exit 1
+$ d/up n
+given ln -s ../f d/up
+= n d/up
+$ ff n
+given mkfifo ff
+= n ff
+$ -s d/x .
+given mkdir x
+! ln: failed to create symbolic link './x': File exists
+exit 1
+== following
+$ -L ld n
+! ln: ld: hard link not allowed for directory
+exit 1
+$ -L .. n
+! ln: ..: hard link not allowed for directory
+exit 1
+$ -L f n
+= n f
+$ -vL lf n
+out 'n' => 'lf'
+= n f
+$ -L lf ld/x d
+! ln: failed to create hard link 'd/x': File exists
+= d/lf f
+exit 1
+$ -LP lf n
+= n lf
+$ -PL lf n
+= n f
+$ -sL lf n
+~ n lf
+$ -L d/x/y n
+! ln: failed to access 'd/x/y': Not a directory
+exit 1
+$ -L lf/ n
+! ln: failed to access 'lf/': Not a directory
+exit 1
+$ -L loop n
+given ln -s loop loop
+! ln: failed to access 'loop': Too many levels of symbolic links
+exit 1
+$ -L d/up n
+given ln -s ../f d/up
+= n f
+$ -L ld/up n
+given ln -s ../f d/up
+= n f
+$ -L two n
+given ln -s ld/x two
+= n d/x
+$ -Lf l2 g
+given ln -s lf l2
+= g f
+$ abs n
+given ln -s <W>/d/x abs
+= n abs
+$ -Lf lf f
+! ln: 'lf' and 'f' are the same file
+exit 1
+$ -Lf lf lf
+= lf f
+$ -Lf f lf
+= lf f
+== replacing
+$ -sf d/x f
+~ f d/x
+$ -sf none g
+~ g none
+$ -sf lf f
+! ln: 'lf' and 'f' are the same file
+exit 1
+$ -sf f lf
+~ lf f
+$ -sf lf lf
+~ lf lf
+$ -sf dang dang
+~ dang dang
+$ -f dang dang
+! ln: 'dang' and 'dang' are the same file
+exit 1
+$ -f lf lf
+! ln: 'lf' and 'lf' are the same file
+exit 1
+$ -f none g
+! ln: failed to access 'none': No such file or directory
+exit 1
+$ -f d g
+! ln: d: hard link not allowed for directory
+exit 1
+$ -f f ""
+! ln: failed to create hard link '' => 'f': No such file or directory
+exit 1
+$ -sf f ""
+! ln: failed to create symbolic link '': No such file or directory
+exit 1
+$ -sf "" g
+! ln: failed to create symbolic link 'g' -> '': No such file or directory
+exit 1
+$ -f f ./f
+! ln: 'f' and './f' are the same file
+exit 1
+$ -sf f ./f
+! ln: 'f' and './f' are the same file
+exit 1
+$ -sf ./f f
+! ln: './f' and 'f' are the same file
+exit 1
+$ -sf ld/x d/x
+! ln: 'ld/x' and 'd/x' are the same file
+exit 1
+$ -f ld/x d/x
+! ln: 'ld/x' and 'd/x' are the same file
+exit 1
+$ -sf e/../d/x d
+! ln: 'e/../d/x' and 'd/x' are the same file
+exit 1
+$ -f d/x ./d//x d
+! ln: 'd/x' and 'd/x' are the same file
+! ln: './d//x' and 'd/x' are the same file
+exit 1
+$ -f f f f d
+! ln: will not overwrite just-created 'd/f' with 'f'
+! ln: will not overwrite just-created 'd/f' with 'f'
+= d/f f
+exit 1
+$ -sf f f d
+~ d/f f
+$ -f f d/x d
+! ln: 'd/x' and 'd/x' are the same file
+= d/f f
+exit 1
+$ -s f e/f d
+! ln: failed to create symbolic link 'd/f': File exists
+~ d/f f
+exit 1
+$ -sf f e/f d
+~ d/f e/f
+$ -sf g lf f d
+~ d/f f
+~ d/g g
+~ d/lf lf
+$ -f f e
+given mkdir e/f
+! ln: e/f: cannot overwrite directory
+exit 1
+$ -sf f e
+given mkdir e/f
+! ln: e/f: cannot overwrite directory
+exit 1
+$ -s f e
+given mkdir e/f
+! ln: failed to create symbolic link 'e/f': File exists
+exit 1
+$ -f f e/f d
+given write e/f C
+! ln: will not overwrite just-created 'd/f' with 'e/f'
+= d/f f
+exit 1
+$ -vf f e/f d
+given write e/f C
+given write d/f D
+out 'd/f' => 'f'
+! ln: will not overwrite just-created 'd/f' with 'e/f'
+= d/f f
+exit 1
+$ -vf f none g d
+given write d/f D
+out 'd/f' => 'f'
+out 'd/g' => 'g'
+! ln: failed to access 'none': No such file or directory
+= d/f f
+= d/g g
+exit 1
+$ -sf ../f d/f
+given write d/f D
+~ d/f ../f
+$ -sf ../f d
+given write d/f D
+~ d/f ../f
+$ -sf ../e/f d/f
+given write e/f C
+given write d/f D
+~ d/f ../e/f
+$ -f f h
+given ln f h
+$ -f h f
+given ln f h
+$ -vf f h
+given ln f h
+out 'h' => 'f'
+$ -sf f h
+given ln f h
+~ h f
+$ -sf h f
+given ln f h
+~ f h
+$ -f f f
+given ln f h
+! ln: 'f' and 'f' are the same file
+exit 1
+$ -sf f f
+given ln f h
+! ln: 'f' and 'f' are the same file
+exit 1
+$ -f f h d
+given ln f h
+= d/f f
+= d/h f
+$ -Lf lf h
+given ln f h
+$ -Lf lf f
+given ln f h
+$ -sf ld/x d/x
+given ln f h
+! ln: 'ld/x' and 'd/x' are the same file
+exit 1
+$ -f ld/x d/x
+given ln d/x y
+$ -f d/x ./d/x
+given ln d/x y
+! ln: 'd/x' and './d/x' are the same file
+exit 1
+$ -sf d/x ./d/x
+given ln d/x y
+! ln: 'd/x' and './d/x' are the same file
+exit 1
+$ -sf f loop
+given ln -s loop loop
+~ loop f
+$ -sf loop g
+given ln -s loop loop
+~ g loop
+$ -f f dn
+given ln -s d/none dn
+= dn f
+$ -f f ff
+given mkfifo ff
+= ff f
+$ -sf <W>/f f
+! ln: '<W>/f' and 'f' are the same file
+exit 1
+$ -sf <W>/d/x d/x
+! ln: '<W>/d/x' and 'd/x' are the same file
+exit 1
+$ -sf <W>/f g
+~ g <W>/f
+$ -sf <W>/none g
+~ g <W>/none
+$ -sf <W> f
+~ f <W>
+$ -sf .. g
+~ g ..
+$ -s <W>/f n
+~ n <W>/f
+== refusals
+$ -s f g/x
+! ln: failed to create symbolic link 'g/x': Not a directory
+exit 1
+$ -sf f g/x
+! ln: failed to access 'g/x': Not a directory
+exit 1
+$ -f f g/x
+! ln: failed to access 'g/x': Not a directory
+exit 1
+$ f g/x
+! ln: failed to create hard link 'g/x' => 'f': Not a directory
+exit 1
+$ none g
+! ln: failed to access 'none': No such file or directory
+exit 1
+$ none none/n
+! ln: failed to access 'none': No such file or directory
+exit 1
+$ d none/n
+! ln: d: hard link not allowed for directory
+exit 1
+$ f d
+given chmod 555 d
+! ln: failed to create hard link 'd/f' => 'f': Permission denied
+exit 1
+$ -f f d/x
+given chmod 555 d
+! ln: failed to create hard link 'd/x' => 'f': Permission denied
+exit 1
+$ -sf f d/x
+given chmod 555 d
+! ln: failed to create symbolic link 'd/x': Permission denied
+exit 1
+$ -f d/x n
+given chmod 555 d
+= n d/x
+$ f d/n
+given chmod 0 d
+! ln: failed to create hard link 'd/n' => 'f': Permission denied
+exit 1
+$ -f f d/n
+given chmod 0 d
+! ln: failed to access 'd/n': Permission denied
+exit 1
+$ -sf f d/n
+given chmod 0 d
+! ln: failed to access 'd/n': Permission denied
+exit 1
+$ -s f d/n
+given chmod 0 d
+! ln: failed to create symbolic link 'd/n': Permission denied
+exit 1
+$ d/x n
+given chmod 0 d
+! ln: failed to access 'd/x': Permission denied
+exit 1
+$ f g d
+given chmod 0 d
+! ln: failed to create hard link 'd/f' => 'f': Permission denied
+! ln: failed to create hard link 'd/g' => 'g': Permission denied
+exit 1
+$ -sf f g d
+given chmod 0 d
+! ln: failed to access 'd/f': Permission denied
+! ln: failed to access 'd/g': Permission denied
+exit 1
+$ f n
+given chmod 0 f
+= n f
+$ -f f d/h
+given ln f d/h
+given chmod 555 d
+! ln: failed to create hard link 'd/h' => 'f': Permission denied
+exit 1
+$ a\sb x
+given mkdir a\sb
+! ln: 'a b': hard link not allowed for directory
+exit 1
+$ -sfT f a\sb
+given mkdir a\sb
+! ln: 'a b': cannot overwrite directory
+exit 1
+$ -sv a\sb q'q
+out "q'q" -> 'a b'
+~ q'q a\sb
+$ none\n x
+! ln: failed to access 'none'$'\\n': No such file or directory
+exit 1
+$ -s f \xff/x
+! ln: failed to create symbolic link ''$'\\377''/x': No such file or directory
+exit 1
+== long names
+$ -s f {a*255}
+~ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa f
+$ -s f {a*256}
+! ln: failed to create symbolic link '{a*256}' -> 'f': File name too long
+exit 1
+$ f {a*256}
+! ln: failed to create hard link '{a*256}' => 'f': File name too long
+exit 1
+$ {a*256} n
+! ln: failed to access '{a*256}': File name too long
+exit 1
+$ -s {a*256} n
+~ n aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+$ -s f {./*2047}n
+~ n f
+$ -s f {./*2047}nn
+! ln: failed to create symbolic link '{./*2047}nn' -> 'f': File name too long
+exit 1
+$ {./*2047}f n
+= n f
+$ {./*2047}ff n
+! ln: failed to access '{./*2047}ff': File name too long
+exit 1
+$ -s {./*2047}ff d
+! ln: failed to create symbolic link 'd' -> '{./*2047}ff': File name too long
+exit 1
+$ -sf {./*2047}ff g
+! ln: failed to create symbolic link 'g' -> '{./*2047}ff': File name too long
+exit 1
+$ -t {./*2047}ff f
+! ln: failed to access '{./*2047}ff': File name too long
+exit 1
+$ f g {./*2047}ff
+! ln: target '{./*2047}ff': File name too long
+exit 1
+$ -sf f {./*2047}gg
+! ln: failed to access '{./*2047}gg': File name too long
+exit 1
+== options
+$ -t
+! ln: option requires an argument -- 't'
+! Try 'ln --help' for more information.
+exit 1
+$ --target-directory
+! ln: option '--target-directory' requires an argument
+! Try 'ln --help' for more information.
+exit 1
+$ -t d -t e f
+! ln: multiple target directories specified
+exit 1
+$ -t none -t e f
+! ln: failed to access 'none': No such file or directory
+exit 1
+$ -t e -t none f
+! ln: multiple target directories specified
+exit 1
+$ -t none --bogus
+! ln: failed to access 'none': No such file or directory
+exit 1
+$ --bogus -t none
+! ln: unrecognized option '--bogus'
+! Try 'ln --help' for more information.
+exit 1
+$ -t none --help
+! ln: failed to access 'none': No such file or directory
+exit 1
+$ -T -t none f
+! ln: failed to access 'none': No such file or directory
+exit 1
+$ -t d -T
+! ln: missing file operand
+! Try 'ln --help' for more information.
+exit 1
+$ -nt ld
+! ln: missing file operand
+! Try 'ln --help' for more information.
+exit 1
+$ -T
+! ln: missing file operand
+! Try 'ln --help' for more information.
+exit 1
+$ -T ""
+! ln: missing destination file operand after ''
+! Try 'ln --help' for more information.
+exit 1
+$ -T f g d e
+! ln: extra operand 'd'
+! Try 'ln --help' for more information.
+exit 1
+$ --s f n
+! ln: option '--s' is ambiguous; possibilities: '--suffix' '--symbolic'
+! Try 'ln --help' for more information.
+exit 1
+$ --sy f n
+~ n f
+$ --no f n
+! ln: option '--no' is ambiguous; possibilities: '--no-dereference' '--no-target-directory'
+! Try 'ln --help' for more information.
+exit 1
+$ --no-t f n
+= n f
+$ --no-d f ld
+! ln: failed to create hard link 'ld': File exists
+exit 1
+$ --ver
+! ln: option '--ver' is ambiguous; possibilities: '--verbose' '--version'
+! Try 'ln --help' for more information.
+exit 1
+$ --verb f n
+out 'n' => 'f'
+= n f
+$ --v f n
+! ln: option '--v' is ambiguous; possibilities: '--verbose' '--version'
+! Try 'ln --help' for more information.
+exit 1
+$ --verbose=1 f n
+! ln: option '--verbose' doesn't allow an argument
+! Try 'ln --help' for more information.
+exit 1
+$ --help=x
+! ln: option '--help' doesn't allow an argument
+! Try 'ln --help' for more information.
+exit 1
+$ --=x
+! ln: option '--=x' is ambiguous; possibilities: '--backup' '--directory' '--no-dereference' '--no-target-directory' '--force' '--interactive' '--suffix' '--target-directory' '--logical' '--physical' '--relative' '--symbolic' '--verbose' '--help' '--version'
+! Try 'ln --help' for more information.
+exit 1
+$ --bogus=x
+! ln: unrecognized option '--bogus=x'
+! Try 'ln --help' for more information.
+exit 1
+$ --target=d f
+= d/f f
+$ --target-directory d f
+= d/f f
+$ --target-directory= f
+! ln: failed to access '': No such file or directory
+exit 1
+$ --log lf n
+= n f
+$ --phys lf n
+= n lf
+$ --symbolic --force f g
+~ g f
+$ --f f g
+= g f
+$ -- -s n
+! ln: failed to access '-s': No such file or directory
+exit 1
+$ -s -- -a n
+~ n -a
+$ -s - n
+~ n -
+$ -s f -
+~ - f
+$ f n -s
+~ n f
+$ -svfn e ld
+out 'ld' -> 'e'
+~ ld e
+$ -tsd f
+! ln: failed to access 'sd': No such file or directory
+exit 1
+$ -std f
+~ d/f f
+$ -sx
+! ln: invalid option -- 'x'
+! Try 'ln --help' for more information.
+exit 1
+$ -s\xff
+! ln: invalid option -- '\xff'
+! Try 'ln --help' for more information.
+exit 1
+$ -s --bogus --help
+! ln: unrecognized option '--bogus'
+! Try 'ln --help' for more information.
+exit 1
+$ f n -s
+posix
+! ln: target '-s': No such file or directory
+exit 1
+$ -s f n
+posix
+~ n f
+$ -s f -v d
+posix
+~ d/-v -v
+~ d/f f
+== output
+$ -sv f n
+full
+! ln: write error: No space left on device
+~ n f
+exit 1
+$ -s f n
+full
+~ n f
+$ -sv f none g d
+full
+! ln: write error: No space left on device
+~ d/f f
+~ d/g g
+~ d/none none
+exit 1
+$ -v none f d
+full
+! ln: failed to access 'none': No such file or directory
+! ln: write error: No space left on device
+= d/f f
+exit 1
+$ -v f none d
+full
+! ln: failed to access 'none': No such file or directory
+! ln: write error
+= d/f f
+exit 1
+$ -vf f f d
+full
+! ln: will not overwrite just-created 'd/f' with 'f'
+! ln: write error
+= d/f f
+exit 1
+$ -s f n
+closed
+~ n f
+== faults
+$ f n
+given fault linkat 1
+! ln: failed to create hard link 'n' => 'f': Operation not permitted
+exit 1
+$ f n
+given fault linkat 5
+! ln: failed to create hard link 'n' => 'f': Input/output error
+exit 1
+$ f n
+given fault linkat 18
+! ln: failed to create hard link 'n' => 'f': Invalid cross-device link
+exit 1
+$ f n
+given fault linkat 28
+! ln: failed to create hard link 'n': No space left on device
+exit 1
+$ f n
+given fault linkat 30
+! ln: failed to create hard link 'n': Read-only file system
+exit 1
+$ f n
+given fault linkat 31
+! ln: failed to create hard link to 'f': Too many links
+exit 1
+$ f n
+given fault linkat 40
+! ln: failed to create hard link 'n' => 'f': Too many levels of symbolic links
+exit 1
+$ f n
+given fault linkat 122
+! ln: failed to create hard link 'n': Disk quota exceeded
+exit 1
+$ -s f n
+given fault symlinkat 1
+! ln: failed to create symbolic link 'n': Operation not permitted
+exit 1
+$ -s f n
+given fault symlinkat 5
+! ln: failed to create symbolic link 'n': Input/output error
+exit 1
+$ -s f n
+given fault symlinkat 28
+! ln: failed to create symbolic link 'n': No space left on device
+exit 1
+$ -s f n
+given fault symlinkat 30
+! ln: failed to create symbolic link 'n': Read-only file system
+exit 1
+$ -s f n
+given fault symlinkat 36
+! ln: failed to create symbolic link 'n' -> 'f': File name too long
+exit 1
+$ -s f n
+given fault symlinkat 122
+! ln: failed to create symbolic link 'n': Disk quota exceeded
+exit 1
+$ -f f g
+given fault linkat 28
+! ln: failed to create hard link 'g': No space left on device
+exit 1
+$ -f f f
+given fault linkat 28
+! ln: 'f' and 'f' are the same file
+exit 1
+$ d n
+given fault linkat 1
+! ln: d: hard link not allowed for directory
+exit 1
+$ f g d
+given fault linkat 1
+! ln: failed to create hard link 'd/f' => 'f': Operation not permitted
+! ln: failed to create hard link 'd/g' => 'g': Operation not permitted
+exit 1
+$ -sf f g
+given fault symlinkat 28
+! ln: failed to create symbolic link 'g': No space left on device
+exit 1
+$ -s f d
+given fault symlinkat 5
+! ln: failed to create symbolic link 'd': Input/output error
+exit 1
+$ -f f g
+given fault renameat 1
+! ln: failed to create hard link 'g' => 'f': Operation not permitted
+exit 1
+$ -f f g
+given fault renameat 5
+! ln: failed to create hard link 'g' => 'f': Input/output error
+exit 1
+$ -f f g
+given fault renameat 16
+! ln: failed to create hard link 'g' => 'f': Device or resource busy
+exit 1
+$ -f f g
+given fault renameat 28
+! ln: failed to create hard link 'g': No space left on device
+exit 1
+$ -f f g
+given fault renameat 31
+! ln: failed to create hard link to 'f': Too many links
+exit 1
+$ -sf f g
+given fault renameat 5
+! ln: failed to create symbolic link 'g': Input/output error
+exit 1
+$ -sfn e ld
+given fault renameat 16
+! ln: failed to create symbolic link 'ld': Device or resource busy
+exit 1
+$ -vf f g d
+given write d/f D
+given fault renameat 16
+out 'd/g' => 'g'
+! ln: failed to create hard link 'd/f' => 'f': Device or resource busy
+= d/g g
+exit 1
+$ -sf f g d
+given write d/f D
+given fault renameat 16
+! ln: failed to create symbolic link 'd/f': Device or resource busy
+~ d/g g
+exit 1
