@@ -7,19 +7,20 @@
 //! beside the services record and the native `Int`. So does the record of a loop,
 //! which stands in the library's own frame and which the runtime support writes.
 
-use std::mem::{offset_of, size_of};
+use std::mem::{align_of, offset_of, size_of};
 
 use crate::activation_abi::{
     KEN_REGION_CAPACITY_ALLOC, KEN_REGION_CAPACITY_BYTES, KEN_REGION_CAPACITY_LIMBS,
 };
 use crate::activation_services::{
-    ActivationServiceField, UnitCallFrameField, ACTIVATION_SERVICES_BYTES, UNIT_CALL_FRAME_BYTES,
+    ActivationServiceField, GeneratedActivationServicesV1, GeneratedUnitCallFrameV1,
+    UnitCallFrameField, ACTIVATION_SERVICES_BYTES, UNIT_CALL_FRAME_BYTES,
 };
 use crate::boundary_value::{
     BoundaryClass, BoundaryTag, NodeField, RegionHeaderField, BOUNDARY_INT_REGION_LIMBS,
     BOUNDARY_NODE_STRIDE, BOUNDARY_REGION_HEADER_BYTES, BOUNDARY_TAG_BITS,
 };
-use crate::loop_release::{LOOP_STATE_BYTES, LOOP_TRIGGERS};
+use crate::loop_release::{LoopStateV1, LOOP_STATE_BYTES, LOOP_TRIGGERS};
 use crate::native_int::{
     NativeBigEntryV1, NativeIntArenaV1, NativeIntV1, NATIVE_INT_BIG_TAG_V1, NATIVE_INT_SMALL_TAG_V1,
 };
@@ -31,13 +32,14 @@ pub const LIBRARY_ABI_PROTOCOL: u64 = 0;
 /// Every shared layout fact as `(name, value)`. The order is part of the identity.
 pub fn library_abi_facts() -> Vec<(String, u64)> {
     let mut facts = vec![("protocol".to_string(), LIBRARY_ABI_PROTOCOL)];
-    let mut record = |record: &str, fields: Vec<(String, u64)>, bytes: u64| {
+    let mut record = |record: &str, fields: Vec<(String, u64)>, bytes: u64, align: usize| {
         facts.extend(
             fields
                 .into_iter()
                 .map(|(field, value)| (format!("{record}.{field}"), value)),
         );
         facts.push((format!("{record}.bytes"), bytes));
+        facts.push((format!("{record}.align"), align as u64));
     };
     macro_rules! derived {
         ($fields:expr) => {
@@ -56,39 +58,51 @@ pub fn library_abi_facts() -> Vec<(String, u64)> {
         "services",
         derived!(ActivationServiceField::ALL),
         ACTIVATION_SERVICES_BYTES as u64,
+        align_of::<GeneratedActivationServicesV1>(),
     );
     record(
         "unit_call_frame",
         derived!(UnitCallFrameField::ALL),
         UNIT_CALL_FRAME_BYTES as u64,
+        align_of::<GeneratedUnitCallFrameV1>(),
     );
+    // The header of a region and its nodes are words, not Rust structs.
     record(
         "region_header",
         derived!(RegionHeaderField::ALL),
         BOUNDARY_REGION_HEADER_BYTES as u64,
+        align_of::<u64>(),
     );
     record(
         "node",
         derived!(NodeField::ALL),
         BOUNDARY_NODE_STRIDE as u64,
+        align_of::<u64>(),
     );
     record(
         "native_int",
         layout!(NativeIntV1: tag, payload),
         size_of::<NativeIntV1>() as u64,
+        align_of::<NativeIntV1>(),
     );
     record(
         "native_int_arena",
         layout!(NativeIntArenaV1: head, next_slot, final_tag, final_payload, final_sign, final_len, final_limbs, final_small),
         size_of::<NativeIntArenaV1>() as u64,
+        align_of::<NativeIntArenaV1>(),
     );
     record(
         "native_big_entry",
         layout!(NativeBigEntryV1: next, slot, sign, len, limbs),
         size_of::<NativeBigEntryV1>() as u64,
+        align_of::<NativeBigEntryV1>(),
     );
     // A generated loop reserves this record, and the runtime writes all of it.
     facts.push(("loop_state.bytes".to_string(), LOOP_STATE_BYTES as u64));
+    facts.push((
+        "loop_state.align".to_string(),
+        align_of::<LoopStateV1>() as u64,
+    ));
     facts.extend(
         LOOP_TRIGGERS
             .iter()
@@ -155,8 +169,10 @@ mod tests {
                     Some((name.strip_prefix(record)?.strip_prefix('.')?, *value))
                 })
                 .collect::<Vec<_>>();
-            let (last, fields) = values.split_last().unwrap();
-            assert_eq!(last.0, "bytes", "{record}");
+            let [fields @ .., bytes, align] = &values[..] else {
+                panic!("{record}")
+            };
+            assert_eq!((bytes.0, align.0), ("bytes", "align"), "{record}");
             let expected = (0..fields.len() as u64)
                 .map(|at| at * 8)
                 .collect::<Vec<_>>();
@@ -165,7 +181,32 @@ mod tests {
                 expected,
                 "{record}"
             );
-            assert_eq!(last.1, fields.len() as u64 * 8, "{record}");
+            assert_eq!(bytes.1, fields.len() as u64 * 8, "{record}");
         }
+    }
+
+    /// Promise class: normative compatibility vector. MEASURED: the listed alignment
+    /// of each shared record is that of a word. CLAIMED: a record that asks for more
+    /// changes the identity and fails here, though its fields and size stay. Generated
+    /// code puts the record of a loop and every carrier at a word boundary only
+    /// (`49-library-artifact-contract.md` section 4). GAP: a record that is not listed.
+    #[test]
+    fn every_shared_record_is_aligned_like_a_word() {
+        let facts = library_abi_facts();
+        let aligned = facts
+            .iter()
+            .filter_map(|(name, value)| Some((name.strip_suffix(".align")?, *value)))
+            .collect::<Vec<_>>();
+        let records = [
+            "services",
+            "unit_call_frame",
+            "region_header",
+            "node",
+            "native_int",
+            "native_int_arena",
+            "native_big_entry",
+            "loop_state",
+        ];
+        assert_eq!(aligned, records.map(|record| (record, 8)));
     }
 }
