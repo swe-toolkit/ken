@@ -446,8 +446,9 @@ claim with no conformance case is a claim no one can rely on
   identity, canonical type/table inputs, native-name scheme 1, and version
   refusal.
 - `runtime/evaluation/seed-j-endpoint-comparison.md` — `J` with stuck
-  type-level endpoints: matching and differing operands under a dependent
-  motive, plus the index-independent regular-motive control (`42 §3.2`).
+  primitive and match endpoints: matching and differing operands, branches,
+  and captures under a dependent motive, plus a regular-motive control
+  (`42 §3.2`).
 - `runtime/evaluation/seed-strict-faults.md` — unread/read strict
   zero-divisor faults, strict `bool_and`/`bool_or` argument faults, and the
   fault-before-effect observation (`42 §2`).
