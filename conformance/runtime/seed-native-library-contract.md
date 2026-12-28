@@ -2,15 +2,15 @@
 
 Format: `../README.md`.
 Spec: Chapter 49 §§1–7.4 and Chapter 47 §1 at exact tip
-`07905719c872c5770be5e39e0c7ea685baa2c1ab`.
+`9498fcf143a2f5134b51ab06efc2962692301097`.
 Original Chapter 49 seed: Spec child `4e11de0e8dbb43e03daeba75d1a84953795efcef`;
 fixity amendment at `8d3a0e1e05892bb0b67d81879c7a72e72c8c8181`.
-Architect rulings: `evt_5c692qvnre7wb`, `evt_6tv2n9r6bnjnm`, and
-`evt_34w5wz2d3cph6`.
+Architect rulings: `evt_5c692qvnre7wb`, `evt_6tv2n9r6bnjnm`,
+`evt_34w5wz2d3cph6`, and `evt_7ed7pfhr1dwc9`.
 
 Scope: §49 AC-1, the companion-pin, saved-export, archive-digest, and trust
 refusals from §7.2, AC-3's trust lanes, and fixity and version cases below.
-The version and `Float → Int` shape rows are covered by
+The version, `Float → Int` shape, and applied-pair rows are covered by
 `seed-native-library-data-values.md`. These are Stage 2 observations
 required by the Stage 1 contract. The companion is
 `KenNativeLibraryCompanion` version 2 with library profile
@@ -289,6 +289,8 @@ Architect ruling `evt_5c692qvnre7wb`, and assigned base
 `a8f3a7b2cc8afb0466281872607b3fa8267a3363`. The fixity amendment is
 grounded in ruling `evt_6tv2n9r6bnjnm` and exact text
 `8d3a0e1e05892bb0b67d81879c7a72e72c8c8181`. The data-values update is
-grounded in ruling `evt_34w5wz2d3cph6` and exact text
-`07905719c872c5770be5e39e0c7ea685baa2c1ab`. No external references,
+grounded in ruling `evt_34w5wz2d3cph6` and text
+`07905719c872c5770be5e39e0c7ea685baa2c1ab`. The applied-pair refinement is
+first-party, from ruling `evt_7ed7pfhr1dwc9` and exact text
+`9498fcf143a2f5134b51ab06efc2962692301097`. No external references,
 `local/refs`, or copyleft material were consulted.
