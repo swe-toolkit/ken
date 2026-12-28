@@ -48,20 +48,32 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
 - spec: `38 §1.18`; `62 §1`.
 - given: select `Stdin`, `Stdout`, or `Stderr` from a runtime value, not a
   constant at the call site. Back all three descriptors with valid read-write
-  fixture files. In separate observations, call `resourceMetadata` on each
-  held handle; also attempt `writeAt` on held `Stdin` and `readAt` on held
-  `Stdout` and `Stderr`. Use positive, otherwise valid ranges. In another
-  `AFull` run, revoke an FS grant after acquiring held `Stdin`, then retry a
+  fixture files whose independently measured device/inode pairs are distinct.
+  In separate observations, call `resourceMetadata` on each held handle and
+  compare it with the host fixture's measurement. Make a positive `readAt` on
+  held `Stdin` as the success control. Also attempt `writeAt` on every held
+  handle and `readAt` on held `Stdout` and `Stderr`. After each bracket
+  settles, read from the original stdin or write distinct bytes to the original
+  stdout and stderr; observe each result and the fixture files. Use positive,
+  otherwise valid ranges. In another `AFull` run, revoke an FS grant after
+  acquiring held `Stdin`, then retry a
   permitted metadata or read operation.
-- expect: each selector describes the descriptor it selected. `Stdin` permits
-  metadata and reads; `Stdout` and `Stderr` permit metadata only. The three
-  forbidden transfers return `Err (ResourceError.RightNotHeld)` without a host
-  transfer, although each backing descriptor would allow that transfer. The
+- expect: each selector's metadata matches the independently measured
+  descriptor it selected. In particular, the `Stderr` metadata identifies its
+  distinct fixture object, not the `Stdout` object. `Stdin` permits metadata and
+  reads; `Stdout` and `Stderr` permit metadata only. The positive stdin read
+  returns its fixture bytes. Every `writeAt`, and each output or
+  error `readAt`, returns `Err (ResourceError.RightNotHeld)` without a host
+  transfer, although each backing descriptor would allow that transfer. After
+  release, the original stdin still returns its next fixture byte, and writes
+  to original stdout and stderr reach their respective fixture files. The
   bracket takes no `Cap`; a client with `ANone` and the required
   `[Console, FS]` row can acquire and use held `Stdin`.
 - expect: revoking an unrelated FS grant after acquisition does not revoke the
   held stream handle; a subsequent permitted metadata or stdin-read operation
   remains live.
+- control: the `Stdout` and `Stderr` device/inode pairs differ. If selecting
+  `Stderr` returns `Stdout`'s object, the metadata comparison fails.
 - why: a constant-only fixture misses a selector accidentally hardwired to
   one descriptor. The rights controls distinguish the three selected streams
   and the `ANone` arm separates effect declaration from FS authority.
@@ -89,12 +101,13 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
 - spec: `38 §1.18`; `36 §2.1`.
 - given: a readable regular file is standard input, and the parent has already
   advanced its open-file position to a known nonzero offset before starting the
-  program. Hold `Stdin`, perform a positive `readAt` at offset zero, then call
-  `ConsoleOp.Read` on the original standard input. Also call `ConsoleOp.Read`
-  after the `withStandardStream` bracket has settled.
-- expect: `readAt` may return earlier octets, including octets already read by
-  the parent, without changing the stream position. `ConsoleOp.Read` starts at
-  the parent's current position, both before and after the bracket settles.
+  program. Hold `Stdin`, perform positive `readAt` and `readRange` requests at
+  offset zero, then call `ConsoleOp.Read` on the original standard input. Also
+  call `ConsoleOp.Read` after the `withStandardStream` bracket has settled.
+- expect: `readAt` and `readRange` may return earlier octets, including octets
+  already read by the parent, without changing the stream position.
+  `ConsoleOp.Read` starts at the parent's current position both before and
+  after the bracket settles.
   Releasing the bracket closes only its duplicate and leaves the original
   stream open.
 - why: the offset-zero result and the later sequential read observe different
@@ -126,6 +139,49 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
 - why: each exact kind and transfer outcome is specified by the Linux table in
   §1.18. The positive-request precondition excludes the zero-length path that
   performs no host read.
+
+### standard-stream/closed-startup-descriptors-use-dev-null
+
+- promise class: normative compatibility vector for Linux startup recovery.
+- spec: `38 §1.10`, `§1.18`; `36 §2.1`.
+- given: in each lane, run with fd 0, fd 1, or fd 2 closed before startup,
+  and also with all three closed. When any descriptors remain open, attach them
+  to distinct known files. For each selector, use `withStandardStream` and
+  observe its metadata. For closed stdin, also call a positive
+  `ConsoleOp.Read` and a positive `readAt`. The host fixture observes
+  `/dev/null` metadata and the replacement descriptors' access modes.
+- measured: compare each held object's device and inode with the host's
+  `/dev/null`, and inspect `fcntl(F_GETFL)` on each replacement descriptor.
+- expect: each `withStandardStream` call succeeds and the held object matches
+  `/dev/null`. Each replacement descriptor is open for reading and writing.
+  Closed stdin returns `ReadResult.Eof` from `ConsoleOp.Read` and end from
+  `readAt`. The two still-open descriptors continue to name their original
+  fixture objects.
+- control: in a run with all descriptors open, each selector's metadata
+  identifies its fixture file. A stdin read receives its fixture bytes.
+- why: this distinguishes per-descriptor replacement from leaving the fd
+  closed, replacing every stream, or using another character device. It also
+  pins the `ConsoleOp.Read` result specified by `38 §1.10`.
+
+### standard-stream/native-startup-replacement-failure-stops-before-program
+
+- promise class: durable native-startup invariant.
+- spec: `38 §1.10`.
+- given: close one standard descriptor before launching a native artifact. A
+  host fixture makes the attempt to open `/dev/null` for replacement fail and
+  records current-directory and capability-root access. The Ken program would
+  create an observable marker under its declared root if it ran. In a control
+  run, allow the replacement to succeed with the same program.
+- measured: process status, marker presence, and the fixture's startup event
+  order. The fixture's mechanism for injecting the open failure is a harness
+  detail, not a Ken interface.
+- expect: the failed replacement attempt occurs before any current-directory
+  lookup or capability-root open in the startup trace; neither occurs. Native
+  startup exits with status 1 and the marker is absent. In the control run, the
+  program runs and creates its marker.
+- why: the failure result distinguishes startup refusal from a program or
+  root-opening failure; the startup trace pins replacement before working
+  directory and capability-root acquisition without freezing error text.
 
 ### standard-stream/failed-duplication-skips-body-and-returns
 

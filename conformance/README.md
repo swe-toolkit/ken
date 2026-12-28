@@ -284,7 +284,8 @@ claim with no conformance case is a claim no one can rely on
   RT-CONSOLE-STANDARD-INPUT-METADATA `38 §1.18`: one new host operation and
   private `FSOp` constructor, the `[Console, FS]` row, close-on-exec duplicate,
   stream rights, metadata and positioned-read behavior, Linux stdin results,
-  duplication failure, and the second `FsHandle` export origin. Public names
+  closed-stream startup and failure, duplication failure, and the second
+  `FsHandle` export origin. Public names
   are imported from their package homes, not assumed to be prelude names.
 - `surface/ffi-io/seed-mapping.md` — ABI-S6 `38 §1.9`: opaque bounded mapping
   views and private file-backed writes, including a held-stdin case that needs
@@ -612,8 +613,8 @@ claim with no conformance case is a claim no one can rely on
   black-box `setLength` and `sync` behavior: retained-prefix truncation,
   zero-filled extension, pre-dispatch refusals, host flush request/outcome,
   the non-claim about machine-failure durability, and the `FD_CLOEXEC`
-  observation for each `ResourceOpenMode` handle and the held-standard-stream
-  duplicate, separate from the PX10 child-descriptor control.
+  observation for each `ResourceOpenMode` handle and all held-standard-stream
+  duplicates, separate from the PX10 child-descriptor control.
 - `behavioral/agentic/seed-agentic.md` — B4 the agentic boundary (WS-B capstone,
   `74`): assuring an embedded agent's outputs **reduces to the existing seam**
   aimed at a maximally-nondeterministic component (agent = maximal `P`) — **no
