@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LIBRARY-FUNCTION-ARGUMENT-IN-A-RECURSION
 title: "A library build refuses every export that reaches a recursive function with a function argument, such as map or a fold. Build them"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

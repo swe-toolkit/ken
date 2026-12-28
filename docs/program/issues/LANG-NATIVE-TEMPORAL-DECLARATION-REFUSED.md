@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-TEMPORAL-DECLARATION-REFUSED
 title: "A program or library whose file holds a temporal declaration does not build natively: E0070, missing stable symbol. Build it, and keep the declaration in the package as a delegated obligation"
-status: ready
+status: active
 owner: language
 size: S
 tier: T2

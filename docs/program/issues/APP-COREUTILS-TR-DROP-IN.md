@@ -7,7 +7,7 @@ size: M
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-CUT-DROP-IN]
-blocks: []
+blocks: [APP-COREUTILS-SORT-KEYS-AND-MODES]
 github: null
 origin: "Parity slot (operator 2026-12-18, 2026-12-22: one landed tool to feature parity), after nproc. Steward-framed 2026-12-28; GNU 9.7 measured the same day."
 ---

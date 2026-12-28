@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LET-VALUE-AROUND-A-FUNCTION-REPEATED
 title: "A let value around a function is computed again at each call in a native build: a program that ken run completes ends with exit 1. Compute it once"
-status: ready
+status: active
 owner: language
 size: S
 tier: T1

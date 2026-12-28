@@ -1,13 +1,13 @@
 ---
 id: LANG-NATIVE-LIBRARY-CHECKED-IMPORT
 title: "No program can call a separately compiled Ken library. Build a program against a library's archive, companion and saved exports with the library's source absent, refuse before linking on any failed check, and link the exact archive that was checked"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-LIBRARY-EMIT, RT-NATIVE-LIBRARY-SAVED-EXPORTS, KERNEL-RECHECK-SAVED-EXPORT, SPEC-SAVED-EXPORT-FORMAT]
-blocks: []
+blocks: [SPEC-NATIVE-LIBRARY-DATA-VALUES, RT-NATIVE-CONSTRUCTOR-NUMBER-FROM-ITS-NAME]
 github: null
 origin: "Native libraries Stage 2, consumer half (operator 2026-12-05, approving the post-Linux-ABI roadmap: \"yes to all three\"). AC-0 ruled 2026-12-28, evt_5c692qvnre7wb. Steward-filed per COORDINATION section 2."
 ---
