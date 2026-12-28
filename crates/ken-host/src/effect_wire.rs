@@ -357,6 +357,10 @@ fn put_request(
         CanonicalRequestV1::SystemNames => put_u8(out, 81),
         CanonicalRequestV1::SystemProcessors => put_u8(out, 82),
         CanonicalRequestV1::SystemIdentity => put_u8(out, 83),
+        CanonicalRequestV1::FsOpenStandardStream { stream } => {
+            put_u8(out, 84);
+            put_u8(out, stream_tag(*stream));
+        }
         CanonicalRequestV1::ReadinessOpen => put_u8(out, 60),
         CanonicalRequestV1::ReadinessRegister { kind, interest, mode, tag } => {
             put_u8(out, 61);
@@ -1238,6 +1242,9 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         81 => CanonicalRequestV1::SystemNames,
         82 => CanonicalRequestV1::SystemProcessors,
         83 => CanonicalRequestV1::SystemIdentity,
+        84 => CanonicalRequestV1::FsOpenStandardStream {
+            stream: get_stream(cursor)?,
+        },
         _ => return Err(EffectTraceWireError),
     })
 }

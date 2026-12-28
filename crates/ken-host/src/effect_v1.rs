@@ -92,6 +92,7 @@ pub enum HostOpV1 {
     FsOpenDirectory = 0x0315,
     FsReadDirectoryBatch = 0x0316,
     FsReadLink = 0x0317,
+    FsOpenStandardStream = 0x0318,
     ResourceRelease = 0x0401,
     BufferAllocate = 0x0402,
     BufferFreeze = 0x0403,
@@ -234,7 +235,8 @@ impl HostOpV1 {
             Self::FsSync => Some(Self::FsOpenDirectory),
             Self::FsOpenDirectory => Some(Self::FsReadDirectoryBatch),
             Self::FsReadDirectoryBatch => Some(Self::FsReadLink),
-            Self::FsReadLink => Some(Self::ResourceRelease),
+            Self::FsReadLink => Some(Self::FsOpenStandardStream),
+            Self::FsOpenStandardStream => Some(Self::ResourceRelease),
             Self::ResourceRelease => Some(Self::BufferAllocate),
             Self::BufferAllocate => Some(Self::BufferFreeze),
             Self::BufferFreeze => Some(Self::MappingAllocate),
@@ -325,6 +327,7 @@ impl HostOpV1 {
             Self::FsOpenDirectory => HostOpAvailabilityV1::NativeTested,
             Self::FsReadDirectoryBatch => HostOpAvailabilityV1::NativeTested,
             Self::FsReadLink => HostOpAvailabilityV1::NativeTested,
+            Self::FsOpenStandardStream => HostOpAvailabilityV1::NativeTested,
             Self::FsCreateDirectory => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveFile => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveDirectory => HostOpAvailabilityV1::NativeTested,
@@ -426,6 +429,7 @@ impl HostOpV1 {
             Self::FsOpenDirectory => false,
             Self::FsReadDirectoryBatch => false,
             Self::FsReadLink => false,
+            Self::FsOpenStandardStream => false,
             Self::FsCreateDirectory => false,
             Self::FsRemoveFile => false,
             Self::FsRemoveDirectory => false,
@@ -505,7 +509,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 79] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 80] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -531,6 +535,7 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 79] = [
     HostOpV1::FsOpenDirectory,
     HostOpV1::FsReadDirectoryBatch,
     HostOpV1::FsReadLink,
+    HostOpV1::FsOpenStandardStream,
     HostOpV1::ResourceRelease,
     HostOpV1::BufferAllocate,
     HostOpV1::BufferFreeze,
@@ -813,7 +818,9 @@ pub fn host_effect_wire_layout_v1(
             let bytes = slice("bytes")?;
             vec![checked_u32(field("stream")?)?, bytes[0], bytes[1]]
         }
-        HostOpV1::ConsoleFlush | HostOpV1::ConsoleIsTerminal => {
+        HostOpV1::ConsoleFlush
+        | HostOpV1::ConsoleIsTerminal
+        | HostOpV1::FsOpenStandardStream => {
             vec![checked_u32(field("stream")?)?]
         }
         // The C record is nonzero-sized, but the clock reads have no request fields.
@@ -2325,7 +2332,7 @@ impl ResourceTableV1 {
             &crate::ResourceHandleV1,
             ResourceTraceIdentityV1,
             crate::RightSet,
-            crate::revocation_v1::RevocationNodeId,
+            Option<crate::revocation_v1::RevocationNodeId>,
         ),
         ResourceErrorV1,
     > {
@@ -2358,10 +2365,7 @@ impl ResourceTableV1 {
         let ResourceOwnerV1::FsHandle(owner) = owner else {
             return Err(ResourceErrorV1::MalformedResource);
         };
-        let Some(provenance) = *provenance else {
-            return Err(ResourceErrorV1::MalformedResource);
-        };
-        Ok((owner, *identity, *rights, provenance))
+        Ok((owner, *identity, *rights, *provenance))
     }
 
     pub fn resolve_buffer(
@@ -3293,6 +3297,13 @@ pub trait HostEffectBackendV1 {
         Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
     }
 
+    fn fs_open_standard_stream(
+        &mut self,
+        _stream: ConsoleStreamV1,
+    ) -> Result<crate::ResourceHandleV1, IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
+
     fn fs_resource_metadata(
         &mut self,
         handle: &crate::ResourceHandleV1,
@@ -3600,6 +3611,7 @@ impl HostOpV1 {
             | Self::ClockWallNow
             | Self::ClockMonotonicNow
             | Self::ClockSleepUntil
+            | Self::FsOpenStandardStream
             | Self::FsHandleMetadata
             | Self::FsReadDirectoryBatch
             | Self::FsReadAt
@@ -3708,6 +3720,7 @@ impl HostOpV1 {
             | Self::FsMetadata
             | Self::FsOpenDirectory
             | Self::FsReadLink
+            | Self::FsOpenStandardStream
             | Self::FsCreateDirectory
             | Self::FsRemoveFile
             | Self::FsRemoveDirectory
@@ -3965,6 +3978,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::FsMetadata
                     | HostOpV1::FsOpenDirectory
                     | HostOpV1::FsReadLink
+                    | HostOpV1::FsOpenStandardStream
                     | HostOpV1::FsCreateDirectory
                     | HostOpV1::FsRemoveFile
                     | HostOpV1::FsRemoveDirectory
@@ -4027,6 +4041,10 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             )
             | (HostOpV1::FsMetadata, CanonicalRequestV1::FsMetadata { .. })
             | (HostOpV1::FsReadLink, CanonicalRequestV1::FsReadLink { .. })
+            | (
+                HostOpV1::FsOpenStandardStream,
+                CanonicalRequestV1::FsOpenStandardStream { .. }
+            )
             | (
                 HostOpV1::FsOpenDirectory,
                 CanonicalRequestV1::FsOpenDirectory { .. }
@@ -4355,6 +4373,28 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 }
             })
             .map_err(|cause| file_error(operation, path, cause)),
+        (
+            HostOpV1::FsOpenStandardStream,
+            CanonicalRequestV1::FsOpenStandardStream { stream },
+        ) => backend
+            .fs_open_standard_stream(*stream)
+            .map(|owner| {
+                // The caller handed the stream over, so no grant stands behind it.
+                let (token, identity) = resources.insert_owner(
+                    ResourceOwnerV1::FsHandle(owner),
+                    ResourceKindV1::FsHandle,
+                    stream.handle_rights(),
+                    None,
+                );
+                minted_resource = Some(token);
+                resource_bindings.push((ResourceBindingRole::Target, identity));
+                CanonicalReplyV1::ResourceAcquired {
+                    schema_version: RESOURCE_OBSERVATION_SCHEMA_VERSION_V1,
+                    resource_kind: ResourceKindV1::FsHandle,
+                    identity,
+                }
+            })
+            .map_err(SemanticErrorV1::Io),
         (HostOpV1::FsHandleMetadata, CanonicalRequestV1::FsHandleMetadata) => {
             let ResourceInputsV1::Target(token) = resource else {
                 unreachable!("resource shape validated")
@@ -4548,7 +4588,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 let region = MappingRegionV1::try_new_file_backed(bytes, *protection)
                     .map_err(SemanticErrorV1::Resource)?;
                 resources
-                    .insert_mapping(region, Some(provenance))
+                    .insert_mapping(region, provenance)
                     .map_err(SemanticErrorV1::Resource)
             })();
             match acquired {
@@ -5433,6 +5473,18 @@ pub enum ConsoleStreamV1 {
     Stderr,
 }
 
+impl ConsoleStreamV1 {
+    /// What a program may do with this stream while it holds it as a file. The
+    /// rights are fixed: no capability of the program adds to them, and no
+    /// handle to a standard stream writes, resizes or lists.
+    pub const fn handle_rights(self) -> crate::RightSet {
+        match self {
+            Self::Stdin => crate::RightSet::READ.union(crate::RightSet::METADATA),
+            Self::Stdout | Self::Stderr => crate::RightSet::METADATA,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CreatePolicyV1 {
     CreateNew,
@@ -5490,6 +5542,9 @@ pub enum CanonicalRequestV1 {
     },
     FsReadLink {
         path: Vec<u8>,
+    },
+    FsOpenStandardStream {
+        stream: ConsoleStreamV1,
     },
     FsOpenDirectory {
         path: Vec<u8>,
@@ -6734,6 +6789,7 @@ mod tests {
 
         const RESOURCE_SIDE_D2: &[HostOpV1] = &[
             HostOpV1::FsReadDirectoryBatch,
+            HostOpV1::FsOpenStandardStream,
             HostOpV1::FsHandleMetadata,
             HostOpV1::FsReadAt,
             HostOpV1::FsWriteAt,
@@ -7269,6 +7325,7 @@ mod tests {
             HostOpV1::FsOpenDirectory,
             HostOpV1::FsReadDirectoryBatch,
             HostOpV1::FsOpen,
+            HostOpV1::FsOpenStandardStream,
             HostOpV1::FsHandleMetadata,
             HostOpV1::FsReadAt,
             HostOpV1::FsWriteAt,
@@ -8473,6 +8530,7 @@ mod tests {
             "FsSetLength|0310|native|FsSetLengthRequestV1|2|HostReplyV1|1",
             "FsSync|0311|native|FsSyncRequestV1|2|HostReplyV1|1",
             "FsReadLink|0317|native|FsPathRequestV1|2|HostReplyV1|1",
+            "FsOpenStandardStream|0318|native|ConsoleStreamRequestV1|1|HostReplyV1|1",
             "ResourceRelease|0401|native|ResourceRequestV1|1|HostReplyV1|1",
             "BufferAllocate|0402|native|BufferAllocateRequestV1|1|HostReplyV1|1",
             "BufferFreeze|0403|native|BufferFreezeRequestV1|4|HostReplyV1|1",
@@ -9925,6 +9983,19 @@ mod tests {
             .map_err(|error| FileErrorCauseV1::Io(io_error_identity_v1(&error.into_io_error())))
         }
 
+        /// `held.bin` stands for every stream.
+        fn fs_open_standard_stream(
+            &mut self,
+            _: ConsoleStreamV1,
+        ) -> Result<crate::ResourceHandleV1, IoErrorIdentityV1> {
+            crate::open_resource_at_v1(
+                &self.root,
+                &crate::PathComponent::new(b"held.bin").unwrap(),
+                crate::OpenRequest::Read,
+            )
+            .map_err(|error| io_error_identity_v1(&error.into_io_error()))
+        }
+
         fn fs_open_directory(
             &mut self,
             _: &CapabilityGrantV1,
@@ -10116,6 +10187,125 @@ mod tests {
         }
         assert_eq!(f.batch(begun), entries, "read again from the start");
         assert_eq!(f.batch(ended), end, "not read again");
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.18).
+    ///
+    /// MEASURED: beside a handle that a grant opened, a held standard input: its
+    /// rights, a description of each after the grant is revoked, and a mapping of
+    /// the held input. CLAIMED: no grant stands behind a held stream or a mapping of
+    /// it, so revoking one ends neither. THE GAP: the stream is a file of the test,
+    /// and a program cannot revoke a grant.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_held_standard_stream_has_no_grant_to_revoke() {
+        let root =
+            std::env::temp_dir().join(format!("ken-held-stream-grant-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("held.bin"), b"resource-bytes").unwrap();
+        let rooted = crate::open_root(&crate::RootPath::new(&root).unwrap()).unwrap();
+        let identity = crate::metadata(&rooted).unwrap().identity;
+        let mut revocation = RevocationDomain::default();
+        let scope = crate::FsScope::root(
+            crate::RightSet::METADATA,
+            crate::FsHandle::Posix(rooted.clone()),
+            crate::FsIdentity::Posix {
+                device: identity.device,
+                inode: identity.inode,
+            },
+            crate::SymlinkPolicy::NoFollow,
+        );
+        let grant = CapabilityGrantV1::mint_root(
+            CapabilityTraceIdentity("held-stream".to_string()),
+            crate::Cap::mint_scoped(crate::AUTH_PARTIAL, "FS", scope),
+            &mut revocation,
+        );
+        let node = grant.revocation_node;
+        let mut capabilities = CapabilityTableV1::default();
+        let capability = capabilities.insert(grant);
+        let mut resources = ResourceTableV1::default();
+        let mut backend = RealResourceBackend {
+            root: rooted,
+            metadata_calls: 0,
+            metadata_error: None,
+        };
+        let mut dispatch = |revocation: &RevocationDomain, operation, capability, input, request| {
+            dispatch_host_op_v1(
+                &mut backend,
+                &capabilities,
+                revocation,
+                &mut resources,
+                operation,
+                capability,
+                input,
+                &request,
+            )
+            .unwrap()
+        };
+        let opened = dispatch(
+            &revocation,
+            HostOpV1::FsOpen,
+            Some(capability),
+            ResourceInputsV1::None,
+            CanonicalRequestV1::FsOpen {
+                path: b"held.bin".to_vec(),
+                mode: FsOpenModeV1::Metadata,
+            },
+        )
+        .resource_token
+        .unwrap();
+        let held = dispatch(
+            &revocation,
+            HostOpV1::FsOpenStandardStream,
+            None,
+            ResourceInputsV1::None,
+            CanonicalRequestV1::FsOpenStandardStream {
+                stream: ConsoleStreamV1::Stdin,
+            },
+        )
+        .resource_token
+        .unwrap();
+        assert!(revocation.revoke(node));
+        let mut describe = |token| {
+            dispatch(
+                &revocation,
+                HostOpV1::FsHandleMetadata,
+                None,
+                ResourceInputsV1::Target(token),
+                CanonicalRequestV1::FsHandleMetadata,
+            )
+            .outcome
+        };
+        assert_eq!(
+            describe(opened),
+            CanonicalOutcomeV1::Error(SemanticErrorV1::Io(IoErrorIdentityV1::Revoked))
+        );
+        assert!(matches!(
+            describe(held),
+            CanonicalOutcomeV1::Success(CanonicalReplyV1::FileMetadata(_))
+        ));
+        let mapping = dispatch(
+            &revocation,
+            HostOpV1::MappingAcquireFile,
+            None,
+            ResourceInputsV1::Target(held),
+            CanonicalRequestV1::MappingAcquireFile {
+                length: 8,
+                protection: MappingProtectionV1::Writable,
+            },
+        );
+        assert!(mapping.resource_token.is_some(), "{:?}", mapping.outcome);
+        std::fs::remove_dir_all(root).unwrap();
+        let [input, output, error] = [
+            ConsoleStreamV1::Stdin,
+            ConsoleStreamV1::Stdout,
+            ConsoleStreamV1::Stderr,
+        ]
+        .map(ConsoleStreamV1::handle_rights);
+        let metadata = crate::RightSet::METADATA;
+        assert_eq!(input, crate::RightSet::READ.union(metadata));
+        assert_eq!([output, error], [metadata, metadata]);
     }
 
     /// Promise class: durable discriminator. MEASURED: a metadata resource

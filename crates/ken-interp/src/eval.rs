@@ -4449,6 +4449,15 @@ pub trait HostHandler {
     /// seeded generator, or a cached weak source (ABI-S3 D3).
     fn entropy_random_bytes(&mut self, count: u64) -> io::Result<Vec<u8>>;
 
+    /// The open file that a standard stream stands for. A host without one says
+    /// so. The error is Ken's own, so that no detail of it is lost.
+    fn hold_standard_stream(
+        &mut self,
+        _stream: ConsoleStream,
+    ) -> Result<ken_host::ResourceHandleV1, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
     /// The facts of spec 38 §1.17. A host without a reading says so and gives no
     /// value. The error is Ken's own, so that no detail of it is lost.
     fn system_names(&mut self) -> Result<ken_host::SystemNamesV1, ken_host::IoErrorIdentityV1> {
@@ -4899,6 +4908,13 @@ impl HostHandler for PosixHost {
 
     fn entropy_random_bytes(&mut self, count: u64) -> io::Result<Vec<u8>> {
         ken_host::kernel_entropy_v1(count).map_err(|_| io::ErrorKind::Unsupported.into())
+    }
+
+    fn hold_standard_stream(
+        &mut self,
+        stream: ConsoleStream,
+    ) -> Result<ken_host::ResourceHandleV1, ken_host::IoErrorIdentityV1> {
+        ken_host::hold_standard_stream_v1(to_console_stream_v1(stream))
     }
 
     fn system_names(&mut self) -> Result<ken_host::SystemNamesV1, ken_host::IoErrorIdentityV1> {
@@ -6203,6 +6219,7 @@ pub struct FSIds {
     pub private_fs_read_directory_batch_id: GlobalId,
     pub private_fs_set_length_id: GlobalId,
     pub private_fs_sync_id: GlobalId,
+    pub private_fs_open_standard_stream_id: GlobalId,
     pub private_fs_handle_metadata_id: GlobalId,
     pub private_buffer_allocate_id: GlobalId,
     pub private_fs_read_at_id: GlobalId,
@@ -6344,6 +6361,7 @@ impl FSIds {
             private_fs_read_directory_batch_id: prelude.private_fs_read_directory_batch_id,
             private_fs_set_length_id: prelude.private_fs_set_length_id,
             private_fs_sync_id: prelude.private_fs_sync_id,
+            private_fs_open_standard_stream_id: prelude.private_fs_open_standard_stream_id,
             private_fs_handle_metadata_id: prelude.private_fs_handle_metadata_id,
             private_buffer_allocate_id: prelude.private_buffer_allocate_id,
             private_fs_read_at_id: prelude.private_fs_read_at_id,
@@ -7079,6 +7097,13 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
             .map_err(|error| ken_host::io_error_identity_v1(&error))
     }
 
+    fn fs_open_standard_stream(
+        &mut self,
+        stream: ken_host::ConsoleStreamV1,
+    ) -> Result<ken_host::ResourceHandleV1, ken_host::IoErrorIdentityV1> {
+        self.handler.hold_standard_stream(from_console_stream_v1(stream))
+    }
+
     fn system_names(&mut self) -> Result<ken_host::SystemNamesV1, ken_host::IoErrorIdentityV1> {
         self.handler.system_names()
     }
@@ -7767,6 +7792,20 @@ fn fs_dispatch<H: HostHandler>(
                 mode,
             },
             fs.op_read_file_id,
+        )
+    } else if op_id == fs.private_fs_open_standard_stream_id {
+        let [_auth, stream] = args else {
+            return Some(Err(()));
+        };
+        let Some(stream) = decode_stream(stream, ids) else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::FsOpenStandardStream,
+            ken_host::CanonicalRequestV1::FsOpenStandardStream {
+                stream: to_console_stream_v1(stream),
+            },
+            fs.op_metadata_id,
         )
     } else if op_id == fs.private_fs_handle_metadata_id {
         (
@@ -8464,6 +8503,7 @@ fn fs_dispatch<H: HostHandler>(
     let token = if matches!(
         operation,
         ken_host::HostOpV1::FsHandleMetadata
+            | ken_host::HostOpV1::FsOpenStandardStream
             | ken_host::HostOpV1::FsReadDirectoryBatch
             | ken_host::HostOpV1::FsSetLength
             | ken_host::HostOpV1::FsSync
@@ -9196,12 +9236,15 @@ fn reify_host_reply_v1(
             );
             return Ok(make_result(false, file_error, reply_slots, ids, store));
         }
-        // The facts of spec 38 §1.17 name no resource, so their error is the
-        // plain `IOError`.
+        // The facts of spec 38 §1.17 name no resource, and a stream that cannot
+        // be held gives none, so their error is the plain `IOError`.
         Outcome::Error(ken_host::SemanticErrorV1::Io(error))
             if matches!(
                 request,
-                Request::SystemNames | Request::SystemProcessors | Request::SystemIdentity
+                Request::SystemNames
+                    | Request::SystemProcessors
+                    | Request::SystemIdentity
+                    | Request::FsOpenStandardStream { .. }
             ) =>
         {
             let error = io_error_identity_value(error, ids, store);
@@ -10267,6 +10310,7 @@ mod px5b_effect_observation_tests {
             private_fs_read_directory_batch_id: id(),
             private_fs_set_length_id: id(),
             private_fs_sync_id: id(),
+            private_fs_open_standard_stream_id: id(),
             private_fs_handle_metadata_id: id(),
             private_buffer_allocate_id: id(),
             private_fs_read_at_id: id(),

@@ -1,0 +1,91 @@
+program capabilities FS ANone, RootExecution Allow
+
+import Capability.Console.Text (read, write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, withStandardStream)
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Held : Type = Result IOError (ResourceBracketResult Unit Unit)
+
+const Written : Type = Result IOError Unit
+
+const passed : HostIO ANone Body = host_pure ANone Body (ResourceBodyOk Unit Unit MkUnit)
+
+fn no_descriptor (error : IOError) : Bool =
+  match error {
+    IOError.Other number ↦ eq_int number (24 : Int);
+    IOError.IsDirectory ↦ False;
+    IOError.Unsupported ↦ False;
+    IOError.PermissionDenied ↦ False;
+    IOError.NotFound ↦ False;
+    IOError.CapabilityDenied ↦ False;
+    IOError.BrokenPipe ↦ False;
+    IOError.Interrupted ↦ False;
+    IOError.AlreadyExists ↦ False;
+    IOError.InvalidInput ↦ False;
+    IOError.NotDirectory ↦ False;
+    IOError.NotEmpty ↦ False;
+    IOError.Revoked ↦ False
+  }
+
+proc say (text : String) : HostIO ANone Unit visits [Console] =
+  host_bind
+    ANone
+    Written
+    Unit
+    (host_console ANone Written (write ConsoleStream.Stdout (bytes_encode text)))
+    (λ_. host_pure ANone Unit MkUnit)
+
+proc told (answer : Held) : HostIO ANone Unit visits [Console] =
+  match answer {
+    Ok _ ↦ say "held\n";
+    Err error ↦
+      match no_descriptor error {
+        True ↦ say "no descriptor\n";
+        False ↦ say "another error\n"
+      }
+  }
+
+-- Holds standard input once for each argument, each time inside the one before.
+proc deeper (arguments : List Bytes) : HostIO ANone Body visits [Console, FS] =
+  match arguments {
+    Nil ↦ passed;
+    Cons _ rest ↦
+      host_bind
+        ANone
+        Held
+        Body
+        (withStandardStream ANone Unit Unit ConsoleStream.Stdin (λ_. deeper rest))
+        (λanswer. host_bind ANone Unit Body (told answer) (λ_. passed))
+  }
+
+-- Standard input still answers after all of them.
+proc ends : HostIO ANone ExitCode visits [Console] =
+  host_bind
+    ANone
+    (Result IOError ReadResult)
+    ExitCode
+    (host_console ANone (Result IOError ReadResult) (read ConsoleStream.Stdin (8 : Int)))
+    (λanswer.
+      match answer {
+        Err _ ↦ host_pure ANone ExitCode (ExitCode.Failure 2);
+        Ok taken ↦
+          match taken {
+            ReadResult.Eof ↦ host_pure ANone ExitCode (ExitCode.Failure 3);
+            ReadResult.Chunk _ ↦ host_pure ANone ExitCode ExitCode.Success
+          }
+      })
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps ANone)
+    : HostIO ANone ExitCode
+    visits [Console, FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦ host_bind ANone Body ExitCode (deeper arguments) (λ_. ends)
+  }

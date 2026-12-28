@@ -4296,7 +4296,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::ClockWallNow => (N::Absent, INSTANT),
         Op::ClockMonotonicNow => (N::Absent, MONOTONIC_INSTANT),
         Op::ClockSleepUntil => (N::Absent, UNIT),
-        Op::EntropyRandomBytes => (IO_ERRORS, N::Absent),
+        Op::EntropyRandomBytes | Op::FsOpenStandardStream => (IO_ERRORS, N::Absent),
         Op::SystemNames => (IO_ERRORS, SYSTEM_NAMES),
         Op::SystemProcessors => (IO_ERRORS, SYSTEM_PROCESSORS),
         Op::SystemIdentity => (IO_ERRORS, PROCESS_IDENTITY),
@@ -14601,6 +14601,7 @@ mod tests {
             ),
             (Op::FsReadFile, file_error(R::FileOperationRead)),
             (Op::FsOpen, file_error(R::FileOperationRead)),
+            (Op::FsOpenStandardStream, console_error()),
             (Op::FsReadLink, file_error(R::FileOperationReadLink)),
             // The `Unit` row is the emitter's `else` branch, which the flat
             // use table this tree replaced had missed.
@@ -15505,6 +15506,7 @@ mod tests {
             Op::ClockWallNow,
             Op::FsReadFile,
             Op::FsOpen,
+            Op::FsOpenStandardStream,
             Op::FsWriteFile,
             Op::FsAppendFile,
             Op::FsMetadata,

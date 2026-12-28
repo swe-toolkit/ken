@@ -5247,6 +5247,10 @@ fn checked_host_operation_pairs(
         (prelude.private_fs_set_length_id, ken_host::HostOpV1::FsSetLength),
         (prelude.private_fs_sync_id, ken_host::HostOpV1::FsSync),
         (
+            prelude.private_fs_open_standard_stream_id,
+            ken_host::HostOpV1::FsOpenStandardStream,
+        ),
+        (
             prelude.private_fs_handle_metadata_id,
             ken_host::HostOpV1::FsHandleMetadata,
         ),

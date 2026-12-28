@@ -1245,6 +1245,13 @@ impl HostEffectBackendV1 for ProcessHost {
         Ok(held)
     }
 
+    fn fs_open_standard_stream(
+        &mut self,
+        stream: ConsoleStreamV1,
+    ) -> Result<crate::ResourceHandleV1, IoErrorIdentityV1> {
+        crate::hold_standard_stream_v1(stream)
+    }
+
     fn resource_map_anonymous(
         &mut self,
         length: u64,
@@ -2527,7 +2534,7 @@ unsafe fn decode_native_request_v1(
                 CanonicalRequestV1::EntropyRandomBytes { count },
             )
         }
-        HostOpV1::ConsoleFlush | HostOpV1::ConsoleIsTerminal
+        HostOpV1::ConsoleFlush | HostOpV1::ConsoleIsTerminal | HostOpV1::FsOpenStandardStream
             if request_size == std::mem::size_of::<ConsoleStreamRequestV1>() =>
         {
             if !request.cast::<ConsoleStreamRequestV1>().is_aligned() {
@@ -2537,10 +2544,10 @@ unsafe fn decode_native_request_v1(
             let Some(stream) = stream(wire.stream) else {
                 return Err(-1);
             };
-            let request = if op == HostOpV1::ConsoleFlush {
-                CanonicalRequestV1::ConsoleFlush { stream }
-            } else {
-                CanonicalRequestV1::ConsoleIsTerminal { stream }
+            let request = match op {
+                HostOpV1::ConsoleFlush => CanonicalRequestV1::ConsoleFlush { stream },
+                HostOpV1::ConsoleIsTerminal => CanonicalRequestV1::ConsoleIsTerminal { stream },
+                _ => CanonicalRequestV1::FsOpenStandardStream { stream },
             };
             (None, crate::ResourceInputsV1::None, request)
         }

@@ -100,6 +100,7 @@ fn performed_by(operation: HostOpV1) -> Program {
         | HostOpV1::FsChangeMode
         | HostOpV1::FsReadLink => Program::Paths,
         HostOpV1::FsOpen
+        | HostOpV1::FsOpenStandardStream
         | HostOpV1::FsHandleMetadata
         | HostOpV1::FsReadAt
         | HostOpV1::FsWriteAt

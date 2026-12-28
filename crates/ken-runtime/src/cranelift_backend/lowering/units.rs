@@ -4607,6 +4607,7 @@ pub(super) fn static_response_shape_matches(
         | Op::FsRename
         | Op::FsChangeMode
         | Op::FsOpen
+        | Op::FsOpenStandardStream
         | Op::FsHandleMetadata
         | Op::FsReadAt
         | Op::FsWriteAt

@@ -15,7 +15,9 @@ controlled-trap producer yet, so public checked-Ken reachability of that face
 is deferred. The guarantee excludes external process destruction, abort,
 fatal signal, and machine failure.
 
-`withResource` is the sole public filesystem acquisition route. The checked
+`withResource` is the only way to open a file by its path. `withStandardStream`
+holds a file that the program already has: the one behind standard input, output
+or error. The checked
 prelude acquisition, after-open, release, and settlement equations describe
 the bracket's internal steps, including the Buffer and Mapping brackets.
 The resource-law and write-all tests verify these as checked implementation
@@ -41,6 +43,7 @@ export resourceMetadata,
   ResourceBracketReleaseError,
   ResourceBracketBodyAndReleaseError,
   withResource,
+  withStandardStream,
   withBuffer,
   withMapping,
   release,
@@ -71,6 +74,28 @@ Use `withResource` to acquire and settle a filesystem resource. A copy kept
 past the bracket's settlement cannot revive the handle: a later use reports
 `ResourceError.Closed`. That qualified constructor spelling distinguishes the
 error from an unqualified name, which is not available in a Strict client.
+
+## Holding a standard stream
+
+`withStandardStream a e r stream body` gives `body` the open file that `stream`
+stands for. `resourceMetadata` then says what it is: a file, a pipe or a terminal,
+and its size, device and inode. The host fixes the rights of the handle:
+
+| Stream | What the handle allows |
+|---|---|
+| `ConsoleStream.Stdin` | reading at an offset, and describing |
+| `ConsoleStream.Stdout`, `ConsoleStream.Stderr` | describing only |
+
+- **No capability is needed.** The caller of the program handed the file over. The
+  handle has no path, and it never writes, resizes or lists. The row still names
+  `Console`, so a reader sees that the program looks at a stream.
+- **A read at an offset leaves the stream's position alone,** so `read` goes on
+  where it was. The offset counts from the start of the file, not from that
+  position: it also reaches what an earlier reader has already taken.
+- **Only a file has offsets.** A pipe, a socket and a terminal answer
+  `ResourceHostIO` with "Illegal seek", number 29. Ask for the kind first.
+- **The bracket closes its own handle,** not the stream. A closed stream is
+  `/dev/null`.
 
 ## Keeping a body's value when the release fails
 

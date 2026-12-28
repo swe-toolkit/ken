@@ -516,6 +516,18 @@ mod linux {
         handle.0.try_clone().map(ResourceHandle)
     }
 
+    /// The duplicate is close-on-exec and its number is 3 or higher, so closing
+    /// it leaves the stream open, and it can never stand for a stream itself.
+    pub(super) fn hold_standard_stream(stream: ConsoleStreamV1) -> io::Result<ResourceHandle> {
+        use std::os::fd::AsFd;
+        let held = match stream {
+            ConsoleStreamV1::Stdin => io::stdin().as_fd().try_clone_to_owned(),
+            ConsoleStreamV1::Stdout => io::stdout().as_fd().try_clone_to_owned(),
+            ConsoleStreamV1::Stderr => io::stderr().as_fd().try_clone_to_owned(),
+        };
+        held.map(|fd| ResourceHandle(fd.into()))
+    }
+
     pub(super) fn readlink_at(parent: &Handle, leaf: &PathComponent) -> io::Result<Vec<u8>> {
         fs::readlinkat(&*parent.0, leaf.as_bytes(), Vec::new())
             .map(|path| path.into_bytes())
@@ -1353,6 +1365,24 @@ pub fn reopen_directory_resource_v1(handle: &RootedHandle) -> HostResult<Resourc
     }
 }
 
+/// Hold the open file that a standard stream stands for, through a descriptor of
+/// its own. What the program does with it is up to the rights of the handle.
+pub fn hold_standard_stream_v1(
+    stream: ConsoleStreamV1,
+) -> Result<ResourceHandleV1, IoErrorIdentityV1> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::hold_standard_stream(stream)
+            .map(|inner| ResourceHandleV1 { inner })
+            .map_err(|error| io_error_identity_v1(&error))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = stream;
+        Err(IoErrorIdentityV1::Unsupported)
+    }
+}
+
 /// Hold a directory handle as a resource of its own, only to describe it.
 /// The directory is not opened for reading.
 pub fn hold_directory_resource_v1(handle: &RootedHandle) -> HostResult<ResourceHandleV1> {
@@ -1762,6 +1792,31 @@ mod tests {
             flags.contains(rustix::io::FdFlags::CLOEXEC),
             "{request:?}: returned descriptor lacks FD_CLOEXEC"
         );
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.18). MEASURED: the flags and the
+    /// number of the descriptor that holds each standard stream, and that the stream
+    /// is open after it is closed. CLAIMED: the duplicate does not pass to a child
+    /// and never takes the number of a stream. THE GAP: the streams are those of the
+    /// test runner.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_held_standard_stream_is_a_close_on_exec_duplicate() {
+        use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+        let (input, output, error) = (io::stdin(), io::stdout(), io::stderr());
+        let streams: [(ConsoleStreamV1, BorrowedFd<'_>); 3] = [
+            (ConsoleStreamV1::Stdin, input.as_fd()),
+            (ConsoleStreamV1::Stdout, output.as_fd()),
+            (ConsoleStreamV1::Stderr, error.as_fd()),
+        ];
+        for (stream, original) in streams {
+            let held = hold_standard_stream_v1(stream).expect("duplicate an open stream");
+            let flags = rustix::io::fcntl_getfd(&held.inner.0).expect("F_GETFD on the duplicate");
+            assert!(flags.contains(rustix::io::FdFlags::CLOEXEC), "{stream:?}");
+            assert!(held.inner.0.as_raw_fd() >= 3, "{stream:?}");
+            drop(held);
+            rustix::io::fcntl_getfd(original).expect("the stream itself is open");
+        }
     }
 
     #[cfg(target_os = "linux")]

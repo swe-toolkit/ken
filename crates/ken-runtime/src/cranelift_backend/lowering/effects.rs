@@ -5170,7 +5170,8 @@ impl<'a> Lowering<'a> {
             }
             ken_host::HostOpV1::ConsoleWrite
             | ken_host::HostOpV1::ConsoleFlush
-            | ken_host::HostOpV1::ConsoleIsTerminal => {
+            | ken_host::HostOpV1::ConsoleIsTerminal
+            | ken_host::HostOpV1::FsOpenStandardStream => {
                 if capability.is_some() {
                     return Err(unsupported(LoweringCause::Fragment,
                         "Effect",
@@ -6232,6 +6233,7 @@ impl<'a> Lowering<'a> {
                     wire.reply_bytes_tag
                 }
                 ken_host::HostOpV1::FsOpen
+                | ken_host::HostOpV1::FsOpenStandardStream
                 | ken_host::HostOpV1::FsOpenDirectory
                 | ken_host::HostOpV1::ProcessPlanOpen
                 | ken_host::HostOpV1::ProcessSpawn
@@ -7141,7 +7143,8 @@ impl<'a> Lowering<'a> {
                     success,
                 )
             } else if matches!(operation,
-                ken_host::HostOpV1::FsOpen | ken_host::HostOpV1::FsOpenDirectory | ken_host::HostOpV1::ProcessPlanOpen
+                ken_host::HostOpV1::FsOpen | ken_host::HostOpV1::FsOpenStandardStream
+                | ken_host::HostOpV1::FsOpenDirectory | ken_host::HostOpV1::ProcessPlanOpen
                 | ken_host::HostOpV1::ProcessSpawn | ken_host::HostOpV1::ProcessTakePipe) {
                 Lowered::ResourceToken { value: detail }
             } else if matches!(

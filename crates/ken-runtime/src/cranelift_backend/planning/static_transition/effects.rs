@@ -516,7 +516,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 79] = [
+    [ken_host::HostOpV1; 80] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -572,6 +572,7 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::FsRename,
     ken_host::HostOpV1::FsChangeMode,
     ken_host::HostOpV1::FsOpen,
+    ken_host::HostOpV1::FsOpenStandardStream,
     ken_host::HostOpV1::FsHandleMetadata,
     ken_host::HostOpV1::FsReadAt,
     ken_host::HostOpV1::FsReadDirectoryBatch,
@@ -650,6 +651,7 @@ fn host_effect_seat_contract(
                 Op::ConsoleWrite
                 | Op::ConsoleFlush
                 | Op::ConsoleIsTerminal
+                | Op::FsOpenStandardStream
                 | Op::FsReadDirectoryBatch
                 | Op::FsHandleMetadata
                 | Op::FsReadAt
@@ -766,7 +768,8 @@ fn host_effect_seat_contract(
         (Op::ConsoleRead, 0)
         | (Op::ConsoleWrite, 0)
         | (Op::ConsoleFlush, 0)
-        | (Op::ConsoleIsTerminal, 0) => Some(tag),
+        | (Op::ConsoleIsTerminal, 0)
+        | (Op::FsOpenStandardStream, 0) => Some(tag),
         (Op::ConsoleRead, 1) => Some(carried_exact_int),
         // RT-EXACTINT-CARRIED-ENTROPY-COUNT: a bracket body after an FS
         // response reaches the count carried. narrow_positioned_int_seat
@@ -941,6 +944,7 @@ fn host_effect_seat_contract(
             | Op::FsRename
             | Op::FsChangeMode
             | Op::FsOpen
+            | Op::FsOpenStandardStream
             | Op::FsReadDirectoryBatch
                 | Op::FsHandleMetadata
             | Op::FsReadAt
@@ -1365,7 +1369,11 @@ impl<'src> StaticTransitionPlan<'src> {
                 EffectSeatSlot::Argument(1),
             ) => roots(&[(Role::StreamOptionNoDelay, 0), (Role::StreamOptionKeepAlive, 1)])?,
             (
-                Op::ConsoleRead | Op::ConsoleWrite | Op::ConsoleFlush | Op::ConsoleIsTerminal,
+                Op::ConsoleRead
+                | Op::ConsoleWrite
+                | Op::ConsoleFlush
+                | Op::ConsoleIsTerminal
+                | Op::FsOpenStandardStream,
                 EffectSeatSlot::Argument(0),
             ) => roots(&[
                 (Role::StreamStdin, 0),

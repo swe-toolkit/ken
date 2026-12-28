@@ -349,6 +349,12 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
     for name in ["system_names", "system_processors", "process_identity"] {
         expected_added.insert(("Capability.System.Host".to_string(), name.to_string()));
     }
+    // Transition sentinel: RT-CONSOLE-STANDARD-INPUT-METADATA adds the bracket over
+    // a standard stream. A later home expansion must update this inventory.
+    expected_added.insert((
+        "Capability.System.Resource".to_string(),
+        "withStandardStream".to_string(),
+    ));
     for name in [
         "ReadinessInterest",
         "ReadableInterest",
