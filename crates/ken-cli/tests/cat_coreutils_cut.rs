@@ -82,7 +82,7 @@ fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cut/cut.ken.md")
 }
 
-/// Undoes the escapes of the fixture: `\\\\`, `\\n`, `\\t`, `\\s` for a space, `\\x..`.
+/// Undoes the escapes of the fixture: `\\`, `\n`, `\t`, `\s` for a space, `\x..`.
 fn unescaped(text: &str) -> Vec<u8> {
     let mut octets = Vec::new();
     let mut rest = text.bytes();
@@ -718,10 +718,9 @@ fn each_line_is_answered_while_the_input_is_open() {
     check_rows("each_line_is_answered_while_the_input_is_open", rows);
 }
 
-/// The tool does not hold its input: a run on 80 KiB of short lines takes less than the added
-/// 56 KiB more than one on 24 KiB, as octets asked of the allocator beyond what the checked
-/// tool takes.
-fn does_not_hold_its_input(args: &'static str) {
+/// A run on 80 KiB of short lines takes less memory beyond one on 24 KiB than the 56 KiB of
+/// input that are added, as octets asked of the allocator beyond what the checked tool takes.
+fn grows_by_less_than_its_input(args: &'static str) {
     let sizes = [24, 80];
     let peaks = std::thread::scope(|scope| {
         let measured = sizes.map(|kib| scope.spawn(move || most_memory(args, kib)));
@@ -736,21 +735,21 @@ fn does_not_hold_its_input(args: &'static str) {
 
 /// AC-3. Promise class: durable invariant.
 ///
-/// MEASURED: see `does_not_hold_its_input`. CLAIMED: the tool holds one chunk and at most one
-/// line, so a longer input takes no more. THE GAP: the reading loop, `repeat_turns`, doubles,
-/// and a level that has yet to run its second half keeps the state in which it began. So a run
-/// holds a little more each time that the input is four times as long, and both sizes lie
-/// between two such steps. The tool's text has the figures up to 256 KiB, which takes too
-/// long for a test.
+/// MEASURED: see `grows_by_less_than_its_input`. CLAIMED: the tool does not keep what it has
+/// read. It holds one chunk and at most one line. THE GAP: memory does grow a little. The
+/// reading loop, `repeat_turns`, doubles, and a level that has yet to run its second half
+/// keeps the state in which it began, so the growth is with the logarithm of the number of
+/// reads. A tool that kept a small part of its input would pass. 256 KiB takes too long for a
+/// test; the tool's text has the figures for it.
 #[test]
-fn a_longer_input_takes_no_more_memory_by_octets() {
-    does_not_hold_its_input("-b1");
+fn memory_grows_by_less_than_the_input_by_octets() {
+    grows_by_less_than_its_input("-b1");
 }
 
 /// AC-3. Promise class: durable invariant. As for octets, by fields.
 #[test]
-fn a_longer_input_takes_no_more_memory_by_fields() {
-    does_not_hold_its_input("-sf1");
+fn memory_grows_by_less_than_the_input_by_fields() {
+    grows_by_less_than_its_input("-sf1");
 }
 
 const HELP: &str = "\
