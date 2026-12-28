@@ -668,11 +668,12 @@ fn admit(
 ) -> Result<(), String> {
     let refused = |error: ken_kernel::KernelError| format!("the kernel refuses it: {error}");
     let closed = |term: &Term| closed_in(&Context::new(), term).map_err(refused);
+    // The definitions of this module that have a type and no body yet.
+    let mut open: BTreeSet<GlobalId> = BTreeSet::new();
     for step in steps {
-        let next = elab.env.next_global_id();
         match step {
             Step::Skip(count) => {
-                if *count > end.saturating_sub(next.0) {
+                if *count > end.saturating_sub(elab.env.next_global_id().0) {
                     return Err("more numbers are left out than there are".into());
                 }
                 for _ in 0..*count {
@@ -724,11 +725,12 @@ fn admit(
             Step::Stage { level_params, ty } => {
                 closed(ty)?;
                 let staged = ("saved definition".into(), level_params.clone(), ty.clone());
-                let _ = stage_placeholders(&mut elab.env, vec![staged]).map_err(refused)?;
+                let staged = stage_placeholders(&mut elab.env, vec![staged]).map_err(refused)?;
+                open.extend(staged.ids().iter().copied());
             }
             Step::Bodies(group) => {
                 for (id, body) in group {
-                    if id.0 >= next.0 {
+                    if !open.remove(id) {
                         return Err(format!("{id:?} has a body before it has a type"));
                     }
                     closed(body)?;
@@ -739,6 +741,9 @@ fn admit(
     }
     if elab.env.next_global_id().0 != end {
         return Err("the declarations do not use the numbers that the file states".into());
+    }
+    if let Some(id) = open.first() {
+        return Err(format!("{id:?} has a type and no body"));
     }
     Ok(())
 }

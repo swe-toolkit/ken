@@ -430,11 +430,26 @@ pub(crate) fn tables(classes: &ClassEnv) -> Vec<(&'static str, Vec<String>)> {
         rows
     }
     vec![
-        ("classes and records", sorted(named_field_owners.iter().map(|e| format!("{e:?}")))),
-        ("instances by name", sorted(instances.iter().map(|e| format!("{e:?}")))),
-        ("instances", sorted(instances_by_id.iter().map(|e| format!("{e:?}")))),
-        ("module numbers", sorted(global_modules.iter().map(|e| format!("{e:?}")))),
-        ("packages with instances", sorted(source_instance_packages.iter().cloned())),
+        (
+            "classes and records",
+            sorted(named_field_owners.iter().map(|e| format!("{e:?}"))),
+        ),
+        (
+            "instances by name",
+            sorted(instances.iter().map(|e| format!("{e:?}"))),
+        ),
+        (
+            "instances",
+            sorted(instances_by_id.iter().map(|e| format!("{e:?}"))),
+        ),
+        (
+            "module numbers",
+            sorted(global_modules.iter().map(|e| format!("{e:?}"))),
+        ),
+        (
+            "packages with instances",
+            sorted(source_instance_packages.iter().cloned()),
+        ),
         ("current module", vec![format!("{current_module}")]),
         (
             "state of the registry",

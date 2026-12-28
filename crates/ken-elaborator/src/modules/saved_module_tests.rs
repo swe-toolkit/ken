@@ -423,58 +423,13 @@ fn writing_the_files_changes_nothing() {
     assert_same(&writing, &plain);
 }
 
-fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// `import M` for each module that one of the examples imports.
-fn imports_of(examples: &[&str]) -> Vec<String> {
-    let mut imports = Vec::new();
-    for example in examples {
-        let path = repository().join(format!("examples/{example}/{example}.ken.md"));
-        let text = std::fs::read_to_string(path).expect("an example");
-        let extracted = crate::literate::extract_ken_md(&text).expect("its Ken text");
-        let decls = crate::parser::parse_decls(&extracted.source).expect("its declarations");
-        let mut found = Vec::new();
-        crate::modules::imported_module_paths(&decls, "", &mut found);
-        for (module, _, _) in found {
-            let line = format!("import {module}\n");
-            if !imports.contains(&line) {
-                imports.push(line);
-            }
-        }
-    }
-    imports
-}
-
-#[test]
-fn the_imports_of_four_programs_load_as_from_source() {
-    let program = imports_of(&["wc", "cp", "pr", "date"]).concat();
-    assert_loads_as_source(&repository().join("catalog/packages"), &program);
-}
-
-/// MEASURED: the same modules are saved after others were loaded in another
-/// order, and alone; each file has the same octets. CLAIMED: a file can be used
-/// by a program that loads other modules, which is what a key over the module
-/// and its imports takes for granted. THE GAP: a module of the catalog that is
-/// not imported here. Promise class: durable invariant.
+/// MEASURED: a module is saved alone and after another one; its file has the same
+/// octets. CLAIMED: a file can be used by a program that loads other modules,
+/// which is what a key over the module and its imports takes for granted. THE
+/// GAP: the modules here are small; `cat_programs` has those of two programs.
+/// Promise class: durable invariant.
 #[test]
 fn a_file_does_not_depend_on_what_else_was_loaded() {
-    let catalog = repository().join("catalog/packages");
-    let mut imports = imports_of(&["wc", "cp"]);
-    let first =
-        check(&catalog, &imports.concat(), Some(SavedModules::default())).expect("in order");
-    imports.reverse();
-    let last = check(&catalog, &imports.concat(), Some(SavedModules::default())).expect("reversed");
-    assert_ne!(
-        first.module_state.unit_numbers, last.module_state.unit_numbers,
-        "the order must change the numbers",
-    );
-    assert_eq!(
-        files(&first).map(|f| f.files),
-        files(&last).map(|f| f.files)
-    );
-
     // Each of the two gives `Base`'s class an instance, and with it an entry in
     // the same row of the charged arguments.
     let other = "import Base (Mark)\npub data Else = MkElse\ninstance Mark Else { tag = True ; size = 9 }\n";
@@ -692,6 +647,34 @@ fn a_false_declaration_is_refused() {
 /// A definition whose body the file leaves out is an assumption. It must not
 /// pass as a definition.
 #[test]
+fn a_definition_without_its_body_is_refused() {
+    assert_refused("Rare", "has a type and no body", |file, _| {
+        let id = file.names["Rare.refl_nat"];
+        for step in &mut file.steps {
+            if let Step::Bodies(group) = step {
+                group.retain(|(of, _)| *of != id);
+            }
+        }
+        let empty = |step: &Step| matches!(step, Step::Bodies(group) if group.is_empty());
+        file.steps.retain(|step| !empty(step));
+    });
+}
+
+/// The kernel would take a body for an assumption of another module, and the
+/// assumption would be gone from the reports.
+#[test]
+fn a_body_for_the_assumption_of_another_module_is_refused() {
+    assert_refused("User", "a body before it has a type", |file, source| {
+        let outside = source.globals["Rare.outside"];
+        let color = Term::indformer(source.globals["Base.Color"], Vec::new());
+        let one = Term::lam(color, Term::IntLit(1.into()));
+        let mut env = source.env.clone();
+        admit_bodies(&mut env, &[(outside, one.clone())]).expect("the kernel takes it");
+        file.steps.push(Step::Bodies(vec![(outside, one)]));
+    });
+}
+
+#[test]
 fn an_assumption_that_no_result_names_is_refused() {
     assert_refused("Rare", "belongs to no result", |file, _| {
         let result = file
@@ -826,4 +809,63 @@ fn octets_that_are_no_file_are_refused() {
     refused(|octets| drop(octets.pop()), "the file ends early");
     refused(|octets| octets.push(0), "1 octets are left over");
     refused(Vec::clear, "the file ends early");
+}
+
+/// These read the catalog. The name of the module sends them to the CI lane that
+/// has all of it.
+mod cat_programs {
+    use super::*;
+
+    fn repository() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    /// `import M` for each module that one of the examples imports.
+    fn imports_of(examples: &[&str]) -> Vec<String> {
+        let mut imports = Vec::new();
+        for example in examples {
+            let path = repository().join(format!("examples/{example}/{example}.ken.md"));
+            let text = std::fs::read_to_string(path).expect("an example");
+            let extracted = crate::literate::extract_ken_md(&text).expect("its Ken text");
+            let decls = crate::parser::parse_decls(&extracted.source).expect("its declarations");
+            let mut found = Vec::new();
+            crate::modules::imported_module_paths(&decls, "", &mut found);
+            for (module, _, _) in found {
+                let line = format!("import {module}\n");
+                if !imports.contains(&line) {
+                    imports.push(line);
+                }
+            }
+        }
+        imports
+    }
+
+    #[test]
+    fn the_imports_of_four_programs_load_as_from_source() {
+        let program = imports_of(&["wc", "cp", "pr", "date"]).concat();
+        assert_loads_as_source(&repository().join("catalog/packages"), &program);
+    }
+
+    /// MEASURED: the imports of two programs are saved in one order and in the
+    /// opposite one; each file has the same octets. CLAIMED and promise class as for
+    /// `a_file_does_not_depend_on_what_else_was_loaded`. THE GAP: a module of the
+    /// catalog that is not imported here.
+    #[test]
+    fn their_files_do_not_depend_on_the_order_of_the_imports() {
+        let catalog = repository().join("catalog/packages");
+        let mut imports = imports_of(&["wc", "cp"]);
+        let first =
+            check(&catalog, &imports.concat(), Some(SavedModules::default())).expect("in order");
+        imports.reverse();
+        let last =
+            check(&catalog, &imports.concat(), Some(SavedModules::default())).expect("reversed");
+        assert_ne!(
+            first.module_state.unit_numbers, last.module_state.unit_numbers,
+            "the order must change the numbers",
+        );
+        assert_eq!(
+            files(&first).map(|f| f.files),
+            files(&last).map(|f| f.files)
+        );
+    }
 }
