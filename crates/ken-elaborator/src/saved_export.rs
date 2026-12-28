@@ -210,7 +210,7 @@ pub fn assumptions_reached(
     root: GlobalId,
 ) -> Result<Vec<Assumption>, SavedExportError> {
     let named = Named::of(env)?;
-    let reached = Reached::from(&env.env, &named, root)?;
+    let reached = Reached::from(&env.env, &named, [root])?;
     assumptions(&env.env, &named, &reached)
 }
 
@@ -342,6 +342,43 @@ impl Named {
     }
 }
 
+/// The names of one package's declarations and of the prelude's, as its saved exports
+/// spell them.
+#[derive(Clone, Debug)]
+pub(crate) struct DeclaredNames(Named);
+
+impl DeclaredNames {
+    pub(crate) fn of(env: &ElabEnv) -> Result<Self, SavedExportError> {
+        Named::of(env).map(Self)
+    }
+
+    pub(crate) fn symbol(&self, id: GlobalId) -> Result<&StableSymbol, SavedExportError> {
+        self.0.symbol(id)
+    }
+
+    pub(crate) fn symbols(&self) -> impl Iterator<Item = (GlobalId, &StableSymbol)> {
+        self.0.symbols.iter().map(|(id, symbol)| (*id, symbol))
+    }
+
+    /// Every declaration that `roots` reach through types and bodies, support families
+    /// included and literals not, with the octets of its payload.
+    pub(crate) fn reached(
+        &self,
+        env: &GlobalEnv,
+        roots: impl IntoIterator<Item = GlobalId>,
+    ) -> Result<BTreeMap<StableSymbol, (GlobalId, Vec<u8>)>, SavedExportError> {
+        let mut reached = BTreeMap::new();
+        for head in Reached::from(env, &self.0, roots)?.heads.into_values() {
+            let supports = env.all_supports_for(head).iter().copied();
+            for id in std::iter::once(head).chain(supports) {
+                let payload = declaration_octets(env, &self.0, id)?;
+                reached.insert(self.symbol(id)?.clone(), (id, payload));
+            }
+        }
+        Ok(reached)
+    }
+}
+
 /// The literals that the elaborator makes, by their type in the environment's
 /// own prelude, and the octets of the value. `Int`, `Char` and `UInt8` are not
 /// here: their values stand in the terms. The writer and the reader both ask
@@ -462,13 +499,17 @@ struct Reached {
 }
 
 impl Reached {
-    fn from(env: &GlobalEnv, named: &Named, root: GlobalId) -> Result<Self, SavedExportError> {
+    fn from(
+        env: &GlobalEnv,
+        named: &Named,
+        roots: impl IntoIterator<Item = GlobalId>,
+    ) -> Result<Self, SavedExportError> {
         let mut reached = Self {
             heads: BTreeMap::new(),
             literals: BTreeMap::new(),
         };
         let mut seen = BTreeSet::new();
-        let mut pending = vec![head(env, root)];
+        let mut pending = Vec::from_iter(roots.into_iter().map(|root| head(env, root)));
         while let Some(id) = pending.pop() {
             if !seen.insert(id) {
                 continue;
@@ -615,7 +656,7 @@ fn write_list(out: &mut CanonicalSink, mut entries: Vec<(StableSymbol, Vec<u8>)>
 }
 
 fn write(env: &GlobalEnv, named: &Named, root: GlobalId) -> Result<Vec<u8>, SavedExportError> {
-    let reached = Reached::from(env, named, root)?;
+    let reached = Reached::from(env, named, [root])?;
     let (prelude, source): (BTreeMap<_, _>, BTreeMap<_, _>) = reached
         .heads
         .into_iter()
@@ -1323,9 +1364,10 @@ impl<'p> LibraryReader<'p> {
         text
     }
 
-    /// The environment with all declarations, and the values of the literals.
-    pub(crate) fn finish(self) -> (GlobalEnv, BTreeMap<GlobalId, NumericLitVal>) {
-        (self.0.env, self.0.literals)
+    /// The environment with all declarations, the values of the literals, and the names
+    /// that the files gave.
+    pub(crate) fn finish(self) -> (GlobalEnv, BTreeMap<GlobalId, NumericLitVal>, DeclaredNames) {
+        (self.0.env, self.0.literals, DeclaredNames(self.0.named))
     }
 }
 
@@ -1674,7 +1716,7 @@ impl<'p> Reader<'p> {
                 owner: file.root.clone(),
                 name: file.root.clone(),
             })?;
-        let reached = Reached::from(&self.env, &self.named, root)?;
+        let reached = Reached::from(&self.env, &self.named, [root])?;
         let mut used: BTreeSet<StableSymbol> = reached.literals.keys().cloned().collect();
         for (symbol, id) in &reached.heads {
             used.insert(symbol.clone());

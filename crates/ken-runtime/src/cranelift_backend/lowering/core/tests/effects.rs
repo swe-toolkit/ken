@@ -118,6 +118,7 @@ fn run_checked_bounded_nat_fixture(
         aggregate_allocations: None,
         host_effect_seats: None,
         process_object: false,
+        library_object: false,
         process_symbols: crate::NativeProcessSymbols::legacy_prelude(),
         binder_ih_fields: crate::CheckedBinderIhFields::default(),
         sealed_binder_field_trap: None,

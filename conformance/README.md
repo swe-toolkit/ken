@@ -442,8 +442,9 @@ claim with no conformance case is a claim no one can rely on
 - `runtime/seed-native-library-contract.md` — Chapter 49's separate-object
   import, pinned refusals, trust lanes, and operator fixity under companion v2.
 - `runtime/seed-native-library-data-values.md` — Chapter 49's companion v2:
-  data-value and erasure cases, stable constructor identity, canonical
-  type/table inputs, native-name scheme 1, and version refusal.
+  data-value and erasure cases, applied-pair shape refusal, stable constructor
+  identity, canonical type/table inputs, native-name scheme 1, and version
+  refusal.
 - `runtime/evaluation/seed-j-endpoint-comparison.md` — `J` with stuck
   type-level endpoints: matching and differing operands under a dependent
   motive, plus the index-independent regular-motive control (`42 §3.2`).

@@ -27,8 +27,13 @@ use crate::native_int::{
 };
 
 /// Raised by hand when a shared field or helper changes its meaning while every
-/// layout stays the same.
-pub const LIBRARY_ABI_PROTOCOL: u64 = 0;
+/// layout stays the same. So does another rule for the number of a constructor or a
+/// field, for the forms that a value of a type can have, or for what erasure leaves of
+/// it (`49-library-artifact-contract.md` sections 3.2, 4.2 and 4.3).
+///
+/// 0: only `Int` and `Bool` crossed. 1: text and data cross, and a constructor's
+/// number is made from its name.
+pub const LIBRARY_ABI_PROTOCOL: u64 = 1;
 
 /// Every shared layout fact as `(name, value)`. The order is part of the identity.
 pub fn library_abi_facts() -> Vec<(String, u64)> {

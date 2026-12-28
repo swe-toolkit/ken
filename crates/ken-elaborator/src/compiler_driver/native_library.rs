@@ -11,19 +11,22 @@
 
 use std::path::PathBuf;
 
-use ken_runtime::{LibraryExportShape, LibraryScalar};
+use ken_runtime::LibraryExportShape;
 use sha2::{Digest, Sha256};
 
+use super::library_types::{export_type, is_data, ExportType};
 use super::*;
 use crate::ast::{Fixity, FixityAssoc};
 use crate::checked_core::CanonicalSink;
-use crate::saved_export::{saved_export_digest, write_saved_export};
+use crate::saved_export::{
+    is_of_prelude, saved_export_digest, write_saved_export, DeclaredNames, SavedExportError,
+};
 
 pub(super) const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
-pub(super) const COMPANION_VERSION: u64 = 1;
+pub(super) const COMPANION_VERSION: u64 = 2;
 const COMPANION_SPEC_REF: &str = "spec/40-runtime/49-library-artifact-contract.md";
 const NAME_KIND: &str = "KenNativeLibraryExportName";
-const NAME_VERSION: u64 = 0;
+const NAME_VERSION: u64 = 1;
 const RUNTIME_SUPPORT_ABI: &str = "ken-runtime-support-abi-v0";
 
 /// One export as the companion lists it.
@@ -46,6 +49,9 @@ pub struct NativeLibraryCompanion {
     pub artifact_hash: u64,
     /// In the order of the symbols' canonical encodings.
     pub exports: Vec<NativeLibraryExport>,
+    /// The type table (section 2.3): each public name that a program can use beside the
+    /// exports, with the saved symbol of a data type or a constructor. By name.
+    pub types: Vec<(String, StableSymbol)>,
     pub native_archive_digest: [u8; 32],
     pub runtime_support_abi_identity: String,
     pub target_abi_identity: [u8; 32],
@@ -71,6 +77,7 @@ impl NativeLibraryCompanion {
             out.str(fixity_word(export.fixity.associativity));
             out.u64(export.fixity.precedence.into());
         }
+        encode_types(&self.types, &mut out);
         out.raw(&self.native_archive_digest);
         out.str(&self.runtime_support_abi_identity);
         out.raw(&self.target_abi_identity);
@@ -95,10 +102,18 @@ impl NativeLibraryCompanion {
     }
 }
 
+pub(super) fn encode_types(types: &[(String, StableSymbol)], out: &mut CanonicalSink) {
+    out.seq_len(types.len());
+    for (name, symbol) in types {
+        out.str(name);
+        symbol.encode(out);
+    }
+}
+
 fn encode_shape(shape: &LibraryExportShape, out: &mut CanonicalSink) {
     out.seq_len(shape.arguments.len());
-    for scalar in shape.arguments.iter().chain([&shape.result]) {
-        out.str(scalar.as_str());
+    for ty in shape.arguments.iter().chain([&shape.result]) {
+        out.str(&ty.name);
     }
 }
 
@@ -125,7 +140,7 @@ pub(super) fn native_name(
     out.u64(core_semantic_hash);
     symbol.encode(&mut out);
     encode_shape(shape, &mut out);
-    format!("ken_lib_v0_{}", hex(&Sha256::digest(out.finish())))
+    format!("ken_lib_v1_{}", hex(&Sha256::digest(out.finish())))
 }
 
 pub(super) fn hex(octets: &[u8]) -> String {
@@ -177,7 +192,9 @@ pub fn build_native_library(
     report: bool,
 ) -> Result<NativeLibraryBuildOutput, NativeProgramBuildError> {
     require_native_package_name(package_name)?;
-    let mut roots = library_roots(&library, exports)?;
+    let names = DeclaredNames::of(&library.env).map_err(unnamed)?;
+    let mut roots = library_roots(&library, &names, exports)?;
+    let types = public_types(&library, &names, &roots).map_err(unnamed)?;
     let ElaboratedNativeProgramV1 {
         env,
         sources,
@@ -231,8 +248,13 @@ pub fn build_native_library(
     let (symbols, symbol_table) = stable_symbols_for_env(package_name, &env, true)
         .map_err(NativeProgramBuildError::Driver)?;
     let constructor_digests =
-        constructor_digests(&provider.header.package_identity, &env, &symbols)
-            .map_err(NativeProgramBuildError::Driver)?;
+        constructor_digests(
+            &provider.header.package_identity,
+            &env,
+            &symbols,
+            &ImportedLibraries::default(),
+        )
+        .map_err(NativeProgramBuildError::Driver)?;
 
     // The order of the companion's entries, for everything that is written.
     roots.sort_by_cached_key(|root| symbols.get(&root.id).map(canonical_symbol_bytes));
@@ -242,7 +264,7 @@ pub fn build_native_library(
     for LibraryRoot {
         name,
         id,
-        shape,
+        ty: ExportType { shape, .. },
         body,
         saved,
     } in roots
@@ -302,6 +324,7 @@ pub fn build_native_library(
         core_semantic_hash: provider.core_semantic_hash,
         artifact_hash: provider.artifact_hash,
         exports: listed,
+        types,
         native_archive_digest: Sha256::digest(&archive).into(),
         runtime_support_abi_identity: runtime_support_abi_identity(),
         target_abi_identity: ken_runtime::NATIVE_TARGET_ABI_MANIFEST_HASH,
@@ -362,7 +385,7 @@ fn write_all_or_none(directory: &Path, files: &[(PathBuf, Vec<u8>)]) -> std::io:
 struct LibraryRoot {
     name: String,
     id: GlobalId,
-    shape: LibraryExportShape,
+    ty: ExportType,
     /// `λx1 .. xn. body x1 .. xn`, so that the erased callable takes as many
     /// arguments as the checked type says.
     body: Term,
@@ -370,8 +393,41 @@ struct LibraryRoot {
     saved: Vec<u8>,
 }
 
+fn unnamed(error: SavedExportError) -> NativeProgramBuildError {
+    NativeProgramBuildError::Driver(CompilerDriverError::Elaboration(ElabError::Internal(
+        format!("a declaration of the library has no name: {error}"),
+    )))
+}
+
+/// The type table (section 2.3): what the module makes public, reached from the shape
+/// of an export and not of the prelude.
+fn public_types(
+    library: &ElaboratedNativeProgramV1,
+    names: &DeclaredNames,
+    roots: &[LibraryRoot],
+) -> Result<Vec<(String, StableSymbol)>, SavedExportError> {
+    let env = &library.env;
+    let families = roots.iter().flat_map(|root| &root.ty.families).copied();
+    let reached = names.reached(&env.env, families)?;
+    let reached = reached.into_values().map(|(id, _)| id).collect::<BTreeSet<_>>();
+    let module = match &library.selection {
+        NativeMainSelection::Isolated => None,
+        NativeMainSelection::LoadedUnit(entry) => Some(entry.as_str()),
+    };
+    let mut types = BTreeMap::new();
+    for (name, id) in env.module_state.public_ids(module) {
+        let family = env.env.constructor(*id).map_or(*id, |(family, _)| family.id);
+        let symbol = names.symbol(*id)?;
+        if is_data(env, *id) && reached.contains(&family) && !is_of_prelude(symbol) {
+            types.insert(name.clone(), symbol.clone());
+        }
+    }
+    Ok(types.into_iter().collect())
+}
+
 fn library_roots(
     library: &ElaboratedNativeProgramV1,
+    names: &DeclaredNames,
     exports: &[String],
 ) -> Result<Vec<LibraryRoot>, NativeProgramBuildError> {
     let refuse = |name: &str, reason: String| NativeProgramBuildError::LibraryExport {
@@ -443,14 +499,19 @@ fn library_roots(
         {
             return Err(refuse(name, "it has effects".into()));
         }
-        let shape = export_shape(env, ty).map_err(|reason| refuse(name, reason))?;
-        let body = eta_long(env, &shape, body);
+        // The program that imports the library reads the name from the symbol.
+        let symbol = names.symbol(*id).map_err(unnamed)?;
+        if symbol.components.last() != Some(name) {
+            return Err(refuse(name, "the prelude has a declaration of this name".into()));
+        }
+        let ty = export_type(env, names, ty).map_err(|reason| refuse(name, reason))?;
+        let body = eta_long(&ty, body);
         let saved = write_saved_export(env, *id)
             .map_err(|error| refuse(name, format!("it cannot be saved: {error}")))?;
         roots.push(LibraryRoot {
             name: name.clone(),
             id: *id,
-            shape,
+            ty,
             body,
             saved,
         });
@@ -458,68 +519,10 @@ fn library_roots(
     Ok(roots)
 }
 
-pub(super) fn scalar_type(env: &ElabEnv, scalar: LibraryScalar) -> Term {
-    match scalar {
-        LibraryScalar::Int => Term::const_(env.numeric_env.int_id, vec![]),
-        LibraryScalar::Bool => Term::indformer(env.numeric_env.bool_id, vec![]),
-    }
-}
-
-/// The admitted shape of a checked type, or why there is none. The two types are
-/// known by their identity, so an alias of `Int` is `Int` and another type of that
-/// spelling is not.
-pub(super) fn export_shape(env: &ElabEnv, ty: &Term) -> Result<LibraryExportShape, String> {
-    let scalar = |ty: &Term| {
-        [LibraryScalar::Int, LibraryScalar::Bool]
-            .into_iter()
-            .find(|scalar| scalar_type(env, *scalar) == *ty)
-    };
-    let mut context = Context::new();
-    let mut arguments = Vec::new();
-    let mut ty = ken_kernel::whnf(&env.env, &context, ty);
-    while let Term::Pi(domain, codomain) = &ty {
-        let position = arguments.len() + 1;
-        let domain = ken_kernel::whnf(&env.env, &context, domain);
-        if matches!(domain, Term::Type(_) | Term::Omega(_)) {
-            return Err(format!("it is polymorphic: argument {position} is a type"));
-        }
-        let Some(argument) = scalar(&domain) else {
-            return Err(if crate::omega_erasure::has_free_var(&domain, 0) {
-                format!("the type of argument {position} depends on an earlier argument")
-            } else {
-                format!("argument {position} is neither an Int nor a Bool")
-            });
-        };
-        arguments.push(argument);
-        context = Context::from_types(context.types().cloned().chain([domain]).collect::<Vec<_>>());
-        ty = ken_kernel::whnf(&env.env, &context, codomain);
-    }
-    if arguments.is_empty() {
-        return Err("it takes no argument".to_string());
-    }
-    let result = scalar(&ty).ok_or_else(|| {
-        if crate::omega_erasure::has_free_var(&ty, 0) {
-            "its result type depends on an argument".to_string()
-        } else {
-            "its result is neither an Int nor a Bool".to_string()
-        }
-    })?;
-    Ok(LibraryExportShape { arguments, result })
-}
-
-fn eta_long(env: &ElabEnv, shape: &LibraryExportShape, body: &Term) -> Term {
-    let count = shape.arguments.len();
+fn eta_long(ty: &ExportType, body: &Term) -> Term {
     // The body is closed, so no index in it moves.
-    let applied = (0..count).rev().fold(body.clone(), |callee, index| {
-        Term::app(callee, Term::var(index))
-    });
-    shape
-        .arguments
-        .iter()
-        .rev()
-        .fold(applied, |body, argument| {
-            Term::lam(scalar_type(env, *argument), body)
-        })
+    let applied = (0..ty.arguments.len()).rev().map(Term::var);
+    ty.function(applied.fold(body.clone(), Term::app))
 }
 
 /// The runtime program of one export: the way of an ordinary target, since a

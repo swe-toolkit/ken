@@ -18,293 +18,17 @@
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
+#[path = "support/native_library.rs"]
+mod native_library;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use native_library::*;
 use object::read::archive::ArchiveFile;
-use object::{Object, ObjectSymbol};
 use sha2::{Digest, Sha256};
 
-const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
-
 const SUCCESSOR: &str = "pub fn f (x : Int) : Int = add_int x (1 : Int)\n";
-
-/// A `main` that reads integers of any size and prints `answer` of them, one to a
-/// line, or `none` without an argument.
-const MAIN: &str = r#"
-fn number (digits : List UInt8) (sum : Int) : Int = match digits {
-  Nil ↦ sum;
-  Cons digit rest ↦
-    number rest (add_int (mul_int sum (10 : Int)) (sub_int (uint8_to_int digit) (48 : Int))) }
-
-fn digit (n : Int) : UInt8 = int_to_uint8_raw (add_int n (48 : Int))
-
-fn digits (left : Nat) (n : Int) (done : List UInt8) : List UInt8 = match left {
-  Zero ↦ done;
-  Suc less ↦ match leq_int n (9 : Int) {
-    True ↦ Cons UInt8 (digit n) done;
-    False ↦ digits less (div_int n (10 : Int)) (Cons UInt8 (digit (mod_int n (10 : Int))) done) } }
-
-fn plus (a : Nat) (b : Nat) : Nat = match a { Zero ↦ b; Suc less ↦ Suc (plus less b) }
-fn twice (n : Nat) : Nat = plus n n
-const eighty : Nat = twice (twice (twice (twice (Suc (Suc (Suc (Suc (Suc Zero))))))))
-
-fn text (n : Int) : Bytes = match leq_int (0 : Int) n {
-  True ↦ list_to_bytes (digits eighty n (Cons UInt8 (int_to_uint8_raw (10 : Int)) (Nil UInt8)));
-  False ↦ bytes_concat b"-" (list_to_bytes
-    (digits eighty (sub_int (0 : Int) n) (Cons UInt8 (int_to_uint8_raw (10 : Int)) (Nil UInt8)))) }
-
-fn texts (words : List Bytes) : Bytes = match words {
-  Nil ↦ b"";
-  Cons word rest ↦ bytes_concat (text (answer (number (bytes_to_list word) (0 : Int)))) (texts rest) }
-
-proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Console] =
-  match input { MkProcessInput words _ _ ↦
-    host_bind AFull (Result IOError Unit) ExitCode
-      (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (texts words)))
-      (λ_. host_pure AFull ExitCode ExitCode.Success) }
-"#;
-
-const HEAD: &str = "program capabilities FS AFull, RootExecution Allow
-
-import Capability.Console.Text (write)
-
-import Capability.Process.Exit (host_bind, host_console, host_pure)
-
-";
-
-/// A folder with a catalog of its own: the two modules that `MAIN` needs, and
-/// `modules`.
-struct Folder(tempfile::TempDir);
-
-impl Folder {
-    fn new(modules: &[(&str, &str)]) -> Self {
-        let folder = Self(tempfile::tempdir().unwrap());
-        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
-        for module in [
-            "Capability/Console/Text.ken.md",
-            "Capability/Process/Exit.ken.md",
-        ] {
-            let text = std::fs::read_to_string(real.join(module)).unwrap();
-            folder.write(&format!("catalog/packages/{module}"), &text);
-        }
-        for (module, text) in modules {
-            folder.write(&format!("catalog/packages/{module}.ken"), text);
-        }
-        folder
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.path().join(name)
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.path(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-
-    fn ken(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
-        command.arg("native-build").stdin(Stdio::null());
-        command
-    }
-
-    /// Builds `program` (an import line and the definition of `answer`) with the
-    /// companions and hashes of `libraries`.
-    fn build(&self, program: &str, libraries: &[(PathBuf, String)]) -> Output {
-        self.write("main.ken", &format!("{HEAD}{program}\n{MAIN}"));
-        let mut command = self.ken();
-        for (companion, hash) in libraries {
-            command.arg("--import-library").arg(companion).arg(hash);
-        }
-        command
-            .args(["main.ken", "out"].map(|name| self.path(name)))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
-            .output()
-            .unwrap()
-    }
-
-    fn run(&self, arguments: &[&str]) -> Output {
-        run(&self.path("out/ken-starter"), arguments)
-    }
-}
-
-fn run(program: &Path, arguments: &[&str]) -> Output {
-    Command::new(program)
-        .args(arguments)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
-}
-
-/// A library built in a folder that no program sees.
-struct Library {
-    folder: Folder,
-    module: String,
-    hash: String,
-}
-
-impl Library {
-    #[track_caller]
-    fn new(module: &str, text: &str, exports: &[&str], modules: &[(&str, &str)]) -> Self {
-        let folder = Folder::new(modules);
-        folder.write(&format!("{module}.ken"), text);
-        let built = folder
-            .ken()
-            .arg("--library")
-            .args(exports)
-            .args([format!("{module}.ken"), "lib".into()].map(|name| folder.path(&name)))
-            .output()
-            .unwrap();
-        assert!(built.status.success(), "{built:?}");
-        // The files, and what the author of a program copies.
-        let lines = String::from_utf8(built.stdout).unwrap();
-        let hash = lines.lines().last().unwrap();
-        let hash = hash.strip_prefix("companion_hash ").unwrap().to_string();
-        Self {
-            folder,
-            module: module.to_string(),
-            hash,
-        }
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.folder.path("lib").join(name)
-    }
-
-    fn companion_path(&self) -> PathBuf {
-        self.path(&format!("{}.kenlib", self.module))
-    }
-
-    fn archive_path(&self) -> PathBuf {
-        self.path(&format!("lib{}.a", self.module))
-    }
-
-    fn pinned(&self) -> (PathBuf, String) {
-        (self.companion_path(), self.hash.clone())
-    }
-
-    fn companion(&self) -> Companion {
-        Companion::read(&std::fs::read(self.companion_path()).unwrap())
-    }
-
-    /// Replaces the companion, and what the request expects with it.
-    fn rewrite(&mut self, companion: &Companion) {
-        let octets = companion.octets();
-        std::fs::write(self.companion_path(), &octets).unwrap();
-        self.hash = hexadecimal(&Sha256::digest(&octets[..octets.len() - 32]));
-    }
-}
-
-fn hexadecimal(octets: &[u8]) -> String {
-    octets.iter().map(|octet| format!("{octet:02x}")).collect()
-}
-
-/// The program linked with its libraries and the program compiled with their
-/// sources answer `expected`, one line for each argument.
-#[track_caller]
-fn both_answer(
-    libraries: &[(&str, &str, &[&str])],
-    modules: &[(&str, &str)],
-    program: &str,
-    rows: &[(&[&str], &str)],
-) -> (Folder, Vec<Library>) {
-    let built = libraries
-        .iter()
-        .map(|(module, text, exports)| Library::new(module, text, exports, modules))
-        .collect::<Vec<_>>();
-    let pins = built.iter().map(Library::pinned).collect::<Vec<_>>();
-    // The program's catalog does not have the libraries.
-    let separate = Folder::new(modules);
-    let output = separate.build(program, &pins);
-    assert!(output.status.success(), "separate: {output:?}");
-
-    let mut sources = modules.to_vec();
-    sources.extend(libraries.iter().map(|(module, text, _)| (*module, *text)));
-    let single = Folder::new(&sources);
-    let output = single.build(program, &[]);
-    assert!(output.status.success(), "single graph: {output:?}");
-
-    for (arguments, expected) in rows {
-        for (name, folder) in [("separate", &separate), ("single graph", &single)] {
-            let run = folder.run(arguments);
-            assert!(run.status.success(), "{name}, {arguments:?}: {run:?}");
-            let answers = String::from_utf8(run.stdout).unwrap();
-            assert_eq!(&answers, expected, "{name}, {arguments:?}");
-        }
-    }
-    (separate, built)
-}
-
-/// The names that an object defines and those that it leaves undefined.
-fn symbols(octets: &[u8]) -> (Vec<String>, Vec<String>) {
-    let object = object::File::parse(octets).unwrap();
-    let names = |undefined: bool| {
-        object
-            .symbols()
-            .filter(|symbol| symbol.is_undefined() == undefined)
-            .map(|symbol| symbol.name().unwrap().to_string())
-            .collect()
-    };
-    (names(false), names(true))
-}
-
-fn object_of(folder: &Folder) -> PathBuf {
-    let mut objects = std::fs::read_dir(folder.path("out"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|end| end == "o"));
-    let object = objects.next().unwrap();
-    assert!(objects.next().is_none(), "one object");
-    object
-}
-
-fn support_archive() -> PathBuf {
-    std::env::var_os("KEN_RUNTIME_SUPPORT_STATICLIB")
-        .map(PathBuf::from)
-        .expect("scripts/ken-cargo and CI name the support archive")
-}
-
-/// The program's object linked again, with a C function in place of the library:
-/// `declarations`, and a body that answers through `result`. `archive` may define
-/// what they name.
-fn linked_with(
-    folder: &Folder,
-    native_name: &str,
-    declarations: &str,
-    body: &str,
-    archive: Option<PathBuf>,
-) -> PathBuf {
-    let stub = std::fs::read_dir(folder.path("out"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.extension().is_some_and(|end| end == "c"))
-        .unwrap();
-    let source = folder.path("control.c");
-    std::fs::write(
-        &source,
-        format!(
-            "#include <stdint.h>\n#include <unistd.h>\n{declarations}\n\
-             uint64_t {native_name}(const void *services, const uint64_t *args, uint64_t *result) \
-             {{\n{body}\n}}\n"
-        ),
-    )
-    .unwrap();
-    let program = folder.path("control");
-    let linked = Command::new("cc")
-        .arg("-Wl,--gc-sections")
-        .args([object_of(folder), stub, source])
-        .args(archive)
-        .arg(support_archive())
-        .args(["-ldl", "-lpthread", "-lm", "-o"])
-        .arg(&program)
-        .output()
-        .unwrap();
-    assert!(linked.status.success(), "{linked:?}");
-    program
-}
 
 /// AC-1. `f` stands only in the archive, and its answer is what the program returns.
 #[test]
@@ -655,7 +379,7 @@ fn an_export_is_a_name_of_its_library_in_the_resolution_report() {
     let built = Library::new("L", SUCCESSOR, &["f"], &[]);
     let (companion, hash) = built.pinned();
     let folder = Folder::new(&[]);
-    let text = format!("{HEAD}{CALLS_F}\n{MAIN}");
+    let text = whole_program(CALLS_F);
     for program in ["main.ken", "catalog/packages/Some/Main.ken"] {
         folder.write(program, &text);
         let report = folder.path(&format!("{}.json", program.replace('/', "-")));
@@ -741,139 +465,6 @@ fn the_trust_report_keeps_the_lanes_apart() {
     let single = Folder::new(&[("L", SUCCESSOR)]);
     assert!(single.build(program, &[]).status.success());
     assert!(!single.path("out/library-trust.txt").exists());
-}
-
-/// The companion file by the text of section 2.2 alone, so that a row can change one
-/// field and nothing else.
-#[derive(Clone)]
-struct Companion {
-    /// Everything before the export table.
-    head: Vec<u8>,
-    exports: Vec<Export>,
-    archive_digest: Vec<u8>,
-    runtime_support_abi: String,
-    target_abi: Vec<u8>,
-    imports: Vec<String>,
-    /// Everything after the import set.
-    tail: Vec<u8>,
-}
-
-#[derive(Clone)]
-struct Export {
-    symbol: Vec<u8>,
-    shape: Vec<String>,
-    native_name: String,
-    saved_export_digest: Vec<u8>,
-    /// `None` leaves the field out.
-    fixity: Option<(String, u64)>,
-}
-
-struct Reader<'a>(&'a [u8]);
-
-impl<'a> Reader<'a> {
-    fn raw(&mut self, count: usize) -> &'a [u8] {
-        let (taken, rest) = self.0.split_at(count);
-        self.0 = rest;
-        taken
-    }
-
-    fn number(&mut self) -> usize {
-        u64::from_be_bytes(self.raw(8).try_into().unwrap()) as usize
-    }
-
-    fn text(&mut self) -> String {
-        let count = self.number();
-        String::from_utf8(self.raw(count).to_vec()).unwrap()
-    }
-
-    /// The octets that `read` goes over.
-    fn over(&mut self, read: impl FnOnce(&mut Self)) -> Vec<u8> {
-        let start = self.0;
-        read(self);
-        start[..start.len() - self.0.len()].to_vec()
-    }
-
-    fn symbol(&mut self) -> Vec<u8> {
-        self.over(|reader| {
-            (reader.text(), reader.text());
-            (0..reader.number()).for_each(|_| drop(reader.text()));
-        })
-    }
-}
-
-fn put(out: &mut Vec<u8>, text: &str) {
-    out.extend((text.len() as u64).to_be_bytes());
-    out.extend(text.as_bytes());
-}
-
-impl Companion {
-    fn read(file: &[u8]) -> Self {
-        let mut reader = Reader(&file[..file.len() - 32]);
-        let head = reader.over(|reader| {
-            (reader.text(), reader.number(), reader.text(), reader.text());
-            reader.symbol();
-            (reader.number(), reader.number(), reader.text());
-        });
-        let exports = (0..reader.number())
-            .map(|_| Export {
-                symbol: reader.symbol(),
-                shape: (0..=reader.number()).map(|_| reader.text()).collect(),
-                native_name: reader.text(),
-                saved_export_digest: reader.raw(32).to_vec(),
-                fixity: Some((reader.text(), reader.number() as u64)),
-            })
-            .collect();
-        Self {
-            head,
-            exports,
-            archive_digest: reader.raw(32).to_vec(),
-            runtime_support_abi: reader.text(),
-            target_abi: reader.raw(32).to_vec(),
-            imports: (0..reader.number()).map(|_| reader.text()).collect(),
-            tail: reader.0.to_vec(),
-        }
-    }
-
-    fn octets(&self) -> Vec<u8> {
-        let mut out = self.head.clone();
-        out.extend((self.exports.len() as u64).to_be_bytes());
-        for export in &self.exports {
-            out.extend(&export.symbol);
-            out.extend((export.shape.len() as u64 - 1).to_be_bytes());
-            export.shape.iter().for_each(|ty| put(&mut out, ty));
-            put(&mut out, &export.native_name);
-            out.extend(&export.saved_export_digest);
-            if let Some((word, precedence)) = &export.fixity {
-                put(&mut out, word);
-                out.extend(precedence.to_be_bytes());
-            }
-        }
-        out.extend(&self.archive_digest);
-        put(&mut out, &self.runtime_support_abi);
-        out.extend(&self.target_abi);
-        out.extend((self.imports.len() as u64).to_be_bytes());
-        self.imports.iter().for_each(|name| put(&mut out, name));
-        out.extend(&self.tail);
-        let hash = Sha256::digest(&out);
-        out.extend(hash);
-        out
-    }
-}
-
-const CALLS_F: &str = "import L (f)\n\nfn answer (n : Int) : Int = f n\n";
-
-/// A program that calls `f` of `library` is refused with every one of `parts`, before
-/// anything is linked.
-#[track_caller]
-fn refused(library: &Library, parts: &[&str]) {
-    let folder = Folder::new(&[]);
-    let output = folder.build(CALLS_F, &[library.pinned()]);
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert_eq!(output.status.code(), Some(1), "{error}");
-    for part in ["E0093"].iter().chain(parts) {
-        assert!(error.contains(part), "{part}: {error}");
-    }
-    assert!(!folder.path("out").exists());
 }
 
 fn library() -> Library {
@@ -977,16 +568,16 @@ pub fn f (n : Int) : Int = kept n trusted
     // The file of a function that a conforming build does not export.
     let mut listed = library();
     let folder = Folder::new(&[]);
-    folder.write("save.ken", "pub fn f (xs : List Int) : Int = (0 : Int)\n");
+    folder.write("save.ken", "pub fn f (x : Float) : Int = (0 : Int)\n");
     let saved = saved_export(&folder.path("save.ken"), "f");
     std::fs::write(listed.path("L.f.kenexport"), &saved).unwrap();
     let mut companion = listed.companion();
     companion.exports[0].saved_export_digest = Sha256::digest(&saved).to_vec();
-    companion.exports[0].shape = ["List Int", "Int"].map(String::from).to_vec();
+    companion.exports[0].shape = ["Float", "Int"].map(String::from).to_vec();
     listed.rewrite(&companion);
     refused(
         &listed,
-        &["unsupported export shape", "neither an Int nor a Bool"],
+        &["unsupported export shape", "argument 1 is of type Float"],
     );
 
     // The right function under another shape and under another name.
@@ -997,7 +588,7 @@ pub fn f (n : Int) : Int = kept n trusted
     refused(&other, &["shape mismatch", "another shape"]);
     let mut other = library();
     let mut companion = other.companion();
-    companion.exports[0].native_name = format!("ken_lib_v0_{}", "0".repeat(64));
+    companion.exports[0].native_name = format!("ken_lib_v1_{}", "0".repeat(64));
     other.rewrite(&companion);
     refused(&other, &["export binding"]);
 }
@@ -1115,7 +706,7 @@ fn answer (n : Int) : Int = n <-> (5 : Int) <-> (3 : Int)
     let (built, its_hash) = (library.companion(), library.hash.clone());
     assert_eq!(built.exports[0].fixity, Some(("infixr".to_string(), 5)));
     let end_of_version = 8 + "KenNativeLibraryCompanion".len() + 8;
-    assert_eq!(built.head[end_of_version - 1], 1);
+    assert_eq!(built.head[end_of_version - 1], 2);
 
     let mut with = |version: u8, fixity: Option<(&str, u64)>, expects_the_old: bool| {
         let mut companion = built.clone();
@@ -1133,10 +724,11 @@ fn answer (n : Int) : Int = n <-> (5 : Int) <-> (3 : Int)
         // As every library before this field was written.
         (0, None, false, "invalid companion"),
         (0, Some(("infixr", 5)), false, "invalid companion"),
-        (1, None, false, "invalid companion"),
-        (1, Some(("infixr", 10)), false, "invalid companion"),
-        (1, Some(("infixx", 5)), false, "invalid companion"),
-        (1, Some(("infixl", 5)), true, "companion mismatch"),
+        (1, Some(("infixr", 5)), false, "invalid companion"),
+        (2, None, false, "invalid companion"),
+        (2, Some(("infixr", 10)), false, "invalid companion"),
+        (2, Some(("infixx", 5)), false, "invalid companion"),
+        (2, Some(("infixl", 5)), true, "companion mismatch"),
     ] {
         let (folder, output) = with(version, fixity, expects_the_old);
         let error = String::from_utf8(output.stderr).unwrap();
@@ -1146,27 +738,12 @@ fn answer (n : Int) : Int = n <-> (5 : Int) <-> (3 : Int)
     }
 
     for (fixity, answer) in [(("infixr", 5), "8\n"), (("infixl", 5), "2\n")] {
-        let (folder, output) = with(1, Some(fixity), false);
+        let (folder, output) = with(2, Some(fixity), false);
         assert!(output.status.success(), "{output:?}");
         assert_eq!(folder.run(&["10"]).stdout, answer.as_bytes(), "{fixity:?}");
     }
 }
 
-fn saved_export(source: &Path, name: &str) -> Vec<u8> {
-    let text = std::fs::read_to_string(source).unwrap();
-    let name = name.to_string();
-    // The stack that the `ken` tool elaborates on.
-    std::thread::Builder::new()
-        .stack_size(256 * 1024 * 1024)
-        .spawn(move || {
-            let mut env = ken_elaborator::ElabEnv::new().unwrap();
-            env.elaborate_file(&text).unwrap();
-            ken_elaborator::saved_export::write_saved_export(&env, env.globals[&name]).unwrap()
-        })
-        .unwrap()
-        .join()
-        .unwrap()
-}
 
 #[test]
 fn a_request_that_is_not_complete_is_refused() {

@@ -3432,6 +3432,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         assumptions: BTreeSet::new(),
         unsupported: Vec::new(),
         process_object: process_mode,
+        library_object: matches!(root, RootAdapter::Library(_)),
         process_symbols: process_symbols.clone(),
         binder_ih_fields: binder_ih_fields.clone(),
         sealed_binder_field_trap: None,

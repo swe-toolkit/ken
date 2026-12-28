@@ -80,28 +80,30 @@ pub type ConstructorDigests = BTreeMap<RuntimeSymbol, [u8; 32]>;
 
 pub type LibraryFunctions = BTreeMap<String, LibraryExportShape>;
 
-/// The types that cross the boundary of a library.
+/// How a value crosses the boundary of a library
+/// (`49-library-artifact-contract.md` section 4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LibraryScalar {
+pub enum LibraryCarrier {
+    /// The tag and the payload of a native `Int`.
     Int,
     Bool,
+    /// The value's boundary word in the caller's activation.
+    Word,
 }
 
-impl LibraryScalar {
-    /// The type's spelling in the contract's encodings.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Int => "Int",
-            Self::Bool => "Bool",
-        }
-    }
+/// A type that crosses the boundary of a library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LibraryType {
+    /// Its string of section 3.1, from which the native name is made.
+    pub name: String,
+    pub carrier: LibraryCarrier,
 }
 
 /// `arguments` is not empty: the driver refuses a constant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LibraryExportShape {
-    pub arguments: Vec<LibraryScalar>,
-    pub result: LibraryScalar,
+    pub arguments: Vec<LibraryType>,
+    pub result: LibraryType,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

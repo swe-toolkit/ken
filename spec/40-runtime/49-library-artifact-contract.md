@@ -256,7 +256,7 @@ prelude types below refer to checked identities, not to spellings.
 | A class, at any step of unfolding | Refused. |
 | The prelude's `ExitCode` | Refused; one of its forms is only read at the end of a program. |
 | A pair with a proof second part, including `Char` | Admitted as its first part if that part is admitted. |
-| Any other pair | Admitted if each part is admitted or a proof and they are not both proofs. |
+| Any other pair | Admitted if each part is admitted or a proof and they are not both proofs. A pair reached by unfolding a name that is applied to arguments is refused in this profile. |
 | A fully applied data family | Admitted if the family is admitted and each type argument is admitted. |
 | No preceding rule applies after unfolding | Refused. This includes functions, types, propositions, `Float`, signed fixed widths, `Cap`, quotients, and stuck types. |
 

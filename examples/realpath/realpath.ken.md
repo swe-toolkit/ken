@@ -981,10 +981,10 @@ last one:
 
 ## Authoring findings
 
-- **The tool does not build natively.** `ken native-build` stopped after 174 s, on a
-  loaded machine and with a compiler that was not optimized, with `a carried
-  recursive hypothesis is an eliminated value, not a callable, so it takes no
-  arguments, but the call provides 1`.
+- **The tool builds natively, and the build is slow.** `ken native-build` took
+  5 minutes 27 s on a loaded machine, beside another build. The native tool agreed
+  with `ken run` in 26 of 26 comparisons: 13 calls, with standard output normal and
+  full.
 - **The checking dominates.** A run took 5 s of processor time with an optimized
   `ken`, nearly all of it before `main` starts. A path costs about 0.01 s, and a
   chain of 300 links 3 s.

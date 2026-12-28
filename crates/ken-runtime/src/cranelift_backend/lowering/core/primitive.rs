@@ -328,7 +328,9 @@ impl<'a> Lowering<'a> {
         }
 
         // The table decides what a library gives, never the form of a name.
-        if let Some(answer) = self.lower_library_call(builder, &primitive.symbol, &lowered_args)? {
+        if let Some(answer) =
+            self.lower_library_call(builder, static_origin, &primitive.symbol, &lowered_args)?
+        {
             return Ok(answer);
         }
         let native = NativePrimitive::from_symbol(&primitive.symbol);

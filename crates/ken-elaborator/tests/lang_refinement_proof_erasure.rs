@@ -632,12 +632,13 @@ fn relevant_sigma_second_projection_from_a_checked_variable_keeps_its_field() {
 }
 
 #[test]
-fn sigma_alias_does_not_gain_structural_projection_admission() {
-    // Durable invariant (46 §4, 47 §1). MEASURED: a kernel-checked Sigma
-    // alias remains outside the exact-head projection admission even though
-    // the kernel can unfold it to a Sigma. CLAIMED: no unchecked unfolding
-    // extends this native projection route. THE GAP: the checked package
-    // must carry the alias-typed declaration's real canonical type.
+fn a_sigma_behind_a_bare_name_projects_by_its_delivered_body_only() {
+    // Durable invariant (46 §1.2 and §4, 47 §1). MEASURED: the second part of
+    // a pair whose type is a kernel-checked name of a Sigma gives Int 8, as it
+    // does for the type written out; the same package without the declaration
+    // of that name refuses the projection. CLAIMED: no unchecked unfolding
+    // extends this native projection route. THE GAP: the checked package must
+    // carry the alias-typed declaration's real canonical type.
     let mut elaborated = ElabEnv::new().expect("prelude admits");
     let int_id = elaborated.globals["Int"];
     let int_ty = Term::const_(int_id, vec![]);
@@ -666,32 +667,45 @@ fn sigma_alias_does_not_gain_structural_projection_admission() {
     let projected = Term::proj2(Term::const_(pair_id, vec![]));
     let projected_id = declare_def(&mut elaborated.env, vec![], int_ty, projected)
         .expect("kernel checks alias projection");
-    let package = package(
-        &elaborated.env,
-        &[
-            (int_id, "Int"),
-            (hole, "proof"),
-            (sigma_alias, "AliasSigma"),
-            (pair_id, "alias_pair"),
-            (projected_id, "alias_second"),
-        ],
-        &[pair_id, projected_id],
-    );
     let target = sym("alias_second");
-    let selection = CheckedCoreBodyViewSelection {
-        package_identity: package.header.package_identity.clone(),
-        package_core_semantic_hash: package.core_semantic_hash,
-        package_artifact_hash: package.artifact_hash,
-        target_symbol: target.clone(),
-        reachable_declarations: BTreeSet::from([target.clone(), sym("alias_pair")]),
-        external_symbols: BTreeSet::new(),
-        dependency_semantic_hashes: BTreeMap::new(),
-    };
-    assert!(matches!(
-        checked_core_declaration_body_view(&package, &selection, &target),
-        Err(CheckedCoreBodyViewError::UnsupportedRecordProjectionShape { symbol, .. })
-            if symbol == target
-    ));
+    for (bodies, delivered) in [
+        (&[sigma_alias, pair_id, projected_id][..], true),
+        (&[pair_id, projected_id], false),
+    ] {
+        let package = package(
+            &elaborated.env,
+            &[
+                (int_id, "Int"),
+                (hole, "proof"),
+                (sigma_alias, "AliasSigma"),
+                (pair_id, "alias_pair"),
+                (projected_id, "alias_second"),
+            ],
+            bodies,
+        );
+        if delivered {
+            let reached = [target.clone(), sym("alias_pair")];
+            assert_eq!(
+                observed(&native_body(&package, &target, &reached)),
+                RuntimeObservation::Returned(RuntimeGroundValue::Int(8.into()))
+            );
+            continue;
+        }
+        let selection = CheckedCoreBodyViewSelection {
+            package_identity: package.header.package_identity.clone(),
+            package_core_semantic_hash: package.core_semantic_hash,
+            package_artifact_hash: package.artifact_hash,
+            target_symbol: target.clone(),
+            reachable_declarations: BTreeSet::from([target.clone(), sym("alias_pair")]),
+            external_symbols: BTreeSet::new(),
+            dependency_semantic_hashes: BTreeMap::new(),
+        };
+        assert!(matches!(
+            checked_core_declaration_body_view(&package, &selection, &target),
+            Err(CheckedCoreBodyViewError::UnsupportedRecordProjectionShape { symbol, .. })
+                if symbol == target
+        ));
+    }
 }
 
 #[test]

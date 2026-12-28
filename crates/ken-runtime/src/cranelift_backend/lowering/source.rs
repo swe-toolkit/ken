@@ -4915,7 +4915,7 @@ eliminated_origin: static_origin,
         // The whole case set must be process-input family: a runtime class test
         // alone would wrongly demand borrowed identities of unrelated source
         // constructors, which is why this is decided from the cases.
-        let admits_borrowed = self.process_object
+        let admits_borrowed = (self.process_object || self.library_object)
             && borrowed_lane == crate::BorrowedLaneAdmission::ByCaseFamily
             && descriptors
                 .iter()

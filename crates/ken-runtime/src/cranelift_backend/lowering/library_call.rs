@@ -16,10 +16,10 @@ use cranelift_module::{FuncId, Linkage, Module};
 
 use super::{
     backend_module, unsupported, CraneliftBackendError, Lowered, Lowering, LoweringCause,
-    LoweringOperand,
+    LoweringOperand, StaticOriginId,
 };
 use crate::cranelift_backend::surface::define_native_function;
-use crate::{LibraryExportShape, LibraryFunctions, LibraryScalar};
+use crate::{LibraryCarrier, LibraryExportShape, LibraryFunctions, LibraryType};
 
 const CARRIER_BYTES: i32 = 16;
 const CARRIER_WORD1: i32 = 8;
@@ -139,9 +139,11 @@ fn define_library_call<M: Module>(
 
 impl Lowering<'_> {
     /// The answer of the library function `name`, or `None` if no library gives it.
+    /// `origin` is the call's own; argument *i* is its child *i*.
     pub(super) fn lower_library_call(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
+        origin: StaticOriginId,
         name: &str,
         operands: &[LoweringOperand],
     ) -> Result<Option<LoweringOperand>, CraneliftBackendError> {
@@ -167,8 +169,11 @@ impl Lowering<'_> {
             )
         })?;
         let mut arguments = vec![services];
-        for (operand, scalar) in operands.iter().zip(&call.shape.arguments) {
-            arguments.extend(self.library_carrier(builder, operand, *scalar)?);
+        for (position, (operand, ty)) in operands.iter().zip(&call.shape.arguments).enumerate() {
+            let origin = self
+                .static_transition_plan
+                .child_static_origin(origin, position)?;
+            arguments.extend(self.library_carrier(builder, origin, operand, ty)?);
         }
         let output = self
             .function_local
@@ -182,20 +187,21 @@ impl Lowering<'_> {
         let word0 = builder.ins().stack_load(types::I64, output, 0);
         let word1 = builder.ins().stack_load(types::I64, output, CARRIER_WORD1);
         self.function_local.scratch.end(output);
-        let answer = self.checked_carrier(builder, word0, word1, call.shape.result);
-        Ok(Some(LoweringOperand::Specialized(answer)))
+        let carrier = call.shape.result.carrier;
+        Ok(Some(self.checked_carrier(builder, word0, word1, carrier)))
     }
 
-    /// The two words of an operand.
+    /// The two words of the operand that is evaluated at `origin`.
     fn library_carrier(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
+        origin: StaticOriginId,
         operand: &LoweringOperand,
-        scalar: LibraryScalar,
+        ty: &LibraryType,
     ) -> Result<[cranelift_codegen::ir::Value; 2], CraneliftBackendError> {
         let value = match operand {
             LoweringOperand::Carried(word) => {
-                return self.carrier_of_word(builder, *word, scalar);
+                return self.carrier_of_word(builder, *word, ty.carrier);
             }
             LoweringOperand::Specialized(value) => value,
             LoweringOperand::Residual(_) => {
@@ -204,17 +210,21 @@ impl Lowering<'_> {
                 });
             }
         };
-        match (scalar, value) {
-            (LibraryScalar::Int, Lowered::Int { value, known }) => {
+        match (ty.carrier, value) {
+            (LibraryCarrier::Int, Lowered::Int { value, known }) => {
                 Ok([self.native_int_tag(builder, *value, *known)?, *value])
             }
-            (LibraryScalar::Bool, Lowered::Bool { value, .. }) => {
+            (LibraryCarrier::Bool, Lowered::Bool { value, .. }) => {
                 Ok([*value, builder.ins().iconst(types::I64, 0)])
+            }
+            (LibraryCarrier::Word, value) => {
+                let word = self.transfer_into_carrier(builder, origin, value)?;
+                self.carrier_of_word(builder, word, ty.carrier)
             }
             _ => Err(unsupported(
                 LoweringCause::Fragment,
                 "LibraryCall",
-                format!("an argument is not lowered as {}", scalar.as_str()),
+                format!("an argument is not lowered as {}", ty.name),
             )),
         }
     }

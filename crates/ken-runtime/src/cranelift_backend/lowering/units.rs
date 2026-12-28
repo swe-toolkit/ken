@@ -10387,7 +10387,7 @@ pub(super) fn define_root_adapter<M: Module>(
             core::RootAdapter::Library(shape) => {
                 let ingress = library_export::load_ingress(&mut builder, pointer_type, ingress);
                 inputs = compiler.library_arguments(&mut builder, ingress.arguments, shape)?;
-                Some((ingress.result, shape.result))
+                Some((ingress.result, shape.result.carrier))
             }
             core::RootAdapter::Value { .. } | core::RootAdapter::Process(_) => None,
         };
@@ -10405,8 +10405,8 @@ pub(super) fn define_root_adapter<M: Module>(
             ));
         };
         let public_result = match (adapter, library_result) {
-            (_, Some((target, scalar))) => {
-                compiler.store_library_result(&mut builder, result, scalar, target)?;
+            (_, Some((target, carrier))) => {
+                compiler.store_library_result(&mut builder, result, carrier, target)?;
                 builder.ins().iconst(types::I64, 0)
             }
             (core::RootAdapter::Value { public_scalar: true }, None) => {

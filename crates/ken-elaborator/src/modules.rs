@@ -150,6 +150,9 @@ pub struct ModuleState {
     /// Whether the catalog-root selection has been made, including empty
     /// roots selected by the isolated-source route.
     catalog_roots_selected: bool,
+    /// In-memory unit → the public names of its root. Nothing imports them; a library
+    /// that is built from such a source lists its types from them.
+    root_export_ids: BTreeMap<u64, HashMap<String, ken_kernel::GlobalId>>,
     /// The first declaration number after the prelude.
     pub(crate) prelude_numbers: u32,
     /// File unit → its first declaration number and the first one after it. The
@@ -256,6 +259,22 @@ impl ModuleState {
         self.root_scope = self.fresh_root_scope();
     }
 
+    pub(crate) fn forget_root_exports(&mut self) {
+        self.root_export_ids.clear();
+    }
+
+    /// The public names of a loaded file unit, or of the first source since the prelude.
+    pub(crate) fn public_ids(
+        &self,
+        module: Option<&str>,
+    ) -> impl Iterator<Item = (&String, &ken_kernel::GlobalId)> {
+        let ids = match module {
+            Some(module) => self.file_export_ids.get(module).and_then(|m| m.get(module)),
+            None => self.root_export_ids.values().next(),
+        };
+        ids.into_iter().flatten()
+    }
+
     pub(crate) fn source_name_for_report(&self, id: ken_kernel::GlobalId) -> Option<&str> {
         self.source_names_by_id.get(&id).map(String::as_str)
     }
@@ -291,6 +310,9 @@ impl ModuleState {
             });
             !modules.is_empty()
         });
+        for ids in self.root_export_ids.values_mut() {
+            ids.retain(|_, id| !removed.contains(id));
+        }
         for provenance in self.export_provenance.values_mut() {
             provenance.member_ids.retain(|_, ids| {
                 ids.retain(|_, id| !removed.contains(id));
@@ -3073,15 +3095,27 @@ fn elaborate_unit(
     })
 }
 
+/// A data type or a constructor that a library makes public.
+pub(crate) struct PublicType {
+    pub(crate) name: String,
+    pub(crate) id: ken_kernel::GlobalId,
+    pub(crate) family: ken_kernel::GlobalId,
+    /// All constructors of `family` by the names that its source gives them. Which of
+    /// them a program may name is decided by the unit's public names.
+    pub(crate) constructors: HashMap<String, ken_kernel::GlobalId>,
+}
+
 /// Put a separately compiled library in the place of the file unit `module`. Its
 /// exports are the unit's public names; an import finds a loaded unit and looks for
 /// no source. `exports` are checked declarations of `elab` with the fixities that an
-/// import from source brings along (`33 §6`), and `results` stands for all
+/// import from source brings along (`33 §6`), `types` what else an import can name, and
+/// `results` stands for all
 /// declarations of the library, by which a report knows whose they are.
 pub(crate) fn install_library_unit(
     elab: &mut ElabEnv,
     module: &str,
     exports: &[(String, ken_kernel::GlobalId, crate::ast::Fixity)],
+    types: &[PublicType],
     results: Vec<crate::elab::ElabResult>,
 ) -> Result<(), ElabError> {
     let owner = ModuleUnitOwner::File(module.to_string());
@@ -3108,6 +3142,20 @@ pub(crate) fn install_library_unit(
             .insert(*id, crate::effects::RowType::empty());
         table.insert(name.clone(), canonical);
         ids.insert(name.clone(), *id);
+    }
+    for PublicType {
+        name,
+        id,
+        family,
+        constructors,
+    } in types
+    {
+        let canonical = format!("{module}.{name}");
+        elab.globals.insert(canonical.clone(), *id);
+        table.insert(name.clone(), canonical);
+        ids.insert(name.clone(), *id);
+        let members = &mut elab.module_state.constructor_members;
+        members.insert(*family, constructors.clone());
     }
     let member_ids: ProviderExportIds = HashMap::from([(module.to_string(), ids)]);
     let scope = elab.module_state.fresh_root_scope();
@@ -7561,7 +7609,7 @@ pub fn expand_and_elaborate(
     // In-memory root exports are not a named module interface, but any
     // forward local selected for export still owes checked-ID reconciliation
     // before this persistent scope is reused by the next source call.
-    checked_export_ids(&mut scope, &root_exports, &elab.globals)?;
+    let root_export_ids = checked_export_ids(&mut scope, &root_exports, &elab.globals)?;
     // Root exports are not a named public interface. Keep imported scope
     // bindings across calls, but not this call's export-ID collision ledger.
     scope.exported_ids.clear();
@@ -7594,8 +7642,9 @@ pub fn expand_and_elaborate(
     elab.module_state.root_scope = scope;
     elab.module_state.package_definitions = unit_definitions;
     elab.module_state.record_module_paths(local_modules, &owner);
-    if matches!(owner, ModuleUnitOwner::InMemory(_)) {
+    if let ModuleUnitOwner::InMemory(unit) = owner {
         elab.module_state.next_in_memory_unit += 1;
+        elab.module_state.root_export_ids.insert(unit, root_export_ids);
     }
     Ok(results)
 }

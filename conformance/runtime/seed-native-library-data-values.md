@@ -2,23 +2,31 @@
 
 Format: `../README.md`.
 Spec: Chapter 49 §§2–7.4 and Chapter 47 §1 at exact text tip
-`07905719c872c5770be5e39e0c7ea685baa2c1ab`.
+`9498fcf143a2f5134b51ab06efc2962692301097`.
 
 ## Scope and evidence boundary
 
-This seed covers Chapter 49 §7.4 data values, §4.2 erasure, the `Float`
-shape and version refusals, constructor identity and order, canonical type
-and companion inputs, and native-name scheme 1. The companion version is 2;
-it selects `ken-library-static-v1`. Versions 0 and 1 are refused. The
-saved-export format remains v0.
+This seed covers Chapter 49 §7.4 data values, §4.1 applied-pair shape
+refusal, §4.2 erasure, the `Float` shape and version refusals, constructor
+identity and order, canonical type and companion inputs, and native-name
+scheme 1. The companion version is 2; it selects `ken-library-static-v1`.
+Versions 0 and 1 are refused. The saved-export format remains v0.
 
 The companion-version expectations follow the Architect's exact approved
-version-2 passages in `evt_6tv2n9r6bnjnm`. These are contract expectations,
-not execution results. CV ran no tests, build, or conformance runner.
+version-2 passages in `evt_6tv2n9r6bnjnm`. The applied-pair expectation
+follows ruling `evt_7ed7pfhr1dwc9`. These are contract expectations, not
+conformance-run results. CV ran no suite tests or official conformance runner.
+Focused `native-build` probes on
+runtime candidate `d6ae56079` refused applied `Two Int` and wrapped `Mine`
+with E0075; the bare `PairInt` and applied non-pair `Same Int` controls built.
+The ruling's `def Two (a : Type)` shorthand did not parse, so the seed uses a
+checked `const` type-level function instead. E0075 is not the profile-specific
+refusal and is not pinned by these cases.
 
-All accepted calls are compared with the corresponding single-graph build
-from source. Do not pin diagnostics, ABI details, or implementation behavior
-beyond the stated Chapter 49 observations.
+Value observations compare accepted calls with the corresponding
+single-graph build from source. Admission-only cases assert only the stated
+acceptance or refusal. Do not pin diagnostics, ABI details, or implementation
+behavior beyond the stated Chapter 49 observations.
 
 ## Version transition
 
@@ -318,16 +326,37 @@ beyond the stated Chapter 49 observations.
 
 - promise class: normative compatibility vector.
 - spec: §49 §3.1; §46 §1.3.
-- given: use `Vec Int 0` where `Nil`'s constructor target index contains
-  the literal `0` and the saved export has its literal-table entry. Supply
-  the independently computed type string whose reached declarations include
-  the constructor payload, with the literal represented by its saved symbol
-  and not as another declaration. Pair it with a companion whose type string
-  adds the literal as a separate declaration; refresh each hash and pin.
+- given: Define the text constant and indexed family, then export `f`:
+
+  ```ken
+  const plain : String = "plain"
+
+  pub data Mark (a : Type) : (s : String) → Type where {
+    Plain : (_ : a) -> Mark a plain;
+    Other : (s : String) -> (_ : Int) -> Mark a s
+  }
+
+  pub fn f (s : String) (m : Mark Bool s) : Int = (0 : Int)
+  ```
+
+  The saved export has a literal-table entry for `String "plain"`, and
+  `plain` is a reached declaration through the `Plain` constructor target.
+  The type string encodes `Bool` as the family type argument; the `String`
+  index value is omitted from the family-application encoding. Supply the
+  independently computed type string whose declaration set contains
+  `Mark`, its generated support family, the prelude `Int` and `String`
+  identities, and `plain`, but not the literal-table entry as an extra
+  declaration. Pair it with an otherwise identical companion whose
+  type string adds the literal symbol as an extra reached entry. Keep the
+  source, saved export, archive and provider semantic hash fixed; recompute
+  the companion hash and pin for each type string.
 - expect: accept the correctly computed shape. Refuse the literal-counted
   variant at step 4 as a type-shape mismatch.
-- why: literals occur in declaration payloads but are not declarations in
-  the type-shape reach count.
+- why: the source constant `plain` is a reached declaration, but its text
+  literal is a separate `String` literal-table entry, not another declaration
+  in the type-shape reach count. An `Int` literal in a term would not exercise
+  this table boundary. The provider semantic hash is held fixed; this case
+  does not test its sensitivity to text-constant values.
 
 ### runtime/native-library/data-values-type-shape-excludes-export-body
 
@@ -342,13 +371,40 @@ beyond the stated Chapter 49 observations.
 - why: the type-shape reach begins at the family, not at the exported
   function body.
 
+## Applied pair names
+
+### runtime/native-library/data-values-applied-pair-name-refused
+
+- promise class: durable invariant.
+- spec: §49 §§4.1, 6; §33 §1; §32 §3.
+- given: define transparent type-level constants
+  `const Two : (a : Type) → Type = λ a. (_ : a) × a` and
+  `const Same : (a : Type) → Type = λ a. a`, a bare alias
+  `def Mine = Two Int`, and a bare pair alias
+  `def PairInt = (_ : Int) × Int`. In separate v2 provider fixtures, export
+  functions with the same pair body `(n, n)` for `Two Int`, `Mine`, and
+  `PairInt`; also export `same (n : Int) : Same Int = n`. Keep all other
+  profile and ABI conditions valid. For consumer checks, supply corresponding
+  structurally valid, pinned v2 companion/archive/saved-export fixtures with
+  consistent hashes, symbols, and ABI bindings; the applied-name exports are
+  supplied as saved-export inputs, not emitted by the provider.
+- expect: both provider and consumer accept the `PairInt` and `Same Int`
+  controls. The provider refuses `Two Int` and `Mine` before emitting a
+  linkable library. The consumer refuses those applied-pair shapes at step 4
+  before linking. Do not pin a diagnostic code, message, or span.
+- why: the pair and its `Int` parts are unchanged; only the unfolding path
+  includes an applied name. `Mine` tests a bare wrapper around the applied
+  step, while `Same Int` shows that applied non-pair types remain admitted.
+  The separate proof-second row remains admitted.
+
 ## Provenance
 
 Clean-room provenance is first-party: the Steward's frame
-`docs/program/issues/SPEC-NATIVE-LIBRARY-DATA-VALUES.md`, the version-2 text
-at `07905719c872c5770be5e39e0c7ea685baa2c1ab` on approved fixity base
-`067b22652f76cbf4e900c7505a9760c878416cf0`, and Architect rulings
-`evt_6tv2n9r6bnjnm` and `evt_34w5wz2d3cph6`. Original seed commit
-`b6de816a03d86bc8e9802cdae9c6e8f758f5afd2` replays unchanged in `079`; this
-review adds the canonical-input cases. No external references, `local/refs`,
-or copyleft material were consulted.
+`docs/program/issues/SPEC-NATIVE-LIBRARY-DATA-VALUES.md`, version-2 text
+`07905719c872c5770be5e39e0c7ea685baa2c1ab` on approved fixity base
+`067b22652f76cbf4e900c7505a9760c878416cf0`, Architect rulings
+`evt_6tv2n9r6bnjnm`, `evt_34w5wz2d3cph6`, and `evt_7ed7pfhr1dwc9`, and
+applied-pair text tip `9498fcf143a2f5134b51ab06efc2962692301097`. Original
+seed commit `b6de816a03d86bc8e9802cdae9c6e8f758f5afd2` replays unchanged in
+`079`; this review adds canonical-input and applied-pair cases. No external
+references, `local/refs`, or copyleft material were consulted.
