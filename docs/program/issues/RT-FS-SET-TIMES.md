@@ -1,7 +1,7 @@
 ---
 id: RT-FS-SET-TIMES
 title: "A Ken program can read the times of a file and cannot set them: touch cannot be written, and no copy can keep its times"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
@@ -38,6 +38,12 @@ A Ken program sets the access time and the modification time of an entry, in
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
+## Ruling
+
+AC-0 is ruled in `evt_5af6z6knr8v6g`: `set_times` and `set_entry_times` with
+`FileTime.Unchanged`, `Now` and `At`, the write right, the root directory allowed.
+The rows and mutations of its section 4 count as part of AC-1, AC-2 and AC-4.
+
 ## Acceptance
 
 - **AC-0 (Architect), before code.** The form of the three wishes; the rights;
@@ -49,9 +55,12 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   set; one time before 1970.
 - **AC-2.** Rows in both lanes for a directory, a symbolic link to a file, a missing
   name, a parent that leads out of the grant, and the root directory.
-- **AC-3.** Setting to now gives a time between two readings of the wall clock around
-  the call. The row looks also at the arguments of the system call: the host's clock
-  sets the time, not the program's.
+- **AC-3.** Setting to now gives a time not before a `CLOCK_REALTIME_COARSE` reading
+  taken before the call and not after a `CLOCK_REALTIME` reading taken after it. The
+  row looks also at the arguments of the system call: they hold `UTIME_NOW`, so the
+  host's clock sets the time, not the program's. (Amended 2026-12-28: Linux stamps
+  files from its coarse clock, so a time can lie up to 2 ms before an ordinary
+  reading.)
 - **AC-4.** Mutations, each red in its row: the two times are swapped; a time to be
   left is set to zero; the nanoseconds are dropped.
 - **AC-5.** Text of spec 38 and seeds land with the code. The handoff names the
