@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-READLINK-LINK-TEXT
 title: "`readlink` is refused natively, while `realpath`, which shares its module, builds: reading the text of a link is called a carried recursive hypothesis"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1

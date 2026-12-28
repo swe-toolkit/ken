@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [APP-COREUTILS-SORT-KEYS-AND-MODES]
-blocks: []
+blocks: [APP-COREUTILS-SORT-OLD-FORMS]
 github: null
 origin: "Second part of the parity slot for sort (operator 2026-12-18, 2026-12-22). Steward-framed 2026-12-28; GNU 9.7 measured the same day."
 ---

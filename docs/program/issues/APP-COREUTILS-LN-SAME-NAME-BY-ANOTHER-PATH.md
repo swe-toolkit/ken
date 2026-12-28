@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LN-SAME-NAME-BY-ANOTHER-PATH
 title: "ln -sf with an absolute TARGET, or one through .., replaces a file with two names by a link to itself: the name loses its file, exit 0 and no message"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2

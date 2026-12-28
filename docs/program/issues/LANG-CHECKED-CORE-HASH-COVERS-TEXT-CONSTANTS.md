@@ -1,7 +1,7 @@
 ---
 id: LANG-CHECKED-CORE-HASH-COVERS-TEXT-CONSTANTS
-title: "Two packages that differ only in a text constant have one semantic hash, so two compiled libraries with different answers get the same native names"
-status: ready
+title: "Two packages that differ only in the value of a constant have one semantic hash, so two compiled libraries with different answers get the same native names"
+status: active
 owner: runtime
 size: S
 tier: T1
@@ -31,6 +31,15 @@ differs, and so do the native names that are made from it.
 - **An `Int` constant stands in the term itself** (46 §1.3), so it is covered.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
+
+## Ruling
+
+AC-0 is ruled in `evt_2qwzxehqfw0tj`. **The defect is wider than text:** octets, the
+fixed-width integers but `UInt8`, `Float`, `Float32` and `Decimal` are outside the
+term too, also in an imported module. The declaration of a literal gets its kind and
+its value. The package stays version 0 and the companion becomes version 3. A program
+that imports both libraries is refused before linking, since a module path can be
+claimed once; AC-2 is met by that refusal, with a row for both orders.
 
 ## Acceptance
 
