@@ -41,7 +41,9 @@
 //! CAPACITY_PHASE_DISPATCH` as part of this transport.
 
 use crate::cranelift_backend::surface::LoweringCause;
-use crate::native_int_clif::{NARROW_FITS, NARROW_NEGATIVE, NARROW_TOO_LARGE};
+use crate::native_int_clif::{
+    NARROW_FITS, NARROW_NEGATIVE, NARROW_TOO_LARGE, VIEW_LEN, VIEW_LIMBS, VIEW_SIGN,
+};
 use super::*;
 
 // `masked_reply_response_bytes` stays in the retained `core.rs` (a sibling
@@ -53,6 +55,25 @@ use super::core::masked_reply_response_bytes;
 // `effect_seat_group` submodule (moved verbatim below); resolved by its
 // own relative path, not inherited from `use super::*`.
 use effect_seat_group::EffectSeatGroupId;
+
+/// What stands in the one-limb table of an immediate carried `Int`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImmediateLimb {
+    /// The signed scalar, for a reader that refuses a negative integer unread.
+    Scalar,
+    /// The magnitude, as in the table of any other integer.
+    Magnitude,
+}
+
+/// Four words: `fits` is 1 for an `Int` of at most two limbs, and `negative`,
+/// `low` and `high` are its sign and magnitude. For a longer one all are 0.
+#[derive(Clone, Copy)]
+pub(super) struct TwoLimbInt {
+    pub(super) fits: cranelift_codegen::ir::Value,
+    pub(super) negative: cranelift_codegen::ir::Value,
+    pub(super) low: cranelift_codegen::ir::Value,
+    pub(super) high: cranelift_codegen::ir::Value,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MetadataPayload {
@@ -2010,14 +2031,15 @@ impl<'a> Lowering<'a> {
         Ok((value, Self::narrow_fits(builder, status)))
     }
 
-    /// `(value, status)`, where `status` is a `NARROW_*` constant and `value` is
-    /// 0 unless the status is `NARROW_FITS`.
-    fn read_carried_int_u64(
+    /// The `(sign, len, limbs)` of a carried exact `Int`, from either carried
+    /// representation, in the block where both decoders meet. The limbs may lie in
+    /// a slot of this function, which nothing else uses.
+    fn carried_int_parts(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         target: CarriedBoundaryWord,
-    ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError>
-    {
+        immediate_limb: ImmediateLimb,
+    ) -> Result<[cranelift_codegen::ir::Value; 3], CraneliftBackendError> {
         use cranelift_codegen::ir::condcodes::IntCC;
         let refs = self.carrier_refs()?;
         let boundary_arena = self.carrier_arena()?;
@@ -2053,16 +2075,22 @@ impl<'a> Lowering<'a> {
         let negative = builder.ins().icmp_imm(IntCC::SignedLessThan, scalar, 0);
         let immediate_sign = builder.ins().uextend(types::I64, negative);
         let immediate_len = builder.ins().iconst(types::I64, 1);
-        // ⭐ A one-limb table holding the scalar. An immediate's whole
-        // magnitude IS one limb, so giving it a table makes the merged rule
-        // read it exactly as it reads a persistent one — no second encoding,
-        // and no branch below that has to know which arm it came from.
+        // ⭐ A one-limb table for the immediate, so that the merged rule reads
+        // it exactly as it reads a persistent one — no second encoding, and no
+        // branch below that has to know which arm it came from.
+        let limb = match immediate_limb {
+            ImmediateLimb::Scalar => scalar,
+            ImmediateLimb::Magnitude => {
+                let opposite = builder.ins().ineg(scalar);
+                builder.ins().select(negative, opposite, scalar)
+            }
+        };
         let immediate_slot = builder.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             8,
             3,
         ));
-        builder.ins().stack_store(scalar, immediate_slot, 0);
+        builder.ins().stack_store(limb, immediate_slot, 0);
         let immediate_limbs = builder.ins().stack_addr(pointer_type, immediate_slot, 0);
         builder.ins().jump(
             narrowed,
@@ -2089,11 +2117,22 @@ impl<'a> Lowering<'a> {
             &[view_sign.into(), view_len.into(), view_limbs.into()],
         );
 
-        // ── the shared rule ──────────────────────────────────────────────
         builder.switch_to_block(narrowed);
-        let sign = builder.block_params(narrowed)[0];
-        let len = builder.block_params(narrowed)[1];
-        let limbs = builder.block_params(narrowed)[2];
+        let parts = builder.block_params(narrowed);
+        Ok([parts[0], parts[1], parts[2]])
+    }
+
+    /// `(value, status)`, where `status` is a `NARROW_*` constant and `value` is
+    /// 0 unless the status is `NARROW_FITS`.
+    fn read_carried_int_u64(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        target: CarriedBoundaryWord,
+    ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError>
+    {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let [sign, len, limbs] = self.carried_int_parts(builder, target, ImmediateLimb::Scalar)?;
+        // ── the shared rule ──────────────────────────────────────────────
         let non_negative = builder.ins().icmp_imm(IntCC::Equal, sign, 0);
         let one_limb = builder.ins().icmp_imm(IntCC::Equal, len, 1);
         let in_range = builder.ins().band(non_negative, one_limb);
@@ -2127,6 +2166,107 @@ impl<'a> Lowering<'a> {
         builder.switch_to_block(done);
         Ok((builder.block_params(done)[0], builder.block_params(done)[1]))
     }
+
+    /// An exact `Int` of at most two limbs, in either phase, for a host field that
+    /// takes sign and magnitude. Every field is 0 for a longer one.
+    ///
+    /// The integer is read where it lies: a carried one through the carrier's view,
+    /// a native one through the one decoder of native integers.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn read_two_limb_int(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        operand: &LoweringOperand,
+        site: &'static str,
+    ) -> Result<TwoLimbInt, CraneliftBackendError> {
+        let (value, known) = match operand {
+            LoweringOperand::Carried(word) => {
+                let parts = self.carried_int_parts(builder, *word, ImmediateLimb::Magnitude)?;
+                return Ok(Self::two_limbs(builder, parts));
+            }
+            LoweringOperand::Specialized(Lowered::Int { value, known }) => (*value, *known),
+            LoweringOperand::Specialized(_) => {
+                return Err(unsupported(
+                    LoweringCause::Fragment,
+                    "Effect",
+                    format!("{site} is not Int"),
+                ));
+            }
+            LoweringOperand::Residual(_) => {
+                return Err(CraneliftBackendError::ResidualRepresentationRequired { site });
+            }
+        };
+        let arena = self.function_local.native_int_arena.ok_or_else(|| {
+            unsupported(
+                LoweringCause::PlannerInvariant,
+                "Effect",
+                "a two-limb Int has no invocation arena",
+            )
+        })?;
+        let resolve = self.function_local.native_int_resolve.ok_or_else(|| {
+            unsupported(
+                LoweringCause::PlannerInvariant,
+                "Effect",
+                "a two-limb Int has no decoder",
+            )
+        })?;
+        let tag = self.native_int_tag(builder, value, known)?;
+        let pointer_type = builder.func.dfg.value_type(arena);
+        let slot = self.function_local.scratch.begin_view(builder);
+        let view = builder.ins().stack_addr(pointer_type, slot, 0);
+        let call = builder.ins().call(resolve, &[arena, tag, value, view]);
+        Self::require_i64(builder, builder.inst_results(call)[0], 0);
+        let sign = builder.ins().stack_load(types::I64, slot, VIEW_SIGN);
+        let len = builder.ins().stack_load(types::I64, slot, VIEW_LEN);
+        let limbs = builder.ins().stack_load(pointer_type, slot, VIEW_LIMBS);
+        let read = Self::two_limbs(builder, [sign, len, limbs]);
+        // The limb of a small integer lies in the view itself.
+        self.function_local.scratch.end(slot);
+        Ok(read)
+    }
+
+    /// The first limb is loaded only for a length of 1 or 2, and the second only
+    /// for 2: a table has no more limbs than its length says.
+    fn two_limbs(
+        builder: &mut FunctionBuilder<'_>,
+        [sign, len, limbs]: [cranelift_codegen::ir::Value; 3],
+    ) -> TwoLimbInt {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let first = builder.create_block();
+        let second = builder.create_block();
+        let done = builder.create_block();
+        for _ in 0..4 {
+            builder.append_block_param(done, types::I64);
+        }
+        let zero = builder.ins().iconst(types::I64, 0);
+        // The length is at least 1.
+        let fits = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, len, 2);
+        let longer = [zero.into(), zero.into(), zero.into(), zero.into()];
+        builder.ins().brif(fits, first, &[], done, &longer);
+
+        builder.switch_to_block(first);
+        let flags = MemFlags::trusted();
+        let low = builder.ins().load(types::I64, flags, limbs, 0);
+        let one = builder.ins().iconst(types::I64, 1);
+        let two_limbs = builder.ins().icmp_imm(IntCC::Equal, len, 2);
+        let short = [one.into(), sign.into(), low.into(), zero.into()];
+        builder.ins().brif(two_limbs, second, &[], done, &short);
+
+        builder.switch_to_block(second);
+        let high = builder.ins().load(types::I64, flags, limbs, 8);
+        let both = [one.into(), sign.into(), low.into(), high.into()];
+        builder.ins().jump(done, &both);
+
+        builder.switch_to_block(done);
+        let read = builder.block_params(done);
+        TwoLimbInt {
+            fits: read[0],
+            negative: read[1],
+            low: read[2],
+            high: read[3],
+        }
+    }
+
     pub(super) fn lower_dynamic_small_int(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -2146,7 +2286,6 @@ impl<'a> Lowering<'a> {
         builder: &mut FunctionBuilder<'_>,
         word: CarriedBoundaryWord,
     ) -> Result<Lowered, CraneliftBackendError> {
-        use crate::native_int_clif::{VIEW_LEN, VIEW_LIMBS, VIEW_SIGN};
         use cranelift_codegen::ir::condcodes::IntCC;
 
         let refs = self.carrier_refs()?;
