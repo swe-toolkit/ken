@@ -1,23 +1,29 @@
-//! RT-NATIVE-KEPT-FUNCTION-MATCH-ANSWERS-A-CHAR: a function that native code
-//! compiles once may hold a match on a value of the run that answers a `Char`, a
-//! record with a proof, or data with a pair in a field.
+//! RT-NATIVE-KEPT-FUNCTION-MATCH-ANSWERS-A-CHAR and
+//! RT-NATIVE-KEPT-FUNCTION-MATCH-ANSWERS-DATA-OVER-A-VALUE: a function that native
+//! code compiles once may hold a match on a value of the run that answers a `Char`,
+//! a record with a proof, data with a pair in a field, or data with any parameter,
+//! if its fields are such values.
 //!
-//! **Source.** `docs/program/issues/RT-NATIVE-KEPT-FUNCTION-MATCH-ANSWERS-A-CHAR.md`
-//! and the Architect's ruling `evt_3f33zrn7wfe64`: no spec section says which
-//! functions are compiled once. `spec/40-runtime/45-native-backend.md` section 4
+//! **Source.** The two packages in `docs/program/issues/` and the Architect's rulings
+//! `evt_3f33zrn7wfe64` and `evt_2t17ybdwqbb22`: no spec section says which functions
+//! are compiled once. `spec/40-runtime/45-native-backend.md` section 4
 //! for the agreement of the lanes.
 //!
 //! **Promise class.** Durable invariant: each program builds and both lanes end
-//! alike. That the chain keeps its functions is a normative vector of the ruling
+//! alike. The rows of `still_refused` are transition sentinels: they go when native
+//! code can take a function from the run, and `a_family_that_grows` when the walk
+//! over the fields of an answer needs no bound. That the chain keeps its functions is a normative vector of the ruling
 //! (`ken_elaborator::omega_erasure::kept_functions`).
 //!
 //! **MEASURED:** the program first ends with the stated status under `ken run`, and
 //! then natively, both without output, for operands that take and that miss the arm
-//! with the match; and the size of the object file of two chains.
+//! with the match; the size of the object file of three chains; and the text of a
+//! refused build.
 //! **CLAIMED:** native code takes such an answer from the run, so the match asks for
 //! no constant; and where native code does not take it, a constant that decides the
 //! match is still used. **GAP:** functions on a `Char` or on a pair, which are not
-//! compiled once; a quotient, for which a program has no form.
+//! compiled once; a quotient, for which a program has no form; data in which one
+//! constructor holds a function that the program never makes, which is refused.
 
 #![cfg(target_os = "linux")]
 
@@ -107,20 +113,27 @@ fn decided(v: &str, read: &str) -> String {
     )
 }
 
+/// The native build of a program, and the directory that holds it.
+fn build(text: &str) -> (tempfile::TempDir, Output) {
+    // Under the workspace, so that the program finds `catalog/packages` above it.
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let [program, artifact] = ["program.ken", "artifact"].map(|name| directory.path().join(name));
+    std::fs::write(&program, text).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("native-build")
+        .args([program, artifact])
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
+        .output()
+        .unwrap();
+    (directory, built)
+}
+
 /// The program builds, and for each argument both lanes end with its status and
 /// write nothing. Answers the octets of the object file with the program's own code.
 #[track_caller]
 fn assert_ends(text: &str, rows: &[(&str, i32)]) -> u64 {
-    // Under the workspace, so that the program finds `catalog/packages` above it.
-    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let (directory, built) = build(text);
     let path = |name: &str| -> PathBuf { directory.path().join(name) };
-    std::fs::write(path("program.ken"), text).unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_ken"))
-        .arg("native-build")
-        .args([path("program.ken"), path("artifact")])
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
-        .output()
-        .unwrap();
     assert!(built.status.success(), "native build: {built:?}");
     let ended = |run: Output| {
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
@@ -342,6 +355,241 @@ fn w (k : Nat) (x : S) : Int = match k {{ Zero ↦ match x.1 {{ MkR a b ↦ a }}
     }
 }
 
+/// Data with a parameter that no field holds as it stands.
+const TAG: &str = "data Tag (n : Int) : Type where { MkTag : Int → Tag n }
+const three : Int = 3\n";
+
+const NUMBER_IN_TAG: &str = "fn number_in (t : Tag three) : Int = match t { MkTag x ↦ x }\n";
+
+fn tagged() -> String {
+    format!("{TAG}{NUMBER_IN_TAG}")
+        + &by_number("Tag three", "MkTag three n", "MkTag three (2 : Int)")
+}
+
+/// What `b` decides about a field.
+const PICK: &str = "fn Sel (b : Bool) : Type = match b { True ↦ Int; False ↦ Int → Int }
+data Pick (b : Bool) : Type where { MkPick : Sel b → Pick b }\n";
+
+/// What `F` decides about a field.
+const WRAP: &str = "data Wrap (F : Type → Type) : Type where { MkWrap : F Int → Wrap F }\n";
+
+/// The answer has a parameter that says nothing, or something, about its fields. Native
+/// code takes the fields from the run, so the match asks for no constant.
+mod data_over_a_value {
+    use super::*;
+
+    /// `read` takes the number out of the answer. The answer with a small operand is
+    /// made with it, the other one with a 2.
+    #[track_caller]
+    fn builds(definitions: &str, ty: &str, make: impl Fn(&str) -> String, read: &str) {
+        let v = format!("{definitions}fn number_in (t : {ty}) : Int = {read}\n")
+            + &by_number(ty, &make("n"), &make("(2 : Int)"));
+        let source = beside_a_constant(&v, "number_in (v m)");
+        assert_ends(&source, &[("ab", 24), ("abc", 16), ("abcd", 28)]);
+    }
+
+    #[test]
+    fn a_number() {
+        let source = beside_a_constant(&tagged(), "number_in (v m)");
+        assert_ends(&source, &[("ab", 24), ("abc", 16), ("abcd", 28)]);
+    }
+
+    #[test]
+    fn a_nat() {
+        builds(
+            "data NatTag (n : Nat) : Type where { MkTag : Int → NatTag n }\n",
+            "NatTag Zero",
+            |x| format!("MkTag Zero {x}"),
+            "match t { MkTag x ↦ x }",
+        );
+    }
+
+    #[test]
+    fn a_constructor() {
+        builds(
+            "data StyleTag (s : Style) : Type where { MkTag : Int → StyleTag s }\n",
+            "StyleTag Plain",
+            |x| format!("MkTag Plain {x}"),
+            "match t { MkTag x ↦ x }",
+        );
+    }
+
+    #[test]
+    fn a_function() {
+        builds(
+            "data Under (f : Int → Int) : Type where { MkUnder : Int → Under f }
+fn same (x : Int) : Int = x\n",
+            "Under same",
+            |x| format!("MkUnder same {x}"),
+            "match t { MkUnder x ↦ x }",
+        );
+    }
+
+    /// The field is an `Option Int`.
+    #[test]
+    fn a_type_constructor() {
+        builds(
+            WRAP,
+            "Wrap Option",
+            |x| format!("MkWrap Option (Some Int {x})"),
+            "match t { MkWrap x ↦ match x { None ↦ (1 : Int); Some y ↦ y } }",
+        );
+    }
+
+    /// Native code has no value for a `Float`, and needs none.
+    #[test]
+    fn a_type_that_no_field_holds() {
+        builds(
+            "data Ghost (a : Type) : Type where { MkGhost : Int → Ghost a }\n",
+            "Ghost Float",
+            |x| format!("MkGhost Float {x}"),
+            "match t { MkGhost x ↦ x }",
+        );
+    }
+
+    /// The field is an `Int`.
+    #[test]
+    fn a_value_that_decides_the_type_of_a_field() {
+        builds(
+            PICK,
+            "Pick True",
+            |x| format!("MkPick True {x}"),
+            "match t { MkPick x ↦ x }",
+        );
+    }
+
+    #[test]
+    fn a_number_with_a_proof_about_it_in_a_field() {
+        builds(
+            "const three : Int = 3
+data Near (n : Int) : Type where { MkNear : (x : Int) → Equal Int n n → Near n }\n",
+            "Near three",
+            |x| format!("MkNear three {x} Proved"),
+            "match t { MkNear x _ ↦ x }",
+        );
+    }
+
+    #[test]
+    fn a_list_of_data_over_a_number() {
+        builds(
+            TAG,
+            "List (Tag three)",
+            |x| format!("Cons (Tag three) (MkTag three {x}) (Nil (Tag three))"),
+            "match t { Nil ↦ (1 : Int); Cons first _ ↦ match first { MkTag x ↦ x } }",
+        );
+    }
+
+    /// One family twice, with two arguments.
+    #[test]
+    fn data_over_a_number_in_data_over_another() {
+        builds(
+            "data Both (n : Int) (a : Type) : Type where { MkBoth : a → Both n a }
+const three : Int = 3
+const four : Int = 4\n",
+            "Both three (Both four Int)",
+            |x| format!("MkBoth three (Both four Int) (MkBoth four Int {x})"),
+            "match t { MkBoth inner ↦ match inner { MkBoth x ↦ x } }",
+        );
+    }
+
+    /// The parameter is known only when the program runs.
+    #[test]
+    fn a_value_of_the_run() {
+        let v = "data Told (b : Bool) : Type where { MkTold : Int → Told b }
+fn number_in (b : Bool) (t : Told b) : Int = match t { MkTold x ↦ x }
+fn make (b : Bool) (n : Int) : Told b =
+  match b { True ↦ MkTold True n; False ↦ MkTold False (2 : Int) }\n"
+            .to_string()
+            + &by_number(
+                "Int",
+                "number_in (leq_int n (2 : Int)) (make (leq_int n (2 : Int)) n)",
+                "(2 : Int)",
+            );
+        let source = beside_a_constant(&v, "v m");
+        assert_ends(&source, &[("ab", 24), ("abc", 16), ("abcd", 28)]);
+    }
+
+    /// Nine families of one name stand around the number, and none of them grows.
+    #[test]
+    fn a_list_nested_nine_deep() {
+        let nested = |depth| (0..depth).fold("Int".to_string(), |ty, _| format!("(List {ty})"));
+        let [whole, inner, innermost] = [9, 8, 7].map(nested);
+        let v = format!(
+            "fn number_in (t : {whole}) : Int = match t {{ Nil ↦ (1 : Int); Cons _ _ ↦ (2 : Int) }}\n"
+        ) + &by_number(
+            &whole,
+            &format!("Cons {inner} (Nil {innermost}) (Nil {inner})"),
+            &format!("Nil {inner}"),
+        );
+        let source = beside_a_constant(&v, "number_in (v m)");
+        assert_ends(&source, &[("ab", 24), ("abc", 15), ("abcd", 28)]);
+    }
+}
+
+/// Beside a constant that decides another match, each of these answers still asks for
+/// one of its own. So the call is not written out, and native code refuses the function
+/// that is given to `twice`.
+mod still_refused {
+    use super::*;
+
+    #[track_caller]
+    fn refused(definitions: &str, ty: &str, small: &str, large: &str, read: &str) {
+        let v = format!("{definitions}fn number_in (t : {ty}) : Int = {read}\n")
+            + &by_number(ty, small, large);
+        let (_directory, built) = build(&beside_a_constant(&v, "number_in (v m)"));
+        assert_eq!(built.status.code(), Some(1), "{built:?}");
+        let text = String::from_utf8_lossy(&built.stderr);
+        let refusal = "::twice is not a static lexical closure";
+        assert!(text.contains(refusal), "{text}");
+    }
+
+    #[test]
+    fn a_function_in_a_field() {
+        refused(
+            "data Holds (a : Type) : Type where { MkHolds : a → Holds a }\n",
+            "Holds (Int → Int)",
+            "MkHolds (Int → Int) (λx. add_int x n)",
+            "MkHolds (Int → Int) (λx. x)",
+            "match t { MkHolds g ↦ g (5 : Int) }",
+        );
+    }
+
+    #[test]
+    fn a_function_that_a_value_decides() {
+        refused(
+            PICK,
+            "Pick False",
+            "MkPick False (λx. add_int x n)",
+            "MkPick False (λx. x)",
+            "match t { MkPick g ↦ g (5 : Int) }",
+        );
+    }
+
+    #[test]
+    fn a_function_that_a_type_constructor_decides() {
+        refused(
+            &format!("const Reader (a : Type) : Type = Int → a\n{WRAP}"),
+            "Wrap Reader",
+            "MkWrap Reader (λx. add_int x n)",
+            "MkWrap Reader (λx. x)",
+            "match t { MkWrap g ↦ g (5 : Int) }",
+        );
+    }
+
+    /// `Up n` holds an `Up (Suc n)`, so the walk over the fields ends only by its bound.
+    #[test]
+    fn a_family_that_grows() {
+        refused(
+            "data Up (n : Nat) : Type where { Stop : Int → Up n; More : Int → Up (Suc n) → Up n }
+data Hold = MkHold Int (Up Zero)\n",
+            "Hold",
+            "MkHold n (Stop Zero n)",
+            "MkHold (2 : Int) (More Zero n (Stop (Suc Zero) n))",
+            "match t { MkHold x _ ↦ x }",
+        );
+    }
+}
+
 /// Seven functions, of which each calls the one below twice.
 fn chain(v: &str, read: &str) -> String {
     let mut functions = v.to_string() + &large("f0 (m : Int)", &format!("add_int m ({read})"));
@@ -355,14 +603,16 @@ fn chain(v: &str, read: &str) -> String {
     exits(&functions, "mod_int (f6 (3 : Int) n) (200 : Int)")
 }
 
-/// A constant is handed down the chain, and decides the match that answers a `Char`.
-/// No function is written out for it: the object is as large as with a number in
-/// the place of the `Char`, and not 30 times so.
+/// A constant is handed down the chain, and decides the match that answers a `Char` or
+/// a `Tag`. No function is written out for it: the object is as large as with a number
+/// in its place, and not 30 times so.
 #[test]
-fn a_chain_over_a_char_is_kept() {
+fn a_chain_over_a_char_or_a_tag_is_kept() {
     let ends = [("ab", 24), ("abc", 173), ("abcd", 28)];
     let number = by_number("Int", "(1 : Int)", "(2 : Int)");
     let number = assert_ends(&chain(&number, "v m"), &ends);
-    let char = assert_ends(&chain(&letter(), "code (v m)"), &ends);
-    assert!(char < 2 * number, "{char} octets, and {number}");
+    for (v, read) in [(letter(), "code (v m)"), (tagged(), "number_in (v m)")] {
+        let other = assert_ends(&chain(&v, read), &ends);
+        assert!(other < 2 * number, "{other} octets, and {number}");
+    }
 }
