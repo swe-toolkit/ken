@@ -1,7 +1,7 @@
 ---
 id: RT-FS-MAKE-A-LINK
 title: "A Ken program can read a link but cannot make one: ln cannot be written, and cp -r leaves every link of the source out"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T1

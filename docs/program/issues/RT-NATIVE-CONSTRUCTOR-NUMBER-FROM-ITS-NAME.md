@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CONSTRUCTOR-NUMBER-FROM-ITS-NAME
 title: "Each native object numbers its constructors and fields by their place in its own table, so two objects compiled apart disagree. Take the number from a hash of the name"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

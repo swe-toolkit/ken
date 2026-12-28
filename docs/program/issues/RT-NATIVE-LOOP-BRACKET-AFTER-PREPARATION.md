@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-CARRIED-SUFFIX-DEPTH-REACHED]
-blocks: []
+blocks: [RT-NATIVE-WRITE-AFTER-A-KEPT-QUOTIENT]
 github: null
 origin: "research evt_5trrsnzhhh69r: the next refusal of datagram_probe after the depth bound. Steward-framed 2026-12-26."
 ---

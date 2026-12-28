@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LN
 title: "Add ln: hard and symbolic links, into a directory or under a new name, with -f that replaces by a rename"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2

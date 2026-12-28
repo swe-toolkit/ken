@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-KEPT-FUNCTION-MATCH-ANSWERS-DATA-OVER-A-VALUE
 title: "A native build refuses a program that built before, because a match that answers data with a number or a function as its parameter counts as one that native code cannot take"
-status: ready
+status: active
 owner: verify
 size: S
 tier: T1

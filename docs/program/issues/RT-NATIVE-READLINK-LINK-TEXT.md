@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-HAND-WRITTEN-OPERATION-CONTINUATION, RT-NATIVE-PERFORMED-CALL-BESIDE-BRACKET-ARM, APP-COREUTILS-READLINK]
-blocks: []
+blocks: [RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND]
 github: null
 origin: "runtime-implementer evt_77rkve3dwwq72; narrowed by the Steward, who framed it 2026-12-28."
 ---

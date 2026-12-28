@@ -27,8 +27,8 @@ directory that has mode 0700, less the umask, in `ken run` and natively.
   (`:788`). No operation takes another mode.
 - **`change_mode` afterwards is not enough.** Between the two calls another user can
   open the file, and keeps the open file after the change.
-- **Who needs it:** `mktemp`, the next tool of the filesystem slot. Later, a tool that
-  writes a new file beside an old one, such as `sort -o` or `cp`, can use it too.
+- **Who needs it:** `mktemp`, the next tool of the filesystem slot. Later, a tool
+  that writes a new file beside an old one, such as `sort -o` or `cp`, can use it too.
 - **The model to follow:** `RT-FS-MAKE-A-LINK`, the last work of this kind, with the
   list of places that the compiler does not point out.
 
