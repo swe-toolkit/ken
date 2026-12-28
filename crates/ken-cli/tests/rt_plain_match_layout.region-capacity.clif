@@ -210,8 +210,8 @@ block19:
 
 block16:
     v48 = stack_load.i64 ss4
-    v49 = iconst.i64 48
-    v50 = call fn24(v7, v48, v49)  ; v49 = 48
+    v49 = iconst.i64 0x6e78_aaee_32e8_c01c
+    v50 = call fn24(v7, v48, v49)  ; v49 = 0x6e78_aaee_32e8_c01c
     v51 = icmp_imm eq v50, 0
     brif v51, block21, block22
 
@@ -327,8 +327,8 @@ block43:
 
 block42:
     v96 = stack_load.i64 ss8
-    v97 = iconst.i64 0x0f59_0000_0020
-    v98 = icmp eq v96, v97  ; v97 = 0x0f59_0000_0020
+    v97 = iconst.i64 0x60bc_a29b_9a8a_301e
+    v98 = icmp eq v96, v97  ; v97 = 0x60bc_a29b_9a8a_301e
     brif v98, block39, block36(v82)
 
 block39:
@@ -426,8 +426,8 @@ block62:
 
 block61:
     v136 = stack_load.i64 ss14
-    v137 = iconst.i64 0x0083_0000_0027
-    v138 = icmp.i64 eq v131, v137  ; v137 = 0x0083_0000_0027
+    v137 = iconst.i64 0x05bc_7ca4_15b5_2f71
+    v138 = icmp.i64 eq v131, v137  ; v137 = 0x05bc_7ca4_15b5_2f71
     brif v138, block63, block64
 
 block63:
@@ -443,8 +443,8 @@ block65:
     jump block52(v141)  ; v141 = 0
 
 block64:
-    v142 = iconst.i64 0x005d_0000_0027
-    v143 = icmp.i64 eq v131, v142  ; v142 = 0x005d_0000_0027
+    v142 = iconst.i64 0x4480_ebf7_b6a2_a5d6
+    v143 = icmp.i64 eq v131, v142  ; v142 = 0x4480_ebf7_b6a2_a5d6
     v144 = icmp_imm eq v143, 1
     brif v144, block67, block68
 
@@ -801,8 +801,8 @@ block30:
 
 block27:
     v60 = stack_load.i64 ss2
-    v61 = iconst.i64 0x0083_0000_0027
-    v62 = call fn24(v7, v60, v61)  ; v61 = 0x0083_0000_0027
+    v61 = iconst.i64 0x05bc_7ca4_15b5_2f71
+    v62 = call fn24(v7, v60, v61)  ; v61 = 0x05bc_7ca4_15b5_2f71
     v63 = icmp_imm eq v62, 0
     brif v63, block32, block33
 
@@ -864,8 +864,8 @@ block43:
 
 block40:
     v84 = stack_load.i64 ss3
-    v85 = iconst.i64 0x005d_0000_0027
-    v86 = call fn24(v7, v84, v85)  ; v85 = 0x005d_0000_0027
+    v85 = iconst.i64 0x4480_ebf7_b6a2_a5d6
+    v86 = call fn24(v7, v84, v85)  ; v85 = 0x4480_ebf7_b6a2_a5d6
     v87 = icmp_imm eq v86, 0
     brif v87, block45, block46
 
@@ -1137,8 +1137,8 @@ block98:
 
 block97:
     v189 = stack_load.i64 ss11
-    v191 = iconst.i64 0x0111_0000_0032
-    v192 = icmp.i64 eq v184, v191  ; v191 = 0x0111_0000_0032
+    v191 = iconst.i64 0x31e3_389a_b1d1_448b
+    v192 = icmp.i64 eq v184, v191  ; v191 = 0x31e3_389a_b1d1_448b
     brif v192, block100, block101
 
 block100:
@@ -1263,8 +1263,8 @@ block127:
 
 block124:
     v246 = stack_load.i64 ss17
-    v247 = iconst.i64 0x0083_0000_0027
-    v248 = call fn24(v7, v246, v247)  ; v247 = 0x0083_0000_0027
+    v247 = iconst.i64 0x05bc_7ca4_15b5_2f71
+    v248 = call fn24(v7, v246, v247)  ; v247 = 0x05bc_7ca4_15b5_2f71
     v249 = icmp_imm eq v248, 0
     brif v249, block129, block130
 
@@ -1326,8 +1326,8 @@ block140:
 
 block137:
     v270 = stack_load.i64 ss18
-    v271 = iconst.i64 0x005d_0000_0027
-    v272 = call fn24(v7, v270, v271)  ; v271 = 0x005d_0000_0027
+    v271 = iconst.i64 0x4480_ebf7_b6a2_a5d6
+    v272 = call fn24(v7, v270, v271)  ; v271 = 0x4480_ebf7_b6a2_a5d6
     v273 = icmp_imm eq v272, 0
     brif v273, block142, block143
 
@@ -1599,8 +1599,8 @@ block195:
 
 block194:
     v375 = stack_load.i64 ss26
-    v377 = iconst.i64 0x00d4_0000_001f
-    v378 = icmp.i64 eq v370, v377  ; v377 = 0x00d4_0000_001f
+    v377 = iconst.i64 0x4d9b_58ff_58e7_118d
+    v378 = icmp.i64 eq v370, v377  ; v377 = 0x4d9b_58ff_58e7_118d
     brif v378, block197, block198
 
 block197:
@@ -1639,8 +1639,8 @@ block204:
 
 block201:
     v392 = stack_load.i64 ss27
-    v393 = iconst.i64 0x0083_0000_0027
-    v394 = call fn24(v7, v392, v393)  ; v393 = 0x0083_0000_0027
+    v393 = iconst.i64 0x05bc_7ca4_15b5_2f71
+    v394 = call fn24(v7, v392, v393)  ; v393 = 0x05bc_7ca4_15b5_2f71
     v395 = icmp_imm eq v394, 0
     brif v395, block206, block207
 
@@ -1652,8 +1652,8 @@ block206:
     jump block196(v392)
 
 block198:
-    v397 = iconst.i64 0x00f2_0000_0020
-    v398 = icmp.i64 eq v370, v397  ; v397 = 0x00f2_0000_0020
+    v397 = iconst.i64 0x3c4b_8672_f63b_eb95
+    v398 = icmp.i64 eq v370, v397  ; v397 = 0x3c4b_8672_f63b_eb95
     brif v398, block208, block209
 
 block208:
@@ -1717,8 +1717,8 @@ block219:
 
 block216:
     v425 = stack_load.i64 ss30
-    v426 = iconst.i64 0x005d_0000_0027
-    v427 = call fn24(v7, v425, v426)  ; v426 = 0x005d_0000_0027
+    v426 = iconst.i64 0x4480_ebf7_b6a2_a5d6
+    v427 = call fn24(v7, v425, v426)  ; v426 = 0x4480_ebf7_b6a2_a5d6
     v428 = icmp_imm eq v427, 0
     brif v428, block221, block222
 
