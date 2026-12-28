@@ -1,7 +1,7 @@
 ---
 id: LANG-CHECKED-CORE-HASH-COVERS-TEXT-CONSTANTS
 title: "Two packages that differ only in the value of a constant have one semantic hash, so two compiled libraries with different answers get the same native names"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
