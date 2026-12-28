@@ -306,6 +306,114 @@ fn at_another_level() {
     world.refuses(|env| declare(env, Level::zero()));
 }
 
+/// A family with `params` that holds itself at `arguments`.
+fn family_over(env: &mut GlobalEnv, params: &[Term], arguments: &[Term]) -> KernelResult<GlobalId> {
+    declare_family(env, params.to_vec(), |family| {
+        let occurrence = apply(former(family), arguments.to_vec());
+        vec![constructor(vec![]), constructor(vec![occurrence])]
+    })
+}
+
+/// `D (b : Bool) (n : Nat)` as `D b n`, and with one argument changed at a time.
+#[test]
+fn at_each_of_two_parameters() {
+    let mut world = World::new();
+    let params = [former(world.bool_), former(world.nat)];
+    let [b, n] = [1, 0].map(Term::var);
+    let own = [b.clone(), n.clone()];
+    let family = family_over(&mut world.env, &params, &own).expect("at its own parameters");
+    let matched_at = [world.truth(false), world.constructor(world.nat, 0)];
+    world.methods_are_well_formed(family, &[], &matched_at);
+
+    let next = Term::app(world.constructor(world.nat, 1), n.clone());
+    let others = [
+        ("D b (Suc n)", [b, next]),
+        ("D True n", [world.truth(true), n]),
+    ];
+    let mut admitted = vec![];
+    for (name, other) in &others {
+        if family_over(&mut world.env.clone(), &params, other).is_ok() {
+            admitted.push(name);
+        }
+    }
+    assert!(admitted.is_empty(), "{admitted:?}");
+    for (_, other) in &others {
+        world.refuses(|env| family_over(env, &params, other));
+    }
+}
+
+/// `D (b : Bool) (a : Type) (x : a) (f : a → a)`. Each argument but `a`, which the
+/// others need, is changed alone. The type of the last two is an earlier parameter.
+#[test]
+fn at_each_of_several_parameters() {
+    let mut world = World::new();
+    let to_itself = Term::pi(Term::var(1), Term::var(2));
+    let params = [former(world.bool_), ty0(), Term::var(0), to_itself];
+    let own = [3, 2, 1, 0].map(Term::var);
+    let with = |at: usize, argument: Term| {
+        let mut arguments = own.clone();
+        arguments[at] = argument;
+        arguments
+    };
+    let spelled_out = Term::lam(Term::var(2), Term::app(Term::var(1), Term::var(0)));
+    let nat = former(world.nat);
+    let [zero, successor] = [0, 1].map(|at| world.constructor(world.nat, at));
+    let matched_at = [world.truth(false), nat, zero, successor];
+    for own in [own.clone(), with(3, spelled_out)] {
+        let family = family_over(&mut world.env, &params, &own).expect("at its own parameters");
+        world.methods_are_well_formed(family, &[], &matched_at);
+    }
+    for other in [
+        with(0, world.truth(true)),
+        with(2, Term::app(Term::var(0), Term::var(1))),
+        with(3, Term::lam(Term::var(2), Term::var(2))),
+    ] {
+        world.refuses(|env| family_over(env, &params, &other));
+    }
+}
+
+/// `D (b : Bool) (c : Bool)` is not at its own parameters as `D c b` or `D b b`.
+#[test]
+fn at_its_own_parameters_in_another_order() {
+    let mut world = World::new();
+    let params = [former(world.bool_), former(world.bool_)];
+    let own = [1, 0].map(Term::var);
+    let family = family_over(&mut world.env, &params, &own).expect("at its own parameters");
+    world.methods_are_well_formed(family, &[], &[true, false].map(|value| world.truth(value)));
+    for other in [[0, 1], [1, 1], [0, 0]] {
+        world.refuses(|env| family_over(env, &params, &other.map(Term::var)));
+    }
+}
+
+/// The same for the levels `u` and `v` of a family in `Type (max u v)`.
+#[test]
+fn at_each_of_several_levels() {
+    let own = [U, LevelVar(1)].map(Level::Var);
+    let [u, v] = own.clone();
+    let declare = |env: &mut GlobalEnv, levels: &[Level]| {
+        declare_inductive(env, |family| InductiveSpec {
+            level_params: vec![U, LevelVar(1)],
+            params: vec![],
+            indices: vec![],
+            level: u.clone().max(v.clone()),
+            constructors: vec![
+                constructor(vec![]),
+                constructor(vec![Term::indformer(family, levels.to_vec())]),
+            ],
+        })
+    };
+    let mut world = World::new();
+    let family = declare(&mut world.env, &own).expect("at its own levels");
+    world.methods_are_well_formed(family, &[Level::zero(), Level::zero().suc()], &[]);
+    for other in [
+        [u.clone(), Level::zero()],
+        [Level::zero(), v.clone()],
+        [v.clone(), u.clone()],
+    ] {
+        world.refuses(|env| declare(env, &other));
+    }
+}
+
 /// `data On (f : Type → Type) = MkOn (f Nat)` may hold `λx. D a`. It may not hold `D`
 /// without its arguments: `f Nat` is then a `D Nat` inside a `D a`. The field `a → Nat`
 /// keeps the kernel from generating an `All` for `a`, which has no form for the `λ`.
