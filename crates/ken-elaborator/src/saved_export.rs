@@ -32,7 +32,7 @@ use sha2::{Digest, Sha256};
 
 use crate::checked_core::{
     canonical_decl_bytes, canonical_term_bytes, decode_stable_symbol, CanonicalCursor,
-    CanonicalSink, StableSymbol, StableSymbolTable, SymbolNamespace,
+    CanonicalSink, LiteralPayload, StableSymbol, StableSymbolTable, SymbolNamespace,
 };
 use crate::compiler_driver::{stable_symbols_for_env, CompilerDriverError};
 use crate::numbers::NumericEnv;
@@ -228,14 +228,13 @@ struct Named {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LiteralEntry {
     ty: StableSymbol,
-    kind: String,
-    value: Vec<u8>,
+    value: LiteralPayload,
 }
 
 impl LiteralEntry {
     /// Equal type and value give one name, and so one declaration.
     fn symbol(&self) -> StableSymbol {
-        let value = self.value.iter().map(|octet| format!("{octet:02x}"));
+        let value = self.value.octets.iter().map(|octet| format!("{octet:02x}"));
         StableSymbol::new(
             SymbolNamespace::Primitive,
             ["literal".into(), self.ty.to_string(), value.collect()],
@@ -282,6 +281,12 @@ impl Named {
         self.symbols.insert(id, symbol);
     }
 
+    fn name_literal(&mut self, id: GlobalId, entry: LiteralEntry) {
+        self.name(id, entry.symbol());
+        self.table.insert_literal(id, entry.value.clone());
+        self.literals.insert(id, entry);
+    }
+
     fn symbol(&self, id: GlobalId) -> Result<&StableSymbol, SavedExportError> {
         self.symbols
             .get(&id)
@@ -308,34 +313,11 @@ impl Named {
             named.name(id, symbol);
         }
         for decl in env.env.decls().filter(|decl| keep(decl.id())) {
-            let Decl::Primitive {
-                id,
-                ty,
-                reduction: PrimReduction::Literal,
-                ..
-            } = decl
-            else {
-                continue;
-            };
-            let value = match env.env.checked_literal(*id) {
-                Some(text) => Some(NumericLitVal::Str(NfcString::new(text.as_str()))),
-                None => env.num_values.get(id).cloned(),
-            };
-            let (Term::Const { id: ty, .. } | Term::IndFormer { id: ty, .. }) = ty else {
-                continue;
-            };
-            // A literal without an entry keeps its ordinary name; the writer
+            // A literal without a value keeps its ordinary name; the writer
             // refuses it if the root reaches it.
-            if let Some((kind, value)) =
-                value.and_then(|value| literal_octets(&env.numeric_env, *ty, &value))
-            {
-                let entry = LiteralEntry {
-                    ty: named.symbol(*ty)?.clone(),
-                    kind: kind.into(),
-                    value,
-                };
-                named.name(*id, entry.symbol());
-                named.literals.insert(*id, entry);
+            if let Some((ty, value)) = literal_payload(env, decl) {
+                let ty = named.symbol(ty)?.clone();
+                named.name_literal(decl.id(), LiteralEntry { ty, value });
             }
         }
         Ok(named)
@@ -377,6 +359,28 @@ impl DeclaredNames {
         }
         Ok(reached)
     }
+}
+
+/// The type of the literal `decl` and its value, for its declaration's octets and for
+/// saved exports. None for another declaration, and for a literal that has no value or
+/// one that [`literal_octets`] does not allow at its type.
+pub(crate) fn literal_payload(env: &ElabEnv, decl: &Decl) -> Option<(GlobalId, LiteralPayload)> {
+    let Decl::Primitive {
+        id,
+        ty: Term::Const { id: ty, .. } | Term::IndFormer { id: ty, .. },
+        reduction: PrimReduction::Literal,
+        ..
+    } = decl
+    else {
+        return None;
+    };
+    let value = match env.env.checked_literal(*id) {
+        Some(text) => NumericLitVal::Str(NfcString::new(text.as_str())),
+        None => env.num_values.get(id)?.clone(),
+    };
+    let (kind, octets) = literal_octets(&env.numeric_env, *ty, &value)?;
+    let kind = kind.into();
+    Some((*ty, LiteralPayload { kind, octets }))
 }
 
 /// The literals that the elaborator makes, by their type in the environment's
@@ -691,8 +695,8 @@ fn write(env: &GlobalEnv, named: &Named, root: GlobalId) -> Result<Vec<u8>, Save
                 reason: "a literal of this type or value has no saved form".into(),
             })?;
         entry.ty.encode(&mut out);
-        out.str(&entry.kind);
-        out.bytes(&entry.value);
+        out.str(&entry.value.kind);
+        out.bytes(&entry.value.octets);
     }
 
     out.tag("groups");
@@ -879,8 +883,10 @@ impl<'a> File<'a> {
         for _ in 0..count(cursor)? {
             let entry = LiteralEntry {
                 ty: decode_stable_symbol(cursor)?,
-                kind: cursor.read_str()?,
-                value: self::octets(cursor)?.to_vec(),
+                value: LiteralPayload {
+                    kind: cursor.read_str()?,
+                    octets: self::octets(cursor)?.to_vec(),
+                },
             };
             let symbol = entry.symbol();
             if literals.last().is_some_and(|last| last.symbol() >= symbol) {
@@ -1509,10 +1515,11 @@ impl<'p> Reader<'p> {
                 .known
                 .id(&entry.ty)
                 .ok_or_else(|| refused("its type is not in the prelude section"))?;
-            let value = literal_value(&entry.kind, &entry.value)
+            let LiteralPayload { kind, octets } = &entry.value;
+            let value = literal_value(kind, octets)
                 .ok_or_else(|| refused("its octets are no value of its kind"))?;
             match literal_octets(&self.prelude.numeric_env, ty, &value) {
-                Some((kind, octets)) if kind == entry.kind && octets == entry.value => {}
+                Some(form) if form == (kind.as_str(), octets.clone()) => {}
                 Some(_) => return Err(refused("its value is not written in its one form")),
                 None => return Err(refused("its type has no such literal")),
             }
@@ -1544,8 +1551,8 @@ impl<'p> Reader<'p> {
                     })?
                 }
             };
-            self.named.literals.insert(id, entry.clone());
-            self.give(&symbol, id, Use::Value);
+            self.known.0.insert(symbol, (id, Use::Value));
+            self.named.name_literal(id, entry.clone());
             self.literals.insert(id, value);
         }
         Ok(())

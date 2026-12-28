@@ -121,6 +121,7 @@ ken_diagnostic::define_error_codes! {
     Self::DuplicateBoundaryHeader { .. } => ("E0077", "compiler.duplicate_boundary_header"),
     Self::InvalidBracketRegion { .. } => ("E0084", "compiler.invalid_bracket_region"),
     Self::InvalidBracketReleaseHostOperation { .. } => ("E0085", "compiler.invalid_bracket_release_host_operation"),
+    Self::MissingLiteralValue { .. } => ("E0094", "compiler.missing_literal_value"),
     ;
     Self::Elaboration(error) => error.code(),
 }

@@ -27,6 +27,7 @@ use crate::checked_core::{
 };
 use crate::extract::{v2_extract_with_suffixes, ObligationTriple, ProvKind};
 use crate::program_admission::{admit_checked_main, CheckedMainDescriptor, ProgramAdmissionError};
+use crate::saved_export::literal_payload;
 use crate::{ElabEnv, ElabError, ElabResult};
 
 mod bracket_regions;
@@ -37,6 +38,8 @@ mod constructor_digests;
 mod delegated_tests;
 mod library_import;
 mod library_types;
+#[cfg(test)]
+mod literal_value_tests;
 mod native_library;
 #[cfg(test)]
 mod px10_plan_census_tests;
@@ -562,6 +565,9 @@ pub enum CompilerDriverError {
     MissingStableSymbol {
         id: GlobalId,
     },
+    MissingLiteralValue {
+        symbol: StableSymbol,
+    },
     DuplicateStableSymbol {
         symbol: StableSymbol,
         first: GlobalId,
@@ -656,6 +662,9 @@ impl fmt::Display for CompilerDriverError {
             CompilerDriverError::MissingStableSymbol { id } => {
                 write!(f, "missing stable symbol for admitted global {id}")
             }
+            CompilerDriverError::MissingLiteralValue { symbol } => {
+                CanonicalEncodingError::MissingLiteralValue(symbol.clone()).fmt(f)
+            }
             CompilerDriverError::DuplicateStableSymbol {
                 symbol,
                 first,
@@ -716,6 +725,17 @@ impl std::error::Error for CompilerDriverError {
 impl From<ElabError> for CompilerDriverError {
     fn from(value: ElabError) -> Self {
         CompilerDriverError::Elaboration(value)
+    }
+}
+
+impl From<CanonicalEncodingError> for CompilerDriverError {
+    fn from(value: CanonicalEncodingError) -> Self {
+        match value {
+            CanonicalEncodingError::MissingStableSymbol(id) => Self::MissingStableSymbol { id },
+            CanonicalEncodingError::MissingLiteralValue(symbol) => {
+                Self::MissingLiteralValue { symbol }
+            }
+        }
     }
 }
 
@@ -1483,11 +1503,7 @@ fn checked_answer_interface_from_term(
     term: &Term,
     symbols: &StableSymbolTable,
 ) -> Result<ken_runtime::CheckedAnswerInterfaceV1, CompilerDriverError> {
-    let bytes = canonical_term_bytes(term, symbols).map_err(|error| match error {
-        crate::checked_core::CanonicalEncodingError::MissingStableSymbol(id) => {
-            CompilerDriverError::MissingStableSymbol { id }
-        }
-    })?;
+    let bytes = canonical_term_bytes(term, symbols)?;
     let mut canonical = ken_runtime::CHECKED_ANSWER_INTERFACE_V1_HEADER.to_vec();
     canonical.extend_from_slice(&(label.len() as u64).to_be_bytes());
     canonical.extend_from_slice(label);
@@ -4670,10 +4686,7 @@ fn add_obligation_metadata(
         // checked goal may mention earlier example bindings; admitted owners
         // still close over the package's symbols.
         let goal = if example_ids.contains(owner) {
-            canonical_term_bytes(&triple.goal_closed, example_table).map_err(|error| {
-                let CanonicalEncodingError::MissingStableSymbol(id) = error;
-                CompilerDriverError::MissingStableSymbol { id }
-            })?
+            canonical_term_bytes(&triple.goal_closed, example_table)?
         } else {
             canonical_term_bytes(&triple.goal_closed, package_table)
                 .map_err(|error| outside(&origin, error))?
@@ -4858,21 +4871,23 @@ fn emit_package_with_libraries(
     // shared elaboration environment can still resolve an earlier source's
     // example-fence binding; encoding against the full table would serialize
     // a dangling reference while validation sees only section keys.
-    let mut package_table = StableSymbolTable::new();
+    let package_table = table.without(example_ids);
     for (id, symbol) in &symbols {
         if !example_ids.contains(id) {
             semantic.symbols.insert(symbol.clone());
-            package_table.insert_global(*id, symbol.clone());
         }
     }
     let outside = |declaration: &StableSymbol, error: CanonicalEncodingError| {
-        let CanonicalEncodingError::MissingStableSymbol(referenced_id) = error;
-        match symbols.get(&referenced_id) {
+        let referenced = match error {
+            CanonicalEncodingError::MissingStableSymbol(id) => symbols.get(&id),
+            CanonicalEncodingError::MissingLiteralValue(_) => None,
+        };
+        match referenced {
             Some(referenced) => CompilerDriverError::PackageReferenceOutsidePackage {
                 declaration: declaration.clone(),
                 referenced: referenced.clone(),
             },
-            None => CompilerDriverError::MissingStableSymbol { id: referenced_id },
+            None => error.into(),
         }
     };
 
@@ -5976,6 +5991,11 @@ pub(crate) fn stable_symbols_for_env(
     let mut table = StableSymbolTable::new();
     for (id, symbol) in &symbols {
         table.insert_global(*id, symbol.clone());
+    }
+    for decl in env.env.decls() {
+        if let Some((_, value)) = literal_payload(env, decl) {
+            table.insert_literal(decl.id(), value);
+        }
     }
     Ok((symbols, table))
 }
