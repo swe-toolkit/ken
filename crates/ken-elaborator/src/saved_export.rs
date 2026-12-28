@@ -318,7 +318,7 @@ impl Named {
 /// own prelude, and the octets of the value. `Int`, `Char` and `UInt8` are not
 /// here: their values stand in the terms. The writer and the reader both ask
 /// this function, and nothing else decides which literal is allowed.
-fn literal_octets(
+pub(crate) fn literal_octets(
     types: &NumericEnv,
     ty: GlobalId,
     value: &NumericLitVal,
@@ -385,7 +385,7 @@ fn head(env: &GlobalEnv, id: GlobalId) -> GlobalId {
     }
 }
 
-fn collect_heads(env: &GlobalEnv, term: &Term, heads: &mut BTreeSet<GlobalId>) {
+pub(crate) fn collect_heads(env: &GlobalEnv, term: &Term, heads: &mut BTreeSet<GlobalId>) {
     let mut pending = vec![term];
     while let Some(term) = pending.pop() {
         match term {
@@ -403,7 +403,7 @@ fn collect_heads(env: &GlobalEnv, term: &Term, heads: &mut BTreeSet<GlobalId>) {
 
 /// The heads used by the declaration `id` and its support families. With
 /// `types_only`, a definition's body is left out.
-fn uses(env: &GlobalEnv, id: GlobalId, types_only: bool) -> BTreeSet<GlobalId> {
+pub(crate) fn uses(env: &GlobalEnv, id: GlobalId, types_only: bool) -> BTreeSet<GlobalId> {
     let mut heads = BTreeSet::new();
     let mut add = |term: &Term| collect_heads(env, term, &mut heads);
     match env.lookup(id) {
@@ -1606,38 +1606,50 @@ fn refused_by_kernel(symbol: &StableSymbol, error: KernelError) -> SavedExportEr
 
 /// `18-judgments.md` §4.2: whoever calls `declare_*` gives well-formed terms.
 fn closed(symbol: &StableSymbol, term: &Term) -> Result<(), SavedExportError> {
-    closed_in(symbol, &Context::new(), term)
+    closed_in(&Context::new(), term).map_err(|error| scope(symbol, error))
 }
 
-fn closed_in(
-    symbol: &StableSymbol,
-    context: &Context,
-    term: &Term,
-) -> Result<(), SavedExportError> {
-    raw_well_formed(context, term).map_err(|error| SavedExportError::Scope {
+fn scope(symbol: &StableSymbol, error: KernelError) -> SavedExportError {
+    SavedExportError::Scope {
         symbol: symbol.clone(),
         error,
-    })
+    }
+}
+
+pub(crate) fn closed_in(context: &Context, term: &Term) -> Result<(), KernelError> {
+    raw_well_formed(context, term).map(|_| ())
 }
 
 /// Each term of a data type in its own telescope. The kernel shifts the indices
 /// of these terms before it checks them.
 fn closed_data(symbol: &StableSymbol, data: &SavedData) -> Result<(), SavedExportError> {
+    let constructors = data.constructors.iter();
+    let constructors = constructors.map(|c| (&c.args[..], &c.target_indices[..]));
+    telescopes_closed(&data.params, &data.indices, constructors)
+        .map_err(|error| scope(symbol, error))
+}
+
+/// Each constructor is its arguments and the indices of its target.
+pub(crate) fn telescopes_closed<'t>(
+    params: &[Term],
+    indices: &[Term],
+    constructors: impl Iterator<Item = (&'t [Term], &'t [Term])>,
+) -> Result<(), KernelError> {
     let telescope = |context: &mut Context, terms: &[Term]| {
         for term in terms {
-            closed_in(symbol, context, term)?;
+            closed_in(context, term)?;
             context.push(term.clone());
         }
         Ok(())
     };
-    let mut params = Context::new();
-    telescope(&mut params, &data.params)?;
-    telescope(&mut params.clone(), &data.indices)?;
-    for constructor in &data.constructors {
-        let mut context = params.clone();
-        telescope(&mut context, &constructor.args)?;
-        for index in &constructor.target_indices {
-            closed_in(symbol, &context, index)?;
+    let mut outer = Context::new();
+    telescope(&mut outer, params)?;
+    telescope(&mut outer.clone(), indices)?;
+    for (args, target_indices) in constructors {
+        let mut context = outer.clone();
+        telescope(&mut context, args)?;
+        for index in target_indices {
+            closed_in(&context, index)?;
         }
     }
     Ok(())

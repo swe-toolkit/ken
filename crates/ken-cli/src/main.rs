@@ -494,6 +494,9 @@ fn native_build_library(args: &[OsString], mut report: Option<resolution_report:
             }
             println!("{}", output.archive_path.display());
             println!("{}", output.companion_path.display());
+            for path in &output.saved_export_paths {
+                println!("{}", path.display());
+            }
             0
         }
         Err(error) => {

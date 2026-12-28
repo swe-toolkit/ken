@@ -22,6 +22,10 @@
 //!
 //! The rows `neighbour_*` always built and were right.
 //!
+//! Since RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP a later step in an arm is
+//! performed where it stands. These rows no longer pass through the drive that
+//! was repaired: they check the behaviour only.
+//!
 //! RT-NATIVE-UNCHECKED-STEP-BEFORE-TWO-CHECKS: **`unchecked_*`** put steps whose
 //! answer nobody looks at before, between and after the checked ones. The repair
 //! of `onward_*` gave the last two such steps one owner, and a step that a

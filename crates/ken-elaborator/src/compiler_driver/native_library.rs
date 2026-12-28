@@ -1,6 +1,8 @@
 //! A static library for other Ken programs
 //! (`spec/40-runtime/49-library-artifact-contract.md`): an archive with one
-//! adapter for each export, and the companion file that binds it.
+//! adapter for each export, a saved export (46 section 1.3) for each of them, from
+//! which the kernel of the program that calls it can check it again, and the
+//! companion file that binds them all.
 //!
 //! The companion file holds the fields of section 2.2 in their order and then the
 //! 32 octets of `companion_hash`, which is the SHA-256 of all octets before it. The
@@ -14,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::checked_core::CanonicalSink;
+use crate::saved_export::{saved_export_digest, write_saved_export};
 
 const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
 const COMPANION_VERSION: u64 = 0;
@@ -28,6 +31,8 @@ pub struct NativeLibraryExport {
     pub symbol: StableSymbol,
     pub shape: LibraryExportShape,
     pub native_name: String,
+    /// Of all octets of the export's file.
+    pub saved_export_digest: [u8; 32],
 }
 
 /// The fields of section 2.2, without annotations.
@@ -59,6 +64,7 @@ impl NativeLibraryCompanion {
             export.symbol.encode(&mut out);
             encode_shape(&export.shape, &mut out);
             out.str(&export.native_name);
+            out.raw(&export.saved_export_digest);
         }
         out.raw(&self.native_archive_digest);
         out.str(&self.runtime_support_abi_identity);
@@ -125,6 +131,8 @@ fn runtime_support_abi_identity() -> String {
 pub struct NativeLibraryBuildOutput {
     pub archive_path: PathBuf,
     pub companion_path: PathBuf,
+    /// In the order of the companion's entries.
+    pub saved_export_paths: Vec<PathBuf>,
     pub companion: NativeLibraryCompanion,
     pub open_obligation_reports: Vec<String>,
     /// Present if it was asked for.
@@ -138,9 +146,11 @@ pub fn elaborate_library_sources(
     elaborate_native_program_sources(sources)
 }
 
-/// Build `lib<package>.a` and `<package>.kenlib` in `output_dir`. Each of
-/// `exports` is the name of a `pub` declaration of the source. The companion is
-/// written last, when the archive has been read back and accepted.
+/// Build `lib<package>.a`, `<package>.kenlib` and one `<package>.<export>.kenexport`
+/// for each export in `output_dir`. Each of `exports` is the name of a `pub`
+/// declaration of the source. Nothing is written before everything is built and the
+/// archive has been read back and accepted. The companion is written last, so it
+/// never names a file that is not there.
 pub fn build_native_library(
     package_name: &str,
     library: ElaboratedNativeProgramV1,
@@ -149,7 +159,7 @@ pub fn build_native_library(
     report: bool,
 ) -> Result<NativeLibraryBuildOutput, NativeProgramBuildError> {
     require_native_package_name(package_name)?;
-    let roots = library_roots(&library, exports)?;
+    let mut roots = library_roots(&library, exports)?;
     let ElaboratedNativeProgramV1 {
         env,
         sources,
@@ -202,13 +212,17 @@ pub fn build_native_library(
     let (symbols, symbol_table) = stable_symbols_for_env(package_name, &env, true)
         .map_err(NativeProgramBuildError::Driver)?;
 
+    // The order of the companion's entries, for everything that is written.
+    roots.sort_by_cached_key(|root| symbols.get(&root.id).map(canonical_symbol_bytes));
     let mut listed = Vec::with_capacity(roots.len());
+    let mut files = Vec::with_capacity(roots.len() + 2);
     let mut objects = Vec::with_capacity(roots.len());
     for LibraryRoot {
         name,
         id,
         shape,
         body,
+        saved,
     } in roots
     {
         let symbol = symbols
@@ -244,9 +258,13 @@ pub fn build_native_library(
             symbol,
             shape,
             native_name,
+            saved_export_digest: saved_export_digest(&saved),
         });
+        files.push((
+            output_dir.join(saved_export_file_name(package_name, &name)),
+            saved,
+        ));
     }
-    listed.sort_by_cached_key(|export| canonical_symbol_bytes(&export.symbol));
     let archive =
         ken_runtime::build_library_archive(objects).map_err(NativeProgramBuildError::Packaging)?;
     let companion = NativeLibraryCompanion {
@@ -258,24 +276,57 @@ pub fn build_native_library(
         runtime_support_abi_identity: runtime_support_abi_identity(),
         target_abi_identity: ken_runtime::NATIVE_TARGET_ABI_MANIFEST_HASH,
     };
+    let saved_export_paths = files.iter().map(|(path, _)| path.clone()).collect();
     let archive_path = output_dir.join(format!("lib{package_name}.a"));
     let companion_path = output_dir.join(format!("{package_name}.kenlib"));
-    std::fs::create_dir_all(output_dir)
-        .and_then(|()| std::fs::write(&archive_path, archive))
-        .and_then(|()| std::fs::write(&companion_path, companion.octets()))
-        .map_err(|error| {
-            NativeProgramBuildError::Driver(CompilerDriverError::Io(format!(
-                "cannot write the library to {}: {error}",
-                output_dir.display()
-            )))
-        })?;
+    files.push((archive_path.clone(), archive));
+    files.push((companion_path.clone(), companion.octets()));
+    write_all_or_none(output_dir, &files).map_err(|error| {
+        NativeProgramBuildError::Driver(CompilerDriverError::Io(format!(
+            "cannot write the library to {}: {error}",
+            output_dir.display()
+        )))
+    })?;
     Ok(NativeLibraryBuildOutput {
         archive_path,
         companion_path,
+        saved_export_paths,
         companion,
         open_obligation_reports,
         resolution_report,
     })
+}
+
+/// The name of an operator may hold a `/`. What is no letter, digit, `_` or `'` is
+/// written as `%` and two hexadecimal digits for each octet, so two exports never
+/// have the same file.
+fn saved_export_file_name(package_name: &str, export: &str) -> String {
+    let export = export
+        .chars()
+        .map(|c| match c {
+            c if c.is_alphanumeric() || c == '_' || c == '\'' => c.to_string(),
+            c => c.to_string().bytes().map(|b| format!("%{b:02x}")).collect(),
+        })
+        .collect::<String>();
+    format!("{package_name}.{export}.kenexport")
+}
+
+/// After an error nothing that was written is left, the file that was begun
+/// included. A file that could not be opened was not touched and stays.
+fn write_all_or_none(directory: &Path, files: &[(PathBuf, Vec<u8>)]) -> std::io::Result<()> {
+    std::fs::create_dir_all(directory)?;
+    let mut begun = Vec::with_capacity(files.len());
+    let written = files.iter().try_for_each(|(path, octets)| {
+        let mut file = std::fs::File::create(path)?;
+        begun.push(path);
+        std::io::Write::write_all(&mut file, octets)
+    });
+    if written.is_err() {
+        for path in begun {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    written
 }
 
 struct LibraryRoot {
@@ -285,6 +336,8 @@ struct LibraryRoot {
     /// `λx1 .. xn. body x1 .. xn`, so that the erased callable takes as many
     /// arguments as the checked type says.
     body: Term,
+    /// The checked declaration and everything that it depends on.
+    saved: Vec<u8>,
 }
 
 fn library_roots(
@@ -362,11 +415,14 @@ fn library_roots(
         }
         let shape = export_shape(env, ty).map_err(|reason| refuse(name, reason))?;
         let body = eta_long(env, &shape, body);
+        let saved = write_saved_export(env, *id)
+            .map_err(|error| refuse(name, format!("it cannot be saved: {error}")))?;
         roots.push(LibraryRoot {
             name: name.clone(),
             id: *id,
             shape,
             body,
+            saved,
         });
     }
     Ok(roots)

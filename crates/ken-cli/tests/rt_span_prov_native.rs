@@ -314,8 +314,43 @@ fn sp_a_foreign_span_freeze_rejects_own_span_succeeds_on_both_engines() {
     });
 }
 
+/// `SP_A_FREEZE` with each read in one arm of a choice whose other arm opens a
+/// buffer. `readAt` checks an offset that is known only at run time, so the read
+/// alone is a choice too, and is performed where it stands. A choice with a
+/// bracket in it is not, so its answer goes through installed response owners.
+#[cfg(target_os = "linux")]
+fn sp_a_freeze_beside_a_bracket() -> String {
+    let read_chosen = r#"proc read_chosen
+  (zero : Int) (file : Resource ResourceKind.FsHandle) (offset : Int) (buffer : BufferHandle)
+  : HostIO AFull (Result ResourceError ReadProgress) visits [FS] =
+  match leq_int zero (0 : Int) {
+    True |-> readAt AFull file offset buffer (MkBufferWindow (2 : Int) (4 : Int));
+    False |-> host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) (Result ResourceError ReadProgress)
+      (withBuffer AFull Unit Unit (1 : Int) (\_. host_pure AFull (ResourceBodyResult Unit Unit) (ok_body MkUnit)))
+      (\_. host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof))
+  }
+
+proc b_body "#;
+    let mut source = SP_A_FREEZE.to_owned();
+    for (read, chosen) in [
+        ("proc b_body ", read_chosen),
+        (
+            "(readAt AFull file (add_int zero (4 : Int)) buffer_b (MkBufferWindow (2 : Int) (4 : Int)))",
+            "(read_chosen zero file (add_int zero (4 : Int)) buffer_b)",
+        ),
+        (
+            "(readAt AFull file zero buffer_a (MkBufferWindow (2 : Int) (4 : Int)))",
+            "(read_chosen zero file zero buffer_a)",
+        ),
+    ] {
+        assert_eq!(source.matches(read).count(), 1, "the source edit must be unique");
+        source = source.replacen(read, chosen, 1);
+    }
+    source
+}
+
 /// Promise class: transition sentinel. The span fixture's completed plan
-/// records eight installed Specialized rows and its one deferred Vis.
+/// records twelve installed Specialized rows and its one deferred Vis.
 /// MEASURED: the real build produces a linked artifact and planner diagnostics.
 /// CLAIMED: the installed BufferFreeze owner retains exactly its deferred
 /// non-relay continuation, while release rows stay on the bracket plane.
@@ -329,7 +364,7 @@ fn span_plan_diagnostics_preserve_specialized_and_deferred_rows() {
         std::fs::write(root.path().join("spanseed.bin"), b"AAAABBBB").unwrap();
         let (built, diagnostics) = ken_runtime::with_static_response_feasibility_diagnostics(|| {
             ken_cli::build_native_program_with_roots(
-                SP_A_FREEZE, ken_cli::SourceFormat::Ken,
+                &sp_a_freeze_beside_a_bracket(), ken_cli::SourceFormat::Ken,
         &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
                 "rt_span_prov_sp_a_freeze", root.path(),
                 ken_runtime::boundary_resource_profile::starter_smoke_profile(),
@@ -338,21 +373,21 @@ fn span_plan_diagnostics_preserve_specialized_and_deferred_rows() {
         let _output = built.expect("the completed span plan must compile");
         assert_eq!(diagnostics.len(), 1, "the completed plan records its diagnostics");
         let plan = &diagnostics[0];
-        assert_eq!(plan.all_static_response_rows.len(), 5,
-            "five non-bracket specialized rows remain recorded");
-        assert_eq!(plan.bracket_response_rows.len(), 3,
-            "three marked S rows moved from ordinary ownership to the bracket plane");
-        assert_eq!(plan.static_response_owners.len(), 5,
+        assert_eq!(plan.all_static_response_rows.len(), 7,
+            "seven non-bracket specialized rows remain recorded");
+        assert_eq!(plan.bracket_response_rows.len(), 5,
+            "five marked S rows moved from ordinary ownership to the bracket plane");
+        assert_eq!(plan.static_response_owners.len(), 7,
             "every ordinary installed owner remains recorded");
         let ordinary = plan.all_static_response_rows.iter().map(|row| row.vis_origin)
             .collect::<std::collections::BTreeSet<_>>();
         let bracket = plan.bracket_response_rows.iter().map(|row| row.vis_origin)
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(ordinary.len(), 5, "ordinary owners remain distinct");
-        assert_eq!(bracket.len(), 3, "bracket settlement origins remain distinct");
+        assert_eq!(ordinary.len(), 7, "ordinary owners remain distinct");
+        assert_eq!(bracket.len(), 5, "bracket settlement origins remain distinct");
         assert!(ordinary.is_disjoint(&bracket), "a bracket S cannot retain ordinary ownership");
-        assert_eq!(ordinary.union(&bracket).count(), 8,
-            "the original eight response Vis rows retain their full population");
+        assert_eq!(ordinary.union(&bracket).count(), ordinary.len() + bracket.len(),
+            "the response Vis rows retain their full population");
         assert_eq!(bracket, plan.bracket_settlement_vis_origins.iter().copied().collect(),
             "every moved Vis belongs to an authenticated bracket S");
         assert!(plan.bracket_response_rows.iter().all(|row| row.operation == "ResourceRelease"));

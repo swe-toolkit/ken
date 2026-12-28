@@ -365,18 +365,43 @@ fn refused_a_computation_from_a_data_value_inside_a_unit() {
     refused_as_unperformed(&outer, &next, "one\ntwo\nm\nm\nlast\n", "unbox");
 }
 
-/// The variable stands in the code that follows the last step, and not in a
-/// function whose answer it would be.
+/// A loop that performs two steps and answers with `answer`.
+fn hand(ty: &str, answer: &str) -> String {
+    format!(
+        "proc hand (left : Nat) : HostIO AFull ({ty}) visits [FS, Console] =\n  \
+         match left {{ Zero ↦ host_pure AFull ({ty}) {answer}; \
+         Suc rest ↦ host_bind AFull Said ({ty}) (say \"h\\n\") (λ_. hand rest) }}\n"
+    )
+}
+
+/// The answer of `hand` is the computation itself. It is refused where the
+/// function is read, before the code that follows.
 #[test]
-fn refused_a_variable_that_holds_a_computation() {
-    let hand = format!(
-        "proc hand (left : Nat) : HostIO AFull (HostIO AFull Int) visits [FS, Console] =\n  \
-         match left {{ Zero ↦ host_pure AFull (HostIO AFull Int) {LAST}; \
-         Suc rest ↦ host_bind AFull Said (HostIO AFull Int) (say \"h\\n\") (λ_. hand rest) }}\n"
-    );
+fn refused_a_function_that_answers_with_a_computation() {
     let next = format!("λ_. host_bind AFull (HostIO AFull Int) Int (hand {TWO}) (λt. t)");
     refused(
-        &program(&hand, "Int", "4 : Int", &next, IS_FIVE),
+        &program(
+            &hand("HostIO AFull Int", LAST),
+            "Int",
+            "4 : Int",
+            &next,
+            IS_FIVE,
+        ),
+        "one\ntwo\nh\nh\nlast\n",
+        "is a HostIO computation; native code would perform it there and cannot keep it as data",
+    );
+}
+
+/// The answer of `hand` is data that holds the computation. The variable stands
+/// in the code that follows the last step, and not in a function whose answer it
+/// would be.
+#[test]
+fn refused_a_variable_that_holds_a_computation() {
+    let hand = hand("Box", &format!("(MkBox {LAST})"));
+    let definitions = format!("data Box = MkBox (HostIO AFull Int)\n\n{hand}");
+    let next = format!("λ_. host_bind AFull Box Int (hand {TWO}) (λb. match b {{ MkBox t ↦ t }})");
+    refused(
+        &program(&definitions, "Int", "4 : Int", &next, IS_FIVE),
         "one\ntwo\nh\nh\nlast\n",
         "the continuation returns a variable that may hold a computation",
     );

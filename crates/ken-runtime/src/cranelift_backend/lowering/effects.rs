@@ -4783,7 +4783,19 @@ impl<'a> Lowering<'a> {
             .map(|(position, argument)| {
                 let argument =
                     self.child_occurrence(parent, argument_base + position, argument)?;
-                self.lower_expr(builder, argument, env)
+                let origin = argument.static_origin;
+                match self.lower_expr(builder, argument, env)? {
+                    // A host answer can hold a constructor that the run chose,
+                    // such as a sender's address. A seat reads a fixed
+                    // template or a carried word, so this one is carried.
+                    // It is done before the claim group opens.
+                    LoweringOperand::Specialized(value @ Lowered::DynamicConstructor(_)) => {
+                        Ok(LoweringOperand::Carried(
+                            self.transfer_into_carrier(builder, origin, &value)?,
+                        ))
+                    }
+                    operand => Ok(operand),
+                }
             })
             .collect::<Result<Vec<_>, _>>()?;
         // ⛔ The capability is lowered HERE rather than inside the FS arm, and

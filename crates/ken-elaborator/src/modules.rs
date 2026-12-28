@@ -35,6 +35,11 @@ use crate::resolve::{
 };
 use crate::ElabEnv;
 
+mod octets;
+mod saved_module;
+
+pub use saved_module::SavedModules;
+
 /// Persistent cross-call module bookkeeping (lives on `ElabEnv`).
 #[derive(Default, Clone)]
 pub struct ModuleState {
@@ -143,6 +148,16 @@ pub struct ModuleState {
     /// Whether the catalog-root selection has been made, including empty
     /// roots selected by the isolated-source route.
     catalog_roots_selected: bool,
+    /// The first declaration number after the prelude.
+    pub(crate) prelude_numbers: u32,
+    /// File unit → its first declaration number and the first one after it. The
+    /// units that it imports have theirs before.
+    unit_numbers: HashMap<String, (u32, u32)>,
+    /// The saved modules of this run. Without them every module is checked from
+    /// source, and nothing is written.
+    pub saved_modules: Option<SavedModules>,
+    /// Present while a unit that is to be saved is being elaborated.
+    row_journal: Option<saved_module::RowJournal>,
     /// Home module -> checked pre-source package identities bound in that
     /// module's scope, never in unrelated clients or the strict ambient set.
     package_home_ids: HashMap<String, Vec<(String, ken_kernel::GlobalId)>>,
@@ -166,7 +181,7 @@ impl ModuleUnitOwner {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct ExportProvenance {
     inline_paths: HashSet<String>,
     file_root: Option<String>,
@@ -176,6 +191,26 @@ struct ExportProvenance {
 }
 
 impl ModuleState {
+    /// Note that the unit being elaborated charges `mask` to the type `name`.
+    pub(crate) fn note_charged(&mut self, name: &str, mask: &Option<Vec<bool>>) {
+        if let Some(journal) = &mut self.row_journal {
+            let joined = join_charged_name_mask(journal.charged.get(name), mask.clone());
+            journal.charged.insert(name.to_string(), joined);
+        }
+    }
+
+    fn note_effect_row(&mut self, name: &str) {
+        if let Some(journal) = &mut self.row_journal {
+            journal.effects.insert(name.to_string());
+        }
+    }
+
+    fn note_carried_row(&mut self, name: &str) {
+        if let Some(journal) = &mut self.row_journal {
+            journal.carried.insert(name.to_string());
+        }
+    }
+
     fn require_module_path_available(
         &self,
         path: &str,
@@ -2900,13 +2935,97 @@ fn loaded_results_for_unit(
     Ok(results)
 }
 
+/// Elaborate the declarations of a file unit whose dependencies are loaded.
+fn elaborate_unit(
+    elab: &mut ElabEnv,
+    module: &str,
+    decls: &[Decl],
+    owner: &ModuleUnitOwner,
+    local_modules: &HashSet<String>,
+) -> Result<saved_module::Unit, ElabError> {
+    elab.module_state.row_journal = elab
+        .module_state
+        .saved_modules
+        .is_some()
+        .then(Default::default);
+    let mut scope = elab.module_state.fresh_root_scope();
+    // Only the approved file unit owns these pre-source IDs. An ordinary
+    // export publishes them through its provider table; other units must
+    // import that provider, never resolve the live process-global spelling.
+    for (name, id) in elab.module_state.package_home_ids(module) {
+        if name.contains("::") {
+            // An attached proof is selected under its subject, never bare.
+            scope.qualified_ids.insert(name.clone(), *id);
+        } else {
+            scope.bindings.insert(name.clone(), name.clone());
+            scope.binding_ids.insert(name.clone(), *id);
+        }
+    }
+    let mut unit_definitions = HashSet::new();
+    let mut ordered_inline_modules = HashSet::new();
+    let (results, exports) = expand_scope(
+        elab,
+        decls,
+        module,
+        owner,
+        local_modules,
+        &mut ordered_inline_modules,
+        &mut scope,
+        &mut unit_definitions,
+        true,
+    )?;
+    // A file's descendants are those it declared AND expanded, not
+    // similarly spelled edges retained from another source unit.
+    let paths: HashSet<String> = local_modules
+        .intersection(&ordered_inline_modules)
+        .cloned()
+        .collect();
+    let mut tables: HashMap<String, HashMap<String, String>> = paths
+        .iter()
+        .filter_map(|path| {
+            elab.module_state
+                .exports
+                .get(path)
+                .map(|pubmap| (path.clone(), pubmap.clone()))
+        })
+        .collect();
+    let mut member_ids: ProviderExportIds = paths
+        .iter()
+        .filter_map(|path| {
+            elab.module_state
+                .export_provenance
+                .get(path)
+                .and_then(|owner| owner.member_ids.get(path))
+                .map(|ids| (path.clone(), ids.clone()))
+        })
+        .collect();
+    member_ids.insert(
+        module.to_string(),
+        checked_export_ids(&mut scope, &exports, &elab.globals)?,
+    );
+    tables.insert(module.to_string(), exports);
+    elab.module_state
+        .loaded_unit_scopes
+        .insert(module.to_string(), scope);
+    Ok(saved_module::Unit {
+        results,
+        paths,
+        tables,
+        member_ids,
+    })
+}
+
 /// Load one file unit through the active-stack gate. Import edges are
 /// discovered before `expand_scope`, so a cyclic unit is rejected before any
 /// of that unit's declarations are admitted to the flat kernel environment.
+///
+/// The entry of a run is always checked from source: its document fences need
+/// the scope that only elaboration makes.
 fn load_unit(
     elab: &mut ElabEnv,
     module: &str,
     span: &Span,
+    is_entry: bool,
 ) -> Result<(Vec<ken_kernel::GlobalId>, Vec<crate::elab::ElabResult>), ElabError> {
     if let Some(start) = elab
         .module_state
@@ -2985,7 +3104,7 @@ fn load_unit(
             // declared later: the ordered pass will reject its premature use
             // at the import. An unrelated global export is not a file load.
             if declared_inline_import(&owner, Some(module), &dependency, &local_modules).is_none() {
-                let (_, results) = load_unit(elab, &dependency, &import_span)?;
+                let (_, results) = load_unit(elab, &dependency, &import_span, false)?;
                 loaded_dependencies.push(dependency.clone());
                 dependency_results.extend(results);
             }
@@ -3002,93 +3121,63 @@ fn load_unit(
         // not leak into this unit's declarations.
         elab.class_env.next_module();
 
-        let mut scope = elab.module_state.fresh_root_scope();
-        // Only the approved file unit owns these pre-source IDs. An ordinary
-        // export publishes them through its provider table; other units must
-        // import that provider, never resolve the live process-global spelling.
-        for (name, id) in elab.module_state.package_home_ids(module) {
-            if name.contains("::") {
-                // An attached proof is selected under its subject, never bare.
-                scope.qualified_ids.insert(name.clone(), *id);
-            } else {
-                scope.bindings.insert(name.clone(), name.clone());
-                scope.binding_ids.insert(name.clone(), *id);
+        let start = saved_module::Start::of(elab);
+        let saved = match &elab.module_state.saved_modules {
+            Some(saved) if !is_entry => saved.files.get(module).cloned(),
+            _ => None,
+        };
+        let loaded = saved.and_then(|octets| {
+            let loaded = saved_module::load(elab, module, &loaded_dependencies, &octets);
+            let saved = elab.module_state.saved_modules.as_mut()?;
+            match loaded {
+                Ok(unit) => {
+                    saved.loaded.push(module.to_string());
+                    Some(unit)
+                }
+                Err(reason) => {
+                    saved.refused.push((module.to_string(), reason));
+                    None
+                }
             }
-        }
-        let mut unit_definitions = HashSet::new();
-        let mut ordered_inline_modules = HashSet::new();
-        let (results, exports) = expand_scope(
-            elab,
-            &decls,
-            module,
-            &owner,
-            &local_modules,
-            &mut ordered_inline_modules,
-            &mut scope,
-            &mut unit_definitions,
-            true,
-        )?;
+        });
+        let from_source = loaded.is_none();
+        let unit = match loaded {
+            Some(unit) => unit,
+            None => elaborate_unit(elab, module, &decls, &owner, &local_modules)?,
+        };
         let ids: Vec<ken_kernel::GlobalId> =
-            results.iter().map(|result| result.def_id).collect();
-        // A file's descendants are those it declared AND expanded, not
-        // similarly spelled edges retained from another source unit. Keep
-        // the current import provenance paired with this export-table write;
-        // the file-specific path remains cached for explicit roots imports.
-        let owned_paths: HashSet<String> = local_modules
-            .intersection(&ordered_inline_modules)
-            .cloned()
-            .collect();
-        let mut file_tables: HashMap<String, HashMap<String, String>> = owned_paths
-            .iter()
-            .filter_map(|path| {
-                elab.module_state
-                    .exports
-                    .get(path)
-                    .map(|pubmap| (path.clone(), pubmap.clone()))
-            })
-            .collect();
-        file_tables.insert(module.to_string(), exports.clone());
-        let mut member_ids: ProviderExportIds = owned_paths
-            .iter()
-            .filter_map(|path| {
-                elab.module_state
-                    .export_provenance
-                    .get(path)
-                    .and_then(|owner| owner.member_ids.get(path))
-                    .map(|ids| (path.clone(), ids.clone()))
-            })
-            .collect();
-        member_ids.insert(
-            module.to_string(),
-            checked_export_ids(&mut scope, &exports, &elab.globals)?,
-        );
-        elab.module_state
+            unit.results.iter().map(|result| result.def_id).collect();
+        // Keep the current import provenance paired with this export-table
+        // write; the file-specific path remains cached for explicit roots
+        // imports.
+        let exports = unit.tables[module].clone();
+        let state = &mut elab.module_state;
+        state
             .file_export_tables
-            .insert(module.to_string(), file_tables);
-        elab.module_state
+            .insert(module.to_string(), unit.tables);
+        state
             .file_export_ids
-            .insert(module.to_string(), member_ids.clone());
-        elab.module_state
+            .insert(module.to_string(), unit.member_ids.clone());
+        state
             .file_inline_paths
-            .insert(module.to_string(), owned_paths.clone());
-        elab.module_state.export_provenance.insert(
+            .insert(module.to_string(), unit.paths.clone());
+        state.export_provenance.insert(
             module.to_string(),
             ExportProvenance {
-                inline_paths: owned_paths,
+                inline_paths: unit.paths,
                 file_root: Some(module.to_string()),
-                member_ids,
+                member_ids: unit.member_ids,
             },
         );
-        elab.module_state
-            .exports
-            .insert(module.to_string(), exports);
+        state.exports.insert(module.to_string(), exports);
 
         certify_standard_operator_home(elab, module, None)?;
         elab.module_state
-            .loaded_unit_scopes
-            .insert(module.to_string(), scope);
-        Ok((ids, results))
+            .unit_numbers
+            .insert(module.to_string(), start.numbers(elab));
+        Ok((ids, unit.results, from_source.then_some(start)))
     })();
+    let journal = elab.module_state.row_journal.take();
     let popped = elab.module_state.active_imports.pop();
     debug_assert_eq!(popped.as_deref(), Some(module));
     elab.class_env.current_package = previous_package;
@@ -3096,7 +3185,7 @@ fn load_unit(
     elab.class_env.direct_use_instances = previous_direct_instances;
     elab.class_env.implicit_single_provider = previous_implicit_single_provider;
 
-    let (ids, own_results) = result?;
+    let (ids, own_results, from_source) = result?;
     elab.module_state.record_module_paths(
         local_modules
             .into_iter()
@@ -3119,6 +3208,17 @@ fn load_unit(
     elab.module_state
         .loaded_unit_results
         .insert(module.to_string(), own_results);
+    if let (Some(start), Some(journal)) = (from_source, journal) {
+        let written = saved_module::write(elab, module, &loaded_dependencies, &start, &journal);
+        if let Some(saved) = &mut elab.module_state.saved_modules {
+            match written {
+                Ok(octets) => {
+                    saved.files.insert(module.to_string(), octets);
+                }
+                Err(reason) => saved.unsaved.push((module.to_string(), reason)),
+            }
+        }
+    }
     elab.module_state
         .loaded_unit_dependencies
         .insert(module.to_string(), loaded_dependencies);
@@ -3230,7 +3330,7 @@ fn elaborate_module_from_roots_v1_inner(
     entry: &str,
 ) -> Result<(Vec<ken_kernel::GlobalId>, Vec<crate::elab::ElabResult>), ElabError> {
     select_catalog_roots_v1(elab, roots, false)?;
-    load_unit(elab, entry, &Span::zero())
+    load_unit(elab, entry, &Span::zero(), true)
 }
 
 /// Prepare one in-memory root and its explicit catalog imports for Strict.
@@ -3284,7 +3384,7 @@ pub(crate) fn prepare_isolated_strict_scope_v1(
     select_catalog_roots_v1(elab, roots, true)?;
     for (dependency, owner, span) in imports {
         if declared_inline_import(&owner, None, &dependency, &local_modules).is_none() {
-            load_unit(elab, &dependency, &span)?;
+            load_unit(elab, &dependency, &span, false)?;
         }
     }
     // Each isolated source is its own unit (33 §3.3): it starts from a fresh
@@ -4731,13 +4831,16 @@ fn register_effect_row(
     if let Some(mask) = &mask {
         elab.type_charged_args_by_id.insert(result.def_id, mask.clone());
     }
+    elab.module_state.note_charged(&result.name, &mask);
     let joined = join_charged_name_mask(elab.type_charged_args.get(&result.name), mask);
     elab.type_charged_args.insert(result.name.clone(), joined);
     if carried != crate::effects::RowType::empty() {
+        elab.module_state.note_carried_row(&result.name);
         elab.type_carried_rows.insert(result.name.clone(), carried.clone());
         elab.type_carried_rows_by_id.insert(result.def_id, carried);
     }
     if let Some(row) = &result.effect_row_type {
+        elab.module_state.note_effect_row(&result.name);
         elab.effect_rows.insert(result.name.clone(), row.clone());
         elab.effect_rows_by_id.insert(result.def_id, row.clone());
     }
@@ -4745,6 +4848,7 @@ fn register_effect_row(
         elab.foreign_env.register(result.name.clone(), fb.clone());
         if !fb.effect_row.is_empty() {
             let row = crate::effects::RowType::Concrete(fb.effect_row.clone());
+            elab.module_state.note_effect_row(&result.name);
             elab.effect_rows.insert(result.name.clone(), row.clone());
             elab.effect_rows_by_id.insert(result.def_id, row);
         }
@@ -4766,6 +4870,7 @@ fn join_mutual_carried_rows(elab: &mut ElabEnv, members: &[(String, ken_kernel::
         return;
     }
     for (name, id) in members {
+        elab.module_state.note_carried_row(name);
         elab.type_carried_rows.insert(name.clone(), group.clone());
         elab.type_carried_rows_by_id.insert(*id, group.clone());
     }
@@ -4776,6 +4881,7 @@ fn register_declared_effect_row(
     rdecl: &crate::resolve::RDecl,
 ) -> Result<(), ElabError> {
     if let Some(row) = crate::elab::surface_declared_row_type(rdecl)? {
+        elab.module_state.note_effect_row(&rdecl.name);
         elab.effect_rows.insert(rdecl.name.clone(), row);
     }
     Ok(())
@@ -7288,7 +7394,7 @@ pub fn expand_and_elaborate(
             ) {
                 continue;
             }
-            load_unit(elab, &dependency, &span)?;
+            load_unit(elab, &dependency, &span, false)?;
         }
     }
     let direct_call = boundary.is_some() && elab.class_env.current_package.is_none();

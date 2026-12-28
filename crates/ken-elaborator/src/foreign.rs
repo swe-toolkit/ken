@@ -233,7 +233,7 @@ pub fn elaborate_foreign(
 ///
 /// Recognises `Bytes` (maps to `BytesPtr`) and anything else (scalar).
 /// Only `Const` nodes are classified — complex types default to scalar.
-fn compute_marshal_sig(ty: &ken_kernel::Term, bytes_id: GlobalId) -> Option<MarshalSig> {
+pub(crate) fn compute_marshal_sig(ty: &ken_kernel::Term, bytes_id: GlobalId) -> Option<MarshalSig> {
     let mut params = Vec::new();
     let mut cur = ty;
     loop {

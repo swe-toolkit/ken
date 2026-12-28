@@ -1,0 +1,95 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withBuffer)
+
+const Body : Type = ResourceBodyResult Int Nat
+
+const Outcome : Type = Result ResourceError (ResourceBracketResult Int Nat)
+
+const Said : Type = Result IOError Unit
+
+proc say (text : String) : HostIO AFull Said visits [FS, Console] =
+  host_console AFull Said (write ConsoleStream.Stdout (bytes_encode text))
+
+proc good (n : Nat) : HostIO AFull Body visits [FS, Console] =
+  host_pure AFull Body (ResourceBodyOk Int Nat n)
+
+proc bad (n : Int) : HostIO AFull Body visits [FS, Console] =
+  host_pure AFull Body (ResourceBodyErr Int Nat n)
+
+proc after (text : String) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+  host_bind
+    AFull
+    Said
+    Body
+    (say text)
+    (λdone.
+      match done {
+        Err _ ↦ bad (4 : Int);
+        Ok _ ↦ next
+      })
+
+proc settle
+      (outcome : Outcome) (next : Nat → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Console] =
+  match outcome {
+    Err _ ↦ bad (5 : Int);
+    Ok bracket ↦
+      match bracket {
+        ResourceBracketOk n ↦ next n;
+        ResourceBracketBodyError e ↦ bad e;
+        ResourceBracketReleaseError _ ↦ bad (6 : Int);
+        ResourceBracketBodyAndReleaseError _ _ ↦ bad (7 : Int)
+      }
+  }
+
+const two : Nat = Suc (Suc Zero)
+
+proc once
+      (state : Nat) (next : Nat → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Console] =
+  host_bind
+    AFull
+    Outcome
+    Body
+    (withBuffer AFull Int Nat (8 : Int) (λ_. after "b\n" (good (Suc state))))
+    (λoutcome. settle outcome next)
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  host_bind
+    AFull
+    Body
+    ExitCode
+    (host_bind
+      AFull
+      Said
+      Body
+      (say "q\n")
+      (λdone.
+        match done {
+          Err _ ↦ once Zero (λn. good n);
+          Ok _ ↦ once Zero (λn. after "x\n" (good (Suc n)))
+        }))
+    (λanswer.
+      match answer {
+        ResourceBodyOk n ↦ host_pure AFull ExitCode ExitCode.Success;
+        ResourceBodyErr e ↦ host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw e))
+      })

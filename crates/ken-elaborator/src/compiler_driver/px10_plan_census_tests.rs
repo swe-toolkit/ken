@@ -327,17 +327,25 @@ fn px10_live_alternative_writer_returns_through_host_binder_fields() {
 /// that function just built, so its `Vis` case, where the fourth copy stood,
 /// is never lowered. The recorder observes successful
 /// lowering through the resume site, not execution of the generated edge.
+/// It observes every attempt of the build. A child's body that chooses between
+/// waiting and a pure answer performs that choice, whose answer does not fit a
+/// scalar join, so such a build is attempted again with a carried one. The
+/// copies are therefore three for each attempt that the build reports.
 fn assert_returning_binder_fields(
     name: &'static str, source: &'static str, match_origin: u32, construct_origin: u32,
 ) {
     in_census_thread(name, move || {
-        let ((), observed) = ken_runtime::with_carried_binder_field_observation(|| {
-            with_exact_terminal_members(name, || assert_binder_field_artifacts(name, source));
+        let (((), observed), builds) = ken_runtime::with_scalar_join_feedback_attempts(|| {
+            ken_runtime::with_carried_binder_field_observation(|| {
+                with_exact_terminal_members(name, || assert_binder_field_artifacts(name, source));
+            })
         });
+        let attempts: usize = builds.iter().map(|build| build.attempts).sum();
+        assert!(attempts > 0, "{name}: the build reports no attempt");
         assert!(observed.seals.is_empty(), "{name}: {observed:?}");
-        assert_eq!(observed.returns, [ken_runtime::CarriedBinderFieldSite {
+        assert_eq!(observed.returns, vec![ken_runtime::CarriedBinderFieldSite {
             match_origin, construct_origin, field: 1,
-        }; 3]);
+        }; 3 * attempts], "{name}: {attempts} attempts");
     });
 }
 

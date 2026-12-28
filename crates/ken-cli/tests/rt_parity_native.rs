@@ -63,6 +63,48 @@ fn output_dir(name: &str) -> tempfile::TempDir {
 
 const RT_PARITY_SOURCE: &str = include_str!("fixtures/d0_rt_parity_source.ken");
 
+/// The parity source with one stage as its entry.
+///
+/// `readAt` checks an offset that is known only at run time, so such a read is a
+/// choice between a step and an answer, and a step chosen inside a bracket is
+/// performed where it stands. The two `beside_a_bracket` stages put the read in
+/// one arm of a choice whose other arm, which no run takes, opens a buffer. That
+/// choice is not performed where it stands. Its answer goes through the planned
+/// response owners and generated entries, which the rows on those stages pin.
+fn parity_source(entry: &str) -> String {
+    let Some(stage) = entry.strip_suffix("_beside_a_bracket_stage") else {
+        return RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", entry);
+    };
+    let chosen = r#"proc rt_read_chosen
+  (rt_source : Int) (file : Resource ResourceKind.FsHandle) (offset : Int) (buffer : BufferHandle)
+  : HostIO AFull (Result ResourceError ReadProgress) visits [FS] =
+  match leq_int rt_source (0 : Int) {
+    True |-> host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) (Result ResourceError ReadProgress)
+      (withBuffer AFull Unit Unit (1 : Int) rt_body_ok)
+      (\_. host_pure AFull (Result ResourceError ReadProgress) (Ok ResourceError ReadProgress ReadProgress.ReadEof));
+    False |-> readAt AFull file offset buffer (MkBufferWindow (0 : Int) (1 : Int))
+  }
+
+proc rt_read_offset_body"#;
+    let mut source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", &format!("{stage}_stage"));
+    let window = "buffer (MkBufferWindow (0 : Int) (1 : Int)))";
+    for (read, read_chosen) in [
+        ("proc rt_read_offset_body".to_owned(), chosen),
+        (
+            format!("(readAt AFull file (rt_negative_from rt_source) {window}"),
+            "(rt_read_chosen rt_source file (rt_negative_from rt_source) buffer)",
+        ),
+        (
+            format!("(readAt AFull source (rt_zero_from rt_source) {window}"),
+            "(rt_read_chosen rt_source source (rt_zero_from rt_source) buffer)",
+        ),
+    ] {
+        assert_eq!(source.matches(&read).count(), 1, "the source edit must be unique");
+        source = source.replacen(&read, read_chosen, 1);
+    }
+    source
+}
+
 fn checked_catalog_roots() -> [std::path::PathBuf; 1] {
     [std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../catalog/packages")]
@@ -80,7 +122,7 @@ struct Differential {
 fn differential(case: &str, entry: &str) -> Differential {
     differential_source(
         case,
-        &RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", entry),
+        &parity_source(entry),
         ken_runtime::boundary_resource_profile::starter_smoke_profile(),
     )
 }
@@ -644,18 +686,18 @@ fn checked_ih_continuation_inheritance_derives_read_and_write_independently() {
     in_large_stack_thread("rt-parity-continuation-inheritance", || {
         let (read_result, read) =
             ken_runtime::with_checked_ih_continuation_inheritance_observations(|| {
-                differential("fs-read-at-offset-single", "rt_read_offset_stage")
+                differential("fs-read-at-offset-single", "rt_read_offset_beside_a_bracket_stage")
             });
         let (write_result, write) =
             ken_runtime::with_checked_ih_continuation_inheritance_observations(|| {
-                differential("fs-write-at-offset-single", "rt_write_writable_stage")
+                differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
             });
         let (shifted_read_result, shifted_read) =
             ken_runtime::with_checked_ih_continuation_inheritance_mutation(
                 ken_runtime::CheckedIhContinuationInheritanceMutation::InsertInterveningBinder,
                 || {
                     ken_runtime::with_checked_ih_continuation_inheritance_observations(|| {
-                        differential("fs-read-at-offset-single", "rt_read_offset_stage")
+                        differential("fs-read-at-offset-single", "rt_read_offset_beside_a_bracket_stage")
                     })
                 },
             );
@@ -879,11 +921,11 @@ fn checked_ih_continuation_inheritance_derives_read_and_write_independently() {
 fn checked_ih_generated_entry_confluence_reaches_exact_capsules() {
     in_generated_entry_stack_thread("rt-parity-generated-entry-confluence", || {
         let (read_result, read) = ken_runtime::with_checked_ih_generated_entry_observations(|| {
-            differential("fs-read-at-offset-single", "rt_read_offset_stage")
+            differential("fs-read-at-offset-single", "rt_read_offset_beside_a_bracket_stage")
         });
         let (write_result, write) =
             ken_runtime::with_checked_ih_generated_entry_observations(|| {
-                differential("fs-write-at-offset-single", "rt_write_writable_stage")
+                differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
             });
 
         assert_eq!(read.len(), 2, "read has two distinct entry coordinates");
@@ -905,20 +947,26 @@ fn checked_ih_generated_entry_confluence_reaches_exact_capsules() {
             2,
             "write context count remains unchanged"
         );
-        assert_eq!(read.iter().map(|row| row.members.len()).sum::<usize>(), 2);
-        assert_eq!(write.iter().map(|row| row.members.len()).sum::<usize>(), 4);
+        // The read's choice has two ways to one entry, so its class there has a
+        // member for each. The write's Direct class has them beside its own step.
+        assert_eq!(read.iter().map(|row| row.members.len()).sum::<usize>(), 3);
+        assert_eq!(write.iter().map(|row| row.members.len()).sum::<usize>(), 5);
 
         let collisions = write
             .iter()
-            .filter(|row| row.members.len() == 2)
+            .filter(|row| row.members.len() > 1)
             .collect::<Vec<_>>();
         assert_eq!(
             collisions.len(),
             1,
-            "exactly one write class must quotient W0/W1: {collisions:#?}"
+            "exactly one write class must quotient its members: {collisions:#?}"
         );
         let collision = collisions[0];
-        assert_ne!(collision.members[0], collision.members[1]);
+        assert_eq!(
+            collision.members.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            collision.members.len(),
+            "the members of the quotient class are distinct"
+        );
         assert_eq!(collision.locator_index, 0);
         assert_eq!(collision.locator_domain, "ImmediateInvocationEnvironment");
         assert!(
@@ -1175,6 +1223,30 @@ fn classify_marked_returned_vis_strips(
     (observed, inferred)
 }
 
+/// The stripped and the settled regions are all marked ones but one: the bracket
+/// in the other arm of the choice, whose answer is an ordinary answer of the
+/// function that chooses. It is told from the others by that function, which
+/// makes no other marked region.
+fn assert_only_the_other_arm_is_left(
+    label: &str,
+    marked: &StaticResponseMarkedKeys,
+    consumed: &StaticResponseMarkedKeys,
+) {
+    let maker = |key: &StaticResponseMarkedKey| {
+        let (_, rest) = key.1.split_once("producer_owner: ").expect("an identity names its maker");
+        rest.split_once(", ").expect("the maker is not the last field").0.to_owned()
+    };
+    assert!(consumed.is_subset(marked), "{label}: a region that is not marked was consumed");
+    let left = marked.difference(consumed).collect::<Vec<_>>();
+    let [other_arm] = left[..] else {
+        panic!("{label}: strip and ConsumedBySettlement take all marked regions but one: {left:?}")
+    };
+    assert!(
+        consumed.iter().all(|key| maker(key) != maker(other_arm)),
+        "{label}: the region that is left is made by a function of the stage: {other_arm:?}"
+    );
+}
+
 /// **Promise class: transition sentinel.** A reviewed graph change may replace
 /// these dense coordinates, but must replace the complete response-producer
 /// ledger and retain one fully validated context demand per singleton K row.
@@ -1183,7 +1255,8 @@ fn classify_marked_returned_vis_strips(
 /// caller per response row. The read product has no Deferred
 /// `UnconsumedTransportCaller` rows; its former P2 population is represented by
 /// distinct marked `(S, Continuation identity)` rows partitioned between the
-/// returned-Vis removal class and forward-Ret settlement. The read removal is
+/// returned-Vis removal class and forward-Ret settlement, except the one of the
+/// bracket in the other arm of the choice. The read removal is
 /// INFERRED because its owner is relay-excluded and absent post-strip. The write
 /// product still has no Deferred rows.
 /// **CLAIMED:** the former P2 population belongs in the marked Continuation
@@ -1203,7 +1276,7 @@ fn classify_marked_returned_vis_strips(
 fn static_response_context_demand_ledger_closes_fixed_products() {
     in_generated_entry_stack_thread("rt-parity-static-response-demand", || {
         let compile = |label: &str, entry: &str| {
-            let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", entry);
+            let source = parity_source(entry);
             let root = output_dir(&format!("static-response-demand-{label}"));
             let ((result, diagnostics), role_rows) =
                 ken_runtime::with_composed_return_forward_ret_role_witnesses(|| {
@@ -1303,8 +1376,8 @@ fn static_response_context_demand_ledger_closes_fixed_products() {
             (diagnostic, role_rows)
         };
 
-        let (read, read_roles) = compile("read", "rt_read_offset_stage");
-        let (write, _) = compile("write", "rt_write_writable_stage");
+        let (read, read_roles) = compile("read", "rt_read_offset_beside_a_bracket_stage");
+        let (write, _) = compile("write", "rt_write_writable_beside_a_bracket_stage");
         // Promise class: durable invariant. MEASURED: each completed response
         // boundary in the fixed context-demand product either yields the
         // declared Ret contract at the lowering query, or belongs to a settled
@@ -1425,10 +1498,7 @@ fn static_response_context_demand_ledger_closes_fixed_products() {
             .union(&settled_keys)
             .cloned()
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(
-            consumed_keys, marked_keys,
-            "strip and ConsumedBySettlement must partition marked regions"
-        );
+        assert_only_the_other_arm_is_left("read", &marked_keys, &consumed_keys);
         assert!(
             write.static_response_deferred.is_empty(),
             "the eligible write plane must materialize every transport source: {:?}",
@@ -1495,7 +1565,7 @@ fn static_response_context_demand_control(
     mutation: ken_runtime::StaticResponseContextDemandMutation,
     expected: Option<&str>,
 ) {
-    let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_read_offset_stage");
+    let source = parity_source("rt_read_offset_beside_a_bracket_stage");
     let compile = |label: &str| {
         let root = output_dir(&format!("static-response-demand-control-{label}"));
         let observed = ken_runtime::with_static_response_feasibility_diagnostics(|| {
@@ -1651,7 +1721,7 @@ static_response_context_demand_test!(
 // original monolith's local closure. Returns (TempDir, (build result, diagnostics)).
 macro_rules! full_demand_compile {
     ($entry:expr, $label:expr) => {{
-        let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", $entry);
+        let source = parity_source($entry);
         let root = output_dir(&format!("static-response-full-grid-{}-{}", $entry, $label));
         let observed = ken_runtime::with_static_response_feasibility_diagnostics(|| {
             ken_cli::build_native_program_with_roots(
@@ -1676,11 +1746,11 @@ fn static_response_full_demand_fan_out_population_is_distinct() {
         // in the post-strip set, so the bracket strip is seen removing it.
         // Producers are selected structurally, never by baked native ids.
         let (read_root, (read_result, read)) =
-            full_demand_compile!("rt_read_offset_stage", "baseline");
+            full_demand_compile!("rt_read_offset_beside_a_bracket_stage", "baseline");
         read_result.expect("the exact READ response population compiles");
         let ((write_root, (write_result, write)), write_roles) =
             ken_runtime::with_composed_return_forward_ret_role_witnesses(|| {
-                full_demand_compile!("rt_write_writable_stage", "baseline")
+                full_demand_compile!("rt_write_writable_beside_a_bracket_stage", "baseline")
             });
         write_result.expect("the exact WRITE response population compiles");
         assert_eq!(read.len(), 1);
@@ -1749,11 +1819,20 @@ fn static_response_full_demand_fan_out_population_is_distinct() {
             .iter()
             .filter(|(_, rows)| rows.len() >= 2)
             .collect::<Vec<_>>();
+        // The one ordinary fan-out is the two buffers that the program opens: its
+        // own, and the one in the other arm of the choice.
+        let [(_, buffers)] = ordinary_fan_outs.as_slice() else {
+            panic!("ordinary write plane has one shared-producer fan-out: {ordinary_fan_outs:?}")
+        };
         assert!(
-            ordinary_fan_outs.is_empty(),
-            "ordinary write plane retains a shared-producer fan-out: \
-             {ordinary_fan_outs:?}"
+            buffers.iter().all(|row| row.operation == "BufferAllocate"),
+            "ordinary write plane shares a producer only between buffers: {buffers:?}"
         );
+        let buffer_keys = buffers
+            .iter()
+            .map(|row| (row.vis_origin, row.k_identity.as_str()))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(buffer_keys.len(), buffers.len(), "each buffer has a continuation of its own");
 
         let mut marked_by_producer: std::collections::BTreeMap<u32, Vec<_>> =
             std::collections::BTreeMap::new();
@@ -1830,10 +1909,7 @@ fn static_response_full_demand_fan_out_population_is_distinct() {
             .union(&settled_keys)
             .cloned()
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(
-            consumed_keys, marked_keys,
-            "strip and ConsumedBySettlement must partition write marked regions"
-        );
+        assert_only_the_other_arm_is_left("write", &marked_keys, &consumed_keys);
         drop((write_root, read_root));
     });
 }
@@ -1843,7 +1919,7 @@ fn full_demand_producer_k_control(
     mutation: ken_runtime::StaticResponseContextDemandMutation,
     expected: &str,
 ) {
-    let (read_root, (read_result, read)) = full_demand_compile!("rt_read_offset_stage", "baseline");
+    let (read_root, (read_result, read)) = full_demand_compile!("rt_read_offset_beside_a_bracket_stage", "baseline");
     let read_result = read_result.expect("the exact READ response population compiles");
     let read_bytes = std::fs::read(&read_result.artifact.executable_path)
         .expect("READ response-grid executable bytes");
@@ -1851,24 +1927,25 @@ fn full_demand_producer_k_control(
     assert_eq!(read.len(), 1);
     if label == "merge-k" {
         let bracket = &read[0].bracket_response_rows;
-        assert_eq!(bracket.len(), 2, "both moved K rows remain plane-bound");
+        assert_eq!(bracket.len(), 3, "the moved K rows remain plane-bound: two brackets of the \
+            stage and the one in the other arm of its choice");
         let vis = bracket.iter().map(|row| row.vis_origin)
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(vis.len(), 2, "the bracket K rows have distinct source Vis identities");
+        assert_eq!(vis.len(), bracket.len(), "the bracket K rows have distinct source Vis identities");
         assert_eq!(vis, read[0].bracket_settlement_vis_origins.iter()
             .copied().collect(), "the moved rows belong to authenticated S regions");
         assert!(bracket.iter().all(|row| row.operation == "ResourceRelease"));
         assert_eq!(bracket.iter().map(|row| row.producer_call_origin)
             .collect::<std::collections::BTreeSet<_>>().len(), 1,
-            "the two bracket K rows share one producer");
+            "the bracket K rows share one producer");
         assert_eq!(bracket.iter().map(|row| row.k_identity.as_str())
-            .collect::<std::collections::BTreeSet<_>>().len(), 2,
+            .collect::<std::collections::BTreeSet<_>>().len(), bracket.len(),
             "the shared producer retains distinct K identities");
     }
 
     let ((_root, (result, diagnostics)), applications) =
         ken_runtime::with_static_response_context_demand_mutation(mutation, || {
-            full_demand_compile!("rt_read_offset_stage", label)
+            full_demand_compile!("rt_read_offset_beside_a_bracket_stage", label)
         });
     assert_eq!(applications, 1, "{label}: mutation did not reach");
     let error = result.expect_err("a malformed producer/K row must red");
@@ -1879,7 +1956,7 @@ fn full_demand_producer_k_control(
     assert!(diagnostics.is_empty(), "{label}: red plan published rows");
     assert!(ken_runtime::static_response_context_demand_mutation_is_exact());
     let (restored_root, (restored, restored_rows)) =
-        full_demand_compile!("rt_read_offset_stage", &format!("{label}-restored"));
+        full_demand_compile!("rt_read_offset_beside_a_bracket_stage", &format!("{label}-restored"));
     let restored = restored.expect("the exact READ demand population must restore");
     assert_eq!(restored_rows, read, "{label}: restored rows changed");
     assert_eq!(restored.artifact.executable_hash, read_hash);
@@ -2058,84 +2135,84 @@ macro_rules! full_demand_census_test {
 
 full_demand_census_test!(
     static_response_full_demand_read_drop_capture_reaches_and_restores,
-    "rt_read_offset_stage",
+    "rt_read_offset_beside_a_bracket_stage",
     "drop-capture",
     DropEveryCapture,
     true
 );
 full_demand_census_test!(
     static_response_full_demand_read_permute_capture_reaches_and_restores,
-    "rt_read_offset_stage",
+    "rt_read_offset_beside_a_bracket_stage",
     "permute-capture",
     PermuteEveryCapture,
     true
 );
 full_demand_census_test!(
     static_response_full_demand_read_vary_capture_reaches_and_restores,
-    "rt_read_offset_stage",
+    "rt_read_offset_beside_a_bracket_stage",
     "vary-capture",
     VaryEveryCapture,
     true
 );
 full_demand_census_test!(
     static_response_full_demand_read_drop_input_reaches_and_restores,
-    "rt_read_offset_stage",
+    "rt_read_offset_beside_a_bracket_stage",
     "drop-input",
     DropEveryContinuationInput,
     false
 );
 full_demand_census_test!(
     static_response_full_demand_read_permute_input_reaches_and_restores,
-    "rt_read_offset_stage",
+    "rt_read_offset_beside_a_bracket_stage",
     "permute-input",
     PermuteEveryContinuationInput,
     false
 );
 full_demand_census_test!(
     static_response_full_demand_read_vary_input_reaches_and_restores,
-    "rt_read_offset_stage",
+    "rt_read_offset_beside_a_bracket_stage",
     "vary-input",
     VaryEveryContinuationInput,
     false
 );
 full_demand_census_test!(
     static_response_full_demand_write_drop_capture_reaches_and_restores,
-    "rt_write_writable_stage",
+    "rt_write_writable_beside_a_bracket_stage",
     "drop-capture",
     DropEveryCapture,
     true
 );
 full_demand_census_test!(
     static_response_full_demand_write_permute_capture_reaches_and_restores,
-    "rt_write_writable_stage",
+    "rt_write_writable_beside_a_bracket_stage",
     "permute-capture",
     PermuteEveryCapture,
     true
 );
 full_demand_census_test!(
     static_response_full_demand_write_vary_capture_reaches_and_restores,
-    "rt_write_writable_stage",
+    "rt_write_writable_beside_a_bracket_stage",
     "vary-capture",
     VaryEveryCapture,
     true
 );
 full_demand_census_test!(
     static_response_full_demand_write_drop_input_reaches_and_restores,
-    "rt_write_writable_stage",
+    "rt_write_writable_beside_a_bracket_stage",
     "drop-input",
     DropEveryContinuationInput,
     false
 );
 full_demand_census_test!(
     static_response_full_demand_write_permute_input_reaches_and_restores,
-    "rt_write_writable_stage",
+    "rt_write_writable_beside_a_bracket_stage",
     "permute-input",
     PermuteEveryContinuationInput,
     false
 );
 full_demand_census_test!(
     static_response_full_demand_write_vary_input_reaches_and_restores,
-    "rt_write_writable_stage",
+    "rt_write_writable_beside_a_bracket_stage",
     "vary-input",
     VaryEveryContinuationInput,
     false
@@ -2159,7 +2236,7 @@ fn static_response_selected_caller_retarget_reaches_and_restores() {
     use ken_runtime::StaticResponseCallerRetargetMutation as Mutation;
 
     in_generated_entry_stack_thread("rt-parity-static-response-retarget", || {
-        let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_read_offset_stage");
+        let source = parity_source("rt_read_offset_beside_a_bracket_stage");
         let compile = |label: &str| {
             let root = output_dir(&format!("static-response-retarget-{label}"));
             let observed = ken_runtime::with_static_response_feasibility_diagnostics(|| {
@@ -2376,7 +2453,7 @@ fn owner_body_control(
     expected: &str,
 ) {
     let compile = |entry: &str, label: &str| {
-        let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", entry);
+        let source = parity_source(entry);
         let root = output_dir(&format!("static-response-owner-grid-{entry}-{label}"));
         let observed = ken_runtime::with_static_response_feasibility_diagnostics(|| {
             ken_cli::build_native_program_with_roots(
@@ -2404,7 +2481,7 @@ fn owner_body_control(
     // Execute-then-resume now includes transport-source BufferAllocate/FsReadAt/
     // FsWriteAt rows in that population; keep the precondition relational rather
     // than baking an owner coordinate.
-    if entry == "rt_write_writable_stage" {
+    if entry.starts_with("rt_write_writable_") {
         assert!(
             !baseline_rows[0].all_static_response_rows.is_empty(),
             "the WRITE product must carry a Specialized response owner for the \
@@ -2490,7 +2567,7 @@ macro_rules! owner_body_control_test {
 owner_body_control_test!(
     static_response_owner_body_context_zero_reds_and_restores,
     "context-zero",
-    "rt_write_writable_stage",
+    "rt_write_writable_beside_a_bracket_stage",
     SubstituteContextZero,
     "called a context or raw worker other than its exact K context"
 );
@@ -2556,7 +2633,7 @@ owner_body_control_test!(
 owner_body_control_test!(
     static_response_owner_body_trap_bypass_reds_and_restores,
     "trap-bypass",
-    "rt_read_offset_stage",
+    "rt_read_offset_beside_a_bracket_stage",
     BypassTrapBeforeResult,
     "without the status then Trap-before-Result branches"
 );
@@ -2594,7 +2671,7 @@ owner_body_control_test!(
 fn checked_ih_direct_application_pairs_one_declared_call_result() {
     in_generated_entry_stack_thread("rt-parity-direct-application-pairing", || {
         let compile = |label: &str, entry: &str| {
-            let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", entry);
+            let source = parity_source(entry);
             let root = output_dir(&format!("direct-application-pairing-{label}"));
             let ((result, observations, applications), availability) =
                 ken_runtime::with_per_emitter_availability_diagnostics(|| {
@@ -2616,8 +2693,8 @@ fn checked_ih_direct_application_pairs_one_declared_call_result() {
             (observations, applications, availability)
         };
 
-        let (read, read_applications, read_availability) = compile("read", "rt_read_offset_stage");
-        let (write, write_applications, write_availability) = compile("write", "rt_write_writable_stage");
+        let (read, read_applications, read_availability) = compile("read", "rt_read_offset_beside_a_bracket_stage");
+        let (write, write_applications, write_availability) = compile("write", "rt_write_writable_beside_a_bracket_stage");
         assert_eq!(read_availability.len(), 1);
         let census = &read_availability[0];
         // Promise class: transition sentinel. The complete checked key shape
@@ -2633,15 +2710,15 @@ fn checked_ih_direct_application_pairs_one_declared_call_result() {
         assert_eq!(key_shape_without_origin_ordinals(&census.interned_keys.join("\n")),
             key_shape_without_origin_ordinals(include_str!(
                 "rt_per_emitter_read_keys.private_bracket_release.txt")));
-        assert_eq!(census.materializations.len(), 7);
-        assert_eq!(census.unclassified.len(), 6);
+        assert_eq!(census.unclassified.len() + 1, census.materializations.len(),
+            "one materialization is classified");
         let points_by_specialization = census.materializations.iter()
             .fold(std::collections::BTreeMap::new(), |mut counts, point| {
                 *counts.entry(point.specialization).or_insert(0usize) += 1;
                 counts
             });
         assert_eq!(points_by_specialization,
-            [(0, 2usize), (1, 2), (2, 1), (3, 2)].into());
+            [(0, 2usize), (1, 2), (2, 2), (3, 2), (4, 1), (5, 2)].into());
         let counts_by_owner = census.materializations.iter()
             .fold(std::collections::BTreeMap::new(), |mut counts, point| {
                 let entry = counts.entry(point.owner.as_str()).or_insert((0usize, 0usize));
@@ -2663,9 +2740,11 @@ fn checked_ih_direct_application_pairs_one_declared_call_result() {
             });
         assert_eq!(counts_by_owner,
             [
-                ("Predeclared(PredeclaredFunctionId(4))", (34usize, 0usize)),
-                ("Predeclared(PredeclaredFunctionId(5))", (9, 0)),
-                ("Specialization(ContinuationSpecializationId(2))", (45, 7)),
+                ("Predeclared(PredeclaredFunctionId(5))", (19usize, 0usize)),
+                ("Predeclared(PredeclaredFunctionId(6))", (51, 0)),
+                ("Predeclared(PredeclaredFunctionId(7))", (9, 0)),
+                ("Specialization(ContinuationSpecializationId(2))", (19, 0)),
+                ("Specialization(ContinuationSpecializationId(4))", (62, 7)),
             ].into());
         let destinations = census.materializations.iter().filter(|point| {
             point.kind == "CheckedIhTransportDestination"
@@ -2690,15 +2769,15 @@ fn checked_ih_direct_application_pairs_one_declared_call_result() {
                 "a finalized transport claim cannot borrow an unfinalizable owner");
         }
         assert_eq!(write_availability.len(), 1);
-        assert_eq!(write_availability[0].materializations.len(), 13);
+        assert_eq!(write_availability[0].materializations.len(), 17);
         assert!(
             read.is_empty() && read_applications == 0,
             "the Tail-only read fixture must not enter the Direct application lookup: {read:#?}"
         );
         assert_eq!(
             write.len(),
-            2,
-            "the fixed write fixture reaches two emissions of one Direct application coordinate"
+            4,
+            "the fixed write fixture reaches four emissions of one Direct application coordinate"
         );
         assert_eq!(write_applications, write.len());
         for row in &write {
@@ -2727,7 +2806,7 @@ fn checked_ih_direct_application_pairs_one_declared_call_result() {
                 .collect::<std::collections::BTreeSet<_>>()
                 .len(),
             1,
-            "both emissions must belong to one source-keyed Direct application coordinate"
+            "all emissions must belong to one source-keyed Direct application coordinate"
         );
         assert_eq!(
             write
@@ -2736,7 +2815,7 @@ fn checked_ih_direct_application_pairs_one_declared_call_result() {
                 .collect::<std::collections::BTreeSet<_>>()
                 .len(),
             write.len(),
-            "the two reached emissions must remain distinct calls"
+            "the reached emissions must remain distinct calls"
         );
         assert!(ken_runtime::checked_ih_direct_application_mutation_is_exact());
     });
@@ -2783,7 +2862,7 @@ fn direct_application_control_arm(
 ) {
     use ken_runtime::CheckedIhDirectApplicationMutation as Mutation;
 
-    let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_write_writable_stage");
+    let source = parity_source("rt_write_writable_beside_a_bracket_stage");
     let build = |label: &str, mutation: Mutation| {
         let root = output_dir(&format!("direct-application-control-{label}"));
         let (result, observations, applications) =
@@ -3000,7 +3079,7 @@ fn checked_ih_fresh_result_live_routes_require_positive_classification() {
     in_generated_entry_stack_thread("rt-parity-fresh-result-route-seal", || {
         let run = |mutation| {
             ken_runtime::with_checked_ih_fresh_result_route_emission_observations(mutation, || {
-                differential("fs-write-at-offset-single", "rt_write_writable_stage")
+                differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
             })
         };
         let classes = |row: &FreshRow| [
@@ -3024,6 +3103,8 @@ fn checked_ih_fresh_result_live_routes_require_positive_classification() {
             // copies of a route stood in the `Vis` case of a match over a
             // `Ret` just built, which is not lowered (was 3). The distinct
             // routes are the same two.
+            // RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP: the program is now the one
+            // with the read beside a bracket.
             (0, 0, 2),
             "fs-write's governed routes must positively return through the host route"
         );
@@ -3109,27 +3190,27 @@ fn checked_ih_generated_entry_admission_population_is_total() {
     in_generated_entry_stack_thread("rt-parity-generated-entry-admissions", || {
         let (read_result, read) =
             ken_runtime::with_checked_ih_generated_entry_admission_observations(|| {
-                differential("fs-read-at-offset-single", "rt_read_offset_stage")
+                differential("fs-read-at-offset-single", "rt_read_offset_beside_a_bracket_stage")
             });
         let (write_result, write) =
             ken_runtime::with_checked_ih_generated_entry_admission_observations(|| {
-                differential("fs-write-at-offset-single", "rt_write_writable_stage")
+                differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
             });
         let read_groups =
-            assert_checked_ih_admission_partition("read", &read, &[vec![true, false, true, false]]);
+            assert_checked_ih_admission_partition("read", &read, &[vec![true, false, true, false, false]]);
         let write_groups = assert_checked_ih_admission_partition(
             "write",
             &write,
             &[
-                vec![true, false, true, false],
-                vec![true, false, false, false, false, false],
+                vec![true, false, true, false, false],
+                vec![true, false, false, false, false, false, false],
             ],
         );
         assert!(
             write_groups[0]
                 .keys()
                 .all(|coordinate| write_groups[1].get(coordinate) == Some(&false)),
-            "the four inner-worker write calls must be a non-governed subset of the outer worker"
+            "the inner-worker write calls must be a non-governed subset of the outer worker"
         );
         let write_coordinates = write_groups
             .iter()
@@ -3222,7 +3303,7 @@ fn checked_ih_generated_entry_arrival_cannot_be_replaced_by_producer_source() {
         use ken_runtime::CheckedIhGeneratedEntryConfluenceMutation as Mutation;
 
         let observe = |label: &str, mutation: Mutation| {
-            let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_read_offset_stage");
+            let source = parity_source("rt_read_offset_stage");
             let root = output_dir(&format!("generated-entry-e-from-s-{label}"));
             let (result, rows) =
                 ken_runtime::with_checked_ih_generated_entry_confluence_mutation(mutation, || {
@@ -3295,7 +3376,7 @@ fn assert_generated_entry_arrival_mutation_child() {
         other => panic!("unknown generated-entry arrival mutation: {other}"),
     };
     let root = output_dir(&format!("generated-entry-arrival-{mode}"));
-    let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_read_offset_stage");
+    let source = parity_source("rt_read_offset_stage");
     let (build, rows) = ken_runtime::with_checked_ih_generated_entry_admission_observations(|| {
         ken_runtime::with_checked_ih_generated_entry_arrival_mutation(mutation, || {
             ken_cli::build_native_program_with_roots(
@@ -3668,7 +3749,7 @@ fn assert_generated_entry_admission_mutation_child() {
     };
     let red = ken_runtime::with_checked_ih_generated_entry_admission_mutation(mutation, || {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            differential("fs-write-at-offset-single", "rt_write_writable_stage")
+            differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
         }))
     });
     assert!(
@@ -3808,7 +3889,7 @@ fn assert_generated_entry_mutation_child() {
     };
     let red = ken_runtime::with_checked_ih_generated_entry_confluence_mutation(mutation, || {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            differential("fs-write-at-offset-single", "rt_write_writable_stage")
+            differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
         }))
     });
     assert!(red.is_err(), "{mode}: mutation did not redden");
@@ -4216,7 +4297,7 @@ fn assert_generated_entry_capsule_mutation_child() {
             | Mutation::RetainedAccessWrongLocatorIndex
     );
     let (target, stage) = if direct_control {
-        ("fs-write-at-offset-single", "rt_write_writable_stage")
+        ("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
     } else {
         ("fs-read-at-offset-single", "rt_read_offset_stage")
     };
@@ -4252,7 +4333,7 @@ fn build_write_stage_for_materialization_control() -> Result<
 > {
     let root = output_dir("fs-write-at-offset-single");
     std::fs::write(root.path().join("source"), b"ab").unwrap();
-    let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_write_writable_stage");
+    let source = parity_source("rt_write_writable_beside_a_bracket_stage");
     ken_cli::build_native_program_with_roots(
         &source,
         ken_cli::SourceFormat::Ken,
@@ -4292,9 +4373,17 @@ fn assert_execute_then_resume_rekey_child() {
                 && row.k_identity.contains("emission_owner: Predeclared("))
             .map(|row| row.vis_origin)
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(checked_release.len(), 1,
-            "one checked predeclared release owns the capsule Tail");
-        let consumed_origin = *checked_release.iter().next().unwrap();
+        assert_eq!(checked_release.len(), 2, "two checked predeclared releases: the one that \
+            owns the capsule Tail, and that of the bracket in the other arm of the choice");
+        let consumed = sequence.iter().filter_map(|event| match event {
+            Event::Consumed { construct, .. } => Some(*construct),
+            _ => None,
+        }).collect::<Vec<_>>();
+        let [consumed_origin] = consumed[..] else {
+            panic!("one capsule Tail is consumed: {consumed:?}")
+        };
+        assert!(checked_release.contains(&consumed_origin),
+            "a checked predeclared release owns the capsule Tail");
         assert!(authenticated.contains(&consumed_origin),
             "the checked release must belong to an authenticated bracket");
         #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -4355,23 +4444,26 @@ fn assert_execute_then_resume_rekey_child() {
         // `offset + 1` is bound once, and the search for the recursive unit
         // body ends at that `let`, where it used to reach the `Vis` behind it.
         // The other events kept their partners one by one.
+        // RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP: the program is now the one with
+        // the read beside a bracket. What follows its choice is lowered for each
+        // arm, so Route(0) and Route(1) come twice as often. The arrival that stood
+        // before the capsule Tail comes last, in the arm that opens the bracket.
         assert_eq!(segments.len(), 2, "one authenticated capsule Tail consumption");
         assert_eq!(segments[0], BTreeMap::from([
-            (Role::Route(0), 2), (Role::Route(1), 1),
-            (Role::Arrival(0), 1), (Role::Route(2), 1),
+            (Role::Route(0), 4), (Role::Route(1), 2), (Role::Route(2), 1),
         ]), "what is lowered before the capsule Tail changed");
         assert_eq!(segments[1], BTreeMap::from([
-            (Role::Consumed, 1), (Role::Arrival(1), 1), (Role::Route(3), 1),
-            (Role::Arrival(2), 1), (Role::Route(4), 1),
+            (Role::Consumed, 1), (Role::Arrival(0), 1), (Role::Route(3), 1),
+            (Role::Arrival(1), 1), (Role::Route(4), 1), (Role::Arrival(2), 1),
         ]), "the capsule Tail's segment changed from its full measured multiset");
         // F is the whole measured counterfactual delta, not only site A.
-        for footprint in [Role::Arrival(1), Role::Route(3)] {
+        for footprint in [Role::Arrival(0), Role::Route(3)] {
             assert_eq!(non_consumed.remove(&footprint), Some(1),
                 "capsule measured footprint member changed: {footprint:?}");
         }
         let ordinary = BTreeMap::from([
-            (Role::Arrival(2), 1), (Role::Arrival(0), 1),
-            (Role::Route(0), 2), (Role::Route(1), 1), (Role::Route(2), 1),
+            (Role::Arrival(1), 1), (Role::Arrival(2), 1),
+            (Role::Route(0), 4), (Role::Route(1), 2), (Role::Route(2), 1),
             (Role::Route(4), 1),
         ]);
         assert_eq!(non_consumed, ordinary,
@@ -4380,7 +4472,7 @@ fn assert_execute_then_resume_rekey_child() {
             if let Role::Arrival(origin) = event { Some((*origin, *count)) }
             else { None }
         }).collect::<BTreeMap<_, _>>();
-        assert_eq!(ordinary_site_a, BTreeMap::from([(0, 1), (2, 1)]),
+        assert_eq!(ordinary_site_a, BTreeMap::from([(1, 1), (2, 1)]),
             "ordinary site-A arrivals must independently reproduce the control");
         eprintln!("RT_RESIDUAL_LOWERING_COUNTERS {residual_counters:?}");
         assert_eq!(arrivals, residual_counters.site_a_none_arrivals,
@@ -4403,7 +4495,7 @@ fn assert_execute_then_resume_rekey_child() {
         let (red, applications) =
             ken_runtime::with_static_response_owner_body_mutation(mutation, || {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    differential("fs-write-at-offset-single", "rt_write_writable_stage")
+                    differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
                 }))
             });
         assert_eq!(applications, 1, "{mode}: mutation did not reach one owner");
@@ -4636,14 +4728,14 @@ fn checked_ih_generated_entry_confluence_is_interning_and_inheritance_order_inde
     in_generated_entry_stack_thread("rt-parity-generated-entry-permute", || {
         let (exact_result, exact) =
             ken_runtime::with_checked_ih_generated_entry_observations(|| {
-                differential("fs-write-at-offset-single", "rt_write_writable_stage")
+                differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
             });
         let (permuted_result, permuted) =
             ken_runtime::with_checked_ih_generated_entry_confluence_mutation(
                 ken_runtime::CheckedIhGeneratedEntryConfluenceMutation::PermuteInheritanceOrder,
                 || {
                     ken_runtime::with_checked_ih_generated_entry_observations(|| {
-                        differential("fs-write-at-offset-single", "rt_write_writable_stage")
+                        differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
                     })
                 },
             );
@@ -4652,7 +4744,7 @@ fn checked_ih_generated_entry_confluence_is_interning_and_inheritance_order_inde
                 ken_runtime::CheckedIhGeneratedEntryConfluenceMutation::PermuteContextInterningOrder,
                 || {
                     ken_runtime::with_checked_ih_generated_entry_observations(|| {
-                        differential("fs-write-at-offset-single", "rt_write_writable_stage")
+                        differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
                     })
                 },
             );
@@ -4714,7 +4806,7 @@ fn checked_ih_generated_entry_confluence_is_interning_and_inheritance_order_inde
 fn composed_return_ret_sink_population_is_unique() {
     in_large_stack_thread("rt-parity-composed-return-ret-sink-population", || {
         let compile = |case: &str, entry: &str, label: &str| {
-            let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", entry);
+            let source = parity_source(entry);
             let root = output_dir(&format!("composed-return-ret-sink-{label}"));
             let (((artifact, plan_rows), diagnostics), observations, applications) =
                 ken_runtime::with_composed_return_ret_sink_mutation(
@@ -4747,17 +4839,17 @@ fn composed_return_ret_sink_population_is_unique() {
             (observations, plan_rows, diagnostics)
         };
 
-        let read = compile("fs-read-at-offset-single", "rt_read_offset_stage", "read");
+        let read = compile("fs-read-at-offset-single", "rt_read_offset_beside_a_bracket_stage", "read");
         let write = compile(
             "fs-write-at-offset-single",
-            "rt_write_writable_stage",
+            "rt_write_writable_beside_a_bracket_stage",
             "write",
         );
         // The fixture's sink population is local to its checked read/write
         // source, not to the size of the shared prelude. The settled member is
         // keyed through the separate bracket-response operation plane.
         for (label, (observations, plan_rows, diagnostics), expected_count) in [
-            ("read", read, 4usize), ("write", write, 7usize),
+            ("read", read, 6usize), ("write", write, 8usize),
         ] {
             let checked_releases = diagnostics.iter()
                 .flat_map(|plan| plan.bracket_response_rows.iter())
@@ -4872,7 +4964,7 @@ fn composed_return_ret_sink_lookup_controls_refuse() {
     in_large_stack_thread("rt-parity-composed-return-ret-sink-controls", || {
         use ken_runtime::ComposedReturnRetSinkMutation as Mutation;
 
-        let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_write_writable_stage");
+        let source = parity_source("rt_write_writable_beside_a_bracket_stage");
         for (label, mutation, expected) in [
             (
                 "missing",
@@ -4948,7 +5040,7 @@ fn composed_return_ret_sink_lookup_controls_refuse() {
 #[test]
 fn composed_return_ret_sink_is_byte_inert() {
     in_large_stack_thread("rt-parity-composed-return-ret-sink-inert", || {
-        let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_read_offset_stage");
+        let source = parity_source("rt_read_offset_stage");
         let exact_root = output_dir("composed-return-ret-sink-inert-exact");
         let suppressed_root = output_dir("composed-return-ret-sink-inert-suppressed");
         let (exact, exact_rows, exact_applications) =
@@ -5031,22 +5123,27 @@ fn forward_ret_source_construct(identity: &str) -> u32 {
 }
 
 /// Select expected forward-Ret sources by their checked host operation on a
-/// separate static-response plane, never by planner allocation ordinal.
+/// separate static-response plane, never by planner allocation ordinal. The
+/// ordinary ones are the step of the stage and, for the read, the buffer that the
+/// other arm of its choice opens; the last is the release that settles a bracket.
 fn checked_forward_ret_sources(
     planned: &std::collections::BTreeSet<u32>,
     diagnostics: &[ken_runtime::StaticResponseFeasibilityDiagnostic],
     label: &str,
-) -> (u32, u32) {
-    let ordinary_operation = if label.contains("read") { "FsReadAt" }
-        else if label.contains("write") { "BufferAllocate" }
+) -> (std::collections::BTreeSet<u32>, u32) {
+    let ordinary_operations: &[&str] = if label.contains("read") { &["BufferAllocate", "FsReadAt"] }
+        else if label.contains("write") { &["BufferAllocate"] }
         else { panic!("unregistered forward-Ret source fixture {label}") };
-    let ordinary = diagnostics.iter()
+    let rows = diagnostics.iter()
         .flat_map(|plan| plan.all_static_response_rows.iter())
-        .filter(|row| row.operation == ordinary_operation)
-        .map(|row| row.vis_origin)
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(ordinary.len(), 1,
-        "{label}: one ordinary source must be the checked {ordinary_operation} operation");
+        .filter(|row| planned.contains(&row.vis_origin))
+        .map(|row| (row.vis_origin, row.operation.as_str()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut operations = rows.values().copied().collect::<Vec<_>>();
+    operations.sort_unstable();
+    assert_eq!(operations, ordinary_operations,
+        "{label}: the ordinary sources must be the checked operations of the stage");
+    let ordinary = rows.into_keys().collect::<std::collections::BTreeSet<_>>();
     let bracket = diagnostics.iter()
         .flat_map(|plan| plan.bracket_response_rows.iter())
         .filter(|row| row.operation == "ResourceRelease")
@@ -5062,7 +5159,7 @@ fn checked_forward_ret_sources(
     assert!(diagnostics.iter().any(|plan|
         plan.bracket_settlement_vis_origins.contains(&consumed_origin)),
         "{label}: the checked release must be authenticated by its bracket");
-    (*ordinary.iter().next().unwrap(), consumed_origin)
+    (ordinary, consumed_origin)
 }
 
 fn assert_forward_ret_consumption_partition(
@@ -5099,10 +5196,10 @@ fn assert_forward_ret_consumption_partition(
     };
     let (ordinary, consumed) = checked_forward_ret_sources(
         &constructs(&planned), diagnostics, label);
-    assert_eq!(constructs(&planned), [ordinary, consumed].into_iter().collect(),
+    assert_eq!(constructs(&planned), ordinary.iter().copied().chain([consumed]).collect(),
         "{label}: exact checked ordinary and settled planned source members changed");
-    assert_eq!(constructs(&formed_set), [ordinary].into_iter().collect(),
-        "{label}: only the ordinary planned source may form a forward edge");
+    assert_eq!(constructs(&formed_set), ordinary,
+        "{label}: exactly the ordinary planned sources may form a forward edge");
     assert_eq!(constructs(&settled_set), [consumed].into_iter().collect(),
         "{label}: the moved read/write Vis must be consumed by settlement");
 
@@ -5150,7 +5247,7 @@ fn composed_return_forward_ret_proof_consumption_partition_is_exact() {
     in_large_stack_thread("rt-parity-forward-ret-proof-partition", || {
         use ken_runtime::ComposedReturnForwardRetAuthorityMutation as Mutation;
 
-        let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_read_offset_stage");
+        let source = parity_source("rt_read_offset_beside_a_bracket_stage");
         let exact_root = output_dir("forward-ret-proof-partition-exact");
         let suppressed_root = output_dir("forward-ret-proof-partition-suppressed");
         let ((((exact, exact_plan_rows), diagnostics), exact_role_rows), exact_rows, exact_applications) =
@@ -5245,18 +5342,14 @@ fn composed_return_forward_ret_proof_consumption_partition_is_exact() {
             &diagnostics,
             "exact read fixture",
         );
-        // What follows a bracket is lowered once, so each planned proof is
-        // applied once, whether or not the ordinary one forms its edge. This is
-        // a compiler-build observation, not evidence that an emitted edge is
-        // dynamically reached.
-        let planned = exact_planned_rows
-            .iter()
-            .flat_map(|row| row.forward_ret_coordinates.iter())
-            .collect::<std::collections::BTreeSet<_>>();
+        // What follows the choice is lowered once for each way to it, so a
+        // planned proof is applied at each reach of its row, whether or not the
+        // ordinary one forms its edge. This is a compiler-build observation, not
+        // evidence that an emitted edge is dynamically reached.
         assert_eq!(
             exact_applications,
-            planned.len(),
-            "the exact build must apply each planned proof once"
+            exact_planned_reaches,
+            "the exact build must apply a planned proof at each reach"
         );
         assert_eq!(
             suppressed_applications, exact_applications,
@@ -5314,7 +5407,7 @@ fn composed_return_forward_ret_role_witness_pairs_c_and_certificate() {
         use ken_runtime::ComposedReturnForwardRetAuthorityMutation as Mutation;
 
         let compile = |label: &str, entry: &str| {
-            let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", entry);
+            let source = parity_source(entry);
             let root = output_dir(&format!("forward-ret-role-witness-{label}"));
             let ((((result, plan_rows), diagnostics), role_rows), authorities, _applications) =
                 ken_runtime::with_composed_return_forward_ret_authority_mutation(
@@ -5442,8 +5535,8 @@ fn composed_return_forward_ret_role_witness_pairs_c_and_certificate() {
             assert!(ken_runtime::composed_return_forward_ret_authority_mutation_is_exact());
         };
 
-        compile("read", "rt_read_offset_stage");
-        compile("write", "rt_write_writable_stage");
+        compile("read", "rt_read_offset_beside_a_bracket_stage");
+        compile("write", "rt_write_writable_beside_a_bracket_stage");
     });
 }
 
@@ -5471,7 +5564,7 @@ fn forward_edge_collapsibility_discriminates_value_and_effect_tails() {
         let determine = |label: &str,
                          entry: &str|
          -> std::collections::BTreeMap<String, (bool, Vec<bool>)> {
-            let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", entry);
+            let source = parity_source(entry);
             let root = output_dir(&format!("forward-edge-collapsibility-{label}"));
             let (result, observations) =
                 ken_runtime::with_composed_return_forward_edge_collapsibility_observations(|| {
@@ -5528,6 +5621,7 @@ fn forward_edge_collapsibility_discriminates_value_and_effect_tails() {
         // arm) -- and at least one is collapsible (the inner writeAt narrowing, a pure
         // value-returning tail). Classified oppositely in
         // one program is exactly what a preventive guard with no arm-flip needs.
+        // This program is lowered in two attempts. The map holds each tail once.
         let write = determine("write", "rt_write_writable_stage");
         assert!(
             write.values().any(|(collapsible, body_purities)| {
@@ -5579,7 +5673,7 @@ enum ForwardRetPopulationArm {
 fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) {
     use ken_runtime::ComposedReturnForwardRetAuthorityMutation as Mutation;
     let compile = |label: &str, mutation: Mutation, entry: &str| {
-        let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", entry);
+        let source = parity_source(entry);
         let root = output_dir(&format!("forward-ret-authority-population-{label}"));
         let (((result, plan_rows), diagnostics), formed, applications) =
             ken_runtime::with_composed_return_forward_ret_authority_mutation(mutation, || {
@@ -5613,10 +5707,10 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
                 .collect::<std::collections::BTreeSet<_>>();
             let (ordinary, consumed) = checked_forward_ret_sources(
                 &planned, &diagnostics, label);
-            assert_eq!(planned, [ordinary, consumed].into_iter().collect(),
+            assert_eq!(planned, ordinary.iter().copied().chain([consumed]).collect(),
                 "{label}: exact planned ordinary and settled forward-Ret members changed");
-            assert_eq!(formed, [ordinary].into_iter().collect(),
-                "{label}: only the ordinary proof may form an edge");
+            assert_eq!(formed, ordinary,
+                "{label}: exactly the ordinary proofs may form an edge");
             Some((ordinary, consumed))
         } else { None };
         (root, result, expected, actual, applications, sources)
@@ -5630,23 +5724,26 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
                 $entry,
             );
             assert_eq!(removed_expected.as_slice(), $expected.as_slice());
-            if target == 0 {
-                // The mutation indexes *reachable formed* sources. With the
-                // settled proof consumed before its hook, only index 0 exists.
+            let formed = $actual.iter().map(|row| &row.source_call_identity)
+                .collect::<std::collections::BTreeSet<_>>();
+            if target < formed.len() {
+                // The mutation indexes *reachable formed* sources, each once,
+                // however many edges it forms. The settled proof is consumed before its hook and has no index.
                 let error = result.expect_err("one missing ordinary Tail authority must refuse");
                 assert!(format!("{error:?}").contains(
                     "validated Tail producer-to-Ret route has no exact post-selection authority"),
                     "{} removal {target} reached the wrong refusal: {error:?}", $side);
                 // The refusal comes at the first reach of the ordinary source.
                 // That may be the last proof the build applies, so the count
-                // need not be smaller. No ordinary authority may have formed.
+                // need not be smaller. Only the sources before it have formed.
                 assert!(applications > 0 && applications <= $applications,
                     "{} removal added a proof application", $side);
-                assert!(!$actual.is_empty() && removed_actual.is_empty(),
-                    "{} removal did not take the one ordinary authority", $side);
+                assert!(removed_actual.len() == target
+                    && removed_actual.iter().all(|row| $actual.contains(row)),
+                    "{} removal {target} did not take that ordinary authority", $side);
             } else {
                 // The other planned member is settlement-consumed ahead of the
-                // formed-source mutation hook. Index 1 must remain inert, not
+                // formed-source mutation hook. Its index must remain inert, not
                 // be falsely counted as a tested missing-authority refusal.
                 result.expect("the settled-only index cannot remove a formed authority");
                 assert_eq!(removed_actual.as_slice(), $actual.as_slice(),
@@ -5662,7 +5759,7 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
     match arm {
         ForwardRetPopulationArm::Population => {
             let (_root, exact, expected, actual, exact_applications, read_sources) =
-                compile("read-exact", Mutation::Exact, "rt_read_offset_stage");
+                compile("read-exact", Mutation::Exact, "rt_read_offset_beside_a_bracket_stage");
             exact.expect("the exact Tail authority population must compile");
             let expected_set = expected
                 .iter()
@@ -5684,7 +5781,7 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
             assert_eq!(actual_set.iter().map(|row|
                 forward_ret_source_construct(&row.source_call_identity))
                 .collect::<std::collections::BTreeSet<_>>(),
-                [read_sources.expect("checked read sources").0].into_iter().collect(),
+                read_sources.expect("checked read sources").0,
                 "read: the checked release must not form an ordinary edge");
             assert!(exact_applications > actual.len(),
                 "read: settlement-consumed reaches remain in the plan count");
@@ -5706,7 +5803,7 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
             );
 
             let (_write_root, write_exact, write_expected, write_actual, write_applications, write_sources) =
-                compile("write-exact", Mutation::Exact, "rt_write_writable_stage");
+                compile("write-exact", Mutation::Exact, "rt_write_writable_beside_a_bracket_stage");
             write_exact.expect("the exact write-side Tail authority population must compile");
             let write_expected_set = write_expected
                 .iter()
@@ -5721,7 +5818,7 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
             assert_eq!(write_actual_set.iter().map(|row|
                 forward_ret_source_construct(&row.source_call_identity))
                 .collect::<std::collections::BTreeSet<_>>(),
-                [write_sources.expect("checked write sources").0].into_iter().collect(),
+                write_sources.expect("checked write sources").0,
                 "write: the checked release must not form an ordinary edge");
             assert!(write_applications > write_actual.len(),
                 "write: settlement-consumed reaches remain in the plan count");
@@ -5731,11 +5828,11 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
                 "read and write fixtures must cover disjoint Tail coordinates"
             );
 
-            let duplicate_target = 0; // the only reached formed-source index
+            let duplicate_target = 0; // the first reached formed-source index
             let (_duplicate_root, result, duplicate_expected, duplicated, applications, _) = compile(
                 "read-duplicate",
                 Mutation::DuplicateTailAuthorityAt(duplicate_target),
-                "rt_read_offset_stage",
+                "rt_read_offset_beside_a_bracket_stage",
             );
             let error = result.expect_err("one duplicated Tail authority must refuse");
             assert!(format!("{error:?}").contains("validated Tail producer-to-Ret route formed more than one post-selection authority"), "duplication reached the wrong refusal: {error:?}");
@@ -5755,7 +5852,7 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
         }
         ForwardRetPopulationArm::ReadRemoval(stripe) => {
             let (_root, exact, expected, actual, exact_applications, _) =
-                compile("read-exact", Mutation::Exact, "rt_read_offset_stage");
+                compile("read-exact", Mutation::Exact, "rt_read_offset_beside_a_bracket_stage");
             exact.expect("the exact read-side Tail population must compile");
             let expected_set = expected
                 .iter()
@@ -5767,13 +5864,13 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
             {
                 validate_removal!(
                     "read", target, &expected, &actual, exact_applications,
-                    "rt_read_offset_stage"
+                    "rt_read_offset_beside_a_bracket_stage"
                 );
             }
         }
         ForwardRetPopulationArm::WriteRemoval(stripe) => {
             let (_root, exact, expected, actual, exact_applications, _) =
-                compile("write-exact", Mutation::Exact, "rt_write_writable_stage");
+                compile("write-exact", Mutation::Exact, "rt_write_writable_beside_a_bracket_stage");
             exact.expect("the exact write-side Tail population must compile");
             let expected_set = expected
                 .iter()
@@ -5785,7 +5882,7 @@ fn composed_return_forward_ret_population_control(arm: ForwardRetPopulationArm) 
             {
                 validate_removal!(
                     "write", target, &expected, &actual, exact_applications,
-                    "rt_write_writable_stage"
+                    "rt_write_writable_beside_a_bracket_stage"
                 );
             }
         }
@@ -5886,7 +5983,7 @@ fn composed_return_forward_ret_authority_refusal_control(
     mutation: ken_runtime::ComposedReturnForwardRetAuthorityMutation,
     expected: &str,
 ) {
-    let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_write_writable_stage");
+    let source = parity_source("rt_write_writable_beside_a_bracket_stage");
     let root = output_dir(&format!("forward-ret-authority-control-{label}"));
     let (result, observations, applications) =
         ken_runtime::with_composed_return_forward_ret_authority_mutation(mutation, || {
@@ -5986,7 +6083,7 @@ fn checked_ih_inheritance_and_fresh_result_route_are_byte_inert() {
         // both consume the shape-gated forward edge (B-scope: the gate is
         // Ret{Match}-vs-effect, not operation-kind).
         for entry in ["rt_read_offset_stage", "rt_write_writable_stage"] {
-            let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", entry);
+            let source = parity_source(entry);
             let exact_root = output_dir(&format!("continuation-inheritance-inert-exact-{entry}"));
             let suppressed_root = output_dir(&format!(
                 "continuation-inheritance-inert-suppressed-{entry}"
@@ -6074,7 +6171,7 @@ fn assert_continuation_inheritance_mutation_child() {
         if mutation == Mutation::SwapReadWriteEndpoints {
             differential("fs-read-at-offset-single", "rt_read_offset_stage");
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                differential("fs-write-at-offset-single", "rt_write_writable_stage")
+                differential("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage")
             }))
         } else if matches!(
             mode.as_str(),
@@ -6084,8 +6181,14 @@ fn assert_continuation_inheritance_mutation_child() {
                 fresh_population_differential("fresh-population-p2-mutation", FRESH_POPULATION_P2)
             }))
         } else {
+            // An exchange takes two inherited endpoints in one product.
+            let stage = if mutation == Mutation::SwapInheritedEndpoints {
+                "rt_read_offset_beside_a_bracket_stage"
+            } else {
+                "rt_read_offset_stage"
+            };
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                differential("fs-read-at-offset-single", "rt_read_offset_stage")
+                differential("fs-read-at-offset-single", stage)
             }))
         }
     });
@@ -6238,7 +6341,7 @@ fn assert_d1_route_control_child() {
         ),
         "drop-write" => (
             "fs-write-at-offset-single",
-            "rt_write_writable_stage",
+            "rt_write_writable_beside_a_bracket_stage",
             "ITree",
             vec![
                 ken_runtime::HostOpV1::FsOpen,
@@ -6532,6 +6635,25 @@ fn fs_write_at_malformed_offset_narrows_to_invalid_offset() {
     });
 }
 
+/// Durable invariant: the programs of the population and mutation rows, with no
+/// mutation, give the interpreter's answer and complete trace. Unlike the write
+/// stage above, they are lowered in one attempt, so a count is that of the linked
+/// program and a mutation cannot land in an attempt that is thrown away.
+#[test]
+fn stages_beside_a_bracket_narrow_to_invalid_offset() {
+    in_large_stack_thread("rt-parity-beside-a-bracket", || {
+        for (case, stage, operation) in [
+            ("fs-read-at-offset-single", "rt_read_offset_beside_a_bracket_stage", ken_runtime::HostOpV1::FsReadAt),
+            ("fs-write-at-offset-single", "rt_write_writable_beside_a_bracket_stage", ken_runtime::HostOpV1::FsWriteAt),
+        ] {
+            let ((), plans) = ken_runtime::with_static_response_feasibility_diagnostics(|| {
+                assert_narrowed_alike(case, stage, operation, "InvalidOffset");
+            });
+            assert_eq!(plans.len(), 1, "{stage}: one attempt");
+        }
+    });
+}
+
 /// Overlapping fault: the same malformed offset against a file opened
 /// read-only, so the write right is not held. Before the repair the sentinel
 /// entered dispatch and rights won, surfacing `RightNotHeld`; native
@@ -6777,7 +6899,7 @@ const OPTION2_UNRELATED_OWNER_CHILD: &str = "KEN_RT_OPTION2_UNRELATED_OWNER_CHIL
 
 #[cfg(target_os = "linux")]
 fn assert_option2_unrelated_owner_child() {
-    let source = RT_PARITY_SOURCE.replace("__RT_PARITY_ENTRY__", "rt_read_offset_stage");
+    let source = parity_source("rt_read_offset_stage");
     // HS7 fallback RETIREMENT (Architect evt_28ga3szctktee). The CONCRETE
     // SubstituteUnrelatedOwnerRoot "must not compile" arm is UNREACHABLE under the
     // reverted single-read fixture family. It needs an UNRELATED legal static-body
@@ -6967,18 +7089,21 @@ fn fresh_population_differential(case: &str, source: &str) -> Differential {
 fn checked_ih_fresh_result_capture_population() {
     use ken_runtime::CheckedIhContinuationInheritanceObservation as Row;
 
-    fn final_frame(rows: &[Row]) -> &Row {
+    fn final_frame(rows: &[Row]) -> Vec<&Row> {
         // The pipe cleanup is the last active frame in each fixture's
-        // occurrence order. Resolve that frame separately in each build.
+        // occurrence order. Resolve that frame separately in each build. The
+        // read stands beside a bracket, and each way to its answer resumes there.
         let frame = rows.iter().map(|row| row.active_frame_origin).max();
         let selected: Vec<_> = rows
             .iter()
             .filter(|row| Some(row.active_frame_origin) == frame)
             .collect();
-        let [row] = selected.as_slice() else {
-            panic!("expected one pipe cleanup inheritance in the final frame");
-        };
-        row
+        assert!(selected.len() > 1, "each way to the answer inherits the pipe cleanup");
+        assert!(
+            selected.iter().all(|row| row.fresh_result_captures == selected[0].fresh_result_captures),
+            "every way to the final frame reaches the same closures: {selected:?}"
+        );
+        selected
     }
 
     fn assert_ret_child(row: &Row) {
@@ -7002,16 +7127,20 @@ fn checked_ih_fresh_result_capture_population() {
             });
         assert_eq!(p2.native, p2.interpreted);
         assert_eq!(p2.native.exit_status, 0);
-        let p2_row = final_frame(&p2_rows);
+        let p2_final = final_frame(&p2_rows);
+        let p2_row = p2_final[0];
         assert_eq!(p2_row.fresh_result_capture_count, 2);
         assert_eq!(
             p2_rows
                 .iter()
                 .filter(|r| r.fresh_result_capture_count == 2)
                 .count(),
-            1
+            p2_final.len(),
+            "only the final frame has two closures"
         );
-        assert_ret_child(p2_row);
+        for row in p2_final {
+            assert_ret_child(row);
+        }
         let [(first, _), (second, _)] = p2_row.fresh_result_captures.as_slice() else {
             unreachable!("P2 has two members");
         };
@@ -7023,9 +7152,10 @@ fn checked_ih_fresh_result_capture_population() {
             });
         assert_eq!(p1.native, p1.interpreted);
         assert_eq!(p1.native.exit_status, 0);
-        let p1_row = final_frame(&p1_rows);
-        assert_eq!(p1_row.fresh_result_capture_count, 1);
-        assert_ret_child(p1_row);
+        for row in final_frame(&p1_rows) {
+            assert_eq!(row.fresh_result_capture_count, 1);
+            assert_ret_child(row);
+        }
     });
 }
 

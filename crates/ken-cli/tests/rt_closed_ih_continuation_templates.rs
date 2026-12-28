@@ -18,16 +18,21 @@ const LIVE: &str = include_str!("fixtures/px10_live_child.ken");
 /// checked IH template or a changed eliminator ordinal intentionally reds the
 /// census for a fresh closed-set design review (including the later full
 /// may-yield summary). MEASURED: the pre-gate prepared plan has exactly the
-/// surviving host-Vis method keys and the main#5 relay member. CLAIMED: these
+/// surviving host-Vis method keys, each a relay whose call escapes without
+/// arguments. CLAIMED: these
 /// fixture relays resolve to checked K identities on the B1a tree. THE GAP: a
 /// native consumer is not switched by this WP, so no executable parity is
 /// inferred from this producer-side census. MEASURED (B1a D0-1/D0-2,
 /// D0-1-to-D0-7-attribution.txt): the retired main matches 3, 4 and (for
 /// argv/null) 6 remove precisely those keys. Survivors retain their exact
-/// base keys and escaping call IDs; the arity-zero main#5 relay survives.
+/// base keys and escaping call IDs.
 /// MEASURED (KERNEL-UINT8-INT-LITERAL-COMPUTATION): once the kernel computes
 /// closed Int arithmetic, live main#6 is decided before preparation and
-/// retires as it already does for argv/null; live keeps 1, 2 and 5.
+/// retires as it already does for argv/null.
+/// MEASURED (RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP): main#5 retires in all
+/// three. With that package's rule switched off it is there again. A step that
+/// a match chooses inside a bracket is now performed where it stands, so its
+/// match forwards nothing.
 // The D0-23/CK-0 preparation of these fixtures passed on a stated 16 MiB
 // thread stack, an upper bound on the observed peak; the default 2 MiB test
 // stack overflowed this same preparation. Provision 16 MiB plus 8 MiB
@@ -111,13 +116,11 @@ fn assert_fixture_census_on_thread(
         assert_eq!(template.escaping_calls.len(), 1);
         let call = template.escaping_calls[0];
         assert_eq!(set.arm(call), Ok(template));
-        if ordinal == 5 {
-            assert_eq!(
-                plan.computational_ih_call(call).map(|c| c.arity),
-                Some(0),
-                "the relay's main#5 checked call escapes without arguments",
-            );
-        }
+        assert_eq!(
+            plan.computational_ih_call(call).map(|c| c.arity),
+            Some(0),
+            "the relay main#{ordinal}: its checked call escapes without arguments",
+        );
     }
     for retired in retired_ordinals {
         assert!(
@@ -150,7 +153,7 @@ fn assert_fixture_census_on_thread(
 
 #[test]
 fn argv_has_surviving_checked_host_vis_ih_templates_before_process_gate() {
-    assert_fixture_census("rt_closedk_argv", ARGV.to_owned(), &[1, 2, 5], &[3, 4, 6], 2);
+    assert_fixture_census("rt_closedk_argv", ARGV.to_owned(), &[1, 2], &[3, 4, 5, 6], 2);
 }
 
 #[test]
@@ -166,10 +169,10 @@ fn null_stdout_has_surviving_checked_host_vis_ih_templates_before_process_gate()
         source.contains("        ChildNull)"),
         "variant must change the child's stdout disposition"
     );
-    assert_fixture_census("rt_closedk_v_null", source, &[1, 2, 5], &[3, 4, 6], 2);
+    assert_fixture_census("rt_closedk_v_null", source, &[1, 2], &[3, 4, 5, 6], 2);
 }
 
 #[test]
 fn live_child_has_surviving_checked_host_vis_ih_templates_before_process_gate() {
-    assert_fixture_census("rt_closedk_live", LIVE.to_owned(), &[1, 2, 5], &[3, 4, 6], 1);
+    assert_fixture_census("rt_closedk_live", LIVE.to_owned(), &[1, 2], &[3, 4, 5, 6], 1);
 }

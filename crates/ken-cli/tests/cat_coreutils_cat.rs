@@ -6,10 +6,14 @@
 //! from the Ken package the tool calls. Exit codes are GNU's too. These rows
 //! are normative compatibility vectors: GNU's bytes are the contract. A row
 //! that GNU cannot run as such says where its expectation comes from.
+//!
+//! One more test builds the tool natively and compares that program with
+//! `ken run`: a durable invariant.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -19,6 +23,12 @@ use std::time::{Duration, Instant};
 // machine the slowest run took 54 s; over four times that absorbs a shared CI
 // runner.
 const RUN: Duration = Duration::from_secs(240);
+
+// The processor time that the native build may take. It took 87 s with a debug
+// build of `ken`; almost seven times that absorbs a slower machine.
+const BUILD_SECONDS: libc::rlim_t = 600;
+
+const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
 // The tool's buffer capacity, `chunk_capacity` in cat.ken.md.
 const CHUNK: usize = 4096;
@@ -56,6 +66,13 @@ struct Case<'a> {
 }
 
 fn run(case: Case) -> Ran {
+    let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
+    interpreter.arg("run").arg(tool()).arg("--");
+    run_program(interpreter, case)
+}
+
+/// `run`, with `command` as the program that takes the arguments.
+fn run_program(mut command: Command, case: Case) -> Ran {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     for (name, bytes) in case.files {
         std::fs::write(dir.path().join(name), bytes).unwrap();
@@ -72,11 +89,7 @@ fn run(case: Case) -> Ran {
             .into(),
         Out::NoReader => std::io::pipe().unwrap().1.into(),
     };
-    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
     command
-        .arg("run")
-        .arg(tool())
-        .arg("--")
         .args(case.args)
         .current_dir(dir.path())
         .env_remove("RUST_MIN_STACK")
@@ -90,7 +103,7 @@ fn run(case: Case) -> Ran {
             .env(kind, dir.path().join(name));
     }
     let started = Instant::now();
-    let mut child = command.spawn().expect("spawn ken run");
+    let mut child = command.spawn().expect("spawn cat");
     // Every input here fits in a pipe's buffer, so this cannot block. A run
     // that reads no standard input may be gone already; that is not an error.
     let _ = child.stdin.take().unwrap().write_all(case.stdin);
@@ -101,7 +114,7 @@ fn run(case: Case) -> Ran {
         if started.elapsed() > RUN {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("ken run exceeded {RUN:?}");
+            panic!("cat exceeded {RUN:?}");
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -751,4 +764,70 @@ fn a_reader_that_has_gone_ends_the_run_in_silence() {
         ..Case::default()
     });
     assert_ran(&ran, &args, 1, b"", "");
+}
+
+/// The native program ends as `ken run` does. The large file holds every octet
+/// value, in an order that differs from chunk to chunk.
+#[test]
+fn the_native_program_equals_the_interpreter() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let artifact = directory.path().join("artifact");
+    let mut build = Command::new(env!("CARGO_BIN_EXE_ken"));
+    // SAFETY: `setrlimit` may be called between fork and exec.
+    unsafe {
+        build.pre_exec(|| {
+            let limit = libc::rlimit {
+                rlim_cur: BUILD_SECONDS,
+                rlim_max: BUILD_SECONDS,
+            };
+            if libc::setrlimit(libc::RLIMIT_CPU, &limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let built = build
+        .arg("native-build")
+        .arg(tool())
+        .arg(&artifact)
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "native build: {built:?}");
+
+    let large: Vec<u8> = (0..300_000_usize)
+        .map(|at| (at % 256 + at / 1_000) as u8)
+        .collect();
+    let files: [(&str, &[u8]); 3] = [("large", &large), ("some", &large[..5_000]), ("f", TWO)];
+    let rows: [(&[&str], &[u8], i32); 5] = [
+        (&["-ns", "f"], b"", 0),
+        (&["f", "-"], b"p\n\nq", 0),
+        (&["missing", "f"], b"", 1),
+        (&["large"], b"", 0),
+        // More than one chunk, each octet rendered by itself.
+        (&["-A", "some"], b"", 0),
+    ];
+    for (args, stdin, code) in rows {
+        let case = || Case {
+            files: &files,
+            args,
+            stdin,
+            ..Case::default()
+        };
+        let interpreted = run(case());
+        let native = run_program(Command::new(artifact.join("ken-starter")), case());
+        assert!(
+            native.stdout == interpreted.stdout,
+            "{args:?}: standard output"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&native.stderr),
+            String::from_utf8_lossy(&interpreted.stderr),
+            "{args:?}"
+        );
+        assert_eq!([interpreted.code, native.code], [code, code], "{args:?}");
+        if args == ["large"] {
+            assert!(native.stdout == large, "the large file is written whole");
+        }
+    }
 }

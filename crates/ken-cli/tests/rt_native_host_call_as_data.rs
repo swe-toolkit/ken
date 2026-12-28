@@ -19,6 +19,11 @@
 //! `step_*` rows the callee's type does not say that its step performs, so the
 //! function passed is judged by what it does.
 //!
+//! In the `bind_*` fixtures a program counts a list whose only entry is a bind
+//! that starts with a performing call, inside a bracket's body. The bind is data
+//! there, but native code performed the call where the list was built
+//! (Architect `evt_6gcdjnfmgmsbw`).
+//!
 //! In the `handed_on_*` rows the function passed is a parameter of the caller,
 //! so nothing at the call shows that it performs. The caller's body is judged
 //! before it is lowered (LANG-NATIVE-HANDED-ON-STEP-PERFORMED-EARLY). These rows
@@ -144,6 +149,10 @@ rows! {
     refused a_step_kept_in_a_let_and_never_performed: "let_step_never_performed.ken", [("p\n", 2), ("p\n", 1)];
     refused a_bind_kept_in_a_let_and_performed_later: "let_performed_later.ken", [("oabfk!\n", 7), ("oaafk!\n", 7)];
     refused a_choice_kept_in_a_field: "let_choice_in_field.ken", [("p\n", 2), ("p\n", 1)];
+    refused a_bind_counted_in_a_list: "bind_counted_in_list.ken", [("", 5), ("", 5)];
+    refused a_bind_of_a_choice_counted_in_a_list: "bind_of_choice_counted_in_list.ken", [("", 5), ("", 5)];
+    refused a_bind_counted_in_a_list_after_a_step: "bind_counted_after_step.ken", [("one\n", 5), ("one\n", 5)];
+    refused a_bind_of_a_choice_counted_after_a_step: "bind_of_choice_counted_after_step.ken", [("one\n", 5), ("one\n", 5)];
     refused a_console_tree_in_an_option_never_run: "tree_in_option.ken", [("", 40), ("", 41)];
     refused a_console_tree_kept_in_a_let_and_never_performed: "tree_in_let.ken", [("p\n", 2), ("p\n", 1)];
     refused a_step_whose_answer_type_is_a_parameter: "step_of_any_type.ken", [("p\n", 2), ("p\n", 1)];

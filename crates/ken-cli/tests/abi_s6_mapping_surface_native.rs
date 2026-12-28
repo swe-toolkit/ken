@@ -69,14 +69,10 @@ fn try_differential(case: &str, entry: &str, matrix_body: &str) -> Result<Differ
 /// `d8bbef963`, whose message is about `mapWrite` offset/extent alignment and
 /// never mentions the stack. It removed the grant in TWO places: it repointed
 /// the two callers below at `try_differential` directly, and it stripped the
-/// lone `.stack_size` from the suppressed-local-drive `Builder`. Between them,
+/// lone `.stack_size` from a second `Builder`, whose row is gone. Between them,
 /// ALL TWELVE of this module's tests went back on libtest's ambient 2 MiB
 /// thread — ten via `differential`, one via `differential_matrix_body`, and
 /// one directly.
-///
-/// Restoring only the wrapper therefore leaves
-/// `suppressing_bounded_response_owner_drive_restores_the_pending_vis_trap`
-/// on 2 MiB. Both sites, or the job is not done.
 ///
 /// A deleted guard is invisible when the deleting commit is about something
 /// else. Nothing ever went red on `main`: eight days later `badc039da` was
@@ -106,31 +102,6 @@ fn differential(case: &str, entry: &str) -> Differential {
 
 fn differential_matrix_body(case: &str, body: &str) -> Result<Differential, String> {
     try_differential_in_worker(case, "matrix_stage", body)
-}
-
-fn differential_matrix_body_with_suppressed_local_drive(
-    case: &str,
-    body: &str,
-) -> (Result<Differential, String>, usize, bool) {
-    let owned_case = case.to_owned();
-    let body = body.to_owned();
-    std::thread::Builder::new()
-        .name(format!("abi-s6-{case}-suppressed-local-drive"))
-        .stack_size(32 * 1024 * 1024)
-        .spawn(move || {
-            let (result, applications) = ken_runtime::with_handler_owned_deferred_response_mutation(
-                ken_runtime::HandlerOwnedDeferredResponseMutation::SuppressLocalContinuationDrive,
-                || try_differential(&owned_case, "matrix_stage", &body),
-            );
-            (
-                result,
-                applications,
-                ken_runtime::handler_owned_deferred_response_mutation_is_exact(),
-            )
-        })
-        .expect("starts the suppressed local-drive worker")
-        .join()
-        .expect("the suppressed local-drive worker completes")
 }
 
 fn non_release_events(
@@ -249,6 +220,16 @@ fn complete_carried_mapping_access_matrix_matches_the_interpreter() {
             ],
         ),
         (
+            "read-write-read-or-buffer",
+            "read_write_read_or_buffer_body",
+            vec![
+                MappingAllocate,
+                MappingReadView,
+                MappingWriteView,
+                MappingReadView,
+            ],
+        ),
+        (
             "write-read-write",
             "write_read_write_body",
             vec![
@@ -295,13 +276,16 @@ fn complete_carried_mapping_access_matrix_matches_the_interpreter() {
 /// two Row resumes at distinct rows, all with distinct discriminants.
 /// CLAIMED: each emitting owner resumes its own numbered relay copy, not an
 /// origin-wide verdict. THE GAP: this tests the plan's emitted-copy census;
-/// the matrix parity test checks native behavior through the compiled route.
+/// the matrix parity test checks native behavior of the same body.
 /// Further owners or trap copies may be lawful, so the assertion is relational.
+/// The body is lowered in one attempt, so the plan read here is the installed
+/// one. `read_write_read_body` performs its steps where they stand: it takes two
+/// attempts, and no response owner drives its steps.
 #[test]
 fn read_write_read_relay_copies_have_distinct_members_and_resumes() {
     let source = SOURCE
         .replace("__ENTRY__", "matrix_stage")
-        .replace("__MATRIX_BODY__", "read_write_read_body");
+        .replace("__MATRIX_BODY__", "read_write_read_or_buffer_body");
     // On cfbbd43e1, a disposable pagemap probe after this native build
     // measured 1,992 KiB of touched stack (1,992 KiB present, zero swapped;
     // 4 KiB pages). The stated 32,768 KiB grants 30,776 KiB of headroom;
@@ -343,35 +327,6 @@ fn read_write_read_relay_copies_have_distinct_members_and_resumes() {
             discriminants.len() == copies.len() && rows.len() >= 2
         }),
         "read-write-read needs one relay origin whose copies have distinct discriminants and at least two distinct resume rows: {relays:?}"
-    );
-}
-
-/// MEASURED: the ordinary route has full native/interpreter parity. The
-/// suppression switch removes only the response owner's local drive in
-/// lowering while the plan still schedules it, so the suppressed artifact is
-/// outside its own plan; its native run fails closed before completing.
-/// CLAIMED: the local drive is needed for the owner's later effects; without
-/// it the native run cannot reach the interpreter's result.
-/// THE GAP: the native failure is an unclassified -1, so this row does not
-/// say which guard fired. A plan-coherent suppression is refused by the
-/// planner instead (PX10 D0-8), which this row does not exercise.
-#[test]
-fn suppressing_bounded_response_owner_drive_fails_closed_natively() {
-    let baseline =
-        differential_matrix_body("read-write-read-drive-baseline", "read_write_read_body")
-            .expect("the exact bounded response-owner path executes");
-    assert_parity("read-write-read-drive-baseline", &baseline);
-
-    let (mutated, applications, restored) = differential_matrix_body_with_suppressed_local_drive(
-        "read-write-read-drive-suppressed",
-        "read_write_read_body",
-    );
-    assert!(applications > 0, "the local-drive mutation did not reach");
-    assert!(restored, "the local-drive mutation leaked past its worker");
-    let error = mutated.expect_err("the suppressed artifact must not complete natively");
-    assert!(
-        error.contains("native execution: UnclassifiedRuntimeTrap { terminal_value: -1 }"),
-        "suppression must fail closed at native execution: {error}"
     );
 }
 

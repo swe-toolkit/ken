@@ -206,7 +206,7 @@ fn assert_native_matches_interpreter(case: &str, diff: &Differential) {
     // because its changed key also empties this diagnostic observation.
     assert_eq!(
         !ret_key_applications.is_empty(),
-        case == "escape-buffer-then-readat" || case.starts_with("nat-reached-"),
+        case.starts_with("two-brackets-in-an-arm-"),
         "{case}: decisive checked-control Ret applications {ret_key_applications:?}"
     );
 }
@@ -501,6 +501,42 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
         (\outcome. finish outcome)
   }
 "#;
+
+/// The same three brackets with a bind around the outermost one. Its two inner
+/// brackets are performed where they stand. The outermost is not, so its steps
+/// go through response owners, which the plan rows below read.
+#[cfg(target_os = "linux")]
+fn r2_inside_a_bind() -> String {
+    let bracket = r#"(Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+        (withResource AFull Unit Unit cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead file_body)
+        (\outcome. finish outcome)"#;
+    let inside_a_bind = r#"(ResourceBodyResult Unit Unit) ExitCode
+        (host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit)
+          (withResource AFull Unit Unit cap (bytes_encode "held.bin") ResourceOpenMode.ResourceRead file_body)
+          (\outcome. host_pure AFull (ResourceBodyResult Unit Unit) (body_from_file outcome)))
+        (\body. finish body)"#;
+    let start = R2_CROSS_BUFFER_FREEZE.find("fn finish (outcome").expect("r2 finishes");
+    let main = R2_CROSS_BUFFER_FREEZE.find("proc main (").expect("r2 has a main");
+    let entry = R2_CROSS_BUFFER_FREEZE[main..].replacen(bracket, inside_a_bind, 1);
+    assert_ne!(entry, R2_CROSS_BUFFER_FREEZE[main..], "the bind must land");
+    format!(
+        r#"{}fn body_from_file (outcome : Result FileError (ResourceBracketResult Unit Unit))
+  : ResourceBodyResult Unit Unit =
+  match outcome {{
+    Err error |-> ResourceBodyErr Unit Unit MkUnit;
+    Ok bracket |-> body_from_bracket bracket
+  }}
+
+fn finish (body : ResourceBodyResult Unit Unit) : HostIO AFull ExitCode =
+  match body {{
+    ResourceBodyOk value |-> host_pure AFull ExitCode ExitCode.Success;
+    ResourceBodyErr error |-> host_pure AFull ExitCode (ExitCode.Failure 82)
+  }}
+
+{entry}"#,
+        &R2_CROSS_BUFFER_FREEZE[..start]
+    )
+}
 
 // Closure across the bounded-Nat fanout lowerer (`lower_source_bounded_nat_match`,
 // the fifth source-prefix fanout): escape the file, `readAt` it, then
@@ -940,13 +976,14 @@ fn region_capacity_captured_wide_int_limb_gap_transition() {
 fn escaped_buffer_used_by_fanning_host_op_matches_interpreter() {
     // Promise class: durable differential for the escaped-buffer effects.
     // MEASURED: full native/interpreter parity and one read on this row.
-    // CLAIMED: the checked-control Ret admission performs the effect before
-    // releasing the bracket. M-admission-off makes this observation red.
+    // CLAIMED: the read with an escaped buffer is performed before the file
+    // around it is closed. The checked-control Ret admission has its own row,
+    // two_brackets_in_an_arm_match_interpreter: here nothing needs it, since
+    // the inner bracket is performed where it stands.
     // GAP: PendingTopology FormedBasePath frames reach the base-path seat 0
     // times with a non-residual value in escape/parity/PX8; the call_tail form
     // is unpinned there and carried as unknown outside that measured corpus.
     // The escaped Buffer remains live through the nested checked Ret body.
-    // Execute-then-resume must perform its read before releasing the bracket.
     let diff = differential("escape-buffer-then-readat", ESCAPE_BUFFER_THEN_READAT);
     assert_native_matches_interpreter("escape-buffer-then-readat", &diff);
     assert_eq!(diff.native.stdout, diff.interpreted.stdout, "buffer stdout");
@@ -963,34 +1000,69 @@ fn escaped_buffer_used_by_fanning_host_op_matches_interpreter() {
         1,
         "escaped buffer must perform one FsReadAt"
     );
-    // Promise class: durable emission invariant. MEASURED: a pre-filter
-    // assessment recorder and the independent register-time sink recorder.
-    // CLAIMED: non-Ready frames have no installed sink or D6a checked-answer
-    // edge. THE GAP: the corpus never delivers an untagged checked-control
-    // word to such a frame (the prior widened-install mutant had 14 reaches
-    // with unchanged execution), so its runtime trap is not observed here.
-    assert!(
-        diff.ret_sink_assessments
-            .iter()
-            .any(|(_, status)| status == "PendingCheckedControl"),
-        "buffer must assess a non-Ready checked-control Ret frame"
-    );
-    let ready = diff
-        .ret_sink_assessments
-        .iter()
-        .filter(|(_, status)| status == "Ready")
-        .map(|(origin, _)| origin.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    let installed = diff
-        .ret_sink_installs
-        .iter()
-        .map(|sink| sink.active_frame_origin.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(
-        installed, ready,
-        "only Ready Ret frames install sinks: assessments={:?} installs={:?}",
-        diff.ret_sink_assessments, diff.ret_sink_installs
-    );
+}
+
+#[cfg(target_os = "linux")]
+const TWO_BRACKETS_IN_AN_ARM: &str = include_str!("fixtures/two_brackets_in_an_arm.ken");
+
+#[cfg(target_os = "linux")]
+/// Promise class: durable differential. MEASURED: terminal, stdout and full
+/// effect trace of both executors for a match arm with two brackets in a row
+/// and a match on a number after them, at the numbers 0, 1 and 2, and that the
+/// build admits a response at a checked-control Ret. CLAIMED: the second
+/// bracket's write is performed before the bracket is closed, and the issued
+/// transport preserves the arm that the number selects. THE GAP: the write has
+/// its owner through that admission, and through the promotion of its one
+/// source Vis as a relay if the admission is off. The build is refused only
+/// without both, and no known program needs the admission.
+#[test]
+fn two_brackets_in_an_arm_match_interpreter() {
+    in_large_stack_thread("rt-two-brackets-in-an-arm", || {
+        for (case, depth, expected) in [
+            ("two-brackets-in-an-arm-none", "(count arguments)", "second\nnone\n"),
+            ("two-brackets-in-an-arm-one", "(Suc (count arguments))", "second\none\n"),
+            ("two-brackets-in-an-arm-more", "(Suc (Suc (count arguments)))", "second\n"),
+        ] {
+            assert_eq!(TWO_BRACKETS_IN_AN_ARM.matches("(count arguments)").count(), 1);
+            let source = TWO_BRACKETS_IN_AN_ARM.replacen("(count arguments)", depth, 1);
+            let diff = differential(case, &source);
+            assert_native_matches_interpreter(case, &diff);
+            assert_eq!(diff.interpreted.stdout, expected.as_bytes(), "{case}: reference stdout");
+            assert_eq!(diff.native.stdout, diff.interpreted.stdout, "{case}: stdout");
+            assert_eq!(
+                diff.native.effect_trace, diff.interpreted.effect_trace,
+                "{case}: full trace"
+            );
+            // Promise class: durable emission invariant. MEASURED: a pre-filter
+            // assessment recorder and the independent register-time sink recorder.
+            // CLAIMED: non-Ready frames have no installed sink or D6a checked-answer
+            // edge. THE GAP: the corpus never delivers an untagged checked-control
+            // word to such a frame (the prior widened-install mutant had 14 reaches
+            // with unchanged execution), so its runtime trap is not observed here.
+            assert!(
+                diff.ret_sink_assessments
+                    .iter()
+                    .any(|(_, status)| status == "PendingCheckedControl"),
+                "the program must assess a non-Ready checked-control Ret frame"
+            );
+            let ready = diff
+                .ret_sink_assessments
+                .iter()
+                .filter(|(_, status)| status == "Ready")
+                .map(|(origin, _)| origin.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            let installed = diff
+                .ret_sink_installs
+                .iter()
+                .map(|sink| sink.active_frame_origin.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(
+                installed, ready,
+                "only Ready Ret frames install sinks: assessments={:?} installs={:?}",
+                diff.ret_sink_assessments, diff.ret_sink_installs
+            );
+        }
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -1301,8 +1373,10 @@ fn carried_nat_single_level_controls_match_interpreter() {
 #[cfg(target_os = "linux")]
 // Promise class: durable differential. MEASURED: exit, stdout and full
 // effect-trace agreement when the two-deep Nat match selects either read
-// leaf or the pure branch. CLAIMED: the issued transport preserves the
-// selected continuation. THE GAP: this only covers the bounded Nat route.
+// leaf or the pure branch. CLAIMED: the step that a two-deep match selects is
+// performed once and in order. THE GAP: the match stands in a bracket and is
+// performed where it stands; two_brackets_in_an_arm_match_interpreter has a
+// match on a number whose arm goes through a transport.
 #[test]
 fn carried_nat_two_leaf_pending_route_matches_interpreter() {
     in_large_stack_thread("rt-carried-nat-two-leaf", || {
@@ -1373,7 +1447,7 @@ fn buffer_freeze_outcome(
 // r2 fixture. Raw relay provenance stays visible, but both marked successors
 // are settlement-owned and leave the projected returned set before emission.
 /// Promise class: durable invariant over the two source-context owner roles.
-/// MEASURED: each raw context owner retains one relay and one bracket-owned
+/// MEASURED: each of the two raw relay owners retains one relay and one bracket-owned
 /// successor with no ordinary successor edge; after projection the owner keeps
 /// only its numbered relay. CLAIMED: no owner emits a second returned
 /// edge for a continuation consumed by its bracket. THE GAP: this plan-only
@@ -1384,50 +1458,51 @@ fn r2_relay_owners_settle_authenticated_successors_without_returning_them() {
         let root = output_dir("r2-protocol-exclusion");
         let (compiled, diagnostics) = ken_runtime::with_static_response_feasibility_diagnostics(|| {
             ken_cli::build_native_program_with_roots(
-                R2_CROSS_BUFFER_FREEZE, ken_cli::SourceFormat::Ken,
+                &r2_inside_a_bind(), ken_cli::SourceFormat::Ken,
         &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
                 "rt_escape_r2_cross_buffer_freeze", root.path(),
                 ken_runtime::boundary_resource_profile::starter_smoke_profile(),
             )
         });
         let _output = compiled.expect("r2 compiles to the current fail-closed artifact");
-        assert_eq!(diagnostics.len(), 1, "one r2 response plan");
-        let plan = &diagnostics[0];
+        // A choice whose answer has no scalar join makes the build start over
+        // once, with a carried join. Each attempt has its own plan.
+        assert!(!diagnostics.is_empty(), "an r2 response plan");
         let mut observed_owners = std::collections::BTreeSet::new();
-        for context in [0, 1] {
-            let owners = plan.returned_vis_protocols.iter()
-                .filter(|protocol| protocol.contexts.iter().any(|(id, _)| *id == context))
-                .collect::<Vec<_>>();
-            assert_eq!(owners.len(), 1, "one source-driven r2 owner for context {context}");
-            let protocol = owners[0];
-            let owner = protocol.owner_origin;
-            assert!(observed_owners.insert(owner), "two context roles require distinct owners");
-            assert!(protocol.error.is_none() && protocol.excluded_by_relay,
-                "the raw owner stays source-driven and free of return errors: {protocol:?}");
-            assert_eq!(protocol.contexts.len(), 1, "one raw context per named r2 owner");
-            let (_, members) = &protocol.contexts[0];
-            assert_eq!(members.len(), 2,
-                "r2 owner {owner} must retain exactly two raw provenance members");
-            let relays = members.iter().filter(|member| member.relay).collect::<Vec<_>>();
-            let successors = members.iter().filter(|member| !member.relay).collect::<Vec<_>>();
-            assert_eq!(relays.len(), 1, "context {context} needs one relay member");
-            assert_eq!(successors.len(), 1, "context {context} needs one successor member");
-            assert_ne!(relays[0].origin, successors[0].origin,
-                "context {context} needs distinct relay and successor origins");
-            assert!(members.iter().all(|member| member.successor_id.is_none()),
-                "raw r2 owner {owner} reintroduced a successor edge");
-            let successor = successors[0].origin;
-            assert!(plan.bracket_settlement_vis_origins.contains(&successor),
-                "r2 successor {successor} must be an authenticated bracket settlement");
-            let settled = plan.settled_returned_vis_protocols.iter()
-                .filter(|(projected_owner, _)| *projected_owner == owner)
-                .map(|(_, settled)| settled.clone())
-                .collect::<Vec<_>>();
-            assert_eq!(settled, vec![vec![relays[0].origin]],
-                "settled owner {owner} must keep only its numbered relay, never the \
-                 bracket-consumed successor {successor}");
+        for plan in &diagnostics {
+            observed_owners.clear();
+            for protocol in &plan.returned_vis_protocols {
+                let owner = protocol.owner_origin;
+                assert!(protocol.error.is_none(), "no return error: {protocol:?}");
+                if !protocol.excluded_by_relay {
+                    continue;
+                }
+                assert_eq!(protocol.contexts.len(), 1, "one raw context per r2 relay owner");
+                let (_, members) = &protocol.contexts[0];
+                assert_eq!(members.len(), 2,
+                    "r2 owner {owner} must retain exactly two raw provenance members");
+                let relays = members.iter().filter(|member| member.relay).collect::<Vec<_>>();
+                let successors = members.iter().filter(|member| !member.relay).collect::<Vec<_>>();
+                assert_eq!(relays.len(), 1, "owner {owner} needs one relay member");
+                assert_eq!(successors.len(), 1, "owner {owner} needs one successor member");
+                assert_ne!(relays[0].origin, successors[0].origin,
+                    "owner {owner} needs distinct relay and successor origins");
+                assert!(members.iter().all(|member| member.successor_id.is_none()),
+                    "raw r2 owner {owner} reintroduced a successor edge");
+                let successor = successors[0].origin;
+                assert!(plan.bracket_settlement_vis_origins.contains(&successor),
+                    "r2 successor {successor} must be an authenticated bracket settlement");
+                let settled = plan.settled_returned_vis_protocols.iter()
+                    .filter(|(projected_owner, _)| *projected_owner == owner)
+                    .map(|(_, settled)| settled.clone())
+                    .collect::<Vec<_>>();
+                assert_eq!(settled, vec![vec![relays[0].origin]],
+                    "settled owner {owner} must keep only its numbered relay, never the \
+                     bracket-consumed successor {successor}");
+                assert!(observed_owners.insert(owner), "one relay protocol per owner");
+            }
+            assert_eq!(observed_owners.len(), 2, "two r2 relay owners in each plan");
         }
-        assert_eq!(observed_owners.len(), 2, "both raw context owners must be distinct");
         eprintln!("RT-OWNER-VIS SOURCE-DRIVEN R2 owners={observed_owners:?}");
     });
 }
@@ -1448,7 +1523,7 @@ fn r2_process_carrier_domain_keeps_persistent_match_child_owners() {
         let (compiled, diagnostics) =
             ken_runtime::with_static_response_feasibility_diagnostics(|| {
                 ken_cli::build_native_program_with_roots(
-                    R2_CROSS_BUFFER_FREEZE,
+                    &r2_inside_a_bind(),
                     ken_cli::SourceFormat::Ken,
         &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
                     "rt_escape_r2_cross_buffer_freeze",
@@ -1457,37 +1532,34 @@ fn r2_process_carrier_domain_keeps_persistent_match_child_owners() {
                 )
             });
         compiled.expect("r2 compiles to an artifact before inspecting its owner plan");
-        assert_eq!(
-            diagnostics.len(),
-            1,
-            "one completed r2 source ownership plan"
-        );
-        let plan = &diagnostics[0];
-        assert!(
-            !plan.pre_schema_transport_sources.is_empty(),
-            "the r2 fixture must have a process-composed transport domain"
-        );
-        let possible_carried_children = plan
-            .source_aggregate_children
-            .iter()
-            .filter(|child| {
-                child.source_is_match
-                    && child.join_is_native_scalar_pair
-                    && child.child_is_persistent
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            !possible_carried_children.is_empty(),
-            "r2 must have a persistent scalar-planned source-Match aggregate child"
-        );
-        for child in possible_carried_children {
+        assert!(!diagnostics.is_empty(), "a completed r2 source ownership plan");
+        for plan in &diagnostics {
             assert!(
-                child.owners.contains(
-                    &ken_runtime::boundary_value::BoundaryReferentOwner::PersistentStore
-                ),
-                "a process-domain source-Match child must allow a persistent referent: parent={} position={} child={:?} owners={:?}",
-                child.parent_origin, child.position, child.child_origin, child.owners
+                !plan.pre_schema_transport_sources.is_empty(),
+                "the r2 fixture must have a process-composed transport domain"
             );
+            let possible_carried_children = plan
+                .source_aggregate_children
+                .iter()
+                .filter(|child| {
+                    child.source_is_match
+                        && child.join_is_native_scalar_pair
+                        && child.child_is_persistent
+                })
+                .collect::<Vec<_>>();
+            assert!(
+                !possible_carried_children.is_empty(),
+                "r2 must have a persistent scalar-planned source-Match aggregate child"
+            );
+            for child in possible_carried_children {
+                assert!(
+                    child.owners.contains(
+                        &ken_runtime::boundary_value::BoundaryReferentOwner::PersistentStore
+                    ),
+                    "a process-domain source-Match child must allow a persistent referent: parent={} position={} child={:?} owners={:?}",
+                    child.parent_origin, child.position, child.child_origin, child.owners
+                );
+            }
         }
     });
 }
@@ -1577,7 +1649,7 @@ fn r2_pre_schema_response_selection_retains_selected_transport() {
         let root = output_dir("r2-pre-schema");
         let (compiled, diagnostics) = ken_runtime::with_static_response_feasibility_diagnostics(|| {
             ken_cli::build_native_program_with_roots(
-                R2_CROSS_BUFFER_FREEZE, ken_cli::SourceFormat::Ken,
+                &r2_inside_a_bind(), ken_cli::SourceFormat::Ken,
         &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
                 "rt_escape_r2_pre_schema", root.path(),
                 ken_runtime::boundary_resource_profile::starter_smoke_profile(),
@@ -1589,40 +1661,41 @@ fn r2_pre_schema_response_selection_retains_selected_transport() {
             assert!(format!("{error:?}").contains("no verified selected incoming call"),
                 "an unrelated failure cannot prove pre-schema selection: {error:?}");
         }
-        assert_eq!(diagnostics.len(), 1, "one planner must publish one stratum");
-        let plan = &diagnostics[0];
-        let settled = plan.bracket_response_rows.iter()
-            .filter(|row| row.operation == "ResourceRelease"
-                && row.k_identity.contains("emission_owner: Specialization(")
-                && row.k_identity.contains("producer_alternative: 1")
-                && row.k_identity.contains("recursive_position: 1")
-                && row.continuation_inputs.first()
-                    .is_some_and(|(_, source, _)| source.starts_with("ProducerLocal {"))
-                && plan.pre_schema_transport_sources.contains(&row.k_identity))
-            .collect::<Vec<_>>();
-        let [row] = settled.as_slice() else {
-            panic!("exactly one checked specialized bracket release owns r2: {settled:#?}");
-        };
-        let selected = &row.k_identity;
-        assert!(!plan.static_response_owners.iter()
-                .any(|owner| owner.selected_caller == selected.as_str()),
-            "the checked release must not also be an ordinary installed owner");
-        assert!(plan.bracket_settlement_vis_origins.contains(&row.vis_origin),
-            "the selected checked release must be authenticated by the bracket");
-        assert!(plan.pre_schema_transport_sources.contains(selected),
-            "the pre-schema transport-source set lost the selected edge");
-        let installed = plan.static_response_owners.iter().map(|owner| &owner.selected_caller)
-            .collect::<std::collections::BTreeSet<_>>();
-        let rows = plan.bracket_response_rows.iter().map(|row| &row.k_identity)
-            .collect::<std::collections::BTreeSet<_>>();
-        assert!(installed.is_disjoint(&rows), "one call has an installed owner and a bracket row");
-        for source in &plan.pre_schema_transport_sources {
-            assert!(installed.contains(source) || rows.contains(source),
-                "pre-schema transport source has no owner: {source}");
+        assert!(!diagnostics.is_empty(), "a planner must publish its stratum");
+        for plan in &diagnostics {
+            let settled = plan.bracket_response_rows.iter()
+                .filter(|row| row.operation == "ResourceRelease"
+                    && row.k_identity.contains("emission_owner: Specialization(")
+                    && row.k_identity.contains("producer_alternative: 1")
+                    && row.k_identity.contains("recursive_position: 1")
+                    && row.continuation_inputs.first()
+                        .is_some_and(|(_, source, _)| source.starts_with("ProducerLocal {"))
+                    && plan.pre_schema_transport_sources.contains(&row.k_identity))
+                .collect::<Vec<_>>();
+            let [row] = settled.as_slice() else {
+                panic!("exactly one checked specialized bracket release owns r2: {settled:#?}");
+            };
+            let selected = &row.k_identity;
+            assert!(!plan.static_response_owners.iter()
+                    .any(|owner| owner.selected_caller == selected.as_str()),
+                "the checked release must not also be an ordinary installed owner");
+            assert!(plan.bracket_settlement_vis_origins.contains(&row.vis_origin),
+                "the selected checked release must be authenticated by the bracket");
+            assert!(plan.pre_schema_transport_sources.contains(selected),
+                "the pre-schema transport-source set lost the selected edge");
+            let installed = plan.static_response_owners.iter().map(|owner| &owner.selected_caller)
+                .collect::<std::collections::BTreeSet<_>>();
+            let rows = plan.bracket_response_rows.iter().map(|row| &row.k_identity)
+                .collect::<std::collections::BTreeSet<_>>();
+            assert!(installed.is_disjoint(&rows), "one call has an installed owner and a bracket row");
+            for source in &plan.pre_schema_transport_sources {
+                assert!(installed.contains(source) || rows.contains(source),
+                    "pre-schema transport source has no owner: {source}");
+            }
+            let preselected = plan.preselected_response_callers.iter()
+                .collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(preselected, installed, "preselection must match installed owners by identity");
         }
-        let preselected = plan.preselected_response_callers.iter()
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(preselected, installed, "preselection must match installed owners by identity");
     });
 }
 

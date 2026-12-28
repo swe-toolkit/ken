@@ -18355,29 +18355,20 @@ fn resolve_instance_dictionary_inner(
                 }
             }
         })?;
-    if enforce_direct_use {
-        if let Some(admitted) = &class_env.direct_use_packages {
-            let self_admitted =
-                class_env.current_package.as_deref() == Some(info.defining_package.as_str());
-            let sole_implicit_provider = class_env.implicit_single_provider
-                && class_env.source_instance_packages.len() == 1
-                && class_env
-                    .source_instance_packages
-                    .contains(&info.defining_package);
-            if !self_admitted
-                && !sole_implicit_provider
-                && !admitted.contains(&info.defining_package)
-                && !class_env.direct_use_instances.contains(&info.instance_id)
-            {
-                return Err(ElabError::UnadmittedInstance {
-                    defining_package: info.defining_package.clone(),
-                    class: class_name.to_string(),
-                    head_type: head_name.clone(),
-                    instance_id: info.instance_id,
-                    span: span.clone(),
-                });
-            }
-        }
+    if enforce_direct_use
+        && !class_env.grants_direct_use(
+            info.instance_id,
+            &info.defining_package,
+            class_env.has_own_instance(),
+        )
+    {
+        return Err(ElabError::UnadmittedInstance {
+            defining_package: info.defining_package.clone(),
+            class: class_name.to_string(),
+            head_type: head_name.clone(),
+            instance_id: info.instance_id,
+            span: span.clone(),
+        });
     }
     let expected_carrier = requested.expected_carrier();
     let (type_args, core_args) = if info.head_param_count == 0 {
@@ -18561,6 +18552,7 @@ fn resolve_instance_dictionary_inner(
                 class_name: class_name.to_string(),
                 head_type: head_name,
                 defining_package: info.defining_package.clone(),
+                after_own_instance: class_env.has_own_instance(),
             });
     }
     Ok((candidate, ty))
@@ -22026,7 +22018,7 @@ fn named_head_id(ty: &RType, globals: &HashMap<String, GlobalId>) -> Option<Glob
 /// A bare nullary alias names its whole body. An applied head keeps its own
 /// outermost constructor (39 §6.1 keys `(Ord, Pair)` on `Pair` itself) and
 /// follows only renaming aliases, so a type function is never reduced.
-fn instance_head_key(
+pub(crate) fn instance_head_key(
     env: &GlobalEnv,
     ctx: &Context,
     ty: &RType,

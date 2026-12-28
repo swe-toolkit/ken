@@ -258,6 +258,11 @@ crates/ken-elaborator/src/erasure/performed_call_scrutinee_tests.rs	crates/ken-c
 crates/ken-elaborator/src/export.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/src/modules.rs	catalog/	-
 crates/ken-elaborator/src/modules.rs	catalog/packages/	ken-elaborator
+crates/ken-elaborator/src/modules/saved_module_tests.rs	catalog/packages/	ken-elaborator
+crates/ken-elaborator/src/modules/saved_module_tests.rs	examples/cp/cp.ken.md	ken-elaborator
+crates/ken-elaborator/src/modules/saved_module_tests.rs	examples/date/date.ken.md	ken-elaborator
+crates/ken-elaborator/src/modules/saved_module_tests.rs	examples/pr/pr.ken.md	ken-elaborator
+crates/ken-elaborator/src/modules/saved_module_tests.rs	examples/wc/wc.ken.md	ken-elaborator
 crates/ken-elaborator/src/omega_erasure.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/src/omega_erasure.rs	crates/ken-cli/tests/fixtures/	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_lang_mod_catalog_evidence_frontier.rs	catalog/packages/	ken-elaborator
