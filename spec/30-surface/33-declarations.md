@@ -324,15 +324,18 @@ this section defines no entry syntax (MRES-4a/4e).
 
 #### 3.2.2 Saved modules
 
-`ken check` may save an imported unit that it has checked from source, and
-load it in a later run instead of elaborating it again. This never changes
-the answer: standard output, standard error and exit status are those of a run
-that elaborates every unit from source. Without saved units the run only takes
-longer.
+`ken check` and `ken run` may save an imported unit that they have checked from
+source, and either may load it in a later run instead of elaborating it again.
+This never changes the answer: standard output, standard error, exit status and
+a resolution report are those of a run that elaborates every unit from source,
+and a program that is run has the same effects. Without saved units the run only
+takes longer.
 
-**What exit status 0 means.** The file named on the command line was elaborated
+**What acceptance means.** `ken check` accepts a program by exit status 0, and
+`ken run` by starting it. Then the file named on the command line was elaborated
 from source in this run, and this run's kernel admitted every declaration that
-it depends on. The other declarations of the imported units were admitted by
+it depends on, with its body. So everything that a started program can evaluate
+is there. The other declarations of the imported units were admitted by
 the same `ken` executable, from the same source, when they were saved. A saved
 unit is no assumption: the kernel admits a declaration from it by the same
 judgment as one from source (`../10-kernel/18-judgments.md` §4), and a
@@ -373,8 +376,6 @@ with `cli.check_module_cache` (`../50-stdlib/70-diagnostic-codes.md`). Without
 the variable the folder is `ken/modules` below `XDG_CACHE_HOME`, or below
 `.cache` in the user's home. A folder that cannot be used is the same as none.
 `ken` may delete saved units at any time to limit their size.
-
-A run with a resolution report elaborates every unit from source.
 
 ### 3.3 Name resolution (surface-only; never reaches the kernel)
 

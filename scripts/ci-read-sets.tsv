@@ -118,6 +118,7 @@ crates/ken-cli/tests/lang_proc_returned_tree_mode_infer_entry.rs	catalog/package
 crates/ken-cli/tests/lang_proc_tree_argument_slots.rs	catalog/packages/	ken-cli::lang_proc_tree_argument_slots
 crates/ken-cli/tests/lang_proc_tree_scrutinee_slots.rs	catalog/packages/	ken-cli::lang_proc_tree_scrutinee_slots
 crates/ken-cli/tests/lang_process_child_pipe_write_home.rs	catalog/packages/	ken-cli::lang_process_child_pipe_write_home
+crates/ken-cli/tests/lang_run_saved_modules.rs	catalog/packages/	ken-cli::lang_run_saved_modules
 crates/ken-cli/tests/lang_strict_isolated_routes_inc3b.rs	catalog/packages/	ken-cli::lang_strict_isolated_routes_inc3b
 crates/ken-cli/tests/lang_strict_isolated_routes_inc3b.rs	conformance/challenge/C2-proof-relevant-omega/sound-perm-count.ken	ken-cli::lang_strict_isolated_routes_inc3b
 crates/ken-cli/tests/lang_strict_isolated_routes_inc3b.rs	conformance/challenge/C3-codata-totality/sound-fuel-unfold.ken	ken-cli::lang_strict_isolated_routes_inc3b

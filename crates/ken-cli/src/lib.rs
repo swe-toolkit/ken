@@ -59,6 +59,29 @@ pub fn build_native_program_with_roots(
     )
 }
 
+/// The answer of an elaboration, beside the environment that it was made in. An
+/// error is one of the prelude.
+pub type Elaborated = Result<
+    (
+        ken_elaborator::ElabEnv,
+        Result<Vec<ken_elaborator::ElabResult>, ken_elaborator::ElabError>,
+    ),
+    ken_elaborator::ElabError,
+>;
+
+/// Elaborates a program in the environment that it is given.
+pub type Elaborate<'e> = dyn Fn(
+        &mut ken_elaborator::ElabEnv,
+    ) -> Result<Vec<ken_elaborator::ElabResult>, ken_elaborator::ElabError>
+    + 'e;
+
+/// Elaborate a program and everything that it imports from source.
+pub fn elaborate_from_source(elaborate: &Elaborate<'_>) -> Elaborated {
+    let mut env = ken_elaborator::ElabEnv::new()?;
+    let results = elaborate(&mut env);
+    Ok((env, results))
+}
+
 /// A failure before an ordinary Ken ProgramOutcome can be produced.
 #[derive(Debug)]
 pub enum RunError {
@@ -120,6 +143,7 @@ where
     let effective_uid = ken_runtime::observe_effective_uid_v1()
         .map_err(|_| RunError::RootExecutionObservationUnavailable)?;
     run_program_inner(
+        elaborate_from_source,
         source,
         format,
         roots,
@@ -137,8 +161,11 @@ where
 }
 
 /// The ordinary runner, with one optional observation at the same checked
-/// admission seam, before the program's host tree is driven.
-pub fn run_program_with_resolution_report<H, F, R>(
+/// admission seam, before the program's host tree is driven. `environment_for`
+/// elaborates the program in an environment of its choice
+/// (`elaborate_from_source`).
+pub fn run_program_with_resolution_report<E, H, F, R>(
+    environment_for: E,
     source: &str,
     format: SourceFormat,
     roots: &[std::path::PathBuf],
@@ -150,6 +177,7 @@ pub fn run_program_with_resolution_report<H, F, R>(
     report_resolution: R,
 ) -> Result<ProgramOutcome, RunError>
 where
+    E: FnOnce(&Elaborate<'_>) -> Elaborated,
     H: ken_interp::HostHandler,
     F: FnMut(&[String]),
     R: FnMut(&ken_elaborator::ElabEnv, &[ken_elaborator::ElabResult]) -> Result<(), RunError>,
@@ -157,6 +185,7 @@ where
     let effective_uid = ken_runtime::observe_effective_uid_v1()
         .map_err(|_| RunError::RootExecutionObservationUnavailable)?;
     run_program_inner(
+        environment_for,
         source,
         format,
         roots,
@@ -191,6 +220,7 @@ pub fn run_program_effect_observation<H: ken_interp::HostHandler>(
     let effective_uid = ken_runtime::observe_effective_uid_v1()
         .map_err(|_| RunError::RootExecutionObservationUnavailable)?;
     run_program_inner(
+        elaborate_from_source,
         source,
         format,
         roots,
@@ -240,7 +270,8 @@ pub fn run_elaborated_program_effect_observation<H: ken_interp::HostHandler>(
 
 /// Load a catalog entry once and run the checked main owned by that entry.
 /// Dependency main declarations cannot become the selected entrypoint.
-pub fn run_loaded_catalog_unit_with_resolution_report<H, F, R>(
+pub fn run_loaded_catalog_unit_with_resolution_report<E, H, F, R>(
+    environment_for: E,
     unit: &ken_elaborator::modules::CatalogModulePath,
     arguments: &[Vec<u8>],
     environment: &[(Vec<u8>, Vec<u8>)],
@@ -250,22 +281,25 @@ pub fn run_loaded_catalog_unit_with_resolution_report<H, F, R>(
     report_resolution: R,
 ) -> Result<ProgramOutcome, RunError>
 where
+    E: FnOnce(&Elaborate<'_>) -> Elaborated,
     H: ken_interp::HostHandler,
     F: FnMut(&[String]),
     R: FnMut(&ken_elaborator::ElabEnv, &[ken_elaborator::ElabResult]) -> Result<(), RunError>,
 {
     let effective_uid = ken_runtime::observe_effective_uid_v1()
         .map_err(|_| RunError::RootExecutionObservationUnavailable)?;
-    let mut env = ken_elaborator::ElabEnv::new().map_err(RunError::Initialization)?;
-    env.elaborate_module_from_roots_v1(&[unit.root.clone()], &unit.entry)
-        .map_err(|error| match error {
-            ken_elaborator::ElabError::DuplicateDefinition { ref name, .. }
-                if name == &format!("{}.main", unit.entry) =>
-            {
-                RunError::DuplicateEntrypoint
-            }
-            other => RunError::Elaboration(other),
-        })?;
+    let (env, results) = environment_for(&|env| {
+        env.elaborate_module_from_roots_v1(&[unit.root.clone()], &unit.entry)
+    })
+    .map_err(RunError::Initialization)?;
+    results.map_err(|error| match error {
+        ken_elaborator::ElabError::DuplicateDefinition { ref name, .. }
+            if name == &format!("{}.main", unit.entry) =>
+        {
+            RunError::DuplicateEntrypoint
+        }
+        other => RunError::Elaboration(other),
+    })?;
     let results = env
         .module_state
         .root_results_for_report(&unit.entry)
@@ -288,7 +322,8 @@ where
     .map(|(outcome, _)| outcome)
 }
 
-fn run_program_inner<H, F, G, R>(
+fn run_program_inner<E, H, F, G, R>(
+    environment_for: E,
     source: &str,
     format: SourceFormat,
     roots: &[std::path::PathBuf],
@@ -303,18 +338,19 @@ fn run_program_inner<H, F, G, R>(
     report_resolution: R,
 ) -> Result<(ProgramOutcome, Option<ken_runtime::EffectObservation>), RunError>
 where
+    E: FnOnce(&Elaborate<'_>) -> Elaborated,
     H: ken_interp::HostHandler,
     F: FnMut(&[String]),
     G: FnMut(&str),
     R: FnMut(&ken_elaborator::ElabEnv, &[ken_elaborator::ElabResult]) -> Result<(), RunError>,
 {
-    let mut elab_env = ken_elaborator::ElabEnv::new().map_err(RunError::Initialization)?;
-    let results = match format {
+    let (elab_env, results) = environment_for(&|elab_env| match format {
         SourceFormat::Ken => elab_env.elaborate_isolated_file_strict_v1(roots, source),
         SourceFormat::LiterateKen => {
             elab_env.elaborate_isolated_ken_md_file_strict_v1(roots, source)
         }
-    };
+    })
+    .map_err(RunError::Initialization)?;
     let results = match results {
         Ok(results) => results,
         Err(error) => {
@@ -1119,6 +1155,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
     ) -> (ken_runtime::EffectObservation, ken_interp::CaptureHost) {
         let mut host = ken_interp::CaptureHost::new(Vec::new());
         let (_, observation) = run_program_inner(
+            elaborate_from_source,
             &strict_root_program(allow_root),
             SourceFormat::Ken,
             &strict_roots(),
@@ -1165,6 +1202,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
         let mut host = ken_interp::CaptureHost::new(Vec::new());
         let mut lines = Vec::new();
         let (outcome, observation) = run_program_inner(
+            elaborate_from_source,
             &strict_root_program(false),
             SourceFormat::Ken,
             &strict_roots(),
@@ -1197,6 +1235,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
         let mut host = ken_interp::PosixHost::new();
         let mut lines = Vec::new();
         let (outcome, observation) = run_program_inner(
+            elaborate_from_source,
             &source,
             SourceFormat::Ken,
             &strict_roots(),

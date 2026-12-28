@@ -261,6 +261,9 @@ fn write_at(path: &Path, octets: &[u8], seconds: u64) {
     file.set_times(FileTimes::new().set_modified(time)).unwrap();
 }
 
+#[path = "support/checked_both_ways.rs"]
+mod checked_both_ways;
+
 type Program = (ElabEnv, Vec<ElabResult>);
 
 /// Checks the tool the way `ken run` does.
@@ -374,31 +377,49 @@ fn check_rows(name: &str, dir: &Path, rows: &[Row]) {
 
 /// Several folders, each with its rows.
 fn check_tables(name: &str, tables: &[(&Path, &[Row])]) {
-    let count: usize = tables.iter().map(|(_, rows)| rows.len()).sum();
-    assert!(count > 0, "{name}: no rows");
-    let failures = on_a_large_stack(|| {
-        let started = Instant::now();
-        let mut program = Some(checked_tool());
-        eprintln!("{name}: checked: {:?}", started.elapsed());
-        let mut failures = Vec::new();
-        for (dir, rows) in tables {
-            for row in *rows {
-                failures.extend(difference(row, &run_in_child(&mut program, row, dir)));
-            }
-        }
-        eprintln!("{name}: {count} rows: {:?}", started.elapsed());
-        failures
-    });
+    let failures = on_a_large_stack(|| differing_rows(name, tables, checked_tool()));
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+fn differing_rows(name: &str, tables: &[(&Path, &[Row])], program: Program) -> Vec<String> {
+    let count: usize = tables.iter().map(|(_, rows)| rows.len()).sum();
+    assert!(count > 0, "{name}: no rows");
+    let started = Instant::now();
+    let mut program = Some(program);
+    let mut failures = Vec::new();
+    for (dir, rows) in tables {
+        for row in *rows {
+            failures.extend(difference(row, &run_in_child(&mut program, row, dir)));
+        }
+    }
+    eprintln!("{name}: {count} rows: {:?}", started.elapsed());
+    failures
+}
+
 /// The rows of some groups of the fixture.
-fn check_groups(name: &str, groups: &[&str]) {
-    let rows: Vec<Row> = gnu_rows()
+fn rows_of(groups: &[&str]) -> Vec<Row> {
+    gnu_rows()
         .into_iter()
         .filter(|row| groups.contains(&row.group))
-        .collect();
-    check_rows(name, folder().path(), &rows);
+        .collect()
+}
+
+fn check_groups(name: &str, groups: &[&str]) {
+    check_rows(name, folder().path(), &rows_of(groups));
+}
+
+/// The same with the tool checked from source and with saved modules
+/// (`LANG-RUN-LOADS-SAVED-MODULES`, AC-1).
+fn check_groups_both_ways(name: &str, groups: &[&str]) {
+    let (folder, rows) = (folder(), rows_of(groups));
+    let tables = [(folder.path(), &rows[..])];
+    let seen = on_a_large_stack(|| {
+        let programs = checked_both_ways::checked_both_ways(&tool());
+        programs.map(|(way, program)| (way, differing_rows(name, &tables, program)))
+    });
+    for (way, failures) in seen {
+        assert!(failures.is_empty(), "{way}:\n{}", failures.join("\n"));
+    }
 }
 
 fn run_in_child(program: &mut Option<Program>, row: &Row, dir: &Path) -> Seen {
@@ -535,7 +556,7 @@ fn the_first_commands_match_gnu() {
 /// script, and standard input, also when it is read more than once.
 #[test]
 fn the_second_commands_match_gnu() {
-    check_groups(
+    check_groups_both_ways(
         "the_second_commands_match_gnu",
         &["second", "stdin", "environment"],
     );

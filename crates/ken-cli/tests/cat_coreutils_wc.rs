@@ -173,6 +173,9 @@ fn shown(octets: &[u8]) -> String {
     format!("{} octets \"{start}\"", octets.len())
 }
 
+#[path = "support/checked_both_ways.rs"]
+mod checked_both_ways;
+
 type Program = (ElabEnv, Vec<ElabResult>);
 
 /// Checks the tool the way `ken run` does.
@@ -253,16 +256,29 @@ fn run_row(program: Program, row: &Row, dir: &Path, out: &Path) -> Result<i32, S
 fn check_rows(name: &'static str, rows: Vec<Row>) {
     let worker = std::thread::Builder::new()
         .stack_size(STACK)
-        .spawn(move || differing_rows(name, &rows))
+        .spawn(move || differing_rows(name, &rows, checked_tool()))
         .unwrap();
     let failures = worker.join().expect("the row runner finished");
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
+/// The same with the tool checked from source and with saved modules
+/// (`LANG-RUN-LOADS-SAVED-MODULES`, AC-1).
+fn check_rows_both_ways(name: &'static str, rows: Vec<Row>) {
+    let worker = std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || {
+            let programs = checked_both_ways::checked_both_ways(&tool());
+            programs.map(|(way, program)| (way, differing_rows(name, &rows, program)))
+        })
+        .unwrap();
+    for (way, failures) in worker.join().expect("the row runner finished") {
+        assert!(failures.is_empty(), "{way}:\n{}", failures.join("\n"));
+    }
+}
+
+fn differing_rows(name: &str, rows: &[Row], program: Program) -> Vec<String> {
     let started = Instant::now();
-    let program = checked_tool();
-    eprintln!("{name}: checked: {:?}", started.elapsed());
     let mut failures = Vec::new();
     let mut longest = Duration::ZERO;
     for row in rows {
@@ -421,7 +437,7 @@ fn columns_and_widths_match_gnu() {
 fn options_and_totals_match_gnu() {
     let a = FILES[0].1;
     let both = " 2  3 14 a\n 1  3  7 b\n 3  6 21 total\n";
-    check_rows(
+    check_rows_both_ways(
         "options_and_totals_match_gnu",
         vec![
             row(&["--lin", "a"], "2 a\n"),
