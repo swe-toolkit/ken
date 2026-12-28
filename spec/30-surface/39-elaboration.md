@@ -157,12 +157,12 @@ The loader proceeds as follows:
    keeps its constructor private under either spelling; the cases of
    `DirectoryProgress` resolve only as `DirectoryProgress.DirectoryEntries`
    and `DirectoryProgress.DirectoryEnd` (§38 §1.14). `IOError`'s
-   complete thirteen-cause family, `CreatePolicy`'s three cases and
-   `ResourceError`'s complete current
-   twelve-case family are scoped: their public constructor paths are
-   `IOError.C`, `CreatePolicy.CreateNew` /
-   `CreatePolicy.CreateOrTruncate` / `CreatePolicy.CreateOrKeep`, and
-   the twelve current `ResourceError.C` paths, never their bare names.
+   complete thirteen-cause family, `CreatePolicy`'s four cases, and
+   `ResourceError`'s complete current twelve-case family are scoped: their
+   public constructor paths are `IOError.C`, `CreatePolicy.CreateNew` /
+   `CreatePolicy.CreateOrTruncate` / `CreatePolicy.CreateOrKeep` /
+   `CreatePolicy.CreateNewPrivate`, and the twelve current `ResourceError.C`
+   paths, never their bare names.
    The successor `ResourceError.Revoked` (§38 §1.3.1) is not a current
    checked constructor and does not enlarge this family. `BufferSpan` and
    `TransferCount` are scoped; `PrivateBufferSpan` and

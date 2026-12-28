@@ -601,9 +601,10 @@ is a **surface error** (`24`) — it never reaches the kernel:
   `IOError.C` paths resolve, including `IOError.NotFound`,
   `IOError.Other`, `IOError.Unsupported`, and `IOError.Revoked`; none of
   the bare causes enters B. `CreatePolicy` is scoped as a complete
-  three-case family: `CreatePolicy.CreateNew`,
-  `CreatePolicy.CreateOrTruncate`, and `CreatePolicy.CreateOrKeep` resolve
-  to their unchanged checked IDs, not as bare names in B. `ResourceError`
+  four-case family: `CreatePolicy.CreateNew`,
+  `CreatePolicy.CreateOrTruncate`, `CreatePolicy.CreateOrKeep`, and
+  `CreatePolicy.CreateNewPrivate` resolve to their exact checked IDs, not as
+  bare names in B. `ResourceError`
   is scoped as a complete twelve-case family: its public constructors
   resolve only as `ResourceError.C`, with no bare error name in B.
   `BufferSpan` and `TransferCount` are scoped, but `PrivateBufferSpan`

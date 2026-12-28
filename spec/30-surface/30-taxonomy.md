@@ -447,8 +447,9 @@ is scoped as the complete thirteen-cause family: each source path is
 `IOError.C` (including `IOError.NotFound`, `IOError.Other`,
 `IOError.Unsupported` and `IOError.Revoked`), and no bare cause enters B.
 `CreatePolicy` is scoped: `CreatePolicy.CreateNew`,
-`CreatePolicy.CreateOrTruncate` and `CreatePolicy.CreateOrKeep` resolve to
-their unchanged checked IDs; no bare policy case enters B. `ResourceError`
+`CreatePolicy.CreateOrTruncate`, `CreatePolicy.CreateOrKeep`, and
+`CreatePolicy.CreateNewPrivate` resolve to their exact checked IDs; no bare
+policy case enters B. `ResourceError`
 is scoped as the complete twelve-constructor family: source uses
 `ResourceError.C` paths, and no bare error name enters B. `BufferSpan`
 and `TransferCount` are scoped; their `PrivateBufferSpan` and
@@ -692,6 +693,7 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `change_entry_mode` | H | `Capability.Filesystem.Authority`. |
 | `change_mode` | H | `Capability.Filesystem.Authority`. |
 | `create_directory` | H | `Capability.Filesystem.Authority`. |
+| `create_private_directory` | H | `Capability.Filesystem.Authority` (§38 §1.3.1). |
 | `create_symbolic_link` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
 | `create_hard_link` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
 | `inject_r` | H: `Core.Effect.Coproduct`; exact HostIO uses may still rewrite to `host_console a R act` | Import the checked generic injection for direct coproduct trees; HostIO rewrite imports `Capability.Process.Exit`. |

@@ -252,6 +252,21 @@ a kernel rule nor a trusted primitive.
 which refuse with `NotFound`, and an existing entry at `path` refuses with
 `AlreadyExists`. A caller that needs a parent chain calls it once per prefix.
 
+`CreatePolicy.CreateNew` is available to both `writeFile` and
+`ResourceOpenMode.ResourceWriteCreate`. It creates a file only if no entry
+already exists at the path; an existing entry gives `AlreadyExists`.
+
+`CreatePolicy.CreateNewPrivate` is `CreatePolicy.CreateNew`, except that the
+host makes the file with the mode 0600. `create_private_directory (a : Auth)
+(cap : Cap a) (path : Bytes) : FS a (Result FileError Unit)` is
+`create_directory`, except that the host makes the directory with the mode
+0700. The mode is part of the call that makes the entry. The process's file
+mode creation mask can take permissions away from it and adds none. So on a
+file system that keeps modes, the entry never has a permission for its group
+or for others, also where the parent directory has a default access control
+list. A new directory may still inherit the set-group-ID bit. Every other
+creation uses 0666 for a file and 0777 for a directory, less the mask.
+
 Raw attenuation and revocation are trusted runner/host management actions over
 non-Ken-visible grant identities (`62 §4`), not source operations. Attenuation
 records child lineage; revocation closes the selected identity and its
@@ -1744,12 +1759,12 @@ opens: `NoFollow` denies the link, and `FollowWithinScope` follows it
 subject to the policy below. A non-directory target gives `NotDirectory`.
 
 The grant's symlink policy (`33 §3.2.1`) applies to every earlier component,
-including for `CreatePolicy.CreateNew`. It also applies to a final symlink
-when the operation opens what the path names: reads, directory opens,
-`change_mode`, `append_file`, writes other than `CreatePolicy.CreateNew`,
-the metadata cases just listed, and `read_link` with a trailing `/` or
-`/.`. Where such an operand has either suffix, the result of resolution
-must be a directory.
+including for `CreatePolicy.CreateNew` and `CreatePolicy.CreateNewPrivate`.
+It also applies to a final symlink when the operation opens what the path
+names: reads, directory opens, `change_mode`, `append_file`, writes other
+than `CreatePolicy.CreateNew` or `CreatePolicy.CreateNewPrivate`, the metadata
+cases just listed, and `read_link` with a trailing `/` or `/.`. Where such an
+operand has either suffix, the result of resolution must be a directory.
 
 - Under `NoFollow` the operation returns `CapabilityDenied`.
 - Under `FollowWithinScope` the symlink's text is resolved from the
@@ -1781,11 +1796,12 @@ The root restriction does not apply to a followed link that resolves to an
 already held directory below the root: `change_mode` acts on that directory
 subject to the ordinary checks, and a write returns `IsDirectory`.
 
-`create_directory`, `remove_file`, `remove_directory`, `rename_file` (on
-both operands), `create_symbolic_link`, `create_hard_link` (on both path
-operands), and a `CreatePolicy.CreateNew` write act on the final entry
-itself (`Entry`) under either policy. This never follows the final symlink,
-even with a trailing `/` or `/.`; the operation's own suffix rules
+`create_directory`, `create_private_directory`, `remove_file`,
+`remove_directory`, `rename_file` (on both operands), `create_symbolic_link`,
+`create_hard_link` (on both path operands), and writes using
+`CreatePolicy.CreateNew` or `CreatePolicy.CreateNewPrivate` act on the final
+entry itself (`Entry`) under either policy. This never follows the final
+symlink, even with a trailing `/` or `/.`; the operation's own suffix rules
 still apply. Without a suffix, creating over a symlink is `AlreadyExists`,
 even if it dangles; removing or renaming one leaves the entry it leads to
 alone; and `remove_directory` on one is `NotDirectory`, recursive or not.
@@ -1858,10 +1874,11 @@ creation call receives a trailing `/` on `path` and answers for that name
 without a separate lookup. The host hard-link call does not receive a
 trailing `/` on `existing` and does not follow the final symlink there.
 
-Eleven checked FS wrappers (`append_file`, `change_mode`,
-`change_entry_mode`, `create_directory`, `remove_directory`, `remove_file`,
-`rename_file`, `file_metadata`, `read_link`, `create_symbolic_link` and
-`create_hard_link`) are homed in `Capability.Filesystem.Authority`;
+Twelve checked FS wrappers (`append_file`, `change_mode`,
+`change_entry_mode`, `create_directory`, `create_private_directory`,
+`remove_directory`, `remove_file`, `rename_file`, `file_metadata`,
+`read_link`, `create_symbolic_link` and `create_hard_link`) are homed in
+`Capability.Filesystem.Authority`;
 `writeAt` and `writeAll` in `Capability.System.IO`; `freeze` in
 `Capability.System.Buffer`;
 `resourceMetadata` in `Capability.System.Resource`; `flush` and
