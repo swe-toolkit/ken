@@ -1163,10 +1163,17 @@ Two entries are one file if their inodes and devices are the same. If that file 
 only one name, a replacement would lose it, so GNU refuses. If it has more names,
 another one stays, and GNU refuses only for the same name in the same directory.
 
-GNU looks at the directory of TARGET as it is spelled. The host refuses that for an
-absolute path and for one with a `..`. Then the tool asks where the directory leads
-to and compares that. **An error here never means another file:** if one of the two
-directories cannot be examined, the entry stays.
+GNU looks at the directory of TARGET as it is spelled, and so at a link itself. It does
+the same for the directory in LINK. But it opens a DIRECTORY, and there a link counts
+as the directory that it leads to. So with a link `ld` to `d`, `ln -sf d/x ld` is
+refused and `ln -sf d/x ld/x` is not.
+
+The host refuses to look at an absolute path and at one with a `..`. Then the tool finds
+the place before the last name of TARGET's directory and looks at the entry there, as
+GNU would. If the two directories differ, it also compares the one that TARGET's
+directory leads to, and [refuses](#divergences-from-gnu) more than GNU does. **An error
+here never means another file:** if one of the two directories cannot be examined, the
+entry stays.
 
 With `-s` the file is the one that TARGET leads to from the working directory, not
 from the directory of the link. An old entry that is itself a link never is that
@@ -1230,17 +1237,63 @@ proc compare_names
                 AFull
                 Sight
                 Sameness
-                (directory_of cap working source)
-                (λone.
+                (directory_of_link cap working spot)
+                (λother.
                   host_bind
                     AFull
                     Sight
                     Sameness
-                    (directory_of cap working (spelled spot))
-                    (λother. host_pure AFull Sameness (same_if_one one other)))
+                    (directory_itself cap working source)
+                    (λone.
+                      match same_if_one one other {
+                        Same ↦ host_pure AFull Sameness Same;
+                        Untold ↦ host_pure AFull Sameness Untold;
+                        Different ↦
+                          host_bind
+                            AFull
+                            Sight
+                            Sameness
+                            (directory_of cap working source)
+                            (λled_to. host_pure AFull Sameness (same_if_one led_to other))
+                      }))
           }
       }
   }
+
+-- What GNU looks at: the directory as it is spelled, and so a link itself. Where the host
+-- refuses the spelling, the place before the last name is found first.
+proc directory_itself
+      (cap : Cap AFull) (working : Bytes) (path : Bytes)
+    : HostIO AFull Sight
+    visits [FS] =
+  let directory : Bytes =
+    dir_name path
+  in
+    match base_name directory {
+      b".." ↦ look_inside cap working directory;
+      _ ↦
+        host_bind
+          AFull
+          Way
+          Sight
+          (way_inside cap working (dir_name directory))
+          (λway.
+            match way {
+              OutOfSight ↦ look_inside cap working directory;
+              NoFile _ ↦ look_inside cap working directory;
+              Path parent ↦
+                host_bind
+                  AFull
+                  (Result IOError Entry)
+                  Sight
+                  (examine cap (Within parent (base_name directory)))
+                  (λfound.
+                    match found {
+                      Ok entry ↦ host_pure AFull Sight (Seen entry);
+                      Err _ ↦ host_pure AFull Sight Hidden
+                    })
+            })
+    }
 
 -- The directory as it is spelled, or else the one that it leads to. `examine` would answer
 -- for another directory if the path ends in `..`.
@@ -1265,6 +1318,17 @@ proc directory_of
               Err _ ↦ look_inside cap working directory
             })
     }
+
+-- GNU opens a DIRECTORY, so a link there is followed. A LINK that is given in full keeps
+-- its directory as it is spelled.
+proc directory_of_link
+      (cap : Cap AFull) (working : Bytes) (spot : Spot)
+    : HostIO AFull Sight
+    visits [FS] =
+  match spot {
+    Given path ↦ directory_of cap working path;
+    Within directory _ ↦ look_inside cap working directory
+  }
 
 -- A file was seen in each of the two directories. So where one is not seen now, that does
 -- not mean that there is none.
@@ -1939,6 +2003,10 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   to itself, and its contents would be gone. GNU looks there and refuses only in
   that case. An old link is replaced all the same, and so is a file if TARGET, seen
   from the directory of the new link, leads to a place inside.
+- **`-sf` with a TARGET that is the old entry only as seen from the directory of the new
+  link,** as in `ln -sf ../d/x d`. The file stays, with GNU's `are the same file`. From
+  the working directory GNU finds no such file, and replaces this one by a link that
+  leads to itself.
 - **`-sf` with an absolute TARGET, or one through `..`, whose directory is given by
   a link,** as in `ln -sf "$PWD/ld/x" d/x` where `ld` leads to `d`. The file stays,
   with GNU's `are the same file`. If the file has a second name, GNU replaces this

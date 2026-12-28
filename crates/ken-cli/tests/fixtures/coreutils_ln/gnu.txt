@@ -621,6 +621,184 @@ given mkdir d/k
 given ln d/x d/k/x
 ! ln: 'd/k/../x' and 'd/x' are the same file
 exit 1
+== linked folders
+$ -sf d/x ld
+given ln d/x h
+! ln: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -sf d/x ld/
+given ln d/x h
+! ln: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -sf d/x ld//
+given ln d/x h
+! ln: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -sf d/x ./ld
+given ln d/x h
+! ln: 'd/x' and './ld/x' are the same file
+exit 1
+$ -sf d/x ld/.
+given ln d/x h
+! ln: 'd/x' and 'ld/./x' are the same file
+exit 1
+$ -sf -t ld d/x
+given ln d/x h
+! ln: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -sf -t ld/ d/x
+given ln d/x h
+! ln: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -sf d/x d
+given ln d/x h
+! ln: 'd/x' and 'd/x' are the same file
+exit 1
+$ -sf ./d//x ld
+given ln d/x h
+! ln: './d//x' and 'ld/x' are the same file
+exit 1
+$ -sf <W>/d/x ld
+given ln d/x h
+! ln: '<W>/d/x' and 'ld/x' are the same file
+exit 1
+$ -sf <W>/d/x ld/
+given ln d/x h
+! ln: '<W>/d/x' and 'ld/x' are the same file
+exit 1
+$ -sf -t ld <W>/d/x
+given ln d/x h
+! ln: '<W>/d/x' and 'ld/x' are the same file
+exit 1
+$ -sf ../w/d/x ld
+given ln d/x h
+! ln: '../w/d/x' and 'ld/x' are the same file
+exit 1
+$ -sf ld/../d/x ld
+given ln d/x h
+! ln: 'ld/../d/x' and 'ld/x' are the same file
+exit 1
+$ -sf <W>/d/x ld
+! ln: '<W>/d/x' and 'ld/x' are the same file
+exit 1
+$ -sf ld/x ld
+! ln: 'ld/x' and 'ld/x' are the same file
+exit 1
+$ -f d/x ld
+given ln d/x h
+! ln: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -f d/x ld/
+given ln d/x h
+! ln: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -Lf d/x ld
+given ln d/x h
+! ln: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -vf d/x g ld
+given ln d/x h
+out 'ld/g' => 'g'
+! ln: 'd/x' and 'ld/x' are the same file
+= d/g g
+exit 1
+$ -sfv g d/x ld
+given ln d/x h
+out 'ld/g' -> 'g'
+! ln: 'd/x' and 'ld/x' are the same file
+~ d/g g
+exit 1
+$ -sf d/x ldd
+given ln d/x h
+given ln -s ld ldd
+! ln: 'd/x' and 'ldd/x' are the same file
+exit 1
+$ -sf d/x e/up
+given ln d/x h
+given ln -s ../d e/up
+! ln: 'd/x' and 'e/up/x' are the same file
+exit 1
+$ -f e/up/x ld/x
+given ln d/x h
+given ln -s ../d e/up
+$ -sf f here
+given ln f h
+given ln -s . here
+! ln: 'f' and 'here/f' are the same file
+exit 1
+$ -sf d/k/x ld/k
+given mkdir d/k
+given write d/k/x K
+given ln d/k/x h
+! ln: 'd/k/x' and 'ld/k/x' are the same file
+exit 1
+$ -sf ld/k/x ld/k
+given mkdir d/k
+given write d/k/x K
+given ln d/k/x h
+! ln: 'ld/k/x' and 'ld/k/x' are the same file
+exit 1
+$ -sf ld/k/x d/k
+given mkdir d/k
+given write d/k/x K
+given ln d/k/x h
+! ln: 'ld/k/x' and 'd/k/x' are the same file
+exit 1
+$ -sfn d/x ld/
+given ln d/x h
+! ln: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -sfn d/x ld
+given ln d/x h
+~ ld d/x
+$ -sf d/x ld/x
+given ln d/x h
+~ d/x d/x
+$ -sfT d/x ld/x
+given ln d/x h
+~ d/x d/x
+$ -sf <W>/d/x ld/x
+given ln d/x h
+~ d/x <W>/d/x
+$ -sf ld/x ld
+given ln d/x h
+~ d/x ld/x
+$ -sf <W>/h ld
+given ln d/x h
+~ d/h <W>/h
+$ -sf e/x ld
+given ln d/x e/x
+~ d/x e/x
+$ -sf <W>/e/x ld
+given ln d/x e/x
+~ d/x <W>/e/x
+$ -f e/x ld
+given ln d/x e/x
+$ -sf <W>/ld/x ld/x
+given ln d/x h
+! ln: '<W>/ld/x' and 'ld/x' are the same file
+exit 1
+$ -sf ../w/ld/x ld/x
+given ln d/x h
+! ln: '../w/ld/x' and 'ld/x' are the same file
+exit 1
+$ -sf e/../ld/x ./ld/x
+given ln d/x h
+! ln: 'e/../ld/x' and './ld/x' are the same file
+exit 1
+$ -sf <W>/ld/./x ld/./x
+given ln d/x h
+! ln: '<W>/ld/./x' and 'ld/./x' are the same file
+exit 1
+$ -sf <W>/l2/x ld/x
+given ln d/x h
+given ln -s d l2
+~ d/x <W>/l2/x
+$ -sfT <W>/here/f here/f
+given ln f h
+given ln -s . here
+! ln: '<W>/here/f' and 'here/f' are the same file
+exit 1
 == replacing
 $ -sf d/x f
 ~ f d/x
