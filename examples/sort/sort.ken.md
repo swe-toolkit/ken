@@ -15,9 +15,12 @@ ken run examples/sort/sort.ken.md -- [OPTION]... [FILE]...
 | `-t C`, `--field-separator=C` | fields end at the octet C, not where blanks begin |
 | `-n`, `--numeric-sort` | compare by the number at the start |
 | `-h`, `--human-numeric-sort` | compare numbers with a size letter, as `2K` and `1G` |
+| `-g`, `--general-numeric-sort` | compare numbers as `1.5e-2`, `0x1F`, `inf` and `nan` |
 | `-M`, `--month-sort` | compare by the name of a month, as `JAN` |
 | `-V`, `--version-sort` | compare with runs of digits as numbers |
-| `--sort=WORD` | the same as the option for `numeric`, `human-numeric`, `month` or `version` |
+| `-R`, `--random-sort` | a random order that keeps lines with equal keys together |
+| `--random-source=FILE` | take the random octets from FILE; the same octets give the same order |
+| `--sort=WORD` | the same as the option for `numeric`, `human-numeric`, `general-numeric`, `month`, `version` or `random` |
 | `-b`, `--ignore-leading-blanks` | leave out blanks at the start |
 | `-d`, `--dictionary-order` | compare only blanks, letters and digits |
 | `-i`, `--ignore-nonprinting` | compare only printable characters |
@@ -30,13 +33,14 @@ ken run examples/sort/sort.ken.md -- [OPTION]... [FILE]...
 | `-m`, `--merge` | merge inputs that are sorted already |
 | `-o FILE`, `--output=FILE` | write to FILE, which may be an input too |
 | `-z`, `--zero-terminated` | lines end with NUL, not with LF |
+| `--files0-from=FILE` | sort the files that FILE names, each name ended by NUL |
+| `--debug` | mark the part of each line that is compared, and warn of doubtful options |
 | `--help`, `--version` | print this tool's text and exit |
 
 `-S`, `-T`, `--parallel`, `--batch-size` and `--compress-program` set how GNU
 `sort` uses memory, disks and processors. Their arguments are checked and have
-no other effect. `+N -M` is an old form of `-k`. GNU `sort` has five more
-options, `-g`, `-R`, `--random-source`, `--debug` and `--files0-from`, which
-this tool refuses.
+no other effect. `+N -M` is an old form of `-k`. These are all the options of
+GNU `sort`.
 
 All these orders are [one order](#one-order), made from the options and proved
 to be total and transitive. So the result is the one of the catalog's reference
@@ -53,16 +57,21 @@ sort, and lines that compare equal keep their order.
 7. [What the options ask for](#what-the-options-ask-for)
 8. [Where a key is in a line](#where-a-key-is-in-a-line)
 9. [What a key is worth](#what-a-key-is-worth)
-10. [One order](#one-order)
-11. [Sorting, merging and checking](#sorting-merging-and-checking)
-12. [Lines from chunks](#lines-from-chunks)
-13. [Reading](#reading)
-14. [Writing](#writing)
-15. [Messages](#messages)
-16. [Exit codes](#exit-codes)
-17. [Divergences from GNU](#divergences-from-gnu)
-18. [Time and memory](#time-and-memory)
-19. [Authoring findings](#authoring-findings)
+10. [Floating numbers](#floating-numbers)
+11. [Random order](#random-order)
+12. [What `--debug` marks](#what---debug-marks)
+13. [What `--debug` warns of](#what---debug-warns-of)
+14. [One order](#one-order)
+15. [Sorting, merging and checking](#sorting-merging-and-checking)
+16. [Lines from chunks](#lines-from-chunks)
+17. [File names from a file](#file-names-from-a-file)
+18. [Reading](#reading)
+19. [Writing](#writing)
+20. [Messages](#messages)
+21. [Exit codes](#exit-codes)
+22. [Divergences from GNU](#divergences-from-gnu)
+23. [Time and memory](#time-and-memory)
+24. [Authoring findings](#authoring-findings)
 
 ## The program
 
@@ -88,9 +97,11 @@ import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.Process.Exit (host_bind, host_console, host_entropy, host_fs, host_pure)
 
 import Capability.System.Buffer (BufferHandle)
+
+import Capability.System.Entropy (random_bytes)
 
 import Capability.System.ErrorText
   (NoneLost,
@@ -145,6 +156,8 @@ import Data.Collections.Derived (eq_from_ord, filter, list_append, map, reverse,
 
 import Data.Filesystem.Metadata (metadata_kind)
 
+import Data.Sums.Combinators (is_some)
+
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Text.ShellEscape (shell_escape_bytes)
@@ -154,21 +167,63 @@ import Data.Text.VersionOrder (version_key)
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
     : HostIO AFull ExitCode
-    visits [FS, Console] =
+    visits [FS, Console, Entropy] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
           match read_arguments (rules_of env) no_settings argv {
             Err ending ↦ finish_early ending;
-            Ok settings ↦
-              match job_of settings {
-                Err ending ↦ finish_early ending;
-                Ok job ↦ with_buffer (run_job cap job)
-              }
+            Ok settings ↦ with_buffer (run cap settings)
           }
       }
   }
+
+-- The names of --files0-from are read first. Then the options are looked at together, and
+-- --debug warns. Then the random octets are read, and the operands are looked at.
+proc run
+      (cap : Cap AFull) (settings : Settings) (buffer : BufferHandle)
+    : HostIO AFull ExitCode
+    visits [FS, Console, Entropy] =
+  host_bind
+    AFull
+    (Result Ending Settings)
+    ExitCode
+    (with_named_inputs cap buffer settings)
+    (λnamed.
+      match named {
+        Err ending ↦ finish_early ending;
+        Ok whole ↦
+          match keys_of whole {
+            Err ending ↦ finish_early ending;
+            Ok keys ↦
+              host_bind
+                AFull
+                (Result IOError Unit)
+                ExitCode
+                (warn whole keys)
+                (λ_. run_with cap buffer whole keys)
+          }
+      })
+
+proc run_with
+      (cap : Cap AFull) (buffer : BufferHandle) (settings : Settings) (keys : List Lettered)
+    : HostIO AFull ExitCode
+    visits [FS, Console, Entropy] =
+  host_bind
+    AFull
+    (Result Bytes Int)
+    ExitCode
+    (random_number cap buffer settings keys)
+    (λread.
+      match read {
+        Err problem ↦ complain problem;
+        Ok random ↦
+          match job_of settings keys random {
+            Err ending ↦ finish_early ending;
+            Ok job ↦ run_job cap job buffer
+          }
+      })
 ```
 
 ## Options and operands
@@ -215,13 +270,20 @@ Every option without a value is kept as its letter. The letters, the keys and
 the operands are held with the last one first.
 
 ```ken
--- The letters, the keys, the separator, the file of -o, the program of
--- --compress-program, and the operands.
-data Settings =
-  MkSettings (List UInt8) (List Key) (Option UInt8) (Option Bytes) (Option Bytes) (List Bytes)
+-- The letters, the keys, the separator, the other choices, and the operands.
+data Settings = MkSettings (List UInt8) (List Key) (Option UInt8) Choices (List Bytes)
+
+-- The file of -o, the program of --compress-program, the files of --random-source and
+-- --files0-from, and whether there is a --debug.
+data Choices = MkChoices (Option Bytes) (Option Bytes) (Option Bytes) (Option Bytes) Bool
 
 const no_settings : Settings =
-  MkSettings (Nil UInt8) (Nil Key) (None UInt8) (None Bytes) (None Bytes) (Nil Bytes)
+  MkSettings
+    (Nil UInt8)
+    (Nil Key)
+    (None UInt8)
+    (MkChoices (None Bytes) (None Bytes) (None Bytes) (None Bytes) False)
+    (Nil Bytes)
 
 -- Why the options ended the run: an exit code and a refusal, or a text for stdout.
 data Ending = Refusal ExitCode Bytes | OwnText Bytes
@@ -245,13 +307,14 @@ fn read_arguments
         EndOfOptions ↦ Ok Ending Settings (with_operands seen rest);
         OldKey start ↦
           match rest {
-            Nil ↦ Ok Ending Settings (with_key seen (MkKey start (None Edge)));
+            Nil ↦ Ok Ending Settings (with_key seen (MkKey True start (None Edge)));
             Cons second more ↦
               match old_end second {
-                NoOldEnd ↦ read_arguments rules (with_key seen (MkKey start (None Edge))) rest;
+                NoOldEnd ↦
+                  read_arguments rules (with_key seen (MkKey True start (None Edge))) rest;
                 BadOldEnd problem ↦ Err Ending Settings (trouble problem);
                 OldEnd end ↦
-                  read_arguments rules (with_key seen (MkKey start (Some Edge end))) more
+                  read_arguments rules (with_key seen (MkKey True start (Some Edge end))) more
               }
           };
         Options step ↦
@@ -310,8 +373,8 @@ fn argument_kind (rules : Rules) (seen : Settings) (argument : Bytes) : Argument
 
 fn with_operand (seen : Settings) (operand : Bytes) : Settings =
   match seen {
-    MkSettings letters keys separator output compressor operands ↦
-      MkSettings letters keys separator output compressor (Cons Bytes operand operands)
+    MkSettings letters keys separator choices operands ↦
+      MkSettings letters keys separator choices (Cons Bytes operand operands)
   }
 
 fn with_operands (seen : Settings) (operands : List Bytes) : Settings =
@@ -322,8 +385,8 @@ fn with_operands (seen : Settings) (operands : List Bytes) : Settings =
 
 fn with_key (seen : Settings) (key : Key) : Settings =
   match seen {
-    MkSettings letters keys separator output compressor operands ↦
-      MkSettings letters (Cons Key key keys) separator output compressor operands
+    MkSettings letters keys separator choices operands ↦
+      MkSettings letters (Cons Key key keys) separator choices operands
   }
 ```
 
@@ -331,7 +394,7 @@ Letters may share an argument. A letter with a value takes the rest of the
 argument, or else the next one. `-c` and `-C` exclude each other at once.
 
 ```ken
-data Letter = Flag | Takes Valued | Missing | Unknown
+data Letter = Flag | Takes Valued | Unknown
 
 fn letter_kind (letter : UInt8) : Letter =
   match letter {
@@ -340,10 +403,8 @@ fn letter_kind (letter : UInt8) : Letter =
     111 ↦ Takes Output;
     83 ↦ Takes (MemorySize b"-S");
     84 ↦ Takes Unused;
-    103 ↦ Missing;
-    82 ↦ Missing;
     _ ↦
-      match has letter b"bcCdfhimMnrsuVz" {
+      match has letter b"bcCdfghimMnrRsuVz" {
         True ↦ Flag;
         False ↦ Unknown
       }
@@ -367,7 +428,6 @@ fn read_letters (seen : Settings) (letters : List UInt8) : Step =
     Cons letter more ↦
       match letter_kind letter {
         Unknown ↦ Stop (misuse (around b"invalid option -- '" (one_octet letter) b"'"));
-        Missing ↦ Stop (missing (bytes_concat b"-" (one_octet letter)));
         Flag ↦
           match with_letter seen letter {
             Err ending ↦ Stop ending;
@@ -395,21 +455,18 @@ fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt
 
 fn with_letter (seen : Settings) (letter : UInt8) : Result Ending Settings =
   match seen {
-    MkSettings letters keys separator output compressor operands ↦
+    MkSettings letters keys separator choices operands ↦
       let all : List UInt8 =
         Cons UInt8 letter letters
       in
         match bool_and (contains 99 all) (contains 67 all) {
           True ↦ Err Ending Settings (incompatible b"cC");
-          False ↦ Ok Ending Settings (MkSettings all keys separator output compressor operands)
+          False ↦ Ok Ending Settings (MkSettings all keys separator choices operands)
         }
   }
 
 fn incompatible (letters : Bytes) : Ending =
   trouble (around b"options '-" letters b"' are incompatible")
-
-fn missing (option : Bytes) : Ending =
-  trouble (around b"option '" option b"' is not supported yet")
 
 fn trouble (problem : Bytes) : Ending = Refusal (ExitCode.Failure 2) problem
 
@@ -425,9 +482,10 @@ fn around (before : Bytes) (text : Bytes) (after_it : Bytes) : Bytes =
 ## Options with a value
 
 `-t` takes one octet, or `\0` for the octet NUL. It may be repeated with the
-same octet only, and `-o` with the same name only. The words of `--sort` and
-`--check` may be shortened to any start that fits one meaning, and a wrong word
-ends the run with exit code 1.
+same octet only, and `-o`, `--compress-program` and `--random-source` with the
+same name only. Of several `--files0-from` the last one counts. The words of
+`--sort` and `--check` may be shortened to any start that fits one meaning, and a
+wrong word ends the run with exit code 1.
 
 ```ken
 -- An option that takes a value. MemorySize has the option's name for messages.
@@ -439,6 +497,8 @@ data Valued =
   | Parallel
   | BatchSize
   | CompressProgram
+  | RandomSource
+  | NamesFile
   | SortWord
   | CheckWord
   | Unused
@@ -451,11 +511,13 @@ fn with_value (option : Valued) (seen : Settings) (value : Bytes) : Result Endin
         Ok key ↦ Ok Ending Settings (with_key seen key)
       };
     Separator ↦ with_separator seen (separator_of value);
-    Output ↦ with_output seen value;
+    Output ↦ with_choice seen (with_output value);
     MemorySize name ↦ if_accepted seen (memory_size_problem name value);
     Parallel ↦ if_accepted seen (parallel_problem value);
     BatchSize ↦ if_accepted seen (batch_size_problem value);
-    CompressProgram ↦ with_program seen value;
+    CompressProgram ↦ with_choice seen (with_compressor value);
+    RandomSource ↦ with_choice seen (with_source value);
+    NamesFile ↦ with_choice seen (with_names_file value);
     SortWord ↦ with_word seen b"--sort" sort_words value;
     CheckWord ↦ with_word seen b"--check" check_words value;
     Unused ↦ Ok Ending Settings seen
@@ -487,9 +549,9 @@ fn with_separator (seen : Settings) (read : Result Bytes UInt8) : Result Ending 
     Err problem ↦ Err Ending Settings (trouble problem);
     Ok octet ↦
       match seen {
-        MkSettings letters keys separator output compressor operands ↦
+        MkSettings letters keys separator choices operands ↦
           let next : Settings =
-            MkSettings letters keys (Some UInt8 octet) output compressor operands
+            MkSettings letters keys (Some UInt8 octet) choices operands
           in
             match separator {
               None ↦ Ok Ending Settings next;
@@ -502,30 +564,54 @@ fn with_separator (seen : Settings) (read : Result Bytes UInt8) : Result Ending 
       }
   }
 
-fn with_output (seen : Settings) (name : Bytes) : Result Ending Settings =
+fn with_choice
+      (seen : Settings) (change : Choices → Result Bytes Choices)
+    : Result Ending Settings =
   match seen {
-    MkSettings letters keys separator output compressor operands ↦
-      match agrees output name {
-        False ↦ Err Ending Settings (trouble b"multiple output files specified");
-        True ↦
-          Ok
-            Ending
-            Settings
-            (MkSettings letters keys separator (Some Bytes name) compressor operands)
+    MkSettings letters keys separator choices operands ↦
+      match change choices {
+        Err problem ↦ Err Ending Settings (trouble problem);
+        Ok next ↦ Ok Ending Settings (MkSettings letters keys separator next operands)
       }
   }
 
-fn with_program (seen : Settings) (name : Bytes) : Result Ending Settings =
-  match seen {
-    MkSettings letters keys separator output compressor operands ↦
-      match agrees compressor name {
-        False ↦ Err Ending Settings (trouble b"multiple compress programs specified");
-        True ↦
-          Ok
-            Ending
-            Settings
-            (MkSettings letters keys separator output (Some Bytes name) operands)
+fn with_output (name : Bytes) (choices : Choices) : Result Bytes Choices =
+  match choices {
+    MkChoices output compressor source names debug ↦
+      match agrees output name {
+        False ↦ Err Bytes Choices b"multiple output files specified";
+        True ↦ Ok Bytes Choices (MkChoices (Some Bytes name) compressor source names debug)
       }
+  }
+
+fn with_compressor (name : Bytes) (choices : Choices) : Result Bytes Choices =
+  match choices {
+    MkChoices output compressor source names debug ↦
+      match agrees compressor name {
+        False ↦ Err Bytes Choices b"multiple compress programs specified";
+        True ↦ Ok Bytes Choices (MkChoices output (Some Bytes name) source names debug)
+      }
+  }
+
+fn with_source (name : Bytes) (choices : Choices) : Result Bytes Choices =
+  match choices {
+    MkChoices output compressor source names debug ↦
+      match agrees source name {
+        False ↦ Err Bytes Choices b"multiple random sources specified";
+        True ↦ Ok Bytes Choices (MkChoices output compressor (Some Bytes name) names debug)
+      }
+  }
+
+fn with_names_file (name : Bytes) (choices : Choices) : Result Bytes Choices =
+  match choices {
+    MkChoices output compressor source _ debug ↦
+      Ok Bytes Choices (MkChoices output compressor source (Some Bytes name) debug)
+  }
+
+fn with_debug (choices : Choices) : Result Bytes Choices =
+  match choices {
+    MkChoices output compressor source names _ ↦
+      Ok Bytes Choices (MkChoices output compressor source names True)
   }
 
 fn agrees (earlier : Option Bytes) (name : Bytes) : Bool =
@@ -559,16 +645,10 @@ fn with_word
     Nil ↦ Err Ending Settings (bad_word b"invalid" option words value);
     Cons first more ↦
       match first {
-        MkWord name letter ↦
+        MkWord _ letter ↦
           match more {
             Cons _ _ ↦ Err Ending Settings (bad_word b"ambiguous" option words value);
-            Nil ↦
-              match letter_kind letter {
-                Flag ↦ with_letter seen letter;
-                Missing ↦ Err Ending Settings (missing (around option b"=" name));
-                Takes _ ↦ Err Ending Settings (missing (around option b"=" name));
-                Unknown ↦ Err Ending Settings (missing (around option b"=" name))
-              }
+            Nil ↦ with_letter seen letter
           }
       }
   }
@@ -631,7 +711,7 @@ does with `--version`.
 
 ```ken
 -- LongMaybe takes a value only after `=`.
-data LongKind = LongFlag UInt8 | LongValue Valued | LongMaybe | LongText Bytes | LongMissing
+data LongKind = LongFlag UInt8 | LongValue Valued | LongMaybe | LongText Bytes | LongDebug
 
 data LongName = MkLongName Bytes LongKind
 
@@ -641,11 +721,11 @@ const long_names : List LongName =
     (MkLongName b"--ignore-leading-blanks" (LongFlag 98))
     (Cons LongName (MkLongName b"--check" LongMaybe)
     (Cons LongName (MkLongName b"--compress-program" (LongValue CompressProgram))
-    (Cons LongName (MkLongName b"--debug" LongMissing)
+    (Cons LongName (MkLongName b"--debug" LongDebug)
     (Cons LongName (MkLongName b"--dictionary-order" (LongFlag 100))
     (Cons LongName (MkLongName b"--ignore-case" (LongFlag 102))
-    (Cons LongName (MkLongName b"--files0-from" LongMissing)
-    (Cons LongName (MkLongName b"--general-numeric-sort" LongMissing)
+    (Cons LongName (MkLongName b"--files0-from" (LongValue NamesFile))
+    (Cons LongName (MkLongName b"--general-numeric-sort" (LongFlag 103))
     (Cons LongName (MkLongName b"--ignore-nonprinting" (LongFlag 105))
     (Cons LongName (MkLongName b"--key" (LongValue KeyText))
     (Cons LongName (MkLongName b"--merge" (LongFlag 109))
@@ -653,8 +733,8 @@ const long_names : List LongName =
     (Cons LongName (MkLongName b"--numeric-sort" (LongFlag 110))
     (Cons LongName (MkLongName b"--human-numeric-sort" (LongFlag 104))
     (Cons LongName (MkLongName b"--version-sort" (LongFlag 86))
-    (Cons LongName (MkLongName b"--random-sort" LongMissing)
-    (Cons LongName (MkLongName b"--random-source" LongMissing)
+    (Cons LongName (MkLongName b"--random-sort" (LongFlag 82))
+    (Cons LongName (MkLongName b"--random-source" (LongValue RandomSource))
     (Cons LongName (MkLongName b"--sort" (LongValue SortWord))
     (Cons LongName (MkLongName b"--output" (LongValue Output))
     (Cons LongName (MkLongName b"--reverse" (LongFlag 114))
@@ -738,7 +818,7 @@ fn chosen (seen : Settings) (found : LongName) (value : Option Bytes) : Step =
       match kind {
         LongFlag letter ↦ without_value name value (stepped (with_letter seen letter));
         LongText text ↦ without_value name value (Stop (OwnText text));
-        LongMissing ↦ Stop (missing name);
+        LongDebug ↦ without_value name value (stepped (with_choice seen with_debug));
         LongMaybe ↦
           match value {
             None ↦ stepped (with_letter seen 99);
@@ -769,7 +849,7 @@ const help_text : Bytes =
     (Cons Bytes b"With no FILE, or where FILE is -, read standard input.\n\n"
     (Cons Bytes b"What is compared:\n"
     (Cons Bytes b"  -k, --key=F[.C][LETTERS][,F[.C][LETTERS]]  from field F, octet C, to\n"
-    (Cons Bytes b"                                 field F, octet C; LETTERS are bdfhiMnrV\n"
+    (Cons Bytes b"                                 field F, octet C; LETTERS are bdfghiMnRrV\n"
     (Cons Bytes b"  -t, --field-separator=C        fields end at C\n"
     (Cons Bytes b"  -b, --ignore-leading-blanks    leave out blanks at the start\n"
     (Cons Bytes b"  -d, --dictionary-order         only blanks, letters and digits\n"
@@ -778,9 +858,13 @@ const help_text : Bytes =
     (Cons Bytes b"The order:\n"
     (Cons Bytes b"  -n, --numeric-sort             by numbers\n"
     (Cons Bytes b"  -h, --human-numeric-sort       by numbers with a size letter, as 2K\n"
+    (Cons Bytes b"  -g, --general-numeric-sort     by numbers as 1e3, 0x1F, inf and nan\n"
     (Cons Bytes b"  -M, --month-sort               by months, as JAN\n"
     (Cons Bytes b"  -V, --version-sort             with runs of digits as numbers\n"
-    (Cons Bytes b"      --sort=WORD                numeric, human-numeric, month, version\n"
+    (Cons Bytes b"  -R, --random-sort              at random, with equal keys together\n"
+    (Cons Bytes b"      --random-source=FILE       take 16 random octets from FILE\n"
+    (Cons Bytes b"      --sort=WORD                general-numeric, human-numeric, month,\n"
+    (Cons Bytes b"                                 numeric, random, version\n"
     (Cons Bytes b"  -r, --reverse                  the largest first\n"
     (Cons Bytes b"  -s, --stable                   lines with equal keys keep their order\n\n"
     (Cons Bytes b"What is done:\n"
@@ -789,13 +873,19 @@ const help_text : Bytes =
     (Cons Bytes b"  -m, --merge                    merge sorted files\n"
     (Cons Bytes b"  -u, --unique                   keep the first of equal lines\n"
     (Cons Bytes b"  -o, --output=FILE              write to FILE\n"
-    (Cons Bytes b"  -z, --zero-terminated          lines end with NUL\n\n"
+    (Cons Bytes b"  -z, --zero-terminated          lines end with NUL\n"
+    (Cons Bytes b"      --files0-from=FILE         sort the files that FILE names, each name\n"
+    (Cons Bytes b"                                 ended by NUL; for -, read standard input\n"
+    (Cons
+      Bytes
+      b"      --debug                    mark the part of each line that is compared,\n"
+    (Cons Bytes b"                                 and warn of doubtful options\n\n"
     (Cons Bytes b"Checked and otherwise without effect: -S, --buffer-size=SIZE,\n"
     (Cons Bytes b"-T, --temporary-directory=DIR, --parallel=N, --batch-size=N,\n"
     (Cons Bytes b"--compress-program=PROGRAM.\n\n"
     (Cons Bytes b"      --help                     print this text and exit\n"
     (Cons Bytes b"      --version                  print the version and exit\n"
-    (Nil Bytes))))))))))))))))))))))))))))))))
+    (Nil Bytes))))))))))))))))))))))))))))))))))))))))
 ```
 
 ## Numbers in options
@@ -986,7 +1076,8 @@ data Place = MkPlace Int Int
 -- A place and the letters after it.
 data Edge = MkEdge Place (List UInt8)
 
-data Key = MkKey Edge (Option Edge)
+-- The flag is for the old form.
+data Key = MkKey Bool Edge (Option Edge)
 
 -- What was read, and the text after it.
 data Edged = MkEdged Edge (List UInt8)
@@ -996,7 +1087,7 @@ fn read_key (value : Bytes) : Result Ending Key =
     Err ending ↦ Err Ending Key ending;
     Ok (MkEdged start rest) ↦
       match rest {
-        Nil ↦ Ok Ending Key (MkKey start (None Edge));
+        Nil ↦ Ok Ending Key (MkKey False start (None Edge));
         Cons comma more ↦
           match comma {
             44 ↦
@@ -1004,7 +1095,7 @@ fn read_key (value : Bytes) : Result Ending Key =
                 Err ending ↦ Err Ending Key ending;
                 Ok (MkEdged end after) ↦
                   match after {
-                    Nil ↦ Ok Ending Key (MkKey start (Some Edge end));
+                    Nil ↦ Ok Ending Key (MkKey False start (Some Edge end));
                     Cons _ _ ↦ Err Ending Key (bad_key b"stray character in field spec" value)
                   }
               };
@@ -1040,10 +1131,15 @@ fn read_edge (value : Bytes) (starts : Bool) (text : List UInt8) : Result Ending
                     MkCount octet after ↦
                       match bool_and starts (eq_int octet 0) {
                         True ↦ Err Ending Edged (bad_key b"character offset is zero" value);
-                        False ↦ with_key_letters (MkPlace field octet) (Nil UInt8) after
+                        False ↦
+                          Ok
+                            Ending
+                            Edged
+                            (with_key_letters (MkPlace field octet) (Nil UInt8) after)
                       }
                   };
-                _ ↦ with_key_letters (whole_field starts field) (Nil UInt8) rest
+                _ ↦
+                  Ok Ending Edged (with_key_letters (whole_field starts field) (Nil UInt8) rest)
               }
           }
       }
@@ -1057,25 +1153,17 @@ fn whole_field (starts : Bool) (field : Int) : Place =
       False ↦ 0
     })
 
-fn with_key_letters
-      (place : Place) (letters : List UInt8) (text : List UInt8)
-    : Result Ending Edged =
+fn with_key_letters (place : Place) (letters : List UInt8) (text : List UInt8) : Edged =
   match text {
-    Nil ↦ Ok Ending Edged (MkEdged (MkEdge place letters) text);
+    Nil ↦ MkEdged (MkEdge place letters) text;
     Cons first rest ↦
       match has first ordering_letters {
         True ↦ with_key_letters place (Cons UInt8 first letters) rest;
-        False ↦
-          match letter_kind first {
-            Missing ↦ Err Ending Edged (missing (bytes_concat b"-" (one_octet first)));
-            Flag ↦ Ok Ending Edged (MkEdged (MkEdge place letters) text);
-            Takes _ ↦ Ok Ending Edged (MkEdged (MkEdge place letters) text);
-            Unknown ↦ Ok Ending Edged (MkEdged (MkEdge place letters) text)
-          }
+        False ↦ MkEdged (MkEdge place letters) text
       }
   }
 
-const ordering_letters : Bytes = b"bdfhiMnrV"
+const ordering_letters : Bytes = b"bdfghiMnRrV"
 
 fn no_count (place : Bytes) (text : List UInt8) : Bytes =
   bytes_concat
@@ -1161,20 +1249,10 @@ fn read_passed (text : List UInt8) : Result Bytes Edged =
               match count_at more {
                 NoCount ↦ Err Bytes Edged (no_count b"after '.'" more);
                 MkCount octets after ↦
-                  Ok Bytes Edged (with_old_letters (MkPlace fields octets) (Nil UInt8) after)
+                  Ok Bytes Edged (with_key_letters (MkPlace fields octets) (Nil UInt8) after)
               };
-            _ ↦ Ok Bytes Edged (with_old_letters (MkPlace fields 0) (Nil UInt8) rest)
+            _ ↦ Ok Bytes Edged (with_key_letters (MkPlace fields 0) (Nil UInt8) rest)
           }
-      }
-  }
-
-fn with_old_letters (place : Place) (letters : List UInt8) (text : List UInt8) : Edged =
-  match text {
-    Nil ↦ MkEdged (MkEdge place letters) text;
-    Cons first rest ↦
-      match has first ordering_letters {
-        True ↦ with_old_letters place (Cons UInt8 first letters) rest;
-        False ↦ MkEdged (MkEdge place letters) text
       }
   }
 ```
@@ -1192,92 +1270,131 @@ That last comparison is left out under `-s` and `-u` if there is a key.
 -- What is compared of the text of a key.
 data Kept = AllOctets | Dictionary | Printing
 
--- How the text of a key is read. The flag is that of `f`.
-data Reading = AsText Kept Bool | AsVersion Kept Bool | AsNumber Bool | AsMonth
+-- How the text of a key is read. The flag is that of `f`, and that of AsNumber is for `-h`.
+data Reading =
+  AsText Kept Bool
+  | AsVersion Kept Bool
+  | AsRandom Kept Bool
+  | AsNumber Bool
+  | AsFloating
+  | AsMonth
 
 -- Where a key begins and ends, each with the flag of `b`, and how it is read.
 data KeyRule = MkKeyRule Place Bool (Option Limit) Reading
 
 data Limit = MkLimit Place Bool
 
--- The separator, the keys, which of them are in reverse, and the last comparison:
--- none, or one that is in reverse or not.
-data Order = MkOrder (Option UInt8) (List KeyRule) (List Bool) (Option Bool)
+-- The separator, the random number of -R, the keys, which of them are in reverse, and the
+-- last comparison: none, or one that is in reverse or not.
+data Order = MkOrder (Option UInt8) Int (List KeyRule) (List Bool) (Option Bool)
 
 -- Checking has the flag of `-C`.
 data Work = Sorting | Merging | Checking Bool
 
--- What to do, the order, the flags of `-u` and `-z`, the file of `-o`, and the inputs.
-data Job = MkJob Work Order Bool Bool (Option Bytes) (List Bytes)
+-- What to do, the order, the flags of `--debug`, `-u` and `-z`, the file of `-o`, and the
+-- inputs.
+data Job = MkJob Work Order Bool Bool Bool (Option Bytes) (List Bytes)
 
-fn job_of (settings : Settings) : Result Ending Job =
+-- The keys with the letters that count for them, or why the options do not go together.
+fn keys_of (settings : Settings) : Result Ending (List Lettered) =
   match settings {
-    MkSettings letters keys separator output _ operands ↦
+    MkSettings letters keys _ choices _ ↦
       match rules_for letters (reverse Key keys) {
-        Err ending ↦ Err Ending Job ending;
+        Err ending ↦ Err Ending (List Lettered) ending;
         Ok lettered ↦
-          match work_of letters output operands {
-            Err ending ↦ Err Ending Job ending;
-            Ok work ↦
-              Ok
-                Ending
-                Job
-                (MkJob
-                  work
-                  (MkOrder
-                    separator
-                    (map Lettered KeyRule rule_of lettered)
-                    (map Lettered Bool in_reverse lettered)
-                    (last_comparison letters lettered))
-                  (contains 117 letters)
-                  (contains 122 letters)
-                  output
-                  (match operands {
-                    Nil ↦ Cons Bytes b"-" (Nil Bytes);
-                    Cons _ _ ↦ reverse Bytes operands
-                  }))
+          match beside_debug letters choices {
+            None ↦ Ok Ending (List Lettered) lettered;
+            Some option ↦
+              Err Ending (List Lettered) (incompatible (bytes_concat option b" --debug"))
           }
+      }
+  }
+
+-- An option that does not go with `--debug`, if both are there.
+fn beside_debug (letters : List UInt8) (choices : Choices) : Option Bytes =
+  match choices {
+    MkChoices output _ _ _ debug ↦
+      match debug {
+        False ↦ None Bytes;
+        True ↦
+          match checking_letter letters {
+            Some letter ↦ Some Bytes letter;
+            None ↦
+              match output {
+                None ↦ None Bytes;
+                Some _ ↦ Some Bytes b"o"
+              }
+          }
+      }
+  }
+
+fn checking_letter (letters : List UInt8) : Option Bytes =
+  match contains 99 letters {
+    True ↦ Some Bytes b"c";
+    False ↦
+      match contains 67 letters {
+        True ↦ Some Bytes b"C";
+        False ↦ None Bytes
+      }
+  }
+
+fn job_of (settings : Settings) (keys : List Lettered) (random : Int) : Result Ending Job =
+  match settings {
+    MkSettings letters _ separator (MkChoices output _ _ _ debug) operands ↦
+      match work_of letters output operands {
+        Err ending ↦ Err Ending Job ending;
+        Ok work ↦
+          Ok
+            Ending
+            Job
+            (MkJob
+              work
+              (MkOrder
+                separator
+                random
+                (map Lettered KeyRule rule_of keys)
+                (map Lettered Bool in_reverse keys)
+                (last_comparison letters keys))
+              debug
+              (contains 117 letters)
+              (contains 122 letters)
+              output
+              (match operands {
+                Nil ↦ Cons Bytes b"-" (Nil Bytes);
+                Cons _ _ ↦ reverse Bytes operands
+              }))
       }
   }
 
 fn work_of
       (letters : List UInt8) (output : Option Bytes) (operands : List Bytes)
     : Result Ending Work =
-  let
-    loud : Bool = contains 99 letters;
-    quiet : Bool = contains 67 letters;
-    letter : Bytes =
-      (match loud {
-        True ↦ b"c";
-        False ↦ b"C"
-      })
-  in
-    match bool_or loud quiet {
-      False ↦
-        Ok
-          Ending
-          Work
-          (match contains 109 letters {
-            True ↦ Merging;
-            False ↦ Sorting
-          });
-      True ↦
-        match second_of operands {
-          Some extra ↦
-            Err
-              Ending
-              Work
-              (trouble
-                (bytes_concat
-                  (around b"extra operand " (quote_operand_bytes extra) b" not allowed with -")
-                  letter));
-          None ↦
-            match output {
-              Some _ ↦ Err Ending Work (incompatible (bytes_concat letter b"o"));
-              None ↦ Ok Ending Work (Checking quiet)
-            }
-        }
-    }
+  match checking_letter letters {
+    None ↦
+      Ok
+        Ending
+        Work
+        (match contains 109 letters {
+          True ↦ Merging;
+          False ↦ Sorting
+        });
+    Some letter ↦
+      match second_of operands {
+        Some extra ↦
+          Err
+            Ending
+            Work
+            (trouble
+              (bytes_concat
+                (around b"extra operand " (quote_operand_bytes extra) b" not allowed with -")
+                letter));
+        None ↦
+          match output {
+            Some _ ↦ Err Ending Work (incompatible (bytes_concat letter b"o"));
+            None ↦ Ok Ending Work (Checking (contains 67 letters))
+          }
+      }
+  }
 
 -- The second operand, where the last one comes first.
 fn second_of (operands : List Bytes) : Option Bytes =
@@ -1304,12 +1421,14 @@ fn any_key (keys : List Lettered) : Bool =
 ```
 
 `rules_for` gives each key its letters and refuses those that do not go
-together: only `d`, `i` and `V` go with each other, and `b`, `f` and `r` with
-all. The options are refused only if a key takes them or if there is no key.
+together: only `d`, `i`, `R` and `V` go with each other, and `b`, `f` and `r`
+with all. The options are refused only if a key takes them or if there is no
+key.
 
 ```ken
--- A key and all the letters that count for it.
-data Lettered = MkLettered Key (List UInt8)
+-- A key and all the letters that count for it. The flag says that they are those of the
+-- options.
+data Lettered = MkLettered Key (List UInt8) Bool
 
 fn rules_for (letters : List UInt8) (keys : List Key) : Result Ending (List Lettered) =
   let given : List UInt8 =
@@ -1318,27 +1437,30 @@ fn rules_for (letters : List UInt8) (keys : List Key) : Result Ending (List Lett
     match keys {
       Cons _ _ ↦ all_lettered given keys;
       Nil ↦
-        match is_empty (filter UInt8 (λletter.bool_not (uint8_deceq_eq letter 114)) given) {
+        match is_empty (without 114 given) {
           True ↦ Ok Ending (List Lettered) (Nil Lettered);
           False ↦ all_lettered given (Cons Key whole_line (Nil Key))
         }
     }
 
-const whole_line : Key = MkKey (MkEdge (MkPlace 1 1) (Nil UInt8)) (None Edge)
+const whole_line : Key = MkKey False (MkEdge (MkPlace 1 1) (Nil UInt8)) (None Edge)
 
 fn all_lettered (given : List UInt8) (keys : List Key) : Result Ending (List Lettered) =
   match keys {
     Nil ↦ Ok Ending (List Lettered) (Nil Lettered);
     Cons key more ↦
       match with_letters_for given key {
-        MkLettered whole letters ↦
+        MkLettered whole letters taken ↦
           match clash letters {
             Some named ↦ Err Ending (List Lettered) (incompatible named);
             None ↦
               match all_lettered given more {
                 Err ending ↦ Err Ending (List Lettered) ending;
                 Ok later ↦
-                  Ok Ending (List Lettered) (Cons Lettered (MkLettered whole letters) later)
+                  Ok
+                    Ending
+                    (List Lettered)
+                    (Cons Lettered (MkLettered whole letters taken) later)
               }
           }
       }
@@ -1346,18 +1468,20 @@ fn all_lettered (given : List UInt8) (keys : List Key) : Result Ending (List Let
 
 fn with_letters_for (given : List UInt8) (key : Key) : Lettered =
   match key {
-    MkKey (MkEdge start start_letters) end ↦
+    MkKey is_old (MkEdge start start_letters) end ↦
       match list_append UInt8 start_letters (end_letters end) {
-        Cons first more ↦ MkLettered key (Cons UInt8 first more);
+        Cons first more ↦ MkLettered key (Cons UInt8 first more) False;
         Nil ↦
           MkLettered
             (MkKey
+              is_old
               (MkEdge start given)
               (match end {
                 None ↦ None Edge;
                 Some (MkEdge place _) ↦ Some Edge (MkEdge place given)
               }))
             given
+            True
       }
   }
 
@@ -1367,24 +1491,26 @@ fn end_letters (end : Option Edge) : List UInt8 =
     Some (MkEdge _ letters) ↦ letters
   }
 
--- The letters to name in a refusal, if there is one. `i` is not named beside `d`.
+-- The letters to name in a refusal, if there is one.
 fn clash (letters : List UInt8) : Option Bytes =
-  let
-    texts : Bytes = held_of b"diV" letters;
-    named : Bytes =
-      held_of
-        (match contains 100 letters {
-          True ↦ b"dfhMnV";
-          False ↦ b"fhiMnV"
-        })
-        letters
-  in
-    match leq_int
-      (add_int (bytes_length (held_of b"hMn" letters)) (at_most_one (bytes_length texts)))
-      1 {
-      True ↦ None Bytes;
-      False ↦ Some Bytes named
-    }
+  match leq_int
+    (add_int
+      (bytes_length (held_of b"ghMn" letters))
+      (at_most_one (bytes_length (held_of b"diRV" letters))))
+    1 {
+    True ↦ None Bytes;
+    False ↦ Some Bytes (held_of b"dfghiMnRV" (effective letters))
+  }
+
+-- `i` has no effect beside `d`, and no message names it.
+fn effective (letters : List UInt8) : List UInt8 =
+  match contains 100 letters {
+    True ↦ without 105 letters;
+    False ↦ letters
+  }
+
+fn without (octet : UInt8) (letters : List UInt8) : List UInt8 =
+  filter UInt8 (λletter. bool_not (uint8_deceq_eq letter octet)) letters
 
 fn at_most_one (count : Int) : Int =
   match leq_int 1 count {
@@ -1398,12 +1524,12 @@ fn held_of (wanted : Bytes) (letters : List UInt8) : Bytes =
 
 fn in_reverse (lettered : Lettered) : Bool =
   match lettered {
-    MkLettered _ letters ↦ contains 114 letters
+    MkLettered _ letters _ ↦ contains 114 letters
   }
 
 fn rule_of (lettered : Lettered) : KeyRule =
   match lettered {
-    MkLettered (MkKey (MkEdge start start_letters) end) letters ↦
+    MkLettered (MkKey _ (MkEdge start start_letters) end) letters _ ↦
       MkKeyRule
         start
         (contains 98 start_letters)
@@ -1428,20 +1554,16 @@ fn reading_of (letters : List UInt8) : Reading =
           }
       })
   in
-    match contains 110 letters {
-      True ↦ AsNumber False;
-      False ↦
-        match contains 104 letters {
-          True ↦ AsNumber True;
-          False ↦
-            match contains 77 letters {
-              True ↦ AsMonth;
-              False ↦
-                match contains 86 letters {
-                  True ↦ AsVersion kept fold;
-                  False ↦ AsText kept fold
-                }
-            }
+    match held_of b"ghMnR" letters {
+      b"g" ↦ AsFloating;
+      b"h" ↦ AsNumber True;
+      b"M" ↦ AsMonth;
+      b"n" ↦ AsNumber False;
+      b"R" ↦ AsRandom kept fold;
+      _ ↦
+        match contains 86 letters {
+          True ↦ AsVersion kept fold;
+          False ↦ AsText kept fold
         }
     }
 ```
@@ -1559,7 +1681,15 @@ A `C` counts from the start of the field and can lead past its end. A key that
 ends before it begins is empty.
 
 ```ken
-fn key_text (separator : Option UInt8) (rule : KeyRule) (line : Bytes) : Bytes =
+-- Where a part of a line begins and ends. The end is not before the beginning.
+data Span = MkSpan Int Int
+
+fn spanned (line : Bytes) (span : Span) : Bytes =
+  match span {
+    MkSpan start end ↦ part line start (sub_int end start)
+  }
+
+fn key_span (separator : Option UInt8) (rule : KeyRule) (line : Bytes) : Span =
   match rule {
     MkKeyRule (MkPlace field octet) skips limit _ ↦
       let
@@ -1576,8 +1706,8 @@ fn key_text (separator : Option UInt8) (rule : KeyRule) (line : Bytes) : Bytes =
           })
       in
         match leq_int start end {
-          True ↦ part line start (sub_int end start);
-          False ↦ b""
+          True ↦ MkSpan start end;
+          False ↦ MkSpan start start
         }
   }
 
@@ -1632,14 +1762,18 @@ comes.
 |---|---|---|
 | text | none | what is left of the key's text |
 | `-V` | the numbers of `version_key` | none |
+| `-R` | a [random function](#random-order) of the text | what is left of the key's text |
 | `-M` | 1 to 12, or 0 without a month | none |
-| `-n` | 0, and the count of digits before the point | the digits, without the point |
-| `-h` | the size letter, and the count of digits before the point | the digits, without the point |
+| `-n` | 0, and the place of the point | the digits |
+| `-h` | the rank of the size letter, and the place of the point | the digits |
+| `-g` | 0, and the place of the point | the digits |
+| `-g`, not finite | from 1 for `inf` to 4 for a text without a number | none |
 
-A number is written without the zeros at its start and at the end of its
-fraction. More digits before the point make a larger number. If the counts
-agree, the points line up, and the digits order the two as text. So the length
-of a number is not bounded and no digit is lost. Zero has no sign and no size.
+The digits of a number are those from its first to its last that is not zero.
+The place of the point is counted from the first of them. A point that stands
+further to the right makes a larger number. If the places agree, the digits
+order the two as text. So the length of a number is not bounded and no digit is
+lost. Zero has no sign and no size.
 
 ```ken
 -- Numbers, and then text.
@@ -1647,16 +1781,17 @@ data Magnitude = MkMagnitude (List Int) Bytes
 
 data Value = Below Magnitude | Above Magnitude
 
-fn value_of (separator : Option UInt8) (line : Bytes) (rule : KeyRule) : Value =
+fn value_of (separator : Option UInt8) (random : Int) (line : Bytes) (rule : KeyRule) : Value =
   match rule {
     MkKeyRule _ _ _ reading ↦
       let text : Bytes =
-        key_text separator rule line
+        spanned line (key_span separator rule line)
       in
         match reading {
           AsText kept fold ↦ Above (MkMagnitude (Nil Int) (compared_text kept fold text));
           AsVersion kept fold ↦
             Above (MkMagnitude (version_key (compared_text kept fold text)) b"");
+          AsRandom kept fold ↦ random_value random (compared_text kept fold text);
           AsMonth ↦
             Above
               (MkMagnitude
@@ -1665,7 +1800,12 @@ fn value_of (separator : Option UInt8) (line : Bytes) (rule : KeyRule) : Value =
                   (month_of (first_three (without_blanks (bytes_to_list text))))
                   (Nil Int))
                 b"");
-          AsNumber sized ↦ number_value sized (without_blanks (bytes_to_list text))
+          AsNumber sized ↦
+            number_value (Above zero) (number_at sized (without_blanks (bytes_to_list text)));
+          AsFloating ↦
+            number_value
+              (Below (MkMagnitude (Cons Int 4 (Nil Int)) b""))
+              (floating_at (bytes_to_list text))
         }
   }
 
@@ -1716,78 +1856,142 @@ a size letter for `-h`. The letter counts before the digits, so `2M` is more
 than `4000K`.
 
 ```ken
-fn number_value (sized : Bool) (text : List UInt8) : Value =
-  match text {
-    Nil ↦ Above zero;
-    Cons first rest ↦
-      match first {
-        45 ↦
-          match number_of sized rest {
+-- What a number is worth. A finite one is None if it is zero.
+data Worth = Finite (Option Magnitude) | Infinite | NotANumber
+
+-- Whether a number has a minus sign, what it is worth, and the text after it.
+data Number = NoNumber | MkNumber Bool Worth (List UInt8)
+
+fn number_value (without_number : Value) (number : Number) : Value =
+  match number {
+    NoNumber ↦ without_number;
+    MkNumber negative worth _ ↦
+      match worth {
+        Finite magnitude ↦
+          match magnitude {
             None ↦ Above zero;
-            Some size ↦ Below size
+            Some size ↦ signed_value negative size
           };
-        _ ↦
-          match number_of sized text {
-            None ↦ Above zero;
-            Some size ↦ Above size
-          }
+        Infinite ↦ signed_value negative (MkMagnitude (Cons Int 1 (Nil Int)) b"");
+        NotANumber ↦
+          Below
+            (MkMagnitude
+              (Cons
+                Int
+                (match negative {
+                  True ↦ 3;
+                  False ↦ 2
+                })
+                (Nil Int))
+              b"")
       }
+  }
+
+fn signed_value (negative : Bool) (size : Magnitude) : Value =
+  match negative {
+    True ↦ Below size;
+    False ↦ Above size
   }
 
 const zero : Magnitude = MkMagnitude (Nil Int) b""
 
--- None for zero.
-fn number_of (sized : Bool) (text : List UInt8) : Option Magnitude =
-  match split_digits (without_zeros text) {
-    MkSplit whole after ↦
-      match split_fraction after {
-        MkSplit fraction later ↦
-          match list_append UInt8 whole fraction {
-            Nil ↦ None Magnitude;
-            Cons first more ↦
-              Some
-                Magnitude
-                (MkMagnitude
-                  (Cons
-                    Int
-                    (match sized {
-                      True ↦ size_rank later;
-                      False ↦ 0
-                    })
-                  (Cons Int (bytes_length (list_to_bytes whole))
-                  (Nil Int)))
-                  (list_to_bytes (Cons UInt8 first more)))
-          }
-      }
-  }
-
--- The digits at the start of a text, and what follows.
-data Split = MkSplit (List UInt8) (List UInt8)
-
-fn split_digits (text : List UInt8) : Split =
+fn number_at (sized : Bool) (text : List UInt8) : Number =
   match text {
-    Nil ↦ MkSplit (Nil UInt8) text;
-    Cons first rest ↦
-      match is_digit first {
-        False ↦ MkSplit (Nil UInt8) text;
-        True ↦
-          match split_digits rest {
-            MkSplit digits after ↦ MkSplit (Cons UInt8 first digits) after
-          }
-      }
-  }
-
-fn split_fraction (text : List UInt8) : Split =
-  match text {
-    Nil ↦ MkSplit (Nil UInt8) text;
+    Nil ↦ NoNumber;
     Cons first rest ↦
       match first {
-        46 ↦
-          match split_digits rest {
-            MkSplit digits after ↦ MkSplit (without_last_zeros digits) after
-          };
-        _ ↦ MkSplit (Nil UInt8) text
+        45 ↦ digits_at sized True rest;
+        _ ↦ digits_at sized False text
       }
+  }
+
+fn digits_at (sized : Bool) (negative : Bool) (text : List UInt8) : Number =
+  match split_number is_digit text {
+    MkFigures whole fraction later ↦
+      match list_append UInt8 whole fraction {
+        Nil ↦ NoNumber;
+        Cons _ _ ↦
+          let rank : Int =
+            (match sized {
+              True ↦ size_rank later;
+              False ↦ 0
+            })
+          in
+            MkNumber
+              negative
+              (Finite (magnitude_of rank whole fraction 0))
+              (match rank {
+                0 ↦ later;
+                _ ↦ without_first later
+              })
+      }
+  }
+
+-- The digits before and after the point, and what follows them.
+data Figures = MkFigures (List UInt8) (List UInt8) (List UInt8)
+
+fn split_number (is_figure : UInt8 → Bool) (text : List UInt8) : Figures =
+  match split_run is_figure text {
+    MkSplit whole after ↦
+      match after {
+        Nil ↦ MkFigures whole (Nil UInt8) after;
+        Cons first rest ↦
+          match first {
+            46 ↦
+              match split_run is_figure rest {
+                MkSplit fraction later ↦ MkFigures whole fraction later
+              };
+            _ ↦ MkFigures whole (Nil UInt8) after
+          }
+      }
+  }
+
+-- The octets at the start of a text that `keeps` accepts, and what follows them.
+data Split = MkSplit (List UInt8) (List UInt8)
+
+fn split_run (keeps : UInt8 → Bool) (text : List UInt8) : Split =
+  match text {
+    Nil ↦ MkSplit (Nil UInt8) text;
+    Cons first rest ↦
+      match keeps first {
+        False ↦ MkSplit (Nil UInt8) text;
+        True ↦
+          match split_run keeps rest {
+            MkSplit run after ↦ MkSplit (Cons UInt8 first run) after
+          }
+      }
+  }
+
+-- A number from its decimal digits and a power of ten. None for zero.
+fn magnitude_of
+      (rank : Int) (whole : List UInt8) (fraction : List UInt8) (exponent : Int)
+    : Option Magnitude =
+  let
+    all : List UInt8 = list_append UInt8 whole fraction;
+    kept : List UInt8 = without_zeros all
+  in
+    match kept {
+      Nil ↦ None Magnitude;
+      Cons _ _ ↦
+        Some
+          Magnitude
+          (MkMagnitude
+            (Cons Int rank
+            (Cons
+              Int
+              (add_int
+                (sub_int (length_of whole) (sub_int (length_of all) (length_of kept)))
+                exponent)
+            (Nil Int)))
+            (list_to_bytes (without_last_zeros kept)))
+    }
+
+fn length_of (octets : List UInt8) : Int = bytes_length (list_to_bytes octets)
+
+fn without_first (text : List UInt8) : List UInt8 =
+  match text {
+    Nil ↦ Nil UInt8;
+    Cons _ rest ↦ rest
   }
 
 fn without_zeros (text : List UInt8) : List UInt8 =
@@ -1857,6 +2061,854 @@ fn month_of (name : Bytes) : Int =
     b"NOV" ↦ 11;
     b"DEC" ↦ 12;
     _ ↦ 0
+  }
+```
+
+## Floating numbers
+
+`-g` reads what the C library reads as a number. White space and a sign may
+stand in front. Then there is one of these, in small or large letters:
+
+- decimal digits, with or without a point and a power of ten, as `1.5e-2`
+- `0x` and hexadecimal digits, with or without a point and a power of two, as
+  `0x1.8p3`
+- `inf` or `infinity`
+- `nan`, also with a word in parentheses
+
+A key without a number comes first, then `nan`, then the numbers from `-inf` to
+`inf`. The numbers are compared as they are written, without rounding. But a
+number that is too large or too small for GNU's `long double` is infinite or
+zero, as it is there.
+
+A power of two is a decimal number with an end, since 2^-1 is 5/10. So a
+hexadecimal number has decimal digits too, and one order serves both. The power
+is computed only if the count of digits leaves the size of the number open,
+because 2 to the power of a billion has too many digits.
+
+```ken
+fn floating_at (text : List UInt8) : Number =
+  match text {
+    Nil ↦ NoNumber;
+    Cons first rest ↦
+      match first {
+        43 ↦ unsigned_at False rest;
+        45 ↦ unsigned_at True rest;
+        _ ↦
+          match is_space first {
+            True ↦ floating_at rest;
+            False ↦ unsigned_at False text
+          }
+      }
+  }
+
+fn is_space (octet : UInt8) : Bool = bool_or (is_within 9 13 octet) (uint8_deceq_eq octet 32)
+
+fn unsigned_at (negative : Bool) (text : List UInt8) : Number =
+  match after_word b"INF" text {
+    Some rest ↦
+      MkNumber
+        negative
+        Infinite
+        (match after_word b"INITY" rest {
+          Some later ↦ later;
+          None ↦ rest
+        });
+    None ↦
+      match after_word b"NAN" text {
+        Some rest ↦ MkNumber negative NotANumber (after_parentheses rest);
+        None ↦
+          match after_word b"0X" text {
+            None ↦ decimal_at negative text;
+            Some rest ↦
+              match hexadecimal_at negative rest {
+                NoNumber ↦ decimal_at negative text;
+                MkNumber signed worth later ↦ MkNumber signed worth later
+              }
+          }
+      }
+  }
+
+-- The text after a word, which is given in large letters, if the text begins with it.
+fn after_word (word : Bytes) (text : List UInt8) : Option (List UInt8) =
+  after_letters (bytes_to_list word) text
+
+fn after_letters (word : List UInt8) (text : List UInt8) : Option (List UInt8) =
+  match word {
+    Nil ↦ Some (List UInt8) text;
+    Cons letter more ↦
+      match text {
+        Nil ↦ None (List UInt8);
+        Cons first rest ↦
+          match uint8_deceq_eq (upper first) letter {
+            False ↦ None (List UInt8);
+            True ↦ after_letters more rest
+          }
+      }
+  }
+
+fn after_parentheses (text : List UInt8) : List UInt8 =
+  match text {
+    Nil ↦ text;
+    Cons first rest ↦
+      match first {
+        40 ↦
+          match split_run is_word rest {
+            MkSplit _ after ↦
+              match after {
+                Nil ↦ text;
+                Cons last later ↦
+                  match last {
+                    41 ↦ later;
+                    _ ↦ text
+                  }
+              }
+          };
+        _ ↦ text
+      }
+  }
+
+fn is_word (octet : UInt8) : Bool =
+  bool_or (bool_or (is_digit octet) (uint8_deceq_eq octet 95)) (is_within 65 90 (upper octet))
+
+fn decimal_at (negative : Bool) (text : List UInt8) : Number =
+  match split_number is_digit text {
+    MkFigures whole fraction after ↦
+      match list_append UInt8 whole fraction {
+        Nil ↦ NoNumber;
+        Cons _ _ ↦
+          match power_at 69 after {
+            MkPower exponent later ↦
+              MkNumber negative (fitted (magnitude_of 0 whole fraction exponent)) later
+          }
+      }
+  }
+
+fn hexadecimal_at (negative : Bool) (text : List UInt8) : Number =
+  match split_number is_hexadecimal text {
+    MkFigures whole fraction after ↦
+      match list_append UInt8 whole fraction {
+        Nil ↦ NoNumber;
+        Cons first more ↦
+          match power_at 80 after {
+            MkPower exponent later ↦
+              MkNumber
+                negative
+                (hexadecimal_worth
+                  (without_zeros (Cons UInt8 first more))
+                  (sub_int exponent (mul_int 4 (length_of fraction))))
+                later
+          }
+      }
+  }
+
+fn is_hexadecimal (octet : UInt8) : Bool =
+  bool_or (is_digit octet) (is_within 65 70 (upper octet))
+
+-- An exponent, and the text after it. It is 0 if the text does not begin with one.
+data Power = MkPower Int (List UInt8)
+
+fn power_at (letter : UInt8) (text : List UInt8) : Power =
+  match text {
+    Nil ↦ MkPower 0 text;
+    Cons first rest ↦
+      match uint8_deceq_eq (upper first) letter {
+        False ↦ MkPower 0 text;
+        True ↦
+          match signed_digits rest {
+            NoCount ↦ MkPower 0 text;
+            MkCount exponent later ↦ MkPower exponent later
+          }
+      }
+  }
+
+fn signed_digits (text : List UInt8) : Count =
+  match text {
+    Nil ↦ NoCount;
+    Cons first rest ↦
+      match first {
+        43 ↦ first_digit rest;
+        45 ↦
+          match first_digit rest {
+            NoCount ↦ NoCount;
+            MkCount value later ↦ MkCount (sub_int 0 value) later
+          };
+        _ ↦ first_digit text
+      }
+  }
+
+-- What GNU has for a number of this size. The place of the point tells it, unless it is that
+-- of a limit. Only then the exact limit is worked out, since it has thousands of digits.
+fn fitted (size : Option Magnitude) : Worth =
+  match size {
+    None ↦ Finite size;
+    Some magnitude ↦
+      match magnitude_leq (from_place 4933) magnitude {
+        True ↦
+          match magnitude_leq (from_place 4934) magnitude {
+            True ↦ Infinite;
+            False ↦
+              match reaches infinite_from magnitude {
+                True ↦ Infinite;
+                False ↦ Finite size
+              }
+          };
+        False ↦
+          match magnitude_leq (from_place (sub_int 0 4949)) magnitude {
+            True ↦ Finite size;
+            False ↦
+              match magnitude_leq (from_place (sub_int 0 4950)) magnitude {
+                False ↦ Finite (None Magnitude);
+                True ↦
+                  match stays_within zero_up_to magnitude {
+                    True ↦ Finite (None Magnitude);
+                    False ↦ Finite size
+                  }
+              }
+          }
+      }
+  }
+
+-- Not more than any number with the point at this place or further to the right.
+fn from_place (place : Int) : Magnitude =
+  MkMagnitude (Cons Int 0 (Cons Int place (Nil Int))) b""
+
+fn reaches (limit : Option Magnitude) (magnitude : Magnitude) : Bool =
+  match limit {
+    None ↦ True;
+    Some least ↦ magnitude_leq least magnitude
+  }
+
+fn stays_within (limit : Option Magnitude) (magnitude : Magnitude) : Bool =
+  match limit {
+    None ↦ False;
+    Some most ↦ magnitude_leq magnitude most
+  }
+
+-- 2^16384 less half of the last place, (2^65 - 1) * 2^16319, is about 1.19e4932. GNU rounds it
+-- up to 2^16384, which is too large.
+const infinite_from : Option Magnitude = times_power_of_two 36893488147419103231 16319
+
+-- Half of the smallest number, about 1.82e-4951. GNU rounds it down to zero.
+const zero_up_to : Option Magnitude = times_power_of_two 1 (sub_int 0 16446)
+
+-- What hexadecimal digits are worth, times a power of two. The first digit is not zero, so
+-- the number lies between 2^(top - 4) and 2^top.
+fn hexadecimal_worth (digits : List UInt8) (exponent : Int) : Worth =
+  let top : Int =
+    add_int exponent (mul_int 4 (length_of digits))
+  in
+    match digits {
+      Nil ↦ Finite (None Magnitude);
+      Cons _ _ ↦
+        match leq_int 16388 top {
+          True ↦ Infinite;
+          False ↦
+            match leq_int top (sub_int 0 16446) {
+              True ↦ Finite (None Magnitude);
+              False ↦ fitted (times_power_of_two (hexadecimal_value 0 digits) exponent)
+            }
+        }
+    }
+
+fn hexadecimal_value (value : Int) (digits : List UInt8) : Int =
+  match digits {
+    Nil ↦ value;
+    Cons digit rest ↦
+      hexadecimal_value
+        (add_int
+          (mul_int value 16)
+          (match is_digit digit {
+            True ↦ sub_int (uint8_to_int digit) 48;
+            False ↦ sub_int (uint8_to_int (upper digit)) 55
+          }))
+        rest
+  }
+
+-- 2^-n is 5^n divided by 10^n.
+fn times_power_of_two (value : Int) (exponent : Int) : Option Magnitude =
+  match leq_int 0 exponent {
+    True ↦ whole_magnitude (mul_int value (raised loop_doublings 2 exponent)) 0;
+    False ↦
+      whole_magnitude (mul_int value (raised loop_doublings 5 (sub_int 0 exponent))) exponent
+  }
+
+fn whole_magnitude (value : Int) (exponent : Int) : Option Magnitude =
+  magnitude_of 0 (bytes_to_list (decimal value)) (Nil UInt8) exponent
+
+-- A power. The depth is enough for an exponent below 2^54.
+fn raised (depth : Nat) (base : Int) (exponent : Int) : Int =
+  match depth {
+    Zero ↦ 1;
+    Suc less ↦
+      match leq_int exponent 0 {
+        True ↦ 1;
+        False ↦
+          let rest : Int =
+            raised less (mul_int base base) (div_int exponent 2)
+          in
+            match eq_int (mod_int exponent 2) 1 {
+              True ↦ mul_int base rest;
+              False ↦ rest
+            }
+      }
+  }
+```
+
+## Random order
+
+`-R` orders by a function of the key's text and of 16 random octets. So lines
+with equal keys stay together, and the same 16 octets give the same order. They
+come from the start of the file of `--random-source`, or from the host.
+
+`scrambled` takes the octets as a number `key`, whose upper half goes into every
+step. It first makes one number of the text, as the value of a polynomial. Then
+it adds and cubes a few times, so that texts that differ little do not end up in
+related places. All this is done modulo the prime 2^127 - 1. For four or five
+keys, 60,000 random numbers gave every order about equally often. This is a
+shuffle and no secret: nobody has examined whether the order gives the octets
+away.
+
+Two texts can come to the same number. Then the texts decide, so different keys
+are never equal.
+
+```ken
+fn random_value (key : Int) (text : Bytes) : Value =
+  Above (MkMagnitude (Cons Int (scrambled key text) (Nil Int)) text)
+
+fn scrambled (key : Int) (text : Bytes) : Int =
+  let step : Int =
+    add_int 256 (div_int key word_limit)
+  in
+    cubed four_rounds step (absorbed step (mod_int key word_limit) (bytes_to_list text))
+
+fn absorbed (step : Int) (value : Int) (octets : List UInt8) : Int =
+  match octets {
+    Nil ↦ value;
+    Cons octet rest ↦
+      absorbed
+        step
+        (mod_int (add_int (mul_int value step) (add_int (uint8_to_int octet) 1)) large_prime)
+        rest
+  }
+
+fn cubed (rounds : List Int) (step : Int) (value : Int) : Int =
+  match rounds {
+    Nil ↦ value;
+    Cons round more ↦
+      let sum : Int =
+        add_int value (add_int step round)
+      in
+        cubed more step (mod_int (mul_int sum (mul_int sum sum)) large_prime)
+  }
+
+const four_rounds : List Int = Cons Int 0 (Cons Int 1 (Cons Int 2 (Cons Int 3 (Nil Int))))
+
+-- 2^127 - 1.
+const large_prime : Int = 170141183460469231731687303715884105727
+```
+
+The octets are read before any input, and only if a key asks for them.
+
+```ken
+proc random_number
+      (cap : Cap AFull) (buffer : BufferHandle) (settings : Settings) (keys : List Lettered)
+    : HostIO AFull (Result Bytes Int)
+    visits [FS, Entropy] =
+  match some_key is_random keys {
+    False ↦ host_pure AFull (Result Bytes Int) (Ok Bytes Int 0);
+    True ↦
+      match random_source settings {
+        None ↦
+          host_bind
+            AFull
+            (Result IOError Bytes)
+            (Result Bytes Int)
+            (host_entropy AFull (Result IOError Bytes) (random_bytes random_octets))
+            (λgiven.
+              host_pure
+                AFull
+                (Result Bytes Int)
+                (match given {
+                  Err cause ↦
+                    Err
+                      Bytes
+                      Int
+                      (bytes_concat b"cannot get random numbers: " (io_error_text cause));
+                  Ok octets ↦ Ok Bytes Int (number_from 0 (bytes_to_list octets))
+                }));
+        Some name ↦ read_random cap buffer name
+      }
+  }
+
+const random_octets : Int = 16
+
+fn number_from (value : Int) (octets : List UInt8) : Int =
+  match octets {
+    Nil ↦ value;
+    Cons octet rest ↦ number_from (add_int (mul_int value 256) (uint8_to_int octet)) rest
+  }
+
+fn is_random (key : Lettered) : Bool =
+  match key {
+    MkLettered _ letters _ ↦ contains 82 letters
+  }
+
+fn some_key (holds : Lettered → Bool) (keys : List Lettered) : Bool =
+  match keys {
+    Nil ↦ False;
+    Cons first more ↦
+      match holds first {
+        True ↦ True;
+        False ↦ some_key holds more
+      }
+  }
+
+fn random_source (settings : Settings) : Option Bytes =
+  match settings {
+    MkSettings _ _ _ (MkChoices _ _ source _ _) _ ↦ source
+  }
+
+proc read_random
+      (cap : Cap AFull) (buffer : BufferHandle) (name : Bytes)
+    : HostIO AFull (Result Bytes Int)
+    visits [FS] =
+  match name {
+    b"" ↦
+      host_pure
+        AFull
+        (Result Bytes Int)
+        (Err Bytes Int (about b"open failed: " name (io_error_text IOError.NotFound)));
+    _ ↦
+      host_bind
+        AFull
+        (Result FileError (ResourceBracketResult InputChunk InputChunk))
+        (Result Bytes Int)
+        (withResource
+          AFull
+          InputChunk
+          InputChunk
+          cap
+          name
+          ResourceOpenMode.ResourceRead
+          (λfile. resource_as_error AFull InputChunk (readFileChunk AFull file buffer 0)))
+        (λdone.
+          host_pure
+            AFull
+            (Result Bytes Int)
+            (match done {
+              Err (MkFileError _ _ cause) ↦
+                Err Bytes Int (about b"open failed: " name (io_error_text cause));
+              Ok bracket ↦
+                match resource_bracket_end InputChunk bracket {
+                  ResourceReleased chunk ↦ random_from name chunk;
+                  ResourceUnreleased chunk _ ↦ random_from name chunk;
+                  ResourceNoValue e ↦ random_from name (InputFailed e)
+                }
+            }))
+  }
+
+fn random_from (name : Bytes) (chunk : InputChunk) : Result Bytes Int =
+  match chunk {
+    InputEnd ↦ too_few name;
+    InputFailed e ↦
+      Err
+        Bytes
+        Int
+        (bytes_concat
+          (quote_operand_bytes name)
+          (bytes_concat b": read error: " (resource_reason e)));
+    InputOctets octets ↦
+      match bytes_slice octets 0 random_octets {
+        None ↦ too_few name;
+        Some first ↦ Ok Bytes Int (number_from 0 (bytes_to_list first))
+      }
+  }
+
+fn too_few (name : Bytes) : Result Bytes Int =
+  Err Bytes Int (bytes_concat (quote_operand_bytes name) b": end of file")
+```
+
+## What `--debug` marks
+
+Under `--debug` each line is written with a TAB as `>`. Under it there is a line
+for each key, with `_` under the octets that are compared. The last comparison
+has such a line too, if there is one. A key that has nothing to compare is shown
+by `^` where it would begin.
+
+For a number and a month only their own octets are marked, not the blanks before
+them. Every octet is one column wide except the control characters, which take
+no room.
+
+```ken
+-- What is written for a line, and how many of the octets at its end are marks.
+data Shown = MkShown Bytes Int
+
+fn plain_line (nul : Bool) (line : Bytes) : Shown = MkShown (with_end nul line) 0
+
+fn marked_line
+      (separator : Option UInt8) (rules : List KeyRule) (last : Option Bool) (line : Bytes)
+    : Shown =
+  let marks : Bytes =
+    bytes_concat
+      (bytes_join
+        (map KeyRule Bytes (λrule. marks_under line (marked_span separator line rule)) rules))
+      (match last {
+        None ↦ b"";
+        Some _ ↦ marks_under line (MkSpan 0 (bytes_length line))
+      })
+  in
+    MkShown
+      (around (list_to_bytes (map UInt8 UInt8 visible_tab (bytes_to_list line))) b"\n" marks)
+      (bytes_length marks)
+
+fn visible_tab (octet : UInt8) : UInt8 =
+  match octet {
+    9 ↦ 62;
+    _ ↦ octet
+  }
+
+fn marks_under (line : Bytes) (span : Span) : Bytes =
+  match span {
+    MkSpan start _ ↦
+      let under : Bytes =
+        drawn 95 (spanned line span)
+      in
+        around
+          (drawn 32 (part line 0 start))
+          (match under {
+            b"" ↦ b"^ no match for key";
+            _ ↦ under
+          })
+          b"\n"
+  }
+
+-- The octet once for each column of the text.
+fn drawn (mark : UInt8) (text : Bytes) : Bytes =
+  list_to_bytes (map UInt8 UInt8 (λ_. mark) (filter UInt8 has_width (bytes_to_list text)))
+
+fn has_width (octet : UInt8) : Bool =
+  match octet {
+    9 ↦ True;
+    127 ↦ False;
+    _ ↦ leq_int 32 (uint8_to_int octet)
+  }
+
+fn marked_span (separator : Option UInt8) (line : Bytes) (rule : KeyRule) : Span =
+  match rule {
+    MkKeyRule _ _ _ reading ↦
+      let
+        span : Span = key_span separator rule line;
+        octets : List UInt8 = bytes_to_list (spanned line span);
+        bare : List UInt8 = without_blanks octets;
+        number : Number → Span = λfound. narrowed span octets bare (number_length bare found)
+      in
+        match reading {
+          AsText _ _ ↦ span;
+          AsVersion _ _ ↦ span;
+          AsRandom _ _ ↦ span;
+          AsNumber sized ↦ number (number_at sized bare);
+          AsFloating ↦ number (floating_at bare);
+          AsMonth ↦
+            narrowed
+              span
+              octets
+              bare
+              (match month_of (first_three bare) {
+                0 ↦ 0;
+                _ ↦ 3
+              })
+        }
+  }
+
+fn number_length (text : List UInt8) (number : Number) : Int =
+  match number {
+    NoNumber ↦ 0;
+    MkNumber _ _ rest ↦ sub_int (length_of text) (length_of rest)
+  }
+
+-- So many octets after the blanks at the start of a part.
+fn narrowed (span : Span) (octets : List UInt8) (bare : List UInt8) (length : Int) : Span =
+  match span {
+    MkSpan start _ ↦
+      let begin : Int =
+        add_int start (sub_int (length_of octets) (length_of bare))
+      in
+        MkSpan begin (add_int begin length)
+  }
+```
+
+## What `--debug` warns of
+
+Before any input is read, `--debug` warns on standard error of options that may
+do something else than what is meant. The first line says that text is compared
+by octets, which is always so here. Then each key is looked at:
+
+- **An old key** is shown in the new form.
+- **A key that ends in an earlier field** than it begins is always empty.
+- **Blanks before a field** belong to it unless `-t` is given. The warning is
+  for a key in which they count: because it begins there without `b`, or because
+  it ends at an octet without `b`. A number or a month passes them itself, but
+  not if the key begins at a later octet than the first. If the key begins in
+  field 1 and ends at an octet of field 1, its place is that of columns, and
+  blanks do not matter.
+- **A number in more than one field** may take a separator for a part of it.
+
+The last lines are about the signs in numbers, and about the options that no key
+takes. A `b` of the options counts as taken by a key that has `b` in both places
+itself.
+
+```ken
+fn warnings (settings : Settings) (keys : List Lettered) : List Bytes =
+  match settings {
+    MkSettings letters given separator _ _ ↦
+      let written : List Lettered =
+        (match given {
+          Nil ↦ Nil Lettered;
+          Cons _ _ ↦ keys
+        })
+      in
+        Cons
+          Bytes
+          b"text ordering performed using simple byte comparison"
+          (list_append
+            Bytes
+            (keys_warnings separator 1 written)
+            (list_append
+              Bytes
+              (number_warnings separator keys written)
+              (unused_warnings (effective letters) keys (last_comparison letters keys))))
+  }
+
+fn keys_warnings (separator : Option UInt8) (number : Int) (keys : List Lettered) : List Bytes =
+  match keys {
+    Nil ↦ Nil Bytes;
+    Cons key more ↦
+      list_append
+        Bytes
+        (old_key_warning key)
+        (list_append
+          Bytes
+          (key_warnings separator (decimal number) (rule_of key))
+          (keys_warnings separator (add_int number 1) more))
+  }
+
+fn old_key_warning (key : Lettered) : List Bytes =
+  match key {
+    MkLettered (MkKey is_old (MkEdge (MkPlace field _) _) end) _ _ ↦
+      let
+        passed : Bytes = bytes_concat b"+" (decimal (sub_int field 1));
+        ending : Bytes → Bytes =
+          λmark.
+            (match end {
+              None ↦ b"";
+              Some (MkEdge (MkPlace last _) _) ↦ bytes_concat mark (decimal last)
+            })
+      in
+        match is_old {
+          False ↦ Nil Bytes;
+          True ↦
+            Cons
+              Bytes
+              (bytes_concat
+                (around b"obsolescent key '" (bytes_concat passed (ending b" -")) b"' used; ")
+                (around
+                  b"consider '-k "
+                  (bytes_concat (decimal field) (ending b","))
+                  b"' instead"))
+              (Nil Bytes)
+        }
+  }
+
+fn key_warnings (separator : Option UInt8) (number : Bytes) (rule : KeyRule) : List Bytes =
+  match is_backwards rule {
+    True ↦
+      Cons Bytes (around b"key " number b" has zero width and will be ignored") (Nil Bytes);
+    False ↦
+      list_append
+        Bytes
+        (warned
+          (counts_blanks separator rule)
+          (around
+            b"leading blanks are significant in key "
+            number
+            b"; consider also specifying 'b'"))
+        (warned
+          (is_wide_number rule)
+          (around b"key " number b" is numeric and spans multiple fields"))
+  }
+
+fn warned (applies : Bool) (text : Bytes) : List Bytes =
+  match applies {
+    False ↦ Nil Bytes;
+    True ↦ Cons Bytes text (Nil Bytes)
+  }
+
+fn is_backwards (rule : KeyRule) : Bool =
+  match rule {
+    MkKeyRule (MkPlace field _) _ limit _ ↦
+      match limit {
+        None ↦ False;
+        Some (MkLimit (MkPlace last _) _) ↦ bool_not (leq_int field last)
+      }
+  }
+
+fn counts_blanks (separator : Option UInt8) (rule : KeyRule) : Bool =
+  match rule {
+    MkKeyRule (MkPlace field octet) skips limit reading ↦
+      let
+        at_start : Bool =
+          bool_and
+            (bool_not skips)
+            (bool_not (bool_and (passes_blanks reading) (leq_int octet 1)));
+        at_end : Bool =
+          (match limit {
+            None ↦ False;
+            Some (MkLimit (MkPlace _ last) skips_there) ↦
+              bool_and (leq_int 1 last) (bool_not skips_there)
+          });
+        in_columns : Bool =
+          (match limit {
+            None ↦ False;
+            Some (MkLimit (MkPlace last_field last) _) ↦
+              bool_and (eq_int field 1) (bool_and (eq_int last_field 1) (leq_int 1 last))
+          })
+      in
+        match separator {
+          Some _ ↦ False;
+          None ↦ bool_and (bool_not in_columns) (bool_or at_start at_end)
+        }
+  }
+
+fn passes_blanks (reading : Reading) : Bool =
+  match reading {
+    AsMonth ↦ True;
+    AsNumber _ ↦ True;
+    AsFloating ↦ True;
+    AsText _ _ ↦ False;
+    AsVersion _ _ ↦ False;
+    AsRandom _ _ ↦ False
+  }
+
+fn is_wide_number (rule : KeyRule) : Bool =
+  match rule {
+    MkKeyRule (MkPlace field _) _ limit reading ↦
+      bool_and
+        (bool_and (passes_blanks reading) (bool_not (is_month reading)))
+        (match limit {
+          None ↦ True;
+          Some (MkLimit (MkPlace last _) _) ↦ bool_not (leq_int last field)
+        })
+  }
+
+fn is_month (reading : Reading) : Bool =
+  match reading {
+    AsMonth ↦ True;
+    AsNumber _ ↦ False;
+    AsFloating ↦ False;
+    AsText _ _ ↦ False;
+    AsVersion _ _ ↦ False;
+    AsRandom _ _ ↦ False
+  }
+
+-- `written` are the keys without the one that stands for the whole line.
+fn number_warnings
+      (separator : Option UInt8) (keys : List Lettered) (written : List Lettered)
+    : List Bytes =
+  let
+    wide : Bool = some_key (λkey. is_wide_number (rule_of key)) written;
+    wide_floating : Bool =
+      some_key (λkey. bool_and (has_letter 103 key) (is_wide_number (rule_of key))) written;
+    number : Bool =
+      some_key
+        (λkey. bool_or (has_letter 103 key) (bool_or (has_letter 104 key) (has_letter 110 key)))
+        keys;
+    point : Bool = bool_and wide (is_same separator 46)
+  in
+    list_append
+      Bytes
+      (warned
+        (bool_and wide (is_same separator 45))
+        b"field separator '-' is treated as a minus sign in numbers")
+      (list_append
+        Bytes
+        (warned
+          (bool_and wide_floating (is_same separator 43))
+          b"field separator '+' is treated as a plus sign in numbers")
+        (list_append
+          Bytes
+          (warned point b"field separator '.' is treated as a decimal point in numbers")
+          (warned
+            (bool_and number (bool_not point))
+            b"numbers use '.' as a decimal point in this locale")))
+
+fn has_letter (letter : UInt8) (key : Lettered) : Bool =
+  match key {
+    MkLettered _ letters _ ↦ contains letter letters
+  }
+
+fn unused_warnings
+      (letters : List UInt8) (keys : List Lettered) (last : Option Bool)
+    : List Bytes =
+  let
+    unused : List UInt8 =
+      filter UInt8 (λletter. bool_not (some_key (takes_letter letter) keys)) letters;
+    only_last : Bool = bool_and (contains 114 unused) (is_some Bool last);
+    ignored : Bytes =
+      held_of
+        ordering_letters
+        (match only_last {
+          True ↦ without 114 unused;
+          False ↦ unused
+        })
+  in
+    match any_key keys {
+      False ↦ Nil Bytes;
+      True ↦
+        list_append
+          Bytes
+          (match bytes_length ignored {
+            0 ↦ Nil Bytes;
+            1 ↦ Cons Bytes (around b"option '-" ignored b"' is ignored") (Nil Bytes);
+            _ ↦ Cons Bytes (around b"options '-" ignored b"' are ignored") (Nil Bytes)
+          })
+          (warned only_last b"option '-r' only applies to last-resort comparison")
+    }
+
+fn takes_letter (letter : UInt8) (key : Lettered) : Bool =
+  match key {
+    MkLettered (MkKey _ (MkEdge _ start_letters) end) letters taken ↦
+      match taken {
+        True ↦ True;
+        False ↦
+          bool_and
+            (contains letter (effective letters))
+            (bool_or
+              (bool_not (uint8_deceq_eq letter 98))
+              (bool_and (contains 98 start_letters) (contains 98 (end_letters end))))
+      }
+  }
+
+proc warn
+      (settings : Settings) (keys : List Lettered)
+    : HostIO AFull (Result IOError Unit)
+    visits [Console] =
+  match settings {
+    MkSettings _ _ _ (MkChoices _ _ _ _ debug) _ ↦
+      match debug {
+        False ↦ host_pure AFull (Result IOError Unit) (Ok IOError Unit MkUnit);
+        True ↦
+          host_console
+            AFull
+            (Result IOError Unit)
+            (write
+              ConsoleStream.Stderr
+              (bytes_join
+                (map
+                  Bytes
+                  Bytes
+                  (λtext. around b"sort: " text b"\n")
+                  (warnings settings keys))))
+      }
   }
 ```
 
@@ -2309,21 +3361,32 @@ data Seen = Collected (List Entry) | Checks Checked
 -- What is seen, and the text of the line that has not ended.
 data Carry = MkCarry Seen Bytes
 
--- What one line needs: how it is read, the comparator, and the flags of `-u` and `-z`.
-data Plan = MkPlan (Bytes → Entry) (Entry → Entry → Bool) Bool Bool
+-- What one line needs: how it is read, the comparator, how it is written, and the flags of
+-- `-u` and `-z`.
+data Plan = MkPlan (Bytes → Entry) (Entry → Entry → Bool) (Bytes → Shown) Bool Bool
 
-fn plan_of (order : Order) (unique : Bool) (nul : Bool) : Plan =
+fn plan_of (order : Order) (debug : Bool) (unique : Bool) (nul : Bool) : Plan =
   match order {
-    MkOrder separator rules reversals last ↦
-      MkPlan (entry_of separator rules) (entry_leq reversals last) unique nul
+    MkOrder separator random rules reversals last ↦
+      MkPlan
+        (entry_of separator random rules)
+        (entry_leq reversals last)
+        (match debug {
+          True ↦ marked_line separator rules last;
+          False ↦ plain_line nul
+        })
+        unique
+        nul
   }
 
-fn entry_of (separator : Option UInt8) (rules : List KeyRule) (line : Bytes) : Entry =
-  MkEntry (map KeyRule Value (value_of separator line) rules) line
+fn entry_of
+      (separator : Option UInt8) (random : Int) (rules : List KeyRule) (line : Bytes)
+    : Entry =
+  MkEntry (map KeyRule Value (value_of separator random line) rules) line
 
 fn take_chunk (plan : Plan) (carry : Carry) (chunk : Bytes) : Turn Carry Carry =
   match plan {
-    MkPlan _ _ _ nul ↦
+    MkPlan _ _ _ _ nul ↦
       match carry {
         MkCarry seen text ↦
           match cut_lines (line_end nul) chunk 0 0 (bytes_to_list chunk) (Nil Bytes) {
@@ -2358,7 +3421,7 @@ fn take_lines (plan : Plan) (seen : Seen) (lines : List Bytes) : Seen =
 
 fn take_line (plan : Plan) (seen : Seen) (line : Bytes) : Seen =
   match plan {
-    MkPlan read le unique _ ↦
+    MkPlan read le _ unique _ ↦
       match seen {
         Collected entries ↦ Collected (Cons Entry (read line) entries);
         Checks checked ↦ Checks (check_entry le unique checked (read line))
@@ -2371,6 +3434,108 @@ fn at_end (plan : Plan) (carry : Carry) : Seen =
       match text {
         b"" ↦ seen;
         _ ↦ take_line plan seen text
+      }
+  }
+```
+
+## File names from a file
+
+`--files0-from=F` names a file in which every name ends with NUL. The last one
+may lack it. With `-` for F the names come from standard input. No name can be
+`-` or empty, and there can be no operand beside this option. The names are read
+as lines are, and take the place of the operands.
+
+```ken
+proc with_named_inputs
+      (cap : Cap AFull) (buffer : BufferHandle) (settings : Settings)
+    : HostIO AFull (Result Ending Settings)
+    visits [FS, Console] =
+  match settings {
+    MkSettings letters keys separator choices operands ↦
+      match choices {
+        MkChoices _ _ _ names _ ↦
+          match names {
+            None ↦ host_pure AFull (Result Ending Settings) (Ok Ending Settings settings);
+            Some file ↦
+              match reverse Bytes operands {
+                Cons extra _ ↦
+                  host_pure
+                    AFull
+                    (Result Ending Settings)
+                    (Err
+                      Ending
+                      Settings
+                      (misuse
+                        (around
+                          b"extra operand "
+                          (quote_operand_bytes extra)
+                          b"\nfile operands cannot be combined with --files0-from")));
+                Nil ↦
+                  host_bind
+                    AFull
+                    (Result Bytes Seen)
+                    (Result Ending Settings)
+                    (read_input
+                      cap
+                      names_plan
+                      buffer
+                      (λ_.
+                        bytes_concat b"cannot read file names from " (quote_operand_bytes file))
+                      (Collected (Nil Entry))
+                      file)
+                    (λread.
+                      host_pure
+                        AFull
+                        (Result Ending Settings)
+                        (match names_in file read {
+                          Err problem ↦ Err Ending Settings (trouble problem);
+                          Ok inputs ↦
+                            Ok
+                              Ending
+                              Settings
+                              (MkSettings letters keys separator choices inputs)
+                        }))
+              }
+          }
+      }
+  }
+
+-- A name is an entry without keys.
+const names_plan : Plan =
+  MkPlan (λname. MkEntry (Nil Value) name) (all_equivalent Entry) (plain_line True) False True
+
+-- The names, the last one first.
+fn names_in (file : Bytes) (read : Result Bytes Seen) : Result Bytes (List Bytes) =
+  match read {
+    Err problem ↦ Err Bytes (List Bytes) problem;
+    Ok seen ↦
+      let names : List Bytes =
+        map Entry Bytes entry_line (collected seen)
+      in
+        match names {
+          Nil ↦
+            Err Bytes (List Bytes) (bytes_concat b"no input from " (quote_operand_bytes file));
+          Cons _ _ ↦
+            match refused_name file 1 (reverse Bytes names) {
+              Some problem ↦ Err Bytes (List Bytes) problem;
+              None ↦ Ok Bytes (List Bytes) names
+            }
+        }
+  }
+
+fn refused_name (file : Bytes) (place : Int) (names : List Bytes) : Option Bytes =
+  match names {
+    Nil ↦ None Bytes;
+    Cons name more ↦
+      match name {
+        b"-" ↦ Some Bytes b"when reading file names from stdin, no file name of '-' allowed";
+        b"" ↦
+          Some
+            Bytes
+            (bytes_concat
+              (shell_escape_bytes file)
+              (around b":" (decimal place) b": invalid zero-length file name"));
+        _ ↦ refused_name file (add_int place 1) more
       }
   }
 ```
@@ -2425,9 +3590,9 @@ proc run_job
     : HostIO AFull ExitCode
     visits [FS, Console] =
   match job {
-    MkJob work order unique nul output inputs ↦
+    MkJob work order debug unique nul output inputs ↦
       let plan : Plan =
-        plan_of order unique nul
+        plan_of order debug unique nul
       in
         match work {
           Checking quiet ↦ check_input cap plan buffer quiet inputs;
@@ -2631,7 +3796,8 @@ proc first_unreadable
   }
 ```
 
-`read_input` reads one input to its end, or until a check is done.
+`read_input` reads one input to its end, or until a check is done. `refused`
+makes the message for a failed read from its reason.
 
 ```ken
 -- The chunk at an offset.
@@ -2641,11 +3807,16 @@ const Source : Type = Int → HostIO AFull InputChunk
 data Position = MkPosition Int Carry
 
 proc read_input
-      (cap : Cap AFull) (plan : Plan) (buffer : BufferHandle) (seen : Seen) (name : Bytes)
+      (cap : Cap AFull)
+      (plan : Plan)
+      (buffer : BufferHandle)
+      (refused : Bytes → Bytes)
+      (seen : Seen)
+      (name : Bytes)
     : HostIO AFull (Result Bytes Seen)
     visits [FS, Console] =
   match name {
-    b"-" ↦ read_all plan name seen (λ_. readStdinChunk AFull);
+    b"-" ↦ read_all plan refused seen (λ_. readStdinChunk AFull);
     b"" ↦
       host_pure
         AFull
@@ -2667,7 +3838,7 @@ proc read_input
             resource_as_error
               AFull
               (Result Bytes Seen)
-              (read_all plan name seen (readFileChunk AFull file buffer))))
+              (read_all plan refused seen (readFileChunk AFull file buffer))))
         (λdone.
           host_pure
             AFull
@@ -2687,7 +3858,7 @@ proc read_input
   }
 
 proc read_all
-      (plan : Plan) (name : Bytes) (seen : Seen) (source : Source)
+      (plan : Plan) (refused : Bytes → Bytes) (seen : Seen) (source : Source)
     : HostIO AFull (Result Bytes Seen)
     visits [FS, Console] =
   host_bind
@@ -2698,7 +3869,7 @@ proc read_all
       AFull
       Position
       (Result Bytes Seen)
-      (read_chunk plan name source)
+      (read_chunk plan refused source)
       loop_doublings
       (MkPosition 0 (MkCarry seen b"")))
     (λturn.
@@ -2707,11 +3878,11 @@ proc read_all
         (Result Bytes Seen)
         (match turn {
           Done read ↦ read;
-          Again _ ↦ Err Bytes Seen (about b"read failed: " name (errno_text 27))
+          Again _ ↦ Err Bytes Seen (refused (errno_text 27))
         }))
 
 proc read_chunk
-      (plan : Plan) (name : Bytes) (source : Source) (position : Position)
+      (plan : Plan) (refused : Bytes → Bytes) (source : Source) (position : Position)
     : HostIO AFull (Turn Position (Result Bytes Seen))
     visits [FS, Console] =
   match position {
@@ -2731,7 +3902,7 @@ proc read_chunk
                 Done
                   Position
                   (Result Bytes Seen)
-                  (Err Bytes Seen (about b"read failed: " name (resource_reason e)));
+                  (Err Bytes Seen (refused (resource_reason e)));
               InputOctets octets ↦
                 match take_chunk plan carry octets {
                   Done (MkCarry finished _) ↦
@@ -2760,7 +3931,13 @@ proc check_input
         AFull
         (Result Bytes Seen)
         ExitCode
-        (read_input cap plan buffer (Checks (Unbroken (None Entry) 0)) name)
+        (read_input
+          cap
+          plan
+          buffer
+          (about b"read failed: " name)
+          (Checks (Unbroken (None Entry) 0))
+          name)
         (λread.
           match read {
             Err problem ↦ complain problem;
@@ -2782,7 +3959,7 @@ proc check_input
 
 fn disorder (plan : Plan) (name : Bytes) (number : Int) (line : Bytes) : Bytes =
   match plan {
-    MkPlan _ _ _ nul ↦
+    MkPlan _ _ _ _ nul ↦
       bytes_join
         (Cons Bytes (shell_escape_bytes name)
         (Cons Bytes (around b":" (decimal number) b": disorder: ")
@@ -2819,7 +3996,7 @@ proc read_inputs
             AFull
             (Result Bytes Seen)
             (Result Bytes (List (List Entry)))
-            (read_input cap plan buffer (Collected present) name)
+            (read_input cap plan buffer (about b"read failed: " name) (Collected present) name)
             (λread.
               match read {
                 Err problem ↦
@@ -2860,7 +4037,7 @@ fn collected (seen : Seen) : List Entry =
 
 fn arranged (plan : Plan) (merges : Bool) (lists : List (List Entry)) : List Entry =
   match plan {
-    MkPlan _ le unique _ ↦
+    MkPlan _ le _ unique _ ↦
       let inputs : List (List Entry) =
         reverse (List Entry) (map (List Entry) (List Entry) (reverse Entry) lists)
       in
@@ -2886,6 +4063,12 @@ piece, unless it is a full one and its last line has filled it alone. In that
 case GNU has written it at once. If the reader of a pipe has gone, the run ends
 without a message.
 
+Under `--debug` GNU does not notice a write that fails while it puts out marks.
+It then drops the 4,096 octets of its buffer and the one that did not fit, and
+goes on. So it says `write failed` only if a later write fails within a line of
+the input. This tool stops at the first failure, and `noticed_later` works out
+which of the two GNU would say, if every later write fails as well.
+
 ```ken
 -- What came of a write. ReaderGone is for a pipe that nobody reads any more.
 data Written = AllWritten | NotWritten Bytes | ReaderGone
@@ -2893,21 +4076,33 @@ data Written = AllWritten | NotWritten Bytes | ReaderGone
 -- Writes at an offset.
 const Writer : Type = Int → Bytes → HostIO AFull Written
 
--- The text that waits, whether its last line has 4,096 octets or more, and the entries
--- after it.
-data Waiting = MkWaiting Bytes Bool (List Entry)
+-- The text that waits, whether its last line has 4,096 octets or more, how many octets at
+-- its end are marks, and the entries after it.
+data Waiting = MkWaiting Bytes Bool Int (List Entry)
 
-fn fill (nul : Bool) (text : Bytes) (long : Bool) (entries : List Entry) : Waiting =
+fn fill (show : Bytes → Shown) (waiting : Waiting) : Waiting =
+  match waiting {
+    MkWaiting text long marks entries ↦ filled show text long marks entries
+  }
+
+fn filled
+      (show : Bytes → Shown) (text : Bytes) (long : Bool) (marks : Int) (entries : List Entry)
+    : Waiting =
   match entries {
-    Nil ↦ MkWaiting text long entries;
+    Nil ↦ MkWaiting text long marks entries;
     Cons entry rest ↦
       match leq_int (bytes_length text) chunk_capacity {
-        False ↦ MkWaiting text long entries;
+        False ↦ MkWaiting text long marks entries;
         True ↦
-          let line : Bytes =
-            with_end nul (entry_line entry)
-          in
-            fill nul (bytes_concat text line) (leq_int chunk_capacity (bytes_length line)) rest
+          match show (entry_line entry) {
+            MkShown shown under ↦
+              filled
+                show
+                (bytes_concat text shown)
+                (bool_and (eq_int under 0) (leq_int chunk_capacity (bytes_length shown)))
+                under
+                rest
+          }
       }
   }
 
@@ -2972,7 +4167,7 @@ proc write_entries
     : HostIO AFull ExitCode
     visits [FS, Console] =
   match plan {
-    MkPlan _ _ _ nul ↦
+    MkPlan _ _ show _ _ ↦
       host_bind
         AFull
         (Turn Unwritten Written)
@@ -2981,9 +4176,9 @@ proc write_entries
           AFull
           Unwritten
           Written
-          (write_next nul output writer)
+          (write_next show output writer)
           loop_doublings
-          (MkUnwritten 0 (fill nul b"" False entries)))
+          (MkUnwritten 0 (fill show (MkWaiting b"" False 0 entries))))
         (λturn.
           match turn {
             Done written ↦
@@ -2997,11 +4192,11 @@ proc write_entries
   }
 
 proc write_next
-      (nul : Bool) (output : Bytes) (writer : Writer) (unwritten : Unwritten)
+      (show : Bytes → Shown) (output : Bytes) (writer : Writer) (unwritten : Unwritten)
     : HostIO AFull (Turn Unwritten Written)
     visits [FS, Console] =
   match unwritten {
-    MkUnwritten offset (MkWaiting text long entries) ↦
+    MkUnwritten offset (MkWaiting text long marks entries) ↦
       let
         left : Int = sub_int (bytes_length text) chunk_capacity;
         last : Bool = leq_int left 0;
@@ -3010,10 +4205,18 @@ proc write_next
             True ↦ text;
             False ↦ part text 0 chunk_capacity
           });
+        noticed : Bool =
+          (match last {
+            True ↦ bool_and long (eq_int left 0);
+            False ↦
+              bool_or
+                (bool_not (leq_int left marks))
+                (noticed_later show (held_by_gnu (bytes_length text)) entries)
+          });
         call : Bytes =
-          (match bool_and last (bool_not (bool_and long (eq_int left 0))) {
-            True ↦ b"fflush";
-            False ↦ b"write"
+          (match noticed {
+            True ↦ b"write";
+            False ↦ b"fflush"
           })
       in
         match text {
@@ -3041,11 +4244,32 @@ proc write_next
                             Written
                             (MkUnwritten
                               (add_int offset chunk_capacity)
-                              (fill nul (part text chunk_capacity left) long entries))
+                              (fill
+                                show
+                                (MkWaiting (part text chunk_capacity left) long marks entries)))
                       }
                   }))
         }
   }
+
+-- `held` is the count of octets in GNU's buffer after a failure that it did not notice.
+fn noticed_later (show : Bytes → Shown) (held : Int) (entries : List Entry) : Bool =
+  match entries {
+    Nil ↦ False;
+    Cons entry more ↦
+      match show (entry_line entry) {
+        MkShown shown marks ↦
+          let with_line : Int =
+            add_int held (sub_int (bytes_length shown) marks)
+          in
+            match leq_int with_line chunk_capacity {
+              False ↦ True;
+              True ↦ noticed_later show (held_by_gnu (add_int with_line marks)) more
+            }
+      }
+  }
+
+fn held_by_gnu (octets : Int) : Int = mod_int octets (add_int chunk_capacity 1)
 
 fn write_problem (call : Bytes) (output : Bytes) (why : Bytes) : Bytes =
   bytes_join
@@ -3166,16 +4390,18 @@ fn resource_reason (failure : ResourceError) : Bytes =
 
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
-- **Five options are refused:** `-g`, `-R`, `--random-source`, `--debug` and
-  `--files0-from`, their long names, and `g` and `R` in a key. The message is
-  `sort: option '-g' is not supported yet`, with exit code 2.
 - **`--help` and `--version`** print this tool's own text.
+- **`-g` does not round.** GNU rounds each number to its `long double`, which
+  holds about 19 digits. Two numbers that differ only after them are equal there
+  and not here.
+- **The order of `-R`** for a given source is this tool's own.
 - **All input is held in memory,** except by `-c` and `-C`. GNU puts what does
   not fit into files in the directory of `-T`. This tool makes no such file, so
   it does not matter whether that directory exists.
 - **Only paths under the working directory,** also for `-o`. An absolute path, a
   path through `..` and a symbolic link that leads out of that directory fail
-  with `Capability denied`. GNU follows them.
+  with `Capability denied`. GNU follows them. So `--random-source=/dev/urandom`
+  is refused; without that option the octets come from the host.
 - **`-m` with `-o` and an input that cannot be read** leaves the file of `-o` as
   it was. GNU has emptied it by then.
 - **Three limits of the machine.** GNU refuses a `--batch-size` above the limit
@@ -3188,10 +4414,15 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   leads past the end of the line, as every number does that is too large. GNU
   adds it to an address, which overflows, and compares octets that are not in
   the line.
+- **A field number of 2^64 - 1 or more** in an old key, as in
+  `+18446744073709551615`, is a field that no line has. GNU adds one, which
+  overflows, and takes the first field. `--debug` names the number as it is
+  written, where GNU names one that fits in 64 bits.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE. `ken` ignores that
   signal, so the tool exits 2. Neither prints anything.
 - **A named pipe** as an input fails with `read failed: p: Illegal seek`,
-  because a file is read at an offset. As the file of `-o` it fails with
+  because a file is read at an offset. As the file of `--files0-from` or
+  `--random-source` it cannot be read either. As the file of `-o` it fails with
   `p: error truncating: Invalid argument`. GNU reads and writes it. Both wait
   until another program opens its other end. Standard input may be a pipe.
 - **Closed standard streams.** A closed standard input is empty and a closed
@@ -3202,17 +4433,19 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 One run each with an optimized build of `ken`, on a busy machine, of lines of
 about 29 octets: a word, a number and two more words, in no order. The time is
-processor time, and 5.3 s of each run is checking the program. Every output
-equalled GNU's.
+processor time, and 5.5 s of each run is checking the program. Every output
+equalled GNU's, except that of `-R`, which had the same lines.
 
 | Options | 64 KiB | 128 KiB | Twice the input takes |
 |---|---|---|---|
-| none | 10.7 s, 78 MiB | 17.9 s, 83 MiB | 2.3 times as long |
-| `-n` | 19.6 s, 82 MiB | 39.9 s, 90 MiB | 2.4 times as long |
-| `-k2,2n -k1,1` | 23.1 s, 91 MiB | 43.6 s, 106 MiB | 2.2 times as long |
+| none | 11.0 s, 82 MiB | 18.2 s, 87 MiB | 2.3 times as long |
+| `-n` | 20.7 s, 87 MiB | 42.2 s, 94 MiB | 2.4 times as long |
+| `-k2,2n -k1,1` | 24.9 s, 96 MiB | 50.4 s, 112 MiB | 2.3 times as long |
+| `-k2,2g` | 24.3 s, 92 MiB | 47.7 s, 103 MiB | 2.2 times as long |
+| `-R` | 13.7 s, 91 MiB | 25.3 s, 101 MiB | 2.4 times as long |
 
-The last column leaves out the time of an empty file. An empty file takes 72
-MiB, so an octet of these files costs between 90 and 310 bytes. The test holds
+The last column leaves out the time of an empty file. An empty file takes 76
+MiB, so an octet of these files costs between 85 and 320 bytes. The test holds
 the bound of 1 KiB for each octet that is added.
 
 Reading 64 KiB and cutting it into lines takes about 2 s. The rest is reading
@@ -3225,6 +4458,9 @@ Short lines cost more, since every line has an entry of its own. 65,536 lines of
 one letter, 128 KiB, take 125 s and 225 MiB, about 1.2 KiB for each octet. They
 do not exhaust the stack.
 
+Under `-g` a hexadecimal number with a very small power of two is slow, because
+it has as many decimal digits: `0x1p-16000` has 11,184 and takes about 0.8 s.
+
 ## Authoring findings
 
 - **Loops over a chunk carry no long text.** `Bytes` is copied when it is handed
@@ -3233,7 +4469,8 @@ do not exhaust the stack.
   joined once.
 - **The proof has the shape of the order.** An order that is made of `by_key`,
   `turned` and `then_by` has its laws from the same parts in the same places. A
-  new option that reads a value from a key needs no proof at all.
+  new option that reads a value from a key needs no proof at all: `-g` and `-R`
+  came later, and no theorem changed.
 - **Keys before comparing.** Each order of GNU `sort` is an order of values that
   can be read from one line alone. So the comparator does not know the options,
   only which keys are in reverse.

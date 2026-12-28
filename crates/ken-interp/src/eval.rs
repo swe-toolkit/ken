@@ -122,7 +122,11 @@ struct ErasureScope {
     /// A constant has one value whatever its level arguments: evaluation
     /// ignores them and leaves the body's level variables in place. Were they
     /// ever substituted, they would belong in this key.
-    values: HashMap<GlobalId, HashMap<Vec<Projection>, EvalVal>>,
+    ///
+    /// The flag is `EvalStore::in_type`. A type and a program step do not share
+    /// what they keep: where a primitive has no answer, the type has the stuck
+    /// operation, and the program step has a fault or a bare `Neutral`.
+    values: HashMap<(GlobalId, bool), HashMap<Vec<Projection>, EvalVal>>,
     /// Each constructor's erased type, or `None` where erasure refuses it.
     constructors: HashMap<GlobalId, Option<Rc<Term>>>,
 }
@@ -169,12 +173,9 @@ pub struct EvalStore {
     /// Placeholders held by the type comparisons now running (`types_equal`).
     placeholders: u32,
     /// A type is being evaluated: one that a cast compares, or one that a
-    /// program names or passes on. There a zero divisor is stuck, as in the
-    /// kernel (`18a §5.2`), and no program step reads the result.
+    /// program names or passes on. There a primitive without an answer is stuck
+    /// with its operands, as in the kernel, and no program step reads the result.
     in_type: bool,
-    /// How many zero divisors were stuck so far because of `in_type`. It changes no
-    /// other answer.
-    stuck_divisors: u64,
 }
 
 impl EvalStore {
@@ -207,7 +208,6 @@ impl EvalStore {
             checked_nat,
             placeholders: 0,
             in_type: false,
-            stuck_divisors: 0,
         }
     }
 
@@ -511,8 +511,8 @@ pub enum EvalVal {
     /// A neutral head or unsupported form. Quotient equality stays neutral
     /// when a class endpoint is not canonical.
     Neutral,
-    /// A primitive that is stuck on a zero divisor, with its operands: the
-    /// stuck head and value spine of `42 §3.1`. Only the evaluation of a type
+    /// A primitive that has no answer for its operands, with them: the stuck
+    /// head and value spine of `42 §3.1`. Only the evaluation of a type
     /// makes one, and only a comparison of types reads it.
     StuckPrim {
         id: GlobalId,
@@ -938,25 +938,22 @@ fn kept_value(
         .erasure_scope
         .as_ref()
         .filter(|scope| scope.env == env)?;
-    let kept = scope.values.get(&id)?;
+    let kept = scope.values.get(&(id, store.in_type))?;
     (0..=path.len()).find_map(|used| {
         let value = kept.get(&path[..used])?;
         Some(project_value(value.clone(), &path[used..]))
     })
 }
 
-/// Keep a constant's value for later uses, if it is finished. `stuck` is the
-/// store's count of stuck divisors from before the constant was evaluated. If one
-/// was added, the same constant may fault where no type is being evaluated.
+/// Keep a constant's value for later uses of the same kind, if it is finished.
 fn keep_value(
     id: GlobalId,
     path: Vec<Projection>,
     value: &EvalVal,
-    stuck: u64,
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) {
-    if matches!(value, EvalVal::Unknown | EvalVal::Neutral) || store.stuck_divisors != stuck {
+    if matches!(value, EvalVal::Unknown | EvalVal::Neutral) {
         return;
     }
     let env = globals as *const GlobalEnv as usize;
@@ -967,21 +964,9 @@ fn keep_value(
     {
         scope
             .values
-            .entry(id)
+            .entry((id, store.in_type))
             .or_default()
             .insert(path, value.clone());
-    }
-}
-
-/// Drop what is kept of constant `id`. Later uses evaluate it again.
-fn forget_values(id: GlobalId, globals: &GlobalEnv, store: &mut EvalStore) {
-    let env = globals as *const GlobalEnv as usize;
-    if let Some(scope) = store
-        .erasure_scope
-        .as_mut()
-        .filter(|scope| scope.env == env)
-    {
-        scope.values.remove(&id);
     }
 }
 
@@ -2750,6 +2735,149 @@ mod primitive_type_cast_tests {
         assert_eq!(at_zero("picked"), EvalVal::Neutral);
         for name in ["from_hole", "hole_zeroth"] {
             assert_eq!(at_zero(name), EvalVal::Unknown, "{name}");
+        }
+    }
+
+    // Promise class: durable invariant (`42 §3.2`).
+    //
+    // MEASURED: each operation below on operands for which it has no answer, in
+    // a type and in a value, and the same with one operand changed. CLAIMED: in
+    // a type every primitive without an answer keeps its operation and its
+    // operands, so it agrees with itself and with nothing else; a value keeps
+    // the bare `Neutral`. THE GAP: `sub_int8`, `mul_int8` have reductions but no
+    // declaration in the prelude, so this row declares them. The zero divisors
+    // have a row of their own above.
+    #[test]
+    fn a_primitive_without_an_answer_keeps_its_operands_only_in_a_type() {
+        let mut elab = ken_elaborator::ElabEnv::new().expect("checked prelude");
+        let int8 = Term::const_(elab.globals["Int8"], vec![]);
+        for symbol in ["sub_int8", "mul_int8"] {
+            let ty = Term::pi(int8.clone(), Term::pi(int8.clone(), int8.clone()));
+            let reduction = PrimReduction::Op { symbol };
+            let id = ken_kernel::declare_primitive(&mut elab.env, vec![], ty, reduction)
+                .expect("a fixed-width operation");
+            elab.globals.insert(symbol.to_owned(), id);
+        }
+        let named = |name: &str| Term::const_(elab.globals[name], vec![]);
+        let raw = |width: &str, n: BigInt| {
+            Term::app(named(&format!("int_to_{width}_raw")), Term::IntLit(n))
+        };
+        let binary =
+            |operation: &str, a: Term, b: Term| Term::app(Term::app(named(operation), a), b);
+        let mut sides = Vec::new();
+        for bits in [8usize, 16, 32, 64] {
+            for (width, signed) in [(format!("int{bits}"), true), (format!("uint{bits}"), false)] {
+                let max = (BigInt::from(1u8) << (bits - usize::from(signed))) - 1u8;
+                for first in [max.clone(), &max - 1u8] {
+                    let two = raw(&width, BigInt::from(2));
+                    sides.push(binary(&format!("add_{width}"), raw(&width, first), two));
+                }
+                if signed {
+                    let least = raw(&width, -max - 1u8);
+                    sides.push(Term::app(named(&format!("neg_{width}")), least));
+                }
+            }
+        }
+        for (operation, a, b) in [
+            ("add_int8", 100, 100),
+            ("add_int8", -100, -100),
+            ("mul_int8", 100, 100),
+            ("mul_int8", -100, -100),
+            ("sub_int8", -100, 100),
+            ("sub_int8", 100, -100),
+        ] {
+            let [a, b] = [a, b].map(|n| raw("int8", BigInt::from(n)));
+            sides.push(binary(operation, a, b));
+        }
+        let listed = |head: Term| {
+            let of_bytes = |ctor: &str| {
+                Term::app(
+                    Term::constructor(elab.globals[ctor], vec![]),
+                    named("UInt8"),
+                )
+            };
+            Term::app(Term::app(of_bytes("Cons"), head), of_bytes("Nil"))
+        };
+        let [large, small] = [200, 100].map(|n| raw("uint8", BigInt::from(n)));
+        for head in [
+            binary("add_uint8", large, small),
+            raw("uint8", BigInt::from(300)),
+        ] {
+            sides.push(Term::app(named("list_to_bytes"), listed(head)));
+        }
+        let mut store = EvalStore::for_prelude(&elab.prelude_env);
+        store.list_char_ids = Some(ListCharIds {
+            nil_id: elab.globals["Nil"],
+            cons_id: elab.globals["Cons"],
+        });
+        let mut found = Vec::new();
+        for side in &sides {
+            let value = eval(&[], side, &elab.env, &mut store);
+            assert_eq!(value, EvalVal::Neutral, "{side:?}");
+            found.push(eval_type(&[], side, &elab.env, &mut store));
+        }
+        for (i, a) in found.iter().enumerate() {
+            assert!(
+                matches!(a, EvalVal::StuckPrim { .. }),
+                "{:?}: {a:?}",
+                sides[i]
+            );
+            for (j, b) in found.iter().enumerate() {
+                let equal = eq_type_eq(a, b);
+                assert_eq!(equal, i == j, "{:?}, {:?}", sides[i], sides[j]);
+            }
+        }
+    }
+
+    // Promise class: durable invariant. MEASURED: a constant whose field
+    // overflows, read by a value and then by a type in one scope, and the other
+    // way round. CLAIMED: the order does not change either answer. THE GAP: one
+    // constant, and one projection of it.
+    #[test]
+    fn a_kept_constant_does_not_hide_an_operation_from_a_type() {
+        let mut elab = ken_elaborator::ElabEnv::new().expect("checked prelude");
+        for declaration in [
+            "data Held = MkHeld Int8",
+            "const sum : Int8 = add_int8 (int_to_int8_raw 100) (int_to_int8_raw 100)",
+            "const held : Held = MkHeld sum",
+            "const copy : Held = held",
+            "const halves : (h : Held) × Held = (held, held)",
+            "const half : Held = halves.1",
+        ] {
+            elab.elaborate_decl(declaration)
+                .unwrap_or_else(|error| panic!("{declaration}: {error:?}"));
+        }
+        let constant = |name: &str| Term::const_(elab.globals[name], vec![]);
+        // A value may have read `held` earlier, and another constant is then made
+        // from what was kept.
+        for (name, held_before) in [
+            ("held", false),
+            ("copy", false),
+            ("copy", true),
+            ("half", false),
+            ("half", true),
+        ] {
+            let term = constant(name);
+            for type_first in [false, true] {
+                let mut store = EvalStore::for_prelude(&elab.prelude_env);
+                with_program_scope(&elab.env, &mut store, |store| {
+                    if held_before {
+                        eval(&[], &constant("held"), &elab.env, store);
+                    }
+                    for in_type in [type_first, !type_first, type_first] {
+                        let value = if in_type {
+                            eval_type(&[], &term, &elab.env, store)
+                        } else {
+                            eval(&[], &term, &elab.env, store)
+                        };
+                        let EvalVal::Ctor { args, .. } = &value else {
+                            panic!("{name}: {value:?}");
+                        };
+                        let stuck = matches!(args[0], EvalVal::StuckPrim { .. });
+                        assert_eq!(stuck, in_type, "{name}, {type_first}: {value:?}");
+                    }
+                });
+            }
         }
     }
 
