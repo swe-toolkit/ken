@@ -554,8 +554,13 @@ impl HostHandler for ScriptedHost {
         seen
     }
 
-    fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
-        self.posix.fs_create_directory_at(parent, leaf)
+    fn fs_create_directory_at(
+        &mut self,
+        parent: &Self::Handle,
+        leaf: &[u8],
+        private: bool,
+    ) -> io::Result<()> {
+        self.posix.fs_create_directory_at(parent, leaf, private)
     }
 
     fn fs_remove_file_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {

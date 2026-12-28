@@ -4515,6 +4515,8 @@ pub enum HostCreatePolicy {
     CreateNew,
     CreateOrTruncate,
     CreateOrKeep,
+    /// `CreateNew`, and the file is made with the mode 0600.
+    CreateNewPrivate,
 }
 
 /// Stable, platform-independent file-kind projection exposed to Ken.
@@ -4559,6 +4561,7 @@ pub enum FsTrace {
     },
     CreateDirectory {
         path: Vec<u8>,
+        private: bool,
     },
     RemoveFile {
         path: Vec<u8>,
@@ -4742,7 +4745,12 @@ pub trait HostHandler {
     /// The whole text of the link `leaf` in `parent`: `InvalidInput` for an
     /// entry that is no link, and `NotFound` for none.
     fn fs_read_link_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<Vec<u8>>;
-    fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()>;
+    fn fs_create_directory_at(
+        &mut self,
+        parent: &Self::Handle,
+        leaf: &[u8],
+        private: bool,
+    ) -> io::Result<()>;
     fn fs_remove_file_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()>;
     fn fs_remove_directory_at(
         &mut self,
@@ -5349,6 +5357,7 @@ impl HostHandler for PosixHost {
         {
             let request = match policy {
                 HostCreatePolicy::CreateNew => HostOpenRequest::CreateNew,
+                HostCreatePolicy::CreateNewPrivate => HostOpenRequest::CreateNewPrivate,
                 HostCreatePolicy::CreateOrTruncate => HostOpenRequest::CreateOrTruncate,
                 // Exclusive, so an existing entry is kept without being
                 // opened, even one that has just appeared.
@@ -5438,17 +5447,23 @@ impl HostHandler for PosixHost {
         }
     }
 
-    fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
+    fn fs_create_directory_at(
+        &mut self,
+        parent: &Self::Handle,
+        leaf: &[u8],
+        private: bool,
+    ) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         {
             Ok(ken_host::create_directory(
                 parent,
                 &PathComponent::new(leaf)?,
+                private,
             )?)
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (parent, leaf);
+            let _ = (parent, leaf, private);
             Err(host_abi_unsupported())
         }
     }
@@ -6237,7 +6252,9 @@ impl HostHandler for CaptureHost {
         });
         match self.fs_nodes.get_mut(handle) {
             Some(VirtualFsNode::File(contents)) => match policy {
-                HostCreatePolicy::CreateNew => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+                HostCreatePolicy::CreateNew | HostCreatePolicy::CreateNewPrivate => {
+                    Err(io::Error::from(io::ErrorKind::AlreadyExists))
+                }
                 HostCreatePolicy::CreateOrKeep => Ok(()),
                 HostCreatePolicy::CreateOrTruncate => {
                     *contents = bytes.to_vec();
@@ -6277,7 +6294,8 @@ impl HostHandler for CaptureHost {
         self.next_fs_node += 1;
         self.fs_nodes
             .insert(id, VirtualFsNode::File(bytes.to_vec()));
-        self.fs_modes.insert(id, 0o644);
+        let private = policy == HostCreatePolicy::CreateNewPrivate;
+        self.fs_modes.insert(id, if private { 0o600 } else { 0o644 });
         self.fs_entries.insert((*parent, leaf.to_vec()), id);
         self.fs_parents.insert(id, (*parent, leaf.to_vec()));
         Ok(())
@@ -6341,20 +6359,26 @@ impl HostHandler for CaptureHost {
         }
     }
 
-    fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
+    fn fs_create_directory_at(
+        &mut self,
+        parent: &Self::Handle,
+        leaf: &[u8],
+        private: bool,
+    ) -> io::Result<()> {
         let mut path = self.virtual_path(*parent);
         if !path.is_empty() {
             path.push(b'/');
         }
         path.extend_from_slice(leaf);
-        self.fs_trace.push(FsTrace::CreateDirectory { path });
+        self.fs_trace.push(FsTrace::CreateDirectory { path, private });
         if self.fs_entries.contains_key(&(*parent, leaf.to_vec())) {
             return Err(io::Error::from(io::ErrorKind::AlreadyExists));
         }
         let id = self.next_fs_node;
         self.next_fs_node += 1;
         self.fs_nodes.insert(id, VirtualFsNode::Directory);
-        self.fs_modes.insert(id, 0o755);
+        self.fs_modes
+            .insert(id, if private { 0o700 } else { 0o755 });
         self.fs_entries.insert((*parent, leaf.to_vec()), id);
         self.fs_parents.insert(id, (*parent, leaf.to_vec()));
         Ok(())
@@ -6673,6 +6697,7 @@ pub struct FSIds {
     pub create_new_id: GlobalId,
     pub create_or_truncate_id: GlobalId,
     pub create_or_keep_id: GlobalId,
+    pub create_new_private_id: GlobalId,
     pub mk_file_error_id: GlobalId,
     pub some_id: GlobalId,
     pub none_id: GlobalId,
@@ -6821,6 +6846,7 @@ impl FSIds {
             create_new_id: roles.create_new,
             create_or_truncate_id: roles.create_or_truncate,
             create_or_keep_id: roles.create_or_keep,
+            create_new_private_id: roles.create_new_private,
             mk_file_error_id: roles.file_error,
             some_id: roles.option_some,
             none_id: roles.option_none,
@@ -7180,7 +7206,9 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
             return Self::open_root_resource(root, request);
         }
         let last = match request {
-            ken_host::OpenRequest::CreateNew => ken_host::LastLinkV1::Entry,
+            ken_host::OpenRequest::CreateNew | ken_host::OpenRequest::CreateNewPrivate => {
+                ken_host::LastLinkV1::Entry
+            }
             ken_host::OpenRequest::Metadata => ken_host::LastLinkV1::OpenDescribe,
             _ => ken_host::LastLinkV1::Open,
         };
@@ -7225,6 +7253,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
                 // only names the refusal.
                 ken_host::OpenRequest::ReadWrite
                 | ken_host::OpenRequest::CreateNew
+                | ken_host::OpenRequest::CreateNewPrivate
                 | ken_host::OpenRequest::CreateOrTruncate
                 | ken_host::OpenRequest::CreateOrKeep
                 | ken_host::OpenRequest::WriteExisting
@@ -7283,6 +7312,7 @@ impl<H: HostHandler> InterpreterHostBackend<'_, H> {
             }
             ken_host::OpenRequest::ReadWrite
             | ken_host::OpenRequest::CreateNew
+            | ken_host::OpenRequest::CreateNewPrivate
             | ken_host::OpenRequest::CreateOrTruncate
             | ken_host::OpenRequest::CreateOrKeep
             | ken_host::OpenRequest::WriteExisting
@@ -7555,11 +7585,14 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
             ken_host::CreatePolicyV1::CreateNew => HostCreatePolicy::CreateNew,
             ken_host::CreatePolicyV1::CreateOrTruncate => HostCreatePolicy::CreateOrTruncate,
             ken_host::CreatePolicyV1::CreateOrKeep => HostCreatePolicy::CreateOrKeep,
+            ken_host::CreatePolicyV1::CreateNewPrivate => HostCreatePolicy::CreateNewPrivate,
         };
         // A create-new write acts on the entry, so it finds a link, even a
         // dangling one, already there.
         let last = match policy {
-            HostCreatePolicy::CreateNew => ken_host::LastLinkV1::Entry,
+            HostCreatePolicy::CreateNew | HostCreatePolicy::CreateNewPrivate => {
+                ken_host::LastLinkV1::Entry
+            }
             HostCreatePolicy::CreateOrTruncate | HostCreatePolicy::CreateOrKeep => {
                 ken_host::LastLinkV1::Open
             }
@@ -7605,6 +7638,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         &mut self,
         grant: &ken_host::CapabilityGrantV1,
         path: &[u8],
+        private: bool,
     ) -> Result<(), ken_host::FileErrorCauseV1> {
         let Resolution::Parent(parent, leaf) =
             self.resolve(grant, path, FsOpKind::CreateDirectory, ken_host::LastLinkV1::Entry)?
@@ -7614,7 +7648,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
             ));
         };
         self.handler
-            .fs_create_directory_at(&parent, &leaf)
+            .fs_create_directory_at(&parent, &leaf, private)
             .map_err(host_error_v1)
     }
 
@@ -7779,6 +7813,9 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
             ken_host::FsOpenModeV1::Metadata => ken_host::OpenRequest::Metadata,
             ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateNew) => {
                 ken_host::OpenRequest::CreateNew
+            }
+            ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateNewPrivate) => {
+                ken_host::OpenRequest::CreateNewPrivate
             }
             ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateOrTruncate) => {
                 ken_host::OpenRequest::CreateOrTruncate
@@ -8111,6 +8148,9 @@ fn fs_dispatch<H: HostHandler>(
             Some(EvalVal::Ctor { id, .. }) if *id == fs.create_or_keep_id => {
                 ken_host::CreatePolicyV1::CreateOrKeep
             }
+            Some(EvalVal::Ctor { id, .. }) if *id == fs.create_new_private_id => {
+                ken_host::CreatePolicyV1::CreateNewPrivate
+            }
             _ => return Some(Err(())),
         };
         (
@@ -8144,9 +8184,15 @@ fn fs_dispatch<H: HostHandler>(
             fs.op_read_link_id,
         )
     } else if op_id == fs.createdirectory_id {
+        let Some(private) = args.get(3).and_then(|value| decode_bool(value, ids)) else {
+            return Some(Err(()));
+        };
         (
             ken_host::HostOpV1::FsCreateDirectory,
-            ken_host::CanonicalRequestV1::FsCreateDirectory { path: bytes_at(2)? },
+            ken_host::CanonicalRequestV1::FsCreateDirectory {
+                path: bytes_at(2)?,
+                private,
+            },
             fs.op_create_directory_id,
         )
     } else if op_id == fs.removefile_id {
@@ -8240,6 +8286,9 @@ fn fs_dispatch<H: HostHandler>(
                     }
                     Some(EvalVal::Ctor { id, .. }) if *id == fs.create_or_keep_id => {
                         ken_host::CreatePolicyV1::CreateOrKeep
+                    }
+                    Some(EvalVal::Ctor { id, .. }) if *id == fs.create_new_private_id => {
+                        ken_host::CreatePolicyV1::CreateNewPrivate
                     }
                     _ => return Some(Err(())),
                 };
@@ -10459,7 +10508,7 @@ mod px0_target_classification_tests {
         assert_unsupported(host.fs_append_at(&handle, b"bytes"));
         assert_unsupported(host.fs_create_append_at(&handle, b"file", b"bytes"));
         assert_unsupported(host.fs_metadata_at(&handle));
-        assert_unsupported(host.fs_create_directory_at(&handle, b"dir"));
+        assert_unsupported(host.fs_create_directory_at(&handle, b"dir", false));
         assert_unsupported(host.fs_remove_file_at(&handle, b"file"));
         assert_unsupported(host.fs_remove_directory_at(&handle, b"dir", false));
         assert_unsupported(host.fs_rename_at(&handle, b"from", &handle, b"to"));
@@ -10849,6 +10898,7 @@ mod px5b_effect_observation_tests {
             create_new_id: id(),
             create_or_truncate_id: id(),
             create_or_keep_id: id(),
+            create_new_private_id: id(),
             mk_file_error_id: id(),
             some_id: id(),
             none_id: id(),
@@ -14459,6 +14509,7 @@ mod trailing_slash_directory_leaf_tests {
             ken_host::HostOpV1::FsCreateDirectory,
             ken_host::CanonicalRequestV1::FsCreateDirectory {
                 path: path.to_vec(),
+                private: false,
             },
         )
     }
@@ -14883,6 +14934,7 @@ mod trailing_slash_directory_leaf_tests {
         let open_writes = |path: &[u8]| {
             [
                 ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateNew),
+                ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateNewPrivate),
                 ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateOrTruncate),
                 ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateOrKeep),
                 ken_host::FsOpenModeV1::WriteExisting,
@@ -15075,6 +15127,7 @@ mod trailing_slash_directory_leaf_tests {
                     HostOpV1::FsCreateDirectory,
                     CanonicalRequestV1::FsCreateDirectory {
                         path: path.to_vec(),
+                        private: false,
                     },
                 ),
                 (
@@ -15094,6 +15147,7 @@ mod trailing_slash_directory_leaf_tests {
             ];
             for policy in [
                 ken_host::CreatePolicyV1::CreateNew,
+                ken_host::CreatePolicyV1::CreateNewPrivate,
                 ken_host::CreatePolicyV1::CreateOrTruncate,
                 ken_host::CreatePolicyV1::CreateOrKeep,
             ] {
@@ -15229,6 +15283,7 @@ mod trailing_slash_directory_leaf_tests {
             ken_host::FsOpenModeV1::Read,
             ken_host::FsOpenModeV1::Metadata,
             ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateNew),
+            ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateNewPrivate),
             ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateOrTruncate),
             ken_host::FsOpenModeV1::WriteCreate(ken_host::CreatePolicyV1::CreateOrKeep),
             ken_host::FsOpenModeV1::WriteExisting,

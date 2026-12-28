@@ -403,7 +403,7 @@ mod linux {
             OpenRequest::Metadata => OFlags::PATH | OFlags::NOFOLLOW,
             OpenRequest::MetadataDirectory => OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW,
             OpenRequest::ReadWrite => OFlags::RDWR | OFlags::NOFOLLOW,
-            OpenRequest::CreateNew => {
+            OpenRequest::CreateNew | OpenRequest::CreateNewPrivate => {
                 OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW
             }
             OpenRequest::CreateOrTruncate => {
@@ -418,6 +418,15 @@ mod linux {
         .union(OFlags::CLOEXEC)
     }
 
+    /// The mode of a file that the open creates, before the umask. It is an
+    /// argument of the open, so a private file is never open to anyone else.
+    fn creation_mode(request: OpenRequest) -> Mode {
+        match request {
+            OpenRequest::CreateNewPrivate => Mode::from_raw_mode(0o600),
+            _ => Mode::from_raw_mode(0o666),
+        }
+    }
+
     pub(super) fn open_at(
         parent: &Handle,
         leaf: &PathComponent,
@@ -427,7 +436,7 @@ mod linux {
             &*parent.0,
             leaf.as_bytes(),
             open_flags(request),
-            Mode::from_raw_mode(0o666),
+            creation_mode(request),
         )
         .map(Handle::from)
         .map_err(io::Error::from)
@@ -476,7 +485,7 @@ mod linux {
             &*parent.0,
             leaf.as_bytes(),
             open_flags(request),
-            Mode::from_raw_mode(0o666),
+            creation_mode(request),
         )
         .map(|fd| ResourceHandle(fd.into()))
         .map_err(io::Error::from)
@@ -796,9 +805,17 @@ mod linux {
         error.raw_os_error() == Some(rustix::io::Errno::NOENT.raw_os_error())
     }
 
-    pub(super) fn create_directory(parent: &Handle, leaf: &PathComponent) -> io::Result<()> {
-        fs::mkdirat(&*parent.0, leaf.as_bytes(), Mode::from_raw_mode(0o777))
-            .map_err(io::Error::from)
+    pub(super) fn create_directory(
+        parent: &Handle,
+        leaf: &PathComponent,
+        private: bool,
+    ) -> io::Result<()> {
+        let mode = if private {
+            Mode::from_raw_mode(0o700)
+        } else {
+            Mode::from_raw_mode(0o777)
+        };
+        fs::mkdirat(&*parent.0, leaf.as_bytes(), mode).map_err(io::Error::from)
     }
 
     pub(super) fn remove(
@@ -984,6 +1001,8 @@ pub enum OpenRequest {
     MetadataDirectory,
     ReadWrite,
     CreateNew,
+    /// `CreateNew`, and the new file has the mode 0600 less the umask.
+    CreateNewPrivate,
     CreateOrTruncate,
     CreateOrKeep,
     /// Write the file that is there, and never create one. The open does not
@@ -1717,15 +1736,21 @@ pub fn change_mode(handle: &RootedHandle, mode: u16) -> HostResult<()> {
     }
 }
 
-pub fn create_directory(parent: &RootedHandle, leaf: &PathComponent) -> HostResult<()> {
+/// Makes the directory with the mode 0777, or 0700 if it is `private`, less the
+/// umask.
+pub fn create_directory(
+    parent: &RootedHandle,
+    leaf: &PathComponent,
+    private: bool,
+) -> HostResult<()> {
     assert_current_target_abi()?;
     #[cfg(target_os = "linux")]
     {
-        linux::create_directory(&parent.inner, leaf).map_err(Into::into)
+        linux::create_directory(&parent.inner, leaf, private).map_err(Into::into)
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (parent, leaf);
+        let _ = (parent, leaf, private);
         unsupported()
     }
 }
@@ -1906,6 +1931,7 @@ mod tests {
                 std::fs::create_dir(&path).expect("create directory fixture");
             }
             OpenRequest::CreateNew
+            | OpenRequest::CreateNewPrivate
             | OpenRequest::CreateOrTruncate
             | OpenRequest::CreateOrKeep
             | OpenRequest::AppendOrCreate => {}
@@ -1963,6 +1989,7 @@ mod tests {
         resource_open_cloexec_metadata_directory => MetadataDirectory,
         resource_open_cloexec_read_write => ReadWrite,
         resource_open_cloexec_create_new => CreateNew,
+        resource_open_cloexec_create_new_private => CreateNewPrivate,
         resource_open_cloexec_create_or_truncate => CreateOrTruncate,
         resource_open_cloexec_create_or_keep => CreateOrKeep,
         resource_open_cloexec_write_existing => WriteExisting,
@@ -2175,7 +2202,7 @@ mod tests {
         // trips `parse_probe`'s "duplicate probe fact". Those pre-existing gates
         // are the real first line for duplicates; this anchor is not, and does
         // not claim to be.
-        const EXPECTED_ABI_FACT_NAMES: [&str; 47] = [
+        const EXPECTED_ABI_FACT_NAMES: [&str; 49] = [
             "POINTER_WIDTH",
             "POINTER_ALIGNMENT",
             "C_CHAR_WIDTH",
@@ -2209,6 +2236,8 @@ mod tests {
             "AT_SYMLINK_NOFOLLOW",
             "MODE_FILE_CREATE",
             "MODE_DIRECTORY_CREATE",
+            "MODE_PRIVATE_FILE_CREATE",
+            "MODE_PRIVATE_DIRECTORY_CREATE",
             "SYS_OPENAT",
             "SYS_MKDIRAT",
             "SYS_UNLINKAT",
@@ -2719,7 +2748,7 @@ mod tests {
         assert!(open_at(&root, &link, OpenRequest::Read).is_err());
 
         let subdir = PathComponent::new(b"subdir").expect("subdir");
-        create_directory(&root, &subdir).expect("mkdir");
+        create_directory(&root, &subdir, false).expect("mkdir");
         let resource = open_resource_at_v1(&root, &subdir, OpenRequest::ReadDirectory)
             .expect("open empty subdirectory resource");
         assert!(matches!(read_directory_batch(&resource), Ok(DirectoryBatch::End)));

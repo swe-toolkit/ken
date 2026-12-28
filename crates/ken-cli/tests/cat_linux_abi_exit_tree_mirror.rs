@@ -151,8 +151,13 @@ impl HostHandler for ScriptedHost {
         self.posix.fs_metadata_at(handle)
     }
 
-    fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
-        self.posix.fs_create_directory_at(parent, leaf)
+    fn fs_create_directory_at(
+        &mut self,
+        parent: &Self::Handle,
+        leaf: &[u8],
+        private: bool,
+    ) -> io::Result<()> {
+        self.posix.fs_create_directory_at(parent, leaf, private)
     }
 
     fn fs_remove_file_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
@@ -424,7 +429,7 @@ fn request_paths(request: &Request) -> [Option<&[u8]>; 2] {
         | Request::FsAppendFile { path, .. }
         | Request::FsMetadata { path }
         | Request::FsOpenDirectory { path }
-        | Request::FsCreateDirectory { path }
+        | Request::FsCreateDirectory { path, .. }
         | Request::FsRemoveFile { path }
         | Request::FsRemoveDirectory { path, .. }
         | Request::FsChangeMode { path, .. }

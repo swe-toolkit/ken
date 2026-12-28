@@ -125,7 +125,12 @@ fn admitted_fs_families_retain_checked_parents_and_private_visibility() {
         ),
         (
             "CreatePolicy",
-            &["CreateNew", "CreateOrTruncate", "CreateOrKeep"],
+            &[
+                "CreateNew",
+                "CreateOrTruncate",
+                "CreateOrKeep",
+                "CreateNewPrivate",
+            ],
         ),
         (
             "ResourceError",

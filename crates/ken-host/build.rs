@@ -575,6 +575,11 @@ fn linux_raw_facts() -> Vec<(&'static str, u64)> {
             "MODE_DIRECTORY_CREATE",
             (general::S_IRWXU | general::S_IRWXG | general::S_IRWXO).into(),
         ),
+        (
+            "MODE_PRIVATE_FILE_CREATE",
+            (general::S_IRUSR | general::S_IWUSR).into(),
+        ),
+        ("MODE_PRIVATE_DIRECTORY_CREATE", general::S_IRWXU.into()),
         ("SYS_OPENAT", general::__NR_openat.into()),
         ("SYS_MKDIRAT", general::__NR_mkdirat.into()),
         ("SYS_UNLINKAT", general::__NR_unlinkat.into()),

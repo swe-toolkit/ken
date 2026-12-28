@@ -112,7 +112,7 @@ data ShadowIoErrors = NotFound | PermissionDenied | CapabilityDenied | BrokenPip
 data ShadowResource = ResourceKindMismatch | BufferLimit | AllocationFailed | InvalidOffset | InvalidBounds | NoProgress | MappingLimit
 data ShadowResourceOpen = ResourceRead | ResourceMetadata | ResourceWriteCreate | ResourceWriteExisting
 data ShadowMappingProtection = ReadOnly | ReadWrite
-data ShadowCreatePolicy = CreateNew | CreateOrTruncate | CreateOrKeep
+data ShadowCreatePolicy = CreateNew | CreateOrTruncate | CreateOrKeep | CreateNewPrivate
 data ShadowProgress = ReadSome | ReadEof | Wrote
 data ShadowFileOps =
   MkFileError | OpReadFile | OpWriteFile | OpChangeMode | OpAppendFile | OpMetadata | OpRename |
@@ -180,6 +180,7 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowCreatePolicy", "CreateNew"),
     ("ShadowCreatePolicy", "CreateOrTruncate"),
     ("ShadowCreatePolicy", "CreateOrKeep"),
+    ("ShadowCreatePolicy", "CreateNewPrivate"),
     ("ShadowProgress", "ReadSome"),
     ("ShadowProgress", "ReadEof"),
     ("ShadowProgress", "Wrote"),
