@@ -1,0 +1,2 @@
+crates/ken-cli/tests/rt_native_library_emit.rs	spec/40-runtime/49-library-artifact-contract.md	-
+crates/ken-elaborator/src/compiler_driver/native_library.rs	spec/40-runtime/49-library-artifact-contract.md	-

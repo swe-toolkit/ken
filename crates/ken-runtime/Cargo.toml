@@ -61,6 +61,9 @@ cranelift-jit = "0.113.1"
 cranelift-module = "0.113.1"
 cranelift-native = "0.113.1"
 cranelift-object = "0.113.1"
+# Reads a library archive back; `cranelift-object` enables no archive reader. A
+# member of an archive stands at an even offset only, hence `unaligned`.
+object = { version = "0.36", default-features = false, features = ["read_core", "archive", "elf", "std", "unaligned"] }
 unicode-normalization = "0.1"
 
 [dev-dependencies]

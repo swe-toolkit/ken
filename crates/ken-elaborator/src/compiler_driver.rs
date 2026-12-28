@@ -32,10 +32,15 @@ use crate::{ElabEnv, ElabError, ElabResult};
 mod bracket_regions;
 #[cfg(test)]
 mod closure_index_tests;
+mod native_library;
 #[cfg(test)]
 mod px10_plan_census_tests;
 use bracket_regions::collect_normalized_bracket_regions;
 pub use bracket_regions::NormalizedBracketRegion;
+pub use native_library::{
+    build_native_library, elaborate_library_sources, NativeLibraryBuildOutput,
+    NativeLibraryCompanion, NativeLibraryExport,
+};
 
 const PRODUCER: &str = "ken-elaborator:compiler-driver:nc10";
 const KERNEL_REF: &str = "ken-kernel:current";
@@ -312,6 +317,9 @@ pub enum NativeProgramBuildError {
     Erasure(crate::erasure::ErasureError),
     Packaging(ken_runtime::ObjectLinkerPackagingError),
     Unavailable(UnavailableLane),
+    /// A library export that the profile of `49-library-artifact-contract.md`
+    /// does not admit.
+    LibraryExport { name: String, reason: String },
 }
 
 impl fmt::Display for NativeProgramBuildError {
@@ -322,6 +330,7 @@ impl fmt::Display for NativeProgramBuildError {
             Self::Erasure(error) => error.fmt(f),
             Self::Packaging(error) => error.fmt(f),
             Self::Unavailable(lane) => write!(f, "{}: {}", lane.lane, lane.reason),
+            Self::LibraryExport { name, reason } => write!(f, "library export {name}: {reason}"),
         }
     }
 }
@@ -2789,7 +2798,20 @@ pub fn prepare_native_target_sources(
         )
         .map_err(NativeProgramBuildError::Erasure)?;
 
-    let mut planned_package = output.package;
+    embed_oriented_plan(manifest, output.package, &oriented_plan, &mut runtime_program)?;
+    Ok(NativeTargetPreparationV1 {
+        runtime_program: Box::new(runtime_program),
+    })
+}
+
+/// Give a runtime program the plan of its own erasure, in the metadata where
+/// native lowering looks for it.
+fn embed_oriented_plan(
+    manifest: &CompilerManifest,
+    mut planned_package: CheckedCorePackage,
+    oriented_plan: &ken_runtime::OrientedSubcontinuationPlanV1,
+    runtime_program: &mut ken_runtime::RuntimeProgram,
+) -> Result<(), NativeProgramBuildError> {
     let oriented_plan_symbol = StableSymbol::new(
         SymbolNamespace::Metadata,
         vec![
@@ -2823,9 +2845,7 @@ pub fn prepare_native_target_sources(
         .iter()
         .map(|(symbol, bytes)| (symbol.to_string(), bytes.clone()))
         .collect();
-    Ok(NativeTargetPreparationV1 {
-        runtime_program: Box::new(runtime_program),
-    })
+    Ok(())
 }
 
 /// Compile one exact checked Program I `main` through lowering and linked
@@ -3132,303 +3152,29 @@ fn prepare_native_program_from_elaborated(
             .map_err(CompilerDriverError::from)
             .map_err(NativeProgramBuildError::Driver)?;
     }
-    let selector = TargetSelector::StableSymbol {
-        package_identity: package.header.package_identity.clone(),
-        symbol: plan.main.clone(),
-        kind: CompilerTargetKind::Executable,
-    };
-    let mut selected =
-        select_targets(&manifest, &package, selector).map_err(NativeProgramBuildError::Driver)?;
-    for target in &mut selected {
-        target
-            .lanes
-            .retain(|lane| lane.lane != "runtime_lowering_unavailable");
-    }
-    let closures =
-        build_target_closures(&package, &selected).map_err(NativeProgramBuildError::Driver)?;
-    let mut closure = closures
-        .into_iter()
-        .next()
-        .expect("one exact checked-main selector produces one closure");
-    let recursive_members = package
-        .artifact
-        .semantic
-        .recursion_metadata
-        .values()
-        .flat_map(|metadata| metadata.group_members.iter())
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    let reachable_recursive = closure
-        .reachable_declarations
-        .iter()
-        .filter(|symbol| recursive_members.contains(*symbol))
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    // A recursive type former (a declaration whose type ends in a sort, such
-    // as `list_elem : (a : Type) → a → List a → Omega`) computes a type, never
-    // a runtime value. It stays a normalization barrier below but is not an
-    // executable declaration: its body has no runtime lowering, and the
-    // closure is restricted to the executable set.
-    let type_formers = reachable_recursive
-        .iter()
-        .filter(|symbol| {
-            symbols
-                .iter()
-                .find_map(|(id, candidate)| (candidate == *symbol).then_some(*id))
-                .and_then(|id| env.env.lookup(id))
-                .is_some_and(|decl| match decl {
-                    Decl::Transparent { ty, .. } => codomain_is_sort(&env.env, ty),
-                    _ => false,
-                })
-        })
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    let mut executable_declarations = reachable_recursive
-        .difference(&type_formers)
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    executable_declarations.insert(plan.main.clone());
-    let reachable_ids = symbols
-        .iter()
-        .filter(|(_, symbol)| closure.reachable_declarations.contains(*symbol))
-        .map(|(id, _)| *id)
-        .collect::<BTreeSet<_>>();
-
-    // Normalize only after replacing every selected SCT-admitted recursive
-    // member, and every kept function, with an opaque barrier in a private
-    // compiler environment. The other acyclic helpers still deforest, while
-    // recursive edges remain exact declaration references and therefore cannot
-    // unfold without bound.
-    let mut barrier_ids = Vec::with_capacity(reachable_recursive.len());
-    for symbol in &reachable_recursive {
-        let id = symbols
-            .iter()
-            .find_map(|(id, candidate)| (candidate == symbol).then_some(*id))
-            .ok_or_else(|| {
-                NativeProgramBuildError::Driver(CompilerDriverError::MissingStableSymbol {
-                    id: checked.main,
-                })
-            })?;
-        if !matches!(env.env.lookup(id), Some(Decl::Transparent { .. }))
-            || !env.env.is_recursive_transparent(id)
-        {
-            return Err(NativeProgramBuildError::Driver(
-                CompilerDriverError::MissingClosureMetadata {
-                    section: "transparent recursive declaration",
-                    symbol: symbol.clone(),
-                },
-            ));
-        }
-        barrier_ids.push(id);
-    }
-    // The normalizer unfolds from the whole checked environment, including
-    // declarations reached only through erased positions (a match motive, a
-    // type argument) that runtime reachability does not walk. Every recursive
-    // transparent declaration is therefore a barrier, not only the reachable
-    // ones; executable selection above stays reachability-keyed.
-    for decl in env.env.decls() {
-        if let Decl::Transparent { id, .. } = decl {
-            if env.env.is_recursive_transparent(*id) && !barrier_ids.contains(id) {
-                barrier_ids.push(*id);
-            }
-        }
-    }
-    // Read membership from the checked environment, not the barrier view.
-    let type_level = native_body_type_level_folds(&env.env);
-    let (kept_functions, normalization_env) = crate::omega_erasure::kept_functions(
-        &env.env,
-        barrier_ids,
-        &reachable_ids,
-        checked.main,
-        &[env.numeric_env.int_id, env.numeric_env.uint8_id, env.bytes_env.bytes_id],
-        &[env.numeric_env.float_id, env.numeric_env.float32_id],
-        &type_level,
-    )
-    .map_err(|_| {
-        NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
-            section: "transparent recursive declaration",
-            symbol: reachable_recursive
-                .iter()
-                .next()
-                .cloned()
-                .unwrap_or_else(|| plan.main.clone()),
-        })
-    })?;
-    let mut normalized = package.clone();
-    let kept = kept_functions.ids().map(|id| symbols[id].clone()).collect::<Vec<_>>();
-    add_kept_function_metadata(&package_name, &kept, &mut normalized.artifact.semantic);
-    executable_declarations.extend(kept);
-    closure.reachable_declarations = executable_declarations.clone();
-    closure.report.reachable_declarations = executable_declarations.clone();
-    // A body version owns only the plan written with it. Drop the original
-    // version's plans for rewritten declarations: a skipped write must refuse
-    // as missing, never consume a stale plan keyed to old preorder positions.
-    // This is the only body-positional semantic field, and no declaration is
-    // rewritten between the writer below and native erasure.
-    for symbol in &executable_declarations {
-        normalized
-            .artifact
-            .semantic
-            .omega_erasure_plans
-            .remove(symbol);
-    }
-    let mut normalized_bodies = BTreeMap::new();
-    let mut bracket_regions = Vec::new();
-    let ok_method = normalization_env
-        .inductive(env.prelude_env.result_id)
-        .and_then(|result| {
-            result
-                .constructors
-                .iter()
-                .position(|ctor| ctor.id == env.prelude_env.ok_id)
-        })
-        .ok_or_else(|| {
-            NativeProgramBuildError::Driver(CompilerDriverError::MissingStableSymbol {
-                id: env.prelude_env.ok_id,
-            })
-        })?;
-    let [completed, would_block] = env.prelude_env.px12_nonblocking_ids;
-    let nonblocking_id = normalization_env.constructor(completed).and_then(|(family, method)| {
-        (method == 0 && family.constructors.len() == 2 && family.constructors[1].id == would_block)
-            .then_some(family.id)
-    });
-    let bodies: Vec<_> = env
-        .env
-        .decls()
-        .filter_map(|decl| match decl {
-            Decl::Transparent { id, body, .. } => symbols
-                .get(id)
-                .is_some_and(|symbol| executable_declarations.contains(symbol))
-                .then_some((*id, body)),
-            _ => None,
-        })
-        .collect();
-    let mut work = crate::omega_erasure::KeptWork::of(
-        &env.env,
-        &normalization_env,
-        &bodies,
-        &type_level,
-        env.prelude_env.itree_id,
-    )
-    .with_kept_functions(kept_functions);
-    // Recursive barriers give this normalization its own immutable environment.
-    let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
-    // The view decides what unfolds; the checked environment decides what is
-    // well typed. A normalized body is therefore planned in the latter.
-    let mut plan_omega_memo = crate::omega_erasure::ClassifyMemo::new();
-    for symbol in &executable_declarations {
-        let id = symbols
-            .iter()
-            .find_map(|(id, candidate)| (candidate == symbol).then_some(*id))
-            .ok_or_else(|| {
-                NativeProgramBuildError::Driver(CompilerDriverError::MissingStableSymbol {
-                    id: checked.main,
-                })
-            })?;
-        let declaration = env.env.lookup(id).ok_or_else(|| {
-            NativeProgramBuildError::Driver(CompilerDriverError::MissingStableSymbol { id })
-        })?;
-        let Decl::Transparent {
-            id,
-            level_params,
-            ty,
-            body,
-        } = declaration
-        else {
-            return Err(NativeProgramBuildError::Driver(
-                CompilerDriverError::MissingClosureMetadata {
-                    section: "transparent executable declaration",
-                    symbol: symbol.clone(),
-                },
-            ));
-        };
-        work.enter_definition(*id);
-        let normalized_body = crate::omega_erasure::normalize_runtime_body(
-            &normalization_env,
-            &env.env,
-            &mut ken_kernel::Context::new(),
-            body,
-            &type_level,
-            &work,
-            &mut normalized_omega_memo,
-        );
-        // Extract only from the actual normalized body, before rewriting its
-        // checked declaration or erasing it. A group is keyed by the Ok
-        // resource binder. The current linear bind has one static finalizer
-        // per binder even when its body has several dynamic Ret leaves.
-        bracket_regions.extend(
-            collect_normalized_bracket_regions(
-                symbol,
-                &normalized_body,
-                &env.prelude_env,
-                &symbols,
-                env.prelude_env.resource_id,
-                ok_method,
-                nonblocking_id,
-            )
-            .map_err(NativeProgramBuildError::Driver)?,
-        );
-        normalized_bodies.insert(symbol.clone(), normalized_body.clone());
-        let normalized_declaration = Decl::Transparent {
-            id: *id,
-            level_params: level_params.clone(),
-            ty: ty.clone(),
-            body: normalized_body,
-        };
-        let Decl::Transparent { ty, body, .. } = &normalized_declaration else {
-            unreachable!("normalized executable declaration remains transparent")
-        };
-        write_checked_transparent_declaration(
-            &mut normalized.artifact.semantic,
-            symbol,
-            &normalized_declaration,
-            body,
-            ty,
-            &env.env,
-            &symbol_table,
-            &mut plan_omega_memo,
-            |_| CompilerDriverError::MissingStableSymbol { id: *id },
-        )
-        .map_err(NativeProgramBuildError::Driver)?;
-    }
-    let normalized_host_package =
-        emit_checked_core_package(normalized.header.clone(), normalized.artifact.clone())
-            .map_err(CompilerDriverError::from)
-            .map_err(NativeProgramBuildError::Driver)?;
-    // One closure owns everything below: templates, bracket regions and
-    // lowering. It must be the closure of the normalized bodies, or a body
-    // that is never lowered leaves its templates and regions unbound.
-    let called = called_after_normalization(
-        &normalized_host_package,
-        &body_view_selection_for_closure(&normalized_host_package, &closure),
-        &plan.main,
-    )
-    .map_err(NativeProgramBuildError::Driver)?;
-    normalized_bodies.retain(|symbol, _| called.contains(symbol));
-    bracket_regions.retain(|region| called.contains(&region.owner));
-    closure.report.reachable_declarations = called.clone();
-    closure.reachable_declarations = called;
-    let recursive_invocation_templates = checked_recursive_invocation_templates(
-        &normalization_env,
-        &env.env,
+    let NormalizedNativeClosure {
+        package: normalized_host_package,
+        closure,
+        selected,
+        bracket_regions,
+        recursive_invocation_templates,
+        computational_ih_slot_templates,
+        computational_ih_call_templates,
+        #[cfg(test)]
+        body_views: normalized_body_view_selection,
+    } = normalize_native_closure(
+        &manifest,
+        &env,
+        &package,
         &symbols,
         &symbol_table,
-        &normalized_host_package.artifact.semantic.recursion_metadata,
-        &normalized_bodies,
-    )
-    .map_err(NativeProgramBuildError::Driver)?;
-    let normalized_body_view_selection =
-        body_view_selection_for_closure(&normalized_host_package, &closure);
-    let (computational_ih_slot_templates, computational_ih_call_templates) =
-        checked_computational_ih_templates(
-            &normalization_env,
-            &symbols,
-            &symbol_table,
-            &normalized_host_package,
-            &normalized_body_view_selection,
-            &normalized_bodies,
-        )
-        .map_err(NativeProgramBuildError::Driver)?;
+        NativeRoot {
+            id: checked.main,
+            symbol: plan.main.clone(),
+            kind: CompilerTargetKind::Executable,
+            body: None,
+        },
+    )?;
     let join_answer_symbols = crate::erasure::CheckedJoinAnswerSymbols {
         int: symbols
             .get(&env.numeric_env.int_id)
@@ -3575,6 +3321,30 @@ fn prepare_native_program_from_elaborated(
         crate::erasure::erase_checked_core_package_for_target(&package, executable_closure.iter())
             .map_err(NativeProgramBuildError::Erasure)?
     };
+    retain_trust_of_declarations(&mut runtime_program);
+    #[cfg(test)]
+    let normalized_host_view = (Box::new(normalized_host_package), normalized_body_view_selection);
+    Ok(NativeProgramPreparationV1 {
+        #[cfg(test)]
+        normalized_host_view,
+        package: Box::new(package),
+        plan: Box::new(plan),
+        plan_bytes: plan_bytes_retained,
+        plan_transport_hash,
+        host_spine: Box::new(host_spine),
+        closure: Box::new(closure),
+        executable_closure,
+        executable_entrypoint: Box::new(executable_entrypoint),
+        runtime_program: Box::new(runtime_program),
+        selected,
+        open_obligation_reports,
+        bracket_regions,
+        resolution_report,
+    })
+}
+
+/// A runtime program answers only for what its own declarations assume.
+fn retain_trust_of_declarations(runtime_program: &mut ken_runtime::RuntimeProgram) {
     let runtime_targets = runtime_program
         .declarations
         .iter()
@@ -3595,24 +3365,358 @@ fn prepare_native_program_from_elaborated(
         .metadata
         .trusted_base_delta
         .retain(|symbol, _| runtime_targets.contains(symbol));
+}
+
+/// The declaration that a native build starts from.
+struct NativeRoot {
+    id: GlobalId,
+    symbol: StableSymbol,
+    kind: CompilerTargetKind,
+    /// Compiled instead of the checked body: a library export in its eta-long form.
+    body: Option<Term>,
+}
+
+impl NativeRoot {
+    fn body_of<'a>(&'a self, id: GlobalId, checked: &'a Term) -> &'a Term {
+        match &self.body {
+            Some(body) if id == self.id => body,
+            _ => checked,
+        }
+    }
+}
+
+/// What a native root calls, with normalized bodies and their templates. One
+/// closure owns all of it.
+struct NormalizedNativeClosure {
+    package: CheckedCorePackage,
+    closure: TargetClosure,
+    selected: Vec<SelectedTargetReport>,
+    bracket_regions: Vec<NormalizedBracketRegion>,
+    recursive_invocation_templates: Vec<crate::erasure::CheckedRecursiveInvocationSeed>,
+    computational_ih_slot_templates: Vec<crate::erasure::CheckedComputationalIHSlotSeed>,
+    computational_ih_call_templates: Vec<crate::erasure::CheckedComputationalIHCallSeed>,
     #[cfg(test)]
-    let normalized_host_view = (Box::new(normalized_host_package), normalized_body_view_selection);
-    Ok(NativeProgramPreparationV1 {
-        #[cfg(test)]
-        normalized_host_view,
-        package: Box::new(package),
-        plan: Box::new(plan),
-        plan_bytes: plan_bytes_retained,
-        plan_transport_hash,
-        host_spine: Box::new(host_spine),
-        closure: Box::new(closure),
-        executable_closure,
-        executable_entrypoint: Box::new(executable_entrypoint),
-        runtime_program: Box::new(runtime_program),
+    body_views: CheckedCoreBodyViewSelection,
+}
+
+/// The step between the checked package and erasure that a program's `main` and
+/// a library's export share.
+fn normalize_native_closure(
+    manifest: &CompilerManifest,
+    env: &ElabEnv,
+    package: &CheckedCorePackage,
+    symbols: &BTreeMap<GlobalId, StableSymbol>,
+    symbol_table: &StableSymbolTable,
+    root: NativeRoot,
+) -> Result<NormalizedNativeClosure, NativeProgramBuildError> {
+    let selector = TargetSelector::StableSymbol {
+        package_identity: package.header.package_identity.clone(),
+        symbol: root.symbol.clone(),
+        kind: root.kind.clone(),
+    };
+    let mut selected =
+        select_targets(manifest, package, selector).map_err(NativeProgramBuildError::Driver)?;
+    for target in &mut selected {
+        target
+            .lanes
+            .retain(|lane| lane.lane != "runtime_lowering_unavailable");
+    }
+    let closures =
+        build_target_closures(package, &selected).map_err(NativeProgramBuildError::Driver)?;
+    let mut closure = closures
+        .into_iter()
+        .next()
+        .expect("one exact root selector produces one closure");
+    let recursive_members = package
+        .artifact
+        .semantic
+        .recursion_metadata
+        .values()
+        .flat_map(|metadata| metadata.group_members.iter())
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let reachable_recursive = closure
+        .reachable_declarations
+        .iter()
+        .filter(|symbol| recursive_members.contains(*symbol))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    // A recursive type former (a declaration whose type ends in a sort, such
+    // as `list_elem : (a : Type) → a → List a → Omega`) computes a type, never
+    // a runtime value. It stays a normalization barrier below but is not an
+    // executable declaration: its body has no runtime lowering, and the
+    // closure is restricted to the executable set.
+    let type_formers = reachable_recursive
+        .iter()
+        .filter(|symbol| {
+            symbols
+                .iter()
+                .find_map(|(id, candidate)| (candidate == *symbol).then_some(*id))
+                .and_then(|id| env.env.lookup(id))
+                .is_some_and(|decl| match decl {
+                    Decl::Transparent { ty, .. } => codomain_is_sort(&env.env, ty),
+                    _ => false,
+                })
+        })
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut executable_declarations = reachable_recursive
+        .difference(&type_formers)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    executable_declarations.insert(root.symbol.clone());
+    let reachable_ids = symbols
+        .iter()
+        .filter(|(_, symbol)| closure.reachable_declarations.contains(*symbol))
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>();
+
+    // Normalize only after replacing every selected SCT-admitted recursive
+    // member, and every kept function, with an opaque barrier in a private
+    // compiler environment. The other acyclic helpers still deforest, while
+    // recursive edges remain exact declaration references and therefore cannot
+    // unfold without bound.
+    let mut barrier_ids = Vec::with_capacity(reachable_recursive.len());
+    for symbol in &reachable_recursive {
+        let id = symbols
+            .iter()
+            .find_map(|(id, candidate)| (candidate == symbol).then_some(*id))
+            .ok_or_else(|| {
+                NativeProgramBuildError::Driver(CompilerDriverError::MissingStableSymbol {
+                    id: root.id,
+                })
+            })?;
+        if !matches!(env.env.lookup(id), Some(Decl::Transparent { .. }))
+            || !env.env.is_recursive_transparent(id)
+        {
+            return Err(NativeProgramBuildError::Driver(
+                CompilerDriverError::MissingClosureMetadata {
+                    section: "transparent recursive declaration",
+                    symbol: symbol.clone(),
+                },
+            ));
+        }
+        barrier_ids.push(id);
+    }
+    // The normalizer unfolds from the whole checked environment, including
+    // declarations reached only through erased positions (a match motive, a
+    // type argument) that runtime reachability does not walk. Every recursive
+    // transparent declaration is therefore a barrier, not only the reachable
+    // ones; executable selection above stays reachability-keyed.
+    for decl in env.env.decls() {
+        if let Decl::Transparent { id, .. } = decl {
+            if env.env.is_recursive_transparent(*id) && !barrier_ids.contains(id) {
+                barrier_ids.push(*id);
+            }
+        }
+    }
+    // Read membership from the checked environment, not the barrier view.
+    let type_level = native_body_type_level_folds(&env.env);
+    let (kept_functions, normalization_env) = crate::omega_erasure::kept_functions(
+        &env.env,
+        barrier_ids,
+        &reachable_ids,
+        root.id,
+        &[env.numeric_env.int_id, env.numeric_env.uint8_id, env.bytes_env.bytes_id],
+        &[env.numeric_env.float_id, env.numeric_env.float32_id],
+        &type_level,
+    )
+    .map_err(|_| {
+        NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
+            section: "transparent recursive declaration",
+            symbol: reachable_recursive
+                .iter()
+                .next()
+                .cloned()
+                .unwrap_or_else(|| root.symbol.clone()),
+        })
+    })?;
+    let mut normalized = package.clone();
+    let kept = kept_functions.ids().map(|id| symbols[id].clone()).collect::<Vec<_>>();
+    add_kept_function_metadata(&manifest.package_name, &kept, &mut normalized.artifact.semantic);
+    executable_declarations.extend(kept);
+    closure.reachable_declarations = executable_declarations.clone();
+    closure.report.reachable_declarations = executable_declarations.clone();
+    // A body version owns only the plan written with it. Drop the original
+    // version's plans for rewritten declarations: a skipped write must refuse
+    // as missing, never consume a stale plan keyed to old preorder positions.
+    // This is the only body-positional semantic field, and no declaration is
+    // rewritten between the writer below and native erasure.
+    for symbol in &executable_declarations {
+        normalized
+            .artifact
+            .semantic
+            .omega_erasure_plans
+            .remove(symbol);
+    }
+    let mut normalized_bodies = BTreeMap::new();
+    let mut bracket_regions = Vec::new();
+    let ok_method = normalization_env
+        .inductive(env.prelude_env.result_id)
+        .and_then(|result| {
+            result
+                .constructors
+                .iter()
+                .position(|ctor| ctor.id == env.prelude_env.ok_id)
+        })
+        .ok_or_else(|| {
+            NativeProgramBuildError::Driver(CompilerDriverError::MissingStableSymbol {
+                id: env.prelude_env.ok_id,
+            })
+        })?;
+    let [completed, would_block] = env.prelude_env.px12_nonblocking_ids;
+    let nonblocking_id = normalization_env.constructor(completed).and_then(|(family, method)| {
+        (method == 0 && family.constructors.len() == 2 && family.constructors[1].id == would_block)
+            .then_some(family.id)
+    });
+    let bodies: Vec<_> = env
+        .env
+        .decls()
+        .filter_map(|decl| match decl {
+            Decl::Transparent { id, body, .. } => symbols
+                .get(id)
+                .is_some_and(|symbol| executable_declarations.contains(symbol))
+                .then_some((*id, root.body_of(*id, body))),
+            _ => None,
+        })
+        .collect();
+    let mut work = crate::omega_erasure::KeptWork::of(
+        &env.env,
+        &normalization_env,
+        &bodies,
+        &type_level,
+        env.prelude_env.itree_id,
+    )
+    .with_kept_functions(kept_functions);
+    // Recursive barriers give this normalization its own immutable environment.
+    let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
+    // The view decides what unfolds; the checked environment decides what is
+    // well typed. A normalized body is therefore planned in the latter.
+    let mut plan_omega_memo = crate::omega_erasure::ClassifyMemo::new();
+    for symbol in &executable_declarations {
+        let id = symbols
+            .iter()
+            .find_map(|(id, candidate)| (candidate == symbol).then_some(*id))
+            .ok_or_else(|| {
+                NativeProgramBuildError::Driver(CompilerDriverError::MissingStableSymbol {
+                    id: root.id,
+                })
+            })?;
+        let declaration = env.env.lookup(id).ok_or_else(|| {
+            NativeProgramBuildError::Driver(CompilerDriverError::MissingStableSymbol { id })
+        })?;
+        let Decl::Transparent {
+            id,
+            level_params,
+            ty,
+            body,
+        } = declaration
+        else {
+            return Err(NativeProgramBuildError::Driver(
+                CompilerDriverError::MissingClosureMetadata {
+                    section: "transparent executable declaration",
+                    symbol: symbol.clone(),
+                },
+            ));
+        };
+        let body = root.body_of(*id, body);
+        work.enter_definition(*id);
+        let normalized_body = crate::omega_erasure::normalize_runtime_body(
+            &normalization_env,
+            &env.env,
+            &mut ken_kernel::Context::new(),
+            body,
+            &type_level,
+            &work,
+            &mut normalized_omega_memo,
+        );
+        // Extract only from the actual normalized body, before rewriting its
+        // checked declaration or erasing it. A group is keyed by the Ok
+        // resource binder. The current linear bind has one static finalizer
+        // per binder even when its body has several dynamic Ret leaves.
+        bracket_regions.extend(
+            collect_normalized_bracket_regions(
+                symbol,
+                &normalized_body,
+                &env.prelude_env,
+                symbols,
+                env.prelude_env.resource_id,
+                ok_method,
+                nonblocking_id,
+            )
+            .map_err(NativeProgramBuildError::Driver)?,
+        );
+        normalized_bodies.insert(symbol.clone(), normalized_body.clone());
+        let normalized_declaration = Decl::Transparent {
+            id: *id,
+            level_params: level_params.clone(),
+            ty: ty.clone(),
+            body: normalized_body,
+        };
+        let Decl::Transparent { ty, body, .. } = &normalized_declaration else {
+            unreachable!("normalized executable declaration remains transparent")
+        };
+        write_checked_transparent_declaration(
+            &mut normalized.artifact.semantic,
+            symbol,
+            &normalized_declaration,
+            body,
+            ty,
+            &env.env,
+            symbol_table,
+            &mut plan_omega_memo,
+            |_| CompilerDriverError::MissingStableSymbol { id: *id },
+        )
+        .map_err(NativeProgramBuildError::Driver)?;
+    }
+    let normalized_host_package =
+        emit_checked_core_package(normalized.header.clone(), normalized.artifact.clone())
+            .map_err(CompilerDriverError::from)
+            .map_err(NativeProgramBuildError::Driver)?;
+    // One closure owns everything below: templates, bracket regions and
+    // lowering. It must be the closure of the normalized bodies, or a body
+    // that is never lowered leaves its templates and regions unbound.
+    let called = called_after_normalization(
+        &normalized_host_package,
+        &body_view_selection_for_closure(&normalized_host_package, &closure),
+        &root.symbol,
+    )
+    .map_err(NativeProgramBuildError::Driver)?;
+    normalized_bodies.retain(|symbol, _| called.contains(symbol));
+    bracket_regions.retain(|region| called.contains(&region.owner));
+    closure.report.reachable_declarations = called.clone();
+    closure.reachable_declarations = called;
+    let recursive_invocation_templates = checked_recursive_invocation_templates(
+        &normalization_env,
+        &env.env,
+        symbols,
+        symbol_table,
+        &normalized_host_package.artifact.semantic.recursion_metadata,
+        &normalized_bodies,
+    )
+    .map_err(NativeProgramBuildError::Driver)?;
+    let normalized_body_view_selection =
+        body_view_selection_for_closure(&normalized_host_package, &closure);
+    let (computational_ih_slot_templates, computational_ih_call_templates) =
+        checked_computational_ih_templates(
+            &normalization_env,
+            symbols,
+            symbol_table,
+            &normalized_host_package,
+            &normalized_body_view_selection,
+            &normalized_bodies,
+        )
+        .map_err(NativeProgramBuildError::Driver)?;
+    Ok(NormalizedNativeClosure {
+        package: normalized_host_package,
+        closure,
         selected,
-        open_obligation_reports,
         bracket_regions,
-        resolution_report,
+        recursive_invocation_templates,
+        computational_ih_slot_templates,
+        computational_ih_call_templates,
+        #[cfg(test)]
+        body_views: normalized_body_view_selection,
     })
 }
 

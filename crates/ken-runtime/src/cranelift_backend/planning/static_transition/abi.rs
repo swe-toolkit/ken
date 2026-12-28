@@ -423,6 +423,8 @@ impl AbiUnitDefinition {
 pub(in crate::cranelift_backend) enum AbiRootIngress {
     Value,
     Process,
+    /// The arguments of a library export: ordinary carrier words.
+    Arguments(u32),
 }
 
 /// The closed source-valued ingress admitted by one scheduling entry.
@@ -430,6 +432,8 @@ pub(in crate::cranelift_backend) enum AbiRootIngress {
 pub(in crate::cranelift_backend) enum AbiSchedulingIngress {
     Empty,
     ProcessPair,
+    /// So many carrier words, in argument order.
+    Arguments(u32),
 }
 
 /// Role identity for the two process-root parameters.
@@ -2086,6 +2090,7 @@ fn unit_definitions(
                     match root_ingress {
                         AbiRootIngress::Value => AbiSchedulingIngress::Empty,
                         AbiRootIngress::Process => AbiSchedulingIngress::ProcessPair,
+                        AbiRootIngress::Arguments(count) => AbiSchedulingIngress::Arguments(count),
                     }
                 } else {
                     AbiSchedulingIngress::Empty
@@ -2181,6 +2186,7 @@ fn declared_arity(
         AbiUnitDefinition::SchedulingEntry { ingress } => {
             return Ok(match ingress {
                 AbiSchedulingIngress::Empty => (0, 0),
+                AbiSchedulingIngress::Arguments(count) => (count, 0),
                 AbiSchedulingIngress::ProcessPair => (
                     u32::try_from(AbiProcessParameter::ALL.len())
                         .map_err(|_| planner_capacity_error("process ingress arity exhausted"))?,

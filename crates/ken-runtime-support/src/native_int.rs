@@ -155,25 +155,25 @@ pub struct NativeIntV1 {
 }
 
 #[repr(C)]
-struct NativeBigEntryV1 {
-    next: *mut NativeBigEntryV1,
-    slot: u64,
-    sign: u64,
-    len: u64,
-    limbs: [u64; 0],
+pub(crate) struct NativeBigEntryV1 {
+    pub(crate) next: *mut NativeBigEntryV1,
+    pub(crate) slot: u64,
+    pub(crate) sign: u64,
+    pub(crate) len: u64,
+    pub(crate) limbs: [u64; 0],
 }
 
 /// C-compatible invocation header shared by every generated execution lane.
 #[repr(C)]
 pub struct NativeIntArenaV1 {
-    head: *mut NativeBigEntryV1,
-    next_slot: u64,
-    final_tag: u64,
-    final_payload: u64,
-    final_sign: u64,
-    final_len: u64,
-    final_limbs: *const u64,
-    final_small: u64,
+    pub(crate) head: *mut NativeBigEntryV1,
+    pub(crate) next_slot: u64,
+    pub(crate) final_tag: u64,
+    pub(crate) final_payload: u64,
+    pub(crate) final_sign: u64,
+    pub(crate) final_len: u64,
+    pub(crate) final_limbs: *const u64,
+    pub(crate) final_small: u64,
 }
 
 impl Default for NativeIntArenaV1 {

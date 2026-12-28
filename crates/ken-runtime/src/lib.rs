@@ -14,7 +14,7 @@
 pub use ken_runtime_support::{
     activation_abi, activation_services, artifact_validation, boundary_activation,
     boundary_resource_profile, boundary_value, canonical, hash, invocation_tickets, ir,
-    loop_release, native_int, store, values,
+    library_abi, loop_release, native_int, store, values,
 };
 /// `RT-FNSPLIT-B2V` — the emitted-code half of the boundary-value ABI.
 ///
@@ -29,6 +29,7 @@ pub mod executable_entrypoint_packaging;
 mod native_effect_v1;
 pub mod native_execution_differential;
 mod native_int_clif;
+pub mod native_library;
 
 #[doc(hidden)]
 pub mod native_join_plan;
@@ -70,6 +71,7 @@ pub use native_execution_differential::*;
 pub use ken_runtime_support::native_int::*;
 #[doc(hidden)]
 pub use native_join_plan::*;
+pub use native_library::*;
 pub use native_process_authority::*;
 pub use native_process_entrypoint::*;
 pub use object_linker_packaging::*;

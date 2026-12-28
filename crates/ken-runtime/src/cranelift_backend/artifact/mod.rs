@@ -126,7 +126,7 @@ use crate::{RuntimeDeclaration, RuntimeExpr, RuntimeProgram, RuntimeValue};
 use crate::cranelift_backend::compiled::{CompiledExpr, CompiledModule};
 use crate::cranelift_backend::lowering::core::{
     compile_expr_into_module, compile_expr_into_object_module, compile_program_expr_into_module,
-    compile_program_expr_into_object_module,
+    compile_program_expr_into_object_module, RootAdapter,
 };
 use crate::cranelift_backend::planning::{
     native_join_plan_for_program, oriented_subcontinuation_plan_for_program,
@@ -257,7 +257,7 @@ fn compile_program_expr_object(
                 .map(|declaration| (declaration.symbol.as_str(), declaration))
                 .collect(),
             None,
-            false,
+            RootAdapter::Value { public_scalar: true },
             admitted.authority(),
             admitted.binder_ih_fields(),
             native_join_plan.clone(),

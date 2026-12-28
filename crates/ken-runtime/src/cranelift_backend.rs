@@ -66,7 +66,8 @@ mod test_support;
 // Re-exporting an already-exported name at its established visibility does not
 // widen it.
 pub(crate) use artifact::api::{
-    emit_bound_process_program_object_with_cranelift, emit_runtime_ir_object_with_authority,
+    emit_bound_process_program_object_with_cranelift, emit_library_export_object_with_cranelift,
+    emit_runtime_ir_object_with_authority,
     run_process_expr_with_cranelift, run_runtime_ir_report_with_authority,
 };
 // `RT-DYNAMIC-ARM-SCALAR-MERGE` `D1b-role-c1` — the synthetic compilation

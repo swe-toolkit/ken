@@ -2626,9 +2626,7 @@ impl<'a> Lowering<'a> {
             let services = self.function_local.services_pointer.ok_or_else(|| {
                 backend_module(LoweringCause::PlannerInvariant, "selected call has no published activation services".to_string())
             })?;
-            let issue = self.function_local.selected_call_issue.ok_or_else(|| {
-                backend_module(LoweringCause::PlannerInvariant, "selected call has no checked issuer helper".to_string())
-            })?;
+            let issue = self.function_local.selected_call_issue.ok_or_else(selected_call_refusal)?;
             let pointer_type = builder.func.dfg.value_type(services);
             let ticket = builder.create_sized_stack_slot(StackSlotData::new(
                 StackSlotKind::ExplicitSlot,
@@ -2666,9 +2664,7 @@ impl<'a> Lowering<'a> {
             let services = self.function_local.services_pointer.ok_or_else(|| {
                 backend_module(LoweringCause::PlannerInvariant, "selected gate has no published activation services".to_string())
             })?;
-            let consume = self.function_local.selected_call_consume.ok_or_else(|| {
-                backend_module(LoweringCause::PlannerInvariant, "selected gate has no checked consuming helper".to_string())
-            })?;
+            let consume = self.function_local.selected_call_consume.ok_or_else(selected_call_refusal)?;
             #[cfg(test)]
             let callee = if SELECTED_TICKET_GATE_MUTATION.with(std::cell::Cell::get)
                 == SelectedTicketGateMutation::WrongTarget
@@ -3779,6 +3775,15 @@ thread_local! {
     /// time): the imported `write` the selected arm calls before its member.
     static FLOW_ARM_MARKER_WRITE: std::cell::Cell<Option<cranelift_module::FuncId>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// Only a library export has no selected-call helper.
+fn selected_call_refusal() -> CraneliftBackendError {
+    unsupported(
+        LoweringCause::Fragment,
+        "SelectedCall",
+        "a library function may not choose a call at run time",
+    )
 }
 
 /// Declare (or clear) the arm marker's imported `write` for one module.

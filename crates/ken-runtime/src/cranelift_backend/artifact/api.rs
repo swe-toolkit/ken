@@ -29,7 +29,10 @@ use crate::{
 
 // Owner-named sibling imports (§10.3: `artifact::api -> artifact, planning,
 // surface`). Never through the facade.
-use crate::cranelift_backend::lowering::core::compile_program_expr_into_object_module;
+use crate::cranelift_backend::lowering::core::{
+    compile_program_expr_into_object_module, RootAdapter,
+};
+use crate::cranelift_backend::lowering::library_export::{argument_count, define_library_entry};
 use crate::cranelift_backend::planning::{
     native_join_plan_for_program, oriented_subcontinuation_plan_for_program,
 };
@@ -421,7 +424,7 @@ pub(crate) fn emit_bound_process_program_object_with_cranelift(
                 .map(|declaration| (declaration.symbol.as_str(), declaration))
                 .collect(),
             None,
-            true,
+            RootAdapter::Process,
             symbols,
             &binder_ih_fields,
             native_join_plan.clone(),
@@ -453,6 +456,59 @@ pub(crate) fn emit_bound_process_program_object_with_cranelift(
         assumptions,
         unsupported,
     })
+}
+/// One export as one object. The export is called like any other declaration, so
+/// the module differs from an executable's only above its root unit.
+pub(crate) fn emit_library_export_object_with_cranelift(
+    program: &RuntimeProgram,
+    target: &str,
+    native_name: &str,
+    shape: &crate::LibraryExportShape,
+) -> Result<Vec<u8>, CraneliftBackendError> {
+    reject_program_blockers(program)?;
+    let symbols = crate::native_authority_for_program(program).map_err(|error| {
+        unsupported(LoweringCause::Admission, "checked-role-authority", error.to_string())
+    })?;
+    let call = RuntimeExpr::Call {
+        callee: Box::new(RuntimeExpr::DeclarationRef { symbol: target.to_string() }),
+        args: (0..argument_count(shape)?).map(RuntimeExpr::Var).collect(),
+    };
+    let binder_ih_fields = crate::CheckedBinderIhFields::for_program(program);
+    let native_join_plan = native_join_plan_for_program(program)?;
+    let oriented_subcontinuation_plan = oriented_subcontinuation_plan_for_program(program)?;
+    let seed_env =
+        NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
+    let mut source_exprs = BTreeMap::new();
+    let mut compiled = compile_with_scalar_join_feedback(|forced, refused| {
+        compile_program_expr_into_object_module(
+            new_object_module(native_name)?,
+            "ken_library_export",
+            Linkage::Local,
+            &call,
+            &seed_env,
+            program
+                .declarations
+                .iter()
+                .map(|declaration| (declaration.symbol.as_str(), declaration))
+                .collect(),
+            None,
+            RootAdapter::Library(shape),
+            &symbols,
+            &binder_ih_fields,
+            native_join_plan.clone(),
+            oriented_subcontinuation_plan.clone(),
+            forced,
+            refused,
+            &mut source_exprs,
+        )
+    })?;
+    let entry = compiled.entry();
+    define_library_entry(&mut compiled.module, native_name, entry)?;
+    compiled
+        .module
+        .finish()
+        .emit()
+        .map_err(|error| backend_module(LoweringCause::Backend, error.to_string()))
 }
 fn proof_erasure_boundary_report_mismatch_lane(
     report: &KenCheckedProofErasureBoundaryReport,

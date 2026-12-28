@@ -1,0 +1,484 @@
+//! A static library for other Ken programs
+//! (`spec/40-runtime/49-library-artifact-contract.md`): an archive with one
+//! adapter for each export, and the companion file that binds it.
+//!
+//! The companion file holds the fields of section 2.2 in their order and then the
+//! 32 octets of `companion_hash`, which is the SHA-256 of all octets before it. The
+//! provider's checked package is **not** in the file, only its three identities: how
+//! the package travels is decided with the program that imports a library.
+
+use std::path::PathBuf;
+
+use ken_runtime::{LibraryExportShape, LibraryScalar};
+use sha2::{Digest, Sha256};
+
+use super::*;
+use crate::checked_core::CanonicalSink;
+
+const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
+const COMPANION_VERSION: u64 = 0;
+const COMPANION_SPEC_REF: &str = "spec/40-runtime/49-library-artifact-contract.md";
+const NAME_KIND: &str = "KenNativeLibraryExportName";
+const NAME_VERSION: u64 = 0;
+const RUNTIME_SUPPORT_ABI: &str = "ken-runtime-support-abi-v0";
+
+/// One export as the companion lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeLibraryExport {
+    pub symbol: StableSymbol,
+    pub shape: LibraryExportShape,
+    pub native_name: String,
+}
+
+/// The fields of section 2.2, without annotations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeLibraryCompanion {
+    pub package_identity: StableSymbol,
+    pub core_semantic_hash: u64,
+    pub artifact_hash: u64,
+    /// In the order of the symbols' canonical encodings.
+    pub exports: Vec<NativeLibraryExport>,
+    pub native_archive_digest: [u8; 32],
+    pub runtime_support_abi_identity: String,
+    pub target_abi_identity: [u8; 32],
+}
+
+impl NativeLibraryCompanion {
+    fn fields(&self) -> Vec<u8> {
+        let mut out = CanonicalSink::new();
+        out.str(COMPANION_KIND);
+        out.u64(COMPANION_VERSION);
+        out.str(PRODUCER);
+        out.str(COMPANION_SPEC_REF);
+        self.package_identity.encode(&mut out);
+        out.u64(self.core_semantic_hash);
+        out.u64(self.artifact_hash);
+        out.str(ken_runtime::LIBRARY_ABI_PROFILE_ID);
+        out.seq_len(self.exports.len());
+        for export in &self.exports {
+            export.symbol.encode(&mut out);
+            encode_shape(&export.shape, &mut out);
+            out.str(&export.native_name);
+        }
+        out.raw(&self.native_archive_digest);
+        out.str(&self.runtime_support_abi_identity);
+        out.raw(&self.target_abi_identity);
+        out.seq_len(ken_runtime::LIBRARY_IMPORT_SET.len());
+        for name in ken_runtime::LIBRARY_IMPORT_SET {
+            out.str(name);
+        }
+        out.seq_len(0);
+        out.finish()
+    }
+
+    /// The octets of the companion file.
+    pub fn octets(&self) -> Vec<u8> {
+        let mut octets = self.fields();
+        let hash = Sha256::digest(&octets);
+        octets.extend(hash);
+        octets
+    }
+}
+
+fn encode_shape(shape: &LibraryExportShape, out: &mut CanonicalSink) {
+    out.seq_len(shape.arguments.len());
+    for scalar in shape.arguments.iter().chain([&shape.result]) {
+        out.str(scalar.as_str());
+    }
+}
+
+/// The export's Global symbol (section 3).
+fn native_name(
+    package: &CheckedCorePackage,
+    symbol: &StableSymbol,
+    shape: &LibraryExportShape,
+) -> String {
+    let mut out = CanonicalSink::new();
+    out.str(NAME_KIND);
+    out.u64(NAME_VERSION);
+    out.str(ken_runtime::LIBRARY_ABI_PROFILE_ID);
+    package.header.package_identity.encode(&mut out);
+    out.u64(package.core_semantic_hash);
+    symbol.encode(&mut out);
+    encode_shape(shape, &mut out);
+    format!("ken_lib_v0_{}", hex(&Sha256::digest(out.finish())))
+}
+
+fn hex(octets: &[u8]) -> String {
+    octets.iter().map(|octet| format!("{octet:02x}")).collect()
+}
+
+/// Covers every layout that a library shares with the program that links it.
+fn runtime_support_abi_identity() -> String {
+    let mut out = CanonicalSink::new();
+    for (name, value) in ken_runtime::library_abi::library_abi_facts() {
+        out.str(&name);
+        out.u64(value);
+    }
+    format!(
+        "{RUNTIME_SUPPORT_ABI}:{}",
+        hex(&Sha256::digest(out.finish()))
+    )
+}
+
+#[derive(Clone, Debug)]
+pub struct NativeLibraryBuildOutput {
+    pub archive_path: PathBuf,
+    pub companion_path: PathBuf,
+    pub companion: NativeLibraryCompanion,
+    pub open_obligation_reports: Vec<String>,
+    /// Present if it was asked for.
+    pub resolution_report: Option<String>,
+}
+
+/// Elaborate the source files of a library outside a catalog.
+pub fn elaborate_library_sources(
+    sources: Vec<CompilerSource>,
+) -> Result<ElaboratedNativeProgramV1, NativeProgramBuildError> {
+    elaborate_native_program_sources(sources)
+}
+
+/// Build `lib<package>.a` and `<package>.kenlib` in `output_dir`. Each of
+/// `exports` is the name of a `pub` declaration of the source. The companion is
+/// written last, when the archive has been read back and accepted.
+pub fn build_native_library(
+    package_name: &str,
+    library: ElaboratedNativeProgramV1,
+    exports: &[String],
+    output_dir: &Path,
+    report: bool,
+) -> Result<NativeLibraryBuildOutput, NativeProgramBuildError> {
+    require_native_package_name(package_name)?;
+    let roots = library_roots(&library, exports)?;
+    let ElaboratedNativeProgramV1 {
+        env,
+        sources,
+        declarations,
+        examples,
+        example_ids,
+        selection: _,
+    } = library;
+    let resolution_report = report
+        .then(|| {
+            crate::resolution_report::resolution_report(&env, &declarations, "native-build", None)
+        })
+        .transpose()
+        .map_err(CompilerDriverError::Elaboration)
+        .map_err(NativeProgramBuildError::Driver)?;
+    // The same declarations as in the package of a program.
+    let mut admitted = declarations
+        .iter()
+        .flat_map(|result| result.auxiliary_ids.iter().copied().chain([result.def_id]))
+        .chain(
+            env.env
+                .decls()
+                .map(Decl::id)
+                .filter(|id| !example_ids.contains(id)),
+        )
+        .collect::<Vec<_>>();
+    admitted.sort();
+    admitted.dedup();
+    let mut results = declarations;
+    results.extend(examples);
+    let obligations = owned_v2_obligations(&results);
+    let open_obligation_reports = crate::render_open_obligations(&results);
+    let manifest = CompilerManifest::new(package_name, Vec::new());
+    let emit = |native: Option<Vec<u8>>| {
+        emit_package_from_env(
+            &manifest,
+            &sources,
+            &env,
+            &admitted,
+            &obligations,
+            &example_ids,
+            native,
+        )
+        .map_err(NativeProgramBuildError::Driver)
+    };
+    // The library's identity is the source's meaning alone. The package that is
+    // compiled also names the native primitives, and later the compiler's plans.
+    let provider = emit(None)?;
+    let package = emit(Some(b"KenNativeLibraryV0".to_vec()))?;
+    let (symbols, symbol_table) = stable_symbols_for_env(package_name, &env, true)
+        .map_err(NativeProgramBuildError::Driver)?;
+
+    let mut listed = Vec::with_capacity(roots.len());
+    let mut objects = Vec::with_capacity(roots.len());
+    for LibraryRoot {
+        name,
+        id,
+        shape,
+        body,
+    } in roots
+    {
+        let symbol = symbols
+            .get(&id)
+            .cloned()
+            .ok_or(NativeProgramBuildError::Driver(
+                CompilerDriverError::MissingStableSymbol { id },
+            ))?;
+        let closure = normalize_native_closure(
+            &manifest,
+            &env,
+            &package,
+            &symbols,
+            &symbol_table,
+            NativeRoot {
+                id,
+                symbol: symbol.clone(),
+                kind: CompilerTargetKind::Library,
+                body: Some(body),
+            },
+        )?;
+        let program = erase_library_export(&manifest, &name, &symbol, &shape, closure)?;
+        let native_name = native_name(&provider, &symbol, &shape);
+        let object = ken_runtime::emit_library_export_object(
+            &program,
+            &symbol.to_string(),
+            &native_name,
+            &shape,
+        )
+        .map_err(NativeProgramBuildError::Packaging)?;
+        objects.push((native_name.clone(), object));
+        listed.push(NativeLibraryExport {
+            symbol,
+            shape,
+            native_name,
+        });
+    }
+    listed.sort_by_cached_key(|export| canonical_symbol_bytes(&export.symbol));
+    let archive =
+        ken_runtime::build_library_archive(objects).map_err(NativeProgramBuildError::Packaging)?;
+    let companion = NativeLibraryCompanion {
+        package_identity: provider.header.package_identity.clone(),
+        core_semantic_hash: provider.core_semantic_hash,
+        artifact_hash: provider.artifact_hash,
+        exports: listed,
+        native_archive_digest: Sha256::digest(&archive).into(),
+        runtime_support_abi_identity: runtime_support_abi_identity(),
+        target_abi_identity: ken_runtime::NATIVE_TARGET_ABI_MANIFEST_HASH,
+    };
+    let archive_path = output_dir.join(format!("lib{package_name}.a"));
+    let companion_path = output_dir.join(format!("{package_name}.kenlib"));
+    std::fs::create_dir_all(output_dir)
+        .and_then(|()| std::fs::write(&archive_path, archive))
+        .and_then(|()| std::fs::write(&companion_path, companion.octets()))
+        .map_err(|error| {
+            NativeProgramBuildError::Driver(CompilerDriverError::Io(format!(
+                "cannot write the library to {}: {error}",
+                output_dir.display()
+            )))
+        })?;
+    Ok(NativeLibraryBuildOutput {
+        archive_path,
+        companion_path,
+        companion,
+        open_obligation_reports,
+        resolution_report,
+    })
+}
+
+struct LibraryRoot {
+    name: String,
+    id: GlobalId,
+    shape: LibraryExportShape,
+    /// `λx1 .. xn. body x1 .. xn`, so that the erased callable takes as many
+    /// arguments as the checked type says.
+    body: Term,
+}
+
+fn library_roots(
+    library: &ElaboratedNativeProgramV1,
+    exports: &[String],
+) -> Result<Vec<LibraryRoot>, NativeProgramBuildError> {
+    let refuse = |name: &str, reason: String| NativeProgramBuildError::LibraryExport {
+        name: name.to_string(),
+        reason,
+    };
+    let env = &library.env;
+    let mut visible = BTreeMap::new();
+    for source in &library.sources {
+        let text = if source.name.ends_with(".ken.md") {
+            crate::literate::extract_ken_md(&source.text).map(|parts| parts.source)
+        } else {
+            Ok(source.text.clone())
+        };
+        let declarations = text
+            .and_then(|text| crate::parser::parse_decls(&text))
+            .map_err(CompilerDriverError::Elaboration)
+            .map_err(NativeProgramBuildError::Driver)?;
+        visible.extend(
+            declarations
+                .iter()
+                .map(|decl| (decl.name().to_string(), decl.is_pub())),
+        );
+    }
+    let mut roots = Vec::<LibraryRoot>::with_capacity(exports.len());
+    for name in exports {
+        if env
+            .boundary_header()
+            .is_some_and(|header| header.kind == crate::BoundaryKind::Program)
+        {
+            return Err(refuse(
+                name,
+                "its source is a program, not a library".into(),
+            ));
+        }
+        if roots.iter().any(|root| root.name == *name) {
+            return Err(refuse(name, "it is named twice".into()));
+        }
+        match visible.get(name) {
+            Some(true) => {}
+            Some(false) => return Err(refuse(name, "it is not declared `pub`".into())),
+            None => return Err(refuse(name, "the source does not declare it".into())),
+        }
+        let qualified = match &library.selection {
+            NativeMainSelection::Isolated => name.clone(),
+            NativeMainSelection::LoadedUnit(entry) => format!("{entry}.{name}"),
+        };
+        let declared = library
+            .declarations
+            .iter()
+            .find(|result| result.name == qualified)
+            .and_then(|result| env.env.lookup(result.def_id));
+        let Some(Decl::Transparent {
+            id,
+            level_params,
+            ty,
+            body,
+        }) = declared
+        else {
+            return Err(refuse(name, "it is not a function with a body".into()));
+        };
+        if !level_params.is_empty() {
+            return Err(refuse(name, "it is polymorphic".into()));
+        }
+        if env
+            .effect_rows_by_id
+            .get(id)
+            .is_some_and(|row| !row.row_vars().is_empty() || !row.concrete_effects().is_empty())
+        {
+            return Err(refuse(name, "it has effects".into()));
+        }
+        let shape = export_shape(env, ty).map_err(|reason| refuse(name, reason))?;
+        let body = eta_long(env, &shape, body);
+        roots.push(LibraryRoot {
+            name: name.clone(),
+            id: *id,
+            shape,
+            body,
+        });
+    }
+    Ok(roots)
+}
+
+fn scalar_type(env: &ElabEnv, scalar: LibraryScalar) -> Term {
+    match scalar {
+        LibraryScalar::Int => Term::const_(env.numeric_env.int_id, vec![]),
+        LibraryScalar::Bool => Term::indformer(env.numeric_env.bool_id, vec![]),
+    }
+}
+
+/// The admitted shape of a checked type, or why there is none. The two types are
+/// known by their identity, so an alias of `Int` is `Int` and another type of that
+/// spelling is not.
+fn export_shape(env: &ElabEnv, ty: &Term) -> Result<LibraryExportShape, String> {
+    let scalar = |ty: &Term| {
+        [LibraryScalar::Int, LibraryScalar::Bool]
+            .into_iter()
+            .find(|scalar| scalar_type(env, *scalar) == *ty)
+    };
+    let mut context = Context::new();
+    let mut arguments = Vec::new();
+    let mut ty = ken_kernel::whnf(&env.env, &context, ty);
+    while let Term::Pi(domain, codomain) = &ty {
+        let position = arguments.len() + 1;
+        let domain = ken_kernel::whnf(&env.env, &context, domain);
+        if matches!(domain, Term::Type(_) | Term::Omega(_)) {
+            return Err(format!("it is polymorphic: argument {position} is a type"));
+        }
+        let Some(argument) = scalar(&domain) else {
+            return Err(if crate::omega_erasure::has_free_var(&domain, 0) {
+                format!("the type of argument {position} depends on an earlier argument")
+            } else {
+                format!("argument {position} is neither an Int nor a Bool")
+            });
+        };
+        arguments.push(argument);
+        context = Context::from_types(context.types().cloned().chain([domain]).collect::<Vec<_>>());
+        ty = ken_kernel::whnf(&env.env, &context, codomain);
+    }
+    if arguments.is_empty() {
+        return Err("it takes no argument".to_string());
+    }
+    let result = scalar(&ty).ok_or_else(|| {
+        if crate::omega_erasure::has_free_var(&ty, 0) {
+            "its result type depends on an argument".to_string()
+        } else {
+            "its result is neither an Int nor a Bool".to_string()
+        }
+    })?;
+    Ok(LibraryExportShape { arguments, result })
+}
+
+fn eta_long(env: &ElabEnv, shape: &LibraryExportShape, body: &Term) -> Term {
+    let count = shape.arguments.len();
+    // The body is closed, so no index in it moves.
+    let applied = (0..count).rev().fold(body.clone(), |callee, index| {
+        Term::app(callee, Term::var(index))
+    });
+    shape
+        .arguments
+        .iter()
+        .rev()
+        .fold(applied, |body, argument| {
+            Term::lam(scalar_type(env, *argument), body)
+        })
+}
+
+/// The runtime program of one export: the way of an ordinary target, since a
+/// pure function has no host root.
+fn erase_library_export(
+    manifest: &CompilerManifest,
+    name: &str,
+    symbol: &StableSymbol,
+    shape: &LibraryExportShape,
+    closure: NormalizedNativeClosure,
+) -> Result<ken_runtime::RuntimeProgram, NativeProgramBuildError> {
+    let refuse = |reason: &str| NativeProgramBuildError::LibraryExport {
+        name: name.to_string(),
+        reason: reason.to_string(),
+    };
+    if !closure.bracket_regions.is_empty() {
+        return Err(refuse("it opens a host resource"));
+    }
+    let (mut program, plan) = crate::erasure::erase_checked_package_for_target_with_oriented_plan(
+        &closure.package,
+        closure.closure.reachable_declarations.iter(),
+        symbol,
+        closure.recursive_invocation_templates,
+        closure.computational_ih_slot_templates,
+        closure.computational_ih_call_templates,
+    )
+    .map_err(NativeProgramBuildError::Erasure)?;
+    embed_oriented_plan(manifest, closure.package, &plan, &mut program)?;
+    let callable = program
+        .declarations
+        .iter()
+        .find_map(|declaration| match &declaration.kind {
+            ken_runtime::RuntimeDeclarationKind::Transparent {
+                body: ken_runtime::RuntimeExpr::Closure { params, .. },
+            } if declaration.symbol == symbol.to_string() => Some(params.len()),
+            _ => None,
+        });
+    if callable != Some(shape.arguments.len()) {
+        return Err(refuse(
+            "its compiled form does not take its arguments at once",
+        ));
+    }
+    retain_trust_of_declarations(&mut program);
+    Ok(program)
+}
+
+#[cfg(test)]
+mod tests;
