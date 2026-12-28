@@ -17,6 +17,12 @@
 
 const BRANCHED_SCRUTINEE_SOURCE: &str = include_str!("fixtures/d0_branched_scrutinee_source.ken");
 
+/// A match arm opens a file and looks at it; the program goes on after the
+/// match. No bracket stands around it, so the look is forwarded to the owner
+/// outside the match. In `BRANCHED_SCRUTINEE_SOURCE` the inner bracket is
+/// performed where it stands, and nothing is forwarded.
+const RELAY_SOURCE: &str = include_str!("fixtures/relay_from_a_bracket_in_an_arm.ken");
+
 // ── STACK FLOOR, AND WHAT IT COSTS ──────────────────────────────────────────
 //
 // These tests drive the elaborator's recursive descent and had NO stack grant:
@@ -249,38 +255,57 @@ fn suppressing_match_branch_entry_is_a_recorder_positive_control_body() {
 
 /// Promise class: durable invariant. MEASURED: native and interpreter observe
 /// the same ordered non-release events, including FsReadAt and its result,
-/// and the same release set and terminal outcome. CLAIMED: a reached relay
-/// performs the host operation through its exact native response owner.
+/// and the same release set and terminal outcome. CLAIMED: the read in the
+/// inner bracket is performed once, before that bracket is closed.
 /// THE GAP: the interpreter's independent effect observation must include the
 /// read; the assertion below establishes that before comparing both paths.
 #[test]
 fn branched_scrutinee_forwarded_read_matches_interpreter() {
-    with_stack_floor(
-        "branched_scrutinee_forwarded_read_matches_interpreter",
-        branched_scrutinee_forwarded_read_matches_interpreter_body,
-    );
+    with_stack_floor("branched_scrutinee_forwarded_read_matches_interpreter", || {
+        let source = BRANCHED_SCRUTINEE_SOURCE.replacen(
+            "(MkBufferWindow (8 : Int) (4 : Int))",
+            "(MkBufferWindow (0 : Int) (4 : Int))",
+            1,
+        );
+        assert_ne!(source, BRANCHED_SCRUTINEE_SOURCE, "the in-bounds fixture differs");
+        assert_native_matches_interpreter(&source, "rt_branched_scrutinee_forwarded_read", &[
+            ken_runtime::HostOpV1::FsOpen,
+            ken_runtime::HostOpV1::BufferAllocate,
+            ken_runtime::HostOpV1::FsReadAt,
+        ]);
+    });
 }
 
-fn branched_scrutinee_forwarded_read_matches_interpreter_body() {
+/// Promise class: durable invariant. MEASURED: as in the row above, for the
+/// look at the file. CLAIMED: a reached relay performs the host operation
+/// through its exact native response owner. THE GAP: this row does not show
+/// that the look is a relay; the two mutation rows below build the same source
+/// and count it.
+#[test]
+fn relay_in_a_match_arm_matches_interpreter() {
+    with_stack_floor("relay_in_a_match_arm_matches_interpreter", || {
+        assert_native_matches_interpreter(RELAY_SOURCE, "rt_relay_in_a_match_arm", &[
+            ken_runtime::HostOpV1::FsOpen,
+            ken_runtime::HostOpV1::FsHandleMetadata,
+        ]);
+    });
+}
+
+fn assert_native_matches_interpreter(
+    source: &str,
+    package: &str,
+    expected: &[ken_runtime::HostOpV1],
+) {
     use std::os::unix::ffi::OsStrExt as _;
 
-    let source = BRANCHED_SCRUTINEE_SOURCE.replacen(
-        "(MkBufferWindow (8 : Int) (4 : Int))",
-        "(MkBufferWindow (0 : Int) (4 : Int))",
-        1,
-    );
-    assert_ne!(
-        source, BRANCHED_SCRUTINEE_SOURCE,
-        "the in-bounds fixture differs"
-    );
     let root = tempfile::tempdir().expect("temporary native-build root");
     std::fs::write(root.path().join("source"), b"0123456789abcdef")
         .expect("the fixture source file is readable");
     let compiled = ken_cli::build_native_program_with_roots(
-        &source,
+        source,
         ken_cli::SourceFormat::Ken,
         &checked_catalog_roots(),
-        "rt_branched_scrutinee_forwarded_read",
+        package,
         root.path(),
         ken_runtime::boundary_resource_profile::starter_smoke_profile(),
     )
@@ -297,7 +322,7 @@ fn branched_scrutinee_forwarded_read_matches_interpreter_body() {
     .expect("the native artifact executes to a recorded terminal");
     let mut host = ken_interp::PosixHost::new_at(root.path());
     let interpreted = ken_cli::run_program_effect_observation(
-        &source,
+        source,
         ken_cli::SourceFormat::Ken,
         &checked_catalog_roots(),
         &[],
@@ -335,20 +360,16 @@ fn branched_scrutinee_forwarded_read_matches_interpreter_body() {
             .iter()
             .map(|event| event.operation)
             .collect::<Vec<_>>(),
-        vec![
-            ken_runtime::HostOpV1::FsOpen,
-            ken_runtime::HostOpV1::BufferAllocate,
-            ken_runtime::HostOpV1::FsReadAt,
-        ],
-        "the oracle really performs the forwarded read"
+        expected,
+        "the oracle really performs the operation"
     );
     assert_eq!(
         interpreted.exit_status, 72,
-        "fixture's ignored-read success branch"
+        "the fixture's success branch"
     );
     assert_eq!(release_set(&native), release_set(&interpreted));
     let native_ops = non_release(&native);
-    assert_eq!(native_ops, interpreter_ops, "the relay must perform FsReadAt");
+    assert_eq!(native_ops, interpreter_ops, "native must perform the same operations");
     assert_eq!(native.exit_status, interpreted.exit_status);
     assert_eq!(native.terminal_exit, interpreted.terminal_exit);
     assert_eq!(native.terminal_error, interpreted.terminal_error);
@@ -362,16 +383,10 @@ fn branched_scrutinee_forwarded_read_matches_interpreter_body() {
 /// count and the unchanged baseline parity fixture discriminate that case.
 #[test]
 fn suppressing_relay_promotion_refuses_the_forwarded_read_before_lowering() {
-    let source = BRANCHED_SCRUTINEE_SOURCE.replacen(
-        "(MkBufferWindow (8 : Int) (4 : Int))",
-        "(MkBufferWindow (0 : Int) (4 : Int))",
-        1,
-    );
-    assert_ne!(source, BRANCHED_SCRUTINEE_SOURCE);
     let root = tempfile::tempdir().expect("temporary native-build root");
     let (result, applications) = ken_runtime::with_suppressed_relay_promotion(|| {
         ken_cli::build_native_program_with_roots(
-            &source,
+            RELAY_SOURCE,
             ken_cli::SourceFormat::Ken,
             &checked_catalog_roots(),
             "rt_branched_relay_promotion_suppressed",
@@ -399,16 +414,11 @@ fn suppressing_relay_promotion_refuses_the_forwarded_read_before_lowering() {
 #[test]
 fn lowering_relay_source_without_entering_owner_refuses_coverage() {
     with_stack_floor("rt-relay-lowered-without-owner", || {
-        let source = BRANCHED_SCRUTINEE_SOURCE.replacen(
-            "(MkBufferWindow (8 : Int) (4 : Int))",
-            "(MkBufferWindow (0 : Int) (4 : Int))", 1,
-        );
-        assert_ne!(source, BRANCHED_SCRUTINEE_SOURCE);
         let inert_root = tempfile::tempdir().expect("suppression-only native-build root");
         let (inert_result, inert_applications) = ken_runtime::with_result_contract_layer_mutation(
             ken_runtime::ResultContractLayerMutation::SuppressMissingContractRefusal,
             || ken_cli::build_native_program_with_roots(
-                &source,
+                RELAY_SOURCE,
                 ken_cli::SourceFormat::Ken,
                 &checked_catalog_roots(),
                 "rt_relay_suppression_inert", inert_root.path(),
@@ -426,7 +436,7 @@ fn lowering_relay_source_without_entering_owner_refuses_coverage() {
                 ken_runtime::with_static_response_caller_retarget_mutation(
                     ken_runtime::StaticResponseCallerRetargetMutation::RestoreRelayPromotedKTarget,
                     || ken_cli::build_native_program_with_roots(
-                        &source,
+                        RELAY_SOURCE,
                         ken_cli::SourceFormat::Ken,
                         &checked_catalog_roots(),
                         "rt_relay_lowered_without_owner", root.path(),

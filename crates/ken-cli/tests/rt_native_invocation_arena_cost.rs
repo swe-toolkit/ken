@@ -154,8 +154,14 @@ fn delta(higher: Allocated, lower: Allocated) -> Allocated {
 /// `spec/40-runtime/45-native-backend.md` specifies native execution. The
 /// measurement is all that the optional native-only `region_end` says was
 /// allocated; it does not change the shared interpreter effect observation.
-/// CLAIMED: D1 is the first chain level's per-write cost on the current lowering. Its invocation words include the capture of dead binders at that depth and R's inline copy of its environment. It is measured from the region_end counts.
-/// GAP: The per-write invocation word cost grows by 6 words per earlier chain level, because every later capture record retains each earlier write's HostResult and its two pattern-bound reply values (defect node below). D2 and D3 are not pinned. Fixing capture policy or R's layout lowers D1, and that re-rules the literal. Such a change is not a write regression.
+/// CLAIMED: D1 is the first chain level's per-write cost on the current lowering:
+/// nothing. Each write stands in one arm of the match on the answer before it,
+/// beside a plain failure, and a step chosen like that is performed where it
+/// stands (RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP). Before that, each write stored the
+/// rest of the program as a closure, with 6 nodes and 103 words in the
+/// invocation region and 2 nodes and 3 words in the persistent one.
+/// GAP: D2 and D3 are not pinned, nor is a write that is stored and performed
+/// later. A cost above zero here means that a write went back to a stored step.
 /// The pinned literal is the fixed F1/F2 fixture's measured baseline, not a
 /// general rule for all payloads, write shapes, or future closure layouts.
 #[test]
@@ -170,18 +176,8 @@ fn ac1_first_chain_level_write_d1() {
 
 fn ac1_pinned() -> Allocated {
     Allocated {
-        invocation: RegionCountsV1 {
-            nodes: 6,
-            words: 103,
-            data_bytes: 0,
-            native_int_limbs: 0,
-        },
-        persistent: RegionCountsV1 {
-            nodes: 2,
-            words: 3,
-            data_bytes: 0,
-            native_int_limbs: 0,
-        },
+        invocation: RegionCountsV1::default(),
+        persistent: RegionCountsV1::default(),
     }
 }
 

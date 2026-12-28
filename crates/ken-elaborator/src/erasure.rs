@@ -2229,6 +2229,13 @@ impl PerformedScrutinee<'_> {
         }
     }
 
+    /// Whether a choice between plain host operations is performed in direct
+    /// style by itself, without a performing call in one of its arms. Other
+    /// host routes keep their selected-pending rows.
+    fn performs_chosen_steps(&self) -> bool {
+        self.route == RuleTwoRoute::Body || self.plans.performing_split
+    }
+
     fn bracket_node(&self, constructor: &checked_core::CheckedCoreConstructorView) -> bool {
         constructor.checked_node_id.is_some_and(|id| {
             let key = (self.owner.clone(), id);
@@ -2322,8 +2329,10 @@ impl PerformedScrutinee<'_> {
         peel_convoy_proof_method(body, view.convoy_erased_proof_binder, self.root, &ctor.symbol).map(|(body, _)| Some(body))
     }
 
-    /// D0 classification. `performed` is set only by a performing-member call
-    /// leaf on an accepted path; a static Vis operation is not a witness.
+    /// D0 classification. `performed` is set by a performing-member call leaf
+    /// on an accepted path, and by a static Vis arm where
+    /// [`Self::performs_chosen_steps`] holds; elsewhere such an arm is not a
+    /// witness.
     /// `depth` counts the binders between the owner's formals and `term`.
     /// `under_split` is true beneath an arm of a non-computational Match.
     fn direct(
@@ -2358,10 +2367,12 @@ impl PerformedScrutinee<'_> {
                         // A static non-bracket Vis arm is a host computation;
                         // rule two lowers the whole split once and joins the
                         // following frame after it, so no arm copies it.
-                        let static_vis = self.owner_is_performing_member()
+                        let chosen = self.performs_chosen_steps();
+                        let static_vis = (chosen || self.owner_is_performing_member())
                             && self
                                 .static_vis_operation(arm)
                                 .is_some_and(|op| !self.bracket_node(op.constructor));
+                        *performed |= chosen && static_vis;
                         if !self.pure_ret(arm)
                             && !static_vis
                             && !self.direct(arm, inside(branch), true, performed)?
@@ -3373,6 +3384,17 @@ struct NativeLoweringPlanCollector {
     /// Set for the one term lowered next, when it ends the continuation of a
     /// host operation lowered as data. See [`refuse_host_call_as_data`].
     ends_host_continuation: bool,
+    /// Set for the one term lowered next, when it is a computation that is
+    /// performed where it stands: the scrutinee of a bind that is itself
+    /// performed there, and the continuation of a host operation, which runs
+    /// when the operation is performed. Let bodies, match arms and a bind's Ret
+    /// case hand it on. Only at such a place may the body route perform a bind.
+    /// Anywhere else a bind is a value that the program may keep, drop or use
+    /// twice.
+    performed_here: bool,
+    /// While the scrutinee of a bind that the body route performs is lowered.
+    /// Rule two then takes a choice between plain steps on the host route too.
+    performing_split: bool,
     host_scrutinee_spine: Option<CheckedHostSpineV1>,
     host_answer_family: Option<StableSymbol>,
     /// The host spine while a HostIO root is lowered. Arity-0 HostIO formals
@@ -3596,6 +3618,8 @@ impl NativeLoweringPlanCollector {
         Self {
             performed_members: None,
             ends_host_continuation: false,
+            performed_here: false,
+            performing_split: false,
             host_scrutinee_spine: None,
             host_answer_family: None,
             host_thunk_spine: None,
@@ -5940,6 +5964,7 @@ fn lower_body_term_with_plans(
         .expect("expression lowering stack always has an owner")
         .clone();
     let ends_continuation = std::mem::take(&mut native_plans.ends_host_continuation);
+    let performed_here = std::mem::take(&mut native_plans.performed_here);
     refuse_host_call_as_data(
         term, false, ends_continuation, &owner, declarations, semantic, root, context_depth,
         branch_remap, path, native_plans,
@@ -6185,6 +6210,7 @@ fn lower_body_term_with_plans(
                 let mut child_path = path.to_vec();
                 child_path.extend([12, ken_runtime::fnv1a_64(symbol.to_string().as_bytes())]);
                 native_plans.ends_host_continuation = ends_continuation;
+                native_plans.performed_here = performed_here;
                 let lowered = lower_body_term_with_plans(
                     body,
                     declarations,
@@ -6257,6 +6283,7 @@ fn lower_body_term_with_plans(
                     .host_scrutinee_spine
                     .as_ref()
                     .is_some_and(|spine| spine.vis == constructor.symbol);
+            native_plans.performed_here = native_plans.ends_host_continuation;
             args.push(lower_body_term_with_plans(
                 argument,
                 declarations,
@@ -6300,6 +6327,7 @@ fn lower_body_term_with_plans(
                 .unwrap_or_default()
                 .enter_binding(*erased_parameter);
             native_plans.ends_host_continuation = ends_continuation;
+            native_plans.performed_here = performed_here;
             Ok(RuntimeExpr::LexicalClosure {
                 captures: (0..runtime_depth)
                     .map(|index| RuntimeExpr::Var(index as u32))
@@ -6332,6 +6360,7 @@ fn lower_body_term_with_plans(
                 // The match already selects the branch with its classified
                 // proof binder removed. A zero-argument call would try to
                 // apply its resulting value as a closure.
+                native_plans.performed_here = performed_here;
                 return lower_body_term_with_plans(
                     function,
                     declarations,
@@ -6394,6 +6423,7 @@ fn lower_body_term_with_plans(
                 .unwrap_or_default()
                 .enter_binding(*erased_value);
             native_plans.ends_host_continuation = ends_continuation;
+            native_plans.performed_here = performed_here;
             let lowered_body = lower_body_term_with_plans(
                 body,
                 declarations,
@@ -6439,21 +6469,33 @@ fn lower_body_term_with_plans(
             let mut direct_path = path.to_vec();
             direct_path.push(19);
             let host_spine = native_plans.host_scrutinee_spine.clone();
-            let rule_one = performed_bind_call(
-                view,
-                computational,
-                declarations,
-                semantic,
-                stack,
-                root,
-                context_depth,
-                branch_remap,
-                &direct_path,
-                native_plans,
-                parent_oriented_frame,
-                host_spine.as_ref(),
-            )?;
-            let rule_two = match (rule_one.is_none(), host_spine.as_ref()) {
+            // A bind that is not performed here is data. Its scrutinee may not
+            // be a call that performs: the call would run where it is built.
+            if computational && !performed_here {
+                refuse_host_call_as_data(
+                    &view.scrutinee, false, false, &owner, declarations, semantic, root,
+                    context_depth, branch_remap, &direct_path, native_plans,
+                )?;
+            }
+            let rule_one = if performed_here {
+                performed_bind_call(
+                    view,
+                    computational,
+                    declarations,
+                    semantic,
+                    stack,
+                    root,
+                    context_depth,
+                    branch_remap,
+                    &direct_path,
+                    native_plans,
+                    parent_oriented_frame,
+                    host_spine.as_ref(),
+                )?
+            } else {
+                None
+            };
+            let rule_two = match (performed_here && rule_one.is_none(), host_spine.as_ref()) {
                 (true, Some(spine)) => performed_split_bind_ret(
                     view,
                     computational,
@@ -6473,11 +6515,13 @@ fn lower_body_term_with_plans(
             };
             let direct = if let Some((spine, ret)) = rule_two {
                 native_plans.retire_performed_bind_match(&owner, view)?;
+                let saved = std::mem::replace(&mut native_plans.performing_split, true);
                 let value = lower_checked_host_computation(
                     &view.scrutinee, declarations, semantic, stack, root, context_depth,
                     spine, branch_remap, &direct_path, Some(native_plans), parent_oriented_frame,
-                )?;
-                Some((value, ret))
+                );
+                native_plans.performing_split = saved;
+                Some((value?, ret))
             } else {
                 rule_one
             };
@@ -6506,6 +6550,7 @@ fn lower_body_term_with_plans(
                     branch_path.push(14);
                 }
                 native_plans.ends_host_continuation = ends_continuation;
+                native_plans.performed_here = performed_here;
                 let body = lower_body_term_with_plans(
                     method,
                     declarations,
@@ -6571,18 +6616,26 @@ fn lower_body_term_with_plans(
             };
             let scrutinee = Box::new(match emitted_call {
                 Some(call) => call,
-                None => lower_body_term_with_plans(
-                    &view.scrutinee,
-                    declarations,
-                    semantic,
-                    stack,
-                    root,
-                    context_depth,
-                    branch_remap,
-                    &scrutinee_path,
-                    native_plans,
-                    nested_parent,
-                )?,
+                None => {
+                    // A bind that is performed here performs its scrutinee.
+                    native_plans.performed_here = performed_here
+                        && computational
+                        && host_spine
+                            .as_ref()
+                            .is_some_and(|spine| checked_bind_ret_case(view, &spine.ret).is_some());
+                    lower_body_term_with_plans(
+                        &view.scrutinee,
+                        declarations,
+                        semantic,
+                        stack,
+                        root,
+                        context_depth,
+                        branch_remap,
+                        &scrutinee_path,
+                        native_plans,
+                        nested_parent,
+                    )?
+                }
             });
             let mut cases = Vec::with_capacity(view.branches.len());
             for (branch_index, branch) in view.branches.iter().enumerate() {
@@ -6640,6 +6693,7 @@ fn lower_body_term_with_plans(
                     branch_path.push(14);
                 }
                 native_plans.ends_host_continuation = ends_continuation;
+                native_plans.performed_here = performed_here;
                 let body = lower_body_term_with_plans(
                     method,
                     declarations,
@@ -8008,6 +8062,9 @@ fn lower_checked_host_match(
             Some(call) => call,
             None => {
                 let saved = plans.host_scrutinee_spine.replace(spine.clone());
+                // This match is performed; a bind performs its scrutinee.
+                plans.performed_here =
+                    computational && checked_bind_ret_case(view, &spine.ret).is_some();
                 let lowered = lower_body_term_with_plans(
                     &view.scrutinee,
                     declarations,

@@ -543,8 +543,14 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
         .iter()
         .filter_map(|row| row.root_specialization)
         .collect::<std::collections::BTreeSet<_>>();
+    let mut compared = 0;
     for (producer, copies) in assert_admitted_per_specialization(label, observed) {
         let ids = copies.iter().map(|(id, _)| *id).collect::<std::collections::BTreeSet<_>>();
+        // A library function that takes a closure has copies of its own.
+        if ids.is_disjoint(&rooted) {
+            continue;
+        }
+        compared += 1;
         assert_eq!(
             ids, rooted,
             "{label}: producer {producer} is admitted once per specialization its response rows are issued for"
@@ -557,6 +563,7 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
             );
         }
     }
+    assert!(compared > 0, "{label}: no producer is admitted for an issued specialization");
 }
 
 // line_service refuses nowhere now: it builds to close. The name is the one
@@ -673,6 +680,25 @@ proc main
       }
   }
 "#;
+
+/// `TWO_SPECIALIZATION_BRACKET` with a write in the bracket instead of `thaw`.
+/// `thaw` checks its operands first, so it is a choice between a step and an
+/// answer, which is performed where it stands and issues no response row. The
+/// write has nothing to choose, so each copy is issued a row for it.
+fn two_specialization_bracket_with_a_write() -> String {
+    let mut source = TWO_SPECIALIZATION_BRACKET.to_owned();
+    for (old, new) in [
+        ("import Capability.Process.Exit (host_bind, host_pure)", "import Capability.Console.Text (write)\n\nimport Capability.Process.Exit (host_bind, host_console, host_pure)"),
+        ("\n\nimport Capability.System.Buffer (BufferHandle, thaw)", ""),
+        ("(Result ResourceError BufferSpan)", "(Result IOError Unit)"),
+        ("(thaw AFull buffer (2 : Int) (bytes_encode \"hello\"))", "(host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode \"hello\")))"),
+        ("λbuffer.", "λ_."),
+    ] {
+        assert_eq!(source.matches(old).count(), 1, "{old}");
+        source = source.replacen(old, new, 1);
+    }
+    source.replace("visits [FS] =", "visits [FS, Console] =")
+}
 
 /// `TWO_SPECIALIZATION_BRACKET` called with one closure, so exactly one
 /// declaration specialization replaces `run_actions`, with the same recursive,
@@ -1077,7 +1103,9 @@ fn arguments(count: usize) -> Vec<Vec<u8>> {
 }
 
 /// The self calls of the one finished Function that implements `declaration`:
-/// as emitted, and as defined.
+/// as emitted, and as defined. A choice whose answer has no scalar join makes the
+/// build start over once, with a carried join, so there is one row for each
+/// attempt; the last is the Function that is linked.
 fn self_calls_of(label: &str, run: &NativeRun, declaration: &str) -> (usize, usize) {
     let symbol = format!("decl:native-program::{declaration}");
     let rows = run
@@ -1085,9 +1113,14 @@ fn self_calls_of(label: &str, run: &NativeRun, declaration: &str) -> (usize, usi
         .iter()
         .filter(|row| row.declaration.as_deref() == Some(&symbol))
         .collect::<Vec<_>>();
-    let [row] = rows[..] else {
-        panic!("{label}: one Function of {declaration} calls itself: {:?}", run.self_tail_calls)
-    };
+    let functions = rows.iter().map(|row| row.function).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        functions.len(),
+        1,
+        "{label}: one Function of {declaration} calls itself: {:?}",
+        run.self_tail_calls
+    );
+    let row = rows.last().expect("one row at least");
     (row.emitted, row.remaining)
 }
 
@@ -1168,7 +1201,7 @@ fn assert_dispatches_only_reachable_labels(label: &str, observed: &Observed) {
 
 fn assert_issued_per_specialization(family: &str) {
     let label = "two-specialization bracket";
-    let issued = build_source(label, TWO_SPECIALIZATION_BRACKET, false);
+    let issued = build_source(label, &two_specialization_bracket_with_a_write(), false);
     // Durable invariant. MEASURED: the build outcome and the families recorded
     // on the two-specialization fixture. CLAIMED: the boundary environment
     // issuer and the result-proof builder admit a closure-argument
@@ -1191,13 +1224,13 @@ fn assert_issued_per_specialization(family: &str) {
         issued.families
     );
     assert_dispatches_only_reachable_labels(label, &issued);
-    // Its second copy, whose one arm does not stand at the place of its label.
+    // Its second copy, whose arms do not stand at the places of their labels.
     assert!(
         issued
             .labelled_dispatches
             .iter()
-            .any(|row| matches!(row.arm_labels[..], [(_, Some(1))])),
-        "{label}: no dispatch keeps only label 1: {:?}",
+            .any(|row| matches!(row.arm_labels[..], [(_, Some(1)), (_, Some(2))])),
+        "{label}: no dispatch keeps only labels 1 and 2: {:?}",
         issued.labelled_dispatches
     );
     let rows = rows_of(&issued, family);
@@ -1210,18 +1243,21 @@ fn assert_issued_per_specialization(family: &str) {
     let ids = rows.iter().map(|row| row.id).collect::<std::collections::BTreeSet<_>>();
     assert_eq!(ids.len(), rows.len(), "{label}: {family} identities are per specialization: {rows:?}");
     let replaced = rows[0].root_replaced_owner.expect("a specialization replaces an owner");
+    // The function that makes the operation. For the release of a bracket it need
+    // not be the replaced one, but every copy names the same.
+    let operation_source = rows[0].operation_source_owner;
     for row in &rows {
         // The root is the specialization; the replaced owner is provenance.
         assert_eq!(row.root_replaced_owner, Some(replaced), "{label}: {row:?}");
         assert!(!row.root_is_replaced_declaration, "{label}: {row:?}");
-        assert_eq!((row.effect_source_owner, row.operation_source_owner), (replaced, replaced), "{label}: {row:?}");
+        assert_eq!((row.effect_source_owner, row.operation_source_owner), (replaced, operation_source), "{label}: {row:?}");
         assert_eq!(row.owner_refusal, None, "{label}: the owner law admits {row:?}");
     }
 
     // Revert control: without the per-specialization issue, the same family
     // holds one row owned by the replaced declaration, which the owner law
     // refuses for that declaration.
-    let reverted = build_source(label, TWO_SPECIALIZATION_BRACKET, true);
+    let reverted = build_source(label, &two_specialization_bracket_with_a_write(), true);
     let rows = rows_of(&reverted, family);
     assert!(!rows.is_empty(), "{label}: no {family} row without the re-issue");
     for row in &rows {
@@ -1288,7 +1324,7 @@ const AGGREGATE_OWNERSHIP_MEET_FAMILY: &str = "aggregates.aggregate_ownership_me
 #[test]
 fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
     let label = "two-specialization bracket";
-    let paired = build_source_with(label, TWO_SPECIALIZATION_BRACKET, false, Some(true));
+    let paired = build_source_with(label, &two_specialization_bracket_with_a_write(), false, Some(true));
     assert!(paired.refusal.contains(LSCA_REFUSAL), "{label}: {}", paired.refusal);
     let first = *paired.families.first().unwrap_or_else(|| {
         panic!("{label}: no family refused under the root companion: {}", paired.refusal)
@@ -1328,7 +1364,7 @@ fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
 #[test]
 fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
     let label = "two-specialization bracket";
-    let agreeing = build_source_with(label, TWO_SPECIALIZATION_BRACKET, false, Some(false));
+    let agreeing = build_source_with(label, &two_specialization_bracket_with_a_write(), false, Some(false));
     assert!(
         agreeing.meet_refusals.is_empty(),
         "{label}: agreeing owners under one root raised a meet refusal: {:?}",

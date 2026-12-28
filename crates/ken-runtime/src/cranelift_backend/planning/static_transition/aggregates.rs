@@ -8898,7 +8898,7 @@ fn checked_ih_neighboring_direct_body(
     inheritance: &CheckedIhContinuationInheritance,
     final_step: &CheckedIhSelfResumptionStep,
     exact_body: StaticOriginId,
-) -> Result<Option<StaticOriginId>, CraneliftBackendError> {
+) -> Option<StaticOriginId> {
     let mut neighbors = BTreeSet::new();
     for candidate in &plan.checked_ih_continuation_inheritances {
         let Some(candidate_step) = candidate.capability.self_resumption_steps.last() else {
@@ -8916,13 +8916,9 @@ fn checked_ih_neighboring_direct_body(
             neighbors.insert(candidate.transport.source_worker_body_origin);
         }
     }
-    match neighbors.len() {
-        0 => Ok(None),
-        1 => Ok(neighbors.first().copied()),
-        _ => Err(planner_error(
-            "the Direct population control has more than one neighboring declared body edge",
-        )),
-    }
+    // The first one will do if it has no transport at this call's own frame and
+    // position. If it has one, the route is accepted and the row turns red.
+    neighbors.first().copied()
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -9181,7 +9177,7 @@ fn checked_ih_fresh_result_route(
                 inheritance,
                 final_step,
                 invocation_recursive_unit_body.expect("the exact Direct relation has one body"),
-            )?
+            )
         } else {
             None
         }

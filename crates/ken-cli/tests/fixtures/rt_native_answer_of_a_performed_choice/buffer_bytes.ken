@@ -1,0 +1,124 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw)
+
+import Capability.System.IO (spanBytes)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withBuffer,
+    withResource)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+fn t (text : String) : Bytes = bytes_encode text
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+fn failed (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+proc checked
+      (r : Type)
+      (action : HostIO AFull (Result ResourceError r))
+      (code : UInt8)
+      (next : r → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError r)
+    Body
+    action
+    (λanswer.
+      match answer {
+        Ok value ↦ next value;
+        Err _ ↦ failed code
+      })
+
+-- The buffer's own bytes are taken out again and compared.
+proc compared (buffer : BufferHandle) : HostIO AFull Body visits [FS] =
+  checked
+    BufferSpan
+    (thaw AFull buffer (0 : Int) (t "abcd"))
+    (11 : UInt8)
+    (λspan.
+      checked
+        Bytes
+        (spanBytes AFull buffer span)
+        (19 : UInt8)
+        (λbytes.
+          match bytes_deceq_eq bytes (t "abcd") {
+            True ↦ passed;
+            False ↦ failed (20 : UInt8)
+          }))
+
+proc opened
+      (cap : Cap AFull)
+      (mode : ResourceOpenMode)
+      (step : File → BufferHandle → HostIO AFull Body)
+      (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError Bracket)
+    ExitCode
+    (withResource
+      AFull
+      UInt8
+      Unit
+      cap
+      (t "file")
+      mode
+      (λfile.
+        host_bind
+          AFull
+          (Result ResourceError Bracket)
+          Body
+          (withBuffer AFull UInt8 Unit (8 : Int) (λbuffer. step file buffer))
+          (λended.
+            match ended {
+              Ok (ResourceBracketOk _) ↦ passed;
+              Ok (ResourceBracketBodyError code) ↦ failed code;
+              Ok (ResourceBracketReleaseError _) ↦ failed (23 : UInt8);
+              Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed (23 : UInt8);
+              Err _ ↦ failed (23 : UInt8)
+            })))
+    (λended.
+      match ended {
+        Ok (ResourceBracketOk _) ↦ next MkUnit;
+        Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
+        Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 24);
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+          host_pure AFull ExitCode (ExitCode.Failure 24);
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 25)
+      })
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      opened
+        cap
+        ResourceOpenMode.ResourceRead
+        (λ_. λbuffer. compared buffer)
+        (λ_. host_pure AFull ExitCode ExitCode.Success)
+  }

@@ -26,12 +26,36 @@ import Capability.System.Resource
 
 fn rt_runtime_source (input : ProcessInput) : Int =
   match input {
-    MkProcessInput arguments environment working_directory ↦
-      bytes_length working_directory
+    MkProcessInput arguments environment working_directory ↦ bytes_length working_directory
+  }
+
+proc read_beside_a_bracket
+      (source : Int) (pipe : Resource ResourceKind.PipeRead) (buffer : BufferHandle)
+    : HostIO AFull (Result ResourceError ReadProgress)
+    visits [FS, Process] =
+  match leq_int source (0 : Int) {
+    True ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        (Result ResourceError ReadProgress)
+        (withBuffer
+          AFull
+          Unit
+          Unit
+          (1 : Int)
+          (λ_.
+            host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))
+        (λ_.
+          host_pure
+            AFull
+            (Result ResourceError ReadProgress)
+            (Ok ResourceError ReadProgress ReadProgress.ReadEof));
+    False ↦ read_pipe AFull pipe buffer (MkBufferWindow (0 : Int) (256 : Int))
   }
 
 proc child_body
-      (buffer : BufferHandle) (child : Resource ResourceKind.ChildProcess)
+      (source : Int) (buffer : BufferHandle) (child : Resource ResourceKind.ChildProcess)
     : HostIO AFull (ResourceBodyResult Unit Unit)
     visits [FS, Process] =
   host_bind
@@ -48,7 +72,7 @@ proc child_body
             AFull
             (Result ResourceError ReadProgress)
             (ResourceBodyResult Unit Unit)
-            (read_pipe AFull pipe buffer (MkBufferWindow (0 : Int) (256 : Int)))
+            (read_beside_a_bracket source pipe buffer)
             (λread_status.
               match read_status {
                 Err _ ↦
@@ -96,7 +120,7 @@ proc child_body
       })
 
 proc buffer_body
-      (cap : Cap AFull) (buffer : BufferHandle)
+      (source : Int) (cap : Cap AFull) (buffer : BufferHandle)
     : HostIO AFull (ResourceBodyResult Unit Unit)
     visits [FS, Process] =
   host_bind
@@ -113,16 +137,10 @@ proc buffer_body
           (with_environment
             (spawn_plan
               (bytes_encode "/bin/sh")
-              (Cons
-                Bytes
-                (bytes_encode "caller-zero")
-                (Cons
-                  Bytes
-                  (bytes_encode "-c")
-                  (Cons
-                    Bytes
-                    (bytes_encode "printf ready")
-                    (Nil Bytes)))))
+              (Cons Bytes (bytes_encode "caller-zero")
+              (Cons Bytes (bytes_encode "-c")
+              (Cons Bytes (bytes_encode "printf ready")
+              (Nil Bytes)))))
             (Cons
               (Prod Bytes Bytes)
               (MkProd
@@ -133,7 +151,7 @@ proc buffer_body
               (Nil (Prod Bytes Bytes))))
           ChildPipe)
         ChildPipe)
-      (child_body buffer))
+      (child_body source buffer))
     (λoutcome.
       match outcome {
         Ok (ResourceBracketOk _) ↦
@@ -159,7 +177,7 @@ proc main
           Unit
           Unit
           (add_int (256 : Int) (rt_runtime_source input))
-          (buffer_body cap))
+          (buffer_body (rt_runtime_source input) cap))
         (λoutcome.
           match outcome {
             Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;

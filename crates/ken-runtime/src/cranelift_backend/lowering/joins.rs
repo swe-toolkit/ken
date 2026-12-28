@@ -1953,63 +1953,22 @@ impl<'a> Lowering<'a> {
                         "join plan omitted a merge despite a continuing predecessor".to_string(),
                     )
                 })?;
-                match join_plan.representation {
-                    JoinResultRepresentation::NativeScalarPair => {
-                        let (value, branch_kind) =
-                            match self.merge_scalar_branch(builder, &join_plan, lowered, "Match") {
-                                Ok(merged) => merged,
-                                Err(refusal) => {
-                                    if std::mem::take(&mut self.scalar_operand_refused) {
-                                        self.stand_in_for_refused_arm(
-                                            builder, merge, &join_plan, refusal,
-                                        )?;
-                                        continue;
-                                    }
-                                    return Err(refusal);
-                                }
-                            };
-                        Self::record_scalar_merge_kind("Match", &mut merge_kind, branch_kind)?;
-                        builder
-                            .ins()
-                            .jump(merge, &[value.tag.into(), value.payload.into()]);
-                    }
-                    JoinResultRepresentation::CarrierWord => {
-                        let word =
-                            self.carried_join_arm(builder, body.static_origin, lowered, "Match")?;
-                        builder.ins().jump(merge, &[word.word.into()]);
-                    }
-                }
+                self.jump_planned_join_arm(
+                    builder,
+                    merge,
+                    &join_plan,
+                    body.static_origin,
+                    lowered,
+                    &mut merge_kind,
+                    "Match",
+                )?;
             }
             let Some(merge) = merge else {
                 let unreachable_continuation = builder.create_block();
                 builder.switch_to_block(unreachable_continuation);
                 return Ok(LoweringOperand::Specialized(Lowered::Trap(default.clone())));
             };
-            builder.switch_to_block(merge);
-            match join_plan.representation {
-                JoinResultRepresentation::NativeScalarPair
-                    if self.scalar_join_was_refused(&join_plan) =>
-                {
-                    Ok(LoweringOperand::Carried(CarriedBoundaryWord {
-                        word: builder.block_params(merge)[0],
-                    }))
-                }
-                JoinResultRepresentation::NativeScalarPair => {
-                    let pair = NativeScalarPairV1 {
-                        tag: builder.block_params(merge)[0],
-                        payload: builder.block_params(merge)[1],
-                    };
-                    Ok(LoweringOperand::Specialized(self.lowered_from_scalar_pair(
-                        merge_kind.expect("HostResult emits a continuing closed alternative"),
-                        pair,
-                    )))
-                }
-                JoinResultRepresentation::CarrierWord => {
-                    Ok(LoweringOperand::Carried(CarriedBoundaryWord {
-                        word: builder.block_params(merge)[0],
-                    }))
-                }
-            }
+            self.finish_planned_join(builder, merge, &join_plan, merge_kind, "Match")
         }
 }
 
