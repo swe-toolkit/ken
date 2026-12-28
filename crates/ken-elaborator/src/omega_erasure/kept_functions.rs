@@ -2,6 +2,7 @@
 
 use super::*;
 use ken_kernel::{BarrierEnv, KernelResult};
+use std::rc::Rc;
 
 /// A function whose normal form has this many nodes that run is compiled once
 /// and called. A call costs about 70 instructions, a node about 25.
@@ -204,24 +205,103 @@ impl KeptFunctions {
     }
 }
 
-/// What a function needs, for each of its parameters: the greatest [`Need`] of the
-/// matches that look at something made from it. `always` is that of the matches
-/// that look at nothing of the caller's.
+/// What a function needs.
 #[derive(Clone, Default)]
 pub(super) struct Needs {
+    /// For each parameter the greatest [`Need`] of the matches that look at something
+    /// made from it.
     pub(super) of: Vec<Need>,
+    /// That of the matches that look at nothing of the caller's.
     pub(super) always: Need,
+    matches: Vec<Match>,
+}
+
+/// A match, a fold or a transport that needs something.
+#[derive(Clone)]
+struct Match {
+    need: Need,
+    /// The parameters that what it looks at is made from.
+    from: BTreeSet<usize>,
+    family: Option<GlobalId>,
+    /// Its arms, or the transport itself, as they stand where it is written.
+    code: Rc<[Term]>,
+}
+
+impl Match {
+    /// Whether this match may be what is left of `whole`.
+    fn is_left_of(&self, whole: &Self) -> bool {
+        self.need >= whole.need
+            && self.from.is_subset(&whole.from)
+            && self.family == whole.family
+            && self.code.len() == whole.code.len()
+            && (whole.code.iter().zip(&*self.code)).all(|(a, b)| became(a, b, 0))
+    }
+}
+
+/// Whether `t` may be `shape` with something else for each free variable, in the parts
+/// that run. An argument handed on, or a constant, stands there in the caller.
+fn became(shape: &Term, t: &Term, bound: usize) -> bool {
+    match (shape, t) {
+        (Term::Var(i), _) if *i >= bound => true,
+        (Term::Lam(_, a), Term::Lam(_, b)) => became(a, b, bound + 1),
+        (Term::App(a, x), Term::App(b, y)) | (Term::Pair(a, x), Term::Pair(b, y)) => {
+            became(a, b, bound) && became(x, y, bound)
+        }
+        (Term::Ascript(a, _), Term::Ascript(b, _))
+        | (Term::Cast(_, _, _, a), Term::Cast(_, _, _, b))
+        | (Term::J(_, a, _), Term::J(_, b, _))
+        | (Term::Proj1(a), Term::Proj1(b))
+        | (Term::Proj2(a), Term::Proj2(b))
+        | (Term::QuotClass(a), Term::QuotClass(b))
+        | (Term::TruncProj(a), Term::TruncProj(b)) => became(a, b, bound),
+        (
+            Term::Let { val, body, .. },
+            Term::Let {
+                val: other,
+                body: rest,
+                ..
+            },
+        ) => became(val, other, bound) && became(body, rest, bound + 1),
+        (
+            Term::Elim {
+                fam,
+                methods,
+                scrut,
+                ..
+            },
+            Term::Elim {
+                fam: family,
+                methods: arms,
+                scrut: other,
+                ..
+            },
+        ) => {
+            fam == family
+                && became(scrut, other, bound)
+                && methods.len() == arms.len()
+                && methods.iter().zip(arms).all(|(a, b)| became(a, b, bound))
+        }
+        (
+            Term::QuotElim { method, scrut, .. },
+            Term::QuotElim {
+                method: arm,
+                scrut: other,
+                ..
+            },
+        ) => became(method, arm, bound) && became(scrut, other, bound),
+        _ => shape == t,
+    }
 }
 
 impl Needs {
     pub(super) fn none(parameters: usize) -> Self {
         Self {
             of: vec![Need::Nothing; parameters],
-            always: Need::Nothing,
+            ..Self::default()
         }
     }
 
-    /// A match that needs `need` looks at something made from `parameters`.
+    /// Something that needs `need` looks at what is made from `parameters`.
     pub(super) fn add(&mut self, need: Need, parameters: &BTreeSet<usize>) {
         if parameters.is_empty() {
             self.always = self.always.max(need);
@@ -231,10 +311,47 @@ impl Needs {
         }
     }
 
-    /// The sum over the parameters, each need by its rank. A call is written out if
-    /// that lowers it: a constant has then decided a match, whatever another argument
-    /// still needs. So it is where one constant decides a match that needs it and
-    /// lays two folds open: native code refuses the first and takes many of the others.
+    fn add_match(&mut self, new: Match) {
+        self.add(new.need, &new.from);
+        self.remember(new);
+    }
+
+    fn remember(&mut self, new: Match) {
+        let same = |old: &Match| {
+            (old.need, old.family, &old.from) == (new.need, new.family, &new.from)
+                && (Rc::ptr_eq(&old.code, &new.code) || old.code == new.code)
+        };
+        if new.need != Need::Nothing && !self.matches.iter().any(same) {
+            self.matches.push(new);
+        }
+    }
+
+    /// The matches of `callee`, where `from` says what each argument is made from. One
+    /// that looks at an argument of which that is not known is passed over.
+    pub(super) fn add_matches_of(&mut self, callee: &Self, from: &[Option<BTreeSet<usize>>]) {
+        for one in &callee.matches {
+            let parts = one.from.iter().map(|p| from.get(*p)?.as_ref());
+            if let Some(parts) = parts.collect::<Option<Vec<_>>>() {
+                self.remember(Match {
+                    from: parts.into_iter().flatten().copied().collect(),
+                    ..one.clone()
+                });
+            }
+        }
+    }
+
+    /// Whether a call is written out that leaves this of a function with `whole`: the
+    /// sum over the parameters falls, each need by its rank, and one of the matches is
+    /// gone. The sum alone falls too when a match looks at two parameters and one of
+    /// them is a constant. A match that is gone does not say alone that anything is won:
+    /// native code takes many folds.
+    ///
+    /// Adding to `self` never makes this true again.
+    pub(super) fn is_less_than(&self, whole: &Self) -> bool {
+        let left = |one: &Match| self.matches.iter().any(|other| other.is_left_of(one));
+        self.total() < whole.total() && !whole.matches.iter().all(left)
+    }
+
     pub(super) fn total(&self) -> usize {
         self.of
             .iter()
@@ -339,9 +456,13 @@ impl NeedsWalk<'_> {
                     Term::Const { id, .. } => {
                         if let Some(function) = kept.functions.get(id) {
                             self.found.add(function.needs.always, &BTreeSet::new());
-                            for (need, a) in function.needs.of.iter().zip(&args) {
-                                self.found.add(*need, &self.parameters(a));
+                            let from: Vec<_> =
+                                args.iter().map(|a| Some(self.parameters(a))).collect();
+                            let known = from.iter().flatten();
+                            for (need, from) in function.needs.of.iter().zip(known) {
+                                self.found.add(*need, from);
                             }
+                            self.found.add_matches_of(&function.needs, &from);
                         }
                     }
                     Term::Elim {
@@ -365,7 +486,12 @@ impl NeedsWalk<'_> {
                             MatchAnswer::Runs(need) => need,
                         };
                         let mut from = self.parameters(scrut);
-                        self.found.add(need, &from);
+                        self.found.add_match(Match {
+                            need,
+                            from: from.clone(),
+                            family: Some(*fam),
+                            code: methods.as_slice().into(),
+                        });
                         self.term(ctx, scrut);
                         args.iter().for_each(|a| from.extend(self.parameters(a)));
                         methods
@@ -396,11 +522,21 @@ impl NeedsWalk<'_> {
                 match t {
                     _ if matches!(proof, Ok(true)) => {}
                     Term::QuotElim { method, scrut, .. } => {
-                        self.found.add(Need::Perhaps, &self.parameters(scrut));
+                        self.found.add_match(Match {
+                            need: Need::Perhaps,
+                            from: self.parameters(scrut),
+                            family: None,
+                            code: [(**method).clone()].into(),
+                        });
                         self.term(ctx, scrut);
                         self.arm(ctx, &self.parameters(scrut), method);
                     }
-                    _ => self.found.add(Need::Constant, &self.parameters(t)),
+                    _ => self.found.add_match(Match {
+                        need: Need::Constant,
+                        from: self.parameters(t),
+                        family: None,
+                        code: [t.clone()].into(),
+                    }),
                 }
             }
             _ => {}
@@ -536,7 +672,7 @@ pub(super) fn is_constant(t: &Term) -> bool {
 
 /// Whether `id` takes plain data only, at least one, and answers one of
 /// `answers`: a value without a constructor, so that no caller can need its form
-/// while it is compiled. What the body needs is `needs_a_form`'s question.
+/// while it is compiled. What the body needs is asked by [`needs_of_function`].
 fn plain_signature(
     env: &GlobalEnv,
     id: GlobalId,

@@ -507,8 +507,8 @@ pub(crate) struct ClassifyMemo {
 
 /// An attempt to write out a call of a function.
 struct Attempt {
-    /// The total need of the function, which must fall.
-    total: usize,
+    /// What the function needs. The call must leave less.
+    needs: Needs,
     /// The parameter that each variable of the attempt belongs to, by level.
     origin: Vec<usize>,
     /// What the calls that stayed need, at least.
@@ -597,7 +597,7 @@ impl ClassifyMemo {
             measuring: self.measuring,
             steps: Some(limit),
             attempt: Some(Attempt {
-                total: function.needs.total(),
+                needs: function.needs.clone(),
                 origin,
                 found: Needs::none(function.needs.of.len()),
                 given_up: None,
@@ -636,9 +636,9 @@ impl ClassifyMemo {
     }
 
     /// A call of `function` stays, with the normal arguments `args`, under `depth`
-    /// binders. The attempt around it ends here if the calls that stayed already
-    /// need as much as its function. An argument made only from binders inside the
-    /// attempt is passed over: this is a lower bound.
+    /// binders. The attempt around it ends here if it can no longer leave less than its
+    /// function needs. An argument made only from binders inside the attempt is passed
+    /// over, and so is a match on one made partly from them: this is a lower bound.
     fn call_stays(&mut self, function: &KeptFunction, args: &[Term], depth: usize) {
         let Some(attempt) = &mut self.attempt else {
             return;
@@ -648,18 +648,24 @@ impl ClassifyMemo {
             return;
         }
         attempt.found.add(function.needs.always, &BTreeSet::new());
-        for (need, a) in function.needs.of.iter().zip(args) {
+        let mut known = Vec::with_capacity(args.len());
+        for (i, a) in args.iter().enumerate() {
             let mut variables = BTreeSet::new();
             runtime_variables(a, 0, &mut variables);
             let from = variables
                 .iter()
-                .filter_map(|i| attempt.origin.get(depth - 1 - i).copied())
-                .collect::<BTreeSet<_>>();
-            if variables.is_empty() || !from.is_empty() {
-                attempt.found.add(*need, &from);
+                .map(|i| attempt.origin.get(depth - 1 - i).copied())
+                .collect::<Vec<_>>();
+            let some = from.iter().flatten().copied().collect::<BTreeSet<_>>();
+            if let Some(need) = function.needs.of.get(i) {
+                if variables.is_empty() || !some.is_empty() {
+                    attempt.found.add(*need, &some);
+                }
             }
+            known.push(from.iter().all(Option::is_some).then_some(some));
         }
-        if attempt.found.total() >= attempt.total {
+        attempt.found.add_matches_of(&function.needs, &known);
+        if !attempt.found.is_less_than(&attempt.needs) {
             attempt.given_up = self.steps;
             self.steps = Some(0);
         }
@@ -3275,7 +3281,7 @@ fn written_out(
         let (verdict, lasting) = memo.attempt(function, origin.clone(), |memo| {
             let normal = normalize_in(env, checked, &mut alone, &call, folds, work, memo);
             let left = needs(checked, &work.kept, &mut alone.types, origin, parameters, &normal);
-            left.total() < function.needs.total()
+            left.is_less_than(&function.needs)
         });
         work.faults.results.replace(marks.0);
         work.calls.results.replace(marks.1);
