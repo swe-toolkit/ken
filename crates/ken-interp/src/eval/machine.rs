@@ -1003,9 +1003,7 @@ fn saturate(
     // unless one of them is unknown. Two cases must not be tried: a stuck
     // operand, and a zero divisor, the only fault among the primitives.
     let unknown = args.iter().any(|arg| matches!(arg, EvalVal::Unknown));
-    let on_stuck = args
-        .iter()
-        .any(|arg| matches!(arg, EvalVal::StuckPrim { .. }));
+    let on_stuck = args.iter().any(is_kept_stuck);
     let by_zero = matches!(*symbol, "div_int" | "mod_int")
         && matches!(&args[..], [_, by] if eval_to_bigint(by) == Some(BigInt::from(0u8)));
     if unknown || !(on_stuck || by_zero) {
@@ -1084,7 +1082,7 @@ fn elim_step<'a>(
         EvalVal::Neutral => Ctl::Return(EvalVal::Neutral),
         _ => {
             let Some((ctor_id, view)) = ctor_view(&scrut, store.checked_nat_ids()) else {
-                return Ctl::Return(EvalVal::Neutral);
+                return Ctl::Return(stuck_match(&cx, scrut, store));
             };
             let args = match view {
                 Cow::Owned(args) => Fields::new(args),
@@ -1152,6 +1150,28 @@ fn elim_step<'a>(
             // Evaluate ONLY the selected method (the others are never touched).
             Ctl::Eval(env, method)
         }
+    }
+}
+
+/// A match on `scrut`, which is no constructor.
+fn stuck_match(cx: &ElimCx<'_>, scrut: EvalVal, store: &mut EvalStore) -> EvalVal {
+    if !store.in_type {
+        return EvalVal::Neutral;
+    }
+    let (_, _, _, methods) = cx.parts();
+    let mut parts = vec![scrut];
+    for (index, captured) in cx.env.iter().rev().enumerate() {
+        if methods.iter().any(|method| term_var_free(method, index)) {
+            parts.push(captured.clone());
+        }
+    }
+    EvalVal::StuckMatch {
+        fam: cx.fam,
+        methods: methods
+            .iter()
+            .map(|method| store.share_code(method).0)
+            .collect(),
+        parts: Fields::new(parts),
     }
 }
 

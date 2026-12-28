@@ -94,6 +94,21 @@ fn stuck_sum(steps: usize, innermost: i64) -> EvalVal {
     value
 }
 
+/// Matches on one another. Where `mentioned`, each branch mentions the match
+/// before it too, so there are `2^steps` ways through the chain.
+fn stuck_matches(steps: usize, innermost: i64, mentioned: bool) -> EvalVal {
+    let methods: Rc<[Rc<Term>]> = vec![Rc::new(Term::var(0))].into();
+    let mut value = EvalVal::Int(innermost);
+    for _ in 0..steps {
+        value = EvalVal::StuckMatch {
+            fam: GlobalId(4),
+            methods: methods.clone(),
+            parts: Fields::new(vec![value; 1 + usize::from(mentioned)]),
+        };
+    }
+    value
+}
+
 /// Counts what `Debug` writes without keeping it.
 struct Counted(usize);
 
@@ -114,6 +129,7 @@ fn dropping_a_million_cell_spine_fits_a_small_stated_stack() {
     on_stated_stack(WALKER_STACK_BYTES, || {
         drop(spine(SPINE_CELLS, 0));
         drop(pair_spine(SPINE_CELLS));
+        drop(stuck_matches(SPINE_CELLS, 0, true));
     });
 }
 
@@ -132,6 +148,9 @@ fn comparing_million_cell_spines_fits_a_small_stated_stack() {
         assert!(pair_spine(SPINE_CELLS) == pair_spine(SPINE_CELLS));
         assert!(stuck_sum(SPINE_CELLS, 0) == stuck_sum(SPINE_CELLS, 0));
         assert!(stuck_sum(SPINE_CELLS, 0) != stuck_sum(SPINE_CELLS, 1));
+        let matches = |innermost| stuck_matches(SPINE_CELLS, innermost, false);
+        assert!(matches(0) == matches(0));
+        assert!(matches(0) != matches(1));
     });
 }
 
@@ -173,6 +192,9 @@ fn agreement_and_publication_of_a_million_cell_spine_fit_a_small_stated_stack() 
             &spine_over(SPINE_CELLS, 0, EvalVal::Int(1)),
             false
         ));
+        let matches = |innermost| stuck_matches(SPINE_CELLS, innermost, true);
+        assert!(values_agree(&matches(0), &matches(0), false));
+        assert!(!values_agree(&matches(0), &matches(1), false));
         // Keep the converted record image out of this row's drop: dropping
         // it is the K3 value's own walk (see THE GAP).
         let image = to_rt(&a);

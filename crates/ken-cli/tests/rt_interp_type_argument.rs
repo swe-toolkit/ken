@@ -8,6 +8,9 @@
 //! RT-INTERP-OVERFLOW-IN-AN-EQUATION-SIDE: such a side can lack a value for
 //! another reason than a zero divisor. It then keeps its operation all the same.
 //!
+//! RT-INTERP-STUCK-MATCH-IN-AN-EQUATION-SIDE: a side can match on such a number.
+//! It then keeps its branches and what they mention.
+//!
 //! The fixture has one constant for each place where a type can stand. `ken run`
 //! prints each of them from a program of its own, so a failure names the place;
 //! native programs print a group at a time, since building them takes longer.
@@ -41,7 +44,7 @@ const PROFILE: &str = concat!(
 );
 
 /// The answers and their values. The fixture proves each but `beside_a_value`.
-const ANSWERS: [&[(&str, &str)]; 7] = [
+const ANSWERS: [&[(&str, &str)]; 8] = [
     &[
         ("of_constructor", "1"),
         ("under_cast", "1"),
@@ -77,6 +80,14 @@ const ANSWERS: [&[(&str, &str)]; 7] = [
         ("named_operation", "1"),
         ("same_match", "1"),
         ("shared_part", "1"),
+    ],
+    // Along an equation whose sides match on the stuck number.
+    &[
+        ("named_match", "1"),
+        ("sum_over_match", "1"),
+        ("match_on_match", "1"),
+        ("branch_with_number", "1"),
+        ("branch_with_function", "1"),
     ],
     // Along an equation whose sides are out of range.
     &[
@@ -249,7 +260,8 @@ fn a_value_beside_a_type_still_faults() {
 ///
 /// MEASURED: a value moved along a postulated equation in `ken run`: between two
 /// sides that are the same operation on the same operands, and between two that
-/// differ in one operand or in the operation. CLAIMED: two sides are not equal
+/// differ in one operand, in the operation, in one branch of a match or in one
+/// number that a branch mentions. CLAIMED: two sides are not equal
 /// because both are stuck, and the axiom is not asked. THE GAP: no program can
 /// write a fixed-width product, so the sum and the product here are of `Int`,
 /// over a stuck operand; the unit rows in `ken-interp` have more pairs, `add_int8`
@@ -263,6 +275,12 @@ fn a_value_is_not_moved_between_stuck_sides_that_differ() {
         "Whole",
         "add_int (six_over (less_two two)) (number two)",
     );
+    let matched = ("Int", "Whole", "picked (six_over (less_two two))");
+    let captured = (
+        "Int",
+        "Whole",
+        "holding (number one) (six_over (less_two two))",
+    );
     for ((ty, indexed, first), second) in [
         (quotient, "div_int 7 (less_two two)"),
         (sum, "add_int8 (small two) (int_to_int8_raw 101)"),
@@ -272,6 +290,9 @@ fn a_value_is_not_moved_between_stuck_sides_that_differ() {
             of_quotient,
             "mul_int (six_over (less_two two)) (number two)",
         ),
+        (matched, "picked_other (six_over (less_two two))"),
+        (matched, "picked (div_int 7 (less_two two))"),
+        (captured, "holding (number two) (six_over (less_two two))"),
     ] {
         let moved = |second: &str| {
             let declarations = POSTULATED
@@ -287,18 +308,20 @@ fn a_value_is_not_moved_between_stuck_sides_that_differ() {
     }
 }
 
-/// Promise class: transition sentinel. It retires when `ken run` compares two
-/// stuck matches (`RT-INTERP-STUCK-MATCH-IN-AN-EQUATION-SIDE`); then
-/// `named_match` moves to `ANSWERS`.
+/// Promise class: transition sentinel. It retires when a stuck match keeps an
+/// argument or a projection that follows it; then both rows move to `ANSWERS`.
 ///
-/// MEASURED: a value moved between two sides that make the same match on `6/0`,
-/// one under another function name. `ken run` refuses, and native prints the
-/// proved answer. CLAIMED: the limit fails closed. THE GAP: a match inside
-/// another operation is refused too, and has no row.
+/// MEASURED: a value moved between two sides that apply, or project, the same
+/// match on `6/0`, each step of one side under another function name. `ken run` refuses, and native
+/// prints the proved answer. CLAIMED: the limit fails closed. THE GAP: the other
+/// limits have unit rows in `ken-interp`: a branch that mentions a function, and
+/// branches that are equal only when they are unfolded.
 #[test]
-fn a_stuck_match_under_another_name_is_not_compared_yet() {
-    let program = Program::printing(&["named_match"]);
-    let refused = printed(&program.interpreted());
-    assert!(refused.contains("error[X0002]"), "{refused}");
-    assert_eq!(printed(&program.native()), "1\n");
+fn an_applied_or_projected_stuck_match_is_not_compared_yet() {
+    const LIMITS: [&str; 2] = ["applied_match", "projected_match"];
+    for name in LIMITS {
+        let refused = printed(&Program::printing(&[name]).interpreted());
+        assert!(refused.contains("error[X0002]"), "{name}: {refused}");
+    }
+    assert_eq!(printed(&Program::printing(&LIMITS).native()), "1\n1\n");
 }

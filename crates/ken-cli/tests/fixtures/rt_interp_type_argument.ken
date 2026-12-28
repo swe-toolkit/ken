@@ -378,6 +378,171 @@ const named_match : Nat =
 
 theorem named_match_is : Equal Nat named_match one = Proved
 
+-- The next sides match on the stuck number under two names, or have such a match
+-- in them.
+theorem same_sum_over_match
+      (n : Nat)
+    : Equal Int
+        (add_int (picked (quotient_of n)) step)
+        (stepped (picked (six_over (less_two n)))) =
+  Refl
+
+fn along_sum_over_match
+      (n : Nat) (k : Kept (Whole (add_int (picked (quotient_of n)) step)))
+    : Kept (Whole (stepped (picked (six_over (less_two n))))) =
+  J (λz _. Kept (Whole z)) k (same_sum_over_match n)
+
+const sum_over_match : Nat =
+  kept
+    (Whole (stepped (picked (six_over (less_two two)))))
+    (along_sum_over_match two (MkKept (Whole (add_int (picked (quotient_of two)) step)) one))
+
+theorem sum_over_match_is : Equal Nat sum_over_match one = Proved
+
+theorem same_match_on_match
+      (n : Nat)
+    : Equal Int
+        (picked (picked (quotient_of n)))
+        (picked_again (picked_again (six_over (less_two n)))) =
+  Refl
+
+fn along_match_on_match
+      (n : Nat) (k : Kept (Whole (picked (picked (quotient_of n)))))
+    : Kept (Whole (picked_again (picked_again (six_over (less_two n))))) =
+  J (λz _. Kept (Whole z)) k (same_match_on_match n)
+
+const match_on_match : Nat =
+  kept
+    (Whole (picked_again (picked_again (six_over (less_two two)))))
+    (along_match_on_match two (MkKept (Whole (picked (picked (quotient_of two)))) one))
+
+theorem match_on_match_is : Equal Nat match_on_match one = Proved
+
+fn holding (c : Int) (k : Int) : Int =
+  match eq_int k 3 {
+    True ↦ c;
+    False ↦ 2
+  }
+
+fn holding_again (c : Int) (k : Int) : Int = holding c k
+
+theorem same_branch_with_number
+      (n : Nat)
+    : Equal Int (holding step (quotient_of n)) (holding_again step (six_over (less_two n))) =
+  Refl
+
+fn along_branch_with_number
+      (n : Nat) (k : Kept (Whole (holding step (quotient_of n))))
+    : Kept (Whole (holding_again step (six_over (less_two n)))) =
+  J (λz _. Kept (Whole z)) k (same_branch_with_number n)
+
+const branch_with_number : Nat =
+  kept
+    (Whole (holding_again step (six_over (less_two two))))
+    (along_branch_with_number two (MkKept (Whole (holding step (quotient_of two))) one))
+
+theorem branch_with_number_is : Equal Nat branch_with_number one = Proved
+
+-- A branch mentions a function. `Kept` has the type as a parameter, and there two
+-- functions are neither confirmed nor refuted, since no value can tell them apart.
+-- So the false twin of this equation, `calling six_over` against `calling
+-- seven_over`, would move the value too if an axiom claimed it, as `Kept` of a type
+-- that is indexed by the two functions themselves does. Where a branch mentions two
+-- numbers that differ, the value is not moved.
+fn calling (f : Int → Int) (k : Int) : Int =
+  match eq_int k 3 {
+    True ↦ f 1;
+    False ↦ 2
+  }
+
+fn calling_again (f : Int → Int) (k : Int) : Int = calling f k
+
+theorem same_branch_with_function
+      (n : Nat)
+    : Equal Int
+        (calling six_over (quotient_of n))
+        (calling_again six_over (six_over (less_two n))) =
+  Refl
+
+fn along_branch_with_function
+      (n : Nat) (k : Kept (Whole (calling six_over (quotient_of n))))
+    : Kept (Whole (calling_again six_over (six_over (less_two n)))) =
+  J (λz _. Kept (Whole z)) k (same_branch_with_function n)
+
+const branch_with_function : Nat =
+  kept
+    (Whole (calling_again six_over (six_over (less_two two))))
+    (along_branch_with_function two (MkKept (Whole (calling six_over (quotient_of two))) one))
+
+theorem branch_with_function_is : Equal Nat branch_with_function one = Proved
+
+-- `ken run` does not compare these two yet: the match answers a function that is
+-- applied, or a pair that is read.
+fn moved_by (k : Int) : Int → Int =
+  match eq_int k 3 {
+    True ↦ λj. j;
+    False ↦ λj. add_int j 1
+  }
+
+fn moved_by_again (k : Int) : Int → Int = moved_by k
+
+theorem same_applied_match
+      (n : Nat)
+    : Equal Int
+        ((moved_by (quotient_of n)) step)
+        ((moved_by_again (six_over (less_two n))) step) =
+  Refl
+
+fn along_applied_match
+      (n : Nat) (k : Kept (Whole ((moved_by (quotient_of n)) step)))
+    : Kept (Whole ((moved_by_again (six_over (less_two n))) step)) =
+  J (λz _. Kept (Whole z)) k (same_applied_match n)
+
+const applied_match : Nat =
+  kept
+    (Whole (moved_by_again (six_over (less_two two)) step))
+    (along_applied_match two (MkKept (Whole (moved_by (quotient_of two) step)) one))
+
+theorem applied_match_is : Equal Nat applied_match one = Proved
+
+fn both_of (k : Int) : (a : Int) × Int =
+  match eq_int k 3 {
+    True ↦ (1, 2);
+    False ↦ (3, 4)
+  }
+
+fn both_of_again (k : Int) : (a : Int) × Int = both_of k
+
+fn first_of (p : (a : Int) × Int) : Int = p.1
+
+fn first_again (p : (a : Int) × Int) : Int = p.1
+
+theorem same_projected_match
+      (n : Nat)
+    : Equal Int
+        (first_of (both_of (quotient_of n)))
+        (first_again (both_of_again (six_over (less_two n)))) =
+  Refl
+
+fn along_projected_match
+      (n : Nat) (k : Kept (Whole (first_of (both_of (quotient_of n)))))
+    : Kept (Whole (first_again (both_of_again (six_over (less_two n))))) =
+  J (λz _. Kept (Whole z)) k (same_projected_match n)
+
+const projected_match : Nat =
+  kept
+    (Whole (first_again (both_of_again (six_over (less_two two)))))
+    (along_projected_match two (MkKept (Whole (first_of (both_of (quotient_of two)))) one))
+
+theorem projected_match_is : Equal Nat projected_match one = Proved
+
+-- For sides that differ, in one branch.
+fn picked_other (k : Int) : Int =
+  match eq_int k 3 {
+    True ↦ 1;
+    False ↦ 4
+  }
+
 -- Here the sides have no value for another reason than a zero divisor: a sum or
 -- a negation is out of the range of its type, or a list has such a sum in it.
 data At8 : Int8 → Type where {

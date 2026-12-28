@@ -39,6 +39,8 @@ mod machine;
 mod nat_tests;
 #[cfg(test)]
 mod stack_tests;
+#[cfg(test)]
+mod stuck_match_tests;
 mod value;
 
 use ken_host::{OpenRequest as HostOpenRequest, PathComponent, RemoveKind, RootedHandle};
@@ -518,6 +520,28 @@ pub enum EvalVal {
         id: GlobalId,
         args: Fields,
     },
+    /// A match on a value that is no constructor. Only the evaluation of a type
+    /// makes one. It does not keep its motive, which does not decide its answer,
+    /// nor an argument or a projection that follows it. Where a caller of
+    /// `values_agree` sets `up_to_closures`, functions that its branches mention
+    /// count as they do anywhere else: neither confirmed nor refuted.
+    StuckMatch {
+        fam: GlobalId,
+        /// The branches, each from `EvalStore::share_code`.
+        methods: Rc<[Rc<Term>]>,
+        /// The matched value, then each captured value that a branch mentions,
+        /// by index. The environment itself would hold the matched value once
+        /// more, and a chain of matches would be dropped through it.
+        parts: Fields,
+    },
+}
+
+/// A stuck operation that kept what it was applied to.
+fn is_kept_stuck(value: &EvalVal) -> bool {
+    matches!(
+        value,
+        EvalVal::StuckPrim { .. } | EvalVal::StuckMatch { .. }
+    )
 }
 
 // ── K3 interning helpers ─────────────────────────────────────────────────────
@@ -1739,6 +1763,25 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
                 }
                 ia == ib && aa.len() == ba.len()
             }
+            // The same branches mention the same captured values, so the parts
+            // stand in the same order.
+            (
+                EvalVal::StuckMatch {
+                    fam: fa,
+                    methods: ma,
+                    parts: pa,
+                },
+                EvalVal::StuckMatch {
+                    fam: fb,
+                    methods: mb,
+                    parts: pb,
+                },
+            ) => {
+                if met.insert((Fields::as_ptr(pa), Fields::as_ptr(pb))) {
+                    work.extend(pa.iter().zip(pb.iter()));
+                }
+                fa == fb && pa.len() == pb.len() && same_branches(ma, mb)
+            }
             (EvalVal::TypeUniverse(la), EvalVal::TypeUniverse(lb)) => la.equiv(lb),
             (EvalVal::OmegaUniverse(la), EvalVal::OmegaUniverse(lb)) => la.equiv(lb),
             (EvalVal::IndFormerVal { id: ia }, EvalVal::IndFormerVal { id: ib }) => ia == ib,
@@ -1753,7 +1796,25 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
                 },
             ) => {
                 work.push((a, b));
-                r == s
+                match (&**r, &**s) {
+                    // As two codomains are.
+                    (
+                        EvalVal::Closure {
+                            body: x,
+                            captured: xs,
+                            ..
+                        },
+                        EvalVal::Closure {
+                            body: y,
+                            captured: ys,
+                            ..
+                        },
+                    ) => up_to_closures || push_mentioned_captures(x, xs, y, ys, &mut work),
+                    (r, s) => {
+                        work.push((r, s));
+                        true
+                    }
+                }
             }
             (
                 EvalVal::OpaquePrimType { id: ia, args: aa },
@@ -1842,6 +1903,11 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
         }
     }
     true
+}
+
+/// Two matches have the same branches. In one store the addresses decide.
+fn same_branches(a: &[Rc<Term>], b: &[Rc<Term>]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| Rc::ptr_eq(x, y) || x == y)
 }
 
 /// Two codomains under one binder are the same term, and every captured value
@@ -2050,13 +2116,26 @@ fn push_type_values<'a>(
     true
 }
 
+/// The captured values that a term under one binder mentions.
+fn mentioned_captures<'a>(
+    term: &'a Term,
+    env: &'a [EvalVal],
+) -> impl Iterator<Item = &'a EvalVal> {
+    env.iter()
+        .rev()
+        .enumerate()
+        .filter(|(i, _)| term_var_free(term, i + 1))
+        .map(|(_, captured)| captured)
+}
+
 /// Some part that a comparison would read is stuck: a component, or a captured
 /// value that a codomain mentions.
 fn is_stuck(value: &EvalVal) -> bool {
     let mut work = vec![value];
     while let Some(value) = work.pop() {
         match value {
-            EvalVal::Neutral | EvalVal::Unknown | EvalVal::StuckPrim { .. } => return true,
+            EvalVal::Neutral | EvalVal::Unknown => return true,
+            value if is_kept_stuck(value) => return true,
             EvalVal::IndTypeApp { args, .. } | EvalVal::OpaquePrimType { args, .. } => {
                 work.extend(args.iter())
             }
@@ -2064,13 +2143,16 @@ fn is_stuck(value: &EvalVal) -> bool {
             EvalVal::Pair { fst, snd } => work.extend([&**fst, &**snd]),
             EvalVal::SigmaTy { dom, cod, env } | EvalVal::PiTy { dom, cod, env } => {
                 work.push(dom);
-                work.extend(
-                    env.iter()
-                        .rev()
-                        .enumerate()
-                        .filter(|(i, _)| term_var_free(cod, i + 1))
-                        .map(|(_, captured)| captured),
-                );
+                work.extend(mentioned_captures(cod, env));
+            }
+            EvalVal::QuotTy { carrier, relation } => {
+                work.push(carrier);
+                match &**relation {
+                    EvalVal::Closure { body, captured, .. } => {
+                        work.extend(mentioned_captures(body, captured))
+                    }
+                    relation => work.push(relation),
+                }
             }
             _ => {}
         }
@@ -2702,6 +2784,8 @@ mod primitive_type_cast_tests {
             "fn one_less (k : Int) : Int = sub_int 1 (div_int 6 k)",
             "fn picked (k : Int) : Int = match eq_int (div_int 6 k) 3 { True ↦ 1; False ↦ 2 }",
             "fn from_picked (k : Int) : Int = add_int (div_int 6 k) (picked k)",
+            "fn applied (k : Int) : Int = (match eq_int (div_int 6 k) 3 { True ↦ λj. j; False ↦ λ_. 2 } : Int → Int) k",
+            "fn from_applied (k : Int) : Int = add_int (div_int 6 k) (applied k)",
             "fn from_hole (k : Int) : Int = add_int (div_int 6 k) hole",
             "fn hole_zeroth (k : Int) : Int = div_int hole k",
         ] {
@@ -2721,7 +2805,8 @@ mod primitive_type_cast_tests {
             ("six_zeroth", "six_rest", false),
             ("six_zeroth", "less_one", false),
             ("less_one", "one_less", false),
-            ("from_picked", "from_picked", false),
+            ("from_picked", "from_picked", true),
+            ("from_applied", "from_applied", false),
         ] {
             let (x, y) = (at_zero(a), at_zero(b));
             for value in [&x, &y] {
@@ -2732,7 +2817,7 @@ mod primitive_type_cast_tests {
             }
             assert_eq!(eq_type_eq(&x, &y), equal, "{a}, {b}");
         }
-        assert_eq!(at_zero("picked"), EvalVal::Neutral);
+        assert_eq!(at_zero("applied"), EvalVal::Neutral);
         for name in ["from_hole", "hole_zeroth"] {
             assert_eq!(at_zero(name), EvalVal::Unknown, "{name}");
         }
