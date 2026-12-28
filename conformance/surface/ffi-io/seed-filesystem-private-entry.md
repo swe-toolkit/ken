@@ -15,19 +15,22 @@ modes both with `file_metadata` and an independent host `stat` observation.
 - spec: `38 §1.3.1`, including the `FileMetadata` mode field in `38 §1.12`.
 - given: Import `writeFile`, `readFile`, `file_metadata`,
   `create_directory` and `create_private_directory` from
-  `Capability.Filesystem.Authority`. Under `Cap AFull` and `[FS]`, use a Linux
+  `Capability.Filesystem.Authority`; import `resourceMetadata` from
+  `Capability.System.Resource`. Under `Cap AFull` and `[FS]`, use a Linux
   filesystem that reports `STATX_MODE` and an ordinary parent with no default
   ACL or set-group-ID bit. Run separate fresh programs with process
   masks `0000`, `0022` and `0277`. Use `writeFile` with
   `CreatePolicy.CreateNewPrivate` on one absent file and read its bytes back
   with `readFile`; use
   `ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNewPrivate` on a
-  second and write and read the bytes through its handle; and call
-  `create_private_directory` on an absent directory. In separate roots, run
-  the corresponding controls with `CreatePolicy.CreateNew` through both
-  file APIs and with `create_directory`. Also pass the policy through a
-  runtime `CreatePolicy` parameter at `ResourceOpenMode.ResourceWriteCreate`
-  and select between the directory operations from a runtime input, exercising
+  second. Write bytes through its handle, read the mode with
+  `resourceMetadata` on that handle, then read the file by name with
+  `readFile`. Also call `create_private_directory` on an absent directory.
+  In separate roots, run the corresponding controls with
+  `CreatePolicy.CreateNew` through both file APIs and with `create_directory`.
+  Also pass the policy through a runtime `CreatePolicy` parameter at
+  `ResourceOpenMode.ResourceWriteCreate`; select between the directory
+  operations from a runtime input, exercising
   both values with separate names. Capture the mode supplied to each host call
   that creates an entry, not only the resulting mode. If the filesystem
   supports default ACLs, repeat both private file and directory creation
@@ -36,10 +39,10 @@ modes both with `file_metadata` and an independent host `stat` observation.
 - expect: Both lanes create the private files with requested mode `0600` and
   the private directory with requested mode `0700`. The resulting modes are
   `0600`/`0700` under masks `0000` and `0022`, and `0400`/`0500` under
-  `0277`. The file data is read back unchanged. The reported
-  `file_metadata` mode agrees with the independent observation. The controls
-  request `0666` for files and
-  `0777` for directories; their resulting modes are respectively
+  `0277`. The file data is read back unchanged. Modes from `file_metadata`
+  and the handle's `resourceMetadata` agree with the independent observation.
+  The controls request `0666` for files and `0777` for directories; their
+  resulting modes are respectively
   `0666`/`0777`, `0644`/`0755`, and `0400`/`0500` under those masks.
   With a supported default ACL, private entries still have no effective
   group or other permission. Do not pin whether a directory inherits
