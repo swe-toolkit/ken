@@ -8,11 +8,7 @@ must appear at its own parameters; only its indices may vary. The constructor
 argument is direct, so this seed does not claim coverage of function, pair, or
 nested positions.
 
-The refusal is `RED-UNTIL-KERNEL-RECURSIVE-OCCURRENCE-AT-ITS-OWN-PARAMETERS`.
-On main `918840bf53695b32ba6863d36f99d91bdcf0bcca`, both programs parsed and
-`ken check` exited 0. That is baseline evidence for the current defect, not the
-expected conformance result. The repair is expected to make only the first
-program reject.
+The kernel accepted the first program up to `918840bf5`.
 
 ## kernel/inductive/recursive-occurrence-at-other-parameter-rejected
 
@@ -31,7 +27,7 @@ program reject.
 - why: `b` is a family parameter, not an index. `Join` holds a `Bag True a`
   inside a family over `b`, so the recursive occurrence is not at the family's
   own parameters. The motive for `Bag b a` has no induction hypothesis for
-  that child. This case is red until the named kernel repair.
+  that child.
 
 ## kernel/inductive/recursive-occurrence-at-own-parameter-accepted
 
