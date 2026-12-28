@@ -1310,6 +1310,58 @@ unsafe fn borrowed_slice<'a>(slice: &SliceV1) -> Option<&'a [u8]> {
     Some(unsafe { std::slice::from_raw_parts(slice.data, slice.len) })
 }
 
+/// Opens `/dev/null` for each standard stream that is closed, as Rust does before
+/// `main` in `ken run`. A file takes the lowest free number, so one that is opened
+/// later would otherwise stand for the closed stream, and console output would go
+/// into it. An open stream is left as it is.
+///
+/// The starter calls this before anything else. The answer is 0, or -1 if a stream
+/// could not be opened; the program must not run then.
+#[unsafe(no_mangle)]
+pub extern "C" fn ken_host_open_closed_standard_streams_v1() -> i64 {
+    match open_closed_standard_streams() {
+        Ok(()) => 0,
+        Err(failure) => {
+            let _ = writeln!(
+                io::stderr(),
+                "ken native: standard streams unavailable: {failure}"
+            );
+            -1
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn open_closed_standard_streams() -> io::Result<()> {
+    for stream in 0..=2 {
+        // SAFETY: F_GETFD takes a number and reads nothing through a pointer.
+        if unsafe { libc::fcntl(stream, libc::F_GETFD) } != -1 {
+            continue;
+        }
+        let failure = io::Error::last_os_error();
+        if failure.raw_os_error() != Some(libc::EBADF) {
+            return Err(failure);
+        }
+        // SAFETY: the path is a constant that ends in a zero octet. Every lower
+        // number is open by now, so this one is the lowest that is free.
+        match unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDWR) } {
+            -1 => return Err(io::Error::last_os_error()),
+            opened if opened == stream => {}
+            opened => {
+                return Err(io::Error::other(format!(
+                    "/dev/null became {opened}, not {stream}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_closed_standard_streams() -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// Creates the one call-scoped host context. The returned pointer is opaque to
 /// generated code and must be paired with `ken_host_invocation_v1_destroy`.
 #[unsafe(no_mangle)]

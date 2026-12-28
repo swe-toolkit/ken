@@ -1,0 +1,139 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (read, write)
+
+import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withResource)
+
+import Capability.Time.Monotonic (sleep_until)
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+const Written : Type = Result IOError Unit
+
+fn ended (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+-- What a read of standard input answers: 10 for its end, 11 for octets.
+proc taken : HostIO AFull Body visits [Console] =
+  host_bind
+    AFull
+    (Result IOError ReadResult)
+    Body
+    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (64 : Int)))
+    (λanswer.
+      match answer {
+        Err _ ↦ ended (12 : UInt8);
+        Ok found ↦
+          match found {
+            ReadResult.Eof ↦ ended (10 : UInt8);
+            ReadResult.Chunk _ ↦ ended (11 : UInt8)
+          }
+      })
+
+proc complained : HostIO AFull Body visits [Console] =
+  host_bind
+    AFull
+    Written
+    Body
+    (host_console AFull Written (write ConsoleStream.Stderr (bytes_encode "text for errors\n")))
+    (λanswer.
+      match answer {
+        Ok _ ↦ taken;
+        Err _ ↦ ended (14 : UInt8)
+      })
+
+proc answers : HostIO AFull Body visits [Console] =
+  host_bind
+    AFull
+    Written
+    Body
+    (host_console AFull Written (write ConsoleStream.Stdout (bytes_encode "text for output\n")))
+    (λanswer.
+      match answer {
+        Ok _ ↦ complained;
+        Err _ ↦ ended (13 : UInt8)
+      })
+
+fn ending (answer : Result FileError Bracket) : ExitCode =
+  match answer {
+    Ok (ResourceBracketBodyError code) ↦ ExitCode.Failure code;
+    Ok (ResourceBracketOk _) ↦ ExitCode.Success;
+    Ok (ResourceBracketReleaseError _) ↦ ExitCode.Failure 16;
+    Ok (ResourceBracketBodyAndReleaseError _ _) ↦ ExitCode.Failure 16;
+    Err _ ↦ ExitCode.Failure 17
+  }
+
+-- The program opens `kept` for writing and never writes to it.
+proc writing (cap : Cap AFull) : HostIO AFull ExitCode visits [Console, FS] =
+  host_bind
+    AFull
+    (Result FileError Bracket)
+    ExitCode
+    (withResource
+      AFull
+      UInt8
+      Unit
+      cap
+      (bytes_encode "kept")
+      ResourceOpenMode.ResourceWriteExisting
+      (λ_. answers))
+    (λanswer. host_pure AFull ExitCode (ending answer))
+
+proc sleeps : HostIO AFull Body visits [Clock] =
+  host_bind
+    AFull
+    Unit
+    Body
+    (host_clock
+      AFull
+      Unit
+      (sleep_until
+        (Deadline.MkDeadline
+          (MonotonicInstant.MkMonotonicInstant (9000000000000000000 : Int)))))
+    (λ_. ended (15 : UInt8))
+
+-- The program holds `kept` until somebody ends it.
+proc waiting (cap : Cap AFull) : HostIO AFull ExitCode visits [Clock, FS] =
+  host_bind
+    AFull
+    (Result FileError Bracket)
+    ExitCode
+    (withResource
+      AFull
+      UInt8
+      Unit
+      cap
+      (bytes_encode "kept")
+      ResourceOpenMode.ResourceWriteExisting
+      (λ_. sleeps))
+    (λanswer. host_pure AFull ExitCode (ending answer))
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [Clock, Console, FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput arguments _ _ ↦
+          match arguments {
+            Nil ↦ writing cap;
+            Cons _ _ ↦ waiting cap
+          }
+      }
+  }
