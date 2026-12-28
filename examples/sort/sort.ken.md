@@ -3604,7 +3604,9 @@ proc with_named_inputs
                       names_plan
                       buffer
                       (λ_.
-                        bytes_concat b"cannot read file names from " (quote_operand_bytes file))
+                        bytes_concat
+                          b"cannot read file names from "
+                          (shell_escape_always_bytes file))
                       (Collected (Nil Entry))
                       file)
                     (λread.
@@ -3638,7 +3640,10 @@ fn names_in (file : Bytes) (read : Result Bytes Seen) : Result Bytes (List Bytes
       in
         match names {
           Nil ↦
-            Err Bytes (List Bytes) (bytes_concat b"no input from " (quote_operand_bytes file));
+            Err
+              Bytes
+              (List Bytes)
+              (bytes_concat b"no input from " (shell_escape_always_bytes file));
           Cons _ _ ↦
             match refused_name file 1 (reverse Bytes names) {
               Some problem ↦ Err Bytes (List Bytes) problem;

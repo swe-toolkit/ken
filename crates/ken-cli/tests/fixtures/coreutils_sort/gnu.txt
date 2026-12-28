@@ -8609,3 +8609,19 @@ $ -c -
 in b\na\n
 ! sort: -:2: disorder: a
 exit 1
+$ --files0-from=it's
+given write it's ""
+! sort: no input from "it's"
+exit 2
+$ --files0-from=it's
+given mkdir it's
+! sort: cannot read file names from "it's"
+exit 2
+$ --files0-from=x\\y
+given write x\\y ""
+! sort: no input from 'x\\y'
+exit 2
+$ --files0-from=x\\y
+given mkdir x\\y
+! sort: cannot read file names from 'x\\y'
+exit 2
