@@ -227,7 +227,7 @@ of level variable numbers. Variable numbers for levels must fit unsigned
 | `transparent` | Type, then body. |
 | `opaque` | Type. |
 | `inductive` | Parameter term list, index term list, level, former type, tag `constructors`, then the constructor list in family order. Each entry is `constructor`, symbol, argument term list, target-index term list, constructor type, `recursive_positions`, and a list of numeric positions. |
-| `primitive` (prelude digest input only) | Type, then `opaque_type`, `literal`, or `op` followed by its registry string. |
+| `primitive` (prelude digest input only) | Type, then `opaque_type`, `literal` with the kind string and value blob that §3.2 requires, or `op` followed by its registry string. |
 
 The core term grammar uses prefix tags. In this table, terms and levels are
 encoded inline, while lists carry counts. The field labels indicate order,
@@ -498,6 +498,13 @@ recursive-group, dependency, obligation, assumption, unsupported, and annotation
 tables that are semantically sets or maps sort by their stable key before
 hashing.
 
+The declaration of a literal encodes its value: after the tag `literal`
+come the kind string and the value blob of §1.3 (*Literal payloads*). The
+type of the declaration precedes the tag, as for every primitive. A
+literal whose type and value have no such form has no canonical encoding,
+and the emitter refuses the package. `Int`, `Char` and `UInt8` values
+stand in the terms.
+
 `core_semantic_hash` is computed from the canonical semantic inputs only:
 stable-symbol bindings, checked declarations, primitive references, inductive
 metadata, class/instance metadata, recursion metadata, effects/foreign
@@ -719,6 +726,14 @@ the same semantic payload. Surface syntax changes, elaborator refactors,
 canonical field reordering, producer-local `GlobalId` allocation changes, or
 new non-semantic annotations may preserve v0 if every required v0 field keeps
 the same value set and interpretation.
+
+A literal's value was not in the earlier v0 encoding: its payload ended
+at the tag `literal`. That encoding remains valid for inspection, with
+the fingerprints it carries, because the fingerprint is computed over
+the stored payload and the shorter payload cannot be read as the longer
+one. It does not state the value, so an equal `core_semantic_hash` of two
+such packages does not show that their literals are equal. An emitter
+writes only the longer form.
 
 **Bump** the major version or use a new kind when the fingerprint type
 changes or an annotation would acquire semantic force. Also bump when a

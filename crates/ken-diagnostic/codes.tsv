@@ -156,3 +156,4 @@ E0090	elab.formatter_comment_loss	active	ElabError::FormatterCommentLoss
 E0091	elab.instance_head_sort_mismatch	active	ElabError::InstanceHeadSortMismatch
 E0092	native_build.library_export	active	NativeProgramBuildError::LibraryExport
 E0093	native_build.library_import	active	NativeProgramBuildError::LibraryImport
+E0094	compiler.missing_literal_value	active	CompilerDriverError::MissingLiteralValue

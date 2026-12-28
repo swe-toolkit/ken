@@ -25,9 +25,9 @@ where a value stores them.
 
 ## 2. Companion profile and identities
 
-`(companion_kind = KenNativeLibraryCompanion, version = 2)` selects the
+`(companion_kind = KenNativeLibraryCompanion, version = 3)` selects the
 static profile `ken-library-static-v1`. This chapter requires only that
-version; a companion of version 0 or 1 is refused at §6 step 1. This is
+version; a companion of version 0, 1 or 2 is refused at §6 step 1. This is
 neither an extension of `CheckedCorePackage`
 ([46](46-checked-core-package.md)) nor an `available` native binding in
 [48](48-executable-artifact-contract.md). Chapter 48 profile 1 still admits
@@ -364,7 +364,7 @@ recompilation of the export. Apply the checks in this order:
 
 | Step | Check | Refusal class |
 |---|---|---|
-| 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require version 2 and `ken-library-static-v1`, refusing the older versions | Invalid companion/profile |
+| 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require version 3 and `ken-library-static-v1`, refusing the older versions | Invalid companion/profile |
 | 2 | Compare `companion_hash` to the pin | Companion mismatch |
 | 3 | Read every listed export using 46 §1.3 and the digest from the companion, verify its root, and audit the reader's assumption report: an assumption of the consumer's own prelude is reported, any other is refused | Saved-export, root, or trust refusal |
 | 4 | Verify each export's shape from the re-admitted declaration (§4.1), recompute its type strings (§3.1) and compare them, and validate the type table | Unsupported export shape, shape mismatch, or invalid type table |
@@ -437,7 +437,7 @@ specified check, not an earlier malformed header or stale envelope digest.
 
 | Difference from the corresponding valid fixture | Required refusal |
 |---|---|
-| Supply a version-1 archive and companion, with that companion's pin | Step 1: invalid companion/profile |
+| Supply a version-2 archive and companion, with that companion's pin | Step 1: invalid companion/profile |
 | Keep L's true identities and saved exports, but supply another archive and a valid companion with that archive's digest, retaining C's original pin | Step 2: companion mismatch |
 | Supply another valid saved export for the same root, leaving the companion unchanged | Step 3: saved-export digest mismatch |
 | Change one archive byte, leaving the companion unchanged | Step 5: archive digest mismatch |

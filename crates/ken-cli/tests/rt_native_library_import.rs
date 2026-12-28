@@ -706,7 +706,7 @@ fn answer (n : Int) : Int = n <-> (5 : Int) <-> (3 : Int)
     let (built, its_hash) = (library.companion(), library.hash.clone());
     assert_eq!(built.exports[0].fixity, Some(("infixr".to_string(), 5)));
     let end_of_version = 8 + "KenNativeLibraryCompanion".len() + 8;
-    assert_eq!(built.head[end_of_version - 1], 2);
+    assert_eq!(built.head[end_of_version - 1], 3);
 
     let mut with = |version: u8, fixity: Option<(&str, u64)>, expects_the_old: bool| {
         let mut companion = built.clone();
@@ -725,10 +725,12 @@ fn answer (n : Int) : Int = n <-> (5 : Int) <-> (3 : Int)
         (0, None, false, "invalid companion"),
         (0, Some(("infixr", 5)), false, "invalid companion"),
         (1, Some(("infixr", 5)), false, "invalid companion"),
-        (2, None, false, "invalid companion"),
-        (2, Some(("infixr", 10)), false, "invalid companion"),
-        (2, Some(("infixx", 5)), false, "invalid companion"),
-        (2, Some(("infixl", 5)), true, "companion mismatch"),
+        // As every library whose hash did not cover its constants.
+        (2, Some(("infixr", 5)), false, "invalid companion"),
+        (3, None, false, "invalid companion"),
+        (3, Some(("infixr", 10)), false, "invalid companion"),
+        (3, Some(("infixx", 5)), false, "invalid companion"),
+        (3, Some(("infixl", 5)), true, "companion mismatch"),
     ] {
         let (folder, output) = with(version, fixity, expects_the_old);
         let error = String::from_utf8(output.stderr).unwrap();
@@ -738,7 +740,7 @@ fn answer (n : Int) : Int = n <-> (5 : Int) <-> (3 : Int)
     }
 
     for (fixity, answer) in [(("infixr", 5), "8\n"), (("infixl", 5), "2\n")] {
-        let (folder, output) = with(2, Some(fixity), false);
+        let (folder, output) = with(3, Some(fixity), false);
         assert!(output.status.success(), "{output:?}");
         assert_eq!(folder.run(&["10"]).stdout, answer.as_bytes(), "{fixity:?}");
     }

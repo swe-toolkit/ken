@@ -130,10 +130,19 @@ pub fn canonical_symbol_bytes(symbol: &StableSymbol) -> Vec<u8> {
     out.finish()
 }
 
-/// Producer-local mapping from kernel ids to stable symbols.
+/// The value of a literal as 46 §1.3 writes it (*Literal payloads*).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiteralPayload {
+    pub kind: String,
+    pub octets: Vec<u8>,
+}
+
+/// Producer-local mapping from kernel ids to stable symbols, and of literals to their
+/// values, which the kernel's declarations do not hold.
 #[derive(Clone, Debug, Default)]
 pub struct StableSymbolTable {
     globals: BTreeMap<GlobalId, StableSymbol>,
+    literals: BTreeMap<GlobalId, LiteralPayload>,
 }
 
 impl StableSymbolTable {
@@ -143,6 +152,18 @@ impl StableSymbolTable {
 
     pub fn insert_global(&mut self, id: GlobalId, symbol: StableSymbol) -> Option<StableSymbol> {
         self.globals.insert(id, symbol)
+    }
+
+    pub fn insert_literal(&mut self, id: GlobalId, value: LiteralPayload) {
+        self.literals.insert(id, value);
+    }
+
+    /// This table without `ids`.
+    pub(crate) fn without(&self, ids: &BTreeSet<GlobalId>) -> Self {
+        let mut rest = self.clone();
+        rest.globals.retain(|id, _| !ids.contains(id));
+        rest.literals.retain(|id, _| !ids.contains(id));
+        rest
     }
 
     pub fn resolve_global(&self, id: GlobalId) -> Result<&StableSymbol, CanonicalEncodingError> {
@@ -155,6 +176,8 @@ impl StableSymbolTable {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CanonicalEncodingError {
     MissingStableSymbol(GlobalId),
+    /// The table has no value for this literal.
+    MissingLiteralValue(StableSymbol),
 }
 
 impl fmt::Display for CanonicalEncodingError {
@@ -162,6 +185,9 @@ impl fmt::Display for CanonicalEncodingError {
         match self {
             CanonicalEncodingError::MissingStableSymbol(id) => {
                 write!(f, "missing stable symbol for local {id}")
+            }
+            CanonicalEncodingError::MissingLiteralValue(symbol) => {
+                write!(f, "the literal {symbol} has no value that can be written")
             }
         }
     }
@@ -2941,7 +2967,15 @@ fn encode_decl(
             encode_term(ty, symbols, out)?;
             match reduction {
                 PrimReduction::OpaqueType => out.tag("opaque_type"),
-                PrimReduction::Literal => out.tag("literal"),
+                PrimReduction::Literal => {
+                    let Some(value) = symbols.literals.get(id) else {
+                        let symbol = symbols.resolve_global(*id)?.clone();
+                        return Err(CanonicalEncodingError::MissingLiteralValue(symbol));
+                    };
+                    out.tag("literal");
+                    out.str(&value.kind);
+                    out.bytes(&value.octets);
+                }
                 PrimReduction::Op { symbol } => {
                     out.tag("op");
                     out.str(symbol);

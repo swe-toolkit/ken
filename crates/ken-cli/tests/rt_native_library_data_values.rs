@@ -798,6 +798,12 @@ fn a_library_of_the_old_profile_is_refused() {
     old.types.clear();
     library.rewrite(&old);
     second_refused(&library, &["invalid companion", "version 1"]);
+
+    // The hash in a companion of version 2 did not cover the constants.
+    let mut old = built.clone();
+    old.head[version] = 2;
+    library.rewrite(&old);
+    second_refused(&library, &["invalid companion", "version 2"]);
 }
 
 /// §6, step 4, for the type table. Every companion is expected by the request, and all
@@ -890,5 +896,55 @@ fn a_program_refuses_a_shape_that_no_library_has() {
         for part in ["E0093", "unsupported export shape", reason] {
             assert!(error.contains(part), "{part}: {error}");
         }
+    }
+}
+
+/// LANG-CHECKED-CORE-HASH-COVERS-TEXT-CONSTANTS, AC-1: a constant in the function, in
+/// another declaration of the module and in a module that it imports.
+#[test]
+fn a_library_with_another_constant_has_other_native_names() {
+    let own = |word: &str| {
+        format!("pub fn f (n : Int) : Int = add_int n (bytes_length (bytes_encode \"{word}\"))\n")
+    };
+    let beside = |value: &str| format!("pub fn f (n : Int) : Int = n\nconst k : Decimal = {value}\n");
+    let importing = "import H (g)\n\npub fn f (n : Int) : Int = g n\n".to_string();
+    let g = |word: &str| own(word).replace("fn f", "fn g");
+    let name = |text: &str, modules: &[(&str, &str)]| {
+        let library = Library::new("L", text, &["f"], modules);
+        library.companion().exports[0].native_name.clone()
+    };
+    assert_ne!(name(&own("one"), &[]), name(&own("three"), &[]));
+    assert_ne!(name(&beside("1.5d"), &[]), name(&beside("2.5d"), &[]));
+    assert_ne!(name(&importing, &[("H", &g("one"))]), name(&importing, &[("H", &g("three"))]));
+    let remark = format!("-- a remark\n\n{}", own("one"));
+    assert_eq!(name(&own("one"), &[]), name(&remark, &[]));
+}
+
+/// The same, AC-2: two libraries of one module path are each valid alone, and together
+/// they are refused by name before anything is linked, in both orders.
+#[test]
+fn two_libraries_of_one_module_path_are_refused() {
+    let library = |word: &str| {
+        let text = format!(
+            "pub fn f (n : Int) : Int = add_int n (bytes_length (bytes_encode \"{word}\"))\n"
+        );
+        Library::new("L", &text, &["f"], &[])
+    };
+    let (one, three) = (library("one"), library("three"));
+    for (library, answer) in [(&one, "10\n"), (&three, "12\n")] {
+        let folder = Folder::new(&[]);
+        let output = folder.build(CALLS_F, &[library.pinned()]);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(folder.run(&["7"]).stdout, answer.as_bytes());
+    }
+    for pins in [[one.pinned(), three.pinned()], [three.pinned(), one.pinned()]] {
+        let folder = Folder::new(&[]);
+        let output = folder.build(CALLS_F, &pins);
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{error}");
+        for part in ["E0093", "module path `L`", "another library cannot claim it"] {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+        assert!(!folder.path("out").exists());
     }
 }
