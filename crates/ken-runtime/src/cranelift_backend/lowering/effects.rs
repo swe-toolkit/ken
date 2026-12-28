@@ -5269,6 +5269,15 @@ impl<'a> Lowering<'a> {
                     builder
                         .ins()
                         .stack_store(path.len, request, request_offset(2));
+                    if operation == ken_host::HostOpV1::FsCreateDirectory {
+                        let private = self.wire_bool_seat(
+                            builder,
+                            &seats,
+                            SEAT_1,
+                            "FS directory creation has a malformed private Bool",
+                        )?;
+                        builder.ins().stack_store(private, request, request_offset(3));
+                    }
                 }
             }
             ken_host::HostOpV1::FsReadFile

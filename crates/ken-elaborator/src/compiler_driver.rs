@@ -11275,7 +11275,7 @@ mod d1b_role_c1_roster_identity {
         // both the wrong id and its symbol are otherwise valid. None of these
         // roles occupies a checked-runtime record field, so their projection
         // is checked against the pre-source global identity instead.
-        let entry_abi_roles: [(&str, &str, GlobalId); 20] = [
+        let entry_abi_roles: [(&str, &str, GlobalId); 21] = [
             (
                 "process_input_type",
                 "ProcessInput",
@@ -11343,6 +11343,11 @@ mod d1b_role_c1_roster_identity {
                 "create_or_keep",
                 "CreatePolicy.CreateOrKeep",
                 roles.create_or_keep,
+            ),
+            (
+                "create_new_private",
+                "CreatePolicy.CreateNewPrivate",
+                roles.create_new_private,
             ),
         ];
         for (field, spelling, id) in &entry_abi_roles {

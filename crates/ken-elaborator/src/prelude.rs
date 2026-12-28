@@ -280,6 +280,7 @@ canonical_runtime_roles! {
     file_operation_create_hard_link => "OpCreateHardLink",
     op_fs_create_symbolic_link => "CreateSymbolicLink",
     op_fs_create_hard_link => "CreateHardLink",
+    create_new_private => "CreateNewPrivate",
 }
 
 /// A zeroed placeholder `PreludeEnv` for `ElabEnv` construction. `GlobalId(0)`
@@ -1186,7 +1187,7 @@ fn register_prelude_inductives(elab: &mut ElabEnv) -> Result<(), ElabError> {
         .map_err(|e| ElabError::Internal(format!("prelude FileMetadata failed: {}", e)))?;
     elab.elaborate_decl("data DirEntry = MkDirEntry Bytes FileKind")
         .map_err(|e| ElabError::Internal(format!("prelude DirEntry failed: {}", e)))?;
-    elab.elaborate_decl("data CreatePolicy = CreateNew | CreateOrTruncate | CreateOrKeep")
+    elab.elaborate_decl("data CreatePolicy = CreateNew | CreateOrTruncate | CreateOrKeep | CreateNewPrivate")
         .map_err(|e| ElabError::Internal(format!("prelude CreatePolicy failed: {}", e)))?;
 
     // `ITree (E:Type) (Resp:E->Type) (R:Type)` — the LIFTED, effect-generic
@@ -2625,7 +2626,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 ]),
                 named(vec![cap_a(), bytes_t.clone(), bytes_t.clone()]),
                 named(vec![cap_a(), bytes_t.clone()]),
-                named(vec![cap_a(), bytes_t.clone()]),
+                // `CreateDirectory`: the last argument says that it is private.
+                named(vec![cap_a(), bytes_t.clone(), bool_t.clone()]),
                 named(vec![cap_a(), bytes_t.clone()]),
                 named(vec![cap_a(), bool_t.clone(), bytes_t.clone()]),
                 named(vec![cap_a(), bytes_t.clone(), bytes_t.clone()]),
@@ -3018,7 +3020,7 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            WriteFile cap path policy contents |-> Result FileError Unit; \
            AppendFile cap path contents |-> Result FileError Unit; \
            Metadata cap path |-> Result FileError FileMetadata; \
-           CreateDirectory cap path |-> Result FileError Unit; \
+           CreateDirectory cap path private |-> Result FileError Unit; \
            RemoveFile cap path |-> Result FileError Unit; \
            RemoveDirectory cap recursive path |-> Result FileError Unit; \
            Rename cap from to |-> Result FileError Unit; \
@@ -3154,10 +3156,17 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
     .map_err(|e| ElabError::Internal(format!("prelude read_link failed: {}", e)))?;
     elab.elaborate_decl(
         "proc create_directory (a : Auth) (cap : Cap a) (path : Bytes) : FS a (Result FileError Unit) visits [FS] = \
-         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (CreateDirectory a cap path) \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (CreateDirectory a cap path False) \
            (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude create_directory failed: {}", e)))?;
+    // `create_directory` with the mode 0700 less the umask.
+    elab.elaborate_decl(
+        "proc create_private_directory (a : Auth) (cap : Cap a) (path : Bytes) : FS a (Result FileError Unit) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (CreateDirectory a cap path True) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude create_private_directory failed: {}", e)))?;
     elab.elaborate_decl(
         "proc remove_file (a : Auth) (cap : Cap a) (path : Bytes) : FS a (Result FileError Unit) visits [FS] = \
          Vis (FSOp a) (fs_resp a) (Result FileError Unit) (RemoveFile a cap path) \

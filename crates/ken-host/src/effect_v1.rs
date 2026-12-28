@@ -841,10 +841,18 @@ pub fn host_effect_wire_layout_v1(
         | HostOpV1::FsMetadata
         | HostOpV1::FsOpenDirectory
         | HostOpV1::FsReadLink
-        | HostOpV1::FsCreateDirectory
         | HostOpV1::FsRemoveFile => {
             let path = slice("path")?;
             vec![checked_u32(field("capability")?)?, path[0], path[1]]
+        }
+        HostOpV1::FsCreateDirectory => {
+            let path = slice("path")?;
+            vec![
+                checked_u32(field("capability")?)?,
+                path[0],
+                path[1],
+                checked_u32(field("private")?)?,
+            ]
         }
         HostOpV1::FsRemoveDirectory => {
             let path = slice("path")?;
@@ -3260,6 +3268,7 @@ pub trait HostEffectBackendV1 {
         &mut self,
         _grant: &CapabilityGrantV1,
         _path: &[u8],
+        _private: bool,
     ) -> Result<(), FileErrorCauseV1> {
         Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
     }
@@ -4374,9 +4383,9 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
         }
         (
             HostOpV1::FsCreateDirectory,
-            CanonicalRequestV1::FsCreateDirectory { path },
+            CanonicalRequestV1::FsCreateDirectory { path, private },
         ) => backend
-            .fs_create_directory(grant.expect("validated FS capability"), path)
+            .fs_create_directory(grant.expect("validated FS capability"), path, *private)
             .map(|()| CanonicalReplyV1::Unit)
             .map_err(|cause| file_error(operation, path, cause)),
         (HostOpV1::FsRemoveFile, CanonicalRequestV1::FsRemoveFile { path }) => backend
@@ -5481,7 +5490,7 @@ fn request_path(request: &CanonicalRequestV1) -> Vec<u8> {
         | CanonicalRequestV1::FsMetadata { path }
         | CanonicalRequestV1::FsReadLink { path }
         | CanonicalRequestV1::FsOpenDirectory { path }
-        | CanonicalRequestV1::FsCreateDirectory { path }
+        | CanonicalRequestV1::FsCreateDirectory { path, .. }
         | CanonicalRequestV1::FsRemoveFile { path }
         | CanonicalRequestV1::FsRemoveDirectory { path, .. } => path.clone(),
         CanonicalRequestV1::FsRename { source, .. } => source.clone(),
@@ -5568,6 +5577,8 @@ pub enum CreatePolicyV1 {
     CreateNew,
     CreateOrTruncate,
     CreateOrKeep,
+    /// `CreateNew`, and the file is made with the mode 0600.
+    CreateNewPrivate,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -5630,6 +5641,7 @@ pub enum CanonicalRequestV1 {
     FsReadDirectoryBatch,
     FsCreateDirectory {
         path: Vec<u8>,
+        private: bool,
     },
     FsRemoveFile {
         path: Vec<u8>,
@@ -6679,6 +6691,7 @@ mod tests {
             &mut self,
             _: &CapabilityGrantV1,
             _: &[u8],
+            _: bool,
         ) -> Result<(), FileErrorCauseV1> {
             self.0.push(HostOpV1::FsCreateDirectory);
             Ok(())
@@ -7512,6 +7525,7 @@ mod tests {
                 HostOpV1::FsCreateDirectory,
                 CanonicalRequestV1::FsCreateDirectory {
                     path: b"a".to_vec(),
+                    private: false,
                 },
             ),
             (
@@ -8684,16 +8698,14 @@ mod tests {
     /// CLAIMED: the native descriptor contains no create flag. THE GAP:
     /// execution of those offsets is tested by the real native artifact.
     #[test]
-    fn fs_create_directory_uses_two_field_path_record_and_three_native_words() {
+    fn fs_create_directory_uses_a_record_with_a_path_and_a_flag() {
         let row = HOST_EFFECT_ABI_V1_CATALOG
             .iter()
             .find(|row| row.1 == 0x0306)
             .expect("create ABI operation is present");
-        assert_eq!((row.3, row.4), ("FsPathRequestV1", 2));
+        assert_eq!((row.3, row.4), ("FsCreateDirectoryRequestV1", 3));
         let create = host_effect_wire_layout_v1(HostOpV1::FsCreateDirectory).unwrap();
-        let read = host_effect_wire_layout_v1(HostOpV1::FsOpenDirectory).unwrap();
-        assert_eq!(create, read, "create and read share the complete path layout");
-        assert_eq!(create.request_offsets.len(), 3, "capability, pointer, length");
+        assert_eq!(create.request_offsets, [0, 8, 16, 24], "capability, pointer, length, flag");
     }
 
     #[test]
@@ -8791,6 +8803,7 @@ mod tests {
         for needle in [
             "ConsoleWrite|0102|native|ConsoleWriteRequestV1|2|HostReplyV1|1",
             "FsRename|0309|native|FsRenameRequestV1|3|HostReplyV1|1",
+            "FsCreateDirectory|0306|native|FsCreateDirectoryRequestV1|3|HostReplyV1|1",
             "FsChangeMode|030a|native|FsChangeModeRequestV1|4|HostReplyV1|1",
             "FsOpen|030b|native|FsOpenRequestV1|3|HostReplyV1|1",
             "FsHandleMetadata|030c|native|ResourceRequestV1|1|HostReplyV1|1",
@@ -8815,6 +8828,7 @@ mod tests {
             "limit=buffer.per_buffer_max_capacity|1048576",
             "limit=buffer.invocation_max_live_capacity|16777216",
             "limit=mapping.per_mapping_max_capacity|1048576",
+            "layout=OFFSET_FsCreateDirectoryRequestV1_private|24",
             "layout=OFFSET_FsChangeModeRequestV1_mode|24",
             "layout=OFFSET_FsChangeModeRequestV1_entry|32",
             "layout=OFFSET_ResourceRequestV1_resource|0",
@@ -11486,6 +11500,9 @@ mod tests {
                 FsOpenModeV1::Read | FsOpenModeV1::Metadata => crate::OpenRequest::Read,
                 FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew) => {
                     crate::OpenRequest::CreateNew
+                }
+                FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNewPrivate) => {
+                    crate::OpenRequest::CreateNewPrivate
                 }
                 FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate) => {
                     crate::OpenRequest::CreateOrTruncate

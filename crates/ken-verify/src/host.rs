@@ -73,6 +73,7 @@ pub enum ExpectedFsEffect {
     },
     CreateDirectory {
         path: Vec<u8>,
+        private: bool,
     },
     RemoveFile {
         path: Vec<u8>,
@@ -122,7 +123,7 @@ impl ExpectedFsEffect {
             | (Self::Metadata { path }, FsOpKind::Metadata)
             | (Self::ReadLink { path }, FsOpKind::ReadLink)
             | (Self::CreateSymbolicLink { path, .. }, FsOpKind::CreateSymbolicLink)
-            | (Self::CreateDirectory { path }, FsOpKind::CreateDirectory)
+            | (Self::CreateDirectory { path, .. }, FsOpKind::CreateDirectory)
             | (Self::RemoveFile { path }, FsOpKind::RemoveFile)
             | (Self::RemoveDirectory { path, .. }, FsOpKind::RemoveDirectory)
             | (Self::ChangeMode { path, .. }, FsOpKind::ChangeMode) => {
@@ -591,9 +592,20 @@ impl HostHandler for ScriptedPosixHost {
             .fs_create_hard_link_at(from_parent, from_leaf, to_parent, to_leaf, directory_leaf)
     }
 
-    fn fs_create_directory_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
-        self.take_pending(HostOpV1::FsCreateDirectory);
-        self.inner.fs_create_directory_at(parent, leaf)
+    fn fs_create_directory_at(
+        &mut self,
+        parent: &Self::Handle,
+        leaf: &[u8],
+        private: bool,
+    ) -> io::Result<()> {
+        let expected = self.take_pending(HostOpV1::FsCreateDirectory);
+        if !matches!(expected, Some(ExpectedFsEffect::CreateDirectory { private: expected, .. }) if expected == private)
+        {
+            self.fail_assertion(format!(
+                "interpreter FS create directory payload diverged: expected={expected:?}, private={private}"
+            ));
+        }
+        self.inner.fs_create_directory_at(parent, leaf, private)
     }
 
     fn fs_remove_file_at(&mut self, parent: &Self::Handle, leaf: &[u8]) -> io::Result<()> {
@@ -669,6 +681,7 @@ fn verify_write_assertion(
         HostCreatePolicy::CreateNew => CreatePolicyV1::CreateNew,
         HostCreatePolicy::CreateOrTruncate => CreatePolicyV1::CreateOrTruncate,
         HostCreatePolicy::CreateOrKeep => CreatePolicyV1::CreateOrKeep,
+        HostCreatePolicy::CreateNewPrivate => CreatePolicyV1::CreateNewPrivate,
     };
     if !matches!(
         expected,

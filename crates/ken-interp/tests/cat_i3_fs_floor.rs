@@ -236,6 +236,7 @@ fn full_authority_drives_virtual_fs_path_arms_with_exact_state_and_trace() {
         &[
             FsTrace::CreateDirectory {
                 path: b"root/sub".to_vec(),
+                private: false,
             },
             FsTrace::WriteFile {
                 path: b"root/sub/a\xff".to_vec(),

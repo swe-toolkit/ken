@@ -10981,6 +10981,8 @@ fn create_policy_tag(value: &Lowered) -> Option<i64> {
         Some(1)
     } else if constructor.ends_with("::CreateOrKeep") {
         Some(2)
+    } else if constructor.ends_with("::CreateNewPrivate") {
+        Some(3)
     } else {
         None
     }
@@ -11018,8 +11020,14 @@ fn resource_open_mode_tag(value: &Lowered) -> Option<i64> {
         // A worker field means this is not a recognized open mode. `None` is
         // the conservative answer for an `Option`-returning classifier: the
         // caller treats it as unrecognized rather than as a known tag.
-        create_policy_tag(args[0].specialized_at("a resource open mode field").ok()?)
-            .map(|tag| tag + 2)
+        match create_policy_tag(args[0].specialized_at("a resource open mode field").ok()?)? {
+            0 => Some(2),
+            1 => Some(3),
+            2 => Some(4),
+            // 5 is `ResourceWriteExisting`.
+            3 => Some(6),
+            _ => None,
+        }
     } else if constructor.ends_with("::ResourceWriteExisting") && args.is_empty() {
         Some(5)
     } else {

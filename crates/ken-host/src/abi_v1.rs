@@ -220,6 +220,13 @@ struct FsPathRequestV1 {
 }
 
 #[repr(C)]
+struct FsCreateDirectoryRequestV1 {
+    capability: u64,
+    path: SliceV1,
+    private: u64,
+}
+
+#[repr(C)]
 struct FsRecursivePathRequestV1 {
     capability: u64,
     recursive: u64,
@@ -804,7 +811,7 @@ impl ProcessHost {
     /// one, already there. Every other write opens what the path names.
     fn write_rule(policy: CreatePolicyV1) -> LastLinkV1 {
         match policy {
-            CreatePolicyV1::CreateNew => LastLinkV1::Entry,
+            CreatePolicyV1::CreateNew | CreatePolicyV1::CreateNewPrivate => LastLinkV1::Entry,
             CreatePolicyV1::CreateOrTruncate | CreatePolicyV1::CreateOrKeep => LastLinkV1::Open,
         }
     }
@@ -861,9 +868,9 @@ impl ProcessHost {
     }
 
     /// Create the file, or act on the one that exists, in one open. An
-    /// existing file needs only what its policy uses: `CreateNew` and
-    /// `CreateOrKeep` need no permission on it, and `CreateOrTruncate` only
-    /// write permission.
+    /// existing file needs only what its policy uses: `CreateNew`,
+    /// `CreateNewPrivate` and `CreateOrKeep` need no permission on it, and
+    /// `CreateOrTruncate` only write permission.
     fn create_file(
         parent: &RootedHandle,
         leaf: &PathComponent,
@@ -872,6 +879,7 @@ impl ProcessHost {
     ) -> Result<(), FileErrorCauseV1> {
         let request = match policy {
             CreatePolicyV1::CreateNew => OpenRequest::CreateNew,
+            CreatePolicyV1::CreateNewPrivate => OpenRequest::CreateNewPrivate,
             CreatePolicyV1::CreateOrTruncate => OpenRequest::CreateOrTruncate,
             // Exclusive, so an existing entry is kept without being opened,
             // even one that a competing process has just created.
@@ -1101,11 +1109,12 @@ impl HostEffectBackendV1 for ProcessHost {
         &mut self,
         grant: &CapabilityGrantV1,
         path: &[u8],
+        private: bool,
     ) -> Result<(), FileErrorCauseV1> {
         // The leaf this creates is a directory, so `d/` already satisfies
         // the directory-leaf rule and takes the base path.
         let ScopedLeaf { parent, leaf, .. } = Self::entry(grant, path)?;
-        crate::create_directory(&parent, &leaf).map_err(host_error)
+        crate::create_directory(&parent, &leaf, private).map_err(host_error)
     }
 
     fn fs_remove_file(
@@ -1263,6 +1272,9 @@ impl HostEffectBackendV1 for ProcessHost {
                 return Err(Self::directory_leaf_write_refusal(&target));
             }
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew) => OpenRequest::CreateNew,
+            crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNewPrivate) => {
+                OpenRequest::CreateNewPrivate
+            }
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate) => {
                 OpenRequest::CreateOrTruncate
             }
@@ -2617,6 +2629,7 @@ unsafe fn decode_native_request_v1(
                 0 => CreatePolicyV1::CreateNew,
                 1 => CreatePolicyV1::CreateOrTruncate,
                 2 => CreatePolicyV1::CreateOrKeep,
+                3 => CreatePolicyV1::CreateNewPrivate,
                 _ => return Err(-1),
             };
             (
@@ -2681,9 +2694,7 @@ unsafe fn decode_native_request_v1(
                 },
             )
         }
-        HostOpV1::FsOpenDirectory | HostOpV1::FsCreateDirectory
-            if request_size == std::mem::size_of::<FsPathRequestV1>() =>
-        {
+        HostOpV1::FsOpenDirectory if request_size == std::mem::size_of::<FsPathRequestV1>() => {
             if !request.cast::<FsPathRequestV1>().is_aligned() {
                 return Err(-1);
             }
@@ -2691,16 +2702,38 @@ unsafe fn decode_native_request_v1(
             let Some(path) = (unsafe { borrowed_slice(&wire.path) }) else {
                 return Err(-1);
             };
-            let path = path.to_vec();
-            let request = if op == HostOpV1::FsCreateDirectory {
-                CanonicalRequestV1::FsCreateDirectory { path }
-            } else {
-                CanonicalRequestV1::FsOpenDirectory { path }
+            (
+                Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
+                crate::ResourceInputsV1::None,
+                CanonicalRequestV1::FsOpenDirectory {
+                    path: path.to_vec(),
+                },
+            )
+        }
+        HostOpV1::FsCreateDirectory
+            if request_size == std::mem::size_of::<FsCreateDirectoryRequestV1>() =>
+        {
+            if !request.cast::<FsCreateDirectoryRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*(request.cast::<FsCreateDirectoryRequestV1>()) };
+            // Before the path: a record of `FsRecursivePathRequestV1` has the same size
+            // and a length in the place of the flag.
+            let private = match wire.private {
+                0 => false,
+                1 => true,
+                _ => return Err(-1),
+            };
+            let Some(path) = (unsafe { borrowed_slice(&wire.path) }) else {
+                return Err(-1);
             };
             (
                 Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
                 crate::ResourceInputsV1::None,
-                request,
+                CanonicalRequestV1::FsCreateDirectory {
+                    path: path.to_vec(),
+                    private,
+                },
             )
         }
         HostOpV1::FsCreateDirectory => return Err(-1),
@@ -2816,6 +2849,7 @@ unsafe fn decode_native_request_v1(
                 3 => crate::FsOpenModeV1::WriteCreate(crate::CreatePolicyV1::CreateOrTruncate),
                 4 => crate::FsOpenModeV1::WriteCreate(crate::CreatePolicyV1::CreateOrKeep),
                 5 => crate::FsOpenModeV1::WriteExisting,
+                6 => crate::FsOpenModeV1::WriteCreate(crate::CreatePolicyV1::CreateNewPrivate),
                 _ => return Err(-1),
             };
             (
@@ -3988,6 +4022,7 @@ mod tests {
         size_align!("FsWriteFileRequestV1", FsWriteFileRequestV1);
         size_align!("FsAppendFileRequestV1", FsAppendFileRequestV1);
         size_align!("FsPathRequestV1", FsPathRequestV1);
+        size_align!("FsCreateDirectoryRequestV1", FsCreateDirectoryRequestV1);
         size_align!("FsRecursivePathRequestV1", FsRecursivePathRequestV1);
         size_align!("FsRenameRequestV1", FsRenameRequestV1);
         size_align!("FsChangeModeRequestV1", FsChangeModeRequestV1);
@@ -4044,6 +4079,17 @@ mod tests {
         offset!("FsAppendFileRequestV1", FsAppendFileRequestV1, bytes);
         offset!("FsPathRequestV1", FsPathRequestV1, capability);
         offset!("FsPathRequestV1", FsPathRequestV1, path);
+        offset!(
+            "FsCreateDirectoryRequestV1",
+            FsCreateDirectoryRequestV1,
+            capability
+        );
+        offset!("FsCreateDirectoryRequestV1", FsCreateDirectoryRequestV1, path);
+        offset!(
+            "FsCreateDirectoryRequestV1",
+            FsCreateDirectoryRequestV1,
+            private
+        );
         offset!(
             "FsRecursivePathRequestV1",
             FsRecursivePathRequestV1,
@@ -4753,12 +4799,13 @@ mod tests {
         assert_eq!(dispatch_resource(HostOpV1::ResourceRelease).tag, REPLY_UNIT);
 
         let create_path = b"created";
-        let create = FsPathRequestV1 {
+        let create = FsCreateDirectoryRequestV1 {
             capability: initialized.capability,
             path: SliceV1 {
                 data: create_path.as_ptr(),
                 len: create_path.len(),
             },
+            private: 0,
         };
         let mut create_reply = reply();
         assert_eq!(
@@ -4767,7 +4814,7 @@ mod tests {
                     initialized.context,
                     0x0306,
                     std::ptr::from_ref(&create).cast(),
-                    std::mem::size_of::<FsPathRequestV1>(),
+                    std::mem::size_of::<FsCreateDirectoryRequestV1>(),
                     std::ptr::from_mut(&mut create_reply).cast(),
                 )
             },
@@ -4826,36 +4873,57 @@ mod tests {
         assert!(!directory.join("empty-dir").exists());
 
         let old_create_path = b"legacy-create";
-        for (op, recursive) in [
-            // Refusal is about record size, even for the old non-recursive case.
-            (0x0306, 0),
-            (0x0306, 1),
-            // Remove still refuses invalid Bool values at the recursive size.
-            (0x0308, 2),
-        ] {
-            let request = FsRecursivePathRequestV1 {
-                capability: initialized.capability,
-                recursive,
-                path: SliceV1 {
-                    data: old_create_path.as_ptr(),
-                    len: old_create_path.len(),
-                },
-            };
+        let path = || SliceV1 {
+            data: old_create_path.as_ptr(),
+            len: old_create_path.len(),
+        };
+        let capability = initialized.capability;
+        let dispatch_refused = |op: u64, request: *const c_void, size: usize| {
             let mut invalid_reply = reply();
-            assert_eq!(
-                unsafe {
-                    ken_host_dispatch_v1(
-                        initialized.context,
-                        op,
-                        std::ptr::from_ref(&request).cast(),
-                        std::mem::size_of::<FsRecursivePathRequestV1>(),
-                        std::ptr::from_mut(&mut invalid_reply).cast(),
-                    )
-                },
-                -1,
-                "wire request for {op:#06x} with recursive={recursive} must refuse"
+            let status = unsafe {
+                ken_host_dispatch_v1(
+                    initialized.context,
+                    op,
+                    request,
+                    size,
+                    std::ptr::from_mut(&mut invalid_reply).cast(),
+                )
+            };
+            assert_eq!(status, -1, "wire request for {op:#06x} must refuse");
+        };
+        // The record without a flag, and the recursive one, which has the size of the new
+        // one and the length of its path in the place of the flag.
+        let plain = FsPathRequestV1 {
+            capability,
+            path: path(),
+        };
+        dispatch_refused(
+            0x0306,
+            std::ptr::from_ref(&plain).cast(),
+            std::mem::size_of::<FsPathRequestV1>(),
+        );
+        for (op, recursive) in [(0x0306, 0), (0x0306, 1), (0x0308, 2)] {
+            let request = FsRecursivePathRequestV1 {
+                capability,
+                recursive,
+                path: path(),
+            };
+            dispatch_refused(
+                op,
+                std::ptr::from_ref(&request).cast(),
+                std::mem::size_of::<FsRecursivePathRequestV1>(),
             );
         }
+        let third_value = FsCreateDirectoryRequestV1 {
+            capability,
+            path: path(),
+            private: 2,
+        };
+        dispatch_refused(
+            0x0306,
+            std::ptr::from_ref(&third_value).cast(),
+            std::mem::size_of::<FsCreateDirectoryRequestV1>(),
+        );
         assert!(!directory.join("legacy-create").exists());
 
         let context = unsafe { &*initialized.context.cast::<ProcessContext>() };
@@ -4879,6 +4947,7 @@ mod tests {
             context.effect_trace[4].request,
             CanonicalRequestV1::FsCreateDirectory {
                 path: create_path.to_vec(),
+                private: false,
             }
         );
         assert_eq!(
@@ -5966,6 +6035,7 @@ mod tests {
             HostOpV1::FsCreateDirectory,
             CanonicalRequestV1::FsCreateDirectory {
                 path: path.to_vec(),
+                private: false,
             },
         )
     }
@@ -6112,6 +6182,7 @@ mod tests {
             ];
             for policy in [
                 CreatePolicyV1::CreateNew,
+                CreatePolicyV1::CreateNewPrivate,
                 CreatePolicyV1::CreateOrTruncate,
                 CreatePolicyV1::CreateOrKeep,
             ] {
@@ -6728,6 +6799,7 @@ mod tests {
         let open_writes = |path: &[u8]| {
             [
                 crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew),
+                crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNewPrivate),
                 crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate),
                 crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep),
                 crate::FsOpenModeV1::WriteExisting,
@@ -6810,6 +6882,7 @@ mod tests {
             crate::FsOpenModeV1::Read,
             crate::FsOpenModeV1::Metadata,
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNew),
+            crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNewPrivate),
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate),
             crate::FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep),
             crate::FsOpenModeV1::WriteExisting,
@@ -8174,6 +8247,79 @@ mod tests {
                 other => panic!("another request: {other:?}"),
             });
             assert_eq!(entry, expected, "word {word}");
+        }
+    }
+
+    /// Promise class: normative compatibility vector.
+    ///
+    /// MEASURED: what the decoder makes of each word for a create policy, an open mode and
+    /// the flag of a directory, up to the first one that means nothing. CLAIMED: a native
+    /// program's private creation arrives as one, and no word is taken for another. THE
+    /// GAP: that the compiler emits these words is shown by `rt_fs_create_private_entry`.
+    #[test]
+    fn the_words_of_a_creation_are_decoded_and_bounded() {
+        use crate::FsOpenModeV1::{Metadata, Read, WriteCreate, WriteExisting};
+        use CreatePolicyV1::{CreateNew, CreateNewPrivate, CreateOrKeep, CreateOrTruncate};
+        fn decoded<R>(op: HostOpV1, request: &R) -> Option<CanonicalRequestV1> {
+            let size = std::mem::size_of::<R>();
+            let request = std::ptr::from_ref(request).cast();
+            // SAFETY: the record and the slices in it live through the call.
+            unsafe { decode_native_request_v1(op, request, size) }
+                .ok()
+                .map(|(_, _, request)| request)
+        }
+        let slice = |bytes: &'static [u8]| SliceV1 {
+            data: bytes.as_ptr(),
+            len: bytes.len(),
+        };
+        let policies = [CreateNew, CreateOrTruncate, CreateOrKeep, CreateNewPrivate];
+        for (word, policy) in (0..).zip(policies.map(Some).into_iter().chain([None])) {
+            let request = FsWriteFileRequestV1 {
+                capability: 1,
+                path: slice(b"f"),
+                create_policy: word,
+                bytes: slice(b"x"),
+            };
+            let expected = policy.map(|create_policy| CanonicalRequestV1::FsWriteFile {
+                path: b"f".to_vec(),
+                create_policy,
+                bytes: b"x".to_vec(),
+            });
+            assert_eq!(decoded(HostOpV1::FsWriteFile, &request), expected, "{word}");
+        }
+        let modes = [
+            Read,
+            Metadata,
+            WriteCreate(CreateNew),
+            WriteCreate(CreateOrTruncate),
+            WriteCreate(CreateOrKeep),
+            WriteExisting,
+            WriteCreate(CreateNewPrivate),
+        ];
+        for (word, mode) in (0..).zip(modes.map(Some).into_iter().chain([None])) {
+            let request = FsOpenRequestV1 {
+                capability: 1,
+                path: slice(b"f"),
+                mode: word,
+            };
+            let expected = mode.map(|mode| CanonicalRequestV1::FsOpen {
+                path: b"f".to_vec(),
+                mode,
+            });
+            assert_eq!(decoded(HostOpV1::FsOpen, &request), expected, "{word}");
+        }
+        for (word, private) in (0..).zip([Some(false), Some(true), None]) {
+            let request = FsCreateDirectoryRequestV1 {
+                capability: 1,
+                path: slice(b"d"),
+                private: word,
+            };
+            let expected = private.map(|private| CanonicalRequestV1::FsCreateDirectory {
+                path: b"d".to_vec(),
+                private,
+            });
+            let request = decoded(HostOpV1::FsCreateDirectory, &request);
+            assert_eq!(request, expected, "{word}");
         }
     }
 
