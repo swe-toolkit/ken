@@ -295,4 +295,4 @@ comparator that answers with a `Bool`, and the orders of the classes do too.
 The package adds no postulate and no primitive, so its `trusted_base()` delta is
 empty. The laws of `then_by` come from a case distinction on the answers, and
 the others are the given laws applied. `chained` and its two theorems are
-private. The consumers are `Data.Text.VersionOrder` and `examples/sort`.
+private. The consumer is `examples/sort`.
