@@ -1603,8 +1603,8 @@ fn cast_push_params(
         telescope = rest;
         let from = eval_type(&source_env, field_ty, globals, store);
         let to = eval_type(&target_env, field_ty, globals, store);
-        // A stuck value has lost the terms it is stuck on, and the field's type
-        // still has them.
+        // A stuck value may have lost the terms it is stuck on, and the field's
+        // type still has them.
         let equal = types_equal(&from, &to, globals, store)
             || ((is_stuck(&from) || is_stuck(&to)) && {
                 let written = Rc::new((**field_ty).clone());

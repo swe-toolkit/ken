@@ -312,10 +312,10 @@ fn a_value_is_not_moved_between_stuck_sides_that_differ() {
 /// argument or a projection that follows it; then both rows move to `ANSWERS`.
 ///
 /// MEASURED: a value moved between two sides that apply, or project, the same
-/// match on `6/0`, each step of one side under another function name. `ken run` refuses, and native
-/// prints the proved answer. CLAIMED: the limit fails closed. THE GAP: the other
-/// limits have unit rows in `ken-interp`: a branch that mentions a function, and
-/// branches that are equal only when they are unfolded.
+/// match on `6/0`, each step of one side under another function name. `ken run`
+/// refuses, and native prints the proved answer. CLAIMED: the limit fails closed.
+/// THE GAP: the other limits have unit rows in `ken-interp`: a branch that mentions
+/// a function, and branches that are equal only when they are unfolded.
 #[test]
 fn an_applied_or_projected_stuck_match_is_not_compared_yet() {
     const LIMITS: [&str; 2] = ["applied_match", "projected_match"];

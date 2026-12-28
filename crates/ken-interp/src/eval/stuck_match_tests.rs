@@ -11,7 +11,7 @@ use super::*;
 /// `over` and `more` are two numbers that no evaluation computes, since their
 /// sums are out of range. Outside a type they are no fault, as a division by
 /// zero would be.
-const DECLARATIONS: [&str; 20] = [
+const DECLARATIONS: [&str; 24] = [
     "data At : Int → Type where { MkAt : (k : Int) → At k }",
     "fn sum (n : Int) : Int = int8_to_int (add_int8 (int_to_int8_raw n) (int_to_int8_raw 100))",
     "const sum_again : Int → Int = sum",
@@ -25,6 +25,10 @@ const DECLARATIONS: [&str; 20] = [
     "fn named_branch (k : Int) : Int = match eq_int k 3 { True ↦ uni; False ↦ 2 }",
     "fn hold (c : Int) (k : Int) : Int = match eq_int k 3 { True ↦ c; False ↦ 2 }",
     "fn hold_unread (c : Int) (k : Int) : Int = pick k",
+    "data Box = MkBox Int",
+    "fn boxed (k : Int) : Box = match eq_int k 3 { True ↦ MkBox 1; False ↦ MkBox 2 }",
+    "fn beside_field (c : Int) (k : Int) : Int = match boxed k { MkBox _ ↦ c }",
+    "fn field_alone (c : Int) (k : Int) : Int = match boxed k { MkBox n ↦ n }",
     "fn call (f : Int → Int) (k : Int) : Int = match eq_int k 3 { True ↦ f 1; False ↦ 2 }",
     "fn count (n : Nat) (k : Int) : Int = \
        match n { Zero ↦ k; Suc m ↦ match eq_int (count m k) 3 { True ↦ 1; False ↦ 2 } }",
@@ -79,6 +83,9 @@ fn two_stuck_matches_agree_branch_by_branch_and_value_by_value() {
         ("hold 1 over", "hold 5 over", false),
         ("hold_unread 1 over", "hold_unread 5 over", true),
         ("hold over over", "hold more over", false),
+        ("beside_field 1 over", "beside_field 1 over", true),
+        ("beside_field 1 over", "beside_field 5 over", false),
+        ("field_alone 1 over", "field_alone 5 over", true),
         ("hold (pick more) over", "hold (choose more) over", true),
         (
             "hold (pick more) over",
@@ -149,6 +156,45 @@ fn only_a_type_keeps_a_stuck_match() {
     store.in_type = true;
     let in_type = apply(flip, stuck, &elab.env, &mut store);
     assert!(is_kept_stuck(&in_type), "{in_type:?}");
+}
+
+/// Promise class: durable invariant (`42 §3.2`). MEASURED: matches with the same
+/// two branches on one stuck operation that is handed to them, over two types of
+/// two constructors each and over one type under two names. CLAIMED: the type that
+/// is matched on belongs to a stuck match, beside its branches and values. THE GAP:
+/// in checked terms one value has one type, so there the matched values differ
+/// already; the row hands the operation over without a check.
+#[test]
+fn stuck_matches_over_two_types_do_not_agree() {
+    let mut elab = elaborated();
+    for declaration in [
+        "data Side = Left | Right",
+        "fn of_bool (b : Bool) : Int = match b { True ↦ 1; False ↦ 2 }",
+        "fn of_bool_again (b : Bool) : Int = match b { True ↦ 1; False ↦ 2 }",
+        "fn of_side (s : Side) : Int = match s { Left ↦ 1; Right ↦ 2 }",
+    ] {
+        elab.elaborate_decl(declaration)
+            .unwrap_or_else(|error| panic!("{declaration}: {error:?}"));
+    }
+    let mut store = EvalStore::for_prelude(&elab.prelude_env);
+    let stuck = EvalVal::StuckPrim {
+        id: elab.globals["eq_int"],
+        args: Fields::new(vec![EvalVal::Int(1), EvalVal::Int(2)]),
+    };
+    let [of_bool, again, of_side] = ["of_bool", "of_bool_again", "of_side"].map(|name| {
+        let function = Term::const_(elab.globals[name], vec![]);
+        let function = eval(&[], &function, &elab.env, &mut store);
+        store.in_type = true;
+        apply(function, stuck.clone(), &elab.env, &mut store)
+    });
+    let kept = |value: &EvalVal| match value {
+        EvalVal::StuckMatch { methods, parts, .. } => (methods.to_vec(), parts.to_vec()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(kept(&of_bool), kept(&of_side), "all but the type");
+    assert!(eq_type_eq(&of_bool, &again));
+    assert!(!eq_type_eq(&of_bool, &of_side));
+    assert!(!eq_type_eq(&of_side, &of_bool));
 }
 
 /// Promise class: transition sentinel. It retires when a stuck match keeps an
