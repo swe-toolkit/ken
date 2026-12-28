@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-ARM-BESIDE-A-STEP
 title: "native-build refuses a procedure whose one arm opens a resource and whose other arm performs one step, depending on where it is called: UnsupportedRouteEdge, or N0003 plain Match branches declare different recursive body units"
-status: ready
+status: active
 owner: verify
 size: S
 tier: T1

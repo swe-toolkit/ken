@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-EQUATION-SIDE-FAULTS
 title: "ken run stops with 'zero divisor' when a value is moved along an equation whose sides divide by zero, though no value computes the division. Native prints the proved answer. The sides of an equation must not fault"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

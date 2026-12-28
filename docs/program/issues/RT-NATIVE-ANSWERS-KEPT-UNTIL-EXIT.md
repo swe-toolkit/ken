@@ -37,6 +37,10 @@ without an end.
   inputs reach among the nodes made since the loop began, slides those down and
   clears the rest. It does not touch `response_arena`, which belongs to
   `ken-host`.
+- **A tool that shows it:** the native `cut` of APP-COREUTILS-CUT-DROP-IN reads
+  4,096 octets at a time and grows by about as much for each read: 32.4 MiB at
+  64 KiB of input, 33.0 at 1 MiB, 39.8 at 8 MiB (ergo-implementer
+  `evt_4res5c34ynfeq`).
 - `yes` grew by 500 to 4,500 octets for each turn beside its block. What that
   is, is not known.
 

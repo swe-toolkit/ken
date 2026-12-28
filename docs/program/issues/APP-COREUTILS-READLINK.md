@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-READLINK
 title: "The coreutils readlink tool does not exist: print the text of a symbolic link, or a path without links"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T2
