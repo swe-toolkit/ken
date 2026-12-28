@@ -256,6 +256,22 @@ fn a_folder_that_cannot_be_used_does_no_harm() {
     assert_eq!(files(&cache).len(), 2);
 }
 
+/// The system ends a process that writes a longer file than its limit allows.
+#[test]
+fn a_limit_on_the_length_of_files_does_no_harm() {
+    let place = Place::new();
+    let source = place.check("off");
+    let mut limited = Command::new("/bin/sh");
+    limited.args(["-c", "ulimit -f 0 && exec \"$0\" check \"$1\""]);
+    limited.arg(&place.ken).arg(place.path("program.ken"));
+    limited.env("KEN_MODULE_CACHE", place.path("cache"));
+    assert_eq!(answer(&mut limited), source);
+    assert!(files(&place.path("cache")).is_empty());
+    assert_eq!(place.saved(), source);
+    assert_eq!(files(&place.path("cache")).len(), 2);
+    assert_eq!(answer(&mut limited), source, "what is there is read");
+}
+
 #[test]
 fn the_variable_names_the_folder() {
     let place = Place::new();

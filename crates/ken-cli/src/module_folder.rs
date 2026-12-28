@@ -21,6 +21,7 @@ use rustix::fs::{
     Mode, OFlags, Stat, Timespec, Timestamps, CWD, UTIME_NOW,
 };
 use rustix::io::{Errno, Result};
+use rustix::process::{getrlimit, Resource};
 use sha2::{Digest, Sha256};
 
 const VARIABLE: &str = "KEN_MODULE_CACHE";
@@ -100,6 +101,11 @@ impl ModuleFolder {
     }
 
     fn write_new(&self, name: &str, octets: &[u8]) -> std::io::Result<()> {
+        // The system ends a process that writes more than its limit.
+        let limit = getrlimit(Resource::Fsize).current;
+        if limit.is_some_and(|limit| octets.len() as u64 > limit) {
+            return Err(Errno::FBIG.into());
+        }
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
         let mode = Mode::RUSR | Mode::WUSR;
         let file = openat(&self.own, name, flags, mode)?;
