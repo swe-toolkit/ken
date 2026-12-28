@@ -122,24 +122,13 @@ struct ErasureScope {
     /// A constant has one value whatever its level arguments: evaluation
     /// ignores them and leaves the body's level variables in place. Were they
     /// ever substituted, they would belong in this key.
-    values: HashMap<GlobalId, HashMap<Vec<Projection>, KeptValue>>,
+    ///
+    /// The flag is `EvalStore::in_type`. A type and a program step do not share
+    /// what they keep: where a primitive has no answer, the type has the stuck
+    /// operation, and the program step has a fault or a bare `Neutral`.
+    values: HashMap<(GlobalId, bool), HashMap<Vec<Projection>, EvalVal>>,
     /// Each constructor's erased type, or `None` where erasure refuses it.
     constructors: HashMap<GlobalId, Option<Rc<Term>>>,
-}
-
-/// What is kept of a constant.
-struct KeptValue {
-    value: EvalVal,
-    /// No primitive in it was without an answer. Outside a type such a
-    /// primitive leaves a bare `Neutral`, so a type evaluates the constant again.
-    whole: bool,
-}
-
-/// How many primitives had no answer so far.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Unanswered {
-    in_types: u64,
-    in_values: u64,
 }
 
 /// Evaluation-time store: wraps the K3 content-addressed heap with a
@@ -187,7 +176,6 @@ pub struct EvalStore {
     /// program names or passes on. There a primitive without an answer is stuck
     /// with its operands, as in the kernel, and no program step reads the result.
     in_type: bool,
-    unanswered: Unanswered,
 }
 
 impl EvalStore {
@@ -220,10 +208,6 @@ impl EvalStore {
             checked_nat,
             placeholders: 0,
             in_type: false,
-            unanswered: Unanswered {
-                in_types: 0,
-                in_values: 0,
-            },
         }
     }
 
@@ -942,52 +926,36 @@ fn erased_transparent_body(
 }
 
 /// The value of `path` into constant `id`, if a value is kept at `path` or at a
-/// prefix of it. A type reads only whole ones.
+/// prefix of it.
 fn kept_value(
     id: GlobalId,
     path: &[Projection],
     globals: &GlobalEnv,
-    store: &mut EvalStore,
+    store: &EvalStore,
 ) -> Option<EvalVal> {
     let env = globals as *const GlobalEnv as usize;
     let scope = store
         .erasure_scope
         .as_ref()
         .filter(|scope| scope.env == env)?;
-    let kept = scope.values.get(&id)?;
-    let (used, found) = (0..=path.len()).find_map(|used| {
-        let found = kept.get(&path[..used])?;
-        (found.whole || !store.in_type).then_some((used, found))
-    })?;
-    let value = project_value(found.value.clone(), &path[used..]);
-    // What is made from it is not whole either.
-    if !found.whole {
-        store.unanswered.in_values += 1;
-    }
-    Some(value)
+    let kept = scope.values.get(&(id, store.in_type))?;
+    (0..=path.len()).find_map(|used| {
+        let value = kept.get(&path[..used])?;
+        Some(project_value(value.clone(), &path[used..]))
+    })
 }
 
-/// Keep a constant's value for later uses, if it is finished. `before` is the
-/// store's count from before the constant was evaluated. If a primitive was
-/// stuck in a type since then, the same constant may fault where no type is
-/// being evaluated.
+/// Keep a constant's value for later uses of the same kind, if it is finished.
 fn keep_value(
     id: GlobalId,
     path: Vec<Projection>,
     value: &EvalVal,
-    before: Unanswered,
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) {
-    if matches!(value, EvalVal::Unknown | EvalVal::Neutral)
-        || store.unanswered.in_types != before.in_types
-    {
+    if matches!(value, EvalVal::Unknown | EvalVal::Neutral) {
         return;
     }
-    let kept = KeptValue {
-        value: value.clone(),
-        whole: store.unanswered == before,
-    };
     let env = globals as *const GlobalEnv as usize;
     if let Some(scope) = store
         .erasure_scope
@@ -996,21 +964,9 @@ fn keep_value(
     {
         scope
             .values
-            .entry(id)
+            .entry((id, store.in_type))
             .or_default()
-            .insert(path, kept);
-    }
-}
-
-/// Drop what is kept of constant `id`. Later uses evaluate it again.
-fn forget_values(id: GlobalId, globals: &GlobalEnv, store: &mut EvalStore) {
-    let env = globals as *const GlobalEnv as usize;
-    if let Some(scope) = store
-        .erasure_scope
-        .as_mut()
-        .filter(|scope| scope.env == env)
-    {
-        scope.values.remove(&id);
+            .insert(path, value.clone());
     }
 }
 

@@ -381,12 +381,8 @@ enum Kont<'a> {
     PairSnd(Rc<Env>, TermRef<'a>),
     PairMake(EvalVal),
     Project(Vec<Projection>),
-    /// The value is this constant's, at this projection path: keep it. With it,
-    /// how many primitives had no answer before it was evaluated.
-    Keep(GlobalId, Vec<Projection>, Unanswered),
-    /// Every half that a projection of this constant passes is evaluated. With
-    /// it, how many primitives had no answer before the first one.
-    Settle(GlobalId, Unanswered),
+    /// The value is this constant's, at this projection path: keep it.
+    Keep(GlobalId, Vec<Projection>),
     /// The value is the first half of a written pair, and nothing reads it. It
     /// had to be evaluated because it can fault: drop it and go on.
     Then(Box<Ctl<'a>>),
@@ -613,7 +609,7 @@ fn eval_step<'a>(
                             return Ctl::Return(value);
                         }
                         let computational = erased_transparent_body(*id, body, ty, globals, store);
-                        stack.push(Kont::Keep(*id, Vec::new(), store.unanswered));
+                        stack.push(Kont::Keep(*id, Vec::new()));
                         return Ctl::Eval(Rc::new(Env::new()), TermRef::owned(computational));
                     }
                     Some(Decl::Primitive { reduction, .. }) => match reduction {
@@ -793,12 +789,8 @@ fn project_constant<'a>(
     mut path: Vec<Projection>,
     stack: &mut Vec<Kont<'a>>,
     globals: &GlobalEnv,
-    store: &mut EvalStore,
+    store: &EvalStore,
 ) -> Ctl<'a> {
-    // Halves are kept one by one. If a primitive in any of them was stuck in a
-    // type, none may stay: a kept half answers without a look at the others.
-    let before = store.unanswered;
-    stack.push(Kont::Settle(id, before));
     let env = Rc::new(Env::new());
     let mut node = body;
     let mut used = 0;
@@ -842,20 +834,20 @@ fn project_constant<'a>(
     let mut next = if !rest.is_empty() && projects {
         // The rest of the path goes on into these: their own whole value can be
         // unknown where the component is not.
-        stack.push(Kont::Keep(id, path, before));
+        stack.push(Kont::Keep(id, path));
         Ctl::Project(env.clone(), node, rest)
     } else {
         if !rest.is_empty() {
             path.truncate(used);
             stack.push(Kont::Project(rest));
         }
-        stack.push(Kont::Keep(id, path, before));
+        stack.push(Kont::Keep(id, path));
         Ctl::Eval(env.clone(), node)
     };
     // The outermost first half runs first.
     for (term, at) in firsts.into_iter().rev() {
         stack.push(Kont::Then(Box::new(next)));
-        stack.push(Kont::Keep(id, at, before));
+        stack.push(Kont::Keep(id, at));
         next = Ctl::Eval(env.clone(), term);
     }
     next
@@ -1005,11 +997,7 @@ fn saturate(
     };
     require_primitive_nat_identity(&args, store.checked_nat_ids());
     if !store.in_type {
-        let answer = reduce_primitive(id, symbol, &args, globals, store);
-        if matches!(answer, EvalVal::Neutral) {
-            store.unanswered.in_values += 1;
-        }
-        return answer;
+        return reduce_primitive(id, symbol, &args, globals, store);
     }
     // In a type, a primitive without an answer is stuck with its operands,
     // unless one of them is unknown. Two cases must not be tried: a stuck
@@ -1026,7 +1014,6 @@ fn saturate(
             return answer;
         }
     }
-    store.unanswered.in_types += 1;
     EvalVal::StuckPrim {
         id,
         args: Fields::new(args),
@@ -1570,14 +1557,8 @@ fn resume<'a>(
             Ctl::Return(make_pair(fst, value, store))
         }
         Kont::Project(path) => Ctl::Return(project_value(value, &path)),
-        Kont::Keep(id, path, before) => {
-            keep_value(id, path, &value, before, globals, store);
-            Ctl::Return(value)
-        }
-        Kont::Settle(id, before) => {
-            if store.unanswered.in_types != before.in_types {
-                forget_values(id, globals, store);
-            }
+        Kont::Keep(id, path) => {
+            keep_value(id, path, &value, globals, store);
             Ctl::Return(value)
         }
         Kont::Then(next) => *next,
@@ -1585,7 +1566,7 @@ fn resume<'a>(
             let PairHalf { env, term, keep } = *half;
             stack.push(Kont::Replace(value));
             if let Some((id, path)) = keep {
-                stack.push(Kont::Keep(id, path, store.unanswered));
+                stack.push(Kont::Keep(id, path));
             }
             Ctl::Eval(env, term)
         }
