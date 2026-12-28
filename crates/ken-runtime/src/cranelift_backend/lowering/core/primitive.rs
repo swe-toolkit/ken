@@ -643,8 +643,7 @@ impl<'a> Lowering<'a> {
                 "exact Int operation has no local support function",
             )
         })?;
-        let output =
-            builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 16, 3));
+        let output = self.function_local.scratch.begin_decode(builder, 16);
         let pointer_type = builder.func.dfg.value_type(arena);
         let output_pointer = builder.ins().stack_addr(pointer_type, output, 0);
         let operation = builder.ins().iconst(
@@ -666,6 +665,7 @@ impl<'a> Lowering<'a> {
         Self::require_i64(builder, status, 0);
         let tag = builder.ins().stack_load(types::I64, output, 0);
         let value = builder.ins().stack_load(types::I64, output, 8);
+        self.function_local.scratch.end(output);
         Self::require_one_of_i64(
             builder,
             tag,

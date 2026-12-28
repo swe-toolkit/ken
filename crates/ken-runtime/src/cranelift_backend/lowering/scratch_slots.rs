@@ -8,9 +8,15 @@
 //! runs last, just before a Function is defined.
 //!
 //! **What merges.** The payload and header of a unit call, the words a decode
-//! helper writes, and one-word results. A slot merges only when every use of
-//! its address is a direct load or store, a call argument, or, for a payload,
-//! the store into its own header. Any other use keeps the slot as it is.
+//! helper writes, the view of an exact integer, and one-word results. A slot
+//! merges only when every use of its address is a direct load or store, a call
+//! argument, or, for a payload, the store into its own header. Any other use
+//! keeps the slot as it is.
+//!
+//! **A view points into itself.** The decoder of a small integer writes its one
+//! limb into the view and leaves the limb's address there. So a read through the
+//! limb pointer of a view, or a call that gets it, counts as a read of the view.
+//! Any use of that pointer the check cannot follow keeps the view as it is.
 //!
 //! **The check.** A wrong end would silently overwrite a live argument, so the
 //! record is not trusted. Each use claims the shared slot at one point, the
@@ -22,13 +28,15 @@
 //!
 //! **Unpinned residual.** The check tells whether a use has written its slot,
 //! not which words. It also assumes that a callee does not keep the address of
-//! its incoming frame or out slot after it returns. `with_frame_slot_observations`
-//! reports any generated Function that could.
+//! its incoming frame or out slot after it returns, except in the view it was
+//! given. `with_frame_slot_observations` reports any generated Function that
+//! could.
 
 use super::self_tail_call::ScalarWriters;
 use super::{backend_module, CraneliftBackendError, LoweringCause};
 use crate::activation_services::{UNIT_CALL_FRAME_BYTES, UNIT_CALL_FRAME_SLOTS};
 use crate::cranelift_backend::surface::define_native_function;
+use crate::native_int_clif::{VIEW_BYTES, VIEW_LIMBS};
 use cranelift_codegen::dominator_tree::DominatorTree;
 use cranelift_codegen::flowgraph::ControlFlowGraph;
 use cranelift_codegen::ir::{
@@ -50,6 +58,8 @@ enum ScratchKind {
     Header,
     /// The capture words a decode helper writes.
     Decode,
+    /// The sign, length and limbs of an exact integer.
+    View,
     /// The one word a helper writes.
     Word,
 }
@@ -105,6 +115,12 @@ impl ScratchSlots {
         bytes: u32,
     ) -> StackSlot {
         self.begin(builder, ScratchKind::Decode, bytes)
+    }
+
+    /// The view an exact-integer decoder writes, in use until `end`. The limbs
+    /// may lie in the view itself, so the use ends after their last read.
+    pub(super) fn begin_view(&mut self, builder: &mut FunctionBuilder<'_>) -> StackSlot {
+        self.begin(builder, ScratchKind::View, VIEW_BYTES)
     }
 
     /// The word a helper writes. It is read before the next one is asked for,
@@ -254,6 +270,38 @@ fn slot_address(func: &Function, value: Value) -> Option<StackSlot> {
     }
 }
 
+/// The slot for which `is_view` holds and whose limbs `value` points at: the
+/// pointer loaded from it, or an address some limbs further on.
+fn view_of_limbs(
+    func: &Function,
+    value: Value,
+    is_view: &impl Fn(StackSlot) -> bool,
+) -> Option<StackSlot> {
+    let mut value = value;
+    loop {
+        let ValueDef::Result(inst, 0) = func.dfg.value_def(func.dfg.resolve_aliases(value)) else {
+            return None;
+        };
+        let (slot, offset) = match &func.dfg.insts[inst] {
+            InstructionData::Binary {
+                opcode: Opcode::Iadd,
+                args: [pointer, _],
+            } => {
+                value = *pointer;
+                continue;
+            }
+            InstructionData::StackLoad {
+                opcode: Opcode::StackLoad,
+                stack_slot,
+                offset,
+            } => (*stack_slot, *offset),
+            InstructionData::Load { arg, offset, .. } => (slot_address(func, *arg)?, *offset),
+            _ => return None,
+        };
+        return (is_view(slot) && i32::from(offset) == VIEW_LIMBS).then_some(slot);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Access {
     Read,
@@ -279,6 +327,8 @@ impl Accesses {
             .iter()
             .filter_map(|(header, scratch)| Some((*header, scratch.payload?)))
             .collect::<BTreeMap<_, _>>();
+        let is_view = |slot: StackSlot| kind(slot) == Some(ScratchKind::View);
+        let view = |value: Value| view_of_limbs(func, value, &is_view);
         // A payload no header names can only be read and written directly.
         for block in func.layout.blocks() {
             let mut events = Vec::new();
@@ -297,6 +347,7 @@ impl Accesses {
                         offset,
                         ..
                     } => {
+                        accesses.kept.extend(view(*arg));
                         if let Some(stored) = slot_address(func, *arg) {
                             let own_header = headers.get(stack_slot) == Some(&stored)
                                 && i32::from(*offset) == UNIT_CALL_FRAME_SLOTS;
@@ -307,19 +358,23 @@ impl Accesses {
                         events.push((*stack_slot, Access::Write));
                     }
                     InstructionData::Load { arg, .. } => {
-                        events.extend(slot_address(func, *arg).map(|slot| (slot, Access::Read)));
+                        let read = slot_address(func, *arg).or_else(|| view(*arg));
+                        events.extend(read.map(|slot| (slot, Access::Read)));
                     }
                     InstructionData::Store {
                         args: [stored, address],
                         ..
                     } => {
                         accesses.kept.extend(slot_address(func, *stored));
+                        accesses.kept.extend(view(*stored));
+                        accesses.kept.extend(view(*address));
                         events
                             .extend(slot_address(func, *address).map(|slot| (slot, Access::Write)));
                     }
                     InstructionData::Call { .. } => {
                         for argument in func.dfg.inst_args(inst) {
                             let Some(slot) = slot_address(func, *argument) else {
+                                events.extend(view(*argument).map(|slot| (slot, Access::Read)));
                                 continue;
                             };
                             match kind(slot) {
@@ -329,7 +384,9 @@ impl Accesses {
                                     events.push((slot, Access::Read));
                                     events.push((headers[&slot], Access::Read));
                                 }
-                                Some(ScratchKind::Decode | ScratchKind::Word) => {
+                                Some(
+                                    ScratchKind::Decode | ScratchKind::View | ScratchKind::Word,
+                                ) => {
                                     events.push((slot, Access::Write));
                                 }
                                 Some(ScratchKind::Payload) => {
@@ -339,10 +396,20 @@ impl Accesses {
                             }
                         }
                     }
+                    // Its first operand may be a limb pointer: `view_of_limbs`
+                    // follows the sum.
+                    InstructionData::Binary {
+                        opcode: Opcode::Iadd,
+                        args: [pointer, offset],
+                    } => {
+                        accesses.kept.extend(slot_address(func, *pointer));
+                        accesses.kept.extend(slot_address(func, *offset));
+                        accesses.kept.extend(view(*offset));
+                    }
                     _ => accesses.kept.extend(
                         func.dfg
                             .inst_values(inst)
-                            .filter_map(|value| slot_address(func, value)),
+                            .filter_map(|value| slot_address(func, value).or_else(|| view(value))),
                     ),
                 }
             }
@@ -641,6 +708,7 @@ fn record_frame_slots(
 mod tests {
     use super::*;
     use crate::cranelift_backend::artifact::new_jit_module_for_lowering_tests;
+    use crate::native_int_clif::VIEW_SMALL;
     use cranelift_codegen::ir::condcodes::IntCC;
     use cranelift_codegen::ir::{types, AbiParam, FuncRef, InstBuilder, MemFlags};
     use cranelift_frontend::FunctionBuilderContext;
@@ -658,6 +726,11 @@ mod tests {
         unit: FuncRef,
         /// `double(out, word)`: writes `2 * word`.
         double: FuncRef,
+        /// `view(out, word)`: writes the view of the small integer `word`, whose
+        /// limb lies in the view itself.
+        view: FuncRef,
+        /// `limb(pointer, unused)`: reads the limb there.
+        limb: FuncRef,
     }
 
     impl Emitter<'_, '_> {
@@ -708,7 +781,56 @@ mod tests {
         fn sum(&mut self, left: Value, right: Value) -> Value {
             self.builder.ins().iadd(left, right)
         }
+
+        /// A view of `word`, and the pointer to its limb.
+        fn view(&mut self, word: Value) -> (StackSlot, Value) {
+            let slot = self.scratch.begin_view(self.builder);
+            let out = self.address(slot);
+            self.builder.ins().call(self.view, &[out, word]);
+            let limbs = self.builder.ins().stack_load(types::I64, slot, VIEW_LIMBS);
+            (slot, limbs)
+        }
+
+        fn load(&mut self, address: Value) -> Value {
+            let flags = MemFlags::trusted();
+            self.builder.ins().load(types::I64, flags, address, 0)
+        }
+
+        /// The limb at `limbs`, read in one of the ways in which lowering does.
+        fn limb(&mut self, limbs: Value, read: ReadLimb) -> Value {
+            let zero = self.constant(0);
+            match read {
+                ReadLimb::ByACall => {
+                    let call = self.builder.ins().call(self.limb, &[limbs, zero]);
+                    self.builder.inst_results(call)[0]
+                }
+                ReadLimb::AtAnOffset => {
+                    let address = self.sum(limbs, zero);
+                    self.load(address)
+                }
+                // Three times the same limb.
+                ReadLimb::InALoop => sum_of_rounds(self, |emitter, round| {
+                    let offset = emitter.builder.ins().imul_imm(round, 0);
+                    let address = emitter.sum(limbs, offset);
+                    emitter.load(address)
+                }),
+            }
+        }
     }
+
+    #[derive(Clone, Copy, Debug)]
+    enum ReadLimb {
+        ByACall,
+        AtAnOffset,
+        InALoop,
+    }
+
+    /// Each way, and how often it counts the limb.
+    const READS: [(ReadLimb, i64); 3] = [
+        (ReadLimb::ByACall, 1),
+        (ReadLimb::AtAnOffset, 1),
+        (ReadLimb::InALoop, 3),
+    ];
 
     struct Defined {
         /// What the Function returns for 5.
@@ -736,6 +858,8 @@ mod tests {
         };
         let (unit, mut unit_ctx) = declare("unit", 2);
         let (double, mut double_ctx) = declare("double", 2);
+        let (view, mut view_ctx) = declare("view", 2);
+        let (limb, mut limb_ctx) = declare("limb", 2);
         let (id, mut ctx) = declare("under_test", 1);
         let flags = MemFlags::trusted();
 
@@ -773,13 +897,39 @@ mod tests {
         builder.ins().return_(&[ok]);
         builder.seal_all_blocks();
         builder.finalize();
+        let mut builder = FunctionBuilder::new(&mut view_ctx.func, &mut context);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        let &[out, word] = builder.block_params(entry) else {
+            unreachable!()
+        };
+        let small = builder.ins().iadd_imm(out, i64::from(VIEW_SMALL));
+        builder.ins().store(flags, word, small, 0);
+        builder.ins().store(flags, small, out, VIEW_LIMBS);
+        let ok = builder.ins().iconst(types::I64, 0);
+        builder.ins().return_(&[ok]);
+        builder.seal_all_blocks();
+        builder.finalize();
+        module.define_function(view, &mut view_ctx).expect("view");
+
+        let mut builder = FunctionBuilder::new(&mut limb_ctx.func, &mut context);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        let pointer = builder.block_params(entry)[0];
+        let word = builder.ins().load(types::I64, flags, pointer, 0);
+        builder.ins().return_(&[word]);
+        builder.seal_all_blocks();
+        builder.finalize();
+        module.define_function(limb, &mut limb_ctx).expect("limb");
         module.define_function(unit, &mut unit_ctx).expect("unit");
         module
             .define_function(double, &mut double_ctx)
             .expect("double");
 
-        let [unit, double] =
-            [unit, double].map(|callee| module.declare_func_in_func(callee, &mut ctx.func));
+        let [unit, double, view, limb] = [unit, double, view, limb]
+            .map(|callee| module.declare_func_in_func(callee, &mut ctx.func));
         let mut builder = FunctionBuilder::new(&mut ctx.func, &mut context);
         let entry = builder.create_block();
         builder.append_block_params_for_function_params(entry);
@@ -790,6 +940,8 @@ mod tests {
             scratch: ScratchSlots::default(),
             unit,
             double,
+            view,
+            limb,
         };
         let returned = emit(&mut emitter, input);
         let scratch = emitter.scratch;
@@ -1015,5 +1167,79 @@ mod tests {
         assert_eq!(kept.returned, 47);
         assert_eq!(kept.emitted, u64::from(PAYLOAD_BYTES) + 2 * CALL_BYTES);
         assert_eq!(kept.defined, u64::from(PAYLOAD_BYTES) + CALL_BYTES);
+    }
+
+    /// Durable invariant: views that follow each other share one slot, though each
+    /// limb is read through a pointer that the view itself holds.
+    #[test]
+    fn views_in_sequence_share_a_slot() {
+        for (read, times) in READS {
+            let views = define(|emitter, x| {
+                let mut sum = emitter.constant(0);
+                for factor in [1, 10, 100] {
+                    let word = emitter.builder.ins().imul_imm(x, factor);
+                    let (slot, limbs) = emitter.view(word);
+                    let limb = emitter.limb(limbs, read);
+                    emitter.scratch.end(slot);
+                    sum = emitter.sum(sum, limb);
+                }
+                sum
+            })
+            .expect("defines");
+            assert_eq!(views.returned, 555 * times, "{read:?}");
+            assert_eq!(views.emitted, 3 * u64::from(VIEW_BYTES), "{read:?}");
+            assert_eq!(views.defined, u64::from(VIEW_BYTES), "{read:?}");
+        }
+    }
+
+    /// Durable invariant: a view whose limb is read after its end is refused.
+    #[test]
+    fn a_view_that_ends_before_its_limb_is_read_is_refused() {
+        for (read, _) in READS {
+            let error = refusal(|emitter, x| {
+                let (first, limbs) = emitter.view(x);
+                emitter.scratch.end(first);
+                let twice = emitter.sum(x, x);
+                let (second, others) = emitter.view(twice);
+                let other = emitter.limb(others, read);
+                emitter.scratch.end(second);
+                let late = emitter.limb(limbs, read);
+                emitter.sum(late, other)
+            });
+            assert!(error.contains("reads"), "{read:?}: {error}");
+            assert!(
+                error.contains("after another use took its place"),
+                "{read:?}: {error}"
+            );
+        }
+    }
+
+    /// Durable invariant: a view whose limb pointer goes where the check does not
+    /// follow keeps its place, and its limb.
+    #[test]
+    fn a_view_whose_limb_pointer_has_another_use_is_kept() {
+        let kept = define(|emitter, x| {
+            let (first, limbs) = emitter.view(x);
+            emitter.scratch.end(first);
+            let next = emitter.builder.create_block();
+            emitter.builder.append_block_param(next, types::I64);
+            emitter.builder.ins().jump(next, &[limbs]);
+            emitter.builder.switch_to_block(next);
+            let limbs = emitter.builder.block_params(next)[0];
+            let mut sum = emitter.constant(0);
+            for factor in [10, 100] {
+                let word = emitter.builder.ins().imul_imm(x, factor);
+                let (slot, others) = emitter.view(word);
+                let limb = emitter.limb(others, ReadLimb::ByACall);
+                emitter.scratch.end(slot);
+                sum = emitter.sum(sum, limb);
+            }
+            let late = emitter.load(limbs);
+            emitter.sum(late, sum)
+        })
+        .expect("defines");
+        assert_eq!(kept.returned, 555);
+        assert_eq!(kept.emitted, 3 * u64::from(VIEW_BYTES));
+        assert_eq!(kept.defined, 2 * u64::from(VIEW_BYTES));
     }
 }

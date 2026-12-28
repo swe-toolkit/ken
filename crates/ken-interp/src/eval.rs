@@ -511,6 +511,13 @@ pub enum EvalVal {
     /// A neutral head or unsupported form. Quotient equality stays neutral
     /// when a class endpoint is not canonical.
     Neutral,
+    /// A primitive that is stuck on a zero divisor, with its operands: the
+    /// stuck head and value spine of `42 §3.1`. Only the evaluation of a type
+    /// makes one, and only a comparison of types reads it.
+    StuckPrim {
+        id: GlobalId,
+        args: Fields,
+    },
 }
 
 // ── K3 interning helpers ─────────────────────────────────────────────────────
@@ -1733,10 +1740,20 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
     // Pairs still to compare. Compound values push their components, so a
     // long constructor spine is walked on the heap, not the native stack.
     let mut work = vec![(a, b)];
+    // Operands are shared (`add_int r r`), so a plain walk can take 2^n steps.
+    let mut met = std::collections::HashSet::new();
     while let Some((a, b)) = work.pop() {
         #[cfg(test)]
         COMPARED.with(|count| count.set(count.get() + 1));
         let agree = match (a, b) {
+            // The same operation on equal operands. An operand without a value
+            // agrees with nothing, so to be stuck is no agreement.
+            (EvalVal::StuckPrim { id: ia, args: aa }, EvalVal::StuckPrim { id: ib, args: ba }) => {
+                if met.insert((Fields::as_ptr(aa), Fields::as_ptr(ba))) {
+                    work.extend(aa.iter().zip(ba.iter()));
+                }
+                ia == ib && aa.len() == ba.len()
+            }
             (EvalVal::TypeUniverse(la), EvalVal::TypeUniverse(lb)) => la.equiv(lb),
             (EvalVal::OmegaUniverse(la), EvalVal::OmegaUniverse(lb)) => la.equiv(lb),
             (EvalVal::IndFormerVal { id: ia }, EvalVal::IndFormerVal { id: ib }) => ia == ib,
@@ -2033,6 +2050,9 @@ fn push_type_values<'a>(
             work.push((x, y));
             continue;
         }
+        if eq_type_eq(&x, &y) {
+            continue;
+        }
         if one_environment && a.same_term(&b) {
             continue;
         }
@@ -2051,7 +2071,7 @@ fn is_stuck(value: &EvalVal) -> bool {
     let mut work = vec![value];
     while let Some(value) = work.pop() {
         match value {
-            EvalVal::Neutral | EvalVal::Unknown => return true,
+            EvalVal::Neutral | EvalVal::Unknown | EvalVal::StuckPrim { .. } => return true,
             EvalVal::IndTypeApp { args, .. } | EvalVal::OpaquePrimType { args, .. } => {
                 work.extend(args.iter())
             }
@@ -2130,6 +2150,10 @@ fn j_transport_is_statically_regular(motive: &Term, lhs: &Term, rhs: &Term) -> b
 /// A motive that mentions its index at endpoints that differ as terms: the
 /// transport's types depend on the endpoint values, so evaluate both and
 /// return the base only when C5 regularity holds; otherwise fail closed.
+///
+/// The endpoints belong to the proof's type, so they are evaluated as types
+/// are: a division by zero in one is stuck. Two stuck endpoints agree by value
+/// where they apply the same primitives to equal operands, or else as written.
 #[inline(never)]
 fn eval_j_by_endpoints(
     env: &[EvalVal],
@@ -2140,14 +2164,21 @@ fn eval_j_by_endpoints(
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) -> EvalVal {
-    let a = eval(env, lhs, globals, store);
-    let b = eval(env, rhs, globals, store);
+    let a = eval_type(env, lhs, globals, store);
+    let b = eval_type(env, rhs, globals, store);
     if matches!(a, EvalVal::Unknown) || matches!(b, EvalVal::Unknown) {
         return EvalVal::Unknown;
     }
-    if eq_type_eq(&a, &b) {
+    let equal = eq_type_eq(&a, &b)
+        || ((is_stuck(&a) || is_stuck(&b)) && {
+            let [a, b] = [lhs, rhs].map(|side| Rc::new(side.clone()));
+            let (a, b) = WrittenType::pair(a, b, env.to_vec());
+            stuck_types_equal(a, b, globals, store)
+        });
+    if equal {
         return eval(env, base, globals, store);
     }
+    let outside = std::mem::replace(&mut store.in_type, true);
     let tt = eval(
         env,
         &Term::const_(globals.tt_id(), Vec::new()),
@@ -2162,6 +2193,7 @@ fn eval_j_by_endpoints(
         store,
     );
     let target = apply(apply(family, b, globals, store), tt.clone(), globals, store);
+    store.in_type = outside;
     let payload = eval(env, base, globals, store);
     cast_reduce_in(source, target, tt, payload, globals, store)
 }
@@ -2618,14 +2650,12 @@ mod primitive_type_cast_tests {
     // Promise class: durable invariant (`16 §3.2`, C5).
     //
     // MEASURED: `W (div_int 6 0)` against itself, ascribed so that the terms
-    // differ, and against `W (div_int 7 0)`: the values of the two types, which
-    // are the same because a stuck number has lost its term, and a cast between
-    // them. CLAIMED: such values settle nothing, so only the comparison as
-    // written can say that the types are equal, and it does not say so of
-    // different numbers. THE GAP: one stuck number, and a payload that is no
-    // `W`; `rt_interp_pair_type_agreement` has checked programs.
+    // differ, and against `W (div_int 7 0)`: the values of the two types, and a
+    // cast between them. CLAIMED: a stuck number keeps its operands, so the
+    // values tell the types apart. THE GAP: one stuck number, and a payload that
+    // is no `W`; `rt_interp_pair_type_agreement` has checked programs.
     #[test]
-    fn types_with_a_stuck_number_agree_as_written_and_never_by_value() {
+    fn types_with_a_stuck_number_agree_where_its_operands_do() {
         let mut elab = ken_elaborator::ElabEnv::new().expect("checked prelude");
         elab.elaborate_decl("data W : Int → Type where { MkW : (k : Int) → W k }")
             .expect("an indexed family is expressible");
@@ -2642,14 +2672,20 @@ mod primitive_type_cast_tests {
             Box::new(six.clone()),
             Box::new(Term::Type(ken_kernel::Level::zero())),
         );
-        for (case, other, moved) in [
-            ("itself", ascribed, EvalVal::Int(41)),
-            ("another number", divided(7), EvalVal::Unknown),
+        for (case, other, dividend, moved) in [
+            ("itself", ascribed, 6, EvalVal::Int(41)),
+            ("another number", divided(7), 7, EvalVal::Unknown),
         ] {
             let [a, b] = [&six, &other].map(|ty| eval_type(&[], ty, &elab.env, &mut store));
-            assert_eq!(a, indexed_type_of(whole, EvalVal::Neutral), "{case}");
-            assert_eq!(a, b, "{case}: the values are the same");
-            assert!(!types_equal(&a, &b, &elab.env, &mut store), "{case}");
+            for (ty, dividend) in [(&a, 6), (&b, dividend)] {
+                let stuck = EvalVal::StuckPrim {
+                    id: elab.globals["div_int"],
+                    args: Fields::new(vec![EvalVal::Int(dividend), EvalVal::Int(0)]),
+                };
+                assert_eq!(*ty, indexed_type_of(whole, stuck), "{case}");
+            }
+            let equal = types_equal(&a, &b, &elab.env, &mut store);
+            assert_eq!(equal, dividend == 6, "{case}");
             let cast = Term::Cast(
                 Box::new(six.clone()),
                 Box::new(other),
@@ -2658,6 +2694,89 @@ mod primitive_type_cast_tests {
             );
             assert_eq!(eval(&[], &cast, &elab.env, &mut store), moved, "{case}");
         }
+    }
+
+    // Promise class: durable invariant (`42 §3.1`, `§3.3`).
+    //
+    // MEASURED: the value of each expression, evaluated as a type, against that
+    // of `div_int 6 0` or of the expression named beside it. CLAIMED: two stuck
+    // numbers agree only where the same primitive is applied to equal operands
+    // in the same order, so an operand that lost its term agrees with nothing;
+    // an operand without a value gives no value. THE GAP: closed operands.
+    #[test]
+    fn stuck_primitives_agree_only_operand_by_operand() {
+        let mut elab = ken_elaborator::ElabEnv::new().expect("checked prelude");
+        let int = Term::const_(elab.globals["Int"], vec![]);
+        elab.declare_postulate_raw("hole", int)
+            .expect("a number without a value");
+        for declaration in [
+            "fn six_zeroth (k : Int) : Int = div_int 6 k",
+            "fn seven_zeroth (k : Int) : Int = div_int 7 k",
+            "fn six_rest (k : Int) : Int = mod_int 6 k",
+            "fn less_one (k : Int) : Int = sub_int (div_int 6 k) 1",
+            "fn one_less (k : Int) : Int = sub_int 1 (div_int 6 k)",
+            "fn picked (k : Int) : Int = match eq_int (div_int 6 k) 3 { True ↦ 1; False ↦ 2 }",
+            "fn from_picked (k : Int) : Int = add_int (div_int 6 k) (picked k)",
+            "fn from_hole (k : Int) : Int = add_int (div_int 6 k) hole",
+            "fn hole_zeroth (k : Int) : Int = div_int hole k",
+        ] {
+            elab.elaborate_decl(declaration)
+                .unwrap_or_else(|error| panic!("{declaration}: {error:?}"));
+        }
+        let mut store = EvalStore::for_prelude(&elab.prelude_env);
+        let mut at_zero = |name: &str| {
+            let function = Term::const_(elab.globals[name], vec![]);
+            let call = Term::app(function, Term::IntLit(BigInt::from(0)));
+            eval_type(&[], &call, &elab.env, &mut store)
+        };
+        for (a, b, equal) in [
+            ("six_zeroth", "six_zeroth", true),
+            ("less_one", "less_one", true),
+            ("six_zeroth", "seven_zeroth", false),
+            ("six_zeroth", "six_rest", false),
+            ("six_zeroth", "less_one", false),
+            ("less_one", "one_less", false),
+            ("from_picked", "from_picked", false),
+        ] {
+            let (x, y) = (at_zero(a), at_zero(b));
+            for value in [&x, &y] {
+                assert!(
+                    matches!(value, EvalVal::StuckPrim { .. }),
+                    "{a}, {b}: {value:?}"
+                );
+            }
+            assert_eq!(eq_type_eq(&x, &y), equal, "{a}, {b}");
+        }
+        assert_eq!(at_zero("picked"), EvalVal::Neutral);
+        for name in ["from_hole", "hole_zeroth"] {
+            assert_eq!(at_zero(name), EvalVal::Unknown, "{name}");
+        }
+    }
+
+    // Promise class: durable invariant. MEASURED: how many pairs are compared
+    // for two stuck numbers that were each doubled 4, 8 and 16 times, with the
+    // two operands of each step shared. CLAIMED: the work is linear in what was
+    // built, and not in the number that it stands for, which is 2^n long.
+    // THE GAP: one shape of sharing.
+    #[test]
+    fn comparing_stuck_numbers_is_linear_where_operands_are_shared() {
+        let doubled = |times: usize| {
+            let first = EvalVal::StuckPrim {
+                id: GlobalId(503),
+                args: Fields::new(vec![EvalVal::Int(6), EvalVal::Int(0)]),
+            };
+            (0..times).fold(first, |half, _| EvalVal::StuckPrim {
+                id: GlobalId(504),
+                args: Fields::new(vec![half.clone(), half]),
+            })
+        };
+        let [low, middle, high] = [4, 8, 16].map(|times| {
+            COMPARED.with(|count| count.set(0));
+            assert!(eq_type_eq(&doubled(times), &doubled(times)));
+            COMPARED.with(|count| count.get())
+        });
+        assert!(low < middle, "{low}, {middle}");
+        assert_eq!(high - middle, 2 * (middle - low), "{low}, {middle}, {high}");
     }
 
     #[test]

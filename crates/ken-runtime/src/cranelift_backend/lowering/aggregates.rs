@@ -2983,8 +2983,7 @@ impl<'a> Lowering<'a> {
             Self::require_nonzero(builder, native_arena);
 
             // The decoder's `{sign, len, limbs, small}` view.
-            let view_slot =
-                builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 32, 3));
+            let view_slot = self.function_local.scratch.begin_view(builder);
             let view = builder.ins().stack_addr(pointer_type, view_slot, 0);
             let decoded = builder
                 .ins()
@@ -3080,6 +3079,7 @@ impl<'a> Lowering<'a> {
             builder.ins().jump(head, &[next.into()]);
 
             builder.switch_to_block(done);
+            self.function_local.scratch.end(view_slot);
             let sealed = builder.ins().call(refs.seal_int, &[arena, word.word]);
             Self::require_i64(builder, builder.inst_results(sealed)[0], BOUNDARY_OK);
             Ok(word)

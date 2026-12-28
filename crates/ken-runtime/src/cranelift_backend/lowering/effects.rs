@@ -1561,8 +1561,7 @@ impl<'a> Lowering<'a> {
             unsupported(LoweringCause::PlannerInvariant, "Effect", "host-width Int has no checked narrowing helper")
         })?;
         let tag = self.native_int_tag(builder, *value, *known)?;
-        let output_slot =
-            builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+        let output_slot = self.function_local.scratch.begin_decode(builder, 8);
         let pointer_type = builder.func.dfg.value_type(arena);
         let output = builder.ins().stack_addr(pointer_type, output_slot, 0);
         // The helper writes the output only when it reports success. Keep the
@@ -1579,6 +1578,7 @@ impl<'a> Lowering<'a> {
         let value = builder
             .ins()
             .load(types::I64, MemFlags::trusted(), output, 0);
+        self.function_local.scratch.end(output_slot);
         Ok((value, status))
     }
     /// **`RT-DECL-CLOSURE-PORT` `D7` — the CARRIED exact-`Int` narrowing, over
@@ -1822,8 +1822,7 @@ impl<'a> Lowering<'a> {
 
         builder.switch_to_block(stored);
 
-        let view_slot =
-            builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 16, 3));
+        let view_slot = self.function_local.scratch.begin_decode(builder, 16);
         let view = builder.ins().stack_addr(pointer_type, view_slot, 0);
         let call = builder
             .ins()
@@ -1838,6 +1837,7 @@ impl<'a> Lowering<'a> {
         builder.switch_to_block(observed);
         let pointer = builder.ins().stack_load(pointer_type, view_slot, 0);
         let length = builder.ins().stack_load(types::I64, view_slot, 8);
+        self.function_local.scratch.end(view_slot);
         let good = builder.ins().iconst(types::I64, 0);
         builder
             .ins()
@@ -2182,21 +2182,21 @@ impl<'a> Lowering<'a> {
         builder.ins().jump(decoded, &[small.into(), payload.into()]);
 
         builder.switch_to_block(viewed);
-        let view_slot =
-            builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 32, 3));
+        let view_slot = self.function_local.scratch.begin_view(builder);
         let view = builder.ins().stack_addr(pointer_type, view_slot, 0);
         let call = builder.ins().call(refs.int_view, &[boundary_arena, word.word, view]);
         Self::require_i64(builder, builder.inst_results(call)[0], BOUNDARY_OK);
         let sign = builder.ins().stack_load(types::I64, view_slot, VIEW_SIGN);
         let len = builder.ins().stack_load(types::I64, view_slot, VIEW_LEN);
         let limbs = builder.ins().stack_load(pointer_type, view_slot, VIEW_LIMBS);
-        let output =
-            builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 16, 3));
+        let output = self.function_local.scratch.begin_decode(builder, 16);
         let output_pointer = builder.ins().stack_addr(pointer_type, output, 0);
         let call = builder.ins().call(intern, &[native_arena, sign, limbs, len, output_pointer]);
+        self.function_local.scratch.end(view_slot);
         Self::require_i64(builder, builder.inst_results(call)[0], 0);
         let pair_tag = builder.ins().stack_load(types::I64, output, 0);
         let pair_payload = builder.ins().stack_load(types::I64, output, 8);
+        self.function_local.scratch.end(output);
         Self::require_one_of_i64(
             builder,
             pair_tag,
@@ -2284,11 +2284,7 @@ impl<'a> Lowering<'a> {
         let helper = self.function_local.native_int_intern.ok_or_else(|| {
             unsupported(LoweringCause::PlannerInvariant, "ClockWallNow", "Instant Int has no local intern helper")
         })?;
-        let output = builder.create_sized_stack_slot(StackSlotData::new(
-            StackSlotKind::ExplicitSlot,
-            16,
-            3,
-        ));
+        let output = self.function_local.scratch.begin_decode(builder, 16);
         let limbs = builder.ins().stack_addr(pointer_type, limbs, 0);
         let output_pointer = builder.ins().stack_addr(pointer_type, output, 0);
         let call = builder
@@ -2299,6 +2295,7 @@ impl<'a> Lowering<'a> {
             tag: builder.ins().stack_load(types::I64, output, 0),
             payload: builder.ins().stack_load(types::I64, output, 8),
         };
+        self.function_local.scratch.end(output);
         Self::require_one_of_i64(
             builder,
             pair.tag,

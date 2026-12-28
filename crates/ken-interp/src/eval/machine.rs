@@ -151,6 +151,15 @@ impl<'a> WrittenType<'a> {
         WrittenType(TermRef::owned(ty), Rc::new(env))
     }
 
+    /// Two terms read in one environment.
+    pub(super) fn pair(a: Rc<Term>, b: Rc<Term>, env: Env) -> (Self, Self) {
+        let env = Rc::new(env);
+        (
+            WrittenType(TermRef::owned(a), env.clone()),
+            WrittenType(TermRef::owned(b), env),
+        )
+    }
+
     fn part(&self, step: Step) -> Self {
         WrittenType(self.0.sub(step), self.1.clone())
     }
@@ -993,6 +1002,16 @@ fn saturate(
     }) = globals.lookup(id)
     {
         require_primitive_nat_identity(&args, store.checked_nat_ids());
+        // In a type, a primitive on a stuck operand is stuck too, unless
+        // another operand is unknown.
+        let unknown = args.iter().any(|arg| matches!(arg, EvalVal::Unknown));
+        let stuck = |arg: &EvalVal| matches!(arg, EvalVal::StuckPrim { .. });
+        if store.in_type && !unknown && args.iter().any(stuck) {
+            return EvalVal::StuckPrim {
+                id,
+                args: Fields::new(args),
+            };
+        }
         // Structural String/Bytes views are intercepted here: they need
         // `store` (make_ctor) and the polymorphic `Nil`/`Cons` ids, neither
         // available to the pure `prim_reduce(symbol, args)` helper. They fall
@@ -1028,11 +1047,15 @@ fn saturate(
         }
         // The only fault among the primitives. In a type it is stuck.
         if store.in_type
+            && !unknown
             && matches!(*symbol, "div_int" | "mod_int")
             && matches!(&args[..], [_, by] if eval_to_bigint(by) == Some(BigInt::from(0u8)))
         {
             store.stuck_divisors += 1;
-            return EvalVal::Neutral;
+            return EvalVal::StuckPrim {
+                id,
+                args: Fields::new(args),
+            };
         }
         if let Some(answer) = prim_decide(symbol, &args) {
             return decided_bool(id, symbol, answer, globals);
