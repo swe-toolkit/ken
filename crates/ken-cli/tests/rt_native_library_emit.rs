@@ -308,6 +308,7 @@ struct Export {
     shape: Vec<String>,
     native_name: String,
     saved_export_digest: [u8; 32],
+    fixity: (String, u64),
 }
 
 impl Export {
@@ -366,7 +367,7 @@ impl Companion {
         let mut reader = Reader(fields);
         assert_eq!(
             (reader.text().as_str(), reader.number()),
-            ("KenNativeLibraryCompanion", 0)
+            ("KenNativeLibraryCompanion", 1)
         );
         reader.text();
         assert_eq!(
@@ -386,6 +387,7 @@ impl Companion {
                     shape,
                     native_name: reader.text(),
                     saved_export_digest: reader.raw(32).try_into().unwrap(),
+                    fixity: (reader.text(), reader.number()),
                 }
             })
             .collect::<Vec<_>>();
@@ -497,6 +499,7 @@ fn a_library_holds_the_adapter_of_its_export_and_nothing_else() {
     assert_eq!(export.components, ["small", "f"]);
     assert_eq!(export.shape, ["Int", "Int"]);
     assert_eq!([export.native_name.clone()], companion.derived_names()[..]);
+    assert_eq!(export.fixity, ("infixl".to_string(), 9));
     let [(global, undefined, sections)] = &members(&archive)[..] else {
         panic!("one member")
     };
@@ -592,6 +595,11 @@ fn the_companion_binds_the_file_of_an_export() {
         .windows(entry.len())
         .position(|octets| octets == entry)
         .expect("the entry stands in the companion");
+    // The fixity in force stands last: `f` has no declaration of one.
+    let mut fixity = Vec::new();
+    text(&mut fixity, "infixl");
+    number(&mut fixity, 9);
+    assert!(fields[at + entry.len()..].starts_with(&fixity));
     assert_eq!(hash, &Sha256::digest(fields)[..]);
     let mut changed = fields.to_vec();
     changed[at + entry.len() - 1] ^= 1;

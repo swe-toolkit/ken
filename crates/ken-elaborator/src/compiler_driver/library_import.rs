@@ -17,10 +17,11 @@ use ken_runtime::{LibraryExportShape, LibraryFunctions};
 use sha2::{Digest, Sha256};
 
 use super::native_library::{
-    export_shape, hex, native_name, runtime_support_abi_identity, saved_export_file_name,
-    COMPANION_KIND, COMPANION_VERSION,
+    export_shape, fixity_word, hex, native_name, runtime_support_abi_identity,
+    saved_export_file_name, COMPANION_KIND, COMPANION_VERSION,
 };
 use super::*;
+use crate::ast::{Fixity, FixityAssoc};
 use crate::checked_core::{decode_stable_symbol, CanonicalCursor};
 use crate::saved_export::{Assumption, LibraryReader};
 
@@ -517,7 +518,9 @@ fn import_library(
         .collect::<Vec<_>>();
     ken_runtime::check_library_archive(&archive, &native_names).map_err(at(Check::Abi))?;
 
-    let exports = names.into_iter().zip(roots.iter().copied());
+    let fixities = companion.exports.iter().map(|export| export.fixity);
+    let exports = names.into_iter().zip(roots.iter().copied()).zip(fixities);
+    let exports = exports.map(|((name, id), fixity)| (name, id, fixity));
     let exports = exports.collect::<Vec<_>>();
     let results = declared_since(env, before, &module, &exports);
     crate::modules::install_library_unit(env, &module, &exports, results)
@@ -538,10 +541,10 @@ fn declared_since(
     env: &ElabEnv,
     before: usize,
     module: &str,
-    exports: &[(String, GlobalId)],
+    exports: &[(String, GlobalId, Fixity)],
 ) -> Vec<ElabResult> {
-    let name = |id: GlobalId| match exports.iter().find(|(_, export)| *export == id) {
-        Some((name, _)) => format!("{module}.{name}"),
+    let name = |id: GlobalId| match exports.iter().find(|(_, export, _)| *export == id) {
+        Some((name, ..)) => format!("{module}.{name}"),
         None => {
             let (owner, ordinal) = &env.decl_owner[&id];
             format!("{owner}#{ordinal}")
@@ -582,6 +585,7 @@ struct CompanionExport {
     shape: Vec<String>,
     native_name: String,
     saved_export_digest: [u8; 32],
+    fixity: Fixity,
 }
 
 impl CompanionExport {
@@ -610,6 +614,24 @@ impl CompanionExport {
 fn read_digest(cursor: &mut CanonicalCursor<'_>) -> Result<[u8; 32], String> {
     let octets = cursor.read_exact(32)?;
     Ok(octets.try_into().expect("32 octets were read"))
+}
+
+fn read_fixity(cursor: &mut CanonicalCursor<'_>) -> Result<Fixity, String> {
+    let word = cursor.read_str()?;
+    let associativity = [
+        FixityAssoc::Left,
+        FixityAssoc::Right,
+        FixityAssoc::NonAssociative,
+    ];
+    let associativity = associativity.into_iter().find(|a| fixity_word(*a) == word);
+    let associativity = associativity.ok_or_else(|| format!("unknown fixity {word:?}"))?;
+    match cursor.read_u64()? {
+        precedence @ 0..=9 => Ok(Fixity {
+            associativity,
+            precedence: precedence as u8,
+        }),
+        larger => Err(format!("the precedence {larger} is above 9")),
+    }
 }
 
 /// `entries` entries, each larger than the one before.
@@ -659,6 +681,7 @@ impl Companion {
                 shape,
                 native_name: cursor.read_str()?,
                 saved_export_digest: read_digest(cursor)?,
+                fixity: read_fixity(cursor)?,
                 symbol,
             };
             Ok((canonical_symbol_bytes(&export.symbol), export))

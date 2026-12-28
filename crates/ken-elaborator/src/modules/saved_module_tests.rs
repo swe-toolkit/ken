@@ -1133,7 +1133,8 @@ fn a_module_that_imports_a_library_is_not_saved() {
             let int = Term::const_(elab.numeric_env.int_id, Vec::new());
             let ty = Term::pi(int.clone(), int.clone());
             let step = declare_def(&mut elab.env, Vec::new(), ty, Term::lam(int, Term::var(0)));
-            let exports = [("step".to_string(), step.expect("the identity"))];
+            let step = step.expect("the identity");
+            let exports = [("step".to_string(), step, crate::ast::Fixity::DEFAULT)];
             crate::modules::install_library_unit(elab, "Library", &exports, Vec::new())?;
             elab.elaborate_isolated_file_strict_v1(&roots, program)
         });

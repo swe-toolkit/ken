@@ -28,8 +28,10 @@ for a ruling rather than widening the profile.
 
 ## 2. Companion profile and identities
 
-`(companion_kind = KenNativeLibraryCompanion, version = 0)` selects profile 1
-of this kind. It is neither an extension of the `CheckedCorePackage` fields
+`(companion_kind = KenNativeLibraryCompanion, version = 1)` selects profile 1
+of this kind. Version 0 had no fixity in its export entries. It is refused at
+§6 step 1 as an unknown version, and no default is read into it. It is
+neither an extension of the `CheckedCorePackage` fields
 ([46](46-checked-core-package.md)) nor an `available` native binding in
 [48](48-executable-artifact-contract.md). Chapter 48 profile 1 still admits
 only `unavailable` or `unsupported` in its executable native binding. None
@@ -42,7 +44,7 @@ A companion supplies the following required fields:
 | `companion_kind`, `version`, `producer`, `spec_ref`, `companion_hash` | Kind, major version, producer, specification reference, and fingerprint of this envelope excluding its own fingerprint slot |
 | Provider binding | `package_identity`, `core_semantic_hash` and `artifact_hash` of the provider's package. They name the library. The package itself is not supplied and the consumer does not recompute them; `core_semantic_hash` enters the native names (§3). |
 | `library_abi_profile_id` | Identity of the selected library calling convention and import profile |
-| Export table | One entry per exported checked declaration: stable symbol, admitted shape, derived native name, and `saved_export_digest` |
+| Export table | One entry per exported checked declaration: stable symbol, admitted shape, derived native name, `saved_export_digest`, and fixity |
 | `native_archive_digest` | Exact native archive identity, not an object-only, extracted-content, or executable identity |
 | `runtime_support_abi_identity` | Identity covering the activation services layout, `NativeIntV1`, and its arena layout |
 | `target_abi_identity` | The bound target's 32-byte `TARGET_ABI_MANIFEST_HASH` value |
@@ -100,9 +102,12 @@ For `companion_hash`, concatenate these fields in order:
    its `u64be` entry count followed by entries sorted by the byte order of
    their canonical stable-symbol encodings. Each entry contains that
    encoding, then the declared shape as an argument count and encoded type
-   strings (the grammar of §3 steps 7–9), then `enc` of the recorded name
-   and the 32 raw bytes of `saved_export_digest`. A claimed shape can be
-   encoded before its admission is decided at §6 step 4.
+   strings (the grammar of §3 steps 7–9), then `enc` of the recorded name,
+   the 32 raw bytes of `saved_export_digest`, and the export's fixity: `enc`
+   of `infixl`, `infixr` or `infix`, then `u64be` of its precedence, 0 to 9.
+   The fixity is always given; without a declaration it is `infixl`, 9
+   (32 §6). Another word or a larger precedence is an invalid field. A
+   claimed shape can be encoded before its admission is decided at §6 step 4.
 4. The 32 raw bytes of `native_archive_digest`, then `enc` of the runtime
    support ABI identity string and the 32 raw bytes of `target_abi_identity`.
 5. The `u64be` import count followed by each symbol name as `enc`, in
@@ -250,6 +255,11 @@ provisional until all checks and applicable provenance and policy checks
 under 63 §3 succeed. The link uses the same archive bytes checked at step 5.
 Using saved-export admission at the companion boundary and linking the
 library objects are Stage 2 work, not present behavior.
+
+The consumer gives each export the fixity of its entry, as an import from
+source does (33 §6). No step recomputes it, because a saved export holds
+checked terms and these have no fixity. It is the provider's declaration,
+bound by `companion_hash` and the pin.
 
 ## 7. Acceptance observations for the first import
 

@@ -15,11 +15,12 @@ use ken_runtime::{LibraryExportShape, LibraryScalar};
 use sha2::{Digest, Sha256};
 
 use super::*;
+use crate::ast::{Fixity, FixityAssoc};
 use crate::checked_core::CanonicalSink;
 use crate::saved_export::{saved_export_digest, write_saved_export};
 
 pub(super) const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
-pub(super) const COMPANION_VERSION: u64 = 0;
+pub(super) const COMPANION_VERSION: u64 = 1;
 const COMPANION_SPEC_REF: &str = "spec/40-runtime/49-library-artifact-contract.md";
 const NAME_KIND: &str = "KenNativeLibraryExportName";
 const NAME_VERSION: u64 = 0;
@@ -33,6 +34,8 @@ pub struct NativeLibraryExport {
     pub native_name: String,
     /// Of all octets of the export's file.
     pub saved_export_digest: [u8; 32],
+    /// The one in force: `infixl 9` for an export without a declaration.
+    pub fixity: Fixity,
 }
 
 /// The fields of section 2.2, without annotations.
@@ -65,6 +68,8 @@ impl NativeLibraryCompanion {
             encode_shape(&export.shape, &mut out);
             out.str(&export.native_name);
             out.raw(&export.saved_export_digest);
+            out.str(fixity_word(export.fixity.associativity));
+            out.u64(export.fixity.precedence.into());
         }
         out.raw(&self.native_archive_digest);
         out.str(&self.runtime_support_abi_identity);
@@ -94,6 +99,14 @@ fn encode_shape(shape: &LibraryExportShape, out: &mut CanonicalSink) {
     out.seq_len(shape.arguments.len());
     for scalar in shape.arguments.iter().chain([&shape.result]) {
         out.str(scalar.as_str());
+    }
+}
+
+pub(super) fn fixity_word(associativity: FixityAssoc) -> &'static str {
+    match associativity {
+        FixityAssoc::Left => "infixl",
+        FixityAssoc::Right => "infixr",
+        FixityAssoc::NonAssociative => "infix",
     }
 }
 
@@ -271,6 +284,7 @@ pub fn build_native_library(
             shape,
             native_name,
             saved_export_digest: saved_export_digest(&saved),
+            fixity: env.fixities.get(&id).copied().unwrap_or(Fixity::DEFAULT),
         });
         files.push((
             output_dir.join(saved_export_file_name(package_name, &name)),

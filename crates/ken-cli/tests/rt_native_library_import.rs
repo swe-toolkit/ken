@@ -1,4 +1,5 @@
-//! LANG-NATIVE-LIBRARY-CHECKED-IMPORT: a program calls a separately compiled library.
+//! LANG-NATIVE-LIBRARY-CHECKED-IMPORT and LANG-NATIVE-LIBRARY-OPERATOR-FIXITY: a
+//! program calls a separately compiled library.
 //!
 //! **Source.** `spec/40-runtime/49-library-artifact-contract.md` sections 4, 6 and 7,
 //! and `42-evaluation.md` section 2 for what is computed once and what can fault.
@@ -763,6 +764,8 @@ struct Export {
     shape: Vec<String>,
     native_name: String,
     saved_export_digest: Vec<u8>,
+    /// `None` leaves the field out.
+    fixity: Option<(String, u64)>,
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -817,6 +820,7 @@ impl Companion {
                 shape: (0..=reader.number()).map(|_| reader.text()).collect(),
                 native_name: reader.text(),
                 saved_export_digest: reader.raw(32).to_vec(),
+                fixity: Some((reader.text(), reader.number() as u64)),
             })
             .collect();
         Self {
@@ -839,6 +843,10 @@ impl Companion {
             export.shape.iter().for_each(|ty| put(&mut out, ty));
             put(&mut out, &export.native_name);
             out.extend(&export.saved_export_digest);
+            if let Some((word, precedence)) = &export.fixity {
+                put(&mut out, word);
+                out.extend(precedence.to_be_bytes());
+            }
         }
         out.extend(&self.archive_digest);
         put(&mut out, &self.runtime_support_abi);
@@ -1028,6 +1036,117 @@ fn a_library_built_for_something_else_is_refused() {
         let at = companion.imports.binary_search(&name).unwrap_err();
         companion.imports.insert(at, name);
     });
+}
+
+/// Operators whose grouping an answer shows. `<->` groups to the right, `<%>` as an
+/// operator without a declaration does.
+const OPERATORS: &str = "infixl 6 <+>
+infixl 7 <*>
+infixr 5 <->
+infix 4 <|>
+pub fn <+> (a : Int) (b : Int) : Int = add_int a b
+pub fn <*> (a : Int) (b : Int) : Int = mul_int a b
+pub fn <-> (a : Int) (b : Int) : Int = sub_int a b
+pub fn <%> (a : Int) (b : Int) : Int = sub_int a b
+pub fn <|> (a : Int) (b : Int) : Int = sub_int a b
+";
+const OPERATOR_NAMES: [&str; 5] = ["<+>", "<*>", "<->", "<%>", "<|>"];
+
+/// LANG-NATIVE-LIBRARY-OPERATOR-FIXITY, AC-1 and AC-2: a program groups the operators
+/// of a library as it does those of the same source (`33 §6`).
+///
+/// `<+>` and `<*>` come through a module that gives them on. Each part of the sum has
+/// decimal places of its own in the answer: 16, 8, 2 and 1.
+#[test]
+fn an_operator_of_a_library_groups_as_it_is_declared() {
+    let program = "import P (<->, <%>, <|>)
+import Onward (<+>, <*>)
+
+fn sum (a : Int) (b : Int) (c : Int) (d : Int) : Int =
+  add_int (mul_int (1000 : Int) a) (add_int (mul_int (100 : Int) b) (add_int (mul_int (10 : Int) c) d))
+fn answer (n : Int) : Int = sum
+  (n <+> (2 : Int) <*> (3 : Int))
+  (n <-> (5 : Int) <-> (3 : Int))
+  (n <%> (5 : Int) <%> (3 : Int))
+  (n <|> (9 : Int))
+";
+    let onward = ("Onward", "export P (<+>, <*>)\n");
+    both_answer(
+        &[("P", OPERATORS, &OPERATOR_NAMES)],
+        &[onward],
+        program,
+        &[(&["10"], "16821\n")],
+    );
+}
+
+/// AC-2: `infix` gives no order to a chain, and the message is the same as from source.
+#[test]
+fn a_chain_of_a_librarys_infix_operator_is_refused_as_from_source() {
+    let library = Library::new("P", OPERATORS, &OPERATOR_NAMES, &[]);
+    let program = "import P (<|>)
+
+fn answer (n : Int) : Int = n <|> (5 : Int) <|> (3 : Int)
+";
+    let message = |folder: Folder, libraries: &[(PathBuf, String)]| {
+        let output = folder.build(program, libraries);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        error.replace(&folder.path("").display().to_string(), "")
+    };
+    let from_source = message(Folder::new(&[("P", OPERATORS)]), &[]);
+    assert!(from_source.contains("<|>"), "{from_source}");
+    assert_eq!(message(Folder::new(&[]), &[library.pinned()]), from_source);
+}
+
+/// AC-3. In each file `companion_hash` is right, so only the check that is named can
+/// refuse it. The last file is accepted: a program believes the companion that it
+/// expects, and not the name of the operator or a default.
+#[test]
+fn a_program_takes_the_fixity_from_the_companion_that_it_expects() {
+    let text = "infixr 5 <->\npub fn <-> (a : Int) (b : Int) : Int = sub_int a b\n";
+    let program = "import P (<->)
+
+fn answer (n : Int) : Int = n <-> (5 : Int) <-> (3 : Int)
+";
+    let mut library = Library::new("P", text, &["<->"], &[]);
+    let (built, its_hash) = (library.companion(), library.hash.clone());
+    assert_eq!(built.exports[0].fixity, Some(("infixr".to_string(), 5)));
+    let end_of_version = 8 + "KenNativeLibraryCompanion".len() + 8;
+    assert_eq!(built.head[end_of_version - 1], 1);
+
+    let mut with = |version: u8, fixity: Option<(&str, u64)>, expects_the_old: bool| {
+        let mut companion = built.clone();
+        companion.head[end_of_version - 1] = version;
+        companion.exports[0].fixity = fixity.map(|(word, at)| (word.to_string(), at));
+        library.rewrite(&companion);
+        if expects_the_old {
+            library.hash = its_hash.clone();
+        }
+        let folder = Folder::new(&[]);
+        let output = folder.build(program, &[library.pinned()]);
+        (folder, output)
+    };
+    for (version, fixity, expects_the_old, class) in [
+        // As every library before this field was written.
+        (0, None, false, "invalid companion"),
+        (0, Some(("infixr", 5)), false, "invalid companion"),
+        (1, None, false, "invalid companion"),
+        (1, Some(("infixr", 10)), false, "invalid companion"),
+        (1, Some(("infixx", 5)), false, "invalid companion"),
+        (1, Some(("infixl", 5)), true, "companion mismatch"),
+    ] {
+        let (folder, output) = with(version, fixity, expects_the_old);
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{error}");
+        assert!(error.contains("E0093") && error.contains(class), "{fixity:?}: {error}");
+        assert!(!folder.path("out").exists());
+    }
+
+    for (fixity, answer) in [(("infixr", 5), "8\n"), (("infixl", 5), "2\n")] {
+        let (folder, output) = with(1, Some(fixity), false);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(folder.run(&["10"]).stdout, answer.as_bytes(), "{fixity:?}");
+    }
 }
 
 fn saved_export(source: &Path, name: &str) -> Vec<u8> {
