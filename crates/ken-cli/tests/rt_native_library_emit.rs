@@ -1,8 +1,10 @@
-//! RT-NATIVE-LIBRARY-EMIT: `ken native-build --library` makes a static library that
-//! another program links and calls.
+//! RT-NATIVE-LIBRARY-EMIT and RT-NATIVE-LIBRARY-SAVED-EXPORTS: `ken native-build
+//! --library` makes a static library that another program links and calls, with the
+//! files from which that program's kernel can check each export again.
 //!
 //! **Source.** `spec/40-runtime/49-library-artifact-contract.md` sections 2 to 5 for
-//! the companion, the native name, the carriers and the archive, and
+//! the companion, the native name, the carriers and the archive,
+//! `spec/40-runtime/46-checked-core-package.md` section 1.3 for the saved exports, and
 //! `docs/program/issues/RT-NATIVE-LIBRARY-EMIT.md` for the exported function and its
 //! numbers. The consumer's half of `conformance/runtime/seed-native-library-contract.md`
 //! is not here: no Ken program imports a library yet.
@@ -13,15 +15,18 @@
 //!
 //! **MEASURED:** the files of the command, their symbols, and what the adapters write
 //! when a C program calls them in one activation. **CLAIMED:** a library's archive
-//! holds nothing but its exports' adapters, and an adapter answers what the checked
-//! function means. **GAP:** the meaning of the large integers is read from the arena
+//! holds nothing but its exports' adapters, an adapter answers what the checked
+//! function means, and the companion binds the file of each export. **GAP:** the meaning of the large integers is read from the arena
 //! by this file's own C, and no optimizing linker is tried.
 
 #![cfg(target_os = "linux")]
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use ken_elaborator::checked_core::{StableSymbol, SymbolNamespace};
+use ken_elaborator::saved_export::read_saved_export;
 use num_bigint::{BigInt, Sign};
 use object::read::archive::ArchiveFile;
 use object::{Object, ObjectSection, ObjectSymbol};
@@ -114,12 +119,29 @@ impl Library {
         assert!(built.status.success(), "{built:?}");
         let library = Self { directory };
         let files = String::from_utf8(built.stdout).unwrap();
-        let paths = ["libsmall.a", "small.kenlib"].map(|name| library.path(name));
+        let mut paths = ["libsmall.a", "small.kenlib"]
+            .map(|name| library.path(name))
+            .to_vec();
+        for export in &library.companion().exports {
+            paths.push(library.path(&format!("small.{}.kenexport", export.name())));
+        }
         assert!(files
             .lines()
             .map(Path::new)
             .eq(paths.iter().map(PathBuf::as_path)));
         library
+    }
+
+    /// Every file of the library by its name.
+    fn files(&self) -> BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(self.path(""))
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let name = entry.file_name().into_string().unwrap();
+                (name, std::fs::read(entry.path()).unwrap())
+            })
+            .collect()
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -278,6 +300,7 @@ struct Export {
     components: Vec<String>,
     shape: Vec<String>,
     native_name: String,
+    saved_export_digest: [u8; 32],
 }
 
 impl Export {
@@ -355,6 +378,7 @@ impl Companion {
                     components,
                     shape,
                     native_name: reader.text(),
+                    saved_export_digest: reader.raw(32).try_into().unwrap(),
                 }
             })
             .collect::<Vec<_>>();
@@ -477,8 +501,124 @@ fn a_library_holds_the_adapter_of_its_export_and_nothing_else() {
         "{undefined:?}"
     );
     assert!(sections.is_empty(), "{sections:?}");
-    // The same source gives the same octets.
-    assert_eq!(archive, Library::new(SUCCESSOR, &["f"]).archive());
+}
+
+const HELPED: &str = "
+fn step (n : Int) : Int = add_int n (1 : Int)
+pub fn f (n : Int) : Int = step n
+pub fn g (n : Int) : Bool = leq_int n (0 : Int)
+";
+
+/// Calls `body` on the stack that `read_saved_export` asks for
+/// (`46-checked-core-package.md` section 1.3).
+fn on_the_readers_stack(body: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(body)
+        .unwrap()
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+/// The kernel of a program that has only the library's files admits each export and
+/// what it calls. The digest is the one that the companion holds.
+#[test]
+fn each_export_is_checked_again_from_its_file() {
+    let library = Library::new(HELPED, &["g", "f"]);
+    let (companion, files) = (library.companion(), library.files());
+    let expected = [
+        "libsmall.a",
+        "small.f.kenexport",
+        "small.g.kenexport",
+        "small.kenlib",
+    ];
+    assert!(files.keys().eq(expected), "{:?}", files.keys());
+    let exports = companion.exports.into_iter().map(|export| {
+        let octets = files[&format!("small.{}.kenexport", export.name())].clone();
+        (export, octets)
+    });
+    let exports = exports.collect::<Vec<_>>();
+    on_the_readers_stack(move || {
+        let prelude = ken_elaborator::ElabEnv::new().unwrap();
+        for ((export, octets), calls_step) in exports.iter().zip([true, false]) {
+            let read = read_saved_export(&prelude, octets, export.saved_export_digest).unwrap();
+            // Section 6: the entry's symbol with `source` as its package.
+            let source = |name: &str| {
+                let components = ["source", name].map(String::from);
+                StableSymbol::new(SymbolNamespace::Declaration, components)
+            };
+            assert_eq!(export.components, ["small", export.name()]);
+            assert_eq!(read.names.get(&source(export.name())), Some(&read.root));
+            assert_eq!(read.names.contains_key(&source("step")), calls_step);
+        }
+    });
+}
+
+/// One entry of the export table, put together from the text of section 2.2, stands
+/// in the companion, and `companion_hash` covers its last field.
+#[test]
+fn the_companion_binds_the_file_of_an_export() {
+    let library = Library::new(HELPED, &["f"]);
+    let files = library.files();
+    let digest = Sha256::digest(&files["small.f.kenexport"]);
+    let mut entry = Vec::new();
+    let number = |entry: &mut Vec<u8>, number: u64| entry.extend(number.to_be_bytes());
+    let text = |entry: &mut Vec<u8>, text: &str| {
+        entry.extend((text.len() as u64).to_be_bytes());
+        entry.extend(text.as_bytes());
+    };
+    // The stable symbol.
+    text(&mut entry, "symbol");
+    text(&mut entry, "decl");
+    number(&mut entry, 2);
+    text(&mut entry, "small");
+    text(&mut entry, "f");
+    // The shape: the number of arguments, and the types.
+    number(&mut entry, 1);
+    text(&mut entry, "Int");
+    text(&mut entry, "Int");
+    text(&mut entry, &library.companion().derived_names()[0]);
+    entry.extend(&digest);
+
+    let (fields, hash) = files["small.kenlib"].split_at(files["small.kenlib"].len() - 32);
+    let at = fields
+        .windows(entry.len())
+        .position(|octets| octets == entry)
+        .expect("the entry stands in the companion");
+    assert_eq!(hash, &Sha256::digest(fields)[..]);
+    let mut changed = fields.to_vec();
+    changed[at + entry.len() - 1] ^= 1;
+    assert_ne!(hash, &Sha256::digest(changed)[..]);
+}
+
+/// The names are given in another order, and the folders have other names.
+#[test]
+fn the_same_source_gives_the_same_octets_in_every_file() {
+    let of = |exports: &[&str]| Library::new(HELPED, exports).files();
+    let files = of(&["f", "g"]);
+    assert_eq!(files.len(), 4);
+    assert!(files == of(&["f", "g"]));
+    assert!(files == of(&["g", "f"]));
+}
+
+/// A saved export holds no term deeper than 512
+/// (`46-checked-core-package.md` section 1.3). The other export alone builds.
+#[test]
+fn an_export_that_cannot_be_saved_refuses_the_library() {
+    let deep = format!(
+        "pub fn g (n : Int) : Int = n\npub fn f (n : Int) : Int = {}n{}\n",
+        "add_int (".repeat(600),
+        ") n".repeat(600)
+    );
+    let directory = source(&deep);
+    let built = ken(directory.path(), &["g", "f"]);
+    let error = String::from_utf8(built.stderr).unwrap();
+    assert_eq!(built.status.code(), Some(1), "{error}");
+    for part in ["E0092", "library export f: it cannot be saved"] {
+        assert!(error.contains(part), "{error}");
+    }
+    assert!(!directory.path().join("out").exists());
+    Library::new(&deep, &["g"]);
 }
 
 /// `f` adds one to a number of any size, on both sides of each change of carrier:
@@ -691,6 +831,11 @@ fn a_library_of_a_catalog_module_has_the_name_of_the_module() {
     assert_eq!(
         companion.exports[0].components,
         ["Some.Counting", "Some", "Counting", "f"]
+    );
+    let saved = std::fs::read(out.join("Some.Counting.f.kenexport")).unwrap();
+    assert_eq!(
+        companion.exports[0].saved_export_digest,
+        &Sha256::digest(saved)[..]
     );
     // The files under the names that `call` links.
     std::fs::rename(out.join("libSome.Counting.a"), out.join("libsmall.a")).unwrap();

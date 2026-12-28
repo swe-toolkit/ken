@@ -38,3 +38,42 @@ fn a_dependent_type_has_no_shape() {
         })
     );
 }
+
+/// Promise class: durable invariant. MEASURED: the file names of an identifier, of
+/// operators and of names that differ in one character. CLAIMED: a file of an export
+/// stands in the folder of the library, and no two exports share one.
+#[test]
+fn an_export_has_a_file_of_its_own_in_the_folder() {
+    let name = |export: &str| saved_export_file_name("Some.Counting", export);
+    assert_eq!(name("step_2'"), "Some.Counting.step_2'.kenexport");
+    let names = ["/", "</>", "<%2f>", "..", "\\", "%2f"].map(name);
+    for name in &names {
+        assert_eq!(Path::new(name).components().count(), 1, "{name}");
+    }
+    assert_eq!(names.iter().collect::<BTreeSet<_>>().len(), names.len());
+}
+
+/// Promise class: durable invariant. MEASURED: what stands in a folder when one of
+/// three files cannot be opened, because a folder has its name. CLAIMED: a build
+/// that fails leaves no part of a library, and removes nothing that it did not write.
+#[test]
+fn a_failed_write_leaves_no_part_of_a_library() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = |name: &str| directory.path().join(name);
+    std::fs::create_dir(path("second")).unwrap();
+    std::fs::write(path("other"), "kept").unwrap();
+    let files = ["first", "second", "third"].map(|name| (path(name), name.into()));
+    assert!(write_all_or_none(directory.path(), &files).is_err());
+    let mut left = std::fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    left.sort();
+    assert_eq!(left, ["other", "second"]);
+
+    std::fs::remove_dir(path("second")).unwrap();
+    write_all_or_none(directory.path(), &files).unwrap();
+    for (path, octets) in &files {
+        assert_eq!(&std::fs::read(path).unwrap(), octets);
+    }
+}
