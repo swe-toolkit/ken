@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [RT-FS-CHANGE-MODE-OF-THE-ENTRY]
-blocks: [APP-COREUTILS-REALPATH]
+blocks: [APP-COREUTILS-REALPATH, RT-FS-MAKE-A-LINK]
 github: null
 origin: "Steward, framing APP-COREUTILS-REALPATH 2026-12-27 (coreutils cycle 13): no operation gives the text of a link."
 ---

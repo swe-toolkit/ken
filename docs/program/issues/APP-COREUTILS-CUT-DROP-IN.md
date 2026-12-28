@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CUT-DROP-IN
 title: "The cut tool takes -d C and -f LIST with one file and field numbers up to 100000. Bring it to parity with GNU cut 9.7: every option, any position, standard input, several files, GNU's messages"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2
@@ -74,9 +74,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-2.** Rows: a field that two reads split, and a line longer than one read.
 - **AC-3.** `cut -b1` answers for the first line of a pipe that stays open. An input
   of 80 KiB of short lines takes less than 56 KiB more memory than one of 24 KiB,
-  which is the difference of their sizes. The interpreter itself allocates a little for
-  each read, and a tool that keeps the input needs about 100 KiB more. An input of
-  256 KiB runs too near the time limit of a CI test.
+  which is the difference of their sizes. The interpreter itself allocates a little
+  for each read, and a tool that keeps the input needs about 100 KiB more. An input
+  of 256 KiB runs too near the time limit of a CI test.
 - **AC-4.** Mutations, each red on a named row: join two ranges that only touch;
   print a line without a delimiter under `-s`; end an unterminated last line
   without a newline.

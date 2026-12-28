@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-SAME-OPERATION-IN-ITS-OWN-ARM]
-blocks: [RT-NATIVE-BRACKET-ARM-BESIDE-A-STEP]
+blocks: [RT-NATIVE-BRACKET-ARM-BESIDE-A-STEP, RT-NATIVE-LOCAL-RESPONSE-DRIVE-UNREACHED]
 github: null
 origin: "Architect evt_7jqsndn1cgqyh, reviewing RT-NATIVE-SAME-OPERATION-IN-ITS-OWN-ARM. Steward-framed 2026-12-26."
 ---

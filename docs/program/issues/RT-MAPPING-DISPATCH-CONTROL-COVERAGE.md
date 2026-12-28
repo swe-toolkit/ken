@@ -5,7 +5,7 @@ status: draft
 owner: runtime
 size: S
 gate: none
-depends_on: []
+depends_on: [RT-NATIVE-LOCAL-RESPONSE-DRIVE-UNREACHED]
 blocks: []
 github: null
 origin: "Steward-filed 2026-09-10 on the landing of [[RT-MAPPING-MULTIOP-DISPATCH]] (merged 1c48b6c5c). Captures the Adversary's two non-blocking missing-negative-test notes (evt_fsd2bf8e4hrv, carried unchanged through the respin review evt_5qgbdffsq56k0) plus the Architect's S4 positive-control observation. These were explicitly NON-BLOCKING for that merge — the capability is sound and its S1-S7 gate held on the exact SHA — so the coverage is filed as a separate queued node rather than held against a merged candidate. QUEUED behind the active lanes; the runtime ring picks it up when the L1 runtime priority allows."

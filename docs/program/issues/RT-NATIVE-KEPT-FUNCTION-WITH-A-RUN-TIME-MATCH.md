@@ -1,13 +1,13 @@
 ---
 id: RT-NATIVE-KEPT-FUNCTION-WITH-A-RUN-TIME-MATCH
 title: "One match in a small function stops it and every function that calls it from being compiled once: builds that took 4 seconds are refused as too large or do not end"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-KEPT-FUNCTION-MEASURED-WITHOUT-ITS-CONSTANTS]
-blocks: [RT-NATIVE-KEPT-FUNCTION-FOLD-OF-TWO-PARAMETERS]
+blocks: [RT-NATIVE-KEPT-FUNCTION-FOLD-OF-TWO-PARAMETERS, RT-NATIVE-KEPT-FUNCTION-MATCH-ANSWERS-A-CHAR]
 github: null
 origin: "Adversary evt_7cgmtcjhvgj49 on UNION-26 (c0167dec3), a regression. Reproduced by the Steward 2026-12-27. Steward-framed 2026-12-27."
 ---

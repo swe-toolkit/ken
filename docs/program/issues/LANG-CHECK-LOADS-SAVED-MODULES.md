@@ -1,91 +1,93 @@
 ---
 id: LANG-CHECK-LOADS-SAVED-MODULES
-title: "ken check and ken run check every imported catalog module again from source: 3.7 of the 4.5 seconds for wc. Load a module that was checked before, and let the kernel admit it again"
+title: "ken check checks every imported catalog module again from source: 3.7 of the 4.5 seconds for wc. Load a module that was checked before, and let the kernel admit what the program needs"
 status: active
 owner: language
-size: L
+size: M
 tier: T1
 gate: architect
-depends_on: [KERNEL-RECHECK-SAVED-EXPORT, SPEC-SAVED-EXPORT-FORMAT]
-blocks: []
+depends_on: [KERNEL-RECHECK-SAVED-EXPORT, SPEC-SAVED-EXPORT-FORMAT, LANG-SAVED-MODULE-IN-MEMORY]
+blocks: [LANG-RUN-LOADS-SAVED-MODULES]
 github: null
-origin: "Operator 2026-12-23 (saved checked modules, after the Linux ABI exit, with separate library compilation). Second package of it. Steward-framed 2026-12-27."
+origin: "Operator 2026-12-23 (saved checked modules, after the Linux ABI exit, with separate library compilation). Second of three landings, by the ruling evt_5grgxa0m0t45a. Steward-framed 2026-12-27, split 2026-12-28."
 ---
 
 # An imported module is checked from source once
 
 ## Objective
 
-A second `ken check` or `ken run` of a program does not elaborate its unchanged
-imported modules again. It loads what was saved, the kernel admits every
-declaration again, and the answer is the same as from source.
+A second `ken check` of a program does not elaborate its unchanged imported
+modules again. It loads what was saved, the kernel admits every declaration that
+the program needs, and the answer is the same as from source.
 
 ## Fixed inputs
 
+- **The ruling** `evt_5grgxa0m0t45a`: sections 2 to 5 are the contract for what
+  is admitted, the key and the folder. The parts below are its short form.
 - **What it costs today,** in processor time of a release build
-  (`/workspaces/ken/tmp/stw-checktime.IkjM/`):
+  (`evt_76895087k08za`):
 
-| Command | Time |
-|---|---|
-| `ken check` of a file with one line | 0.63 s |
-| `ken check` of the 16 imports of `examples/wc` alone | 4.4 s |
-| `ken check examples/wc/wc.ken.md` | 4.5 s |
-| `ken run` of the same | 4.6 s |
+| | wc | cp | pr | date |
+|---|---|---|---|---|
+| `ken check` | 4.6 s | 5.1 s | 22.3 s | 21.7 s |
+| admit all imported declarations | 1.70 s | 1.81 s | 14.35 s | 13.85 s |
+| admit what the program needs | 0.19 s | 0.19 s | 0.18 s | 0.18 s |
 
-- **What loading costs:** the kernel admits the 385 declarations that `main` of
-  `wc` reaches in 0.11 to 0.13 s (`evt_6r3p9g3yeszrb`, `evt_d2jet4fx8h8a`).
-- **A saved export is one checked declaration and what it depends on.** It holds no
-  surface facts: names in scope, notations, implicit arguments, classes and
-  instances, attached laws, effect labels, visibility, spaces. An importer needs
-  them to elaborate its own text.
-- **It cannot be run after reading** (`evt_6r3p9g3yeszrb`), and `ken run` must run.
-- **An open obligation comes back as an ordinary assumption.** `ken check` must
-  still report it as open.
-- **`spec/60-security/63-supply-chain.md` §2** names this file: the compiled
-  interface, `.keni`.
+- **What exit 0 then means:** the file on the command line was elaborated from
+  source, and this run's kernel admitted every declaration that it depends on.
+  The other imported declarations were admitted by the same `ken` executable,
+  from the same source, when they were saved.
+- **The file is not the `.keni` of spec 63 §2** and does not have that name. It is
+  written and read by one executable of one user, and is never shipped.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Deliverable
 
-AC-0, to the Architect before code. Answer in this order:
+**Before code, to the Architect:** the names that the elaborator looks up on its
+own, and every place that goes on when an identity has no declaration, with the
+reason why a left-out one cannot arrive there or how the run notices it.
 
-1. What an importer reads from a module besides its kernel declarations: list it
-   from the code, with the place where each fact is made.
-2. What a saved module holds, and which of those facts the reader makes again, so
-   that a changed file cannot give a false one. Whatever a wrong surface fact can
-   do without the kernel noticing must be named.
-3. When a saved module still holds: the source, the modules it imports, the
-   prelude and the compiler.
-4. Where it is kept, who writes it, and what two programs that start together do.
-5. The first cut: `ken check` alone, or `ken run` with it.
+Then `ken check` with saved modules:
 
-**If the first cut is more than one landing, propose the split.** The Steward
-frames the parts.
+- **Folder:** named by the executable's digest; mode 0700; opened once; at most
+  1 GiB, the longest unused first. `KEN_MODULE_CACHE` is unset, `off` or an
+  absolute path. Tests run with `off`, by `[env]` in `.cargo/config.toml`.
+- **Key:** the module's dotted path, its source octets, and the path and key of
+  each import in order.
+- **A run that is refused while something was left out** is repeated with
+  everything admitted, and that answer is printed.
+- **A file that is refused** makes this run start again from source and write the
+  files anew, without a message about it.
+- **Spec text:** the meaning of exit 0, when a file holds, and who is trusted.
 
 ## Acceptance
 
-- **AC-1.** For `wc`, `cp`, `pr` and `date`, `ken check` gives the same
-  output and exit from saved modules as from source: verdicts, open obligations,
-  assumptions and their order. The same for a program with an error in it.
-- **AC-2.** A changed source, a changed import two steps away, another prelude and
-  another compiler each lead to a new check. One row for each. A file with one
-  octet changed is never believed: the module is checked from source.
+- **AC-1.** Over all examples, `ken check` gives the same output and exit from
+  saved modules as from source, and the program's own declarations are the same
+  octets. The same for a program with an error in it. CI has `wc`, `cp`, `pr` and
+  `date`; the rest is one run at the handoff.
+- **AC-2.** A changed source, a changed import two steps away and another
+  compiler each lead to a new check, one row for each. A file with one octet
+  changed, and a whole file renamed to another key, are never believed.
 - **AC-3.** The second `ken check` of `wc` takes no more than 1.5 s of processor
   time in a release build. The handoff gives the table above again.
 - **AC-4.** A saved module cannot make the kernel admit what it refuses from
   source: a row with a false proof in a file whose digest is right, and one with a
-  definition of type `Bottom` that only calls itself.
-- **AC-5.** The reader's error `SavedExportError::Names` gets its row; the other
-  errors have theirs.
+  definition of type `Bottom` that only calls itself. The program names both
+  declarations. The text beside the rows says that one which nothing needs is
+  left out and not noticed.
+- **AC-5.** The reader's error `SavedExportError::Names` gets its row.
+- **AC-6.** A folder of another user, one that others can write and one that
+  cannot be written do no harm: the check runs from source.
 - **Mutation.** Each condition of AC-2 left out turns its own row red. CI is green.
 
 ## Stop
 
 - The kernel would have to believe a declaration without checking it.
-- A module from source and the same module loaded give different answers, and only
-  a change to the language can repair it.
+- A program is accepted with declarations left out and refused with all of them.
+- The 1.5 s are not reached.
 
-Checks: 4 fired: the reader is on main since `592dee0ee`. 9 fired: the
-imports were timed without the program, and an empty file without imports. 6 fired:
-the 385 declarations are what `main` reaches; the modules hold about 1,269.
+Checks: 4 fired: the reader is on main since `592dee0ee`; the loader is the
+dependency. 7 fired: the first objective, that every declaration is admitted
+again, could not meet AC-3 by the measured 1.70 s and was replaced.

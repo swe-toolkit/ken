@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP]
-blocks: []
+blocks: [RT-NATIVE-BUFFER-OR-WRITE-AFTER-A-WRITE-IN-A-BUFFER]
 github: null
 origin: "verify-implementer evt_5040nmftv5dsj, reduced by the Steward 2026-12-27. Verify lane."
 ---

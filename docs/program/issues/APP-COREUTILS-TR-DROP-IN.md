@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TR-DROP-IN
 title: "The tr tool takes a file name, two of the four options and three escapes, and its time grows with the size of the sets. Bring it to parity with GNU tr 9.7: standard input, every option, classes, repeats, octal escapes, GNU's messages"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T2
