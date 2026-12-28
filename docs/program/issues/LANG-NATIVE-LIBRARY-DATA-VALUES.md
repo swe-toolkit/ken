@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-LIBRARY-OPERATOR-FIXITY, RT-NATIVE-CONSTRUCTOR-NUMBER-FROM-ITS-NAME, SPEC-NATIVE-LIBRARY-DATA-VALUES]
-blocks: [LANG-CHECKED-CORE-HASH-COVERS-TEXT-CONSTANTS]
+blocks: [LANG-CHECKED-CORE-HASH-COVERS-TEXT-CONSTANTS, LANG-NATIVE-REFUSAL-DOUBLES-WITH-EACH-PROJECTION]
 github: null
 origin: "Architect evt_j3awhhq8pxxt (AC-0 of SPEC-NATIVE-LIBRARY-DATA-VALUES). Native libraries, the stage after the first import (operator 2026-12-27). Steward-framed 2026-12-28."
 ---

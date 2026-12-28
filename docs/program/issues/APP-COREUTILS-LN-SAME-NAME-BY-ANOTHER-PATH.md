@@ -7,7 +7,7 @@ size: S
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-LN]
-blocks: []
+blocks: [APP-COREUTILS-LN-SAME-NAME-INTO-A-LINKED-FOLDER]
 github: null
 origin: "Adversary evt_61nsz8nw8q42f (hunt of UNION-38). Steward-framed 2026-12-28. L3b."
 ---

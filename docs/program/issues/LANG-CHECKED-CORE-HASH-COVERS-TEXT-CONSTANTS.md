@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-LIBRARY-DATA-VALUES]
-blocks: []
+blocks: [LANG-NATIVE-LIBRARY-RECORDS-AND-TYPE-NAMES]
 github: null
 origin: "runtime-implementer evt_psg21phnnywj, found in LANG-NATIVE-LIBRARY-DATA-VALUES. Native libraries (operator 2026-12-27). Steward-framed 2026-12-28. L1."
 ---
