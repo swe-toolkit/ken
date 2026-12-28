@@ -1,63 +1,63 @@
 ---
 id: LANG-NATIVE-LIBRARY-CHECKED-IMPORT
-title: "No consumer can import a separately compiled Ken library. Build an executable against a v0 library archive and companion with the provider's source absent: run the spec 49 section 6 checks in order, refuse before linking on any failure, and link the exact checked archive"
-status: ready
-owner: language
+title: "No program can call a separately compiled Ken library. Build a program against a library's archive, companion and saved exports with the library's source absent, refuse before linking on any failed check, and link the exact archive that was checked"
+status: active
+owner: runtime
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-LIBRARY-EMIT, KERNEL-RECHECK-SAVED-EXPORT, SPEC-SAVED-EXPORT-FORMAT]
+depends_on: [RT-NATIVE-LIBRARY-EMIT, RT-NATIVE-LIBRARY-SAVED-EXPORTS, KERNEL-RECHECK-SAVED-EXPORT, SPEC-SAVED-EXPORT-FORMAT]
 blocks: []
 github: null
-origin: "Native libraries Stage 2, consumer half (operator 2026-12-05, approving the post-Linux-ABI roadmap: \"yes to all three\"). Stage 1 landed ddee00d42. Sequenced after RT-NATIVE-LIBRARY-EMIT lands and after the Linux ABI exit WPs. Steward-filed per COORDINATION section 2."
+origin: "Native libraries Stage 2, consumer half (operator 2026-12-05, approving the post-Linux-ABI roadmap: \"yes to all three\"). AC-0 ruled 2026-12-28, evt_5c692qvnre7wb. Steward-filed per COORDINATION section 2."
 ---
 
 # Import and link one checked library
 
 ## Objective
 
-Consumer C, built from L's archive and companion alone, passes every row
-of `conformance/runtime/seed-native-library-contract.md`.
+Program C, built from library L's archive, companion and saved exports alone,
+gives the same answers as C built with L's source. A library that was exchanged
+for another is refused before the linker runs.
 
-## Settled inputs (re-check at release, on a base carrying the emitter)
+## Settled by AC-0
 
-- **The contract.** `spec/40-runtime/49-library-artifact-contract.md` §6
-  (the seven checks, in order, before link) and §7 (AC-1 to AC-3).
-- **The provider.** RT-NATIVE-LIBRARY-EMIT's archive and companion for L.
-- **The re-check.** `ConsumedCheckedCorePackage`
-  (`crates/ken-elaborator/src/checked_core.rs`) exists. §49 §1 says no
-  kernel re-check from serialized package bytes was available at Stage 1.
-- **The seed.** One AC-1 row, four AC-2 refusals, the AC-3 trust lanes.
+The report is `evt_8mepjctfbtxf`, the ruling `evt_5c692qvnre7wb`. Sections 1 to 5 of
+the ruling are the contract for the code. In short:
 
-Treat anchors as perishable. If a settled input is false on the landed
-base, stop and report the mismatch; do not build around it.
+- **One pin.** `ken native-build` takes `--import-library` with two words: the
+  companion's path and its `companion_hash`. That digest covers every other field.
+  Before this, a foreign archive with a companion written for it passed every check.
+- **The provider's package does not travel**, and the step that compared dependency
+  hashes goes.
+- **One pass** of the saved-export reader puts the exports into C's environment
+  before any source of C. An assumption of the prelude is reported; any other is
+  refused. `f` stays transparent for C's proofs.
+- **A call of `f`** is a primitive operation whose name is the native name. Neither
+  `f` nor its helpers appear in C's object.
+- **No change** of the kernel, the saved export or the companion's fields.
 
-## Scope
-
-The build request's provider pin, the §6 checks, the consumer's undefined
-reference to the derived name, the multi-object link, and the trust
-report. No change to the emitter, the companion format or the spec.
+The text of `/spec` follows in `SPEC-LIBRARY-IMPORT-ONE-PIN`. The code does not wait
+for it: section 6 of the ruling fixes the words.
 
 ## Acceptance
 
-- **AC-0 (D0, Architect).** Rule how step 3 re-checks each imported
-  export's closure from the supplied package, and where the pin enters the
-  build request. If step 3 needs a kernel or package-format change, say
-  so: that is a separate node, not this one. Two points more (Architect,
-  `evt_3xg2pv80h3284`): how the provider's checked closure travels, since the
-  emitter's companion holds only its identities and spec 49 §2 lists the package
-  itself; and the eight names a library may import, which then stand in §5.
-- **AC-1.** The seed's separate-object row: both builds return `42` and
-  `9223372036854775809`; C's object references the derived name and has
-  no lowered unit for `f`; the `x + 2` link-harness control returns `43`
-  and `9223372036854775810`.
-- **AC-2.** The four refusals each report their own step before the
-  linker runs. A mutation that skips the archive digest check lets the
-  one-byte row link; restore it byte-identically. The trust report has
-  exactly the three AC-3 lanes. Touched package targets pass by name and
-  Full CI is green on the exact candidate.
+- **AC-1.** Both builds of C return `42` and `9223372036854775809`. C's object
+  refers to the derived name and has no lowered unit for `f`. The `x + 2` control
+  returns `43` and `9223372036854775810`.
+- **AC-2.** The seven rows of section 4 of the ruling: a loop on a value above
+  `2^63`, `f` given to `map`, `Int` with `Bool`, a call that is used twice, a
+  division by zero beside another fault, two exports and two libraries that share
+  names, and a theorem of C that holds by unfolding `f`.
+- **AC-3.** The five refusals of section 6, each at its own step and before the
+  linker runs. The trust report has exactly the three lanes of spec 49 §7.3.
+- **AC-4.** A program without a library gives the same object as before.
+- **Mutation.** The pin comparison dropped: row 1 links. The archive digest skipped:
+  row 3 links. The test for postulates dropped: row 4 builds. CI is green.
 
-## Stop conditions
+## Stop
 
-- Step 3 needs kernel or checked-package format work (AC-0 names it).
-- Linking needs a second runtime or a change to the emitter's archive.
+- Any point of section 5 of the ruling: it goes back to the Architect.
+
+Checks: 7 fired: a foreign archive with a matching companion is refused by the one
+pin. 8 fired: under the old pins the same case passes all seven steps.

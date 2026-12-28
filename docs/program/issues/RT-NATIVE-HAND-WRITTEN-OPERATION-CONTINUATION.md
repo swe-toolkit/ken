@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP, LANG-NATIVE-FOLD-IN-A-HOST-ARGUMENT]
-blocks: []
+blocks: [RT-NATIVE-READLINK-LINK-TEXT]
 github: null
 origin: "Architect evt_2ca2jxpy4cjv2 and evt_1x8gnacz33h71 section 5; found by language-implementer as k_partial. The list of actions: Architect evt_2tbhppmhg2grd. Steward-framed 2026-12-27."
 ---

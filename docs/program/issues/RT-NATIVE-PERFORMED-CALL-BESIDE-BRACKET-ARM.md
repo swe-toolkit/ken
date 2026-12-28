@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: []
-blocks: [RT-NATIVE-BRACKET-ARM-BESIDE-A-LOOP, LANG-NATIVE-NESTED-PATTERN-ARM-UNDER-A-BIND]
+blocks: [RT-NATIVE-BRACKET-ARM-BESIDE-A-LOOP, LANG-NATIVE-NESTED-PATTERN-ARM-UNDER-A-BIND, RT-NATIVE-READLINK-LINK-TEXT]
 github: null
 origin: "Authoring finding of APP-COREUTILS-CAT-DROP-IN; Steward-framed 2026-12-23. Widened 2026-12-27: the Architect's a5c.ken shows the same refusal without a bracket, and cat now builds with RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP."
 ---

@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-INTERP-TYPE-ARGUMENT-FAULTS]
-blocks: [RT-INTERP-STUCK-MATCH-IN-AN-EQUATION-SIDE]
+blocks: [RT-INTERP-STUCK-MATCH-IN-AN-EQUATION-SIDE, RT-INTERP-OVERFLOW-IN-AN-EQUATION-SIDE]
 github: null
 origin: "foundation-implementer evt_5req5y62et7cy, point 4; the Architect asked for its own node (evt_aqrdt8jcz3tr, point 5). Steward-framed 2026-12-25."
 ---

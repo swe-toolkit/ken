@@ -1,13 +1,13 @@
 ---
 id: RT-NATIVE-LIBRARY-EMIT
 title: "Native preparation refuses every non-Executable target, so a Library target emits nothing. Emit the spec 49 v0 static library: a Linux archive whose only Global symbols are the derived adapters for its admitted exports, plus a KenNativeLibraryCompanion v0 that binds it"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1
 gate: architect
 depends_on: [SPEC-NATIVE-LIBRARY-CONTRACT]
-blocks: [LANG-NATIVE-LIBRARY-CHECKED-IMPORT]
+blocks: [RT-NATIVE-LIBRARY-SAVED-EXPORTS, LANG-NATIVE-LIBRARY-CHECKED-IMPORT, SPEC-LIBRARY-IMPORT-ONE-PIN]
 github: null
 origin: "Native libraries Stage 2, producer half (operator 2026-12-05, approving the post-Linux-ABI roadmap: \"yes to all three\"). Stage 1 landed ddee00d42. Sequenced after the Linux ABI exit WPs: release to the first free ring that owns object emission. Steward-filed per COORDINATION section 2."
 ---

@@ -7,7 +7,7 @@ size: L
 tier: T1
 gate: architect
 depends_on: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
-blocks: [LANG-NATIVE-LIBRARY-CHECKED-IMPORT, SPEC-SAVED-EXPORT-FORMAT, LANG-CHECK-LOADS-SAVED-MODULES]
+blocks: [LANG-NATIVE-LIBRARY-CHECKED-IMPORT, SPEC-SAVED-EXPORT-FORMAT, LANG-SAVED-MODULE-IN-MEMORY, LANG-CHECK-LOADS-SAVED-MODULES, RT-NATIVE-LIBRARY-SAVED-EXPORTS]
 github: null
 origin: "Architect evt_3hhgsymtqw5nb, DESIGN-REUSE-LIBRARY-CHECKS, package 2 (choice B, part 1). Operator 2026-12-23: \"yes, start A now and wait on B\"; B follows the Linux ABI exit, with the native libraries of 2026-12-05. Steward-framed 2026-12-27."
 ---

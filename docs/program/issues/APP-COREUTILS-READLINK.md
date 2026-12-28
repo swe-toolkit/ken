@@ -7,7 +7,7 @@ size: S
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-REALPATH]
-blocks: []
+blocks: [RT-NATIVE-READLINK-LINK-TEXT]
 github: null
 origin: "Filesystem slot (operator 2026-12-18), after the parity tool cut. Steward-framed 2026-12-27; GNU 9.7 measured the same day."
 ---
