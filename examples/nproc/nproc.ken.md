@@ -47,6 +47,8 @@ import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
 
+import Capability.Process.Environment (environment_value)
+
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.ErrorText (NoneLost, after_write, io_error_text, write_error_text)
@@ -59,6 +61,8 @@ import Data.Binary.BytesJoin (bytes_join)
 
 import Data.Collections.Derived (filter)
 
+import Data.Sums.Combinators (is_some)
+
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Text.Translate (byte_member)
@@ -69,7 +73,9 @@ proc main
     visits [System, Console] =
   match input {
     MkProcessInput argv env _ ↦
-      match read_options (is_set (value_of b"POSIXLY_CORRECT" env)) no_settings argv {
+      match read_options
+        (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
+        no_settings argv {
         Err ending ↦ finish_early ending;
         Ok settings ↦
           match settings {
@@ -85,8 +91,8 @@ proc main
                         all
                         ignored
                         numbers
-                        (value_of b"OMP_NUM_THREADS" env)
-                        (value_of b"OMP_THREAD_LIMIT" env))
+                        (environment_value b"OMP_NUM_THREADS" env)
+                        (environment_value b"OMP_THREAD_LIMIT" env))
               }
           }
       }
@@ -291,26 +297,6 @@ fn digit_of (octet : UInt8) : Option Int =
       True ↦ Some Int digit;
       False ↦ None Int
     }
-
--- If a variable is there twice, the first one counts.
-fn value_of (name : Bytes) (env : List (Prod Bytes Bytes)) : Option Bytes =
-  match env {
-    Nil ↦ None Bytes;
-    Cons entry rest ↦
-      match entry {
-        MkProd key value ↦
-          match bytes_deceq_eq key name {
-            True ↦ Some Bytes value;
-            False ↦ value_of name rest
-          }
-      }
-  }
-
-fn is_set (variable : Option Bytes) : Bool =
-  match variable {
-    None ↦ False;
-    Some _ ↦ True
-  }
 ```
 
 ## Options
