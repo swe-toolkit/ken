@@ -1,0 +1,531 @@
+program capabilities FS ANone, RootExecution Allow
+
+import Capability.Console.Text (read, write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readAt,
+    readRange,
+    setLength,
+    spanBytes,
+    sync,
+    writeAt)
+
+import Capability.System.Mapping
+  (FileBacked, MappingHandle, MkMappingWindow, mapBytes, mapWrite)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    resourceMetadata,
+    withBuffer,
+    withMapping,
+    withStandardStream)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+import Data.Filesystem.Metadata
+  (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind, metadata_size)
+
+const File : Type = Resource ResourceKind.FsHandle
+
+-- What an act found, as text.
+const Body : Type = ResourceBodyResult Unit Bytes
+
+const Bracket : Type = ResourceBracketResult Unit Bytes
+
+const Held : Type = Result IOError Bracket
+
+fn t (text : String) : Bytes = bytes_encode text
+
+fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
+
+fn reason (error : IOError) : Bytes =
+  match error {
+    IOError.IsDirectory ↦ t "is a directory";
+    IOError.Unsupported ↦ t "unsupported";
+    IOError.Other number ↦ bytes_concat (t "error ") (decimal number);
+    IOError.PermissionDenied ↦ t "another error";
+    IOError.NotFound ↦ t "another error";
+    IOError.CapabilityDenied ↦ t "another error";
+    IOError.BrokenPipe ↦ t "another error";
+    IOError.Interrupted ↦ t "another error";
+    IOError.AlreadyExists ↦ t "another error";
+    IOError.InvalidInput ↦ t "another error";
+    IOError.NotDirectory ↦ t "another error";
+    IOError.NotEmpty ↦ t "another error";
+    IOError.Revoked ↦ t "another error"
+  }
+
+fn refusal (error : ResourceError) : Bytes =
+  match error {
+    ResourceError.ResourceHostIO cause ↦ reason cause;
+    ResourceError.RightNotHeld needed held ↦
+      bytes_concat
+        (t "needs right ")
+        (bytes_concat (decimal needed) (bytes_concat (t ", holds ") (decimal held)));
+    ResourceError.Closed ↦ t "closed";
+    ResourceError.MalformedResource ↦ t "malformed";
+    ResourceError.ReleaseFailed _ _ _ ↦ t "another refusal";
+    ResourceError.ResourceKindMismatch _ _ ↦ t "another refusal";
+    ResourceError.BufferLimit ↦ t "another refusal";
+    ResourceError.AllocationFailed ↦ t "another refusal";
+    ResourceError.InvalidOffset ↦ t "another refusal";
+    ResourceError.InvalidBounds ↦ t "another refusal";
+    ResourceError.NoProgress ↦ t "another refusal";
+    ResourceError.MappingLimit ↦ t "another refusal"
+  }
+
+fn kind_name (kind : FileKind) : Bytes =
+  match kind {
+    FileKind.KFile ↦ t "file ";
+    FileKind.KDirectory ↦ t "directory ";
+    FileKind.KSymlink ↦ t "link ";
+    FileKind.KOther ↦ t "other ";
+    FileKind.KFifo ↦ t "pipe ";
+    FileKind.KSocket ↦ t "socket ";
+    FileKind.KBlockDevice ↦ t "block device ";
+    FileKind.KCharDevice ↦ t "character device "
+  }
+
+fn number_of (number : Option Int) : Bytes =
+  match number {
+    None ↦ t "none";
+    Some value ↦ decimal value
+  }
+
+fn description (found : FileMetadata) : Bytes =
+  bytes_concat
+    (kind_name (metadata_kind found))
+    (bytes_concat
+      (decimal (metadata_size found))
+      (bytes_concat
+        (t " ")
+        (bytes_concat
+          (decimal (metadata_device_major found))
+          (bytes_concat
+            (t ":")
+            (bytes_concat
+              (decimal (metadata_device_minor found))
+              (bytes_concat (t ":") (number_of (metadata_inode found))))))))
+
+fn found (text : Bytes) : HostIO ANone Body =
+  host_pure ANone Body (ResourceBodyOk Unit Bytes text)
+
+fn held_text (answer : Held) : Bytes =
+  match answer {
+    Ok (ResourceBracketOk text) ↦ text;
+    Ok (ResourceBracketBodyError _) ↦ t "no text";
+    Ok (ResourceBracketReleaseError _) ↦ t "release failed";
+    Ok (ResourceBracketBodyAndReleaseError _ _) ↦ t "release failed";
+    Err error ↦ reason error
+  }
+
+fn inner_text (answer : Result ResourceError Bracket) : Bytes =
+  match answer {
+    Ok (ResourceBracketOk text) ↦ text;
+    Ok (ResourceBracketBodyError _) ↦ t "no text";
+    Ok (ResourceBracketReleaseError _) ↦ t "release failed";
+    Ok (ResourceBracketBodyAndReleaseError _ _) ↦ t "release failed";
+    Err error ↦ refusal error
+  }
+
+proc describes (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError FileMetadata)
+    Body
+    (resourceMetadata ANone file)
+    (λanswer.
+      match answer {
+        Ok metadata ↦ found (description metadata);
+        Err error ↦ found (refusal error)
+      })
+
+proc described (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. describes file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
+-- Up to eight octets at the start of the file.
+proc reads (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError ReadProgress)
+    Body
+    (readAt ANone file (0 : Int) buffer (MkBufferWindow (0 : Int) (8 : Int)))
+    (λanswer.
+      match answer {
+        Err error ↦ found (refusal error);
+        Ok progress ↦
+          match progress {
+            ReadProgress.ReadEof ↦ found (t "end");
+            ReadProgress.ReadSome span _ ↦
+              host_bind
+                ANone
+                (Result ResourceError Bytes)
+                Body
+                (spanBytes ANone buffer span)
+                (λoctets.
+                  match octets {
+                    Ok bytes ↦ found bytes;
+                    Err error ↦ found (refusal error)
+                  })
+          }
+      })
+
+proc reads_through (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Bracket)
+    Body
+    (withBuffer ANone Unit Bytes (8 : Int) (λbuffer. reads file buffer))
+    (λanswer. found (inner_text answer))
+
+proc read_at_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. reads_through file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
+const Range : Type = Result (ReadRangeError Bytes ResourceError) (ReadRangeEnd Bytes)
+
+fn range_text (answer : Range) : Bytes =
+  match answer {
+    Ok (ReadRangeComplete octets) ↦ octets;
+    Ok (ReadRangeEof _ _) ↦ t "end";
+    Ok (ReadRangeShort _ _) ↦ t "short";
+    Err (ReadRangeFailed _ _ error) ↦ refusal error;
+    Err (ReadRangeStepFailed error) ↦ refusal error
+  }
+
+proc joined
+      (buffer : BufferHandle) (before : Bytes) (span : BufferSpan)
+    : HostIO ANone (Result ResourceError Bytes)
+    visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Bytes)
+    (Result ResourceError Bytes)
+    (spanBytes ANone buffer span)
+    (λoctets.
+      match octets {
+        Ok bytes ↦
+          host_pure
+            ANone
+            (Result ResourceError Bytes)
+            (Ok ResourceError Bytes (bytes_concat before bytes));
+        Err error ↦ host_pure ANone (Result ResourceError Bytes) (Err ResourceError Bytes error)
+      })
+
+-- The first six octets of the file, through a buffer of four.
+proc ranges (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    Range
+    Body
+    (readRange
+      ANone
+      ResourceError
+      Bytes
+      file
+      buffer
+      (0 : Int)
+      (6 : Int)
+      (t "")
+      (λ_ before span. joined buffer before span))
+    (λanswer. found (range_text answer))
+
+proc ranges_through (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Bracket)
+    Body
+    (withBuffer ANone Unit Bytes (4 : Int) (λbuffer. ranges file buffer))
+    (λanswer. found (inner_text answer))
+
+proc range_at_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. ranges_through file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
+proc writes (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError BufferSpan)
+    Body
+    (thaw ANone buffer (0 : Int) (t "lost"))
+    (λthawed.
+      match thawed {
+        Err error ↦ found (refusal error);
+        Ok span ↦
+          host_bind
+            ANone
+            (Result ResourceError WriteProgress)
+            Body
+            (writeAt ANone file (0 : Int) buffer span)
+            (λanswer.
+              match answer {
+                Err error ↦ found (refusal error);
+                Ok _ ↦ found (t "written")
+              })
+      })
+
+proc writes_through (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Bracket)
+    Body
+    (withBuffer ANone Unit Bytes (8 : Int) (λbuffer. writes file buffer))
+    (λanswer. found (inner_text answer))
+
+proc write_at_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. writes_through file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
+fn done_text (answer : Result ResourceError Unit) : Bytes =
+  match answer {
+    Ok _ ↦ t "done";
+    Err error ↦ refusal error
+  }
+
+proc cuts (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Unit)
+    Body
+    (setLength ANone file (3 : Int))
+    (λanswer. found (done_text answer))
+
+proc cut_to_three (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. cuts file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
+proc syncs (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Unit)
+    Body
+    (sync ANone file)
+    (λanswer. found (done_text answer))
+
+proc synced (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. syncs file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
+-- Four octets of the file in memory, of which the second and third are changed.
+proc changes (mapping : MappingHandle) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Unit)
+    Body
+    (mapWrite ANone mapping (1 : Int) (t "--"))
+    (λwritten.
+      match written {
+        Err error ↦ found (refusal error);
+        Ok _ ↦
+          host_bind
+            ANone
+            (Result ResourceError Bytes)
+            Body
+            (mapBytes ANone mapping (MkMappingWindow (0 : Int) (4 : Int)))
+            (λanswer.
+              match answer {
+                Ok bytes ↦ found bytes;
+                Err error ↦ found (refusal error)
+              })
+      })
+
+proc maps (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Bracket)
+    Body
+    (withMapping ANone Unit Bytes (FileBacked file (4 : Int)) MappingProt.ReadWrite changes)
+    (λanswer. found (inner_text answer))
+
+proc map_the_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. maps file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
+proc sees (mapping : MappingHandle) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Bytes)
+    Body
+    (mapBytes ANone mapping (MkMappingWindow (0 : Int) (4 : Int)))
+    (λanswer.
+      match answer {
+        Ok bytes ↦ found bytes;
+        Err error ↦ found (refusal error)
+      })
+
+proc views (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Bracket)
+    Body
+    (withMapping ANone Unit Bytes (FileBacked file (4 : Int)) MappingProt.ReadOnly sees)
+    (λanswer. found (inner_text answer))
+
+proc view_the_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. views file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
+-- The next two octets of standard input, in the ordinary way.
+proc take_two : HostIO ANone Bytes visits [Console] =
+  host_bind
+    ANone
+    (Result IOError ReadResult)
+    Bytes
+    (host_console ANone (Result IOError ReadResult) (read ConsoleStream.Stdin (2 : Int)))
+    (λanswer.
+      match answer {
+        Err error ↦ host_pure ANone Bytes (reason error);
+        Ok taken ↦
+          match taken {
+            ReadResult.Eof ↦ host_pure ANone Bytes (t "end");
+            ReadResult.Chunk bytes ↦ host_pure ANone Bytes bytes
+          }
+      })
+
+proc say_more : HostIO ANone Bytes visits [Console] =
+  host_bind
+    ANone
+    (Result IOError Unit)
+    Bytes
+    (host_console ANone (Result IOError Unit) (write ConsoleStream.Stdout (t "more")))
+    (λanswer.
+      match answer {
+        Ok _ ↦ host_pure ANone Bytes (t "said");
+        Err error ↦ host_pure ANone Bytes (reason error)
+      })
+
+fn stream_named (name : Bytes) : ConsoleStream =
+  match bytes_deceq_eq name (t "in") {
+    True ↦ ConsoleStream.Stdin;
+    False ↦
+      match bytes_deceq_eq name (t "out") {
+        True ↦ ConsoleStream.Stdout;
+        False ↦ ConsoleStream.Stderr
+      }
+  }
+
+proc perform (act : Bytes) (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  match bytes_deceq_eq act (t "describe") {
+    True ↦ described stream;
+    False ↦
+      match bytes_deceq_eq act (t "read") {
+        True ↦ read_at_start stream;
+        False ↦
+          match bytes_deceq_eq act (t "write") {
+            True ↦ write_at_start stream;
+            False ↦
+              match bytes_deceq_eq act (t "map") {
+                True ↦ map_the_start stream;
+                False ↦
+                  match bytes_deceq_eq act (t "view") {
+                    True ↦ view_the_start stream;
+                    False ↦
+                      match bytes_deceq_eq act (t "take") {
+                        True ↦ take_two;
+                        False ↦
+                          match bytes_deceq_eq act (t "range") {
+                            True ↦ range_at_start stream;
+                            False ↦
+                              match bytes_deceq_eq act (t "cut") {
+                                True ↦ cut_to_three stream;
+                                False ↦
+                                  match bytes_deceq_eq act (t "sync") {
+                                    True ↦ synced stream;
+                                    False ↦ say_more
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+-- Each pair of arguments is an act and a stream. What it found is a line on
+-- standard error.
+proc acts (arguments : List Bytes) : HostIO ANone ExitCode visits [Console, FS] =
+  match arguments {
+    Nil ↦ host_pure ANone ExitCode ExitCode.Success;
+    Cons act rest ↦
+      match rest {
+        Nil ↦ host_pure ANone ExitCode (ExitCode.Failure 2);
+        Cons name more ↦
+          host_bind
+            ANone
+            Bytes
+            ExitCode
+            (perform act (stream_named name))
+            (λtext.
+              host_bind
+                ANone
+                (Result IOError Unit)
+                ExitCode
+                (host_console
+                  ANone
+                  (Result IOError Unit)
+                  (write ConsoleStream.Stderr (bytes_concat text (t "\n"))))
+                (λ_. acts more))
+      }
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps ANone)
+    : HostIO ANone ExitCode
+    visits [Console, FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦ acts arguments
+  }

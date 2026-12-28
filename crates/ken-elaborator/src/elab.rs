@@ -135,6 +135,16 @@ pub struct ElabResult {
 }
 
 impl ElabResult {
+    /// The declarations that the kernel admitted for this result, the auxiliary
+    /// ones first. A `temporal` declaration has none: its `def_id` is a number
+    /// that was only reserved, so that the obligation never enters
+    /// `trusted_base()`. The kernel is not asked here, so that a declaration
+    /// which it should have and does not is still missed by whoever looks it up.
+    pub fn admitted_ids(&self) -> impl Iterator<Item = GlobalId> + '_ {
+        let own = self.temporal_obligations.is_empty().then_some(self.def_id);
+        self.auxiliary_ids.iter().copied().chain(own)
+    }
+
     /// Build [`TEntry`]s from the delegated `Temporal` obligations — the B2
     /// body of the B1 `T` channel (`72 §5`). Each entry carries the elaborated
     /// `Temporal` value with status `delegated` (the constant, pinned at
@@ -23592,6 +23602,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         EntropyRandomBytes => RowSummand::Entropy,
         FsReadFile | FsWriteFile | FsAppendFile | FsMetadata | FsOpenDirectory | FsReadDirectoryBatch
         | FsCreateDirectory | FsRemoveFile | FsRemoveDirectory | FsRename | FsChangeMode | FsReadLink
+        | FsOpenStandardStream | FsCreateSymbolicLink | FsCreateHardLink
         | FsOpen | FsHandleMetadata | FsReadAt | FsWriteAt | FsSetLength | FsSync
         | ResourceRelease
         | BufferAllocate | BufferFreeze | MappingAllocate | MappingReadView

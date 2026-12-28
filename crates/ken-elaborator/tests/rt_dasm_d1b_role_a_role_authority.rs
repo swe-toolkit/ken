@@ -116,9 +116,10 @@ data ShadowCreatePolicy = CreateNew | CreateOrTruncate | CreateOrKeep
 data ShadowProgress = ReadSome | ReadEof | Wrote
 data ShadowFileOps =
   MkFileError | OpReadFile | OpWriteFile | OpChangeMode | OpAppendFile | OpMetadata | OpRename |
-  OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpReadLink
+  OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpReadLink |
+  OpCreateSymbolicLink | OpCreateHardLink
 data ShadowMetadata = MkFileMetadata | MkDirEntry | KFile | KDirectory | KSymlink | KOther | KFifo | KSocket | KBlockDevice | KCharDevice
-data ShadowOps = Read | Write | Flush | IsTerminal | WallNow | MonotonicNow | SleepUntil | RandomBytes | ReadFile | WriteFile | AppendFile | Metadata | CreateDirectory | RemoveFile | RemoveDirectory | Rename | ChangeMode | ReadLink
+data ShadowOps = Read | Write | Flush | IsTerminal | WallNow | MonotonicNow | SleepUntil | RandomBytes | ReadFile | WriteFile | AppendFile | Metadata | CreateDirectory | RemoveFile | RemoveDirectory | Rename | ChangeMode | ReadLink | CreateSymbolicLink | CreateHardLink
 
 const two : Nat = Suc (Suc Zero)
 "#;
@@ -194,6 +195,8 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowFileOps", "OpRemoveFile"),
     ("ShadowFileOps", "OpRemoveDirectory"),
     ("ShadowFileOps", "OpReadLink"),
+    ("ShadowFileOps", "OpCreateSymbolicLink"),
+    ("ShadowFileOps", "OpCreateHardLink"),
     ("ShadowMetadata", "MkFileMetadata"),
     ("ShadowMetadata", "MkDirEntry"),
     ("ShadowMetadata", "KFile"),
@@ -222,6 +225,8 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowOps", "Rename"),
     ("ShadowOps", "ChangeMode"),
     ("ShadowOps", "ReadLink"),
+    ("ShadowOps", "CreateSymbolicLink"),
+    ("ShadowOps", "CreateHardLink"),
 ];
 
 fn compile_shadowing_package() -> Result<(), CompilerDriverError> {

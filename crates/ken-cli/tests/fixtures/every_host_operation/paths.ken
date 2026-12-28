@@ -4,6 +4,8 @@ import Capability.Filesystem.Authority
   (append_file,
     change_mode,
     create_directory,
+    create_hard_link,
+    create_symbolic_link,
     file_metadata,
     read_bytes,
     read_link,
@@ -68,6 +70,25 @@ fn is_described (found : FileMetadata) : Bool =
       }
   }
 
+-- The two new entries are removed again, so each was made at its own name.
+proc linked (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+  and_then
+    (host_fs AFull Done (create_symbolic_link AFull cap (t "nothing") (t "made/link")))
+    (11 : UInt8)
+    (λ_.
+      and_then
+        (host_fs AFull Done (create_hard_link AFull cap (t "made/moved") (t "made/twin")))
+        (12 : UInt8)
+        (λ_.
+          and_then
+            (host_fs AFull Done (remove_file AFull cap (t "made/link")))
+            (13 : UInt8)
+            (λ_.
+              and_then
+                (host_fs AFull Done (remove_file AFull cap (t "made/twin")))
+                (14 : UInt8)
+                (λ_. cleaned cap))))
+
 proc cleaned (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
   and_then
     (host_fs AFull Done (remove_file AFull cap (t "made/moved")))
@@ -90,7 +111,7 @@ proc link_read (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
         Err _ ↦ leave (10 : UInt8);
         Ok text ↦
           match bytes_deceq_eq text (t "no/such file") {
-            True ↦ cleaned cap;
+            True ↦ linked cap;
             False ↦ leave (10 : UInt8)
           }
       })

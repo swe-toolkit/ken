@@ -277,9 +277,25 @@ claim with no conformance case is a claim no one can rely on
   `38 §1.12`: raw, complete and fresh link text; intermediate and final
   component behavior under both policies; the `FS` effect row; and the
   metadata-right boundary at dispatch.
+- `surface/ffi-io/seed-filesystem-link-creation.md` — RT-FS-MAKE-A-LINK
+  `38 §1.12`: raw symbolic-link text and scope, hard-link alias behavior,
+  no-replacement and path-suffix errors, exact create rights, and the two
+  HostOp identities.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.
+- `surface/ffi-io/seed-standard-stream-metadata.md` —
+  RT-CONSOLE-STANDARD-INPUT-METADATA `38 §1.18`: one new host operation and
+  private `FSOp` constructor, the `[Console, FS]` row, close-on-exec duplicate,
+  stream rights (including `writeAt`, `setLength`, and `sync` refusal and the
+  directory-handle type boundary), metadata and positioned-read behavior,
+  Linux stdin results, closed-stream startup and later-file isolation,
+  replacement and duplication failure, and the second `FsHandle` export origin.
+  The wrapper and package names are imported from their homes; selectors use
+  the scoped `ConsoleStream` constructors.
+- `surface/ffi-io/seed-mapping.md` — ABI-S6 `38 §1.9`: opaque bounded mapping
+  views and private file-backed writes, including a held-stdin case that needs
+  only the stream's read right and leaves the backing file unchanged.
 - `surface/ffi-io/seed-console-write.md` — RT-CONSOLE-WRITE-LOST-UNFINISHED-LINE
   `36 §2.1`: stdout and stderr accept every byte before `Ok`; after `Err`, no
   later operation delivers an unwritten suffix; closed or non-writable output
@@ -423,6 +439,11 @@ claim with no conformance case is a claim no one can rely on
   corpus: the interpreter half is landed (`crates/ken-interp`), the backend half
   is `(oracle)`/X3-build-deferred; target-agnostic (`OQ-backend-target` stays
   operator-open).
+- `runtime/seed-native-library-contract.md` — Chapter 49's separate-object
+  import, pinned refusals, trust lanes, and operator fixity under companion v2.
+- `runtime/seed-native-library-data-values.md` — Chapter 49's companion v2:
+  data-value and erasure cases, stable constructor identity, canonical
+  type/table inputs, native-name scheme 1, and version refusal.
 - `runtime/evaluation/seed-j-endpoint-comparison.md` — `J` with stuck
   type-level endpoints: matching and differing operands under a dependent
   motive, plus the index-independent regular-motive control (`42 §3.2`).
@@ -602,8 +623,9 @@ claim with no conformance case is a claim no one can rely on
 - `behavioral/file-io/seed-descriptor-operations.md` — DESCRIPTOR's
   black-box `setLength` and `sync` behavior: retained-prefix truncation,
   zero-filled extension, pre-dispatch refusals, host flush request/outcome,
-  the non-claim about machine-failure durability, and the per-mode `FsHandle`
-  `FD_CLOEXEC` observation with its separate PX10 child-descriptor control.
+  the non-claim about machine-failure durability, and the `FD_CLOEXEC`
+  observation for each `ResourceOpenMode` handle and all held-standard-stream
+  duplicates, separate from the PX10 child-descriptor control.
 - `behavioral/agentic/seed-agentic.md` — B4 the agentic boundary (WS-B capstone,
   `74`): assuring an embedded agent's outputs **reduces to the existing seam**
   aimed at a maximally-nondeterministic component (agent = maximal `P`) — **no

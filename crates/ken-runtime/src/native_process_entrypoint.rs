@@ -9,7 +9,7 @@
 use std::io::{self, Write};
 
 use crate::{
-    run_process_expr_with_cranelift, NativeSeedEnvironment, RuntimeExpr, RuntimeGroundValue,
+    run_process_expr_with_cranelift, ConstructorDigests, NativeSeedEnvironment, RuntimeExpr, RuntimeGroundValue,
     RuntimeObservation, RuntimeSymbol, RuntimeTrap, RuntimeValue,
 };
 
@@ -23,6 +23,9 @@ pub const EXIT_FAILURE_CONSTRUCTOR: &str = "ctor:prelude::ExitCode::Failure";
 /// Resolved constructor identities for one checked program package.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeProcessSymbols {
+    /// From which the constructors get their numbers. `None` if no driver gave them;
+    /// [`crate::cranelift_backend`] makes no object of a program or a library then.
+    pub constructor_digests: Option<ConstructorDigests>,
     pub process_input: RuntimeSymbol,
     pub list_nil: RuntimeSymbol,
     pub list_cons: RuntimeSymbol,
@@ -103,6 +106,8 @@ pub struct NativeProcessSymbols {
     pub system_names: RuntimeSymbol,
     pub system_processors: RuntimeSymbol,
     pub process_identity: RuntimeSymbol,
+    pub file_operation_create_symbolic_link: RuntimeSymbol,
+    pub file_operation_create_hard_link: RuntimeSymbol,
 }
 
 impl NativeProcessSymbols {
@@ -114,6 +119,7 @@ impl NativeProcessSymbols {
 
     pub(crate) fn legacy_prelude() -> Self {
         Self {
+            constructor_digests: None,
             process_input: PROCESS_INPUT_CONSTRUCTOR.to_string(),
             list_nil: LIST_NIL_CONSTRUCTOR.to_string(),
             list_cons: LIST_CONS_CONSTRUCTOR.to_string(),
@@ -236,6 +242,10 @@ impl NativeProcessSymbols {
             system_names: "ctor:prelude::SystemNames::MkSystemNames".to_string(),
             system_processors: "ctor:prelude::SystemProcessors::MkSystemProcessors".to_string(),
             process_identity: "ctor:prelude::ProcessIdentity::MkProcessIdentity".to_string(),
+            file_operation_create_symbolic_link:
+                "ctor:prelude::FileOperation::OpCreateSymbolicLink".to_string(),
+            file_operation_create_hard_link: "ctor:prelude::FileOperation::OpCreateHardLink"
+                .to_string(),
         }
     }
 }

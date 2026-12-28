@@ -213,6 +213,7 @@ operation:
 | Operation | Canonical `resource_bindings` |
 |---|---|
 | successful `FsOpen` | `[(Target, file)]` |
+| successful `FsOpenStandardStream` | `[(Target, file)]` |
 | successful `BufferAllocate` | `[(Target, buffer)]` |
 | `FsHandleMetadata` | `[(Target, file)]` |
 | `FsReadAt` | `[(File, file), (Buffer, buffer)]` |
@@ -292,8 +293,9 @@ source the two kind constructors are `ResourceKind.FsHandle` and
 `ResourceKind.Buffer`. The `FsHandle` and `Buffer` tags below are the frozen
 `ResourceKindV1` export discriminators, not alternate Ken source bindings;
 the `Buffer` resource-binding role is independent of the kind tag. The
-following record is the exact full-inventory specialization for a target whose
-reachable `Σ` contains both acquisitions and every listed use:
+following record is the exact specialization for a target whose reachable
+`Σ` contains `FsOpen`, `BufferAllocate` and every listed use, but not
+`FsOpenStandardStream`:
 
 ```text
 ResourceLifetimeObligation {
@@ -358,28 +360,34 @@ Buffer:
 
 The emitted `plans` are target-specialized to the exact reachable `Σ`:
 
-1. include the `FsHandle` plan if and only if `FsOpen ∈ Σ`;
+1. include one `FsHandle` plan for each of `FsOpen` and
+   `FsOpenStandardStream` that is in `Σ`, bound at that operation;
 2. include the `Buffer` plan if and only if `BufferAllocate ∈ Σ`;
-3. order included plans `FsHandle`, then `Buffer`; and
+3. order included plans `FsHandle` bound at `FsOpen`, `FsHandle` bound at
+   `FsOpenStandardStream`, then `Buffer`; and
 4. for each included plan, set `require_same_at` to the canonical ordered
    subsequence of that kind's global inventory whose operation is in `Σ`.
 
+Both `FsHandle` plans use the same global inventory. When both are present,
+a use or settlement is checked against the plan whose acquisition bound its
+identity.
+
 No plan may name an acquisition or use absent from `Σ`; within an entry, no
-acquisition present in `Σ` may lack its plan. A full-inventory two-resource
-target therefore emits the complete two-plan record above. A buffer-only target
-emits only the Buffer plan and only its reachable uses. A read-only positioned
-target emits both plans, retains `FsReadAt` at its `File` and `Buffer` sites,
-and omits unreachable write, metadata, or freeze sites while preserving the
-remaining global order.
+acquisition present in `Σ` may lack its plan. A buffer-only target emits only
+the Buffer plan and only its reachable uses. A read-only positioned target
+with one file acquisition and a buffer acquisition emits both plans, retains
+`FsReadAt` at its `File` and `Buffer` sites, and omits unreachable write,
+metadata, or freeze sites while preserving the remaining global order.
 
 The monitor template consumes the sole `EffectObservation`: its events are
 `EffectEvent` values and its terminal observation is the closed
 `TerminalExitClass = NormalReturn | ReturnedError | ControlledTrap`. On
 successful acquisition, the external Ward project binds the identity at the
 plan's `bind_at` role. Every listed use and settlement must carry that same
-identity at the listed role. Thus, when present, `FsReadAt` and `FsWriteAt` are
-checked once against each plan: their `File` binding equals the open file
-identity, and their `Buffer` binding equals the allocated buffer identity.
+identity at the listed role. Thus, when present, `FsReadAt` and `FsWriteAt`
+are checked at both roles: their `File` binding equals the identity bound
+by the applicable file acquisition, and their `Buffer` binding equals the
+allocated buffer identity.
 
 The template requires exactly one settlement for each identity, forbids
 successful use after settlement, retains each settlement outcome, and requires
@@ -393,11 +401,12 @@ ingests its verdict. The monitor and any resulting attestation remain external
 Ward behavior, and no such result becomes a Ken proof (§5.1).
 
 The emitter produces exactly one direct `ResourceLifetimeObligation` when the
-target's reachable alphabet contains `FsOpen` or `BufferAllocate`, and none when
-it contains neither acquisition. The complete static entry, including the
-correlation descriptor, target-specialized ordered plans, status, and monitor
-template, is canonicalized in `T` and covered by the export hash. Runtime-bound
-file and buffer identities are never serialized in the target export.
+target's reachable alphabet contains `FsOpen`, `FsOpenStandardStream` or
+`BufferAllocate`, and none when it contains none of them. The complete static
+entry, including the correlation descriptor, target-specialized ordered
+plans, status, and monitor template, is canonicalized in `T` and covered by
+the export hash. Runtime-bound file and buffer identities are never
+serialized in the target export.
 
 Static-policy validation and runtime-observation validation are separate
 phases. A wrong body kind, status, correlation field, plan set, plan order,

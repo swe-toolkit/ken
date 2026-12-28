@@ -284,6 +284,10 @@ fn resource_laws_have_exact_independent_checked_clients() {
     for (name, id) in [
         ("PrivateFsOpen", env.prelude_env.private_fs_open_id),
         (
+            "PrivateFsOpenStandardStream",
+            env.prelude_env.private_fs_open_standard_stream_id,
+        ),
+        (
             "PrivateBufferAllocate",
             env.prelude_env.private_buffer_allocate_id,
         ),

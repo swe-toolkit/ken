@@ -181,9 +181,9 @@ pub fn resolution_report(
     let mut declarations = Vec::new();
     for result in results {
         let mut ids = BTreeSet::new();
-        declaration_references(env, result.def_id, &mut ids)?;
-        for id in &result.auxiliary_ids {
-            declaration_references(env, *id, &mut ids)?;
+        // A `temporal` declaration has none, and so no references.
+        for id in result.admitted_ids() {
+            declaration_references(env, id, &mut ids)?;
         }
         let mut refs = BTreeSet::new();
         for id in ids {

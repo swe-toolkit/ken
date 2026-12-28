@@ -276,6 +276,7 @@ fn hidden_roster_sweeps_all_kernel_constructor_identities() {
         p.private_fs_read_directory_batch_id,
         p.private_fs_set_length_id,
         p.private_fs_sync_id,
+        p.private_fs_open_standard_stream_id,
         p.private_fs_handle_metadata_id,
         p.private_resource_release_id,
         p.private_bracket_release_id,

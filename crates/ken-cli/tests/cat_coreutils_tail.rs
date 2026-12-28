@@ -586,6 +586,29 @@ impl HostHandler for ScriptedHost {
         self.posix.fs_read_link_at(parent, leaf)
     }
 
+    fn fs_create_symbolic_link_at(
+        &mut self,
+        text: &[u8],
+        parent: &Self::Handle,
+        leaf: &[u8],
+        directory_leaf: bool,
+    ) -> io::Result<()> {
+        self.posix
+            .fs_create_symbolic_link_at(text, parent, leaf, directory_leaf)
+    }
+
+    fn fs_create_hard_link_at(
+        &mut self,
+        from_parent: &Self::Handle,
+        from_leaf: &[u8],
+        to_parent: &Self::Handle,
+        to_leaf: &[u8],
+        directory_leaf: bool,
+    ) -> io::Result<()> {
+        self.posix
+            .fs_create_hard_link_at(from_parent, from_leaf, to_parent, to_leaf, directory_leaf)
+    }
+
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()> {
         self.posix.fs_change_mode_at(handle, mode)
     }

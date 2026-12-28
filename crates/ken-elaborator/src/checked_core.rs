@@ -15,6 +15,8 @@ use ken_kernel::env::{Decl, PrimReduction};
 use ken_kernel::{GlobalId, Level, Term};
 use num_bigint::BigInt;
 
+use crate::temporal::{Pred, Temporal};
+
 pub const CHECKED_CORE_PACKAGE_KIND: &str = "CheckedCorePackage";
 pub const CHECKED_CORE_SCHEMA_VERSION: u32 = 0;
 
@@ -1424,6 +1426,59 @@ pub fn canonical_term_bytes(
     let mut out = CanonicalSink::new();
     encode_term(term, symbols, &mut out)?;
     Ok(out.finish())
+}
+
+/// The octets of a delegated formula: its nodes in preorder, each with its tag.
+/// Every tag has a fixed number of operands, so no two formulas share octets.
+/// A formula may be nested deeper than the stack allows, so this is a loop.
+pub fn canonical_temporal_bytes(formula: &Temporal) -> Vec<u8> {
+    let mut out = CanonicalSink::new();
+    out.tag("Temporal");
+    let mut waiting = vec![formula];
+    while let Some(formula) = waiting.pop() {
+        match formula {
+            Temporal::Atom(Pred::Top) => out.tag("top"),
+            Temporal::Atom(Pred::Event(name)) => {
+                out.tag("event");
+                out.str(name);
+            }
+            Temporal::Not(inner) => {
+                out.tag("not");
+                waiting.push(inner);
+            }
+            Temporal::Next(inner) => {
+                out.tag("next");
+                waiting.push(inner);
+            }
+            Temporal::And(first, second) => {
+                out.tag("and");
+                waiting.extend([&**second, &**first]);
+            }
+            Temporal::Or(first, second) => {
+                out.tag("or");
+                waiting.extend([&**second, &**first]);
+            }
+            Temporal::Until(first, second) => {
+                out.tag("until");
+                waiting.extend([&**second, &**first]);
+            }
+            Temporal::Mu { var, body } => {
+                out.tag("mu");
+                out.str(&var.0);
+                waiting.push(body);
+            }
+            Temporal::Nu { var, body } => {
+                out.tag("nu");
+                out.str(&var.0);
+                waiting.push(body);
+            }
+            Temporal::Var(var) => {
+                out.tag("var");
+                out.str(&var.0);
+            }
+        }
+    }
+    out.finish()
 }
 
 pub fn canonical_decl_bytes(

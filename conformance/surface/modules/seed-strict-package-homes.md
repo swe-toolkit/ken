@@ -9,9 +9,9 @@ conformance-runner result is claimed. No CI, publication, landing, or trust
 measurement is claimed.
 
 The Increment 3a census in §30 §4 is 96 home rows: 81 at its base, less
-17 retired `FileOperation` rows, plus 32 new H names. This seed also pins
-the later `read_link` home. With that row the census is 97 home rows, with
-33 added H names: 25 ordinary-home names in the import case below and
+17 retired `FileOperation` rows, plus 32 new H names. This seed also pins the
+three FS link-operation homes. With those rows the census is 99 home rows,
+with 35 added H names: 27 ordinary-home names in the import case below and
 eight `Data.Numeric.FixedWidth` names in the range case.
 
 ### surface/modules/catalog-package-homes-preserve-checked-identities
@@ -449,7 +449,7 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   identity and complete constructor family are fixed by the spec
 - spec: `30-taxonomy §4`; `33 §3.3`; `38 §1.12`
 - given: before loading catalog source, snapshot the pre-source `GlobalId` of
-  `FileOperation` and each of its eleven constructor identities. In a
+  `FileOperation` and each of its thirteen constructor identities. In a
   fresh Strict-roots client with no `Capability.System.Error` import, use the
   exact type and complete qualified family:
 
@@ -466,11 +466,13 @@ eight `Data.Numeric.FixedWidth` names in the range case.
       FileOperation.OpRemoveDirectory ↦ False;
       FileOperation.OpRename ↦ False;
       FileOperation.OpChangeMode ↦ True;
-      FileOperation.OpReadLink ↦ True
+      FileOperation.OpReadLink ↦ True;
+      FileOperation.OpCreateSymbolicLink ↦ False;
+      FileOperation.OpCreateHardLink ↦ False
     }
   ```
 
-  For each of the eleven constructors `C`, make a separate pair of
+  For each of the thirteen constructors `C`, make a separate pair of
   Strict clients with no imports. The positive expression is
   `const operation : FileOperation = FileOperation.C`; its paired negative
   changes only the right-hand side to bare `C`.
@@ -491,13 +493,14 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   further import pair. The accepted client uses `FileOperation` without
   importing it. Its paired client adds only
   `import Capability.System.Error (FileOperation, OpReadFile)`.
-- measured: resolution of the type and eleven constructor paths
+- measured: resolution of the type and thirteen constructor paths
   against the pre-source snapshots; acceptance or refusal of each paired
   source client; and the public export set of `Capability.System.Error` for
   this family.
 - claimed: `FileOperation` is an always-present scoped floor family, not a
-  package home. The ten prior path-operation cases retain their IDs, and
-  `OpReadLink` is appended under the same parent. No bare case is reserved
+  package home. The ten earlier path-operation cases retain their IDs, and
+  `OpReadLink`, `OpCreateSymbolicLink`, and `OpCreateHardLink` are appended in
+  that order under the same parent. No bare case is reserved
   or resolved to that family.
   All six retired qualified handle cases are unbound, with no stable symbol
   or runtime ID. `Capability.System.Error` no longer exports or homes the
@@ -507,8 +510,8 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   could mimic the scoped-name or retired-home refusal; each positive keeps the
   source body fixed and changes only the constructor or import under test.
 - expect (AC-1; authored, unexecuted): the no-import exhaustive match over
-  all eleven cases accepts and every measured ID equals its pre-source
-  snapshot. All eleven qualified `FileOperation.C` clients accept; their bare
+  all thirteen cases accepts and every measured ID equals its pre-source
+  snapshot. All thirteen qualified `FileOperation.C` clients accept; their bare
   `C` pairs refuse with
   `UnboundName` naming `C`. Each retired `FileOperation.C` construct refuses
   with `UnboundName { name: "FileOperation.C" }`; changing only `C` to
@@ -517,7 +520,7 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   refuses at import resolution; its no-import control accepts. No prior
   path-operation constructor ID, parent, or native artifact leaf changes,
   and retired leaves have no stable symbol or runtime ID.
-- controls: the complete eleven-case match and each qualified-constructor client
+- controls: the complete thirteen-case match and each qualified-constructor client
   are positive controls for their paired bare-name refusals. Each
   `OpChangeMode` client controls its retired-case refusal. The local-name
   declaration controls the replacement refusal. The no-import client is the
@@ -539,6 +542,21 @@ eight `Data.Numeric.FixedWidth` names in the range case.
 - why: reading link text has the read-only operation classification, not
   the write classification. It does not promise that later reads return
   the same text if the entry changes.
+
+### surface/modules/file-operation-link-creation-is-nonidempotent
+
+- promise class: **normative compatibility vector** — both creation operations
+  have the specified non-idempotent classification
+- spec: `38 §1.12`; `30-taxonomy §4`
+- given: explicitly import `FilesystemOp`, `operation_idempotence`,
+  `NonIdempotent`, and `Idempotent` from `Capability.System.Error`. Classify
+  `FilesystemOp FileOperation.OpCreateSymbolicLink` and
+  `FilesystemOp FileOperation.OpCreateHardLink`; classify
+  `FilesystemOp FileOperation.OpReadLink` as the control.
+- expect: both creation operations return `NonIdempotent`; `OpReadLink`
+  returns `Idempotent`.
+- why: creating an entry changes what a later call observes; reading link text
+  does not change the entry.
 
 ### surface/modules/inc3a-added-scoped-floor-families
 
@@ -721,6 +739,8 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   | `create_directory` | `Capability.Filesystem.Authority` |
   | `file_metadata` | `Capability.Filesystem.Authority` |
   | `read_link` | `Capability.Filesystem.Authority` |
+  | `create_symbolic_link` | `Capability.Filesystem.Authority` |
+  | `create_hard_link` | `Capability.Filesystem.Authority` |
   | `remove_directory` | `Capability.Filesystem.Authority` |
   | `remove_file` | `Capability.Filesystem.Authority` |
   | `rename_file` | `Capability.Filesystem.Authority` |

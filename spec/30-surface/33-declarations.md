@@ -584,11 +584,12 @@ is a **surface error** (`24`) — it never reaches the kernel:
   `FileError` is unscoped: `MkFileError` remains bare and reserved with
   its exact parent. `ReadResult`, `FileKind`, `FileMetadata`, `DirEntry`
   and `FileOperation` are scoped complete families: their public cases
-  use `T.C` only, never a bare reservation. `FileOperation` has eleven exact
-  checked path-operation cases (§38 §1.12), with `OpReadLink` last. The ten
-  prior path-operation cases keep their checked identities, native
-  stable-symbol leaves and runtime IDs. The six retired leaves have no
-  stable symbol or runtime ID.
+  use `T.C` only, never a bare reservation. `FileOperation` has thirteen
+  exact checked path-operation cases (§38 §1.12), with
+  `OpCreateSymbolicLink` and `OpCreateHardLink` appended in that order
+  after `OpReadLink`. The eleven prior cases keep their checked identities,
+  native stable-symbol leaves and runtime IDs. The six retired leaves have
+  no stable symbol or runtime ID.
   `ConsoleOp` is scoped as the complete
   `ConsoleOp.Read`, `ConsoleOp.Write`, `ConsoleOp.Flush` and
   `ConsoleOp.IsTerminal` family; no bare case joins B. `StateOp` is
@@ -1269,9 +1270,11 @@ any surface path or alias that reaches it. It therefore **travels with import
 and re-export**: a client, an aliased import, or a re-exported path sees the
 declaring module's fixity, because import and re-export retain that canonical
 identity and republish the same `GlobalId` rather than minting another (`§3.3`,
-`§4.3`). Fixity is **not re-scopable at a use site** — an importer cannot
-re-declare an imported operator's precedence or associativity, since the
-declaration binds the identity, not the local binding. When two **distinct**
+`§4.3`). An operator of a separately compiled library has the fixity that its
+companion gives ([49 §2.2](../40-runtime/49-library-artifact-contract.md)).
+Fixity is **not re-scopable at a use site** — an importer cannot re-declare an
+imported operator's precedence or associativity, since the declaration binds the
+identity, not the local binding. When two **distinct**
 declarations that share an operator spelling are imported unqualified, that is
 an ordinary identity clash and resolves by the existing **`AmbiguousReference`**
 rule (`§3.3`), not by any fixity-specific merge; qualified or aliased access, or

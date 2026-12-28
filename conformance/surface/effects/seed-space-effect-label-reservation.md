@@ -8,10 +8,10 @@ operations as the host effect. The space declaration is refused instead.
 
 The host-family labels covered here are `Console`, `Clock`, `Entropy`, `FS`,
 `Process`, and `System`.
-Host-operation labels come from the host operation inventory; `FsOpen` and
-`ResourceRelease` are representative values. The conformance population for
-that arm is the inventory's operation-label set, not a second hand-maintained
-list of its current members.
+Host-operation labels come from the host operation inventory; `FsOpen`,
+`FsOpenStandardStream`, and `ResourceRelease` are representative values. The
+conformance population for that arm is the inventory's operation-label set,
+not a second hand-maintained list of its current members.
 
 This is a surface/elaboration rule. It does not change how a written row label
 is resolved, and it does not specify cross-file space-name behavior. In

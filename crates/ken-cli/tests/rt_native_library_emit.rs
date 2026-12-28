@@ -1,5 +1,6 @@
-//! RT-NATIVE-LIBRARY-EMIT, RT-NATIVE-LIBRARY-SAVED-EXPORTS and
-//! RT-NATIVE-LIBRARY-FUNCTION-ARGUMENT-IN-A-RECURSION: `ken native-build --library`
+//! RT-NATIVE-LIBRARY-EMIT, RT-NATIVE-LIBRARY-SAVED-EXPORTS,
+//! RT-NATIVE-LIBRARY-FUNCTION-ARGUMENT-IN-A-RECURSION and
+//! RT-NATIVE-LARGE-INTEGERS-SEARCHED-ONE-BY-ONE: `ken native-build --library`
 //! makes a static library that another program links and calls, with the files from
 //! which that program's kernel can check each export again.
 //!
@@ -307,6 +308,7 @@ struct Export {
     shape: Vec<String>,
     native_name: String,
     saved_export_digest: [u8; 32],
+    fixity: (String, u64),
 }
 
 impl Export {
@@ -365,7 +367,7 @@ impl Companion {
         let mut reader = Reader(fields);
         assert_eq!(
             (reader.text().as_str(), reader.number()),
-            ("KenNativeLibraryCompanion", 0)
+            ("KenNativeLibraryCompanion", 1)
         );
         reader.text();
         assert_eq!(
@@ -385,6 +387,7 @@ impl Companion {
                     shape,
                     native_name: reader.text(),
                     saved_export_digest: reader.raw(32).try_into().unwrap(),
+                    fixity: (reader.text(), reader.number()),
                 }
             })
             .collect::<Vec<_>>();
@@ -496,6 +499,7 @@ fn a_library_holds_the_adapter_of_its_export_and_nothing_else() {
     assert_eq!(export.components, ["small", "f"]);
     assert_eq!(export.shape, ["Int", "Int"]);
     assert_eq!([export.native_name.clone()], companion.derived_names()[..]);
+    assert_eq!(export.fixity, ("infixl".to_string(), 9));
     let [(global, undefined, sections)] = &members(&archive)[..] else {
         panic!("one member")
     };
@@ -591,6 +595,11 @@ fn the_companion_binds_the_file_of_an_export() {
         .windows(entry.len())
         .position(|octets| octets == entry)
         .expect("the entry stands in the companion");
+    // The fixity in force stands last: `f` has no declaration of one.
+    let mut fixity = Vec::new();
+    text(&mut fixity, "infixl");
+    number(&mut fixity, 9);
+    assert!(fields[at + entry.len()..].starts_with(&fixity));
     assert_eq!(hash, &Sha256::digest(fields)[..]);
     let mut changed = fields.to_vec();
     changed[at + entry.len() - 1] ^= 1;
@@ -893,6 +902,36 @@ fn a_library_chooses_a_passed_function_at_run_time() {
     for (n, answer) in answers_of_f(export) {
         answer.is_int(&(2 * (n + 3)));
     }
+}
+
+/// The caller gives every large argument a slot of its own, so here two arguments
+/// that are equal come in two slots. The library interns both before it compares
+/// them; the comparison itself has a row for two slots in `ken-runtime`
+/// (`a_comparison_of_two_slots_reads_the_integers_in_them`).
+#[test]
+fn equal_integers_in_two_slots_are_equal() {
+    let exports = "pub fn same (a : Int) (b : Int) : Bool = eq_int a b
+pub fn ordered (a : Int) (b : Int) : Bool = leq_int a b
+pub fn follows (a : Int) (b : Int) : Bool = eq_int (add_int a (1 : Int)) b
+";
+    let library = Library::new(exports, &["same", "ordered", "follows"]);
+    let large = number("100000000000000000000000000000");
+    let (l, next) = (carrier(&large), carrier(&(&large + 1)));
+    let (minus, before) = (carrier(&-&large), carrier(&(-&large - 1)));
+    let rows = [
+        (format!("same {l} {l}"), true),
+        (format!("same {l} {next}"), false),
+        (format!("same {l} {minus}"), false),
+        (format!("same {minus} {minus}"), true),
+        (format!("ordered {l} {l}"), true),
+        (format!("ordered {next} {l}"), false),
+        (format!("ordered {before} {minus}"), true),
+        (format!("follows {l} {next}"), true),
+        (format!("follows {before} {minus}"), true),
+        (format!("follows {l} {l}"), false),
+    ];
+    let answers = library.answers(&rows.clone().map(|(call, _)| call));
+    assert_eq!(answers, rows.map(|(_, expected)| truth(expected)));
 }
 
 /// The consumer owns the store, and a full one is a trap that names what is full.

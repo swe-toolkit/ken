@@ -3476,6 +3476,7 @@ fn rt_census_declared_inventory<M: Module>(
 fn compiled_module_declarations_account_for_every_fixture_emitter() {
     const NATIVE_INT_HELPERS: &[&str] = &[
         "ken_native_int_resolve_local",
+        "ken_native_int_grow_local",
         "ken_native_int_intern_local",
         "ken_native_int_compare_local",
         "ken_native_int_narrow_local",

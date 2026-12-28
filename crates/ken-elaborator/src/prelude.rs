@@ -276,6 +276,10 @@ canonical_runtime_roles! {
     system_names => "MkSystemNames",
     system_processors => "MkSystemProcessors",
     process_identity => "MkProcessIdentity",
+    file_operation_create_symbolic_link => "OpCreateSymbolicLink",
+    file_operation_create_hard_link => "OpCreateHardLink",
+    op_fs_create_symbolic_link => "CreateSymbolicLink",
+    op_fs_create_hard_link => "CreateHardLink",
 }
 
 /// A zeroed placeholder `PreludeEnv` for `ElabEnv` construction. `GlobalId(0)`
@@ -355,6 +359,7 @@ pub fn empty_prelude_env() -> PreludeEnv {
         private_fs_read_directory_batch_id: z,
         private_fs_set_length_id: z,
         private_fs_sync_id: z,
+        private_fs_open_standard_stream_id: z,
         private_fs_handle_metadata_id: z,
         private_buffer_allocate_id: z,
         private_fs_read_at_id: z,
@@ -554,6 +559,7 @@ pub struct PreludeEnv {
     pub private_fs_read_directory_batch_id: GlobalId,
     pub private_fs_set_length_id: GlobalId,
     pub private_fs_sync_id: GlobalId,
+    pub private_fs_open_standard_stream_id: GlobalId,
     pub private_fs_handle_metadata_id: GlobalId,
     pub private_buffer_allocate_id: GlobalId,
     pub private_fs_read_at_id: GlobalId,
@@ -972,6 +978,7 @@ struct PreludeOperationIds {
     private_fs_read_directory_batch_id: GlobalId,
     private_fs_set_length_id: GlobalId,
     private_fs_sync_id: GlobalId,
+    private_fs_open_standard_stream_id: GlobalId,
     private_fs_handle_metadata_id: GlobalId,
     private_resource_release_id: GlobalId,
     private_bracket_release_id: GlobalId,
@@ -1003,6 +1010,7 @@ struct PreludeResourceIds {
     private_fs_read_directory_batch_id: GlobalId,
     private_fs_set_length_id: GlobalId,
     private_fs_sync_id: GlobalId,
+    private_fs_open_standard_stream_id: GlobalId,
     private_fs_handle_metadata_id: GlobalId,
     private_buffer_allocate_id: GlobalId,
     private_fs_read_at_id: GlobalId,
@@ -1167,7 +1175,7 @@ fn register_prelude_inductives(elab: &mut ElabEnv) -> Result<(), ElabError> {
     )
     .map_err(|e| ElabError::Internal(format!("prelude IOError failed: {}", e)))?;
     elab.elaborate_decl(
-        "data FileOperation = OpReadFile | OpWriteFile | OpAppendFile | OpMetadata | OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpRename | OpChangeMode | OpReadLink",
+        "data FileOperation = OpReadFile | OpWriteFile | OpAppendFile | OpMetadata | OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpRename | OpChangeMode | OpReadLink | OpCreateSymbolicLink | OpCreateHardLink",
     )
     .map_err(|e| ElabError::Internal(format!("prelude FileOperation failed: {}", e)))?;
     elab.elaborate_decl("data FileError = MkFileError FileOperation (Option Bytes) IOError")
@@ -2740,6 +2748,12 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![]),
                 named(vec![]),
                 named(vec![]),
+                // The standard stream to hold. It takes no capability.
+                named(vec![Term::indformer(elab.globals["Stream"], vec![])]),
+                // `CreateSymbolicLink`: the capability, the text and the path.
+                named(vec![cap_a(), bytes_t.clone(), bytes_t.clone()]),
+                // `CreateHardLink`: the capability and the two paths.
+                named(vec![cap_a(), bytes_t.clone(), bytes_t.clone()]),
             ]
         },
     })
@@ -2827,6 +2841,9 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateSystemNames",
         "PrivateSystemProcessors",
         "PrivateSystemIdentity",
+        "PrivateFsOpenStandardStream",
+        "CreateSymbolicLink",
+        "CreateHardLink",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2838,6 +2855,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     let private_fs_read_directory_batch_id = elab.globals["PrivateFsReadDirectoryBatch"];
     let private_fs_set_length_id = elab.globals["PrivateFsSetLength"];
     let private_fs_sync_id = elab.globals["PrivateFsSync"];
+    let private_fs_open_standard_stream_id = elab.globals["PrivateFsOpenStandardStream"];
     let private_fs_handle_metadata_id = elab.globals["PrivateFsHandleMetadata"];
     let private_resource_release_id = elab.globals["PrivateResourceRelease"];
     let private_bracket_release_id = elab.globals["PrivateBracketRelease"];
@@ -2883,6 +2901,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         private_fs_read_directory_batch_id,
         private_fs_set_length_id,
         private_fs_sync_id,
+        private_fs_open_standard_stream_id,
         private_fs_handle_metadata_id,
         private_resource_release_id,
         private_bracket_release_id,
@@ -2925,6 +2944,7 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         private_fs_read_directory_batch_id: op.private_fs_read_directory_batch_id,
         private_fs_set_length_id: op.private_fs_set_length_id,
         private_fs_sync_id: op.private_fs_sync_id,
+        private_fs_open_standard_stream_id: op.private_fs_open_standard_stream_id,
         private_fs_handle_metadata_id: op.private_fs_handle_metadata_id,
         private_buffer_allocate_id: op.private_buffer_allocate_id,
         private_fs_read_at_id: op.private_fs_read_at_id,
@@ -3066,7 +3086,10 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            ReadLink cap path |-> Result FileError Bytes; \
            PrivateSystemNames |-> Result IOError SystemNames; \
            PrivateSystemProcessors |-> Result IOError SystemProcessors; \
-           PrivateSystemIdentity |-> Result IOError ProcessIdentity \
+           PrivateSystemIdentity |-> Result IOError ProcessIdentity; \
+           PrivateFsOpenStandardStream stream |-> Result IOError (Resource ResourceKind.FsHandle); \
+           CreateSymbolicLink cap text path |-> Result FileError Unit; \
+           CreateHardLink cap existing path |-> Result FileError Unit \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3153,6 +3176,18 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude rename_file failed: {}", e)))?;
+    elab.elaborate_decl(
+        "proc create_symbolic_link (a : Auth) (cap : Cap a) (text : Bytes) (path : Bytes) : FS a (Result FileError Unit) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (CreateSymbolicLink a cap text path) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude create_symbolic_link failed: {}", e)))?;
+    elab.elaborate_decl(
+        "proc create_hard_link (a : Auth) (cap : Cap a) (existing : Bytes) (path : Bytes) : FS a (Result FileError Unit) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (CreateHardLink a cap existing path) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude create_hard_link failed: {}", e)))?;
     elab.elaborate_decl(
         "proc change_mode (a : Auth) (cap : Cap a) (path : Bytes) (mode : Int) : FS a (Result FileError Unit) visits [FS] = \
          Vis (FSOp a) (fs_resp a) (Result FileError Unit) (ChangeMode a cap path mode False) \
@@ -3423,6 +3458,43 @@ fn register_prelude_brackets(elab: &mut ElabEnv) -> Result<(), ElabError> {
            (\\acquired. private_with_resource_after_open a e r body acquired)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude withResource failed: {e}")))?;
+    // A standard stream, held as the open file that it stands for. The row names
+    // `Console`, since the operation's own label, `FS`, does not say that the
+    // program looks at a stream.
+    elab.elaborate_decl(
+        "proc private_with_standard_stream_after_open (a : Auth) (e : Type) (r : Type) \
+           (body : Resource ResourceKind.FsHandle -> HostIO a (ResourceBodyResult e r)) \
+           (acquired : Result IOError (Resource ResourceKind.FsHandle)) \
+           : HostIO a (Result IOError (ResourceBracketResult e r)) visits [FS] = \
+         match acquired { \
+           Err open_error |-> Ret (Coproduct (FSOp a) AmbientOp) \
+             (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+             (Result IOError (ResourceBracketResult e r)) \
+             (Err IOError (ResourceBracketResult e r) open_error); \
+           Ok resource |-> bind (Coproduct (FSOp a) AmbientOp) \
+             (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+             (ResourceBodyResult e r) \
+             (Result IOError (ResourceBracketResult e r)) \
+             (body resource) \
+             (\\body_result. release_if_live a IOError e r ResourceKind.FsHandle resource body_result) \
+         }",
+    )
+    .map_err(|e| {
+        ElabError::Internal(format!(
+            "prelude private_with_standard_stream_after_open failed: {e}"
+        ))
+    })?;
+    elab.elaborate_decl(
+        "proc withStandardStream (a : Auth) (e : Type) (r : Type) (stream : Stream) \
+           (body : Resource ResourceKind.FsHandle -> HostIO a (ResourceBodyResult e r)) \
+           : HostIO a (Result IOError (ResourceBracketResult e r)) visits [Console, FS] = \
+         Vis (Coproduct (FSOp a) AmbientOp) \
+           (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+           (Result IOError (ResourceBracketResult e r)) \
+           (InL (FSOp a) AmbientOp (PrivateFsOpenStandardStream a stream)) \
+           (\\acquired. private_with_standard_stream_after_open a e r body acquired)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude withStandardStream failed: {e}")))?;
     elab.elaborate_decl(
         "proc private_with_directory_after_open (a : Auth) (e : Type) (r : Type) \
            (body : DirectoryHandle -> HostIO a (ResourceBodyResult e r)) \
@@ -3634,6 +3706,8 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateSystemNames",
         "PrivateSystemProcessors",
         "PrivateSystemIdentity",
+        "PrivateFsOpenStandardStream",
+        "private_with_standard_stream_after_open",
         "private_thaw_result",
         "private_thaw_refused",
         "private_net_error",
@@ -4077,6 +4151,7 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         private_fs_read_directory_batch_id: fs_ids.private_fs_read_directory_batch_id,
         private_fs_set_length_id: fs_ids.private_fs_set_length_id,
         private_fs_sync_id: fs_ids.private_fs_sync_id,
+        private_fs_open_standard_stream_id: fs_ids.private_fs_open_standard_stream_id,
         private_fs_handle_metadata_id: fs_ids.private_fs_handle_metadata_id,
         private_buffer_allocate_id: fs_ids.private_buffer_allocate_id,
         private_fs_read_at_id: fs_ids.private_fs_read_at_id,

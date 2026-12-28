@@ -14,6 +14,7 @@ use crate::{
     RuntimeExpr, RuntimeIntV1, RuntimePartiality, RuntimePrimitive, RuntimeTrap, RuntimeTrapCode,
     RuntimeValue, Sign,
 };
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 #[cfg(test)]
 use std::cell::Cell;
@@ -24,7 +25,8 @@ thread_local! {
 }
 
 
-/// The artifact-static identity of a **constructor** symbol (`D1`).
+/// The identity of a **constructor**: the number that [`name_numbers`] makes from its
+/// name, which is the same in every object.
 ///
 /// ⭐ The wrapped word is `pub(super)` for the same reason `StaticOriginId`'s
 /// ordinal is: `lowering` can hold one, compare two, and hand one to the
@@ -40,7 +42,7 @@ thread_local! {
 /// compile** rather than merely never happening to be written.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(transparent)]
-pub(in crate::cranelift_backend) struct ConstructorIdentity(pub(super) DenseRange);
+pub(in crate::cranelift_backend) struct ConstructorIdentity(pub(super) u64);
 
 /// The canonical Bool constructor roles known only to the planner.
 ///
@@ -205,6 +207,9 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     SystemNames,
     SystemProcessors,
     ProcessIdentity,
+    /// The operations that make a link append after every earlier role.
+    FileOperationCreateSymbolicLink,
+    FileOperationCreateHardLink,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -341,6 +346,8 @@ impl SynthesizedFixedConstructorRole {
         Self::SystemNames,
         Self::SystemProcessors,
         Self::ProcessIdentity,
+        Self::FileOperationCreateSymbolicLink,
+        Self::FileOperationCreateHardLink,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -449,6 +456,8 @@ impl SynthesizedFixedConstructorRole {
             Self::SystemNames => &symbols.system_names,
             Self::SystemProcessors => &symbols.system_processors,
             Self::ProcessIdentity => &symbols.process_identity,
+            Self::FileOperationCreateSymbolicLink => &symbols.file_operation_create_symbolic_link,
+            Self::FileOperationCreateHardLink => &symbols.file_operation_create_hard_link,
         }
     }
 }
@@ -467,57 +476,13 @@ pub(in crate::cranelift_backend) enum SynthesizedConstructorRole {
     IoError(SynthesizedIoErrorRole),
 }
 
-/// The artifact-static identity of a **record field** name (`D1`).
+/// The identity of a **record field** name, made like that of a constructor.
 ///
 /// See [`ConstructorIdentity`] for why the word is unmintable outside this
 /// planner and why the two namespaces are separate types.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(transparent)]
-pub(in crate::cranelift_backend) struct FieldIdentity(pub(super) DenseRange);
-
-/// The **one** injective `DenseRange -> u64` encoding, for handing an identity
-/// to the carrier's emitted ABI (`store_tag_id`, `tag`, `record_field`,
-/// `store_name`).
-///
-/// ⛔ **No per-site packing arithmetic.** Every identity that reaches emitted
-/// code goes through this function, so there is exactly one spelling to review
-/// and exactly one to get wrong.
-///
-/// ⭐ **Zero is retained as the invalid sentinel**, which is why the encoding
-/// adds one: a span of `start = 0, len = 0` is a legitimate identity (the empty
-/// name at offset zero) and would otherwise be indistinguishable from
-/// uninitialized ABI memory.
-///
-/// ⚠ **Artifact-local only.** This number is stable within one artifact's plane
-/// and carries no cross-artifact meaning — spans depend on that artifact's own
-/// interning order. ⛔ Do not persist it, compare it across artifacts, or read
-/// it as a portable name.
-fn pack_identity(span: DenseRange) -> Result<u64, CraneliftBackendError> {
-    ((u64::from(span.start) << 32) | u64::from(span.len))
-        .checked_add(1)
-        .ok_or_else(|| planner_capacity_error("semantic identity encoding exhausted"))
-}
-
-/// Inverse of [`pack_identity`]. ⛔ Zero is the invalid sentinel and is refused.
-///
-/// ⚠ **`cfg(test)` deliberately, and this is a statement about the current
-/// state rather than a permanent one.** Nothing in production decodes an
-/// identity yet — `S1`/`S2` only ever *hand* one to the carrier ABI. `D3`/`D4`
-/// are the consumers that read one back, and they promote this to production.
-///
-/// ⛔ Not `#[allow(dead_code)]`: the dead-code warning is a free and accurate
-/// oracle for "does production consume this?", and silencing it with an
-/// attribute would hide exactly the inertness this node exists to remove.
-#[cfg(test)]
-pub(super) fn unpack_identity(packed: u64) -> Result<DenseRange, CraneliftBackendError> {
-    let raw = packed
-        .checked_sub(1)
-        .ok_or_else(|| planner_error("semantic identity is the reserved invalid sentinel"))?;
-    Ok(DenseRange {
-        start: (raw >> 32) as u32,
-        len: (raw & u64::from(u32::MAX)) as u32,
-    })
-}
+pub(in crate::cranelift_backend) struct FieldIdentity(pub(super) u64);
 
 impl ConstructorIdentity {
     /// This identity as the carrier ABI's `tag_id` word.
@@ -527,7 +492,7 @@ impl ConstructorIdentity {
     /// between the tag ABI and the name ABI is exactly the confusion the two
     /// newtypes exist to prevent.
     pub(in crate::cranelift_backend) fn tag_abi_word(self) -> Result<u64, CraneliftBackendError> {
-        pack_identity(self.0)
+        Ok(self.0)
     }
 }
 
@@ -536,8 +501,68 @@ impl FieldIdentity {
     /// [`ConstructorIdentity::tag_abi_word`] for why this is not a shared
     /// `u64` conversion.
     pub(in crate::cranelift_backend) fn name_abi_word(self) -> Result<u64, CraneliftBackendError> {
-        pack_identity(self.0)
+        Ok(self.0)
     }
+}
+
+/// What has a number in emitted code. Emitted code only stores and compares it.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Name<'a> {
+    Constructor(&'a str),
+    Field(&'a str),
+}
+
+impl Name<'_> {
+    /// `digests` are those of the package's constructors, and one that is missing is a
+    /// refusal. Without any the digest is of the spelling alone, so the code agrees
+    /// only with itself.
+    fn digest(
+        self,
+        digests: Option<&crate::ConstructorDigests>,
+    ) -> Result<[u8; 32], CraneliftBackendError> {
+        let (kind, name) = match (self, digests) {
+            (Self::Field(label), _) => ("KenFieldIdentity", label),
+            (Self::Constructor(symbol), None) => ("KenConstructorOfOneObject", symbol),
+            (Self::Constructor(symbol), Some(digests)) => {
+                return digests.get(symbol).copied().ok_or_else(|| {
+                    planner_error(format!("the package gives {symbol} no digest"))
+                });
+            }
+        };
+        // `enc(kind)`, `u64be(0)`, `enc(name)` of spec 49 section 2.2.
+        let length = |text: &str| (text.len() as u64).to_be_bytes();
+        let hash = Sha256::new()
+            .chain_update(length(kind))
+            .chain_update(kind)
+            .chain_update(0u64.to_be_bytes())
+            .chain_update(length(name))
+            .chain_update(name);
+        Ok(hash.finalize().into())
+    }
+}
+
+/// The number of each name: the first eight octets of its digest, big-endian, with
+/// the top bit cleared, because finished code is checked as `i64`. Zero is what
+/// memory holds that nothing was written to, so no name may have it.
+pub(super) fn name_numbers<'a>(
+    names: impl IntoIterator<Item = (Name<'a>, [u8; 32])>,
+) -> Result<BTreeMap<Name<'a>, u64>, CraneliftBackendError> {
+    let mut numbers = BTreeMap::new();
+    let mut taken = BTreeMap::new();
+    for (name, digest) in names {
+        let [a, b, c, d, e, f, g, h, ..] = digest;
+        let number = u64::from_be_bytes([a & 0x7f, b, c, d, e, f, g, h]);
+        if number == 0 {
+            return Err(planner_capacity_error(format!("the number of {name:?} is zero")));
+        }
+        if let Some(other) = taken.insert(number, name).filter(|other| *other != name) {
+            return Err(planner_capacity_error(format!(
+                "{other:?} and {name:?} have one number"
+            )));
+        }
+        numbers.insert(name, number);
+    }
+    Ok(numbers)
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -576,7 +601,7 @@ pub(super) enum SemanticOwner {
     TrapTerminal,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 #[repr(C)]
 pub(super) struct DenseRange {
     pub(super) start: u32,
@@ -895,14 +920,11 @@ pub(super) struct SemanticMaterialArena {
 
 impl SemanticMaterialArena {
     /// Intern `bytes` **content-addressed**: equal bytes always yield the same
-    /// canonical [`DenseRange`], which is the artifact-static identity of that
-    /// symbol and the sole stored form of it.
+    /// canonical [`DenseRange`], by which the plane finds the number of that symbol.
     ///
     /// ⭐ This is what makes a producer's identity for `Cons` and an
     /// eliminator's identity for `Cons` the *same value* even when they are
-    /// different occurrences — the property `D2` requires and the reason the
-    /// span, rather than an added id, is the identity. `names[span]` remains the
-    /// diagnostic view over that one authority.
+    /// different occurrences — the property `D2` requires.
     ///
     /// ⛔ Before `RT-FNSPLIT-C1` this appended unconditionally, so equal content
     /// produced *unequal* spans and no shared identity existed. Restoring the
@@ -1049,6 +1071,8 @@ pub(super) fn build_synthesized_constructor_inventory(
         SynthesizedFixedConstructorRole::SystemNames,
         SynthesizedFixedConstructorRole::SystemProcessors,
         SynthesizedFixedConstructorRole::ProcessIdentity,
+        SynthesizedFixedConstructorRole::FileOperationCreateSymbolicLink,
+        SynthesizedFixedConstructorRole::FileOperationCreateHardLink,
     ];
 
     let mut identities = BTreeMap::new();
@@ -1235,6 +1259,10 @@ pub(super) struct SemanticPlane {
     /// symbols. The role key remains planner-private; lowering receives only a
     /// classified pair of case ordinals.
     bool_constructor_roles: BTreeMap<BoolConstructorRole, DenseRange>,
+    /// The numbers of the constructors and of the record fields by their spans in
+    /// `names`. One spelling may name both a constructor and a field.
+    constructor_numbers: BTreeMap<DenseRange, u64>,
+    field_numbers: BTreeMap<DenseRange, u64>,
 }
 
 /// The unique pair of shared exit templates, located and checked as a pair.
@@ -1865,9 +1893,6 @@ fn opcode_for_source(source: SemanticSourceKind) -> SemanticOpcode {
 }
 
 impl SemanticPlane {
-    /// Closed diagnostic/runtime view of the planner-owned carrier identity
-    /// namespace. The returned words are the existing packed spans; this
-    /// accessor neither interns nor derives an identity.
     /// Resolve one source-constructor role from the closed semantic name arena.
     ///
     /// The caller supplies a family-qualified suffix from a sealed planner enum,
@@ -1903,7 +1928,7 @@ impl SemanticPlane {
             if !spelling.ends_with(suffix) {
                 continue;
             }
-            let identity = ConstructorIdentity(atom.content);
+            let identity = self.numbered_constructor(atom.content)?;
             if !found.contains(&identity) {
                 found.push(identity);
             }
@@ -1917,53 +1942,76 @@ impl SemanticPlane {
         }
     }
 
+    /// Every constructor and record field of the object by its spelling, with its
+    /// number.
     pub(super) fn carrier_identity_catalog(
         &self,
     ) -> Result<Vec<(String, u64)>, CraneliftBackendError> {
-        let mut catalog = BTreeMap::<u64, String>::new();
-        let mut record = |span: DenseRange| -> Result<(), CraneliftBackendError> {
-            validate_range(
-                span,
-                self.names.len(),
-                "carrier identity catalog span is outside the closed name arena",
-            )?;
-            let bytes = plane_slice(&self.names, span, "carrier identity spelling")?;
-            let spelling = std::str::from_utf8(bytes)
-                .map_err(|_| planner_error("carrier identity spelling is not UTF-8"))?
-                .to_string();
-            let identity = pack_identity(span)?;
-            if catalog
-                .insert(identity, spelling.clone())
-                .is_some_and(|prior| prior != spelling)
-            {
-                return Err(planner_error(
-                    "one carrier identity names two different spellings",
-                ));
-            }
-            Ok(())
-        };
+        self.constructor_numbers
+            .iter()
+            .chain(&self.field_numbers)
+            .map(|(span, number)| Ok((self.spelling(*span)?.to_owned(), *number)))
+            .collect()
+    }
+
+    fn spelling(&self, span: DenseRange) -> Result<&str, CraneliftBackendError> {
+        std::str::from_utf8(plane_slice(&self.names, span, "constructor or field name")?)
+            .map_err(|_| planner_error("a constructor or field name is not UTF-8"))
+    }
+
+    /// Give every constructor and record field of the plane its number. The roles must
+    /// have been installed: lowering may make a constructor that no source names.
+    pub(super) fn number_names(
+        &mut self,
+        digests: Option<&crate::ConstructorDigests>,
+    ) -> Result<(), CraneliftBackendError> {
+        let mut spans = BTreeMap::new();
         for atom in &self.operands {
-            if matches!(
-                atom.kind,
+            let name = match atom.kind {
                 SemanticAtomKind::ConstructorSymbol
-                    | SemanticAtomKind::CaseConstructor
-                    | SemanticAtomKind::RecordFieldName
-                    | SemanticAtomKind::ProjectField
-                    | SemanticAtomKind::ValueConstructor
-            ) {
-                record(atom.content)?;
-            }
+                | SemanticAtomKind::CaseConstructor
+                | SemanticAtomKind::ValueConstructor => Name::Constructor,
+                SemanticAtomKind::RecordFieldName | SemanticAtomKind::ProjectField => Name::Field,
+                _ => continue,
+            };
+            spans.insert(name(self.spelling(atom.content)?), atom.content);
         }
-        for span in self.synthesized_constructor_roles.values().copied() {
-            record(span)?;
+        let roles = self.synthesized_constructor_roles.values();
+        for span in roles.chain(self.bool_constructor_roles.values()) {
+            spans.insert(Name::Constructor(self.spelling(*span)?), *span);
         }
-        for span in self.bool_constructor_roles.values().copied() {
-            record(span)?;
+        let digested = spans
+            .keys()
+            .map(|name| Ok((*name, name.digest(digests)?)))
+            .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+        let (mut constructors, mut fields) = (BTreeMap::new(), BTreeMap::new());
+        for (name, number) in name_numbers(digested)? {
+            let of_its_kind = match name {
+                Name::Constructor(_) => &mut constructors,
+                Name::Field(_) => &mut fields,
+            };
+            of_its_kind.insert(spans[&name], number);
         }
-        Ok(catalog
-            .into_iter()
-            .map(|(identity, spelling)| (spelling, identity))
-            .collect())
+        self.constructor_numbers = constructors;
+        self.field_numbers = fields;
+        Ok(())
+    }
+
+    fn numbered_constructor(
+        &self,
+        span: DenseRange,
+    ) -> Result<ConstructorIdentity, CraneliftBackendError> {
+        let number = self.constructor_numbers.get(&span).copied();
+        Ok(ConstructorIdentity(number.ok_or_else(|| {
+            planner_error("a constructor has no number")
+        })?))
+    }
+
+    fn numbered_field(&self, span: DenseRange) -> Result<FieldIdentity, CraneliftBackendError> {
+        let number = self.field_numbers.get(&span).copied();
+        Ok(FieldIdentity(number.ok_or_else(|| {
+            planner_error("a record field has no number")
+        })?))
     }
 
     pub(super) fn install_synthesized_constructor_inventory(
@@ -1996,7 +2044,7 @@ impl SemanticPlane {
             self.names.len(),
             "canonical Bool constructor identity is outside the closed name arena",
         )?;
-        Ok(ConstructorIdentity(span))
+        self.numbered_constructor(span)
     }
 
     pub(super) fn is_bool_constructor(
@@ -2044,7 +2092,7 @@ impl SemanticPlane {
             self.names.len(),
             "synthesized constructor identity is outside the closed name arena",
         )?;
-        Ok(ConstructorIdentity(span))
+        self.numbered_constructor(span)
     }
 
     pub(super) fn synthesized_io_error_roles(&self) -> &[SynthesizedIoErrorRole] {
@@ -2177,11 +2225,11 @@ impl SemanticPlane {
         origin: StaticOriginId,
         case_index: usize,
     ) -> Result<ConstructorIdentity, CraneliftBackendError> {
-        Ok(ConstructorIdentity(self.identity_span(
+        self.numbered_constructor(self.identity_span(
             origin,
             SemanticAtomKind::CaseConstructor,
             case_index,
-        )?))
+        )?)
     }
 
     fn case_binder_count(
@@ -2263,11 +2311,11 @@ impl SemanticPlane {
         &self,
         origin: StaticOriginId,
     ) -> Result<ConstructorIdentity, CraneliftBackendError> {
-        Ok(ConstructorIdentity(self.identity_span(
+        self.numbered_constructor(self.identity_span(
             origin,
             SemanticAtomKind::ConstructorSymbol,
             0,
-        )?))
+        )?)
     }
 
     /// The artifact-static field identity selected by the `Project` occurrence
@@ -2276,11 +2324,11 @@ impl SemanticPlane {
         &self,
         origin: StaticOriginId,
     ) -> Result<FieldIdentity, CraneliftBackendError> {
-        Ok(FieldIdentity(self.identity_span(
+        self.numbered_field(self.identity_span(
             origin,
             SemanticAtomKind::ProjectField,
             0,
-        )?))
+        )?)
     }
 
     /// The artifact-static field identity of field `position` of the `Record`
@@ -2290,11 +2338,11 @@ impl SemanticPlane {
         origin: StaticOriginId,
         position: usize,
     ) -> Result<FieldIdentity, CraneliftBackendError> {
-        Ok(FieldIdentity(self.identity_span(
+        self.numbered_field(self.identity_span(
             origin,
             SemanticAtomKind::RecordFieldName,
             position,
-        )?))
+        )?)
     }
 
     /// The preallocated origin of one **positional** syntax child.
@@ -2964,8 +3012,8 @@ impl SemanticPlane {
         }
         // ⭐ `D2`'s shared-identity property, checked rather than trusted.
         //
-        // Every identity in the backend is a canonical name span, and "canonical"
-        // means exactly this: equal bytes have equal spans. `intern` establishes
+        // Every identity in the backend is found by a canonical name span, and
+        // "canonical" means exactly this: equal bytes have equal spans. `intern` establishes
         // it, but an `intern` that regressed to an unconditional append would
         // leave every span *in bounds* and every budget *exact* — the checks
         // above all stay green while producer and consumer silently stop sharing

@@ -381,7 +381,7 @@ pub const PRELUDE_FLOOR_NAMES: [&str; 61] = [
 /// Each checked package identity has exactly one explicit-import home. The
 /// pre-source ID is bound only in that home's scope, then published by its
 /// ordinary `export`; it does not become an ambient floor binding.
-pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 255] = [
+pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 258] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -469,6 +469,8 @@ pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 255] = [
     ("Capability.Filesystem.Authority", "rename_file"),
     ("Capability.Filesystem.Authority", "file_metadata"),
     ("Capability.Filesystem.Authority", "read_link"),
+    ("Capability.Filesystem.Authority", "create_symbolic_link"),
+    ("Capability.Filesystem.Authority", "create_hard_link"),
     ("Capability.System.Buffer", "freeze"),
     ("Capability.System.Buffer", "thaw"),
     ("Capability.System.Buffer", "BufferWindow"),
@@ -503,6 +505,7 @@ pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 255] = [
     ("Capability.Process.Exit", "host_program_then"),
     ("Capability.Process.Exit", "host_console"),
     ("Capability.System.Resource", "withResource"),
+    ("Capability.System.Resource", "withStandardStream"),
     ("Capability.System.Resource", "withBuffer"),
     ("Capability.System.Resource", "withMapping"),
     ("Capability.System.Resource", "release"),
@@ -3072,12 +3075,13 @@ fn elaborate_unit(
 
 /// Put a separately compiled library in the place of the file unit `module`. Its
 /// exports are the unit's public names; an import finds a loaded unit and looks for
-/// no source. `exports` are checked declarations of `elab`, and `results` stands for
-/// all declarations of the library, by which a report knows whose they are.
+/// no source. `exports` are checked declarations of `elab` with the fixities that an
+/// import from source brings along (`33 §6`), and `results` stands for all
+/// declarations of the library, by which a report knows whose they are.
 pub(crate) fn install_library_unit(
     elab: &mut ElabEnv,
     module: &str,
-    exports: &[(String, ken_kernel::GlobalId)],
+    exports: &[(String, ken_kernel::GlobalId, crate::ast::Fixity)],
     results: Vec<crate::elab::ElabResult>,
 ) -> Result<(), ElabError> {
     let owner = ModuleUnitOwner::File(module.to_string());
@@ -3094,9 +3098,10 @@ pub(crate) fn install_library_unit(
         .require_module_path_available(module, &owner, &span)?;
     let mut table = HashMap::new();
     let mut ids = HashMap::new();
-    for (name, id) in exports {
+    for (name, id, fixity) in exports {
         let canonical = format!("{module}.{name}");
         elab.globals.insert(canonical.clone(), *id);
+        elab.fixities.insert(*id, *fixity);
         elab.effect_rows
             .insert(canonical.clone(), crate::effects::RowType::empty());
         elab.effect_rows_by_id
@@ -3126,7 +3131,7 @@ pub(crate) fn install_library_unit(
     );
     state.exports.insert(module.clone(), table);
     state.loaded_unit_scopes.insert(module.clone(), scope);
-    let ids = exports.iter().map(|(_, id)| *id).collect();
+    let ids = exports.iter().map(|(_, id, _)| *id).collect();
     state.loaded_units.insert(module.clone(), ids);
     state.loaded_unit_results.insert(module.clone(), results);
     state

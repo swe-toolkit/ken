@@ -199,6 +199,15 @@ fn run_plain_recursive_match_census() {
     // RT-NATIVE-LONG-TEXT-WRITTEN-IN-PLACE declares the object of the constant
     // texts module-wide. Each of the two units gains one unused `gv0` line. No
     // instruction, block or call changes. Capacity routing is unchanged.
+    // RT-NATIVE-LARGE-INTEGERS-SEARCHED-ONE-BY-ONE declares the helper
+    // `ken_native_int_grow_local`, which enlarges the table of large integers,
+    // module-wide. It is the fifth function of a module, so every id from 4 up
+    // moves by one, the unit ids 49/50 -> 50/51 among them. No instruction,
+    // block or call changes. Capacity routing is unchanged.
+    // RT-NATIVE-CONSTRUCTOR-NUMBER-FROM-ITS-NAME makes a constructor's number
+    // from its package and saved name, no longer from its place among the names
+    // of the program: seven constants change, one for one. A new name moves none
+    // of them from here on. Nothing else changes. Capacity routing is unchanged.
     assert_eq!(emitted_ir.trim_end_matches('\n').as_bytes(),
         PLAIN_MATCH_CAPACITY_IR.trim_end_matches('\n').as_bytes(),
         "the measured zero-S native unit IR differs from reviewed capacity routing");

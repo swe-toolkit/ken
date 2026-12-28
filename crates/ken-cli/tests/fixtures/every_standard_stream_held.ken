@@ -1,0 +1,55 @@
+program capabilities FS ANone, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, withStandardStream)
+
+import Capability.Time.Monotonic (sleep_until)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Held : Type = Result IOError (ResourceBracketResult Unit Unit)
+
+const passed : HostIO ANone Body = host_pure ANone Body (ResourceBodyOk Unit Unit MkUnit)
+
+proc sleeps : HostIO ANone Body visits [Clock] =
+  host_bind
+    ANone
+    Unit
+    Body
+    (host_clock
+      ANone
+      Unit
+      (sleep_until
+        (Deadline.MkDeadline
+          (MonotonicInstant.MkMonotonicInstant (9000000000000000000 : Int)))))
+    (λ_. passed)
+
+proc holds_errors : HostIO ANone Body visits [Clock, Console, FS] =
+  host_bind
+    ANone
+    Held
+    Body
+    (withStandardStream ANone Unit Unit ConsoleStream.Stderr (λ_. sleeps))
+    (λ_. passed)
+
+proc holds_output : HostIO ANone Body visits [Clock, Console, FS] =
+  host_bind
+    ANone
+    Held
+    Body
+    (withStandardStream ANone Unit Unit ConsoleStream.Stdout (λ_. holds_errors))
+    (λ_. passed)
+
+-- The program holds its three standard streams until somebody ends it.
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps ANone)
+    : HostIO ANone ExitCode
+    visits [Clock, Console, FS] =
+  host_bind
+    ANone
+    Held
+    ExitCode
+    (withStandardStream ANone Unit Unit ConsoleStream.Stdin (λ_. holds_output))
+    (λ_. host_pure ANone ExitCode (ExitCode.Failure 2))

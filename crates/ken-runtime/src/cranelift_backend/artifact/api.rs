@@ -405,6 +405,7 @@ pub(crate) fn emit_bound_process_program_object_with_cranelift(
 ) -> Result<CraneliftObjectArtifact, CraneliftBackendError> {
     let entry_symbol = entry_symbol.into();
     reject_program_blockers(program)?;
+    require_constructor_digests(symbols)?;
     let binder_ih_fields = crate::CheckedBinderIhFields::for_program(program);
     let native_join_plan = native_join_plan_for_program(program)?;
     let oriented_subcontinuation_plan = oriented_subcontinuation_plan_for_program(program)?;
@@ -457,6 +458,20 @@ pub(crate) fn emit_bound_process_program_object_with_cranelift(
         unsupported,
     })
 }
+/// Objects that are linked together compare the numbers of their constructors, and
+/// without the digests a number would be one object's own.
+fn require_constructor_digests(
+    symbols: &crate::NativeProcessSymbols,
+) -> Result<(), CraneliftBackendError> {
+    match symbols.constructor_digests {
+        Some(_) => Ok(()),
+        None => Err(unsupported(
+            LoweringCause::Admission,
+            "constructor-digests",
+            "the program has no digests of its constructors' names",
+        )),
+    }
+}
 /// One export as one object. The export is called like any other declaration, so
 /// the module differs from an executable's only above its root unit.
 pub(crate) fn emit_library_export_object_with_cranelift(
@@ -469,6 +484,7 @@ pub(crate) fn emit_library_export_object_with_cranelift(
     let symbols = crate::native_authority_for_program(program).map_err(|error| {
         unsupported(LoweringCause::Admission, "checked-role-authority", error.to_string())
     })?;
+    require_constructor_digests(&symbols)?;
     let call = RuntimeExpr::Call {
         callee: Box::new(RuntimeExpr::DeclarationRef { symbol: target.to_string() }),
         args: (0..argument_count(shape)?).map(RuntimeExpr::Var).collect(),

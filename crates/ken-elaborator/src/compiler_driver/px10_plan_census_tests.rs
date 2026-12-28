@@ -317,7 +317,11 @@ fn px10_live_alternative_writer_returns_through_host_binder_fields() {
     // same dispatch (was 796/802).
     // RT-HOST-FACTS-OF-THE-SYSTEM: +21 planned nodes, the arms of three more
     // operations in that dispatch (was 805/811).
-    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 826, 832);
+    // RT-CONSOLE-STANDARD-INPUT-METADATA: +8, the arm of
+    // `FsOpenStandardStream` in the same dispatch (was 826/832).
+    // RT-FS-MAKE-A-LINK: +20, the arms of the three-operand
+    // `CreateSymbolicLink` and `CreateHardLink` (was 834/840).
+    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 854, 860);
 }
 
 /// Transition sentinel for the BC host-route population: three emitted copies
@@ -632,8 +636,10 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
             // RT-FS-CHANGE-MODE-OF-THE-ENTRY: +1 planned node, as above (was
             // 991/1026). RT-FS-TEXT-OF-A-LINK: +9, as above (was 992/1027).
             // RT-HOST-FACTS-OF-THE-SYSTEM: +21, as above (was
-            // 1001/1036).
-            &[(ReturnFold, 1022, 12), (ReturnedVisSettlement, 1022, 1057)],
+            // 1001/1036). RT-CONSOLE-STANDARD-INPUT-METADATA: +8, as above
+            // (was 1022/1057). RT-FS-MAKE-A-LINK: +20, as above (was
+            // 1030/1065).
+            &[(ReturnFold, 1050, 12), (ReturnedVisSettlement, 1050, 1085)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -666,8 +672,11 @@ fn px10_g_erasure_argv_returns_through_host_binder_fields() {
     // operand (was 1688/1694). RT-FS-TEXT-OF-A-LINK: +18, the arm of the
     // two-operand `ReadLink` in each (was 1690/1696).
     // RT-HOST-FACTS-OF-THE-SYSTEM: +42, the arms of three more operations in
-    // each of the two (was 1708/1714).
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1750, 1756);
+    // each of the two (was 1708/1714). RT-CONSOLE-STANDARD-INPUT-METADATA:
+    // +16, the arm of `FsOpenStandardStream` in each (was 1750/1756).
+    // RT-FS-MAKE-A-LINK: +40, the arms of the two operations that make a
+    // link in each (was 1766/1772).
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1806, 1812);
 }
 
 #[test]

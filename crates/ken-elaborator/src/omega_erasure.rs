@@ -1925,8 +1925,9 @@ impl StrictHead<'_> {
         let mut settled = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let mut a = weaken(a, (ctx.len() - depth) as i64);
-            if i < count {
-                a = self.field(ctx, kept, &a, None, set);
+            if i < count && set.evaluation_reaches(self.env, ctx.len(), &a) {
+                let ty = self.argument_type(ctx, &head, &args, i, depth, &a);
+                a = self.field(ctx, kept, &a, ty, set);
             }
             settled.push((a, ctx.len()));
         }
@@ -1938,6 +1939,38 @@ impl StrictHead<'_> {
             })
     }
 
+    /// The type of `a`, which is argument `i` of `head args` in the scope now;
+    /// the call itself stands in the scope of the first `depth` variables. The
+    /// kernel infers no type for a function or a pair, nor for one behind a
+    /// `let`. It checked that one against the parameter, whose type is then the
+    /// answer.
+    fn argument_type(
+        &self,
+        ctx: &Scope,
+        head: &Term,
+        args: &[Term],
+        i: usize,
+        depth: usize,
+        a: &Term,
+    ) -> Option<Term> {
+        match infer_node(self.checked, ctx, a) {
+            Err(error) if is_uninferable_introduction(&error) => {}
+            inferred => return inferred.ok(),
+        }
+        let by = (ctx.len() - depth) as i64;
+        let mut ty = infer_node(self.checked, ctx, &weaken(head, by)).ok()?;
+        for earlier in &args[..i] {
+            let Term::Pi(_, codomain) = whnf(self.checked, ctx, &ty) else {
+                return None;
+            };
+            ty = subst0(&codomain, &weaken(earlier, by));
+        }
+        match whnf(self.checked, ctx, &ty) {
+            Term::Pi(domain, _) => Some(*domain),
+            _ => None,
+        }
+    }
+
     /// Native lowering takes a function argument only as a written lambda. If
     /// evaluating one can fault, bind that work before the call, and bind the
     /// arguments before it too, so that the first fault stays the first.
@@ -1946,10 +1979,13 @@ impl StrictHead<'_> {
         if !faults.mentions(self.env, ctx.len(), &call) {
             return call;
         }
-        let last = peel_app(&call).1.iter().rposition(|a| {
-            faults.evaluation_reaches(self.env, ctx.len(), a)
-                && infer_node(self.checked, ctx, a)
-                    .is_ok_and(|ty| matches!(whnf(self.checked, ctx, &ty), Term::Pi(..)))
+        let depth = ctx.len();
+        let (head, args) = peel_app(&call);
+        let last = (0..args.len()).rfind(|&i| {
+            faults.evaluation_reaches(self.env, depth, &args[i])
+                && self
+                    .argument_type(ctx, &head, &args, i, depth, &args[i])
+                    .is_some_and(|ty| matches!(whnf(self.checked, ctx, &ty), Term::Pi(..)))
         });
         match last {
             Some(last) => self.settle_arguments(ctx, kept, &call, last + 1, faults),
@@ -1969,13 +2005,14 @@ impl StrictHead<'_> {
         }
         let depth = ctx.len();
         let mut given = Vec::new();
-        for a in &args {
+        for (i, a) in args.iter().enumerate() {
             let mut a = weaken(a, (ctx.len() - depth) as i64);
             let built = !matches!(a, Term::Lam(..) | Term::Var(_) | Term::Const { .. });
             if built
                 && !self.work.faults.evaluation_reaches(self.env, ctx.len(), &a)
-                && infer_node(self.checked, ctx, &a)
-                    .is_ok_and(|ty| self.runs_when_applied(ctx, &ty))
+                && self
+                    .argument_type(ctx, &head, &args, i, depth, &a)
+                    .is_some_and(|ty| self.runs_when_applied(ctx, &ty))
             {
                 let at = ctx.len();
                 let opened = self.reduce(ctx, kept, &a);

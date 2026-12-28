@@ -1,5 +1,7 @@
-//! RT-NATIVE-TREE-MIRROR-MEMORY-GROWTH: what a function was built from is
-//! computed once in a native program, however often a call runs that function.
+//! RT-NATIVE-TREE-MIRROR-MEMORY-GROWTH and
+//! LANG-NATIVE-LET-VALUE-AROUND-A-FUNCTION-REPEATED: what a function was built
+//! from is computed once in a native program, however often a call runs that
+//! function.
 //!
 //! `keep` runs its predicate once for each element, and `copy` makes a list as
 //! long as the one it is given. A predicate that reads one copy costs words in
@@ -7,14 +9,18 @@
 //!
 //! **Promise classes.** That both lanes agree is a durable invariant
 //! (`spec/40-runtime/42-evaluation.md` §2). So are the bounds: they compare two
-//! runs of one program and pin no count.
+//! runs of one program and pin no count. So is the number of times a `let` in
+//! front of a function runs: it is worked out from three programs, not pinned as
+//! words.
 //!
 //! **MEASURED:** exit status and output in both lanes; the invocation words that
 //! a native run allocates, for a list and for one four times as long; the size
-//! of two built programs. **CLAIMED:** a value bound outside a function, or given
-//! to one that builds a function, is not computed again at each run. **GAP:** a
-//! constructor whose field computes is still copied, and nothing is said about a
-//! function that a declaration answers and that is not unfolded.
+//! of two built programs; the prepared bodies of two programs. **CLAIMED:** a
+//! value bound outside a function, in front of it, or given to one that builds a
+//! function, is not computed again at each run, and it still faults where the
+//! function never runs. **GAP:** a constructor whose field computes is still
+//! copied, and nothing is said about a function that a declaration answers and
+//! that is not unfolded.
 
 #![cfg(target_os = "linux")]
 
@@ -355,4 +361,163 @@ fn a_chain_of_nested_patterns_in_a_predicate_grows_by_a_constant() {
 #[test]
 fn a_chain_of_functions_used_twice_grows_by_a_constant() {
     grows_by_a_constant(|condition, inner| format!("twice ({condition}) ({inner})"));
+}
+
+/// The value stands in front of the function, inside the call's argument.
+const IN_FRONT: &str = "leave (keep (let c = copy xs in λx. first c x) xs)";
+
+/// Native code is made from the same bodies as if the program bound the value
+/// before the call, so it is computed there, for a list of any length.
+#[test]
+fn a_value_in_front_of_a_function_is_bound_before_the_call() {
+    let before = "leave (let c = copy xs in keep (λx. first c x) xs)";
+    assert_eq!(
+        prepared(&over_first(IN_FRONT)),
+        prepared(&over_first(before))
+    );
+}
+
+/// The function is the second argument here, and the first one gives its type:
+/// a part of it for `keep_any`, all of it for `held_any`. Native code cannot
+/// call a function of such a type yet, so `held_any` is prepared only.
+#[test]
+fn a_value_in_front_of_a_function_whose_type_another_argument_gives() {
+    let over_any = |call: &str| {
+        let functions = "
+fn keep_any (a : Type) (p : a → Bool) (xs : List a) : Int =
+  match xs {
+    Nil ↦ (0 : Int);
+    Cons x r ↦ match p x { True ↦ add_int (1 : Int) (keep_any a p r); False ↦ keep_any a p r }
+  }
+
+fn held_any (a : Type) (held : a) (run : a → UInt8 → Bool) (xs : List UInt8) : Int =
+  match xs {
+    Nil ↦ (0 : Int);
+    Cons x r ↦ match run held x { True ↦ uint8_to_int x; False ↦ held_any a held run r }
+  }
+
+proc work ";
+        prepared(&over_first(call).replace("\nproc work ", functions))
+    };
+    let calls = [
+        ("keep_any UInt8", "xs"),
+        ("held_any (UInt8 → Bool)", "(λp. λx. p x) xs"),
+    ];
+    for (call, rest) in calls {
+        let in_front = format!("leave ({call} (let c = copy xs in λx. first c x) {rest})");
+        let before = format!("leave (let c = copy xs in {call} (λx. first c x) {rest})");
+        assert_eq!(over_any(&in_front), over_any(&before), "{in_front}");
+    }
+}
+
+#[test]
+fn a_value_in_front_of_a_function() {
+    grows_with_the_list(IN_FRONT, half, false);
+}
+
+/// The value in front is a function too, built from a copy.
+#[test]
+fn a_function_in_front_of_a_function() {
+    grows_with_the_list(
+        "leave (keep (let p = first (copy xs) in λx. p x) xs)",
+        half,
+        false,
+    );
+}
+
+#[test]
+fn a_value_in_front_of_a_function_given_to_a_loop_that_performs() {
+    grows_with_the_list(
+        "host_bind AFull Int ExitCode (each (let c = copy xs in λx. first c x) xs (0 : Int)) (λn. leave n)",
+        half,
+        true,
+    );
+}
+
+/// `keep` with its predicate in the field of a constructor.
+fn over_held(body: &str) -> String {
+    let held = "
+data Held = Hold (UInt8 → Bool)
+
+fn keep_held (h : Held) (xs : List UInt8) : Int = match h { Hold p ↦ keep p xs }
+
+proc work ";
+    over_first(body).replace("\nproc work ", held)
+}
+
+#[test]
+fn a_value_in_front_of_a_function_in_a_constructor_field() {
+    let text = over_held("leave (keep_held (Hold (let c = copy xs in λx. first c x)) xs)");
+    let times = growth(&text, half, false);
+    assert!(times < LINEAR, "{times} times the words");
+}
+
+/// How often the value in front of the predicate runs, for a list of one element
+/// and of 80. `keep` runs the predicate once for each element, so the words of
+/// one copy are those that a predicate with a copy of its own takes more than
+/// one without, divided by the length.
+#[test]
+fn a_value_in_front_of_a_function_runs_once_for_one_element_and_for_80() {
+    let programs = [
+        "leave (keep (λx. first xs x) xs)",
+        "leave (keep (λx. first (copy xs) x) xs)",
+        IN_FRONT,
+    ]
+    .map(|body| Program::new(&over_first(body)));
+    for list in ["a".to_string(), letters(80)] {
+        let [none, each, in_front] = programs.each_ref().map(|program| {
+            let run = program.run(&list);
+            assert_eq!(run.status as usize, list.len().div_ceil(2));
+            run.words
+        });
+        let length = list.len() as u64;
+        assert!(each > none, "the words show a copy: {none}, {each}");
+        assert_eq!((each - none) % length, 0, "{none}, {each}");
+        let copy = (each - none) / length;
+        assert_eq!(in_front - none, copy, "{length} elements: words, one copy");
+    }
+}
+
+/// `keep`, given `predicate` behind a `let`, runs over the empty list, so the
+/// predicate never runs. The value of the `let` divides by the length of the
+/// program's argument less one. The program faults for one letter in both
+/// lanes, and ends with 7 for three.
+#[track_caller]
+fn faults_though_the_function_never_runs(keep: &str, predicate: &str) {
+    let divided = "div_int (100 : Int) (sub_int (count xs) (1 : Int))";
+    let argument = format!("(let c : Int = {divided} in {predicate})");
+    let kept = keep.replace("PREDICATE", &argument);
+    let program = Program::new(&over_held(&format!(
+        "leave (add_int (7 : Int) ({kept} (Nil UInt8)))"
+    )));
+    assert_eq!(program.run("abc").status, 7);
+    let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
+    interpreter.arg("run").arg(&program.source).arg("--");
+    let native = Command::new(program.directory.path().join("artifact/ken-starter"));
+    for (mut lane, code, fault) in [
+        (interpreter, 101, "_int has zero divisor"),
+        (native, 1, "ken native trap: "),
+    ] {
+        let run = lane.arg("a").output().unwrap();
+        let errors = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(code), "{kept}: {errors}");
+        assert!(errors.contains(fault), "{kept}: {errors}");
+    }
+}
+
+const READS: &str = "λx. leq_int c (uint8_to_int x)";
+
+#[test]
+fn a_value_that_can_fault_in_front_of_a_function() {
+    faults_though_the_function_never_runs("keep PREDICATE", READS);
+}
+
+#[test]
+fn a_value_that_can_fault_and_that_nothing_reads() {
+    faults_though_the_function_never_runs("keep PREDICATE", "λx. True");
+}
+
+#[test]
+fn a_value_that_can_fault_in_a_constructor_field() {
+    faults_though_the_function_never_runs("keep_held (Hold PREDICATE)", READS);
 }

@@ -518,6 +518,12 @@ response is `Unit`. A direct Console tree has the checked type
 `ITree ConsoleOp console_resp R`; the optional `IO R` package alias
 names that same type but does not replace either exact floor identity.
 
+`withStandardStream` (§38 §1.18) does not add a `ConsoleOp` case. Its host
+acquisition is an `FSOp` with label `FS`, but the checked bracket declares
+`visits [Console, FS]`: `Console` records access to a caller-supplied
+standard stream. A caller that uses the bracket must allow both labels;
+`visits [Console]` or `visits [FS]` alone is refused by §1.4.
+
 A host `ConsoleOp.Read` on standard input consumes no octet it does not
 return and may return fewer octets than requested even before end of input.
 

@@ -1,22 +1,30 @@
 # Ken-to-Ken static library contract — seed cases
 
 Format: `../README.md`.
-Spec: `spec/40-runtime/49-library-artifact-contract.md` §§1–7.3,
-at exact Spec child `4e11de0e8dbb43e03daeba75d1a84953795efcef`.
-Architect design ruling: `evt_5c692qvnre7wb`.
+Spec: Chapter 49 §§1–7.4 and Chapter 47 §1 at exact tip
+`07905719c872c5770be5e39e0c7ea685baa2c1ab`.
+Original Chapter 49 seed: Spec child `4e11de0e8dbb43e03daeba75d1a84953795efcef`;
+fixity amendment at `8d3a0e1e05892bb0b67d81879c7a72e72c8c8181`.
+Architect rulings: `evt_5c692qvnre7wb`, `evt_6tv2n9r6bnjnm`, and
+`evt_34w5wz2d3cph6`.
 
-Scope: §49 AC-1, all five §7.2 refusals, and AC-3's trust lanes. These
-are Stage 2 observations required by the Stage 1 contract. The companion
-is the distinct `KenNativeLibraryCompanion` v0 kind; these cases do not
-make §48 profile 1's executable native status `available`.
+Scope: §49 AC-1, the companion-pin, saved-export, archive-digest, and trust
+refusals from §7.2, AC-3's trust lanes, and fixity and version cases below.
+The version and `Float → Int` shape rows are covered by
+`seed-native-library-data-values.md`. These are Stage 2 observations
+required by the Stage 1 contract. The companion is
+`KenNativeLibraryCompanion` version 2 with library profile
+`ken-library-static-v1`; name scheme v1 and saved-export format v0 remain
+unchanged. These cases do not make §48 profile 1's executable native status
+`available`.
 
-## Evidence boundary
+## Original evidence boundary
 
-On assigned base `a8f3a7b2cc8afb0466281872607b3fa8267a3363`, library
+On original assigned base `a8f3a7b2cc8afb0466281872607b3fa8267a3363`, library
 emission exists, but the consumer admission and linking in §49 §6 are not
-implemented. Those behaviors are specified Stage 2 expectations, not run
-results. No tests, `ken check`, official conformance run, CI, publication,
-or landing is claimed.
+implemented. These are contract expectations, not run results. CV ran no
+tests or official conformance runner for this replay; no CI, publication, or
+landing is claimed.
 
 ## AC-1: separate compilation
 
@@ -24,8 +32,9 @@ or landing is claimed.
 
 - spec: §49 §§3, 4, 6, 7.1.
 - promise class: durable invariant.
-- given: L provides a valid v0 companion, its listed saved-export files,
-  and Linux static archive for the same bound target ABI, exporting
+- given: L provides a valid version-2 companion using
+  `ken-library-static-v1`, its listed saved-export files, and a Linux static
+  archive for the same bound target ABI, exporting
   `f : Int → Int` with meaning `f(x) = x + 1`. C is defined to return the
   result of calling the separately linked export `f` with its input
   (`C(x) = f(x)`); it does not compute `x + 1` locally. C's build request
@@ -59,7 +68,8 @@ or landing is claimed.
 
 Each refusal starts from a fresh fixture whose other §6 checks are valid.
 Expect refusal before linking in the class and step specified by §49 §7.2.
-Do not pin a diagnostic code, message, or span.
+The Float shape refusal is in `seed-native-library-data-values.md`. Do not pin
+an implementation-specific diagnostic code, message, or span.
 
 ### runtime/native-library/companion-pin-mismatch-refused
 
@@ -121,30 +131,14 @@ Do not pin a diagnostic code, message, or span.
 - evidence: specified by §49; Stage 2 behavior is not executed on this
   base.
 
-### runtime/native-library/unsupported-export-shape-refused
-
-- spec: §49 §§2.2, 4, 6, 7.2.
-- promise class: durable invariant.
-- given: supply an otherwise well-formed, pinned companion/archive pair
-  whose checked export closure re-admits but declares shape
-  `List Int → Int`. Keep all checks before step 4 valid; the companion
-  hash and C's independent pin match.
-- expect: refuse before linking at step 4 as `Unsupported export shape`.
-- why: profile v0 admits only public, closed, non-polymorphic,
-  non-dependent, effect-free functions with `Int` or `Bool` arguments
-  and result. This does not claim that a conforming provider emits the
-  unsupported declaration.
-- evidence: specified by §49; Stage 2 behavior is not executed on this
-  base.
-
 ## AC-3: trust report keeps evidence lanes separate
 
 ### runtime/native-library/trust-report-separates-lanes
 
 - spec: §49 §§6, 7.3.
 - promise class: durable invariant.
-- given: C consumes the valid L1 companion/archive pair from the AC-1
-  fixture and emits its trust report.
+- given: C consumes the valid version-2 companion/archive pair from the
+  AC-1 fixture and emits its trust report.
 - expect: the report distinguishes:
   - checked package facts: C's consumer-re-admitted saved closure and its
     audited assumption report;
@@ -162,11 +156,139 @@ Do not pin a diagnostic code, message, or span.
 - evidence: specified by §49; Stage 2 behavior is not executed on this
   base.
 
+## Fixity in version-2 companions
+
+The companion version is 2 and the library profile is
+`ken-library-static-v1`. The native-name scheme is v1 and the saved-export
+format remains v0. These cases are contract expectations, not reports of
+conformance execution.
+
+### runtime/native-library/library-operators-match-source-fixity
+
+- promise class: durable invariant.
+- spec: §49 §§2, 2.2, 6; §33 §6; §32 §6.
+- given: a library exports user operators declared `infixl`, `infixr`, and
+  `infix N`, plus one operator without a fixity declaration. The left- and
+  right-associative operators subtract `Int` operands and are each used in a
+  two-operator chain; use one `infix N` occurrence and a chain for the
+  undeclared operator. Compare each linked call with its single-graph source
+  build.
+- expect: linked and source builds agree on grouping and results. The
+  undeclared operator uses the default `infixl 9` fixity, so its chain is
+  left-associated.
+- why: a separately compiled export takes its grouping policy from the
+  companion; the default is based on the resolved identity with no declaration.
+
+### runtime/native-library/library-fixity-travels-through-alias-and-reexport
+
+- promise class: durable invariant.
+- spec: §49 §§2.2, 6; §33 §§3.2, 4.3, 6.
+- given: import one library operator through `import P as Q`. Import a
+  second library operator into a consumer-side module and re-export it. In the
+  consumer, use both in expressions whose grouping distinguishes their
+  declared fixities, and compare with source imports.
+- expect: both paths use the declaring operator's fixity and match the source
+  results; neither aliasing nor re-exporting restores a default fixity.
+- why: these are distinct routes to the same canonical operator identity,
+  which carries the declared fixity.
+
+### runtime/native-library/nonassociative-library-chain-refused
+
+- promise class: durable invariant.
+- spec: §49 §6; §33 §6; §32 §6.
+- given: declare a library operator with `infix N` and use it twice in one
+  unparenthesized chain. Build the corresponding source-import control.
+- expect: both builds refuse the chain with the same diagnostic text.
+- why: the library import must preserve the source operator's non-associative
+  grouping rule; do not pin a particular diagnostic string.
+
+### runtime/native-library/version-zero-companion-without-fixity-refused
+
+- promise class: normative compatibility vector.
+- spec: §49 §§2, 6.
+- given: supply a companion well-formed under the earlier version-0 schema,
+  without an export fixity field. Its `companion_hash` and the request's
+  independent pin match; keep the other old-version fields valid.
+- expect: refuse at step 1 as an invalid companion/profile. Do not infer a
+  default fixity or fall back to version 0.
+- why: version 0 has no export fixity slot and is not accepted by version 2.
+
+### runtime/native-library/version-zero-companion-with-fixity-refused
+
+- promise class: normative compatibility vector.
+- spec: §49 §§2, 2.2, 6.
+- given: supply a structurally well-formed version-0 envelope with a
+  syntactically valid fixity field, recomputed `companion_hash`, and matching
+  independent pin. Keep the old-version fields valid.
+- expect: refuse at step 1 as an invalid companion/profile; the added field
+  does not make version 0 admissible.
+- why: the version check is not bypassed by a field from a later format.
+
+### runtime/native-library/version-two-missing-fixity-refused
+
+- promise class: durable invariant.
+- spec: §49 §§2, 2.2, 6.
+- given: supply a version-2 companion with one export entry missing its
+  required fixity. Recompute its envelope hash and request pin for the
+  supplied fields; keep all other fields valid.
+- expect: refuse at step 1 as an invalid required field.
+- why: every version-2 export entry carries a fixity, including entries whose
+  source declaration uses the default.
+
+### runtime/native-library/fixity-precedence-out-of-range-refused
+
+- promise class: durable invariant.
+- spec: §49 §§2.2, 6.
+- given: supply a version-2 companion with a numeric precedence of 10 in one
+  export's fixity field. Recompute the companion hash and matching request
+  pin; keep other fields valid.
+- expect: refuse at step 1 as an invalid field.
+- why: only precedence values 0 through 9 are valid in the companion.
+
+### runtime/native-library/fixity-association-out-of-range-refused
+
+- promise class: durable invariant.
+- spec: §49 §§2.2, 6.
+- given: supply a version-2 companion whose export fixity word is `infixx`.
+  Recompute the companion hash and matching request pin; keep other fields
+  valid.
+- expect: refuse at step 1 as an invalid field.
+- why: the companion admits only `infixl`, `infixr`, or `infix`.
+
+### runtime/native-library/fixity-change-under-old-pin-refused
+
+- promise class: durable invariant.
+- spec: §49 §§2.2, 6.
+- given: start from an accepted version-2 companion and its matching pin.
+  Change one valid export fixity, recompute the companion hash, but retain
+  the old request pin. Keep the archive and saved exports unchanged.
+- expect: refuse at step 2 as a companion mismatch.
+- why: fixity is in the pinned envelope; the old pin does not authorize the
+  changed declaration.
+
+### runtime/native-library/fixity-change-under-new-pin-is-used
+
+- promise class: durable invariant.
+- spec: §49 §§2.2, 6; §33 §6.
+- given: start from an accepted version-2 fixture with a library operator.
+  Change its valid companion fixity, recompute the companion hash, and supply
+  a matching new request pin. Keep the archive, saved exports, profile, and
+  native name unchanged. Use a consumer expression whose result differs
+  between the old and new fixities.
+- expect: the changed companion is accepted, and grouping follows the new
+  fixity field even though the archive and saved export are unchanged.
+- why: this positive control shows that the consumer uses the pinned
+  companion value rather than deriving fixity from the source or export.
+
 ## Provenance
 
 Clean-room result: first-party provenance is the frame
 `/workspaces/ken/tmp/stw-frames982.FtSv/SPEC-LIBRARY-IMPORT-ONE-PIN.md`,
-Chapter 49 at exact Spec tip `4e11de0e8dbb43e03daeba75d1a84953795efcef`,
-Architect ruling `evt_5c692qvnre7wb`, and the assigned base
-`a8f3a7b2cc8afb0466281872607b3fa8267a3363`. No external references,
+Chapter 49 at original Spec tip `4e11de0e8dbb43e03daeba75d1a84953795efcef`,
+Architect ruling `evt_5c692qvnre7wb`, and assigned base
+`a8f3a7b2cc8afb0466281872607b3fa8267a3363`. The fixity amendment is
+grounded in ruling `evt_6tv2n9r6bnjnm` and exact text
+`8d3a0e1e05892bb0b67d81879c7a72e72c8c8181`. The data-values update is
+grounded in ruling `evt_34w5wz2d3cph6` and exact text
+`07905719c872c5770be5e39e0c7ea685baa2c1ab`. No external references,
 `local/refs`, or copyleft material were consulted.

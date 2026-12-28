@@ -612,12 +612,15 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::FsAppendFile
         | ken_host::HostOpV1::FsMetadata
         | ken_host::HostOpV1::FsReadLink
+        | ken_host::HostOpV1::FsOpenStandardStream
         | ken_host::HostOpV1::FsOpenDirectory
         | ken_host::HostOpV1::FsReadDirectoryBatch
         | ken_host::HostOpV1::FsCreateDirectory
         | ken_host::HostOpV1::FsRemoveFile
         | ken_host::HostOpV1::FsRemoveDirectory
         | ken_host::HostOpV1::FsRename
+        | ken_host::HostOpV1::FsCreateSymbolicLink
+        | ken_host::HostOpV1::FsCreateHardLink
         | ken_host::HostOpV1::FsChangeMode
         | ken_host::HostOpV1::FsOpen
         | ken_host::HostOpV1::FsHandleMetadata
@@ -739,12 +742,15 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::FsAppendFile => "FsAppendFile",
         ken_host::HostOpV1::FsMetadata => "FsMetadata",
         ken_host::HostOpV1::FsReadLink => "FsReadLink",
+        ken_host::HostOpV1::FsOpenStandardStream => "FsOpenStandardStream",
         ken_host::HostOpV1::FsOpenDirectory => "FsOpenDirectory",
         ken_host::HostOpV1::FsReadDirectoryBatch => "FsReadDirectoryBatch",
         ken_host::HostOpV1::FsCreateDirectory => "FsCreateDirectory",
         ken_host::HostOpV1::FsRemoveFile => "FsRemoveFile",
         ken_host::HostOpV1::FsRemoveDirectory => "FsRemoveDirectory",
         ken_host::HostOpV1::FsRename => "FsRename",
+        ken_host::HostOpV1::FsCreateSymbolicLink => "FsCreateSymbolicLink",
+        ken_host::HostOpV1::FsCreateHardLink => "FsCreateHardLink",
         ken_host::HostOpV1::FsChangeMode => "FsChangeMode",
         ken_host::HostOpV1::FsOpen => "FsOpen",
         ken_host::HostOpV1::FsHandleMetadata => "FsHandleMetadata",
@@ -1037,6 +1043,12 @@ pub fn serialize_export(export: &BehavioralExport) -> serde_json::Value {
     try_serialize_export(export).expect("BehavioralExport contains an invalid resource schema")
 }
 
+/// The operations that give a program an `FsHandle`.
+const FS_HANDLE_ACQUIRED_AT: [ken_host::HostOpV1; 2] = [
+    ken_host::HostOpV1::FsOpen,
+    ken_host::HostOpV1::FsOpenStandardStream,
+];
+
 const FS_HANDLE_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 4] = [
     ResourceLifetimeBindingPoint {
         operation: ken_host::HostOpV1::FsHandleMetadata,
@@ -1245,7 +1257,7 @@ fn validate_resource_use_acquisitions(alphabet: &BTreeSet<String>) -> Result<(),
         }
     }
 
-    if !alphabet_contains_host_op(alphabet, ken_host::HostOpV1::FsOpen) {
+    if first_reachable_operation(alphabet, &FS_HANDLE_ACQUIRED_AT).is_none() {
         if let Some(operation) = first_reachable_operation(
             alphabet,
             &[
@@ -1398,7 +1410,7 @@ fn project_resource_lifetime_obligation(
 ) -> Result<Option<ResourceLifetimeObligation>, ExportError> {
     validate_resource_use_acquisitions(alphabet)?;
 
-    if alphabet_contains_host_op(alphabet, ken_host::HostOpV1::FsOpen)
+    if first_reachable_operation(alphabet, &FS_HANDLE_ACQUIRED_AT).is_some()
         || alphabet_contains_host_op(alphabet, ken_host::HostOpV1::BufferAllocate)
         || alphabet_contains_host_op(alphabet, ken_host::HostOpV1::MappingAllocate)
         || alphabet_contains_host_op(alphabet, ken_host::HostOpV1::ProcessPlanOpen)
@@ -1433,11 +1445,14 @@ fn project_resource_lifetime_obligation_body(
     };
 
     let mut plans = Vec::new();
-    if alphabet_contains_host_op(alphabet, ken_host::HostOpV1::FsOpen) {
+    for operation in FS_HANDLE_ACQUIRED_AT {
+        if !alphabet_contains_host_op(alphabet, operation) {
+            continue;
+        }
         plans.push(ResourceLifetimePlan {
             resource_kind: ken_host::ResourceKindV1::FsHandle,
             bind_at: ResourceLifetimeBindingPoint {
-                operation: ken_host::HostOpV1::FsOpen,
+                operation,
                 role: ken_host::ResourceBindingRole::Target,
             },
             require_same_at: reachable(&FS_HANDLE_REQUIRE_SAME_AT),
@@ -1519,7 +1534,7 @@ fn validate_resource_lifetime_selection(
 ) -> Result<(), ExportError> {
     validate_resource_use_acquisitions(alphabet)?;
     let has_buffer = alphabet_contains_host_op(alphabet, ken_host::HostOpV1::BufferAllocate);
-    let has_file = alphabet_contains_host_op(alphabet, ken_host::HostOpV1::FsOpen);
+    let has_file = first_reachable_operation(alphabet, &FS_HANDLE_ACQUIRED_AT).is_some();
     let has_mapping = alphabet_contains_host_op(alphabet, ken_host::HostOpV1::MappingAllocate);
     let has_process = [ken_host::HostOpV1::ProcessPlanOpen, ken_host::HostOpV1::ProcessSpawn,
         ken_host::HostOpV1::ProcessTakePipe].into_iter()
@@ -1618,7 +1633,9 @@ fn validate_resource_lifetime_obligation(
                 && first_reachable_operation(alphabet, &[ken_host::HostOpV1::NetAccept,
                     ken_host::HostOpV1::NetAcceptNonblocking]).is_some())
             || (resource_kind == ken_host::ResourceKindV1::SocketListener
-                && alphabet_contains_host_op(alphabet, ken_host::HostOpV1::NetListenReusable)))
+                && alphabet_contains_host_op(alphabet, ken_host::HostOpV1::NetListenReusable))
+            || (resource_kind == ken_host::ResourceKindV1::FsHandle
+                && first_reachable_operation(alphabet, &FS_HANDLE_ACQUIRED_AT).is_some()))
             && !value
                 .plans
                 .iter()
@@ -1887,6 +1904,53 @@ mod resource_lifetime_hash_tests {
                 binding(ken_host::HostOpV1::ResourceRelease, ken_host::ResourceBindingRole::Target),
             ]
         );
+    }
+
+    /// Promise class: durable invariant (`71 §2.3`).
+    ///
+    /// MEASURED: the file plans of a program that holds only a standard stream, of
+    /// one that also opens a path, and the refusal of a use that has neither origin.
+    /// CLAIMED: each operation that gives an `FsHandle` has a plan bound at it, in
+    /// the order `FsOpen`, `FsOpenStandardStream`, before the buffer's, and both use
+    /// the same operations on the file. THE GAP: the alphabets are written here; a
+    /// checked program's own is tested through `native-build`.
+    #[test]
+    fn a_held_standard_stream_is_an_origin_of_a_file_handle() {
+        use ken_host::{HostOpV1 as Op, ResourceBindingRole as Role, ResourceKindV1 as Kind};
+        let alphabet = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|name| name.to_string()).collect()
+        };
+        let origins = |alphabet: &BTreeSet<String>| {
+            let value = project_resource_lifetime_obligation(alphabet).unwrap().unwrap();
+            validate_resource_lifetime_selection(Some(&value), alphabet).unwrap();
+            value
+                .plans
+                .iter()
+                .map(|plan| (plan.resource_kind, plan.bind_at.operation, plan.bind_at.role))
+                .collect::<Vec<_>>()
+        };
+        let used = ["FsHandleMetadata", "FsReadAt", "BufferAllocate", "ResourceRelease"];
+        let held = alphabet(&[&used[..], &["FsOpenStandardStream"]].concat());
+        let buffer = (Kind::Buffer, Op::BufferAllocate, Role::Target);
+        let stream = (Kind::FsHandle, Op::FsOpenStandardStream, Role::Target);
+        assert_eq!(origins(&held), [stream, buffer]);
+        let both = alphabet(&[&used[..], &["FsOpen", "FsOpenStandardStream"]].concat());
+        let opened = (Kind::FsHandle, Op::FsOpen, Role::Target);
+        assert_eq!(origins(&both), [opened, stream, buffer]);
+        let body = project_resource_lifetime_obligation_body(&both);
+        let [of_path, of_stream, _] = &body.plans[..] else {
+            panic!("three plans")
+        };
+        assert!(!of_path.require_same_at.is_empty());
+        assert_eq!(of_path.require_same_at, of_stream.require_same_at);
+        assert!(validate_resource_lifetime_selection(None, &held).is_err());
+        assert!(matches!(
+            project_resource_lifetime_obligation(&alphabet(&used)),
+            Err(ExportError::ResourceLifetimeUseWithoutAcquire {
+                resource_kind: Kind::FsHandle,
+                operation: Op::FsHandleMetadata,
+            })
+        ));
     }
 
     #[test]
@@ -2491,6 +2555,11 @@ proc second (_value : Unit)
             (ken_host::HostOpV1::FsReadDirectoryBatch, 0x0316, "FsReadDirectoryBatch"),
             (ken_host::HostOpV1::FsReadLink, 0x0317, "FsReadLink"),
             (
+                ken_host::HostOpV1::FsOpenStandardStream,
+                0x0318,
+                "FsOpenStandardStream",
+            ),
+            (
                 ken_host::HostOpV1::FsCreateDirectory,
                 0x0306,
                 "FsCreateDirectory",
@@ -2502,6 +2571,16 @@ proc second (_value : Unit)
                 "FsRemoveDirectory",
             ),
             (ken_host::HostOpV1::FsRename, 0x0309, "FsRename"),
+            (
+                ken_host::HostOpV1::FsCreateSymbolicLink,
+                0x0319,
+                "FsCreateSymbolicLink",
+            ),
+            (
+                ken_host::HostOpV1::FsCreateHardLink,
+                0x031a,
+                "FsCreateHardLink",
+            ),
             (ken_host::HostOpV1::FsChangeMode, 0x030a, "FsChangeMode"),
             (ken_host::HostOpV1::FsOpen, 0x030b, "FsOpen"),
             (

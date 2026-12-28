@@ -3877,9 +3877,10 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         // The seat's operand 0 — the path the caller passed.
         children: &[N::SiteOperand(0)],
     };
-    const SOME_RECURSIVE_SITE_PATH: SynthesizedAggregateNode = N::Fixed {
+    const SOME_SECOND_SITE_PATH: SynthesizedAggregateNode = N::Fixed {
         role: R::OptionSome,
-        // RemoveDirectory carries recursive at operand 0 and path at operand 1.
+        // The first operand is the flag of a directory removal, or the text of a
+        // symbolic link; the path is the second.
         children: &[N::SiteOperand(1)],
     };
     /// `FileError(FileOperation*, Option::Some(<site path>), IOError)`.
@@ -3925,7 +3926,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
     ];
     const REMOVE_DIRECTORY_ERROR_CHILDREN: &[SynthesizedAggregateNode] = &[
         N::nullary(R::FileOperationRemoveDirectory),
-        SOME_RECURSIVE_SITE_PATH,
+        SOME_SECOND_SITE_PATH,
         IO_ERRORS,
     ];
     const CHANGE_MODE_ERROR_CHILDREN: &[SynthesizedAggregateNode] = &[
@@ -3935,6 +3936,16 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
     ];
     const READ_LINK_ERROR_CHILDREN: &[SynthesizedAggregateNode] = &[
         N::nullary(R::FileOperationReadLink),
+        SOME_SITE_PATH,
+        IO_ERRORS,
+    ];
+    const CREATE_SYMBOLIC_LINK_ERROR_CHILDREN: &[SynthesizedAggregateNode] = &[
+        N::nullary(R::FileOperationCreateSymbolicLink),
+        SOME_SECOND_SITE_PATH,
+        IO_ERRORS,
+    ];
+    const CREATE_HARD_LINK_ERROR_CHILDREN: &[SynthesizedAggregateNode] = &[
+        N::nullary(R::FileOperationCreateHardLink),
         SOME_SITE_PATH,
         IO_ERRORS,
     ];
@@ -3981,6 +3992,14 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
     const READ_LINK_ERROR: SynthesizedAggregateNode = N::Fixed {
         role: R::FileError,
         children: READ_LINK_ERROR_CHILDREN,
+    };
+    const CREATE_SYMBOLIC_LINK_ERROR: SynthesizedAggregateNode = N::Fixed {
+        role: R::FileError,
+        children: CREATE_SYMBOLIC_LINK_ERROR_CHILDREN,
+    };
+    const CREATE_HARD_LINK_ERROR: SynthesizedAggregateNode = N::Fixed {
+        role: R::FileError,
+        children: CREATE_HARD_LINK_ERROR_CHILDREN,
     };
 
     /// The `FsReadAt` success value: `ReadEof` or `ReadSome(span, transferred)`.
@@ -4296,7 +4315,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::ClockWallNow => (N::Absent, INSTANT),
         Op::ClockMonotonicNow => (N::Absent, MONOTONIC_INSTANT),
         Op::ClockSleepUntil => (N::Absent, UNIT),
-        Op::EntropyRandomBytes => (IO_ERRORS, N::Absent),
+        Op::EntropyRandomBytes | Op::FsOpenStandardStream => (IO_ERRORS, N::Absent),
         Op::SystemNames => (IO_ERRORS, SYSTEM_NAMES),
         Op::SystemProcessors => (IO_ERRORS, SYSTEM_PROCESSORS),
         Op::SystemIdentity => (IO_ERRORS, PROCESS_IDENTITY),
@@ -4317,6 +4336,8 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::FsRemoveFile => (REMOVE_FILE_ERROR, UNIT),
         Op::FsRemoveDirectory => (REMOVE_DIRECTORY_ERROR, UNIT),
         Op::FsRename => (RENAME_ERROR, UNIT),
+        Op::FsCreateSymbolicLink => (CREATE_SYMBOLIC_LINK_ERROR, UNIT),
+        Op::FsCreateHardLink => (CREATE_HARD_LINK_ERROR, UNIT),
         Op::FsChangeMode => (CHANGE_MODE_ERROR, UNIT),
         Op::BufferAllocate | Op::BufferFreeze | Op::MappingAllocate | Op::MappingReadView
         | Op::MappingAcquireFile => {
@@ -14601,7 +14622,22 @@ mod tests {
             ),
             (Op::FsReadFile, file_error(R::FileOperationRead)),
             (Op::FsOpen, file_error(R::FileOperationRead)),
+            (Op::FsOpenStandardStream, console_error()),
             (Op::FsReadLink, file_error(R::FileOperationReadLink)),
+            (
+                Op::FsCreateSymbolicLink,
+                file_error(R::FileOperationCreateSymbolicLink)
+                    .into_iter()
+                    .chain(unit())
+                    .collect(),
+            ),
+            (
+                Op::FsCreateHardLink,
+                file_error(R::FileOperationCreateHardLink)
+                    .into_iter()
+                    .chain(unit())
+                    .collect(),
+            ),
             // The `Unit` row is the emitter's `else` branch, which the flat
             // use table this tree replaced had missed.
             (
@@ -15505,6 +15541,7 @@ mod tests {
             Op::ClockWallNow,
             Op::FsReadFile,
             Op::FsOpen,
+            Op::FsOpenStandardStream,
             Op::FsWriteFile,
             Op::FsAppendFile,
             Op::FsMetadata,
@@ -15516,6 +15553,8 @@ mod tests {
             Op::FsRemoveDirectory,
             Op::FsRename,
             Op::FsChangeMode,
+            Op::FsCreateSymbolicLink,
+            Op::FsCreateHardLink,
             Op::BufferAllocate,
             Op::BufferFreeze,
             Op::FsHandleMetadata,

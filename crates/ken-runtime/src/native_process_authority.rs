@@ -579,7 +579,10 @@ pub fn native_authority_for_program(
         .as_ref()
         .ok_or(NativeAuthorityError::MissingRoleRecord)?;
     validate_role_record(record, program)?;
-    Ok(native_process_symbols_from_record(record))
+    Ok(NativeProcessSymbols {
+        constructor_digests: program.erased_core.metadata.constructor_digests.clone(),
+        ..native_process_symbols_from_record(record)
+    })
 }
 
 /// Check the decoded record against itself and against the package.
@@ -649,6 +652,7 @@ fn native_process_symbols_from_record(
 ) -> NativeProcessSymbols {
     let spine = &record.spine;
     NativeProcessSymbols {
+        constructor_digests: None,
         process_input: record.process_input.clone(),
         list_nil: record.list_nil.clone(),
         list_cons: record.list_cons.clone(),
@@ -756,6 +760,8 @@ fn native_process_symbols_from_record(
         system_names: spine.system_names.clone(),
         system_processors: spine.system_processors.clone(),
         process_identity: spine.process_identity.clone(),
+        file_operation_create_symbolic_link: spine.file_operation_create_symbolic_link.clone(),
+        file_operation_create_hard_link: spine.file_operation_create_hard_link.clone(),
     }
 }
 

@@ -32,8 +32,12 @@ hole or a `Proj2` proof. A λ or `let` binder with Ω-classified domain has
 no runtime slot; an application argument is erased when the **checked
 function Π domain** is Ω, never because its own spelling resembles `refl`.
 This includes an Ω motive premise (`λ e` in an unindexed match method)
-and its argument. A subset `Σ(x:A).φ x` with `φ x : Ω` erases `Pair(v,π)` to the
-relevant carrier `v` and makes `Proj1` runtime identity. A relevant Σ
+and its argument. In native code a proof argument of a constructor is not
+evaluated either, but its field keeps its slot, which holds the immediate
+`False` and is never read. A pair whose first part is a proof and whose second
+part is not keeps only the field `second`. A subset `Σ(x:A).φ x` with
+`φ x : Ω` erases `Pair(v,π)` to the relevant carrier `v` and makes `Proj1`
+runtime identity. A relevant Σ
 whose second component is not at Ω retains its runtime pair. Erasure can
 change intermediate proof shells and binders, but not the **observable
 relevant** representation, branch choice, trap/effect behavior,
@@ -50,8 +54,9 @@ checked binder context and classifies its sort by kernel weak-head
 normalization; neither native erasure nor the interpreter guesses from
 bytes or syntax. The plan is a semantic-hash input, structurally validated
 for ids in range and node tags matching binder/Σ categories (`46 §4`),
-and then consumed by erasure. Native lowering drops erased arguments and
-binder slots and collapses marked pairs/projections. The interpreter uses
+and then consumed by erasure. Native lowering drops erased function arguments
+and binder slots, keeps the slot of an erased constructor field,
+and collapses marked pairs/projections. The interpreter uses
 the **same classification function** on its `GlobalEnv`, replacing erased
 subterms by canonical `tt` before value-only evaluation and retaining
 erased binders with `tt` in their slots (`42 §3.2`). A selected declaration

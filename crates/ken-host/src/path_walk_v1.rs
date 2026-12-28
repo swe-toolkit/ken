@@ -44,7 +44,8 @@ pub enum LeafSuffixV1 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LastLinkV1 {
     /// The operation acts on the entry in its directory: create-new,
-    /// create-directory, remove and rename. It never follows.
+    /// create-directory, the two that make a link, remove and rename. It never
+    /// follows.
     Entry,
     /// `change_entry_mode`: it holds the entry itself and never follows.
     HoldEntry,

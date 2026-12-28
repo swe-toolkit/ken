@@ -6134,11 +6134,9 @@ impl LoweringOperand {
 /// would multiply the classification instead of sharing it.
 ///
 /// This is deliberately **not** the environment form. An operand list has no
-/// binding to classify, so there is nothing here to fail closed on; a lexical
-/// environment goes through [`specialized_bindings_at`] instead, which crosses
-/// the binding authority first. The two are named apart so that passing an
-/// environment to the operand form is a type error rather than a silent
-/// bypass of the value-producing rule.
+/// binding to classify, so there is nothing here to fail closed on. An
+/// environment is handed on binding by binding and never read as a list of
+/// templates.
 fn specialized_operands_at(
     operands: &[LoweringOperand],
     edge: &'static str,
@@ -6976,31 +6974,6 @@ impl Lowering<'_> {
     fn require_complete_static_worker_disposition(&self) -> Result<(), CraneliftBackendError> {
         self.static_worker_fields.close()
     }
-}
-
-/// [`specialized_operands_at`] for a **lexical environment** rather than a bare
-/// operand list.
-///
-/// The two are deliberately distinct functions. This one crosses the binding
-/// authority first, so a [`LoweringEnvironmentBinding::StaticWorker`] fails
-/// closed before any template is read; [`specialized_operands_at`] takes an operand
-/// list -- a constructor's arguments, a closure's captures, a primitive's
-/// operands -- which is not an environment and has no binding to classify.
-/// Collapsing them would put a value-producing read on a surface that has no
-/// binding to reject.
-fn specialized_bindings_at(
-    env: &[LoweringEnvironmentBinding],
-    edge: &'static str,
-) -> Result<Vec<Lowered>, CraneliftBackendError> {
-    env.iter()
-        .map(|binding| {
-            #[cfg(test)]
-            record_d2k_owner_event(D2kOwnerEvent::ValueAtCaller {
-                site: "mod.rs environment values (forwards its caller's edge)",
-            });
-            binding.value_at(edge)?.specialized_ref_at(edge).cloned()
-        })
-        .collect()
 }
 
 /// ⭐ **THE ONE WAY A LOWERING ENVIRONMENT IS BUILT** — freshly bound
@@ -9748,14 +9721,12 @@ impl<'a> Lowering<'a> {
         })
     }
 
-    /// ⭐ **THE ONE SIGNEDNESS VIEW over `pack_identity`'s `u64`.**
+    /// **The one signedness view over the number of a constructor or a field.**
     ///
-    /// The planner's `pack_identity` is *"the ONE injective encoding"* and it
-    /// yields a `u64`; Cranelift's `iconst` takes an `i64`. ⛔ This bit-preserving
-    /// reinterpretation is a **view over that one encoding, never a sibling
-    /// beside it** — a second packing spelled at a call site is precisely how
-    /// `D2`'s single authority would be undone at the bridge rather than at the
-    /// source.
+    /// The planner's `name_numbers` is the one maker of these numbers and it yields a
+    /// `u64`; Cranelift's `iconst` takes an `i64`. The top bit is clear, so both hold
+    /// the same number. A second derivation spelled at a call site is how `D2`'s
+    /// single authority would be undone at the bridge rather than at the source.
     ///
     /// ⚠ It is deliberately spelled once, so there is exactly one `as i64` to
     /// review and exactly one to get wrong.

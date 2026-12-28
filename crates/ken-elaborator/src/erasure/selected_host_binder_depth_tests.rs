@@ -207,6 +207,8 @@ fn selected_host_fixture() -> SelectedHostFixture {
         system_names: unused.clone(),
         system_processors: unused.clone(),
         process_identity: unused.clone(),
+        file_operation_create_symbolic_link: unused.clone(),
+        file_operation_create_hard_link: unused.clone(),
         process_take_pipe_write_constructor: unused.clone(),
         bracket_finalizer_constructor: None,
         operations,

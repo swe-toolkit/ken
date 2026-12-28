@@ -19,7 +19,8 @@ import Capability.System.Resource
     ResourceBracketBodyAndReleaseError,
     resourceMetadata,
     withBuffer,
-    withResource)
+    withResource,
+    withStandardStream)
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
@@ -214,10 +215,30 @@ proc opened
         Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 25)
       })
 
+proc described (file : File) : HostIO AFull Body visits [FS] =
+  checked FileMetadata (resourceMetadata AFull file) (28 : UInt8) (λ_. passed)
+
+-- Standard input, held as the file that it stands for.
+proc input_held : HostIO AFull ExitCode visits [Console, FS] =
+  host_bind
+    AFull
+    (Result IOError Bracket)
+    ExitCode
+    (withStandardStream AFull UInt8 Unit ConsoleStream.Stdin described)
+    (λended.
+      match ended {
+        Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+        Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
+        Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 29);
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+          host_pure AFull ExitCode (ExitCode.Failure 29);
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 30)
+      })
+
 proc main
       (_input : ProcessInput) (caps : ProgramCaps AFull)
     : HostIO AFull ExitCode
-    visits [FS] =
+    visits [Console, FS] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       opened
@@ -237,7 +258,7 @@ proc main
                 (withDirectory AFull UInt8 Unit cap (t ".") listed)
                 (λended.
                   match ended {
-                    Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+                    Ok (ResourceBracketOk _) ↦ input_held;
                     Ok (ResourceBracketBodyError code) ↦
                       host_pure AFull ExitCode (ExitCode.Failure code);
                     Ok (ResourceBracketReleaseError _) ↦

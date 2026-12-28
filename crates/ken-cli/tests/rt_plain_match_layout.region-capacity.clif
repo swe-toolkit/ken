@@ -1,5 +1,5 @@
-=== funcid49
-function u2:49(i64, i64) -> i64 system_v {
+=== funcid50
+function u2:50(i64, i64) -> i64 system_v {
     ss0 = explicit_slot 8, align = 8
     ss1 = explicit_slot 8, align = 8
     ss2 = explicit_slot 48, align = 8
@@ -60,46 +60,46 @@ function u2:49(i64, i64) -> i64 system_v {
     sig37 = (i64, i64) -> i64 system_v
     sig38 = (i64, i64) -> i64 system_v
     sig39 = (i64, i64) -> i64 system_v
-    fn0 = u0:40 sig0
-    fn1 = u0:41 sig1
-    fn2 = u0:42 sig2
-    fn3 = u0:43 sig3
-    fn4 = u0:44 sig4
-    fn5 = u0:46 sig5
-    fn6 = u0:47 sig6
-    fn7 = u0:48 sig7
-    fn8 = colocated u0:5 sig8
-    fn9 = colocated u0:6 sig9
-    fn10 = colocated u0:4 sig10
-    fn11 = colocated u0:7 sig11
-    fn12 = colocated u0:8 sig12
-    fn13 = colocated u0:9 sig13
+    fn0 = u0:41 sig0
+    fn1 = u0:42 sig1
+    fn2 = u0:43 sig2
+    fn3 = u0:44 sig3
+    fn4 = u0:45 sig4
+    fn5 = u0:47 sig5
+    fn6 = u0:48 sig6
+    fn7 = u0:49 sig7
+    fn8 = colocated u0:6 sig8
+    fn9 = colocated u0:7 sig9
+    fn10 = colocated u0:5 sig10
+    fn11 = colocated u0:8 sig11
+    fn12 = colocated u0:9 sig12
+    fn13 = colocated u0:10 sig13
     fn14 = colocated u0:3 sig14
-    fn15 = colocated u0:11 sig15
-    fn16 = colocated u0:15 sig16
-    fn17 = colocated u0:16 sig17
-    fn18 = colocated u0:17 sig18
-    fn19 = colocated u0:18 sig19
-    fn20 = colocated u0:14 sig20
-    fn21 = colocated u0:19 sig21
-    fn22 = colocated u0:20 sig22
-    fn23 = colocated u0:23 sig23
-    fn24 = colocated u0:24 sig24
-    fn25 = colocated u0:25 sig25
-    fn26 = colocated u0:26 sig26
-    fn27 = colocated u0:27 sig27
-    fn28 = colocated u0:21 sig28
-    fn29 = colocated u0:28 sig29
-    fn30 = colocated u0:32 sig30
-    fn31 = colocated u0:33 sig31
-    fn32 = colocated u0:30 sig32
-    fn33 = colocated u0:31 sig33
-    fn34 = colocated u0:29 sig34
-    fn35 = colocated u0:38 sig35
-    fn36 = colocated u0:39 sig36
-    fn37 = colocated u0:50 sig37
-    fn38 = colocated u0:49 sig38
-    fn39 = colocated u0:50 sig39
+    fn15 = colocated u0:12 sig15
+    fn16 = colocated u0:16 sig16
+    fn17 = colocated u0:17 sig17
+    fn18 = colocated u0:18 sig18
+    fn19 = colocated u0:19 sig19
+    fn20 = colocated u0:15 sig20
+    fn21 = colocated u0:20 sig21
+    fn22 = colocated u0:21 sig22
+    fn23 = colocated u0:24 sig23
+    fn24 = colocated u0:25 sig24
+    fn25 = colocated u0:26 sig25
+    fn26 = colocated u0:27 sig26
+    fn27 = colocated u0:28 sig27
+    fn28 = colocated u0:22 sig28
+    fn29 = colocated u0:29 sig29
+    fn30 = colocated u0:33 sig30
+    fn31 = colocated u0:34 sig31
+    fn32 = colocated u0:31 sig32
+    fn33 = colocated u0:32 sig33
+    fn34 = colocated u0:30 sig34
+    fn35 = colocated u0:39 sig35
+    fn36 = colocated u0:40 sig36
+    fn37 = colocated u0:51 sig37
+    fn38 = colocated u0:50 sig38
+    fn39 = colocated u0:51 sig39
 
 block0(v0: i64, v1: i64):
     v2 = load.i64 notrap aligned v0
@@ -210,8 +210,8 @@ block19:
 
 block16:
     v48 = stack_load.i64 ss4
-    v49 = iconst.i64 48
-    v50 = call fn24(v7, v48, v49)  ; v49 = 48
+    v49 = iconst.i64 0x6e78_aaee_32e8_c01c
+    v50 = call fn24(v7, v48, v49)  ; v49 = 0x6e78_aaee_32e8_c01c
     v51 = icmp_imm eq v50, 0
     brif v51, block21, block22
 
@@ -327,8 +327,8 @@ block43:
 
 block42:
     v96 = stack_load.i64 ss8
-    v97 = iconst.i64 0x0f59_0000_0020
-    v98 = icmp eq v96, v97  ; v97 = 0x0f59_0000_0020
+    v97 = iconst.i64 0x60bc_a29b_9a8a_301e
+    v98 = icmp eq v96, v97  ; v97 = 0x60bc_a29b_9a8a_301e
     brif v98, block39, block36(v82)
 
 block39:
@@ -426,8 +426,8 @@ block62:
 
 block61:
     v136 = stack_load.i64 ss14
-    v137 = iconst.i64 0x0083_0000_0027
-    v138 = icmp.i64 eq v131, v137  ; v137 = 0x0083_0000_0027
+    v137 = iconst.i64 0x05bc_7ca4_15b5_2f71
+    v138 = icmp.i64 eq v131, v137  ; v137 = 0x05bc_7ca4_15b5_2f71
     brif v138, block63, block64
 
 block63:
@@ -443,8 +443,8 @@ block65:
     jump block52(v141)  ; v141 = 0
 
 block64:
-    v142 = iconst.i64 0x005d_0000_0027
-    v143 = icmp.i64 eq v131, v142  ; v142 = 0x005d_0000_0027
+    v142 = iconst.i64 0x4480_ebf7_b6a2_a5d6
+    v143 = icmp.i64 eq v131, v142  ; v142 = 0x4480_ebf7_b6a2_a5d6
     v144 = icmp_imm eq v143, 1
     brif v144, block67, block68
 
@@ -544,8 +544,8 @@ block52(v113: i64):
     return v185  ; v185 = 0
 }
 
-=== funcid50
-function u2:50(i64, i64) -> i64 system_v {
+=== funcid51
+function u2:51(i64, i64) -> i64 system_v {
     ss0 = explicit_slot 8, align = 8
     ss1 = explicit_slot 8, align = 8
     ss2 = explicit_slot 8, align = 8
@@ -622,45 +622,45 @@ function u2:50(i64, i64) -> i64 system_v {
     sig36 = (i64, i64, i64) -> i64 system_v
     sig37 = (i64, i64) -> i64 system_v
     sig38 = (i64, i64) -> i64 system_v
-    fn0 = u0:40 sig0
-    fn1 = u0:41 sig1
-    fn2 = u0:42 sig2
-    fn3 = u0:43 sig3
-    fn4 = u0:44 sig4
-    fn5 = u0:46 sig5
-    fn6 = u0:47 sig6
-    fn7 = u0:48 sig7
-    fn8 = colocated u0:5 sig8
-    fn9 = colocated u0:6 sig9
-    fn10 = colocated u0:4 sig10
-    fn11 = colocated u0:7 sig11
-    fn12 = colocated u0:8 sig12
-    fn13 = colocated u0:9 sig13
+    fn0 = u0:41 sig0
+    fn1 = u0:42 sig1
+    fn2 = u0:43 sig2
+    fn3 = u0:44 sig3
+    fn4 = u0:45 sig4
+    fn5 = u0:47 sig5
+    fn6 = u0:48 sig6
+    fn7 = u0:49 sig7
+    fn8 = colocated u0:6 sig8
+    fn9 = colocated u0:7 sig9
+    fn10 = colocated u0:5 sig10
+    fn11 = colocated u0:8 sig11
+    fn12 = colocated u0:9 sig12
+    fn13 = colocated u0:10 sig13
     fn14 = colocated u0:3 sig14
-    fn15 = colocated u0:11 sig15
-    fn16 = colocated u0:15 sig16
-    fn17 = colocated u0:16 sig17
-    fn18 = colocated u0:17 sig18
-    fn19 = colocated u0:18 sig19
-    fn20 = colocated u0:14 sig20
-    fn21 = colocated u0:19 sig21
-    fn22 = colocated u0:20 sig22
-    fn23 = colocated u0:23 sig23
-    fn24 = colocated u0:24 sig24
-    fn25 = colocated u0:25 sig25
-    fn26 = colocated u0:26 sig26
-    fn27 = colocated u0:27 sig27
-    fn28 = colocated u0:21 sig28
-    fn29 = colocated u0:28 sig29
-    fn30 = colocated u0:32 sig30
-    fn31 = colocated u0:33 sig31
-    fn32 = colocated u0:30 sig32
-    fn33 = colocated u0:31 sig33
-    fn34 = colocated u0:29 sig34
-    fn35 = colocated u0:38 sig35
-    fn36 = colocated u0:39 sig36
-    fn37 = colocated u0:49 sig37
-    fn38 = colocated u0:50 sig38
+    fn15 = colocated u0:12 sig15
+    fn16 = colocated u0:16 sig16
+    fn17 = colocated u0:17 sig17
+    fn18 = colocated u0:18 sig18
+    fn19 = colocated u0:19 sig19
+    fn20 = colocated u0:15 sig20
+    fn21 = colocated u0:20 sig21
+    fn22 = colocated u0:21 sig22
+    fn23 = colocated u0:24 sig23
+    fn24 = colocated u0:25 sig24
+    fn25 = colocated u0:26 sig25
+    fn26 = colocated u0:27 sig26
+    fn27 = colocated u0:28 sig27
+    fn28 = colocated u0:22 sig28
+    fn29 = colocated u0:29 sig29
+    fn30 = colocated u0:33 sig30
+    fn31 = colocated u0:34 sig31
+    fn32 = colocated u0:31 sig32
+    fn33 = colocated u0:32 sig33
+    fn34 = colocated u0:30 sig34
+    fn35 = colocated u0:39 sig35
+    fn36 = colocated u0:40 sig36
+    fn37 = colocated u0:50 sig37
+    fn38 = colocated u0:51 sig38
 
 block0(v0: i64, v1: i64):
     v2 = load.i64 notrap aligned v0
@@ -801,8 +801,8 @@ block30:
 
 block27:
     v60 = stack_load.i64 ss2
-    v61 = iconst.i64 0x0083_0000_0027
-    v62 = call fn24(v7, v60, v61)  ; v61 = 0x0083_0000_0027
+    v61 = iconst.i64 0x05bc_7ca4_15b5_2f71
+    v62 = call fn24(v7, v60, v61)  ; v61 = 0x05bc_7ca4_15b5_2f71
     v63 = icmp_imm eq v62, 0
     brif v63, block32, block33
 
@@ -864,8 +864,8 @@ block43:
 
 block40:
     v84 = stack_load.i64 ss3
-    v85 = iconst.i64 0x005d_0000_0027
-    v86 = call fn24(v7, v84, v85)  ; v85 = 0x005d_0000_0027
+    v85 = iconst.i64 0x4480_ebf7_b6a2_a5d6
+    v86 = call fn24(v7, v84, v85)  ; v85 = 0x4480_ebf7_b6a2_a5d6
     v87 = icmp_imm eq v86, 0
     brif v87, block45, block46
 
@@ -1137,8 +1137,8 @@ block98:
 
 block97:
     v189 = stack_load.i64 ss11
-    v191 = iconst.i64 0x0111_0000_0032
-    v192 = icmp.i64 eq v184, v191  ; v191 = 0x0111_0000_0032
+    v191 = iconst.i64 0x31e3_389a_b1d1_448b
+    v192 = icmp.i64 eq v184, v191  ; v191 = 0x31e3_389a_b1d1_448b
     brif v192, block100, block101
 
 block100:
@@ -1263,8 +1263,8 @@ block127:
 
 block124:
     v246 = stack_load.i64 ss17
-    v247 = iconst.i64 0x0083_0000_0027
-    v248 = call fn24(v7, v246, v247)  ; v247 = 0x0083_0000_0027
+    v247 = iconst.i64 0x05bc_7ca4_15b5_2f71
+    v248 = call fn24(v7, v246, v247)  ; v247 = 0x05bc_7ca4_15b5_2f71
     v249 = icmp_imm eq v248, 0
     brif v249, block129, block130
 
@@ -1326,8 +1326,8 @@ block140:
 
 block137:
     v270 = stack_load.i64 ss18
-    v271 = iconst.i64 0x005d_0000_0027
-    v272 = call fn24(v7, v270, v271)  ; v271 = 0x005d_0000_0027
+    v271 = iconst.i64 0x4480_ebf7_b6a2_a5d6
+    v272 = call fn24(v7, v270, v271)  ; v271 = 0x4480_ebf7_b6a2_a5d6
     v273 = icmp_imm eq v272, 0
     brif v273, block142, block143
 
@@ -1599,8 +1599,8 @@ block195:
 
 block194:
     v375 = stack_load.i64 ss26
-    v377 = iconst.i64 0x00d4_0000_001f
-    v378 = icmp.i64 eq v370, v377  ; v377 = 0x00d4_0000_001f
+    v377 = iconst.i64 0x4d9b_58ff_58e7_118d
+    v378 = icmp.i64 eq v370, v377  ; v377 = 0x4d9b_58ff_58e7_118d
     brif v378, block197, block198
 
 block197:
@@ -1639,8 +1639,8 @@ block204:
 
 block201:
     v392 = stack_load.i64 ss27
-    v393 = iconst.i64 0x0083_0000_0027
-    v394 = call fn24(v7, v392, v393)  ; v393 = 0x0083_0000_0027
+    v393 = iconst.i64 0x05bc_7ca4_15b5_2f71
+    v394 = call fn24(v7, v392, v393)  ; v393 = 0x05bc_7ca4_15b5_2f71
     v395 = icmp_imm eq v394, 0
     brif v395, block206, block207
 
@@ -1652,8 +1652,8 @@ block206:
     jump block196(v392)
 
 block198:
-    v397 = iconst.i64 0x00f2_0000_0020
-    v398 = icmp.i64 eq v370, v397  ; v397 = 0x00f2_0000_0020
+    v397 = iconst.i64 0x3c4b_8672_f63b_eb95
+    v398 = icmp.i64 eq v370, v397  ; v397 = 0x3c4b_8672_f63b_eb95
     brif v398, block208, block209
 
 block208:
@@ -1717,8 +1717,8 @@ block219:
 
 block216:
     v425 = stack_load.i64 ss30
-    v426 = iconst.i64 0x005d_0000_0027
-    v427 = call fn24(v7, v425, v426)  ; v426 = 0x005d_0000_0027
+    v426 = iconst.i64 0x4480_ebf7_b6a2_a5d6
+    v427 = call fn24(v7, v425, v426)  ; v426 = 0x4480_ebf7_b6a2_a5d6
     v428 = icmp_imm eq v427, 0
     brif v428, block221, block222
 

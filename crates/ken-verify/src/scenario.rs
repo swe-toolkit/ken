@@ -2272,6 +2272,8 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpWriteFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpChangeMode |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2325,6 +2327,8 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpWriteFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpChangeMode |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2379,6 +2383,8 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpWriteFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpChangeMode |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2522,6 +2528,50 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
           Nil |-> host_pure AFull ExitCode (ExitCode.Failure 71) ;
           Cons file _ |-> match caps {
             ProgramCaps.MkProgramCaps cap |-> read_both cap link file
+          }
+        }
+      }
+    }
+  }
+"#;
+
+    const MAKE_LINKS_SOURCE: &str = r#"program capabilities FS AFull
+import Capability.Filesystem.Authority (create_hard_link, create_symbolic_link)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+proc made (action : HostIO AFull (Result FileError Unit)) (next : HostIO AFull ExitCode)
+  : HostIO AFull ExitCode visits [FS] =
+  host_bind AFull (Result FileError Unit) ExitCode action
+    (\answer. match answer {
+      Ok _ |-> next ;
+      Err _ |-> host_pure AFull ExitCode (ExitCode.Failure 72)
+    })
+proc make_all (cap : Cap AFull) (text : Bytes) (link : Bytes) (file : Bytes) (twin : Bytes)
+  : HostIO AFull ExitCode visits [FS] =
+  made (host_fs AFull (Result FileError Unit) (create_symbolic_link AFull cap text link))
+    (made (host_fs AFull (Result FileError Unit) (create_hard_link AFull cap file twin))
+      (host_bind AFull (Result FileError Unit) ExitCode
+        (host_fs AFull (Result FileError Unit) (create_hard_link AFull cap file link))
+        (\third. match third {
+          Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 73) ;
+          Err _ |-> host_pure AFull ExitCode ExitCode.Success
+        })))
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  match input {
+    MkProcessInput arguments _environment _cwd |-> match arguments {
+      Nil |-> host_pure AFull ExitCode (ExitCode.Failure 70) ;
+      Cons _argv0 rest |-> match rest {
+        Nil |-> host_pure AFull ExitCode (ExitCode.Failure 70) ;
+        Cons text others |-> match others {
+          Nil |-> host_pure AFull ExitCode (ExitCode.Failure 71) ;
+          Cons link more |-> match more {
+            Nil |-> host_pure AFull ExitCode (ExitCode.Failure 71) ;
+            Cons file last |-> match last {
+              Nil |-> host_pure AFull ExitCode (ExitCode.Failure 71) ;
+              Cons twin _ |-> match caps {
+                ProgramCaps.MkProgramCaps cap |-> make_all cap text link file twin
+              }
+            }
           }
         }
       }
@@ -3463,6 +3513,48 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     }
 
     const READ_LINK_TEXT: &[u8] = b"../out\xff\nside";
+
+    /// A link that leads out of the root, a second name for a file, and a second name
+    /// that is taken.
+    fn make_links_scenario() -> Scenario {
+        let [link, file, twin] = [&b"link"[..], b"file.bin", b"twin"].map(<[u8]>::to_vec);
+        let hard = |path: &Vec<u8>| ExpectedFsEffect::CreateHardLink {
+            existing: file.clone(),
+            path: path.clone(),
+        };
+        Scenario {
+            boundary_resource_profile: ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+            process_input: RawProcessInput {
+                arguments: vec![
+                    READ_LINK_TEXT.to_vec(),
+                    link.clone(),
+                    file.clone(),
+                    twin.clone(),
+                ],
+                environment: Vec::new(),
+            },
+            ambient: AmbientScript::default(),
+            program_caps: ProgramCapsShape::default(),
+            entry: CheckedProgramEntry {
+                catalog_roots: fixture_catalog_roots(),
+                identity: "rt-fs-make-links-real-artifact".to_string(),
+                package_name: "rt-fs-make-links-real-artifact".to_string(),
+                source: MAKE_LINKS_SOURCE.to_string(),
+            },
+            initial_filesystem: vec![SeedNode {
+                relative_path: file.clone(),
+                kind: crate::SeedNodeKind::File(b"payload".to_vec()),
+            }],
+            expected_fs: vec![
+                ExpectedFsEffect::CreateSymbolicLink {
+                    text: READ_LINK_TEXT.to_vec(),
+                    path: link.clone(),
+                },
+                hard(&twin),
+                hard(&link),
+            ],
+        }
+    }
 
     fn mapping_acquire_file_scenario() -> Scenario {
         Scenario {
@@ -5229,6 +5321,48 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
             confirm(&run),
             Err(StatusTransitionError::OperationNotObserved(operation))
         );
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: one program makes a symbolic link, a hard link, and a hard link at a
+    /// taken name, in the interpreter and as a real artifact on twin roots; the two
+    /// traces are equal, the refusal names the operation and the existing entry, and
+    /// both roots get the same two entries. CLAIMED: native `FsCreateSymbolicLink` and
+    /// `FsCreateHardLink` answer as the interpreter does. THE GAP: the other rows are in
+    /// `rt_fs_make_a_link` and `ken-host`.
+    #[test]
+    fn links_that_a_program_makes_match_across_real_twin_roots() {
+        let run = run_scenario(&make_links_scenario()).expect("real make-links differential");
+        run.compare_exact().expect("equal traces and equal changes");
+        assert!(run.exact_artifact_executed);
+        assert_eq!(run.interpreter.exit_status, 0);
+        let [symbolic, hard, taken] = run.interpreter.effect_trace.as_slice() else {
+            panic!("three links: {:?}", run.interpreter.effect_trace)
+        };
+        let made = CanonicalOutcomeV1::Success(CanonicalReplyV1::Unit);
+        assert_eq!((&symbolic.outcome, &hard.outcome), (&made, &made));
+        assert!(matches!(
+            &taken.outcome,
+            CanonicalOutcomeV1::Error(SemanticErrorV1::File(error))
+                if error.operation == HostOpV1::FsCreateHardLink
+                    && error.relative_path == b"file.bin"
+                    && error.cause
+                        == FileErrorCauseV1::Io(ken_host::IoErrorIdentityV1::AlreadyExists)
+        ));
+        assert_eq!(run.interpreter.filesystem_delta.len(), 2);
+        assert_eq!(run.native.filesystem_delta, run.interpreter.filesystem_delta);
+        for (operation, event) in [
+            (HostOpV1::FsCreateSymbolicLink, symbolic),
+            (HostOpV1::FsCreateHardLink, hard),
+        ] {
+            assert_eq!(event.operation, operation);
+            let evidence = NativeTestedEvidence::from_run(operation, &run);
+            assert_eq!(
+                confirm_native_tested_transition(operation, evidence),
+                Ok(HostOpAvailabilityV1::NativeTested)
+            );
+        }
     }
 
     /// Promise class: durable invariant (spec 38 §1.12).

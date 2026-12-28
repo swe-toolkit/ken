@@ -487,6 +487,8 @@ fn request_path_mut(request: &mut CanonicalRequestV1) -> Option<&mut Vec<u8>> {
         | CanonicalRequestV1::FsRemoveDirectory { path, .. }
         | CanonicalRequestV1::FsChangeMode { path, .. } => Some(path),
         CanonicalRequestV1::FsRename { source, .. } => Some(source),
+        CanonicalRequestV1::FsCreateSymbolicLink { path, .. } => Some(path),
+        CanonicalRequestV1::FsCreateHardLink { existing, .. } => Some(existing),
         _ => None,
     }
 }
@@ -536,6 +538,8 @@ fn is_fs_operation(operation: HostOpV1) -> bool {
             | HostOpV1::FsRemoveFile
             | HostOpV1::FsRemoveDirectory
             | HostOpV1::FsRename
+            | HostOpV1::FsCreateSymbolicLink
+            | HostOpV1::FsCreateHardLink
             | HostOpV1::FsChangeMode
     )
 }

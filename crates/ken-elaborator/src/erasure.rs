@@ -226,8 +226,9 @@ fn erase_checked_package_with_host_root(
         runtime_checks: runtime_checks_for_targets(package, &targets),
         capabilities: capabilities_for_targets(package, &targets),
         effects: effects_for_targets(package, &targets),
-        // The driver knows the libraries.
+        // The driver knows the libraries and the saved names.
         library_functions: BTreeMap::new(),
+        constructor_digests: None,
     };
 
     let mut declarations = Vec::new();
@@ -3218,6 +3219,8 @@ pub(crate) struct CheckedHostSpineV1 {
     pub system_names: StableSymbol,
     pub system_processors: StableSymbol,
     pub process_identity: StableSymbol,
+    pub file_operation_create_symbolic_link: StableSymbol,
+    pub file_operation_create_hard_link: StableSymbol,
     pub resource_kind_symbols: [StableSymbol; ken_host::RESOURCE_KIND_COUNT_V1],
     /// Checked constructor for the parent write end of child stdin. Both take
     /// constructors share ProcessTakePipe but have different source arities.
@@ -14329,6 +14332,14 @@ mod px7l_tests {
             system_names: StableSymbol::constructor(&family("SystemNames"), "MkSystemNames"),
             system_processors: StableSymbol::constructor(&family("SystemProcessors"), "MkSystemProcessors"),
             process_identity: StableSymbol::constructor(&family("ProcessIdentity"), "MkProcessIdentity"),
+            file_operation_create_symbolic_link: StableSymbol::constructor(
+                &family("FileOperation"),
+                "CreateSymbolicLink",
+            ),
+            file_operation_create_hard_link: StableSymbol::constructor(
+                &family("FileOperation"),
+                "CreateHardLink",
+            ),
             process_take_pipe_write_constructor: StableSymbol::constructor(
                 &family("FSOp"),
                 "PrivateProcessTakePipeWrite",
@@ -15541,6 +15552,8 @@ mod d1b_role_b_decoder_alignment {
             system_names: sentinel("system_names"),
             system_processors: sentinel("system_processors"),
             process_identity: sentinel("process_identity"),
+            file_operation_create_symbolic_link: sentinel("file_operation_create_symbolic_link"),
+            file_operation_create_hard_link: sentinel("file_operation_create_hard_link"),
             process_take_pipe_write_constructor: sentinel("take_stdin"),
             io_errors: (0..13)
                 .map(|i| sentinel(&format!("io_error_{i}")))
@@ -15696,6 +15709,14 @@ mod d1b_role_b_decoder_alignment {
             (spine.system_names.as_str(), "system_names"),
             (spine.system_processors.as_str(), "system_processors"),
             (spine.process_identity.as_str(), "process_identity"),
+            (
+                spine.file_operation_create_symbolic_link.as_str(),
+                "file_operation_create_symbolic_link",
+            ),
+            (
+                spine.file_operation_create_hard_link.as_str(),
+                "file_operation_create_hard_link",
+            ),
         ];
         for (decoded_symbol, field) in pairs {
             assert_eq!(

@@ -2,7 +2,8 @@
 
 Format: `../../README.md`. These cases cover `spec/30-surface/38-ffi-io.md`
 §1.7.1: `setLength` and `sync` on a live filesystem resource, plus the
-close-on-exec flag on each acquired `FsHandle`. The operation cases use the
+close-on-exec flag on each acquired `FsHandle`, including the held-stream
+duplicate from `38 §1.18`. The operation cases use the
 recording-host fixture form already used by
 `behavioral/buffer-io/seed-buffer-io.md`; the descriptor case observes
 host-boundary flags and child descriptors. Assertions use public results or
@@ -125,34 +126,43 @@ runner. No CI, publication, or landing result is claimed.
 ### surface/ffi-io/fs-handle-fds-are-close-on-exec
 
 - promise class: durable invariant.
-- spec: `38 §1.3.1`, `§1.7.1`, `§1.11.1`.
+- spec: `38 §1.3.1`, `§1.7.1`, `§1.11.1`, `§1.18`.
 - given: under one valid FS authority rooted at a unique temporary directory,
   acquire and keep live one `FsHandle` for every constructor of the public
   `ResourceOpenMode` family, using distinct fixture paths and mode-appropriate
   arguments and policies. Also keep live the private directory handle used by
-  the `withResource` path. Nest those scopes around a checked PX10 spawn of
-  `px10-held`. The body reads its readiness record, leaves stdin open, and waits
-  while the host fixture observes the parent. Release the child only after
-  observation.
-- measured: confirm one successful live acquisition per public mode and the
-  child's readiness before inspecting descriptors. Map the parent's
-  `/proc/<parent>/fd` links to each distinct fixture path and the private
-  directory. Read `fcntl(F_GETFD)` on every parent descriptor in the parent
-  process; key the `FsHandle` flag assertions to their fixture paths and track
-  the private directory descriptor separately. Read the child's
-  `/proc/<pid>/fd` links while `px10-held` is blocked on stdin.
-- claimed: every acquired `FsHandle` has `FD_CLOEXEC`. The child control has
-  exactly `{0, 1, 2}` and no acquired fixture file or directory inode.
+  the `withResource` path and a `withStandardStream` handle for each of
+  `Stdin`, `Stdout`, and `Stderr`, with the standard descriptors attached to
+  distinct fixture files. The host acquisition witness records each selected
+  stream and its duplicated descriptor separately from fds 0, 1, and 2. Nest
+  those scopes around a checked PX10 spawn of `px10-held` in a client declaring
+  `[Console, FS, Process]`. The body reads its readiness record, leaves stdin
+  open, and waits while the host fixture observes the parent. Release the child
+  only after observation.
+- measured: confirm one successful live acquisition per public mode, one
+  successful `FsOpenStandardStream` acquisition per selector, and the child's
+  readiness before inspecting descriptors. Map the parent's `/proc/<parent>/fd`
+  links to each distinct fixture path and the private directory. Tie each
+  held-stream duplicate to its acquisition witness, then read `fcntl(F_GETFD)`
+  on every acquired `FsHandle` descriptor in the parent process. Read the
+  child's `/proc/<pid>/fd` links while `px10-held` is blocked on stdin.
+- claimed: every acquired `FsHandle`, including each held-stream duplicate,
+  has `FD_CLOEXEC`. The child has exactly `{0, 1, 2}` and no inherited
+  descriptor numbered 3 or higher. The original standard descriptors remain
+  allowed even when one refers to the same inode as a held-stream duplicate.
 - the gap: the child descriptor set alone cannot prove the per-handle flag;
   PX10 closefrom can produce `{0, 1, 2}` even when `FD_CLOEXEC` is missing.
-  The host fixture must assert the flag separately for every `FsHandle` mode,
-  keyed to its distinct fixture path, rather than infer it from the child.
-- mutation: in a separate host mutation, remove `| OFlags::CLOEXEC` from the
-  `linux::open_resource_at` open flags. This changes the `FsHandle` acquisition
-  path while leaving the child closefrom path intact.
+  The host fixture must assert the flag separately for every acquired
+  `FsHandle`, using the acquisition witness for the duplicate rather than
+  inferring its identity from a shared file path or the child.
+- mutation: in separate host mutations, remove `OFlags::CLOEXEC` from the
+  ordinary `linux::open_resource_at` acquisition and use a non-close-on-exec
+  duplication path for `FsOpenStandardStream`. Each mutation leaves the child
+  closefrom path intact.
 - expect: without mutation, every `FsHandle` flag includes `FD_CLOEXEC` and
-  the child has only `{0, 1, 2}`. Under mutation, every `FsHandle` flag
-  assertion fails; the child descriptor assertion may remain green because
-  closefrom is independent.
-- why: direct parent-side flag observations distinguish the host obligation
+  the child has only `{0, 1, 2}`. The ordinary-open mutation reds the
+  `ResourceOpenMode` handles; the duplication mutation reds the held-stream
+  handles for the affected selectors. Either child descriptor assertion may
+  remain green because closefrom is independent.
+- why: direct parent-side flag observations distinguish both acquisition paths
   from the separately tested spawn-plan closefrom behavior.

@@ -11,8 +11,8 @@
 #include <string.h>
 
 struct Carrier { uint64_t word0, word1; };
-struct Entry { struct Entry *next; uint64_t slot, sign, len, limbs[]; };
-struct Arena { struct Entry *head; uint64_t next_slot; };
+struct Entry { uint64_t hash, slot, sign, len, limbs[]; };
+struct Arena { struct Entry **table; uint64_t next_slot, final[6], capacity; };
 
 extern long long ken_boundary_store_v1_open(const void *profile, void **store, void **failure);
 extern long long ken_boundary_store_v1_destroy(void *store);
@@ -35,9 +35,16 @@ static struct Carrier read_carrier(struct Arena *arena, const char *text) {
         entry->sign = strtoull(text + 1, &end, 10);
         entry->len = 0;
         while (*end == ',') entry->limbs[entry->len++] = strtoull(end + 1, &end, 16);
+        /* An entry without a bucket is found by its slot. An equal integer that the
+           library makes gets a slot of its own, until the table grows. */
+        if (arena->capacity == 0) {
+            arena->capacity = 1024;
+            arena->table = calloc(3 * arena->capacity, sizeof *arena->table);
+        }
+        if (arena->next_slot == arena->capacity) exit(95);
         entry->slot = ++arena->next_slot; /* Slot 0 names no entry. */
-        entry->next = arena->head;
-        arena->head = entry;
+        entry->hash = entry->slot;
+        arena->table[entry->slot - 1] = entry;
         carrier.word0 = 1;
         carrier.word1 = entry->slot;
     }
@@ -71,9 +78,8 @@ int main(int argc, char **argv) {
         if (calls[at].status != 0) { puts("trap"); continue; }
         printf("%" PRIu64 " %" PRId64, result->word0, (int64_t)result->word1);
         if (calls[at].answers_int && result->word0 == 1) {
-            const struct Entry *entry = arena->head;
-            while (entry && entry->slot != result->word1) entry = entry->next;
-            if (!entry) return 93;
+            if (result->word1 < 1 || result->word1 > arena->next_slot) return 93;
+            const struct Entry *entry = arena->table[result->word1 - 1];
             printf(" %" PRIu64, entry->sign);
             for (uint64_t limb = 0; limb < entry->len; limb++) printf(" %016" PRIx64, entry->limbs[limb]);
         }

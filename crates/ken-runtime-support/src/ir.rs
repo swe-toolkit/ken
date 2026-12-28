@@ -69,7 +69,14 @@ pub struct RuntimeMetadata {
     /// their native names (`49-library-artifact-contract.md` section 3). A
     /// `PrimitiveCall` of a name that stands here is a call into a library.
     pub library_functions: LibraryFunctions,
+    /// For every constructor the SHA-256 from which native code takes its number. It
+    /// is of the constructor's saved name and its package, which the name here does
+    /// not tell apart from a type of the prelude. `None` if no driver gave them: such a
+    /// program can be run, but gives no object that another one is linked with.
+    pub constructor_digests: Option<ConstructorDigests>,
 }
+
+pub type ConstructorDigests = BTreeMap<RuntimeSymbol, [u8; 32]>;
 
 pub type LibraryFunctions = BTreeMap<String, LibraryExportShape>;
 
@@ -361,6 +368,9 @@ runtime_host_spine_v1! {
     system_names,
     system_processors,
     process_identity,
+    // The operations that make a link append in order.
+    file_operation_create_symbolic_link,
+    file_operation_create_hard_link,
 }
 
 /// The decoded, validated checked-runtime role record.

@@ -2723,7 +2723,7 @@ impl<'a> Lowering<'a> {
         /// ⇒ A shift-and-compare here would be a **second answer to a question that
         /// already has one**, free to drift from the table silently. That is the
         /// second-representation-authority defect one layer down, and it is the same
-        /// objection [`Self::carrier_identity_immediate`] raises about `pack_identity`.
+        /// objection [`Self::carrier_identity_immediate`] raises about `name_numbers`.
         ///
         /// ⭐ **Three outcomes, ⛔ not two:**
         ///

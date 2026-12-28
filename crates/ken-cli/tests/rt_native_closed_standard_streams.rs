@@ -13,7 +13,11 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs::File;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
@@ -88,6 +92,7 @@ const LIBRARY: &str = r#"#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -143,6 +148,140 @@ impl Drop for Running {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// What a program asks for on its way to its first effect.
+#[derive(Clone, Debug, PartialEq)]
+enum Step {
+    /// It opens `/dev/null`.
+    Null,
+    /// It asks for its working folder.
+    AsksFolder,
+    /// It opens its root folder, or an entry in it.
+    Opens(PathBuf),
+}
+
+/// The system calls that open a file by its name, each with the places of its
+/// folder, if it takes one, and of the name among its operands.
+const OPENS: [(libc::c_long, Option<usize>, usize); 4] = [
+    (libc::SYS_open, None, 0),
+    (libc::SYS_creat, None, 0),
+    (libc::SYS_openat, Some(0), 1),
+    (libc::SYS_openat2, Some(0), 1),
+];
+
+/// Makes each open by this thread, and each question for the working folder, wait
+/// for an answer on the returned descriptor. The same holds for every process that
+/// the thread starts. No tracer is needed: CI runs the tests under one already, and
+/// a process has at most one.
+fn hold_opens() -> OwnedFd {
+    let step = |code: u32, k: u32, jt: u8| libc::sock_filter {
+        code: code as u16,
+        jt,
+        jf: 0,
+        k,
+    };
+    let answer = libc::BPF_RET | libc::BPF_K;
+    let calls = OPENS.map(|(call, ..)| call);
+    let calls = calls.iter().chain([&libc::SYS_getcwd]);
+    let mut filter = vec![step(
+        libc::BPF_LD | libc::BPF_W | libc::BPF_ABS,
+        std::mem::offset_of!(libc::seccomp_data, nr) as u32,
+        0,
+    )];
+    for call in calls {
+        // The next step is for another call, and the one after it for this one.
+        let equal = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
+        let other = libc::sock_filter {
+            jf: 1,
+            ..step(equal, *call as u32, 0)
+        };
+        filter.extend([other, step(answer, libc::SECCOMP_RET_USER_NOTIF, 0)]);
+    }
+    filter.push(step(answer, libc::SECCOMP_RET_ALLOW, 0));
+    let program = libc::sock_fprog {
+        len: filter.len() as u16,
+        filter: filter.as_mut_ptr(),
+    };
+    let (none, one): (libc::c_ulong, libc::c_ulong) = (0, 1);
+    // SAFETY: the kernel copies the filter, which outlives the call, and gives a
+    // new descriptor, which nothing else owns.
+    unsafe {
+        let set = libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, none, none, none);
+        assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
+        let listener = libc::syscall(
+            libc::SYS_seccomp,
+            libc::SECCOMP_SET_MODE_FILTER,
+            libc::SECCOMP_FILTER_FLAG_NEW_LISTENER,
+            &raw const program,
+        );
+        assert!(listener >= 0, "{}", std::io::Error::last_os_error());
+        OwnedFd::from_raw_fd(listener as i32)
+    }
+}
+
+/// Lets every held call go on, and tells what they asked for, in their order, once
+/// no process is left that could make one. `root` is a canonical path.
+fn steps(listener: OwnedFd, root: &Path) -> Vec<Step> {
+    let receive = libc::_IOWR::<libc::seccomp_notif>(u32::from(b'!'), 0);
+    let send = libc::_IOWR::<libc::seccomp_notif_resp>(u32::from(b'!'), 1);
+    let mut steps = Vec::new();
+    loop {
+        let mut ready = libc::pollfd {
+            fd: listener.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `ready` is one valid entry.
+        unsafe { libc::poll(&mut ready, 1, -1) };
+        if ready.revents & libc::POLLIN == 0 {
+            if ready.revents == 0 {
+                continue; // interrupted
+            }
+            return steps;
+        }
+        // SAFETY: the kernel requires a zeroed record and fills it.
+        let mut call: libc::seccomp_notif = unsafe { std::mem::zeroed() };
+        if unsafe { libc::ioctl(ready.fd, receive, &mut call) } != 0 {
+            continue; // the caller died first
+        }
+        steps.extend(step(&call, root));
+        let mut response = libc::seccomp_notif_resp {
+            id: call.id,
+            val: 0,
+            error: 0,
+            flags: libc::SECCOMP_USER_NOTIF_FLAG_CONTINUE as u32,
+        };
+        // SAFETY: `response` answers the call just received.
+        unsafe { libc::ioctl(ready.fd, send, &mut response) };
+    }
+}
+
+/// What a held call means for a test. The caller waits, so its memory stays as it is.
+fn step(call: &libc::seccomp_notif, root: &Path) -> Option<Step> {
+    let number = libc::c_long::from(call.data.nr);
+    if number == libc::SYS_getcwd {
+        return Some(Step::AsksFolder);
+    }
+    let (_, folder, name) = OPENS.into_iter().find(|(open, ..)| *open == number)?;
+    let process = PathBuf::from(format!("/proc/{}", call.pid));
+    let mut octets = [0; libc::PATH_MAX as usize];
+    let read = File::open(process.join("mem"))
+        .and_then(|memory| memory.read_at(&mut octets, call.data.args[name]))
+        .unwrap();
+    let end = octets[..read].iter().position(|octet| *octet == 0).unwrap();
+    let name = Path::new(OsStr::from_bytes(&octets[..end]));
+    let base = match folder.map(|folder| call.data.args[folder] as i32) {
+        None | Some(libc::AT_FDCWD) => process.join("cwd"),
+        Some(folder) => process.join(format!("fd/{folder}")),
+    };
+    // An absolute name replaces the folder. One of no entry stays as it is.
+    let asked = std::fs::read_link(base).unwrap_or_default().join(name);
+    let path = std::fs::canonicalize(&asked).unwrap_or(asked);
+    if path == Path::new("/dev/null") {
+        return Some(Step::Null);
+    }
+    path.starts_with(root).then_some(Step::Opens(path))
 }
 
 /// A folder with `kept`, and a file for each of the standard streams.
@@ -323,43 +462,77 @@ fn the_start_opens_the_closed_streams_and_nothing_else() {
 ///
 /// Promise class: durable invariant. MEASURED: for each of the eight ways and each
 /// stream closed in it, that the program started so, the exit code, the message where
-/// standard error was open, and that nothing else was written. With no stream closed
-/// the program runs as usual under the same library. CLAIMED: no program runs with a
-/// closed stream that could not be opened, whether or not an earlier one could. THE
-/// GAP: one cause of failure, a refused open.
+/// standard error was open, that nothing else was written, and that among its system
+/// calls none asks for the working folder and none opens the root folder or an entry
+/// in it, whether or not the open succeeds. For each way with nothing refused,
+/// that it runs as usual under the same library, and that it asks for the folder and
+/// opens the root after the last closed stream is `/dev/null`. CLAIMED: no program
+/// runs with a closed stream that could not be opened, whether or not an earlier one
+/// could, and nothing is opened before. THE GAP: one cause of failure, a refused
+/// open; a folder outside the root that is opened early is not looked for.
 #[test]
 fn a_stream_that_cannot_be_opened_stops_the_start() {
-    let refused = "ken native: standard streams unavailable: Permission denied (os error 13)\n";
-    let cells = ways().flat_map(|closed| match closed[..] {
-        [] => vec![(closed, 0)],
-        _ => closed
-            .iter()
-            .map(|stream| (closed.clone(), *stream))
-            .collect(),
+    let refusal = "ken native: standard streams unavailable: Permission denied (os error 13)\n";
+    let cells = ways().flat_map(|closed| {
+        let refused = closed.clone().into_iter().map(Some);
+        std::iter::once(None)
+            .chain(refused)
+            .map(move |refused| (closed.clone(), refused))
     });
-    for (closed, stream) in cells {
+    // Built before a filter is set, which would hold the opens of the build too.
+    let _ = (native(), library());
+    for (closed, refused) in cells {
+        let what = format!("closed: {closed:?}, refused: {refused:?}");
         let place = Place::new();
-        let (text, errors, code) = match closed[..] {
-            [] => (OUTPUT, ERRORS, 11),
-            _ => ("", unless(closed.contains(&2), refused), 1),
-        };
         let mut command = Command::new(native());
-        command.env("REFUSED_STREAM", stream.to_string());
-        let ended = place.start(&closed, command).ended();
+        if let Some(stream) = refused {
+            command.env("REFUSED_STREAM", stream.to_string());
+        }
+        let root = std::fs::canonicalize(place.path("work")).unwrap();
+        let (ended, steps) = std::thread::scope(|threads| {
+            let (give, take) = std::sync::mpsc::channel();
+            // The filter stays with this thread and the program it starts.
+            let run = threads.spawn(|| {
+                let give = give;
+                give.send(hold_opens()).unwrap();
+                place.start(&closed, command).ended()
+            });
+            let steps = steps(take.recv().unwrap(), &root);
+            (run.join().unwrap(), steps)
+        });
         place.assert_started(native(), &closed);
+        let (output, errors, code) = match refused {
+            None => {
+                let input_ends = closed.contains(&0);
+                (OUTPUT, ERRORS, if input_ends { 10 } else { 11 })
+            }
+            Some(_) => ("", refusal, 1),
+        };
         assert_eq!(
             (
                 place.text("1").as_str(),
                 place.text("2").as_str(),
+                place.text("work/kept").as_str(),
                 ended.code()
             ),
-            (text, errors, Some(code)),
-            "closed: {closed:?}, refused: {stream}"
+            (
+                unless(closed.contains(&1), output),
+                unless(closed.contains(&2), errors),
+                KEPT,
+                Some(code)
+            ),
+            "{what}: {steps:?}"
         );
-        assert_eq!(
-            place.text("work/kept"),
-            KEPT,
-            "closed: {closed:?}, refused: {stream}"
-        );
+        let after = steps.iter().position(|step| *step != Step::Null);
+        if refused.is_some() {
+            assert_eq!(after, None, "{what}: {steps:?}");
+            continue;
+        }
+        assert_eq!(after, Some(closed.len()), "{what}: {steps:?}");
+        let after = &steps[closed.len()..];
+        for expected in [Step::AsksFolder, Step::Opens(root)] {
+            assert!(after.contains(&expected), "{what}: {steps:?}");
+        }
+        assert!(!after.contains(&Step::Null), "{what}: {steps:?}");
     }
 }
