@@ -1,7 +1,7 @@
 ---
 id: RT-HOST-FACTS-OF-THE-SYSTEM
 title: "A Ken program cannot ask what system it runs on, how many processors it may use, or as which user it runs: uname, nproc, arch and id cannot be written"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T1

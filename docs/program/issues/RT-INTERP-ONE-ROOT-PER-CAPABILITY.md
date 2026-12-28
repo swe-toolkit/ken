@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-ONE-ROOT-PER-CAPABILITY
 title: "ken run keeps a new revocation node for every file operation that carries a capability: a program with many such operations grows without bound"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

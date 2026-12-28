@@ -7,7 +7,7 @@ size: M
 tier: T2
 gate: qa
 depends_on: [RT-FS-TEXT-OF-A-LINK]
-blocks: []
+blocks: [APP-COREUTILS-READLINK]
 github: null
 origin: "Filesystem slot (operator 2026-12-18), after dd, which took cycle 13. Steward-framed 2026-12-27; GNU 9.7 measured the same day."
 ---

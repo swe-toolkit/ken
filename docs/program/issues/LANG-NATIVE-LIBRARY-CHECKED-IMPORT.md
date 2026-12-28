@@ -43,7 +43,10 @@ report. No change to the emitter, the companion format or the spec.
 - **AC-0 (D0, Architect).** Rule how step 3 re-checks each imported
   export's closure from the supplied package, and where the pin enters the
   build request. If step 3 needs a kernel or package-format change, say
-  so: that is a separate node, not this one.
+  so: that is a separate node, not this one. Two points more (Architect,
+  `evt_3xg2pv80h3284`): how the provider's checked closure travels, since the
+  emitter's companion holds only its identities and spec 49 §2 lists the package
+  itself; and the eight names a library may import, which then stand in §5.
 - **AC-1.** The seed's separate-object row: both builds return `42` and
   `9223372036854775809`; C's object references the derived name and has
   no lowered unit for `f`; the `x + 2` link-harness control returns `43`

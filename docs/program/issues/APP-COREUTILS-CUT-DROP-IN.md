@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CUT-DROP-IN
 title: "The cut tool takes -d C and -f LIST with one file and field numbers up to 100000. Bring it to parity with GNU cut 9.7: every option, any position, standard input, several files, GNU's messages"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T2

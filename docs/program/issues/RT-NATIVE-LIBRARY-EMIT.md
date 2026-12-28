@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LIBRARY-EMIT
 title: "Native preparation refuses every non-Executable target, so a Library target emits nothing. Emit the spec 49 v0 static library: a Linux archive whose only Global symbols are the derived adapters for its admitted exports, plus a KenNativeLibraryCompanion v0 that binds it"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
@@ -16,9 +16,11 @@ origin: "Native libraries Stage 2, producer half (operator 2026-12-05, approving
 
 ## Objective
 
-`ken build` of a `Library` target yields an archive and companion that
-satisfy spec 49 §§2-5, and a test harness that links the archive alone
-gets `f`'s checked results through the adapter.
+`ken native-build --library EXPORT... SOURCE OUT` writes an archive and companion
+that satisfy spec 49 §§2-5, and a test harness that links the archive alone gets
+`f`'s checked results through the adapter. The design is ruled in
+`evt_3xg2pv80h3284`: the companion holds the provider's identities, not the
+provider package.
 
 ## Settled inputs (main `ddee00d42`; re-check at release)
 
