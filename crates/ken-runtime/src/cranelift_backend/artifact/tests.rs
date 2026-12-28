@@ -484,6 +484,67 @@ fn interning_looks_at_few_buckets_however_many_integers_there_are() {
     );
 }
 
+/// The emitted comparison reads the integers and not their slots.
+///
+/// Compiled code interns a large integer again when it reads one from a boundary
+/// word, so equal operands of a program have one slot. Here an entry is overwritten
+/// after its slot was given, which puts the operands into two.
+///
+/// Promise class: durable invariant. MEASURED: the answers of the emitted helper for
+/// `eq_int` and `leq_int` on every ordered pair of a few large integers, whose two
+/// payloads are asserted to differ. CLAIMED: its order is that of the integers,
+/// whatever slots hold them. GAP: a fixed set of integers of up to three limbs.
+#[test]
+fn a_comparison_of_two_slots_reads_the_integers_in_them() {
+    use crate::{RuntimeIntV1, Sign};
+
+    type Arena = crate::NativeIntArenaV1;
+    type Intern = extern "C" fn(*mut Arena, u64, *const u64, u64, *mut [u64; 2]) -> i64;
+    type Resolve = extern "C" fn(*mut Arena, u64, u64, *mut [u64; 4]) -> i64;
+    type Compare = extern "C" fn(*mut Arena, u64, u64, u64, u64, u64) -> i64;
+
+    let mut module = new_jit_module().expect("JIT module constructs");
+    let helpers = crate::native_int_clif::emit_native_int_local_graph(&mut module, false)
+        .expect("local helper graph emits");
+    module.finalize_definitions().expect("helpers finalize");
+    let intern: Intern = unsafe { mem::transmute(module.get_finalized_function(helpers.intern)) };
+    let resolve: Resolve =
+        unsafe { mem::transmute(module.get_finalized_function(helpers.resolve)) };
+    let compare: Compare =
+        unsafe { mem::transmute(module.get_finalized_function(helpers.compare)) };
+
+    let integers = [Sign::NonNegative, Sign::Negative].into_iter().flat_map(|sign| {
+        let magnitudes = [vec![5, 1], vec![6, 1], vec![5, 2], vec![5, 1, 1]];
+        magnitudes.map(|limbs| RuntimeIntV1::from_canonical_parts(sign, limbs))
+    });
+    let integers = integers.collect::<Vec<_>>();
+    let big = crate::NATIVE_INT_BIG_TAG_V1;
+    for a in &integers {
+        for b in &integers {
+            let mut arena = Arena::default();
+            let mut slot_of = |integer: &RuntimeIntV1, first_limb: u64| {
+                let (sign, mut limbs) = integer.canonical_sign_and_limbs();
+                let own = std::mem::replace(&mut limbs[0], first_limb);
+                let (len, mut pair) = (limbs.len() as u64, [u64::MAX; 2]);
+                assert_eq!(intern(&mut arena, sign, limbs.as_ptr(), len, &mut pair), 0);
+                let mut view = [u64::MAX; 4];
+                assert_eq!(resolve(&mut arena, pair[0], pair[1], &mut view), 0);
+                assert_eq!((pair[0], &view[..2]), (big, &[sign, len][..]));
+                // SAFETY: the view names the limbs of an entry that the arena owns.
+                unsafe { *(view[2] as *mut u64) = own };
+                pair[1]
+            };
+            // No integer above has these first limbs, so neither slot is found again.
+            let (left, right) = (slot_of(a, 1), slot_of(b, 2));
+            assert_ne!(left, right, "{a} and {b} are in two slots");
+            let order = a.exact_cmp(b);
+            let answers = [0, 1].map(|op| compare(&mut arena, op, big, left, big, right));
+            let expected = [order.is_eq(), order.is_le()].map(i64::from);
+            assert_eq!(answers, expected, "{a} = {b} and {a} <= {b}");
+        }
+    }
+}
+
 /// The emitted `binop` division, called directly on exact operand pairs.
 ///
 /// Promise class: durable invariant. The law holds for any division algorithm

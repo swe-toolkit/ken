@@ -896,8 +896,10 @@ fn a_library_chooses_a_passed_function_at_run_time() {
     }
 }
 
-/// The caller gives every large argument a slot of its own, so here two slots hold
-/// one value: a comparison reads the value and not the slot.
+/// The caller gives every large argument a slot of its own, so here two arguments
+/// that are equal come in two slots. The library interns both before it compares
+/// them; the comparison itself has a row for two slots in `ken-runtime`
+/// (`a_comparison_of_two_slots_reads_the_integers_in_them`).
 #[test]
 fn equal_integers_in_two_slots_are_equal() {
     let exports = "pub fn same (a : Int) (b : Int) : Bool = eq_int a b
