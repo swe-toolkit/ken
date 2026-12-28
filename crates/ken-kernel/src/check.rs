@@ -11,7 +11,7 @@
 //! Admission ([`declare_def`] … [`declare_primitive`]) re-checks every input and
 //! gates inductives on strict positivity (`14 §8`).
 
-use crate::conv::{convert_type, level_eq, whnf};
+use crate::conv::{convert_type, level_eq, whnf, whnf_owned, whnf_ref};
 use crate::env::{
     telescope_to_pi, AllSupportSort, AllocationPrefixGeneration, CheckedStringLiteral, Context,
     Decl, GlobalEnv, InductiveDecl, PrimReduction,
@@ -251,7 +251,7 @@ impl Sort {
 /// `Ω_ℓ`). Generalizes [`synth_type`] to admit proposition types (`16 §1.1`).
 pub(crate) fn classify(env: &GlobalEnv, ctx: &Context, a: &Term) -> KernelResult<Sort> {
     let ty = infer(env, ctx, a)?;
-    match whnf(env, ctx, &ty) {
+    match whnf_owned(env, ctx, ty) {
         Term::Type(l) => Ok(Sort::Type(l)),
         Term::Omega(l) => Ok(Sort::Omega(l)),
         other => Err(KernelError::TypeMismatch {
@@ -404,10 +404,10 @@ pub fn infer(env: &GlobalEnv, ctx: &Context, t: &Term) -> KernelResult<Term> {
             #[cfg(test)]
             const_probe::visit(*id);
             let (params, ty) = env
-                .const_type(*id)
+                .const_type_ref(*id)
                 .ok_or_else(|| KernelError::Msg(format!("unknown constant {:?}", id)))?;
             check_level_arity(params, level_args)?;
-            Ok(subst_levels(&ty, params, level_args))
+            Ok(subst_levels(ty, params, level_args))
         }
         Term::IntLit(_) => {
             let id = env
@@ -417,10 +417,10 @@ pub fn infer(env: &GlobalEnv, ctx: &Context, t: &Term) -> KernelResult<Term> {
         }
         Term::IndFormer { id, level_args } => {
             let (params, ty) = env
-                .const_type(*id)
+                .const_type_ref(*id)
                 .ok_or_else(|| KernelError::Msg(format!("unknown type former {:?}", id)))?;
             check_level_arity(params, level_args)?;
-            Ok(subst_levels(&ty, params, level_args))
+            Ok(subst_levels(ty, params, level_args))
         }
         Term::Constructor { id, level_args } => {
             let (ind, k) = env
@@ -435,7 +435,7 @@ pub fn infer(env: &GlobalEnv, ctx: &Context, t: &Term) -> KernelResult<Term> {
         }
         Term::App(f, a) => {
             let tf = infer(env, ctx, f)?;
-            match whnf(env, ctx, &tf) {
+            match whnf_owned(env, ctx, tf) {
                 Term::Pi(dom, cod) => {
                     check(env, ctx, a, &dom)?;
                     Ok(subst0(&cod, a))
@@ -447,8 +447,8 @@ pub fn infer(env: &GlobalEnv, ctx: &Context, t: &Term) -> KernelResult<Term> {
         }
         Term::Proj1(p) => {
             let tp = infer(env, ctx, p)?;
-            match whnf(env, ctx, &tp) {
-                Term::Sigma(dom, _) => Ok((*dom).clone()),
+            match whnf_owned(env, ctx, tp) {
+                Term::Sigma(dom, _) => Ok(*dom),
                 other => Err(KernelError::NotASigma {
                     head: Box::new(other),
                 }),
@@ -456,7 +456,7 @@ pub fn infer(env: &GlobalEnv, ctx: &Context, t: &Term) -> KernelResult<Term> {
         }
         Term::Proj2(p) => {
             let tp = infer(env, ctx, p)?;
-            match whnf(env, ctx, &tp) {
+            match whnf_owned(env, ctx, tp) {
                 Term::Sigma(_, cod) => Ok(subst0(&cod, &Term::proj1((**p).clone()))),
                 other => Err(KernelError::NotASigma {
                     head: Box::new(other),
@@ -587,7 +587,7 @@ fn check_app_spine(env: &GlobalEnv, ctx: &Context, t: &Term, ty: &Term) -> Kerne
     let mut pending = Vec::new();
     while let Term::App(f, a) = argument {
         let tf = infer(env, ctx, f)?;
-        let (dom, cod) = match whnf(env, ctx, &tf) {
+        let (dom, cod) = match whnf_owned(env, ctx, tf) {
             Term::Pi(dom, cod) => (dom, cod),
             other => {
                 return Err(KernelError::NotAFunction {
@@ -624,31 +624,31 @@ pub fn check(env: &GlobalEnv, ctx: &Context, t: &Term, ty: &Term) -> KernelResul
         return check_app_spine(env, ctx, t, ty);
     }
     match t {
-        Term::Lam(a, body) => match whnf(env, ctx, ty) {
+        Term::Lam(a, body) => match whnf_ref(env, ctx, ty).as_ref() {
             Term::Pi(dom, cod) => {
                 classify(env, ctx, a)?;
-                if !convert_type(env, ctx, a, &dom) {
+                if !convert_type(env, ctx, a, dom) {
                     return Err(KernelError::TypeMismatch {
-                        expected: Box::new((*dom).clone()),
+                        expected: dom.clone(),
                         found: Box::new((**a).clone()),
                     });
                 }
                 let mut ctx2 = ctx.clone();
-                ctx2.push((*dom).clone());
-                check(env, &ctx2, body, &cod)
+                ctx2.push((**dom).clone());
+                check(env, &ctx2, body, cod)
             }
             other => Err(KernelError::NotAFunction {
-                head: Box::new(other),
+                head: Box::new(other.clone()),
             }),
         },
-        Term::Pair(a, b) => match whnf(env, ctx, ty) {
+        Term::Pair(a, b) => match whnf_ref(env, ctx, ty).as_ref() {
             Term::Sigma(dom, cod) => {
-                check(env, ctx, a, &dom)?;
-                let cod_a = subst0(&cod, a);
+                check(env, ctx, a, dom)?;
+                let cod_a = subst0(cod, a);
                 check(env, ctx, b, &cod_a)
             }
             other => Err(KernelError::NotASigma {
-                head: Box::new(other),
+                head: Box::new(other.clone()),
             }),
         },
         Term::Ascript(t, a) => {
@@ -685,23 +685,23 @@ pub fn check(env: &GlobalEnv, ctx: &Context, t: &Term, ty: &Term) -> KernelResul
         }
         Term::QuotClass(a) => {
             // `[a] : A / R`  iff  `a : A` (`16 §5`).
-            let ty_w = whnf(env, ctx, ty);
-            match &ty_w {
+            let ty_w = whnf_ref(env, ctx, ty);
+            match &*ty_w {
                 Term::Quot(a_ty, _r, _e) => check(env, ctx, a, a_ty),
                 _ => Err(KernelError::TypeMismatch {
                     expected: Box::new(ty.clone()),
-                    found: Box::new(ty_w.clone()),
+                    found: Box::new(ty_w.into_owned()),
                 }),
             }
         }
         Term::TruncProj(a) => {
             // `|a| : ‖A‖`  iff  `a : A` (`16 §6`).
-            let ty_w = whnf(env, ctx, ty);
-            match &ty_w {
+            let ty_w = whnf_ref(env, ctx, ty);
+            match &*ty_w {
                 Term::Trunc(a_ty) => check(env, ctx, a, a_ty),
                 _ => Err(KernelError::TypeMismatch {
                     expected: Box::new(ty.clone()),
-                    found: Box::new(ty_w.clone()),
+                    found: Box::new(ty_w.into_owned()),
                 }),
             }
         }
@@ -836,13 +836,13 @@ pub(crate) fn infer_motive_level(
 ) -> KernelResult<Sort> {
     let n_i = ind.indices.len();
     let mty = infer(env, ctx, motive)?;
-    let mut cur = whnf(env, ctx, &mty);
+    let mut cur = whnf_owned(env, ctx, mty);
     let mut mctx = ctx.clone();
     for _ in 0..n_i {
-        match whnf(env, &mctx, &cur) {
+        match whnf_owned(env, &mctx, cur) {
             Term::Pi(a, b) => {
-                mctx.push((*a).clone());
-                cur = (*b).clone();
+                mctx.push(*a);
+                cur = *b;
             }
             _ => {
                 return Err(KernelError::BadEliminator(
@@ -851,10 +851,10 @@ pub(crate) fn infer_motive_level(
             }
         }
     }
-    match whnf(env, &mctx, &cur) {
+    match whnf_owned(env, &mctx, cur) {
         Term::Pi(d_app, ret) => {
-            mctx.push((*d_app).clone());
-            match whnf(env, &mctx, &ret) {
+            mctx.push(*d_app);
+            match whnf_owned(env, &mctx, *ret) {
                 Term::Type(l) => Ok(Sort::Type(l.clone())),
                 Term::Omega(l) => Ok(Sort::Omega(l.clone())),
                 _ => Err(KernelError::BadEliminator(
@@ -971,7 +971,7 @@ pub(crate) fn j_endpoints(
             return Ok((*a, *x, *y));
         }
     }
-    match whnf(env, ctx, &eq_ty) {
+    match whnf_owned(env, ctx, eq_ty) {
         Term::Eq(a, x, y) => Ok((*a, *x, *y)),
         _ => Err(KernelError::BadEliminator(
             "J's equality argument is not an `Eq`".into(),
@@ -1024,7 +1024,7 @@ pub(crate) fn infer_j_at(
         Box::new(weaken(&a_idx, 1)),
         Box::new(Term::var(0)),
     );
-    let (m_eq_dom, m_result) = match whnf(env, &target_ctx, &m_cod) {
+    let (m_eq_dom, m_result) = match whnf_owned(env, &target_ctx, *m_cod) {
         Term::Pi(dom, cod) => (dom, cod),
         _ => {
             return Err(KernelError::BadEliminator(
@@ -1038,7 +1038,7 @@ pub(crate) fn infer_j_at(
         ));
     }
     target_ctx.push(expected_eq.clone());
-    let sort = match whnf(env, &target_ctx, &m_result) {
+    let sort = match whnf_owned(env, &target_ctx, *m_result) {
         Term::Type(level) => Term::Type(level),
         Term::Omega(level) => Term::Omega(level),
         _ => {

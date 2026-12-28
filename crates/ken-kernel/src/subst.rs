@@ -139,67 +139,82 @@ pub fn weaken(term: &Term, by: i64) -> Term {
 /// decrementing indices `> j` by one (the binder `j` is removed), capture
 /// avoiding (u is weakened under each inner binder). Pierce TaML §6.
 pub fn subst_var(term: &Term, j: usize, u: &Term) -> Term {
-    let u_under = |binder: usize| -> Term { shift(u, binder as i64, 0) };
+    subst_under(term, j, u, 0)
+}
+
+/// [`subst_var`] below `depth` binders of the term it began with. `u` is still
+/// in the context outside them, and is weakened where it is put.
+fn subst_under(term: &Term, j: usize, u: &Term, depth: usize) -> Term {
     match term {
         Term::Var(i) => {
             if *i == j {
-                u_under(0)
+                weaken(u, depth as i64)
             } else if *i > j {
                 Term::Var(*i - 1)
             } else {
                 Term::Var(*i)
             }
         }
-        Term::Pi(a, b) => Term::pi(subst_var(a, j, u), subst_var(b, j + 1, &shift(u, 1, 0))),
-        Term::Lam(a, t) => Term::lam(subst_var(a, j, u), subst_var(t, j + 1, &shift(u, 1, 0))),
-        Term::Sigma(a, b) => Term::sigma(subst_var(a, j, u), subst_var(b, j + 1, &shift(u, 1, 0))),
+        Term::Pi(a, b) => Term::pi(
+            subst_under(a, j, u, depth),
+            subst_under(b, j + 1, u, depth + 1),
+        ),
+        Term::Lam(a, t) => Term::lam(
+            subst_under(a, j, u, depth),
+            subst_under(t, j + 1, u, depth + 1),
+        ),
+        Term::Sigma(a, b) => Term::sigma(
+            subst_under(a, j, u, depth),
+            subst_under(b, j + 1, u, depth + 1),
+        ),
         Term::Let { ty, val, body } => Term::Let {
-            ty: Box::new(subst_var(ty, j, u)),
-            val: Box::new(subst_var(val, j, u)),
-            body: Box::new(subst_var(body, j + 1, &shift(u, 1, 0))),
+            ty: Box::new(subst_under(ty, j, u, depth)),
+            val: Box::new(subst_under(val, j, u, depth)),
+            body: Box::new(subst_under(body, j + 1, u, depth + 1)),
         },
-        Term::App(f, a) => Term::app(subst_var(f, j, u), subst_var(a, j, u)),
-        Term::Pair(a, b) => Term::pair(subst_var(a, j, u), subst_var(b, j, u)),
-        Term::Proj1(p) => Term::proj1(subst_var(p, j, u)),
-        Term::Proj2(p) => Term::proj2(subst_var(p, j, u)),
-        Term::Ascript(t, a) => {
-            Term::Ascript(Box::new(subst_var(t, j, u)), Box::new(subst_var(a, j, u)))
-        }
+        Term::App(f, a) => Term::app(subst_under(f, j, u, depth), subst_under(a, j, u, depth)),
+        Term::Pair(a, b) => Term::pair(subst_under(a, j, u, depth), subst_under(b, j, u, depth)),
+        Term::Proj1(p) => Term::proj1(subst_under(p, j, u, depth)),
+        Term::Proj2(p) => Term::proj2(subst_under(p, j, u, depth)),
+        Term::Ascript(t, a) => Term::Ascript(
+            Box::new(subst_under(t, j, u, depth)),
+            Box::new(subst_under(a, j, u, depth)),
+        ),
         Term::Eq(a, t, u2) => Term::Eq(
-            Box::new(subst_var(a, j, u)),
-            Box::new(subst_var(t, j, u)),
-            Box::new(subst_var(u2, j, u)),
+            Box::new(subst_under(a, j, u, depth)),
+            Box::new(subst_under(t, j, u, depth)),
+            Box::new(subst_under(u2, j, u, depth)),
         ),
         Term::Cast(a, b, e, t) => Term::Cast(
-            Box::new(subst_var(a, j, u)),
-            Box::new(subst_var(b, j, u)),
-            Box::new(subst_var(e, j, u)),
-            Box::new(subst_var(t, j, u)),
+            Box::new(subst_under(a, j, u, depth)),
+            Box::new(subst_under(b, j, u, depth)),
+            Box::new(subst_under(e, j, u, depth)),
+            Box::new(subst_under(t, j, u, depth)),
         ),
         Term::J(m, d2, e) => Term::J(
-            Box::new(subst_var(m, j, u)),
-            Box::new(subst_var(d2, j, u)),
-            Box::new(subst_var(e, j, u)),
+            Box::new(subst_under(m, j, u, depth)),
+            Box::new(subst_under(d2, j, u, depth)),
+            Box::new(subst_under(e, j, u, depth)),
         ),
         Term::Quot(a, r, e) => Term::Quot(
-            Box::new(subst_var(a, j, u)),
-            Box::new(subst_var(r, j, u)),
-            Box::new(subst_var(e, j, u)),
+            Box::new(subst_under(a, j, u, depth)),
+            Box::new(subst_under(r, j, u, depth)),
+            Box::new(subst_under(e, j, u, depth)),
         ),
-        Term::QuotClass(t) => Term::QuotClass(Box::new(subst_var(t, j, u))),
-        Term::Trunc(a) => Term::Trunc(Box::new(subst_var(a, j, u))),
-        Term::TruncProj(t) => Term::TruncProj(Box::new(subst_var(t, j, u))),
-        Term::Refl(t) => Term::Refl(Box::new(subst_var(t, j, u))),
+        Term::QuotClass(t) => Term::QuotClass(Box::new(subst_under(t, j, u, depth))),
+        Term::Trunc(a) => Term::Trunc(Box::new(subst_under(a, j, u, depth))),
+        Term::TruncProj(t) => Term::TruncProj(Box::new(subst_under(t, j, u, depth))),
+        Term::Refl(t) => Term::Refl(Box::new(subst_under(t, j, u, depth))),
         Term::QuotElim {
             motive,
             method,
             respect,
             scrut,
         } => Term::QuotElim {
-            motive: Box::new(subst_var(motive, j, u)),
-            method: Box::new(subst_var(method, j, u)),
-            respect: Box::new(subst_var(respect, j, u)),
-            scrut: Box::new(subst_var(scrut, j, u)),
+            motive: Box::new(subst_under(motive, j, u, depth)),
+            method: Box::new(subst_under(method, j, u, depth)),
+            respect: Box::new(subst_under(respect, j, u, depth)),
+            scrut: Box::new(subst_under(scrut, j, u, depth)),
         },
         Term::Elim {
             fam,
@@ -212,15 +227,21 @@ pub fn subst_var(term: &Term, j: usize, u: &Term) -> Term {
         } => Term::Elim {
             fam: *fam,
             level_args: level_args.clone(),
-            params: params.iter().map(|p| subst_var(p, j, u)).collect(),
-            motive: Box::new(subst_var(motive, j, u)),
-            methods: methods.iter().map(|m| subst_var(m, j, u)).collect(),
-            indices: indices.iter().map(|i| subst_var(i, j, u)).collect(),
-            scrut: Box::new(subst_var(scrut, j, u)),
+            params: params.iter().map(|p| subst_under(p, j, u, depth)).collect(),
+            motive: Box::new(subst_under(motive, j, u, depth)),
+            methods: methods
+                .iter()
+                .map(|m| subst_under(m, j, u, depth))
+                .collect(),
+            indices: indices
+                .iter()
+                .map(|i| subst_under(i, j, u, depth))
+                .collect(),
+            scrut: Box::new(subst_under(scrut, j, u, depth)),
         },
         Term::Absurd(motive, proof) => Term::Absurd(
-            Box::new(subst_var(motive, j, u)),
-            Box::new(subst_var(proof, j, u)),
+            Box::new(subst_under(motive, j, u, depth)),
+            Box::new(subst_under(proof, j, u, depth)),
         ),
         Term::Type(_)
         | Term::Omega(_)

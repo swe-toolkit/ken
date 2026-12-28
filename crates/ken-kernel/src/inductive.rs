@@ -83,11 +83,17 @@ impl Pol {
 
 /// Peel a left-nested `App` spine into `(head, args)` left-to-right.
 pub fn peel_app(t: &Term) -> (Term, Vec<Term>) {
+    let (head, args) = app_spine(t);
+    (head.clone(), args.into_iter().cloned().collect())
+}
+
+/// [`peel_app`], borrowed.
+pub(crate) fn app_spine(t: &Term) -> (&Term, Vec<&Term>) {
     let mut args = Vec::new();
-    let mut cur = t.clone();
+    let mut cur = t;
     while let Term::App(f, a) = cur {
-        args.push((*a).clone());
-        cur = (*f).clone();
+        args.push(&**a);
+        cur = f;
     }
     args.reverse();
     (cur, args)
@@ -96,12 +102,12 @@ pub fn peel_app(t: &Term) -> (Term, Vec<Term>) {
 /// Peel leading `Pi` binders into `(binder_domain_types, body)`.
 pub fn peel_pi(t: &Term) -> (Vec<Term>, Term) {
     let mut doms = Vec::new();
-    let mut cur = t.clone();
+    let mut cur = t;
     while let Term::Pi(a, b) = cur {
-        doms.push((*a).clone());
-        cur = (*b).clone();
+        doms.push((**a).clone());
+        cur = b;
     }
-    (doms, cur)
+    (doms, cur.clone())
 }
 
 /// `check-pos-arg(D, pol, A)` — the strict-positivity judgment (`14 §8.2`).

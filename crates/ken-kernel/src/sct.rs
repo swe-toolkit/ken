@@ -60,7 +60,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::conv::whnf;
+use crate::conv::whnf_owned;
 use crate::env::{Context, GlobalEnv};
 use crate::inductive::{peel_app, recursive_shapes};
 use crate::subst::{subst0, weaken};
@@ -710,7 +710,7 @@ fn declared_telescope(
     let mut doms = Vec::new();
     let mut ctx = Context::new();
     loop {
-        match whnf(env, &ctx, &ty) {
+        match whnf_owned(env, &ctx, ty) {
             Term::Pi(dom, cod) => {
                 let dom = *dom;
                 ctx.push(dom.clone());
@@ -726,7 +726,8 @@ pub(crate) fn declared_arity(env: &GlobalEnv, id: GlobalId) -> crate::error::Ker
     Ok(declared_telescope(env, id)?.0.len())
 }
 
-/// Canonical eta-head for SCT analysis at the declared arity.
+/// Canonical eta-head for SCT analysis below the declared telescope `ctx` of
+/// length `n`.
 ///
 /// Conceptually this builds
 /// `λx₀ ... xₙ₋₁. body↑n x₀ ... xₙ₋₁`, then returns the term beneath those
@@ -734,28 +735,27 @@ pub(crate) fn declared_arity(env: &GlobalEnv, id: GlobalId) -> crate::error::Ker
 /// head far enough to expose and fire that eta β-redex. The final inner term is
 /// not normalized: an eliminator or transport in its body remains for
 /// `collect_calls` to traverse exactly as before.
+fn canonical_inner_in(env: &GlobalEnv, ctx: &Context, body: &Term, n: usize) -> Term {
+    let mut inner = weaken(body, n as i64);
+    for k in (0..n).rev() {
+        let head = whnf_owned(env, ctx, inner);
+        inner = match head {
+            Term::Lam(_, lam_body) => subst0(&lam_body, &Term::var(k)),
+            other => Term::app(other, Term::var(k)),
+        };
+    }
+    inner
+}
+
+#[cfg(test)]
 fn canonical_inner(
     env: &GlobalEnv,
     id: GlobalId,
     body: &Term,
     n: usize,
 ) -> crate::error::KernelResult<Term> {
-    let (doms, ctx) = declared_telescope(env, id)?;
-    if doms.len() != n {
-        return Err(crate::error::KernelError::IllFormedDecl(format!(
-            "SCT: declared arity changed while canonicalizing {id:?}"
-        )));
-    }
-
-    let mut inner = weaken(body, n as i64);
-    for k in (0..n).rev() {
-        let head = whnf(env, &ctx, &inner);
-        inner = match head {
-            Term::Lam(_, lam_body) => subst0(&lam_body, &Term::var(k)),
-            other => Term::app(other, Term::var(k)),
-        };
-    }
-    Ok(inner)
+    let (_, ctx) = declared_telescope(env, id)?;
+    Ok(canonical_inner_in(env, &ctx, body, n))
 }
 
 /// Build provenance for the outermost `n` lambda parameters.
@@ -786,15 +786,20 @@ pub fn sct_check(
         return Ok(BTreeMap::new());
     }
 
+    let telescopes = group_bodies
+        .iter()
+        .map(|(id, _body)| declared_telescope(env, *id))
+        .collect::<crate::error::KernelResult<Vec<_>>>()?;
     let group: Vec<(GlobalId, usize)> = group_bodies
         .iter()
-        .map(|(id, _body)| Ok((*id, declared_arity(env, *id)?)))
-        .collect::<crate::error::KernelResult<_>>()?;
+        .zip(&telescopes)
+        .map(|((id, _body), (doms, _))| (*id, doms.len()))
+        .collect();
 
     let mut edges: Vec<CallEdge> = Vec::new();
-    for (caller_idx, (id, body)) in group_bodies.iter().enumerate() {
+    for (caller_idx, (_id, body)) in group_bodies.iter().enumerate() {
         let n = group[caller_idx].1;
-        let inner = canonical_inner(env, *id, body, n)?;
+        let inner = canonical_inner_in(env, &telescopes[caller_idx].1, body, n);
         let prov = initial_prov(n);
         let recon = initial_recon(n);
         collect_calls(
