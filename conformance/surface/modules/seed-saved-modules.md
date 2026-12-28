@@ -3,8 +3,9 @@
 Format: `../../README.md`.
 Spec: `33 §3.2.2`; kernel admission is `18 §4`.
 
-These are black-box expectations for `ken check`. No conformance runner or
-implementation test was run for this seed. The cache encoding, saved-file
+These are black-box expectations for `ken check`; no official conformance
+runner result is claimed. The cases are authored contract expectations, not
+reports of execution. The cache encoding, saved-file
 names, cache-hit count, retention period, and timing are not observable
 contract: saved units may be absent or deleted at any time. Each case compares
 the result with source checking and does not require a cache hit.
@@ -89,7 +90,7 @@ the result with source checking and does not require a cache hit.
 
 ### surface/modules/saved-check-cache-setting-and-resolution-report
 
-- promise class: durable invariant.
+- promise class: normative compatibility vector.
 - spec: `33 §3.2.2`; `spec/50-stdlib/70-diagnostic-codes.md`.
 - given: run a valid source check with `KEN_MODULE_CACHE=off` and with an
   absolute cache path. Also try an empty value, `on`, and a relative path.
