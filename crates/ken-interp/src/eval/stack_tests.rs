@@ -82,6 +82,18 @@ fn pair_spine(cells: usize) -> EvalVal {
     value
 }
 
+/// A sum with a million steps, over an operand that has no value.
+fn stuck_sum(steps: usize, innermost: i64) -> EvalVal {
+    let mut value = EvalVal::Int(innermost);
+    for step in 0..steps {
+        value = EvalVal::StuckPrim {
+            id: GlobalId(3),
+            args: Fields::new(vec![value, EvalVal::Int(step as i64)]),
+        };
+    }
+    value
+}
+
 /// Counts what `Debug` writes without keeping it.
 struct Counted(usize);
 
@@ -118,6 +130,8 @@ fn comparing_million_cell_spines_fits_a_small_stated_stack() {
                 != spine_over(SPINE_CELLS, 0, EvalVal::Int(1))
         );
         assert!(pair_spine(SPINE_CELLS) == pair_spine(SPINE_CELLS));
+        assert!(stuck_sum(SPINE_CELLS, 0) == stuck_sum(SPINE_CELLS, 0));
+        assert!(stuck_sum(SPINE_CELLS, 0) != stuck_sum(SPINE_CELLS, 1));
     });
 }
 

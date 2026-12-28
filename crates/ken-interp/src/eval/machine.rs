@@ -382,11 +382,11 @@ enum Kont<'a> {
     PairMake(EvalVal),
     Project(Vec<Projection>),
     /// The value is this constant's, at this projection path: keep it. With it,
-    /// how many divisors were stuck before it was evaluated.
-    Keep(GlobalId, Vec<Projection>, u64),
+    /// how many primitives had no answer before it was evaluated.
+    Keep(GlobalId, Vec<Projection>, Unanswered),
     /// Every half that a projection of this constant passes is evaluated. With
-    /// it, how many divisors were stuck before the first one.
-    Settle(GlobalId, u64),
+    /// it, how many primitives had no answer before the first one.
+    Settle(GlobalId, Unanswered),
     /// The value is the first half of a written pair, and nothing reads it. It
     /// had to be evaluated because it can fault: drop it and go on.
     Then(Box<Ctl<'a>>),
@@ -613,7 +613,7 @@ fn eval_step<'a>(
                             return Ctl::Return(value);
                         }
                         let computational = erased_transparent_body(*id, body, ty, globals, store);
-                        stack.push(Kont::Keep(*id, Vec::new(), store.stuck_divisors));
+                        stack.push(Kont::Keep(*id, Vec::new(), store.unanswered));
                         return Ctl::Eval(Rc::new(Env::new()), TermRef::owned(computational));
                     }
                     Some(Decl::Primitive { reduction, .. }) => match reduction {
@@ -793,12 +793,12 @@ fn project_constant<'a>(
     mut path: Vec<Projection>,
     stack: &mut Vec<Kont<'a>>,
     globals: &GlobalEnv,
-    store: &EvalStore,
+    store: &mut EvalStore,
 ) -> Ctl<'a> {
-    // Halves are kept one by one. If any of them has a stuck divisor, none may
-    // stay: a kept half answers without a look at the others.
-    let stuck = store.stuck_divisors;
-    stack.push(Kont::Settle(id, stuck));
+    // Halves are kept one by one. If a primitive in any of them was stuck in a
+    // type, none may stay: a kept half answers without a look at the others.
+    let before = store.unanswered;
+    stack.push(Kont::Settle(id, before));
     let env = Rc::new(Env::new());
     let mut node = body;
     let mut used = 0;
@@ -842,20 +842,20 @@ fn project_constant<'a>(
     let mut next = if !rest.is_empty() && projects {
         // The rest of the path goes on into these: their own whole value can be
         // unknown where the component is not.
-        stack.push(Kont::Keep(id, path, stuck));
+        stack.push(Kont::Keep(id, path, before));
         Ctl::Project(env.clone(), node, rest)
     } else {
         if !rest.is_empty() {
             path.truncate(used);
             stack.push(Kont::Project(rest));
         }
-        stack.push(Kont::Keep(id, path, stuck));
+        stack.push(Kont::Keep(id, path, before));
         Ctl::Eval(env.clone(), node)
     };
     // The outermost first half runs first.
     for (term, at) in firsts.into_iter().rev() {
         stack.push(Kont::Then(Box::new(next)));
-        stack.push(Kont::Keep(id, at, stuck));
+        stack.push(Kont::Keep(id, at, before));
         next = Ctl::Eval(env.clone(), term);
     }
     next
@@ -996,73 +996,88 @@ fn saturate(
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) -> EvalVal {
-    if let Some(Decl::Primitive {
+    let Some(Decl::Primitive {
         reduction: PrimReduction::Op { symbol },
         ..
     }) = globals.lookup(id)
-    {
-        require_primitive_nat_identity(&args, store.checked_nat_ids());
-        // In a type, a primitive on a stuck operand is stuck too, unless
-        // another operand is unknown.
-        let unknown = args.iter().any(|arg| matches!(arg, EvalVal::Unknown));
-        let stuck = |arg: &EvalVal| matches!(arg, EvalVal::StuckPrim { .. });
-        if store.in_type && !unknown && args.iter().any(stuck) {
-            return EvalVal::StuckPrim {
-                id,
-                args: Fields::new(args),
-            };
+    else {
+        return make_ctor(id, args, store);
+    };
+    require_primitive_nat_identity(&args, store.checked_nat_ids());
+    if !store.in_type {
+        let answer = reduce_primitive(id, symbol, &args, globals, store);
+        if matches!(answer, EvalVal::Neutral) {
+            store.unanswered.in_values += 1;
         }
-        // Structural String/Bytes views are intercepted here: they need
-        // `store` (make_ctor) and the polymorphic `Nil`/`Cons` ids, neither
-        // available to the pure `prim_reduce(symbol, args)` helper. They fall
-        // through to Neutral when the constructor ids are unwired.
-        if let Some(ids) = store.list_char_ids.clone() {
-            if *symbol == "string_to_list_char" {
-                if let [EvalVal::Str(s)] = args.as_slice() {
-                    let elem = list_element_slot(id, &ids, globals, store);
-                    return build_list_char(s, &ids, elem, store);
-                }
-            } else if *symbol == "list_char_to_string" {
-                if let [v] = args.as_slice() {
-                    return list_char_to_evalval_string(v, &ids)
-                        .map(ken_elaborator::NfcString::new)
-                        .map(EvalVal::Str)
-                        .unwrap_or(EvalVal::Neutral);
-                }
-            } else if *symbol == "bytes_to_list" {
-                if let [EvalVal::Bytes(bytes)] = args.as_slice() {
-                    let elem = list_element_slot(id, &ids, globals, store);
-                    return build_list_uint8(bytes, &ids, elem, store);
-                }
-            } else if *symbol == "list_to_bytes" {
-                if let [v] = args.as_slice() {
-                    return list_uint8_to_bytes(v, &ids)
-                        .map(EvalVal::Bytes)
-                        .unwrap_or(EvalVal::Neutral);
-                }
+        return answer;
+    }
+    // In a type, a primitive without an answer is stuck with its operands,
+    // unless one of them is unknown. Two cases must not be tried: a stuck
+    // operand, and a zero divisor, the only fault among the primitives.
+    let unknown = args.iter().any(|arg| matches!(arg, EvalVal::Unknown));
+    let on_stuck = args
+        .iter()
+        .any(|arg| matches!(arg, EvalVal::StuckPrim { .. }));
+    let by_zero = matches!(*symbol, "div_int" | "mod_int")
+        && matches!(&args[..], [_, by] if eval_to_bigint(by) == Some(BigInt::from(0u8)));
+    if unknown || !(on_stuck || by_zero) {
+        let answer = reduce_primitive(id, symbol, &args, globals, store);
+        if unknown || !matches!(answer, EvalVal::Neutral) {
+            return answer;
+        }
+    }
+    store.unanswered.in_types += 1;
+    EvalVal::StuckPrim {
+        id,
+        args: Fields::new(args),
+    }
+}
+
+/// The answer of a primitive for its operands, or `Neutral`.
+fn reduce_primitive(
+    id: GlobalId,
+    symbol: &str,
+    args: &[EvalVal],
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> EvalVal {
+    // Structural String/Bytes views are intercepted here: they need
+    // `store` (make_ctor) and the polymorphic `Nil`/`Cons` ids, neither
+    // available to the pure `prim_reduce(symbol, args)` helper. They fall
+    // through to Neutral when the constructor ids are unwired.
+    if let Some(ids) = store.list_char_ids.clone() {
+        if symbol == "string_to_list_char" {
+            if let [EvalVal::Str(s)] = args {
+                let elem = list_element_slot(id, &ids, globals, store);
+                return build_list_char(s, &ids, elem, store);
+            }
+        } else if symbol == "list_char_to_string" {
+            if let [v] = args {
+                return list_char_to_evalval_string(v, &ids)
+                    .map(ken_elaborator::NfcString::new)
+                    .map(EvalVal::Str)
+                    .unwrap_or(EvalVal::Neutral);
+            }
+        } else if symbol == "bytes_to_list" {
+            if let [EvalVal::Bytes(bytes)] = args {
+                let elem = list_element_slot(id, &ids, globals, store);
+                return build_list_uint8(bytes, &ids, elem, store);
+            }
+        } else if symbol == "list_to_bytes" {
+            if let [v] = args {
+                return list_uint8_to_bytes(v, &ids)
+                    .map(EvalVal::Bytes)
+                    .unwrap_or(EvalVal::Neutral);
             }
         }
-        if is_safe_constructor_primitive(symbol) {
-            return reduce_safe_bytes_primitive(id, symbol, &args, globals, store);
-        }
-        // The only fault among the primitives. In a type it is stuck.
-        if store.in_type
-            && !unknown
-            && matches!(*symbol, "div_int" | "mod_int")
-            && matches!(&args[..], [_, by] if eval_to_bigint(by) == Some(BigInt::from(0u8)))
-        {
-            store.stuck_divisors += 1;
-            return EvalVal::StuckPrim {
-                id,
-                args: Fields::new(args),
-            };
-        }
-        if let Some(answer) = prim_decide(symbol, &args) {
-            return decided_bool(id, symbol, answer, globals);
-        }
-        return prim_reduce_inner(symbol, &args);
     }
-    make_ctor(id, args, store)
+    if is_safe_constructor_primitive(symbol) {
+        return reduce_safe_bytes_primitive(id, symbol, args, globals, store);
+    }
+    if let Some(answer) = prim_decide(symbol, args) {
+        return decided_bool(id, symbol, answer, globals);
+    }
+    prim_reduce_inner(symbol, args)
 }
 
 /// Fire the ι reduct for an eliminator (`42 §3.3`).
@@ -1555,12 +1570,12 @@ fn resume<'a>(
             Ctl::Return(make_pair(fst, value, store))
         }
         Kont::Project(path) => Ctl::Return(project_value(value, &path)),
-        Kont::Keep(id, path, stuck) => {
-            keep_value(id, path, &value, stuck, globals, store);
+        Kont::Keep(id, path, before) => {
+            keep_value(id, path, &value, before, globals, store);
             Ctl::Return(value)
         }
-        Kont::Settle(id, stuck) => {
-            if store.stuck_divisors != stuck {
+        Kont::Settle(id, before) => {
+            if store.unanswered.in_types != before.in_types {
                 forget_values(id, globals, store);
             }
             Ctl::Return(value)
@@ -1570,7 +1585,7 @@ fn resume<'a>(
             let PairHalf { env, term, keep } = *half;
             stack.push(Kont::Replace(value));
             if let Some((id, path)) = keep {
-                stack.push(Kont::Keep(id, path, store.stuck_divisors));
+                stack.push(Kont::Keep(id, path, store.unanswered));
             }
             Ctl::Eval(env, term)
         }

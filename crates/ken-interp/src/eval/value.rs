@@ -165,13 +165,15 @@ fn release(mut pending: Vec<EvalVal>) {
 }
 
 /// Structural equality over `work` (pairs still to compare, last first),
-/// the same relation the derived `PartialEq` computes. `Ctor`/`Pair` links
-/// are expanded on the worklist. Every other variant uses its derived
-/// comparison, which re-enters here only through a non-spine container.
+/// the same relation the derived `PartialEq` computes. `Ctor`/`Pair` links and
+/// the operands of a stuck primitive are expanded on the worklist. Every other
+/// variant uses its derived comparison, which re-enters here only through a
+/// non-spine container.
 fn all_equal(mut work: Vec<(&EvalVal, &EvalVal)>) -> bool {
     while let Some((a, b)) = work.pop() {
         match (a, b) {
-            (EvalVal::Ctor { id: ia, args: aa }, EvalVal::Ctor { id: ib, args: ab }) => {
+            (EvalVal::Ctor { id: ia, args: aa }, EvalVal::Ctor { id: ib, args: ab })
+            | (EvalVal::StuckPrim { id: ia, args: aa }, EvalVal::StuckPrim { id: ib, args: ab }) => {
                 if ia != ib || aa.len() != ab.len() {
                     return false;
                 }

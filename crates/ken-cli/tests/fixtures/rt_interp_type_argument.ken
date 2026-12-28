@@ -378,6 +378,159 @@ const named_match : Nat =
 
 theorem named_match_is : Equal Nat named_match one = Proved
 
+-- Here the sides have no value for another reason than a zero divisor: a sum or
+-- a negation is out of the range of its type, or a list has such a sum in it.
+data At8 : Int8 → Type where {
+  MkAt8 : (k : Int8) → At8 k
+}
+
+data AtU8 : UInt8 → Type where {
+  MkAtU8 : (k : UInt8) → AtU8 k
+}
+
+data AtBytes : Bytes → Type where {
+  MkAtBytes : (k : Bytes) → AtBytes k
+}
+
+fn small (n : Nat) : Int8 = int_to_int8_raw (mul_int (number n) 50)
+
+fn sum8 (a : Int8) (b : Int8) : Int8 = add_int8 a b
+
+fn sum_of (n : Nat) : Int8 = add_int8 (small n) (int_to_int8_raw 100)
+
+fn sum_again (n : Nat) : Int8 = sum8 (small n) (int_to_int8_raw 100)
+
+theorem same_overflow (n : Nat) : Equal Int8 (sum_of n) (sum_again n) = Refl
+
+fn along_overflow (n : Nat) (k : Kept (At8 (sum_of n))) : Kept (At8 (sum_again n)) =
+  J (λz _. Kept (At8 z)) k (same_overflow n)
+
+const sum_overflows : Nat =
+  kept (At8 (sum_again two)) (along_overflow two (MkKept (At8 (sum_of two)) one))
+
+theorem sum_overflows_is : Equal Nat sum_overflows one = Proved
+
+fn sum_named (n : Nat) : Int8 = sum_of n
+
+theorem same_name (n : Nat) : Equal Int8 (sum_of n) (sum_named n) = Refl
+
+fn along_name (n : Nat) (k : Kept (At8 (sum_of n))) : Kept (At8 (sum_named n)) =
+  J (λz _. Kept (At8 z)) k (same_name n)
+
+const sum_under_a_name : Nat =
+  kept (At8 (sum_named two)) (along_name two (MkKept (At8 (sum_of two)) one))
+
+theorem sum_under_a_name_is : Equal Nat sum_under_a_name one = Proved
+
+fn byte (n : Nat) : UInt8 = int_to_uint8_raw (mul_int (number n) 100)
+
+fn byte_sum (a : UInt8) (b : UInt8) : UInt8 = add_uint8 a b
+
+fn bytes_of (n : Nat) : UInt8 = add_uint8 (byte n) (int_to_uint8_raw 100)
+
+fn bytes_again (n : Nat) : UInt8 = byte_sum (byte n) (int_to_uint8_raw 100)
+
+theorem same_byte (n : Nat) : Equal UInt8 (bytes_of n) (bytes_again n) = Refl
+
+fn along_byte (n : Nat) (k : Kept (AtU8 (bytes_of n))) : Kept (AtU8 (bytes_again n)) =
+  J (λz _. Kept (AtU8 z)) k (same_byte n)
+
+const unsigned_sum_overflows : Nat =
+  kept (AtU8 (bytes_again two)) (along_byte two (MkKept (AtU8 (bytes_of two)) one))
+
+theorem unsigned_sum_overflows_is : Equal Nat unsigned_sum_overflows one = Proved
+
+fn least (n : Nat) : Int8 = int_to_int8_raw (sub_int 0 (mul_int (number n) 64))
+
+fn opposite (a : Int8) : Int8 = neg_int8 a
+
+theorem same_negation (n : Nat) : Equal Int8 (neg_int8 (least n)) (opposite (least n)) = Refl
+
+fn along_negation
+      (n : Nat) (k : Kept (At8 (neg_int8 (least n))))
+    : Kept (At8 (opposite (least n))) =
+  J (λz _. Kept (At8 z)) k (same_negation n)
+
+const negation_overflows : Nat =
+  kept
+    (At8 (opposite (least two)))
+    (along_negation two (MkKept (At8 (neg_int8 (least two))) one))
+
+theorem negation_overflows_is : Equal Nat negation_overflows one = Proved
+
+fn packed (l : List UInt8) : Bytes = list_to_bytes l
+
+fn listed (n : Nat) : List UInt8 = Cons UInt8 (bytes_of n) (Nil UInt8)
+
+theorem same_packed (n : Nat) : Equal Bytes (list_to_bytes (listed n)) (packed (listed n)) =
+  Refl
+
+fn along_packed
+      (n : Nat) (k : Kept (AtBytes (list_to_bytes (listed n))))
+    : Kept (AtBytes (packed (listed n))) =
+  J (λz _. Kept (AtBytes z)) k (same_packed n)
+
+const overflow_in_a_list : Nat =
+  kept
+    (AtBytes (packed (listed two)))
+    (along_packed two (MkKept (AtBytes (list_to_bytes (listed two))) one))
+
+theorem overflow_in_a_list_is : Equal Nat overflow_in_a_list one = Proved
+
+fn widened (a : Int8) : Int = add_int (int8_to_int a) step
+
+theorem same_widened
+      (n : Nat)
+    : Equal Int (add_int (int8_to_int (sum_of n)) step) (widened (sum_of n)) =
+  Refl
+
+fn along_widened
+      (n : Nat) (k : Kept (Whole (add_int (int8_to_int (sum_of n)) step)))
+    : Kept (Whole (widened (sum_of n))) =
+  J (λz _. Kept (Whole z)) k (same_widened n)
+
+const overflow_in_a_sum : Nat =
+  kept
+    (Whole (widened (sum_of two)))
+    (along_widened two (MkKept (Whole (add_int (int8_to_int (sum_of two)) step)) one))
+
+theorem overflow_in_a_sum_is : Equal Nat overflow_in_a_sum one = Proved
+
+-- The program reads `held_sum` before a type does.
+data HeldSum = MkHeldSum Int8 Nat
+
+const held_sum : HeldSum = MkHeldSum (sum_of two) one
+
+fn sum_in (h : HeldSum) : Int8 =
+  match h {
+    MkHeldSum a _ ↦ a
+  }
+
+fn count_in (h : HeldSum) : Nat =
+  match h {
+    MkHeldSum _ n ↦ n
+  }
+
+fn sum_held (n : Nat) : Int8 = sum_in held_sum
+
+theorem same_held (n : Nat) : Equal Int8 (sum_held n) (sum_of two) = Refl
+
+fn along_held (n : Nat) (k : Kept (At8 (sum_held n))) : Kept (At8 (sum_of two)) =
+  J (λz _. Kept (At8 z)) k (same_held n)
+
+fn after (a : Nat) (b : Nat) : Nat =
+  match a {
+    Zero ↦ Zero;
+    Suc _ ↦ b
+  }
+
+const overflow_read_before : Nat =
+  after
+    (count_in held_sum)
+    (kept (At8 (sum_of two)) (along_held two (MkKept (At8 (sum_held two)) one)))
+
+theorem overflow_read_before_is : Equal Nat overflow_read_before one = Proved
+
 -- A value beside such a type is computed. In each `_fault` it divides by zero.
 fn both (t : Type) (i : Int) (n : Nat) : Nat = n
 

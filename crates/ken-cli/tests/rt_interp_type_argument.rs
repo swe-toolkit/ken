@@ -5,6 +5,9 @@
 //! RT-INTERP-EQUATION-SIDE-FAULTS: nor are the two sides of the equation that a
 //! value is moved along. They belong to the type of its proof.
 //!
+//! RT-INTERP-OVERFLOW-IN-AN-EQUATION-SIDE: such a side can lack a value for
+//! another reason than a zero divisor. It then keeps its operation all the same.
+//!
 //! The fixture has one constant for each place where a type can stand. `ken run`
 //! prints each of them from a program of its own, so a failure names the place;
 //! native programs print a group at a time, since building them takes longer.
@@ -38,7 +41,7 @@ const PROFILE: &str = concat!(
 );
 
 /// The answers and their values. The fixture proves each but `beside_a_value`.
-const ANSWERS: [&[(&str, &str)]; 5] = [
+const ANSWERS: [&[(&str, &str)]; 7] = [
     &[
         ("of_constructor", "1"),
         ("under_cast", "1"),
@@ -75,6 +78,18 @@ const ANSWERS: [&[(&str, &str)]; 5] = [
         ("same_match", "1"),
         ("shared_part", "1"),
     ],
+    // Along an equation whose sides are out of range.
+    &[
+        ("sum_overflows", "1"),
+        ("sum_under_a_name", "1"),
+        ("unsigned_sum_overflows", "1"),
+        ("negation_overflows", "1"),
+    ],
+    &[
+        ("overflow_in_a_list", "1"),
+        ("overflow_in_a_sum", "1"),
+        ("overflow_read_before", "1"),
+    ],
 ];
 const FAULTS: [&str; 10] = [
     "beside_a_fault",
@@ -89,19 +104,18 @@ const FAULTS: [&str; 10] = [
     "after_move_fault",
 ];
 
-/// Sides that differ, made equal by an axiom, and a value moved along them.
-const FALSE_EQUATION: &str = "
-fn seven_over (k : Int) : Int = div_int 7 k
+/// Two sides made equal by an axiom, and a value moved along them.
+const POSTULATED: &str = "
+const first : TYPE = FIRST
 
-axiom postulated : Equal Int (six_over (less_two two)) (SIDE (less_two two))
+const second : TYPE = SECOND
+
+axiom postulated : Equal TYPE first second
 
 const along_postulated : Nat =
   kept
-    (Whole (SIDE (less_two two)))
-    (J
-      (λz _. Kept (Whole z))
-      (MkKept (Whole (six_over (less_two two))) one)
-      postulated)
+    (INDEXED second)
+    (J (λz _. Kept (INDEXED z)) (MkKept (INDEXED first) one) postulated)
 ";
 
 struct Program(tempfile::TempDir);
@@ -174,8 +188,10 @@ fn printed(output: &Output) -> String {
 ///
 /// MEASURED: what `ken run` prints for each answer. CLAIMED: a type is told by
 /// its checked type at every place where the evaluator meets one, and none of
-/// them faults or makes the value beside it unknown. THE GAP: the one partial
-/// primitive that faults, by a zero divisor; `mod_int` shares its arm.
+/// them faults or makes the value beside it unknown. THE GAP: one width of each
+/// operation that can be out of range; the unit row
+/// `a_primitive_without_an_answer_keeps_its_operands_only_in_a_type` in
+/// `ken-interp` has the others. `mod_int` shares the arm of `div_int`.
 #[test]
 fn a_type_does_not_fault_under_ken_run() {
     let wrong: Vec<_> = ANSWERS
@@ -231,20 +247,44 @@ fn a_value_beside_a_type_still_faults() {
 
 /// Promise class: durable invariant (`42 §3.2`, `§3.3`).
 ///
-/// MEASURED: a value moved along a postulated equation between `6/0` and `7/0`,
-/// which is false, and along one between `6/0` and `6/0`, in `ken run`. CLAIMED:
-/// two sides are not equal because both are stuck, and the axiom is not asked.
-/// THE GAP: one false equation; the unit row
-/// `stuck_primitives_agree_only_operand_by_operand` in `ken-interp` has others.
+/// MEASURED: a value moved along a postulated equation in `ken run`: between two
+/// sides that are the same operation on the same operands, and between two that
+/// differ in one operand or in the operation. CLAIMED: two sides are not equal
+/// because both are stuck, and the axiom is not asked. THE GAP: no program can
+/// write a fixed-width product, so the sum and the product here are of `Int`,
+/// over a stuck operand; the unit rows in `ken-interp` have more pairs, `add_int8`
+/// against `mul_int8` among them.
 #[test]
 fn a_value_is_not_moved_between_stuck_sides_that_differ() {
-    let moved = |side: &str| {
-        let declarations = FALSE_EQUATION.replace("SIDE", side);
-        printed(&Program::printing_with(&declarations, &["along_postulated"]).interpreted())
-    };
-    assert_eq!(moved("six_over"), "1\n");
-    let refused = moved("seven_over");
-    assert!(refused.contains("error[X0002]"), "{refused}");
+    let quotient = ("Int", "Whole", "six_over (less_two two)");
+    let sum = ("Int8", "At8", "add_int8 (small two) (int_to_int8_raw 100)");
+    let of_quotient = (
+        "Int",
+        "Whole",
+        "add_int (six_over (less_two two)) (number two)",
+    );
+    for ((ty, indexed, first), second) in [
+        (quotient, "div_int 7 (less_two two)"),
+        (sum, "add_int8 (small two) (int_to_int8_raw 101)"),
+        (sum, "add_int8 (int_to_int8_raw 101) (int_to_int8_raw 100)"),
+        (sum, "neg_int8 (least two)"),
+        (
+            of_quotient,
+            "mul_int (six_over (less_two two)) (number two)",
+        ),
+    ] {
+        let moved = |second: &str| {
+            let declarations = POSTULATED
+                .replace("TYPE", ty)
+                .replace("INDEXED", indexed)
+                .replace("FIRST", first)
+                .replace("SECOND", second);
+            printed(&Program::printing_with(&declarations, &["along_postulated"]).interpreted())
+        };
+        assert_eq!(moved(first), "1\n", "{first}");
+        let refused = moved(second);
+        assert!(refused.contains("error[X0002]"), "{second}: {refused}");
+    }
 }
 
 /// Promise class: transition sentinel. It retires when `ken run` compares two
