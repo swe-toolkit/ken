@@ -9576,7 +9576,7 @@ impl<'a> Lowering<'a> {
             scrutinee.cloned().ok_or_else(|| unsupported(LoweringCause::Fragment,
                 "BoundaryCarrier",
                 "the frame outside a deferred constructor case reads the constructor itself, \
-                 which was not built because its selected field is a carried word",
+                 which was not built because one of its fields is a carried word",
             ))
         };
         let (env, retained_index, deferred, construct) = match eliminator {
@@ -9642,41 +9642,39 @@ impl<'a> Lowering<'a> {
             if let LoweringOperand::Specialized(Lowered::Trap(trap)) = lowered {
                 return Ok(Err(trap));
             }
-            // ⭐ These become `outer_scrutinee`'s constructor **template** below,
-            // so this is a specialized-only surface, not a spine edge.
-            constructor_args.push(LoweringOperand::Specialized(
-                lowered.specialized_at("a deferred constructor field")?,
-            ));
+            constructor_args.push(lowered);
         }
-        // The constructor is a template of compile-time fields. Around a carried
-        // field there is none, and only an outer frame that reads it needs one.
-        let outer_scrutinee = match &selected {
-            LoweringOperand::Specialized(_) => {
-                Some(LoweringOperand::Specialized(Lowered::Constructor {
-                    constructor: deferred.constructor.to_string(),
-                    synthesized_identity: Some(
-                        self.static_transition_plan
-                            .constructor_symbol_identity(deferred.construct_origin)?,
-                    ),
-                    // `D7` -- the allocation lane is the second fact resolved
-                    // at the producer and carried with the template.
-                    occurrence: Some(
-                        self.static_transition_plan.source_aggregate_occurrence_in_body(
-                            deferred.construct_body_owner,
-                            deferred.construct_origin,
-                            PlannedAggregateShape::Constructor,
-                        )?,
-                    ),
-                    args: specialized_operands_at(
-                        &constructor_args,
-                        "a deferred constructor's template",
-                    )?
-                    .into_iter()
-                    .map(ConstructorField::specialized)
-                    .collect(),
-                }))
-            }
-            LoweringOperand::Carried(_) | LoweringOperand::Residual(_) => None,
+        // The constructor is a template of compile-time fields. If any field is
+        // carried there is none, and only an outer frame that reads it needs one.
+        let templated = constructor_args
+            .iter()
+            .all(|field| matches!(field, LoweringOperand::Specialized(_)));
+        let outer_scrutinee = if templated {
+            Some(LoweringOperand::Specialized(Lowered::Constructor {
+                constructor: deferred.constructor.to_string(),
+                synthesized_identity: Some(
+                    self.static_transition_plan
+                        .constructor_symbol_identity(deferred.construct_origin)?,
+                ),
+                // `D7` -- the allocation lane is the second fact resolved
+                // at the producer and carried with the template.
+                occurrence: Some(
+                    self.static_transition_plan.source_aggregate_occurrence_in_body(
+                        deferred.construct_body_owner,
+                        deferred.construct_origin,
+                        PlannedAggregateShape::Constructor,
+                    )?,
+                ),
+                args: specialized_operands_at(
+                    &constructor_args,
+                    "a deferred constructor's template",
+                )?
+                .into_iter()
+                .map(ConstructorField::specialized)
+                .collect(),
+            }))
+        } else {
+            None
         };
         let outer_tail = match self.materialize_frame_env_around(
             builder,
@@ -9720,9 +9718,9 @@ impl<'a> Lowering<'a> {
                         ));
                     }
                 }
-                if outer_scrutinee.is_none()
-                    && case.ih_positions().any(|position| position == deferred.selected_field)
-                {
+                if case.ih_positions().any(|position| {
+                    !matches!(constructor_args[position], LoweringOperand::Specialized(_))
+                }) {
                     return Err(unsupported(LoweringCause::Fragment,
                         "BoundaryCarrier",
                         "a carried word reached a deferred constructor case at a recursive \
@@ -9864,15 +9862,9 @@ impl<'a> Lowering<'a> {
                         ),
                     ));
                 }
-                constructor_args.extend(
-                    specialized_bindings_at(
-                        &outer_tail,
-                        "a deferred constructor's trailing field",
-                    )?
-                    .into_iter()
-                    .map(LoweringOperand::Specialized),
-                );
-                Ok(Ok(bound_values(constructor_args)))
+                let mut env = bound_values(constructor_args);
+                env.extend(outer_tail);
+                Ok(Ok(env))
             }
             EliminatorFrame::PendingLet(_) => {
                 unreachable!("pending Let continuations cannot be deferred constructor frames")
