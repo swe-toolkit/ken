@@ -577,6 +577,66 @@ fn plain(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalId]) -> bool
     ) == Need::Nothing
 }
 
+/// Whether a binding can hold a value of `ty` that is made while the program runs.
+/// It cannot if a function or a host computation may stand in one of its fields, nor
+/// if what stands there is not known.
+pub(super) fn storable(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalId]) -> bool {
+    need_of_type(env, ctx, ty, &mut Vec::new(), absent, Asked::Inside) != Need::Constant
+}
+
+/// Whether a proof may stand in a field of a value of `ty`, however deep. `within` are
+/// the families around `ty`, whose own fields are being asked about already.
+pub(super) fn holds_proof(
+    env: &GlobalEnv,
+    ctx: &Context,
+    ty: &Term,
+    within: &mut Vec<GlobalId>,
+) -> bool {
+    // Before the type is reduced: that computes both sides of an equation.
+    if is_omega_classified(env, ctx, ty).unwrap_or(false) {
+        return true;
+    }
+    let (head, args) = peel_app(&whnf(env, ctx, ty));
+    let family = match head {
+        Term::Sigma(first, second) => {
+            let mut inner = ctx.clone();
+            inner.push((*first).clone());
+            return holds_proof(env, ctx, &first, within)
+                || holds_proof(env, &inner, &second, within);
+        }
+        Term::IndFormer { id, .. } => match env.inductive(id) {
+            Some(family) => family,
+            None => return false,
+        },
+        _ => return false,
+    };
+    let parameters = &args[..family.params.len().min(args.len())];
+    if parameters
+        .iter()
+        .any(|arg| holds_proof(env, ctx, arg, within))
+    {
+        return true;
+    }
+    if within.contains(&family.id) {
+        return false;
+    }
+    within.push(family.id);
+    let found = family.constructors.iter().any(|constructor| {
+        let mut ctx = Context::new();
+        family
+            .params
+            .iter()
+            .for_each(|param| ctx.push(param.clone()));
+        constructor.args.iter().any(|field| {
+            let found = holds_proof(env, &ctx, field, within);
+            ctx.push(field.clone());
+            found
+        })
+    });
+    within.pop();
+    found
+}
+
 /// What `need_of_type` is asked about.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asked {

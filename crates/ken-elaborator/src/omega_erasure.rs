@@ -16,7 +16,9 @@ use ken_kernel::{
 
 mod kept_functions;
 pub(crate) use kept_functions::kept_functions;
-use kept_functions::{is_constant, needs, KeptFunction, KeptFunctions, Needs};
+use kept_functions::{
+    holds_proof, is_constant, needs, storable, KeptFunction, KeptFunctions, Needs,
+};
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the
 /// ascriptions the elaborator places on motives, while the kernel infers
@@ -1584,6 +1586,11 @@ impl Scope {
     }
 }
 
+/// The most bindings that sharing the fields of one value may add. Each is a `let`
+/// around the rest of the body, and native code refuses a value behind more than 64
+/// of these. A value that needs more is written at each use, fields and all.
+const MOST_SHARED_FIELDS: usize = 16;
+
 /// Weak-head reduction in the reference evaluator's order (`42 §3`): the same
 /// reductions as the kernel's, except that a computation which can fault is
 /// bound where it runs instead of being substituted away or postponed, and a
@@ -1822,8 +1829,29 @@ impl StrictHead<'_> {
         let ty = weaken(&ty, by);
         let faults = self.work.faults.evaluation_reaches(self.env, ctx.len(), &v);
         let shares = shares && self.shareable(ctx, &v, &ty) && !builds_value(self.env, &v);
+        let repeated = once;
         let once = once && computed(self.env, &v);
         if !faults && !shares && !once {
+            if repeated {
+                let (at, start) = (kept.len(), ctx.len());
+                let shared = self.share_fields(ctx, &mut kept, v.clone(), &ty);
+                if (1..=MOST_SHARED_FIELDS).contains(&(kept.len() - at)) {
+                    let body = shift(&body, (ctx.len() - start) as i64, 1);
+                    let (more, head) = self.head(ctx, &subst0(&body, &shared));
+                    let mut bindings = kept.split_off(at);
+                    bindings.extend(more);
+                    // Reducing the body can leave a field with one use, or none.
+                    let (bindings, head) = self.drop_single_uses(bindings, head);
+                    ctx.truncate(start);
+                    for binding in &bindings {
+                        ctx.bind(self.checked, &binding.ty, &binding.val);
+                    }
+                    kept.extend(bindings);
+                    return (kept, head);
+                }
+                ctx.truncate(start);
+                kept.truncate(at);
+            }
             let head = self.reduce(ctx, &mut kept, &subst0(&body, &v));
             return (kept, head);
         }
@@ -1863,6 +1891,93 @@ impl StrictHead<'_> {
         });
         kept.extend(more);
         (kept, head)
+    }
+
+    /// Bind what the fields of `v : ty`, a constructor or a pair, still compute,
+    /// so that `v` can be written at each use and its fields are computed once.
+    /// A field that can fault was bound by [`Self::settle`] before.
+    fn share_fields(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, v: Term, ty: &Term) -> Term {
+        if !fields_compute(self.env, &v) {
+            return v;
+        }
+        let depth = ctx.len();
+        if let Term::Pair(a, b) = &v {
+            let Term::Sigma(dom, cod) = whnf(self.checked, ctx, ty) else {
+                return v;
+            };
+            let first = self.share_field(ctx, kept, a, Some(*dom));
+            let at = ctx.len();
+            let by = (at - depth) as i64;
+            let second_ty = subst0(&shift(&cod, by, 1), &first);
+            let second = self.share_field(ctx, kept, &weaken(b, by), Some(second_ty));
+            return Term::pair(weaken(&first, (ctx.len() - at) as i64), second);
+        }
+        let (head, args) = peel_app(&v);
+        let mut shared = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let mut a = weaken(a, (ctx.len() - depth) as i64);
+            if field_computes(self.env, &a) {
+                let ty = self.argument_type(ctx, &head, &args, i, depth, &a);
+                a = self.share_field(ctx, kept, &a, ty);
+            }
+            shared.push((a, ctx.len()));
+        }
+        let end = ctx.len();
+        shared
+            .into_iter()
+            .fold(weaken(&head, (end - depth) as i64), |f, (a, at)| {
+                Term::app(f, weaken(&a, (end - at) as i64))
+            })
+    }
+
+    /// The field `a : ty` for [`Self::share_fields`]. Data is bound if a binding can
+    /// hold it. A function, or data that holds one, is still written at each use,
+    /// but what it was built from is bound here. Data that holds a proof and is made
+    /// by a call stays as it was.
+    fn share_field(
+        &self,
+        ctx: &mut Scope,
+        kept: &mut Vec<Kept>,
+        a: &Term,
+        ty: Option<Term>,
+    ) -> Term {
+        let faults = |a: &Term| self.work.faults.evaluation_reaches(self.env, ctx.len(), a);
+        let Some(ty) = ty.filter(|_| field_computes(self.env, a) && !faults(a)) else {
+            return a.clone();
+        };
+        // A proof first: whether it is data is asked of its reduced type, and that
+        // computes both sides of an equation.
+        if is_omega_classified(self.checked, ctx, &ty).unwrap_or(false) {
+            return a.clone();
+        }
+        let data = self.bindable(ctx, &ty);
+        if !data && !self.runs_when_applied(ctx, &ty) {
+            return a.clone();
+        }
+        let (depth, before) = (ctx.len(), kept.len());
+        let v = self.reduce(ctx, kept, a);
+        let ty = weaken(&ty, (ctx.len() - depth) as i64);
+        if data && !computed(self.env, &v) {
+            // A constructor that only this reduction shows puts a proof beside what it is
+            // about. The kernel then computes that whenever it reads the type again.
+            if !builds_value(self.env, a) && holds_proof(self.checked, ctx, &ty, &mut Vec::new()) {
+                ctx.truncate(depth);
+                kept.truncate(before);
+                return a.clone();
+            }
+            return self.share_fields(ctx, kept, v, &ty);
+        }
+        if !data || !storable(self.checked, ctx, &ty, &self.work.kept.absent) {
+            return if ctx.len() > depth { v } else { a.clone() };
+        }
+        ctx.bind(self.checked, &ty, &v);
+        kept.push(Kept {
+            ty,
+            val: v,
+            only_once: true,
+            for_arms: false,
+        });
+        Term::var(0)
     }
 
     /// Bind the fields of a constructor, pair or partial application whose
@@ -2387,6 +2502,49 @@ fn computed(env: &GlobalEnv, t: &Term) -> bool {
         Term::Var(_) | Term::IntLit(_) | Term::Const { .. } => false,
         Term::Ascript(x, _) => computed(env, x),
         _ => !builds_value(env, t),
+    }
+}
+
+/// Whether a field of `t`, a constructor or a pair, still computes. The parameters
+/// of a constructor are types.
+fn fields_compute(env: &GlobalEnv, t: &Term) -> bool {
+    match t {
+        Term::Ascript(x, _) => fields_compute(env, x),
+        Term::Pair(a, b) => field_computes(env, a) || field_computes(env, b),
+        _ => {
+            let Term::Constructor { id, .. } = application_head(t) else {
+                return false;
+            };
+            let types = env.constructor(*id).map_or(0, |(ind, _)| ind.params.len());
+            let fields = application_arguments(env, t).0.into_iter().skip(types);
+            fields.into_iter().any(|a| field_computes(env, a))
+        }
+    }
+}
+
+/// Whether the field `t` computes, or what it was built from does.
+fn field_computes(env: &GlobalEnv, t: &Term) -> bool {
+    match t {
+        Term::Var(_)
+        | Term::IntLit(_)
+        | Term::Const { .. }
+        | Term::Constructor { .. }
+        | Term::Lam(..)
+        | Term::Type(_)
+        | Term::Omega(_)
+        | Term::Pi(..)
+        | Term::Sigma(..)
+        | Term::IndFormer { .. } => false,
+        Term::Ascript(x, _) => field_computes(env, x),
+        Term::Pair(..) => fields_compute(env, t),
+        _ => match application_head(t) {
+            Term::Constructor { .. } => fields_compute(env, t),
+            Term::IndFormer { .. } => false,
+            _ => match application_arguments(env, t) {
+                (args, true) => args.into_iter().any(|a| field_computes(env, a)),
+                _ => true,
+            },
+        },
     }
 }
 
