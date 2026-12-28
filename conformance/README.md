@@ -439,9 +439,12 @@ claim with no conformance case is a claim no one can rely on
   corpus: the interpreter half is landed (`crates/ken-interp`), the backend half
   is `(oracle)`/X3-build-deferred; target-agnostic (`OQ-backend-target` stays
   operator-open).
+- `runtime/seed-checked-core-literal-values.md` — Chapter 46 literal payload
+  values in `core_semantic_hash`, module and native-name propagation, term
+  controls, and earlier-v0 inspection.
 - `runtime/seed-native-library-contract.md` — Chapter 49's separate-object
-  import, pinned refusals, trust lanes, and operator fixity under companion v2.
-- `runtime/seed-native-library-data-values.md` — Chapter 49's companion v2:
+  import, pinned refusals, trust lanes, and operator fixity under companion v3.
+- `runtime/seed-native-library-data-values.md` — Chapter 49's companion v3:
   data-value and erasure cases, applied-pair shape refusal, stable constructor
   identity, canonical type/table inputs, native-name scheme 1, and version
   refusal.

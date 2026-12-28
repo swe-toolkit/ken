@@ -1,19 +1,19 @@
 # Native library data values — seed cases
 
 Format: `../README.md`.
-Spec: Chapter 49 §§2–7.4 and Chapter 47 §1 at exact text tip
-`9498fcf143a2f5134b51ab06efc2962692301097`.
+Spec: Chapter 49 §§2–7.4, Chapter 47 §1, and Chapter 46 §1.3 at exact
+text tip `4d2139d0e93420c2917d75a255f52554dde436e`.
 
 ## Scope and evidence boundary
 
 This seed covers Chapter 49 §7.4 data values, §4.1 applied-pair shape
 refusal, §4.2 erasure, the `Float` shape and version refusals, constructor
 identity and order, canonical type and companion inputs, and native-name
-scheme 1. The companion version is 2; it selects `ken-library-static-v1`.
-Versions 0 and 1 are refused. The saved-export format remains v0.
+scheme 1. The companion version is 3; it selects `ken-library-static-v1`.
+Versions 0, 1 and 2 are refused. The saved-export format remains v0.
 
 The companion-version expectations follow the Architect's exact approved
-version-2 passages in `evt_6tv2n9r6bnjnm`. The applied-pair expectation
+version-3 passages in `evt_71788y6w27qv7`. The applied-pair expectation
 follows ruling `evt_7ed7pfhr1dwc9`. These are contract expectations, not
 conformance-run results. CV ran no suite tests or official conformance runner.
 Focused `native-build` probes on
@@ -34,11 +34,11 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2, 6.
-- given: independently pin each well-formed companion. Use one v2 companion
-  selecting `ken-library-static-v1`, one v0 companion, and one v1 companion;
-  each companion hash and its request pin agree, and every other field is
-  internally consistent for its stated version.
-- expect: the v2 companion passes step 1. The v0 and v1 companions are
+- given: independently pin each well-formed companion. Use one v3 companion
+  selecting `ken-library-static-v1`, one v0 companion, one v1 companion, and
+  one v2 companion; each companion hash and its request pin agree, and every
+  other field is internally consistent for its stated version.
+- expect: the v3 companion passes step 1. The v0, v1 and v2 companions are
   refused at step 1 as invalid companion/profile. None falls back to source
   or a prior companion interpretation.
 - why: the data-value contract has one current companion version, distinct
@@ -49,8 +49,8 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§4.1, 6, 7.2.
-- given: start with an accepted v2 fixture for an `Int → Int` export. Use a
-  corresponding v2 fixture whose checked export shape is `Float → Int`;
+- given: start with an accepted v3 fixture for an `Int → Int` export. Use a
+  corresponding v3 fixture whose checked export shape is `Float → Int`;
   regenerate its companion, archive, hashes, and request pin; all checks
   other than shape admission are valid.
 - expect: the `Int → Int` control is accepted. The `Float → Int` export is
@@ -282,7 +282,7 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2, 3, 6.
-- given: use a fixed v2 library fixture with one `Int → Int` export. Derive
+- given: use a fixed v3 library fixture with one `Int → Int` export. Derive
   the expected native name independently from §3's complete preimage,
   including name-scheme version 1 and profile `ken-library-static-v1`. For
   the negative, replace only the recorded name with scheme 0 and recompute
@@ -290,14 +290,14 @@ behavior beyond the stated Chapter 49 observations.
 - expect: the recorded name is `ken_lib_v1_` plus 64 lowercase hex digits;
   the consumer accepts the independently derived name. The pinned scheme-0
   variant is refused at step 6 as an export-binding mismatch.
-- why: companion version 2, profile version 1, and name-scheme version 1
+- why: companion version 3, profile version 1, and name-scheme version 1
   identify different parts of the contract.
 
 ### runtime/native-library/data-values-type-table-canonical-order
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2.2, 6.
-- given: construct a malformed v2 companion with two type-table entries
+- given: construct a malformed v3 companion with two type-table entries
   sharing one public name but carrying distinct saved symbols. Use the
   canonical hash and pin computed after sorting by public-name bytes, then
   by the byte order of canonical symbol encodings. Present the entries in
@@ -362,7 +362,7 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: durable invariant.
 - spec: §49 §3.1; §46 §1.3.
-- given: build two v2 versions of one package with the same exported
+- given: build two v3 versions of one package with the same exported
   `Vec Int n` type and saved family declarations, but different function
   bodies. One body reaches an additional helper not reachable from `Vec`.
   Derive each type string from the family reach; keep each companion and pin
@@ -381,11 +381,11 @@ behavior beyond the stated Chapter 49 observations.
   `const Two : (a : Type) → Type = λ a. (_ : a) × a` and
   `const Same : (a : Type) → Type = λ a. a`, a bare alias
   `def Mine = Two Int`, and a bare pair alias
-  `def PairInt = (_ : Int) × Int`. In separate v2 provider fixtures, export
+  `def PairInt = (_ : Int) × Int`. In separate v3 provider fixtures, export
   functions with the same pair body `(n, n)` for `Two Int`, `Mine`, and
   `PairInt`; also export `same (n : Int) : Same Int = n`. Keep all other
   profile and ABI conditions valid. For consumer checks, supply corresponding
-  structurally valid, pinned v2 companion/archive/saved-export fixtures with
+  structurally valid, pinned v3 companion/archive/saved-export fixtures with
   consistent hashes, symbols, and ABI bindings; the applied-name exports are
   supplied as saved-export inputs, not emitted by the provider.
 - expect: both provider and consumer accept the `PairInt` and `Same Int`
