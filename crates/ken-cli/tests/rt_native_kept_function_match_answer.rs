@@ -11,8 +11,9 @@
 //!
 //! **Promise class.** Durable invariant: each program builds and both lanes end
 //! alike. The rows of `still_refused` are transition sentinels: they go when native
-//! code can take a function from the run, and `a_family_that_grows` when the walk
-//! over the fields of an answer needs no bound. That the chain keeps its functions is a normative vector of the ruling
+//! code can take a function from the run, and `families_whose_argument_grows` when
+//! the walk over the fields of an answer needs no bound. That the chain keeps its
+//! functions is a normative vector of the ruling
 //! (`ken_elaborator::omega_erasure::kept_functions`).
 //!
 //! **MEASURED:** the program first ends with the stated status under `ken run`, and
@@ -576,17 +577,43 @@ mod still_refused {
         );
     }
 
-    /// `Up n` holds an `Up (Suc n)`, so the walk over the fields ends only by its bound.
+    /// `F1 t` holds an `F2 (Both t t)`, and so on, so the argument of the last family
+    /// has 2^`families` nodes, and the walk over the fields ends by its bound.
+    fn growing(families: usize) -> [String; 4] {
+        let mut definitions = "data Shape = Point | Both Shape Shape\n".to_string();
+        for at in (1..=families).rev() {
+            let more = match at + 1 {
+                next if next <= families => {
+                    format!("; More{at} : Int → F{next} (Both t t) → F{at} t")
+                }
+                _ => String::new(),
+            };
+            definitions += &format!(
+                "data F{at} (t : Shape) : Type where {{ Stop{at} : Int → F{at} t{more} }}\n"
+            );
+        }
+        [
+            definitions + "data Hold = MkHold Int (F1 Point)\n",
+            "MkHold n (Stop1 Point n)".into(),
+            "MkHold (2 : Int) (More1 Point n (Stop2 (Both Point Point) n))".into(),
+            "match t { MkHold x _ ↦ x }".into(),
+        ]
+    }
+
     #[test]
-    fn a_family_that_grows() {
-        refused(
-            "data Up (n : Nat) : Type where { Stop : Int → Up n; More : Int → Up (Suc n) → Up n }
-data Hold = MkHold Int (Up Zero)\n",
-            "Hold",
-            "MkHold n (Stop Zero n)",
-            "MkHold (2 : Int) (More Zero n (Stop (Suc Zero) n))",
-            "match t { MkHold x _ ↦ x }",
-        );
+    fn families_whose_argument_grows() {
+        let [definitions, small, large, read] = growing(14);
+        refused(&definitions, "Hold", &small, &large, &read);
+    }
+
+    /// Four such families stay below the bound.
+    #[test]
+    fn a_few_families_whose_argument_grows_are_taken() {
+        let [definitions, small, large, read] = growing(4);
+        let v = format!("{definitions}fn number_in (t : Hold) : Int = {read}\n")
+            + &by_number("Hold", &small, &large);
+        let source = beside_a_constant(&v, "number_in (v m)");
+        assert_ends(&source, &[("ab", 24), ("abc", 16), ("abcd", 28)]);
     }
 }
 

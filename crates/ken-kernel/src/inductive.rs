@@ -20,8 +20,9 @@
 //!
 //! **K1.5**: W-style (Π-bound) recursive arguments `(b:B) → D Δ_p t̄[b]` are
 //! now **admitted** (`14 §2.1`, `14 §8.4`). The separate blanket gate
-//! `check_no_pi_bound_recursive` is retired; strict positivity (`14 §8.2`) is
-//! the sole structural admission test. The eliminator and ι handle the
+//! `check_no_pi_bound_recursive` is retired; the ordinary checks of `14 §1`
+//! decide: strict positivity (`14 §8.2`), and recursion at the family's own
+//! parameters (`check_own_parameters`). The eliminator and ι handle the
 //! Π-abstracted IH and the λ-threaded recursive call (`14 §3.1`, `14 §7.7`).
 use std::collections::HashSet;
 
