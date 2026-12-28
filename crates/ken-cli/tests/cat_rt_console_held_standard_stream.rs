@@ -439,12 +439,11 @@ fn a_description_tells_one_file_from_two_and_follows_its_size() {
 ///
 /// Promise class: normative compatibility vector. MEASURED: in both lanes, with a
 /// file of its own behind each stream, the description of each beside what the
-/// system tells this test; then a read and a write of each, on descriptors that
-/// themselves allow both; then the streams used in the ordinary way; and the files
-/// afterwards. CLAIMED: the program holds the stream it chose, with the rights of
+/// system tells this test; then a read, a write, a new length and a sync of each, on
+/// descriptors that themselves allow all four; then the streams used in the ordinary
+/// way; and the files afterwards. CLAIMED: the program holds the stream it chose, with the rights of
 /// that stream, whatever the descriptor allows, and the stream outlives the bracket.
-/// THE GAP: `setLength`, `sync` and a listing ask for rights that are absent here
-/// too, and are not called.
+/// THE GAP: a sync that is done leaves no trace, so only its refusal is seen.
 #[test]
 fn each_held_stream_is_the_chosen_one_with_its_own_rights() {
     const BEGUN: &str = "begun\n";
@@ -459,7 +458,9 @@ fn each_held_stream_is_the_chosen_one_with_its_own_rights() {
             [&errors, &input, &output].map(|path| described("file", &open(path)));
         let ran = command
             .args("describe err describe in describe out".split(' '))
-            .args("read in write in read out write out read err write err".split(' '))
+            .args("read in write in cut in sync in".split(' '))
+            .args("read out write out cut out sync out".split(' '))
+            .args("read err write err cut err sync err".split(' '))
             .args("take in say out".split(' '))
             .stdin(open(&input))
             .stdout(open(&output))
@@ -468,9 +469,10 @@ fn each_held_stream_is_the_chosen_one_with_its_own_rights() {
             .unwrap();
         let text = |path: &Path| std::fs::read_to_string(path).unwrap();
         // READ is 1, WRITE is 2 and METADATA is 32.
-        let output_refuses = "needs right 1, holds 32\nneeds right 2, holds 32\n";
-        let transfers =
-            format!("abcdefgh\nneeds right 2, holds 33\n{output_refuses}{output_refuses}");
+        let of_input = "needs right 2, holds 33\n".repeat(3);
+        let of_output = "needs right 2, holds 32\n".repeat(3);
+        let of_output = format!("needs right 1, holds 32\n{of_output}");
+        let transfers = format!("abcdefgh\n{of_input}{of_output}{of_output}");
         assert_eq!(
             text(&errors),
             format!("{BEGUN}{is_errors}\n{is_input}\n{is_output}\n{transfers}ab\nsaid\n"),
@@ -533,6 +535,57 @@ fn the_program_goes_on_when_no_descriptor_is_left() {
         let held: Vec<&str> = held.lines().collect();
         assert!(!held.is_empty(), "{lane}: nothing was held");
         assert!(held.iter().all(|line| *line == "held"), "{lane}: {said}");
+    }
+}
+
+/// A held stream is no folder.
+///
+/// Promise class: durable invariant. MEASURED: `ken check` of a program whose body
+/// asks for the entries of what it holds, and of the same program where the body
+/// asks for a description. CLAIMED: a held stream cannot be passed where a folder is
+/// needed, so no listing of one is ever asked for. THE GAP: the refusal is known by
+/// its kind, a type mismatch, and not by its text.
+#[test]
+fn a_held_stream_is_no_folder() {
+    // Inside the checkout, so the program resolves the catalog.
+    let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    for (home, operation, answer, accepted) in [
+        ("IO", "readDirectoryBatch", "DirectoryProgress", false),
+        ("Resource", "resourceMetadata", "FileMetadata", true),
+    ] {
+        let source = folder.path().join("lists.ken");
+        let text = format!(
+            "program capabilities FS ANone\n\n\
+             import Capability.Process.Exit (host_bind, host_pure)\n\n\
+             import Capability.System.{home} ({operation})\n\n\
+             import Capability.System.Resource\n  \
+             (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withStandardStream)\n\n\
+             const Body : Type = ResourceBodyResult Unit Unit\n\n\
+             const Held : Type = Result IOError (ResourceBracketResult Unit Unit)\n\n\
+             proc asks (held : Resource ResourceKind.FsHandle)\n  \
+             : HostIO ANone Body visits [FS] =\n  \
+             host_bind ANone (Result ResourceError {answer}) Body\n    \
+             ({operation} ANone held)\n    \
+             (λ_. host_pure ANone Body (ResourceBodyOk Unit Unit MkUnit))\n\n\
+             proc main (_input : ProcessInput) (_caps : ProgramCaps ANone)\n  \
+             : HostIO ANone ExitCode visits [Console, FS] =\n  \
+             host_bind ANone Held ExitCode\n    \
+             (withStandardStream ANone Unit Unit ConsoleStream.Stdin asks)\n    \
+             (λ_. host_pure ANone ExitCode ExitCode.Success)\n"
+        );
+        std::fs::write(&source, text).unwrap();
+        let checked = bounded(Path::new(KEN), RUN_DEADLINE)
+            .arg("check")
+            .arg(&source)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&checked.stderr);
+        assert_eq!(checked.status.success(), accepted, "{operation}: {said}");
+        assert_eq!(
+            said.contains("TypeMismatch"),
+            !accepted,
+            "{operation}: {said}"
+        );
     }
 }
 

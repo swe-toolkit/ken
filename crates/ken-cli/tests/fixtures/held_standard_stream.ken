@@ -18,7 +18,9 @@ import Capability.System.IO
     ReadRangeStepFailed,
     readAt,
     readRange,
+    setLength,
     spanBytes,
+    sync,
     writeAt)
 
 import Capability.System.Mapping
@@ -311,6 +313,44 @@ proc write_at_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Consol
     (withStandardStream ANone Unit Bytes stream (λfile. writes_through file))
     (λanswer. host_pure ANone Bytes (held_text answer))
 
+fn done_text (answer : Result ResourceError Unit) : Bytes =
+  match answer {
+    Ok _ ↦ t "done";
+    Err error ↦ refusal error
+  }
+
+proc cuts (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Unit)
+    Body
+    (setLength ANone file (3 : Int))
+    (λanswer. found (done_text answer))
+
+proc cut_to_three (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. cuts file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
+proc syncs (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Unit)
+    Body
+    (sync ANone file)
+    (λanswer. found (done_text answer))
+
+proc synced (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. syncs file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
 -- Four octets of the file in memory, of which the second and third are changed.
 proc changes (mapping : MappingHandle) : HostIO ANone Body visits [FS] =
   host_bind
@@ -438,7 +478,15 @@ proc perform (act : Bytes) (stream : ConsoleStream) : HostIO ANone Bytes visits 
                         False ↦
                           match bytes_deceq_eq act (t "range") {
                             True ↦ range_at_start stream;
-                            False ↦ say_more
+                            False ↦
+                              match bytes_deceq_eq act (t "cut") {
+                                True ↦ cut_to_three stream;
+                                False ↦
+                                  match bytes_deceq_eq act (t "sync") {
+                                    True ↦ synced stream;
+                                    False ↦ say_more
+                                  }
+                              }
                           }
                       }
                   }
