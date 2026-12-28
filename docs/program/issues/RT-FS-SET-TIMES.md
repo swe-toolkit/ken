@@ -42,8 +42,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 - **AC-0 (Architect), before code.** The form of the three wishes; the rights;
   whether the last name, if it is a symbolic link, is followed, as `change_mode`
-  does, or changed itself, or both by choice (`touch -h`); an `Instant` before 1970 and one
-  that the file system cannot hold; the text for spec 38.
+  does, or changed itself, or both by choice (`touch -h`); an `Instant` before 1970
+  and one that the file system cannot hold; the text for spec 38.
 - **AC-1.** Rows in both lanes: each time set alone leaves the other as it was, to
   the nanosecond; both set to different values; `file_metadata` reads back what was
   set; one time before 1970.
