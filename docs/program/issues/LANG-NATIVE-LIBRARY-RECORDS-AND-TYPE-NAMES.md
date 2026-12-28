@@ -63,6 +63,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-2.** A library whose record has its fields in another order, or under other
   names, than its companion says is refused before linking.
 - **AC-3.** A private record still crosses unnamed, and the program cannot name it.
+- **AC-4.** An error about a constructor that the library does not export names it as
+  the build from source does. Today it says `<ctor_g905>`; the names are in
+  `PublicType.constructors` of `library_import.rs` (Adversary `evt_3s2n8med35agj`).
 - **Mutation.** The producer lists data types only: the first row of the table turns
   red. CI is green.
 
