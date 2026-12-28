@@ -699,8 +699,17 @@ as the system does it, and the system does follow links for its answer. A link
 in a loop is therefore an error, and so is `file/x`. A link that leads nowhere
 counts as a missing name.
 
-A missing name is only an error if `.` or `..` comes after it, so `missing/x`
-has an answer. With `AnyMayMiss` no name is looked at at all.
+After a missing name, `..` is an error. A `.` is one only if no name follows it,
+with nothing but `.` and slashes between:
+
+| Path | Answer |
+|---|---|
+| `missing/x`, `missing/./x`, `missing/.//./x` | `missing/x` |
+| `missing/.`, `missing/./.`, `missing/.//` | `No such file or directory` |
+| `missing/..`, `missing/./..`, `missing/./x/.` | `No such file or directory` |
+
+So `stroll` asks what stands before a `.` only at the last of a row of them.
+With `AnyMayMiss` no name is looked at at all.
 
 The path is kept as a list of frames. Each has a name and says where the system
 stands after it. `..` takes the last frame away, and the walk goes on from the
@@ -770,9 +779,13 @@ proc stroll
       match step {
         Leave ↦ stroll a job frames rest;
         Same ↦
-          match hindrance a job (names_in frames) (kind_at (last_stand frames)) step {
-            Some reason ↦ host_pure a Answer (Fails reason);
-            None ↦ stroll a job frames rest
+          match another_answers rest {
+            True ↦ stroll a job frames rest;
+            False ↦
+              match hindrance a job (names_in frames) (kind_at (last_stand frames)) step {
+                Some reason ↦ host_pure a Answer (Fails reason);
+                None ↦ stroll a job frames rest
+              }
           };
         Slash ↦
           match hindrance a job (names_in frames) (kind_at (last_stand frames)) step {
@@ -795,6 +808,20 @@ proc stroll
                 Err answer ↦ host_pure a Answer answer;
                 Ok stand ↦ stroll a job (Cons Frame (MkFrame name stand) frames) rest
               })
+      }
+  }
+
+-- Whether a `.` leaves the question to the step after it: to a name, or to another `.`.
+fn another_answers (rest : List Step) : Bool =
+  match rest {
+    Nil ↦ False;
+    Cons next _ ↦
+      match next {
+        Enter _ ↦ True;
+        Same ↦ True;
+        Up ↦ False;
+        Slash ↦ False;
+        Leave ↦ False
       }
   }
 

@@ -716,6 +716,18 @@ $ -P one/x inloop s/nosuch s/../nosuch x/nosuch/. d/slash nosuch/../nosuch/../no
 ! realpath: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy/..: File name too long
 ! realpath: nosuch/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy: No such file or directory
 exit 1
+$ -P missing/./x missing/././x missing/.//x missing//./x missing/./x/./y missing/x/./y d/./missing/./x dang/./x ldang/./x missing/./x/
+! realpath: missing/./x: No such file or directory
+! realpath: missing/././x: No such file or directory
+! realpath: missing/.//x: No such file or directory
+! realpath: missing//./x: No such file or directory
+! realpath: missing/./x/./y: No such file or directory
+! realpath: missing/x/./y: No such file or directory
+! realpath: d/./missing/./x: No such file or directory
+! realpath: dang/./x: No such file or directory
+! realpath: ldang/./x: No such file or directory
+! realpath: missing/./x/: No such file or directory
+exit 1
 == existing
 $ -e d/a
 out <W>/d/a\n
@@ -981,6 +993,22 @@ $ -s x/nosuch/. d/slash dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/
 ! realpath: l41/a: Too many levels of symbolic links
 ! realpath: l41/..: Too many levels of symbolic links
 exit 1
+$ -s missing/./x missing/././x missing/.//x missing//./x missing/./x/./y missing/x/./y d/./missing/./x dang/./x ldang/./x missing/./x/
+out <W>/missing/x\n<W>/missing/x\n<W>/missing/x\n<W>/missing/x\n<W>/missing/x/y\n<W>/missing/x/y\n<W>/d/missing/x\n<W>/dang/x\n<W>/ldang/x\n<W>/missing/x\n
+exit 0
+$ -s missing/. missing/./. missing/.// dang/. missing/./.. missing/.//.. missing/./x/. missing/./x/.. missing/./x/./../y s/. s/./x
+! realpath: missing/.: No such file or directory
+! realpath: missing/./.: No such file or directory
+! realpath: missing/.//: No such file or directory
+! realpath: dang/.: No such file or directory
+! realpath: missing/./..: No such file or directory
+! realpath: missing/.//..: No such file or directory
+! realpath: missing/./x/.: No such file or directory
+! realpath: missing/./x/..: No such file or directory
+! realpath: missing/./x/./../y: No such file or directory
+! realpath: s/.: Not a directory
+! realpath: s/./x: Not a directory
+exit 1
 == logical
 $ -L d/a
 out <W>/d/a\n
@@ -1084,6 +1112,47 @@ exit 1
 $ -L l41/a l41/..
 ! realpath: l41/a: Too many levels of symbolic links
 ! realpath: l41/..: Too many levels of symbolic links
+exit 1
+$ -L missing/./x missing/././x missing/.//x missing//./x missing/./x/./y missing/x/./y d/./missing/./x dang/./x ldang/./x missing/./x/
+! realpath: missing/./x: No such file or directory
+! realpath: missing/././x: No such file or directory
+! realpath: missing/.//x: No such file or directory
+! realpath: missing//./x: No such file or directory
+! realpath: missing/./x/./y: No such file or directory
+! realpath: missing/x/./y: No such file or directory
+! realpath: d/./missing/./x: No such file or directory
+! realpath: dang/./x: No such file or directory
+! realpath: ldang/./x: No such file or directory
+! realpath: missing/./x/: No such file or directory
+exit 1
+$ -L missing/. missing/./. missing/.// dang/. missing/./.. missing/.//.. missing/./x/. missing/./x/.. missing/./x/./../y s/. s/./x
+! realpath: missing/.: No such file or directory
+! realpath: missing/./.: No such file or directory
+! realpath: missing/.//: No such file or directory
+! realpath: dang/.: No such file or directory
+! realpath: missing/./..: No such file or directory
+! realpath: missing/.//..: No such file or directory
+! realpath: missing/./x/.: No such file or directory
+! realpath: missing/./x/..: No such file or directory
+! realpath: missing/./x/./../y: No such file or directory
+! realpath: s/.: Not a directory
+! realpath: s/./x: Not a directory
+exit 1
+$ -Ls missing/./x missing/././x missing/.//x missing//./x missing/./x/./y missing/x/./y d/./missing/./x dang/./x ldang/./x missing/./x/
+out <W>/missing/x\n<W>/missing/x\n<W>/missing/x\n<W>/missing/x\n<W>/missing/x/y\n<W>/missing/x/y\n<W>/d/missing/x\n<W>/dang/x\n<W>/ldang/x\n<W>/missing/x\n
+exit 0
+$ -Ls missing/. missing/./. missing/.// dang/. missing/./.. missing/.//.. missing/./x/. missing/./x/.. missing/./x/./../y s/. s/./x
+! realpath: missing/.: No such file or directory
+! realpath: missing/./.: No such file or directory
+! realpath: missing/.//: No such file or directory
+! realpath: dang/.: No such file or directory
+! realpath: missing/./..: No such file or directory
+! realpath: missing/.//..: No such file or directory
+! realpath: missing/./x/.: No such file or directory
+! realpath: missing/./x/..: No such file or directory
+! realpath: missing/./x/./../y: No such file or directory
+! realpath: s/.: Not a directory
+! realpath: s/./x: Not a directory
 exit 1
 == kept existing
 $ -es d/a
@@ -1189,6 +1258,31 @@ $ -es d/up/nosuch x/nosuch/. d/slash dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot
 ! realpath: dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d: Too many levels of symbolic links
 ! realpath: nosuch/../nosuch/../nosuch/../d: No such file or directory
 exit 1
+$ -es missing/./x missing/././x missing/.//x missing//./x missing/./x/./y missing/x/./y d/./missing/./x dang/./x ldang/./x missing/./x/
+! realpath: missing/./x: No such file or directory
+! realpath: missing/././x: No such file or directory
+! realpath: missing/.//x: No such file or directory
+! realpath: missing//./x: No such file or directory
+! realpath: missing/./x/./y: No such file or directory
+! realpath: missing/x/./y: No such file or directory
+! realpath: d/./missing/./x: No such file or directory
+! realpath: dang/./x: No such file or directory
+! realpath: ldang/./x: No such file or directory
+! realpath: missing/./x/: No such file or directory
+exit 1
+$ -es missing/. missing/./. missing/.// dang/. missing/./.. missing/.//.. missing/./x/. missing/./x/.. missing/./x/./../y s/. s/./x
+! realpath: missing/.: No such file or directory
+! realpath: missing/./.: No such file or directory
+! realpath: missing/.//: No such file or directory
+! realpath: dang/.: No such file or directory
+! realpath: missing/./..: No such file or directory
+! realpath: missing/.//..: No such file or directory
+! realpath: missing/./x/.: No such file or directory
+! realpath: missing/./x/..: No such file or directory
+! realpath: missing/./x/./../y: No such file or directory
+! realpath: s/.: Not a directory
+! realpath: s/./x: Not a directory
+exit 1
 == kept missing
 $ -ms d/a
 out <W>/d/a\n
@@ -1252,6 +1346,12 @@ out <W>/updir\n<W>/updir\n<W>/self\n<W>/self/d\n<W>/back\n<W>/back2\n<W>/noread\
 exit 0
 $ -ms d/up/nosuch x/nosuch/. abs lnl d/slash d/out dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d ././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././././d nosuch/../nosuch/../nosuch/../d
 out <W>/d/up/nosuch\n<W>/x/nosuch\n<W>/abs\n<W>/lnl\n<W>/d/slash\n<W>/d/out\n<W>/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d\n<W>/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/dot/d\n<W>/d\n<W>/d\n
+exit 0
+$ -ms missing/./x missing/././x missing/.//x missing//./x missing/./x/./y missing/x/./y d/./missing/./x dang/./x ldang/./x missing/./x/
+out <W>/missing/x\n<W>/missing/x\n<W>/missing/x\n<W>/missing/x\n<W>/missing/x/y\n<W>/missing/x/y\n<W>/d/missing/x\n<W>/dang/x\n<W>/ldang/x\n<W>/missing/x\n
+exit 0
+$ -ms missing/. missing/./. missing/.// dang/. missing/./.. missing/.//.. missing/./x/. missing/./x/.. missing/./x/./../y s/. s/./x
+out <W>/missing\n<W>/missing\n<W>/missing\n<W>/dang\n<W>\n<W>\n<W>/missing/x\n<W>/missing\n<W>/missing/y\n<W>/s\n<W>/s/x\n
 exit 0
 == logical existing
 $ -Le d/a
@@ -1981,6 +2081,24 @@ $ --relative-to=d/e nosuch/x d/a
 out ../a\n
 ! realpath: nosuch/x: No such file or directory
 exit 1
+$ -s --relative-to=missing/./x d missing/x missing/./x/z
+out ../../d\n.\nz\n
+exit 0
+$ -s --relative-to=missing/. d
+! realpath: missing/.: No such file or directory
+exit 1
+$ -s --relative-to=missing/./x/.. d
+! realpath: missing/./x/..: No such file or directory
+exit 1
+$ -s --relative-base=missing/./x missing/x/z d
+out z\n<W>/d\n
+exit 0
+$ --relative-to=missing/./x d
+! realpath: missing/./x: No such file or directory
+exit 1
+$ -m --relative-to=missing/./x d
+out ../../d\n
+exit 0
 == options
 $ 
 ! realpath: missing operand
