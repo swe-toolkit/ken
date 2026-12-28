@@ -16,6 +16,7 @@ use ken_kernel::{
 
 mod kept_functions;
 pub(crate) use kept_functions::kept_functions;
+use kept_functions::{is_constant, needs, KeptFunction, KeptFunctions, Needs};
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the
 /// ascriptions the elaborator places on motives, while the kernel infers
@@ -493,10 +494,34 @@ pub(crate) struct ClassifyMemo {
     /// Whether the term being normalized is part of a type, which never runs.
     in_type: bool,
     /// How many more subterms are normalized before the rest is left as it is, or
-    /// `None` for all of them. Only a measurement has a limit (`kept_functions`):
-    /// what it leaves half done is thrown away.
+    /// `None` for all of them. Only a measurement (`kept_functions`) and an
+    /// [`Self::attempt`] have a limit: what they leave half done is thrown away.
     steps: Option<usize>,
+    /// Whether this is a measurement.
+    measuring: bool,
+    /// The innermost [`Self::attempt`] that is running.
+    attempt: Option<Attempt>,
 }
+
+/// An attempt to write out a call of a function.
+struct Attempt {
+    /// The total need of the function, which must fall.
+    total: usize,
+    /// The parameter that each variable of the attempt belongs to, by level.
+    origin: Vec<usize>,
+    /// What the calls that stayed need, at least.
+    found: Needs,
+    /// The steps that were left when it could no longer succeed.
+    given_up: Option<usize>,
+    /// Whether an attempt inside it was refused only for lack of steps.
+    short: bool,
+}
+
+/// The steps that writing out one call may take once the functions are chosen: a
+/// call that stays may be refused. The deepest chain tried that native code can
+/// still be built for takes 43,140, and the build 19 s of processor time: seven
+/// functions, each with two calls of the one below. With an eighth it is too large.
+const STEPS_FOR_A_NEEDED_CONSTANT: usize = 1 << 16;
 
 pub(crate) fn has_free_var(term: &Term, bound: usize) -> bool {
     match term {
@@ -515,6 +540,14 @@ pub(crate) fn has_free_var(term: &Term, bound: usize) -> bool {
 }
 
 impl ClassifyMemo {
+    /// For [`kept_functions`], which gives each measurement its steps.
+    fn measuring() -> Self {
+        Self {
+            measuring: true,
+            ..Self::new()
+        }
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             scoped: vec![HashMap::new()],
@@ -532,6 +565,101 @@ impl ClassifyMemo {
                 *left -= 1;
                 true
             }
+        }
+    }
+
+    /// Runs `ask` on a call of `function`, in a context of its own whose variables
+    /// belong to the parameters `origin`, and answers `false` if it runs out of
+    /// steps. Also answers whether another attempt would say the same.
+    ///
+    /// Inside another attempt, that one pays for the steps. A measurement does not:
+    /// an attempt that fails says nothing about the size of what is measured.
+    fn attempt(
+        &mut self,
+        function: &KeptFunction,
+        origin: Vec<usize>,
+        ask: impl FnOnce(&mut Self) -> bool,
+    ) -> (bool, bool) {
+        let own = if self.measuring {
+            function.steps
+        } else {
+            STEPS_FOR_A_NEEDED_CONSTANT
+        };
+        let outer = self.steps.filter(|_| self.attempt.is_some());
+        let limit = outer.map_or(own, |left| left.min(own));
+        let mut alone = Self {
+            closed: std::mem::take(&mut self.closed),
+            closed_levels: std::mem::take(&mut self.closed_levels),
+            scoped: vec![HashMap::new(); origin.len() + 1],
+            scoped_levels: vec![HashMap::new(); origin.len() + 1],
+            measuring: self.measuring,
+            steps: Some(limit),
+            attempt: Some(Attempt {
+                total: function.needs.total(),
+                origin,
+                found: Needs::none(function.needs.of.len()),
+                given_up: None,
+                short: false,
+            }),
+            ..Self::default()
+        };
+        let less = ask(&mut alone);
+        self.closed = alone.closed;
+        self.closed_levels = alone.closed_levels;
+        let (given_up, inside) = alone
+            .attempt
+            .map_or((None, false), |attempt| (attempt.given_up, attempt.short));
+        let left = given_up.or(alone.steps).unwrap_or(0);
+        let ran_out = left == 0 && given_up.is_none();
+        let verdict = less && !ran_out && given_up.is_none();
+        let short = !verdict && (ran_out || inside);
+        let lasting = !short || (limit == own && !self.measuring);
+        if let Some(around) = &mut self.attempt {
+            around.short |= !lasting;
+            self.steps = outer.map(|outer| outer - (limit - left));
+        }
+        (verdict, lasting)
+    }
+
+    /// Runs `f` without a limit, unless an attempt is running: a measurement does
+    /// not pay for a call that is written out, whose size it counts.
+    fn unmeasured<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        if self.attempt.is_some() {
+            return f(self);
+        }
+        let steps = self.steps.take();
+        let done = f(self);
+        self.steps = steps;
+        done
+    }
+
+    /// A call of `function` stays, with the normal arguments `args`, under `depth`
+    /// binders. The attempt around it ends here if the calls that stayed already
+    /// need as much as its function. An argument made only from binders inside the
+    /// attempt is passed over: this is a lower bound.
+    fn call_stays(&mut self, function: &KeptFunction, args: &[Term], depth: usize) {
+        let Some(attempt) = &mut self.attempt else {
+            return;
+        };
+        // Without a step left the arguments are not normal.
+        if self.steps == Some(0) {
+            return;
+        }
+        attempt.found.add(function.needs.always, &BTreeSet::new());
+        for (need, a) in function.needs.of.iter().zip(args) {
+            let mut variables = BTreeSet::new();
+            runtime_variables(a, 0, &mut variables);
+            let from = variables
+                .iter()
+                .filter_map(|i| attempt.origin.get(depth - 1 - i).copied())
+                .collect::<BTreeSet<_>>();
+            if variables.is_empty() || !from.is_empty() {
+                attempt.found.add(*need, &from);
+            }
+        }
+        if attempt.found.total() >= attempt.total {
+            attempt.given_up = self.steps;
+            self.steps = Some(0);
         }
     }
 
@@ -722,6 +850,8 @@ pub(crate) struct KeptWork {
     /// is used more than once, or once where the use can run again, whatever work
     /// it does (`42 §2`: a bound result is evaluated once and reused).
     once: bool,
+    /// The functions that are compiled once. A call of one can be written out.
+    kept: KeptFunctions,
 }
 
 impl KeptWork {
@@ -755,7 +885,12 @@ impl KeptWork {
             callees,
             host_tree: Some(host_tree),
             once: true,
+            ..Self::default()
         }
+    }
+
+    pub(crate) fn with_kept_functions(self, kept: KeptFunctions) -> Self {
+        Self { kept, ..self }
     }
 
     /// Prepare to normalize the body of `id`: its cycle is every definition
@@ -2455,6 +2590,38 @@ fn runtime_uses(t: &Term, i: usize) -> usize {
     }
 }
 
+/// Adds the free variables of `t` that occur outside types, motives and equations.
+fn runtime_variables(t: &Term, bound: usize, found: &mut BTreeSet<usize>) {
+    match t {
+        Term::Var(i) => found.extend(i.checked_sub(bound)),
+        Term::Lam(_, x) => runtime_variables(x, bound + 1, found),
+        Term::App(a, b) | Term::Pair(a, b) => {
+            runtime_variables(a, bound, found);
+            runtime_variables(b, bound, found);
+        }
+        Term::Ascript(x, _)
+        | Term::Cast(_, _, _, x)
+        | Term::J(_, x, _)
+        | Term::Proj1(x)
+        | Term::Proj2(x)
+        | Term::QuotClass(x)
+        | Term::TruncProj(x) => runtime_variables(x, bound, found),
+        Term::Let { val, body, .. } => {
+            runtime_variables(val, bound, found);
+            runtime_variables(body, bound + 1, found);
+        }
+        Term::Elim { methods, scrut, .. } => {
+            runtime_variables(scrut, bound, found);
+            methods.iter().for_each(|m| runtime_variables(m, bound, found));
+        }
+        Term::QuotElim { method, scrut, .. } => {
+            runtime_variables(method, bound, found);
+            runtime_variables(scrut, bound, found);
+        }
+        _ => {}
+    }
+}
+
 /// `let k* in λdom. body` as `λdom'. let k* in body`, where `dom'` spells the
 /// bound values out. A value that one run of the body computes once at most is
 /// written at its use.
@@ -2865,6 +3032,104 @@ fn normalize_arm(
     Term::lam(normal, body)
 }
 
+/// A call of a function that is compiled once, written out and normalized, if the
+/// constants it gives leave less for native code to refuse than the function holds.
+///
+/// That is asked of the function and the constants alone: whatever else the
+/// arguments hold stands for a variable. So the answer is the same for every such
+/// call, and an argument with a fold of its own does not count.
+fn written_out(
+    env: &GlobalEnv,
+    checked: &GlobalEnv,
+    ctx: &mut Scope,
+    folds: &BTreeSet<GlobalId>,
+    work: &KeptWork,
+    memo: &mut ClassifyMemo,
+    call: &Term,
+) -> Option<Term> {
+    let Term::Const { id, level_args } = application_head(call) else {
+        return None;
+    };
+    let function = work.kept.functions.get(id)?;
+    let (args, _) = application_arguments(checked, call);
+    let parameters = function.needs.of.len();
+    if function.needs.total() == 0 || args.len() < parameters {
+        return None;
+    }
+    let mut variables = Vec::new();
+    let known: Vec<_> = args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| constant_part(env, checked, ctx, a, i, &mut variables))
+        .collect::<Option<_>>()?;
+    if known.iter().all(|a| matches!(a, Term::Var(_))) {
+        return None;
+    }
+    let (params, body) = checked.transparent_body(*id)?;
+    let body = subst_levels(&body, &params, level_args);
+    let key = (*id, known);
+    let remembered = work.kept.verdicts.borrow().get(&key).copied();
+    let leaves_less = remembered.unwrap_or_else(|| {
+        let mut alone = Scope::of(&Context::new());
+        variables.iter().rev().for_each(|(ty, _)| alone.push(ty.clone()));
+        let origin: Vec<_> = variables.iter().rev().map(|(_, parameter)| *parameter).collect();
+        let call = key.1.iter().cloned().fold(body.clone(), Term::app);
+        // The marks name levels of the context around the call.
+        let marks = (work.faults.results.take(), work.calls.results.take());
+        let (verdict, lasting) = memo.attempt(function, origin.clone(), |memo| {
+            let normal = normalize_in(env, checked, &mut alone, &call, folds, work, memo);
+            let left = needs(checked, &work.kept, &mut alone.types, origin, parameters, &normal);
+            left.total() < function.needs.total()
+        });
+        work.faults.results.replace(marks.0);
+        work.calls.results.replace(marks.1);
+        if lasting {
+            work.kept.verdicts.borrow_mut().insert(key, verdict);
+        }
+        verdict
+    });
+    let call = args.into_iter().cloned().fold(body, Term::app);
+    leaves_less.then(|| {
+        memo.unmeasured(|memo| normalize_in(env, checked, ctx, &call, folds, work, memo))
+    })
+}
+
+/// What is known of `t` while it is compiled: its constructors and literals, with
+/// a variable for each other part. `variables` gets the types of these, the type
+/// of variable 0 first, each with the `parameter` it stands in. `None` if one of
+/// them is not closed.
+fn constant_part(
+    env: &GlobalEnv,
+    checked: &GlobalEnv,
+    ctx: &Scope,
+    t: &Term,
+    parameter: usize,
+    variables: &mut Vec<(Term, usize)>,
+) -> Option<Term> {
+    let value = whnf_admitted(env, checked, ctx, t);
+    if !is_constant(&value) {
+        let ty = whnf(checked, ctx, &infer_node(checked, ctx, t).ok()?);
+        if has_free_var(&ty, 0) {
+            return None;
+        }
+        variables.push((ty, parameter));
+        return Some(Term::Var(variables.len() - 1));
+    }
+    let (head, args) = peel_app(&value);
+    let Term::Constructor { id, .. } = head else {
+        return (!has_free_var(&value, 0)).then_some(value);
+    };
+    let parameters = checked.constructor(id)?.0.params.len();
+    args.iter().enumerate().try_fold(head, |known, (i, a)| {
+        let a = if i < parameters {
+            (!has_free_var(a, 0)).then(|| a.clone())?
+        } else {
+            constant_part(env, checked, ctx, a, parameter, variables)?
+        };
+        Some(Term::app(known, a))
+    })
+}
+
 /// Normalize the immediate subterms of a weak-head normal term.
 fn normalize_components(
     env: &GlobalEnv,
@@ -2879,6 +3144,25 @@ fn normalize_components(
         if let Some(applied) = apply_in_arms(env, checked, ctx, work, &h) {
             return normalize_components(env, checked, ctx, applied, folds, work, memo);
         }
+        if let Some(normal) = written_out(env, checked, ctx, folds, work, memo, &h) {
+            return normal;
+        }
+    }
+    let kept = match application_head(&h) {
+        Term::Const { id, .. } => work.kept.functions.get(id),
+        _ => None,
+    };
+    // A call that stays keeps its function whole: part of a call is not written out.
+    if let Some(function) = kept {
+        let (head, args) = peel_app(&h);
+        let args: Vec<_> = args
+            .iter()
+            .map(|a| normalize_in(env, checked, ctx, a, folds, work, memo))
+            .collect();
+        if !memo.in_type {
+            memo.call_stays(function, &args, ctx.len());
+        }
+        return args.into_iter().fold(head, Term::app);
     }
     let n = |ctx: &mut Scope, memo: &mut ClassifyMemo, s: &Term| {
         normalize_in(env, checked, ctx, s, folds, work, memo)

@@ -5,7 +5,7 @@ crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/cat/cat.ken.md	ken-c
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/cksum/cksum.ken	ken-cli::cat_coreutils_follow_links
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/comm/comm.ken	ken-cli::cat_coreutils_follow_links
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/csplit/csplit.ken.md	ken-cli::cat_coreutils_follow_links
-crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/cut/cut.ken	ken-cli::cat_coreutils_follow_links
+crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/cut/cut.ken.md	ken-cli::cat_coreutils_follow_links
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/expand/expand.ken.md	ken-cli::cat_coreutils_follow_links
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/fold/fold.ken	ken-cli::cat_coreutils_follow_links
 crates/ken-cli/tests/cat_coreutils_follow_links.rs	examples/join/join.ken	ken-cli::cat_coreutils_follow_links

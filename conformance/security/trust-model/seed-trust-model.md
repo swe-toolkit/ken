@@ -22,10 +22,13 @@ not the plan): the four normative contracts — `64 §1.1` **TB-Sound**
 `64 §4` (honest limits, normative) / `§6`, `64 §5` (the four-point consumer
 check; empty delta ⟺ fully verified+confined); `18 §5` (the K-api / TCB
 definition), `23 §1` (never a false `proved`), `25 §3` (`trusted_base_delta`).
-**Landed code pinned against:** `GlobalEnv::trusted_base()`
-(`crates/ken-kernel/src/env.rs:383`) — filters `decls` to
-`Decl::Opaque | Decl::Primitive`, excluding only the prelude via `is_prelude`
-(`env.rs:256`, matching **only** `top_id`/`bottom_id`); `declare_postulate`
+**Contract under test:** `GlobalEnv::trusted_base()`
+(`crates/ken-kernel/src/env.rs:383`) reports `Decl::Opaque` and
+non-literal `Decl::Primitive` declarations. `is_prelude` (`env.rs:700`)
+excludes only `top_id`/`bottom_id`/`tt_id`. A `PrimReduction::Literal` is not
+reported. `declare_primitive` admits it only at a type licensed by
+`18 §4.2`, and refuses a literal at another type before it enters `Σ`;
+`declare_postulate`
 (`check.rs:1055`) → `Decl::Opaque`, the single assumption-introducing
 choke-point that `foreign`
 signatures (`crates/ken-elaborator/src/foreign.rs:171`), typed-hole / `ensures`
@@ -42,9 +45,12 @@ provenance; `crates/ken-kernel/Cargo.toml` (the kernel's dependency closure).
 reductions (`14 §5`), the postulates/`foreign` (each in `trusted_base_delta`,
 `25 §3`). Nothing else is trusted (not the elaborator, prover, SMT, surface
 compiler, runtime, IFC discipline, or package tooling — they emit artifacts the
-kernel re-checks). The landed `trusted_base()` (`env.rs:383`) realizes this: it
-returns exactly the `Decl::Opaque` (postulate/hole/`foreign`) +
-`Decl::Primitive` decls, minus the fixed prelude vocabulary. A checked
+kernel re-checks). The `trusted_base()` contract (`env.rs:383`) returns
+`Decl::Opaque` (postulate/hole/`foreign`) and non-literal
+`Decl::Primitive` declarations,
+minus the fixed prelude vocabulary. `PrimReduction::Literal` is not returned:
+it is admitted only at a type licensed by `18 §4.2`, and a literal at
+another type is refused before insertion into `Σ`. A checked
 `Decl::Transparent` definition (and inductives) is **re-checked, not trusted**,
 and never appears (`64 §1`). So "empty delta ⟺ fully verified+confined"
 (`64 §5`) has two independent faces this seed pins as a **non-degenerate pair**:
@@ -59,11 +65,13 @@ kernel "catches" — the enumeration is a plain filter over `Σ`. What makes it
 complete is that **every** assumption-introducing path (`foreign` sigs
 `foreign.rs:171`, typed holes / `ensures` slots `foreign.rs:185`, unproved
 prover goals `prover.rs:367`) routes through the **single
-`declare_postulate`→`Decl::Opaque` choke-point**, and the only exclusion is
-`is_prelude` = {`Top`, `Bottom`}. So the net for the "nothing else is trusted /
-mechanically listable" claim is **exhaustiveness of the choke-point + narrowness
-of the exclusion** — an absent-clause / no-silent-catch-all assertion on the
-producer's *shape* (§B), never a hand-fed `Vec<GlobalId>`.
+`declare_postulate`→`Decl::Opaque` choke-point**. For those opaque
+assumptions, `is_prelude` = {`Top`, `Bottom`, `tt`} is the only name-based
+exclusion; literal primitives are separately excluded and guarded by the
+`18 §4.2` type-admission rule. So the net for the "nothing else is trusted /
+mechanically listable" claim is **exhaustiveness of the choke-point +
+narrowness of the exclusions** — an absent-clause / no-silent-catch-all
+assertion on the producer's *shape* (§B), never a hand-fed `Vec<GlobalId>`.
 
 **Trust faces — get the LEVEL right, do not over-claim "kernel-backed."** The
 chapter itself states that nothing in it is a claim the kernel *proves*: the
@@ -147,8 +155,8 @@ API (§C-C3), so it cannot bypass the check.
 - expect: `d` is **absent** from `trusted_base()` (the delta does not list it)
 - why: (soundness) AC1, the **phantom-assumption guard**. A checked term is not
   a trust root; listing it would over-report the TCB and break "verified ⟹
-  empty." Pins the `matches!(Opaque | Primitive)` filter (`env.rs:383`) excludes
-  `Transparent`. **Absence is guard-gated, not coincidental:** `d` is absent
+  empty." Pins the `trusted_base()` filter (`env.rs:383`) excludes `Transparent`.
+  **Absence is guard-gated, not coincidental:** `d` is absent
   **because** it is `Transparent`, not because the env is empty (a `declare_def`
   is present) — a producer that wrongly listed `Transparent` decls fails this
   case while A1 still passes. **Trust level: `[landed producer]`.**
@@ -159,10 +167,11 @@ API (§C-C3), so it cannot bypass the check.
 > mechanically listable" claim fails **silently** if an assumption can hide. The
 > pair is **{B1, B2}** on the same `GlobalId` across the `Opaque`→`Transparent`
 > transition (present-as-assumption → absent-after-discharge); **B3** pins the
-> exclusion filter's narrowness (the no-silent-catch-all assertion); **B4**
-> exercises the filter's **second** arm (a registered `Primitive`, TCB item 2).
-> Every case drives a **real** admission through the choke-point — never a
-> hand-inserted decl.
+> exclusion filter's narrowness; **B4** exercises the non-literal primitive
+> arm (`Op`, TCB item 2); **B5** pins literal exclusion and refusal at an
+> unadmitted type; **B6/B7** distinguish a data literal over an opaque
+> primitive field type from one over a postulated field type. Every case drives
+> a **real** admission through the choke-point — never a hand-inserted decl.
 
 ### security/trust-model/foreign-signature-surfaces-in-delta
 - spec: `64 §1.2` (Contract TB-Complete), `64 §4.3`, `38 §3`
@@ -198,33 +207,83 @@ API (§C-C3), so it cannot bypass the check.
 ### security/trust-model/user-assumption-never-prelude-hidden
 - spec: `64 §1.2` (TB-Complete), `16 §1.3` (prelude excluded)
 - given: a user postulate/`foreign` with a fresh `GlobalId` (≠ `top_id`,
-  ≠ `bottom_id`)
+  ≠ `bottom_id`, ≠ `tt_id`)
 - expect: it is **never** excluded by `is_prelude` — it surfaces in
-  `trusted_base()`; the enumeration's **only** exclusion is the two fixed
-  prelude constants `Top`/`Bottom` (`env.rs:256`)
+  `trusted_base()`; the **`is_prelude`** exclusion is exactly the three fixed
+  prelude constants `Top`/`Bottom`/`tt` (`env.rs:700`). Literals are excluded
+  by a separate rule, not by `is_prelude`.
 - why: (soundness ★) AC2, the **no-silent-catch-all** structural assertion. The
   security claim fails silently if the exclusion filter over-matches and
-  swallows a user assumption. Pins `is_prelude` = {`Top`, `Bottom`} exactly —
+  swallows a user assumption. Pins `is_prelude` = {`Top`, `Bottom`, `tt`} exactly —
   nothing user-introduced can hide behind the prelude filter. **Flip:** a
   producer with a broadened exclusion (dropping a category of user `Opaque`)
   fails this case while A1/A2 still pass. **Trust level: `[by construction]` —
   the admission-surface exhaustiveness invariant, trusted-as-code (`64 §1.2`).**
 
-### security/trust-model/registered-primitive-surfaces-in-delta
+### security/trust-model/registered-nonliteral-primitive-surfaces-in-delta
 - spec: `64 §1` (TCB item 2 — primitive reductions), `64 §1.2` (TB-Complete),
   `14 §5`
-- given: a registered primitive type/operation admitted via `declare_primitive`
-  (`check.rs`, `14 §5`) as a `Decl::Primitive` — a fresh `GlobalId`, ≠ prelude
-- expect: it **surfaces** in `trusted_base()`, listed alongside postulates — the
-  filter's **second** arm (`Decl::Primitive`) enumerates item-2 of the TCB
-- why: (soundness ★) AC2, the second filter arm. The primitive reductions are
+- given: a non-literal primitive operation admitted via `declare_primitive`
+  (`check.rs`, `14 §5`) as a `Decl::Primitive` with `PrimReduction::Op` — a
+  fresh `GlobalId`, ≠ prelude
+- expect: it **surfaces** in `trusted_base()`, listed alongside postulates —
+  the non-literal primitive arm enumerates item 2 of the TCB
+- why: (soundness ★) AC2, the second filter arm. The primitive operations are
   TCB item 2 (`64 §1`) — audited kernel-registered ops, trusted-and-*listed*,
-  not proven. Exercises the `Primitive` arm of `matches!(Opaque | Primitive)`
-  that B1–B3 (the `Opaque` arm) leave untouched: a producer that dropped the
-  `Primitive` arm passes B1–B3 but **fails** here, and A1's "empty" is exact
-  only when **no** primitive is registered either.
-  **Trust level: `[landed producer]` enumeration + `[by construction]`
-  completeness (both filter arms).**
+  not proven. A producer that drops this non-literal primitive arm passes B1–B3
+  but **fails** here. A1's `trusted_base()` is empty when no `Opaque` or
+  non-literal `Primitive` is registered. `Literal` is excluded separately and
+  covered by B5. **Trust level: `[landed producer]` enumeration +
+  `[by construction]` completeness.**
+
+### security/trust-model/literal-at-unadmitted-type-is-refused-and-unlisted
+- spec: `18 §4.2` (admission), `18 §4.3` (refusal), `18a §5.1` (`Int`),
+  `64 §1`
+- given: In one `GlobalEnv`, admit a well-formed `PrimReduction::Literal` at
+  the existing opaque primitive type `Int`. Then attempt another `Literal` at
+  `Type 0`, which is not an admitted literal type. Record the `Int` literal's
+  `GlobalId`, `Σ`, and `trusted_base()` before and after each declaration.
+- expect: The `Int` literal is admitted but its fresh `GlobalId` is absent from
+  `trusted_base()`; the `Int` opaque-type ID remains listed. The `Type 0`
+  literal is refused with `IllFormedDecl`, and `Σ` and `trusted_base()` remain
+  unchanged.
+- controls: B4 admits an `Op` and requires it to appear in `trusted_base()`.
+  The admitted-`Int` literal prevents blanket refusal; the `Type 0` attempt
+  distinguishes the type gate from unconditional literal admission.
+- why: Literal values add no trusted assumption. A literal at an unadmitted
+  type is rejected before it enters `Σ`. **Trust level: `[landed producer]`.**
+
+### security/trust-model/data-literal-over-opaque-field-without-literal-is-unlisted
+- spec: `18 §4.2` (admission), `18 §5` (opaque-type value assumption),
+  `64 §1` (audited base)
+- given: In one `GlobalEnv`, admit `N : Type 0` as a
+  `PrimReduction::OpaqueType`, without admitting a literal at `N`. Then admit
+  `data D = MkD N` and a `PrimReduction::Literal` at `D`. After that, admit a
+  `PrimReduction::Literal` at `N`. Record `N`'s `GlobalId` and
+  `trusted_base()` after admitting `N` and after each later declaration.
+- expect: When the literal at `D` is admitted, `N` is listed and the literal's
+  fresh `GlobalId` is absent from `trusted_base()`; the report is exactly
+  `[N]`. The later literal at `N` is also admitted and unlisted, and the report
+  remains exactly `[N]`. Applying `MkD` to that literal gives a value of `D`.
+- why: The entry for opaque primitive `N` already assumes it is a type with
+  values, even before `Σ` has a literal at `N`. A data literal adds nothing to
+  that entry; a literal at `N` may be declared later without changing the
+  report. **Trust level: `[landed producer]`.**
+
+### security/trust-model/data-literal-over-postulated-field-type-is-refused
+- spec: `18 §4.2` (admission), `18 §5` (postulated type assumes no value),
+  `64 §1` (audited base)
+- given: In a separate `GlobalEnv`, admit a postulate `N : Type 0`. Then admit
+  the same one-constructor `data D = MkD N` and attempt a
+  `PrimReduction::Literal` at `D`. Record `Σ` and `trusted_base()` immediately
+  before and after the literal attempt.
+- expect: `D` is admitted; the literal at `D` is refused with `IllFormedDecl`.
+  The postulated `N` remains the sole entry in `trusted_base()`, and `Σ` and
+  `trusted_base()` are unchanged by the refusal.
+- why: A postulated type's entry assumes no value of `N`; unlike a primitive
+  opaque type, it does not provide the field value needed for a constructor
+  witness. The same data shape therefore does not admit a literal. **Trust
+  level: `[landed producer]`.**
 
 ### security/trust-model/retired-bool-primitive-ids-are-absent
 - spec: `18a §5.4`, `55 §8`, `64 §1`
@@ -237,8 +296,9 @@ API (§C-C3), so it cannot bypass the check.
   names. The imported `bool_and`, `bool_or`, and `bool_not` are
   `Decl::Transparent`, and their IDs are absent from `trusted_base()`.
 - why: this pins the named TCB removal, not an aggregate count. The existing
-  `registered-primitive-surfaces-in-delta` case is the positive audit control
-  for the primitive arm; it does not cover these named standard-prelude IDs.
+  `registered-nonliteral-primitive-surfaces-in-delta` is the positive audit
+  control for non-literal primitive declarations; it does not cover these
+  named standard-prelude IDs.
   `checked-definition-absent-from-trusted-base` covers the transparent
   definitions. **Trust level: `[landed producer]`.**
 

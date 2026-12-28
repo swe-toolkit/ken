@@ -9,7 +9,8 @@
 //! **Promise classes.** That both lanes agree is a durable invariant, and so is
 //! the bound on what one more call adds. Which functions have a declaration of
 //! their own is a normative vector of the ruling: it changes only with the rule
-//! (`ken_elaborator::omega_erasure::kept_functions`).
+//! (`ken_elaborator::omega_erasure::kept_functions`). The refused program is a
+//! transition sentinel.
 //!
 //! **MEASURED:** exit status and both outputs of `ken run` and of the native
 //! program, the size of the program's object file, and the names of the prepared
@@ -20,9 +21,10 @@
 
 #![cfg(target_os = "linux")]
 
+use std::cell::OnceCell;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 
@@ -30,9 +32,16 @@ const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
 /// of the long source take 6 s at most.
 const BUILD_SECONDS: libc::rlim_t = 120;
 
+/// The stack for preparing a program in this process. In a debug build the chain
+/// over a fold of a constant tree needs 2,302 KiB, because a call is tried while the
+/// call around it is; every row passes on 2,600 KiB. This is six times that. The
+/// compiler itself runs on 256 MiB.
+const PREPARE_STACK_BYTES: usize = 16 * 1024 * 1024;
+
 struct Program {
     directory: tempfile::TempDir,
     text: String,
+    declarations: OnceCell<Vec<String>>,
 }
 
 /// How a run ends.
@@ -48,9 +57,19 @@ impl Program {
     /// Builds `text` natively.
     #[track_caller]
     fn new(text: String) -> Self {
+        let (program, built) = Self::build(text);
+        assert!(built.status.success(), "native build: {built:?}");
+        program
+    }
+
+    fn build(text: String) -> (Self, Output) {
         // Under the workspace, so the program finds `catalog/packages` above it.
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        let program = Self { directory, text };
+        let program = Self {
+            directory,
+            text,
+            declarations: OnceCell::new(),
+        };
         std::fs::write(program.path("program.ken"), &program.text).unwrap();
         let mut build = Command::new(env!("CARGO_BIN_EXE_ken"));
         let limits = [(libc::RLIMIT_CPU, BUILD_SECONDS), (libc::RLIMIT_CORE, 0)];
@@ -76,8 +95,7 @@ impl Program {
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
             .output()
             .unwrap();
-        assert!(built.status.success(), "native build: {built:?}");
-        program
+        (program, built)
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -93,20 +111,31 @@ impl Program {
 
     /// Whether the prepared program has a declaration for `function`.
     fn declares(&self, function: &str) -> bool {
+        let declarations = self.declarations.get_or_init(|| self.prepare());
+        assert!(
+            declarations.iter().any(|name| name == "main"),
+            "the symbols end in the function's name"
+        );
+        declarations.iter().any(|name| name == function)
+    }
+
+    /// The last part of the name of each declaration of the prepared program.
+    fn prepare(&self) -> Vec<String> {
         use ken_elaborator::compiler_driver::{prepare_native_program_sources, CompilerSource};
         let catalog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
         let source =
             CompilerSource::new("src/main.ken", self.text.as_str()).with_roots(vec![catalog]);
-        let prepared = prepare_native_program_sources("ken_program", vec![source]).unwrap();
-        let declarations = &prepared.runtime_program().declarations;
-        let named = |name: &str| {
-            let end = format!("::{name}");
-            declarations
-                .iter()
-                .any(|declaration| declaration.symbol.ends_with(&end))
-        };
-        assert!(named("main"), "the symbols end in the function's name");
-        named(function)
+        std::thread::Builder::new()
+            .stack_size(PREPARE_STACK_BYTES)
+            .spawn(|| {
+                let prepared = prepare_native_program_sources("ken_program", vec![source]).unwrap();
+                let last = |symbol: &str| symbol.rsplit("::").next().unwrap().to_string();
+                let declarations = &prepared.runtime_program().declarations;
+                declarations.iter().map(|d| last(&d.symbol)).collect()
+            })
+            .unwrap()
+            .join()
+            .expect("the program is prepared")
     }
 
     /// Both lanes end as stated for each argument.
@@ -631,4 +660,496 @@ fn a_function_with_a_long_source_is_kept() {
     ));
     assert!(program.declares("long"));
     program.ends(&[("ab", Exit("", "", 24)), ("abcdefgh", Exit("", "", 61))]);
+}
+
+/// Small functions that each hold one match of a kind that native code may refuse
+/// while what it matches on is not known.
+const KINDS: &str = "\
+data Vec : Nat → Type where { VNil : Vec Zero; VCons : (n : Nat) → Int → Vec n → Vec (Suc n) }
+fn one (n : Int) : Vec (Suc Zero) =
+  match leq_int n (4 : Int) { True ↦ VCons Zero n VNil; False ↦ VCons Zero (9 : Int) VNil }
+fn first (v : Vec (Suc Zero)) : Int = match v { VCons _ x _ ↦ x }
+data Style = Plain | Double
+data Two = MkTwo Int Int
+fn weight (s : Style) (n : Int) : Int → Int =
+  match s { Plain ↦ (λx. add_int x n); Double ↦ (λx. mul_int x (2 : Int)) }
+fn both (s : Style) (n : Int) : (x : Int) × Int =
+  match s { Plain ↦ (n, (1 : Int)); Double ↦ (add_int n (1 : Int), (2 : Int)) }
+data Rose = MkRose Int (List Rose)
+fn tips (t : Rose) : Int = match t {
+  MkRose k kids ↦ match kids {
+    Nil ↦ k;
+    Cons x rest ↦ add_int (recursive result for x) (recursive result for rest) } }
+fn rose (n : Int) (k : Nat) : Rose = match k {
+  Zero ↦ MkRose n (Nil Rose);
+  Suc less ↦ MkRose n (Cons Rose (rose (add_int n (1 : Int)) less) (Nil Rose)) }
+fn depth (n : Int) : Nat = match leq_int n (3 : Int) { True ↦ Suc Zero; False ↦ Zero }
+";
+
+/// A tree that is made while the program runs. `tips` answers `2 n + 1` for `n` up
+/// to 3, and else `n`.
+const TREE: &str = "(rose n (depth n))";
+
+/// `KINDS`, and the functions `f0` to `f{links}`. For `n` = 2, `f0` answers
+/// `special`, and each of the others adds what the one below it answers when it is
+/// given `one` and 2, and when it is given `other` and 3, which is 18. For `n` = 4
+/// each answers 28.
+fn doubled(links: usize, parameter: &str, special: &str, [one, other]: [&str; 2]) -> String {
+    (1..=links).fold(
+        KINDS.to_string() + SUM + &chooses("f0", parameter, special),
+        |functions, link| {
+            let below = link - 1;
+            functions
+                + &chooses(
+                    &format!("f{link}"),
+                    parameter,
+                    &format!("add_int (f{below} {one} n) (f{below} {other} (add_int n (1 : Int)))"),
+                )
+        },
+    )
+}
+
+/// `ken run` ends with the status given for each argument, and the native build is
+/// refused for `reason`. A transition sentinel: it goes when the program builds.
+#[track_caller]
+fn refused(text: String, reason: &str, rows: &[(&str, i32)]) {
+    let (program, built) = Program::build(text);
+    let error = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        !built.status.success() && error.contains(reason),
+        "{built:?}"
+    );
+    for (argument, status) in rows {
+        let run = Command::new(env!("CARGO_BIN_EXE_ken"))
+            .arg("run")
+            .arg(program.path("program.ken"))
+            .args(["--", argument])
+            .output()
+            .unwrap();
+        assert_eq!(run.status.code(), Some(*status), "{argument:?}: {run:?}");
+    }
+}
+
+#[track_caller]
+fn keeps(program: &Program, links: std::ops::RangeInclusive<usize>) {
+    for link in links {
+        assert!(program.declares(&format!("f{link}")), "f{link}");
+    }
+}
+
+/// A match may answer a type with an index, and be decided only while the program
+/// runs. Written out at each call, these programs are refused as too large, or
+/// their build does not end.
+#[test]
+fn a_chain_over_a_match_with_an_indexed_answer_is_kept() {
+    let functions = doubled(8, "unused : Int", "first (one n)", ["n"; 2]);
+    let program = Program::new(exits(&functions, "f8 n n"));
+    keeps(&program, 0..=8);
+    program.ends(&[("ab", Exit("", "", 146)), ("abcd", Exit("", "", 28))]);
+}
+
+/// Nor is it written out where a constant does decide that match: nothing in it
+/// needs one.
+#[test]
+fn a_chain_whose_indexed_answer_a_constant_decides_is_kept() {
+    let functions = doubled(4, "m : Int", "first (one m)", ["m"; 2]);
+    let program = Program::new(exits(&functions, "f4 (3 : Int) n"));
+    keeps(&program, 0..=4);
+    program.ends(&[("ab", Exit("", "", 75)), ("abcd", Exit("", "", 28))]);
+}
+
+/// The same where the number is what a host operation answers.
+#[test]
+fn a_chain_given_what_the_host_answers_is_kept() {
+    let functions = doubled(8, "unused : Int", "first (one n)", ["n"; 2]);
+    let program = exits(&functions, "f8 n n")
+        .replace(
+            "import Capability.Process.Exit (host_pure)",
+            "import Capability.Console.Text (print_line)\n\
+             import Capability.Process.Exit (host_bind, host_console, host_pure)",
+        )
+        .replace("visits [FS]", "visits [FS, Console]")
+        .replace(
+            "host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (status (bytes_length text))))",
+            "host_bind AFull Int ExitCode
+          (host_bind AFull Unit Int (host_console AFull Unit (print_line \"x\"))
+            (λ_. host_pure AFull Int (bytes_length text)))
+          (λm. host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw (status m))))",
+        );
+    let program = Program::new(program);
+    keeps(&program, 0..=8);
+    program.ends(&[("ab", Exit("x\n", "", 146)), ("abcd", Exit("x\n", "", 28))]);
+}
+
+/// A constructor or a flag that is known decides nothing here: the match is still
+/// there after the call is written out.
+#[test]
+fn a_chain_given_a_constructor_around_values_of_the_run_is_kept() {
+    let rebuilt = doubled(
+        8,
+        "p : Two",
+        "match p { MkTwo a b ↦ first (one (sub_int b a)) }",
+        ["(MkTwo n (add_int n n))", "(MkTwo (1 : Int) n)"],
+    );
+    let option = doubled(
+        8,
+        "p : Option Int",
+        "match p { None ↦ (1 : Int); Some m ↦ first (one m) }",
+        ["(Some Int n)", "(Some Int (add_int n (1 : Int)))"],
+    );
+    let flag = doubled(
+        8,
+        "s : Style",
+        "match s { Plain ↦ first (one n); Double ↦ first (one (add_int n n)) }",
+        ["Plain", "Double"],
+    );
+    for (functions, call, status) in [
+        (rebuilt, "f8 (MkTwo n (add_int n n)) n", 146),
+        (option, "f8 (Some Int n) n", 146),
+        (flag, "f8 Double n", 146),
+    ] {
+        let program = Program::new(exits(&functions, call));
+        keeps(&program, 0..=8);
+        program.ends(&[("ab", Exit("", "", status)), ("abcd", Exit("", "", 28))]);
+    }
+}
+
+/// Native code folds this tree though it is made while the program runs. A flag or
+/// a node that is known leaves the fold where it is.
+#[test]
+fn a_chain_over_a_fold_is_kept() {
+    let given = doubled(8, "t : Rose", "tips t", ["t"; 2]);
+    let flag = doubled(
+        8,
+        "s : Style) (t : Rose",
+        "match s { Plain ↦ tips t; Double ↦ add_int (tips t) n }",
+        ["Plain t", "Double t"],
+    );
+    let grown = doubled(
+        8,
+        "t : Rose",
+        "tips t",
+        [
+            "(MkRose n (Cons Rose t (Nil Rose)))",
+            "(MkRose (2 : Int) (Cons Rose t (Nil Rose)))",
+        ],
+    );
+    for (functions, call, status) in [
+        (given, format!("f8 {TREE} n"), 149),
+        (flag, format!("f8 Double {TREE} n"), 149),
+        (grown, format!("f8 {TREE} n"), 165),
+    ] {
+        let program = Program::new(exits(&functions, &call));
+        keeps(&program, 0..=8);
+        program.ends(&[("ab", Exit("", "", status)), ("abcd", Exit("", "", 28))]);
+    }
+}
+
+/// A measurement does not pay for an attempt that fails: a function above this
+/// chain that hands it a constant flag three times is still kept.
+#[test]
+fn a_caller_of_a_chain_over_a_fold_is_kept() {
+    let special = "match s { Plain ↦ tips t; Double ↦ add_int (tips t) n }";
+    let mut functions = doubled(6, "s : Style) (t : Rose", special, ["s t"; 2]);
+    let next = "(add_int n (1 : Int))";
+    let above = format!(
+        "add_int (f6 Plain t n) (add_int (f6 Plain t {next}) (f6 Plain t (add_int n (2 : Int))))"
+    );
+    functions += &chooses("g1", "t : Rose", &above);
+    for link in 2..=8 {
+        let below = link - 1;
+        let special = format!("add_int (g{below} t n) (g{below} t {next})");
+        functions += &chooses(&format!("g{link}"), "t : Rose", &special);
+    }
+    let program = Program::new(exits(
+        &functions,
+        &format!("mod_int (g8 {TREE} n) (200 : Int)"),
+    ));
+    keeps(&program, 0..=6);
+    for link in 1..=8 {
+        assert!(program.declares(&format!("g{link}")), "g{link}");
+    }
+    program.ends(&[("ab", Exit("", "", 85)), ("abcd", Exit("", "", 28))]);
+}
+
+/// The same with one function that is given 32 different constants. Its caller is
+/// given one too, so that it is measured with the smaller number of steps.
+#[test]
+fn a_caller_that_gives_many_constants_is_kept() {
+    let calls = (1..=32).fold("(0 : Int)".to_string(), |rest, i| {
+        format!("add_int (f0 ({i} : Int) t n) ({rest})")
+    });
+    let functions = KINDS.to_string()
+        + &chooses("f0", "m : Int) (t : Rose", "add_int (tips t) m")
+        + &chooses("g1", "unused : Int) (t : Rose", &calls);
+    let program = Program::new(exits(
+        &functions,
+        &format!("mod_int (g1 (1 : Int) {TREE} n) (200 : Int)"),
+    ));
+    assert!(program.declares("f0"));
+    assert!(program.declares("g1"));
+    program.ends(&[("ab", Exit("", "", 88)), ("abcd", Exit("", "", 28))]);
+}
+
+/// `f0` answers `special` for `n` = 2, and each of `links` functions above it adds
+/// 1 to what the one below it answers for the same `s` and `n`.
+fn handed_down(links: usize, special: &str) -> String {
+    (1..=links).fold(
+        KINDS.to_string() + SUM + &chooses("f0", "s : Style", special),
+        |functions, link| {
+            let special = format!("add_int (f{} s n) (1 : Int)", link - 1);
+            functions + &chooses(&format!("f{link}"), "s : Style", &special)
+        },
+    )
+}
+
+const CHOSEN: &str = "sum (weight s n) (Suc (Suc Zero)) n";
+
+/// Native code has no value for a chosen function or for a pair that a match
+/// answers. These are written out through the whole chain.
+#[test]
+fn a_chain_whose_last_match_needs_its_constant_is_written_out() {
+    let pair = "let p = both s n in add_int (p.1) (p.2)";
+    for (special, status) in [(CHOSEN, 18), (pair, 13)] {
+        let program = Program::new(exits(&handed_down(8, special), "f8 Double n"));
+        assert!(!program.declares("f0"));
+        assert!(!program.declares("f8"));
+        program.ends(&[("ab", Exit("", "", status)), ("abcd", Exit("", "", 28))]);
+    }
+}
+
+/// A function may hold both kinds. It is written out for the match that needs its
+/// constant; the other one may stay. The first program takes 11,515 steps for one
+/// call.
+#[test]
+fn a_function_with_two_kinds_of_match_is_written_out() {
+    let indexed = doubled(
+        5,
+        "s : Style",
+        &format!("add_int ({CHOSEN}) (first (one n))"),
+        ["s"; 2],
+    );
+    let fold = doubled(
+        2,
+        "s : Style) (t : Rose",
+        &format!("add_int ({CHOSEN}) (tips t)"),
+        ["s t"; 2],
+    );
+    for (functions, call, status) in [
+        (indexed, "f5 Double n".to_string(), 102),
+        (fold, format!("f2 Double {TREE} n"), 51),
+    ] {
+        let program = Program::new(exits(&functions, &call));
+        assert!(!program.declares("f0"));
+        program.ends(&[("ab", Exit("", "", status)), ("abcd", Exit("", "", 28))]);
+    }
+}
+
+/// The choice belongs to the call: with a tree that is known the function is
+/// written out, and with one of the run it is called.
+#[test]
+fn a_function_is_written_out_at_one_call_and_called_at_another() {
+    let functions = doubled(2, "t : Rose", "tips t", ["t"; 2]);
+    let program = Program::new(exits(
+        &functions,
+        &format!("add_int (f2 (MkRose (3 : Int) (Nil Rose)) n) (f2 {TREE} n)"),
+    ));
+    keeps(&program, 0..=2);
+    program.ends(&[("ab", Exit("", "", 80)), ("abcd", Exit("", "", 56))]);
+}
+
+/// The index of a match's answer may be a variable, its successor, a field, or the
+/// value that is matched on; the answer may hold an indexed value inside, and the
+/// value matched on may be indexed itself.
+#[test]
+fn a_function_with_any_indexed_answer_is_kept() {
+    let small = "\
+fn make (k : Nat) (n : Int) : Vec k =
+  match k { Zero ↦ VNil; Suc r ↦ VCons r n (make r (add_int n (1 : Int))) }
+fn total (k : Nat) (v : Vec k) : Int =
+  match v { VNil ↦ (0 : Int); VCons m x rest ↦ add_int x (total m rest) }
+fn choose (k : Nat) (v : Vec k) (w : Vec k) (n : Int) : Vec k =
+  match leq_int n (4 : Int) { True ↦ v; False ↦ w }
+fn grow (k : Nat) (v : Vec k) (n : Int) : Vec (Suc k) =
+  match leq_int n (4 : Int) { True ↦ VCons k n v; False ↦ VCons k (7 : Int) v }
+data Box = MkBox (Vec (Suc Zero)) Int
+fn box (n : Int) : Box = match leq_int n (4 : Int) {
+  True ↦ MkBox (one n) n; False ↦ MkBox (one (add_int n n)) (2 : Int) }
+fn unbox (b : Box) : Int = match b { MkBox v m ↦ add_int m (first v) }
+fn base (k : Nat) (n : Int) : Vec k =
+  match k { Zero ↦ VNil; Suc r ↦ VCons r (add_int n n) (make r n) }
+fn bump (k : Nat) (v : Vec k) (n : Int) : Vec k =
+  match v { VNil ↦ VNil; VCons m x r ↦ VCons m (add_int x n) r }
+";
+    let rows = [
+        (
+            "variable",
+            "total k (choose k (make k n) (make k (add_int n (5 : Int))) n)",
+        ),
+        ("successor", "total (Suc k) (grow k (make k n) n)"),
+        (
+            "field",
+            "match k { Zero ↦ n; Suc j ↦ total (Suc j) (grow j (make j n) n) }",
+        ),
+        ("inside", "unbox (box n)"),
+        ("matched", "total k (base k n)"),
+        ("indexed", "total k (bump k (make k n) n)"),
+    ];
+    let mut functions = KINDS.to_string() + small;
+    let mut status = "(0 : Int)".to_string();
+    for (name, special) in rows {
+        functions += &chooses(name, "k : Nat", special);
+        status = format!("add_int ({name} (Suc (depth n)) n) ({status})");
+    }
+    let program = Program::new(exits(&functions, &status));
+    for (name, _) in rows {
+        assert!(program.declares(name), "{name}");
+    }
+    // Two terms of 2 + 3, one each of 2 + 2 + 3, 2 + 2, 4 + 2 and 4 + 3.
+    program.ends(&[("ab", Exit("", "", 33)), ("abcd", Exit("", "", 168))]);
+}
+
+/// `heavy` folds a tree in a way that native code does not take while the program
+/// runs. `STATED` is a tree for it, whose answer is 3.
+const HEAVY: &str = "\
+data Tree = Leaf Int | Node Int Tree (List Tree)
+fn heavy (t : Tree) : Int = match t {
+  Leaf k ↦ k;
+  Node k one others ↦ match others {
+    Nil ↦ (0 : Int);
+    Cons _ rest ↦ add_int (heavy one) (add_int k (recursive result for rest)) } }
+";
+const STATED: &str = "(Node (1 : Int) (Leaf (2 : Int)) (Cons Tree (Leaf (3 : Int)) (Nil Tree)))";
+
+/// Written out, `weighed` holds no fold. That the argument for its number holds
+/// one of its own, or a call that stays, changes nothing.
+#[test]
+fn a_function_is_written_out_whatever_its_other_argument_holds() {
+    let functions = KINDS.to_string()
+        + HEAVY
+        + &chooses("weighed", "t : Tree", "add_int n (heavy t)")
+        + &chooses("counted", "t : Rose", "add_int n (tips t)");
+    let own_fold = format!("weighed {STATED} (sub_int (tips {TREE}) (3 : Int))");
+    let kept = format!("weighed {STATED} (sub_int (counted {TREE} n) (5 : Int))");
+    let bound = format!(
+        "let m : Int = sub_int (counted {TREE} n) (5 : Int) in \
+         add_int (weighed {STATED} m) (weighed {STATED} n)"
+    );
+    for (status, two, four) in [(own_fold, 5, 4), (kept, 5, 214), (bound, 10, 242)] {
+        let program = Program::new(exits(&functions, &status));
+        assert!(!program.declares("weighed"));
+        program.ends(&[("ab", Exit("", "", two)), ("abcd", Exit("", "", four))]);
+    }
+}
+
+/// The same function stays where no argument is a constant, and is written out
+/// where one is, whichever it is: so it is the constant that takes it away, not the
+/// function's size or form.
+#[test]
+fn a_constant_for_either_parameter_and_nothing_less_writes_a_function_out() {
+    let folds = KINDS.to_string()
+        + &chooses("f0", "a : Rose) (t : Rose", "add_int (tips a) (tips t)");
+    let known = "(MkRose (7 : Int) (Nil Rose))";
+    for (a, t, stays, two) in [
+        (TREE, TREE, true, 10),
+        (known, TREE, false, 12),
+        (TREE, known, false, 12),
+    ] {
+        let program = Program::new(exits(&folds, &format!("f0 {a} {t} n")));
+        assert_eq!(program.declares("f0"), stays, "f0 {a} {t}");
+        program.ends(&[("ab", Exit("", "", two)), ("abcd", Exit("", "", 28))]);
+    }
+}
+
+/// A constant for one parameter is enough, though another keeps its fold. A flag
+/// that chooses the tree, and a tree with numbers of the run in it, are constants
+/// too as far as they are known.
+#[test]
+fn a_function_is_written_out_for_one_of_its_parameters() {
+    let base = KINDS.to_string() + HEAVY;
+    let both = base.clone() + &chooses("f0", "a : Tree) (t : Rose", "add_int (heavy a) (tips t)");
+    let above = both.clone()
+        + &chooses(
+            "f1",
+            "a : Tree) (t : Rose",
+            "add_int (f0 a t n) (f0 a t (add_int n (1 : Int)))",
+        );
+    let picked = base.clone()
+        + &chooses(
+            "f0",
+            "s : Style) (t : Rose",
+            &format!(
+                "add_int (heavy (match s {{ Plain ↦ {STATED}; Double ↦ Leaf (7 : Int) }})) (tips t)"
+            ),
+        );
+    let armed = base
+        + "fn tree (n : Int) : Tree = match leq_int n (3 : Int) { \
+           True ↦ Leaf n; False ↦ Node n (Leaf n) (Nil Tree) }\n"
+        + &chooses(
+            "f0",
+            "s : Style) (a : Tree",
+            "match s { Plain ↦ heavy a; Double ↦ n }",
+        );
+    for (functions, status, two) in [
+        (&both, format!("f0 {STATED} {TREE} n"), 8),
+        (
+            &both,
+            "f0 (Node n (Leaf n) (Nil Tree)) (MkRose (tips (rose n (depth n))) (Nil Rose)) n"
+                .to_string(),
+            5,
+        ),
+        (&above, format!("f1 {STATED} {TREE} n"), 26),
+        (&picked, format!("f0 Double {TREE} n"), 12),
+        (&armed, "f0 Double (tree n) n".to_string(), 2),
+    ] {
+        let program = Program::new(exits(functions, &status));
+        assert!(!program.declares("f0"), "{status}");
+        program.ends(&[("ab", Exit("", "", two)), ("abcd", Exit("", "", 28))]);
+    }
+}
+
+/// The two trees are one argument, so the fold of the one that is made while the
+/// program runs hides that the other is gone.
+#[test]
+fn a_constant_tree_beside_another_in_one_record_does_not_build() {
+    let functions = KINDS.to_string()
+        + HEAVY
+        + "data Trees = MkTrees Tree Rose\n"
+        + &chooses(
+            "f0",
+            "p : Trees",
+            "match p { MkTrees a t ↦ add_int (heavy a) (tips t) }",
+        );
+    refused(
+        exits(&functions, &format!("f0 (MkTrees {STATED} {TREE}) n")),
+        "checked_computational_ih_outside_its_frame",
+        &[("ab", 8), ("abcd", 28)],
+    );
+}
+
+/// A constant tree through four links that each call the one below twice.
+#[test]
+fn a_chain_over_a_fold_of_a_constant_tree_is_written_out() {
+    let functions = HEAVY.to_string() + &doubled(4, "t : Tree", "heavy t", ["t"; 2]);
+    let program = Program::new(exits(&functions, &format!("f4 {STATED} n")));
+    assert!(!program.declares("f0"));
+    assert!(!program.declares("f4"));
+    program.ends(&[("ab", Exit("", "", 75)), ("abcd", Exit("", "", 28))]);
+}
+
+/// The number only labels the tree, and its fold stays. `f0` folds what is made
+/// from both of its parameters, so that a constant for one still leaves less: it is
+/// written out in `f1`, and no further.
+#[test]
+fn a_chain_that_hands_a_number_to_a_fold_is_kept() {
+    let functions = doubled(
+        6,
+        "m : Int",
+        "tips (rose m (depth n))",
+        ["(3 : Int)", "(4 : Int)"],
+    );
+    let program = Program::new(exits(&functions, "f6 (3 : Int) n"));
+    keeps(&program, 1..=6);
+    assert!(!program.declares("f0"));
+    program.ends(&[("ab", Exit("", "", 115)), ("abcd", Exit("", "", 28))]);
 }

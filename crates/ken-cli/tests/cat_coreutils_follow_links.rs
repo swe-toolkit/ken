@@ -185,9 +185,30 @@ const READING: &[Row] = &[
     ),
     ("cut", "-f 1 l", 0, "a b\n", "", &[]),
     ("cut", "-f 1 ld/f", 0, "a b\n", "", &[]),
-    ("cut", "-f 1 dl", 1, "", "cannot read file: dl\n", &[]),
-    ("cut", "-f 1 loop", 1, "", "cannot read file: loop\n", &[]),
-    ("cut", "-f 1 away", 1, "", "cannot read file: away\n", &[]),
+    (
+        "cut",
+        "-f 1 dl",
+        1,
+        "",
+        "cut: dl: No such file or directory\n",
+        &[],
+    ),
+    (
+        "cut",
+        "-f 1 loop",
+        1,
+        "",
+        "cut: loop: Too many levels of symbolic links\n",
+        &[],
+    ),
+    (
+        "cut",
+        "-f 1 away",
+        1,
+        "",
+        "cut: away: Capability denied\n",
+        &[],
+    ),
     ("expand", "l", 0, "a b\n", "", &[]),
     ("expand", "ld/f", 0, "a b\n", "", &[]),
     (
@@ -1121,7 +1142,7 @@ fn line_tools_follow_links() {
 #[test]
 fn column_tools_follow_links() {
     check(&[
-        "examples/cut/cut.ken",
+        "examples/cut/cut.ken.md",
         "examples/expand/expand.ken.md",
         "examples/od/od.ken",
         "examples/paste/paste.ken",
