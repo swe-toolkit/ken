@@ -1,8 +1,10 @@
-//! APP-COREUTILS-SORT-KEYS-AND-MODES: `examples/sort/sort.ken.md`, checked and run.
+//! APP-COREUTILS-SORT-KEYS-AND-MODES and APP-COREUTILS-SORT-DROP-IN:
+//! `examples/sort/sort.ken.md`, checked and run.
 //!
 //! `fixtures/coreutils_sort/gnu.txt` has files, arguments, and what GNU coreutils 9.7 `sort`
 //! gave for them with `LC_ALL=C`. No test runs a `sort` program. The test named `*_as_stated`
-//! pins the tool's own answers and says what GNU does.
+//! pins the tool's own answers and says what GNU does. The order of `-R` is the tool's own, so
+//! its tests state what every such order has.
 //!
 //! Every row has a new folder and compares all of its entries before and after. So a row that
 //! names no change also says that no file was made or changed.
@@ -147,6 +149,12 @@ impl Row {
 
     fn prints(mut self, text: impl AsRef<[u8]>) -> Row {
         self.output = text.as_ref().to_vec();
+        self
+    }
+
+    /// This line on stderr after the tool's name.
+    fn warns(mut self, line: &str) -> Row {
+        self.errors.extend(format!("sort: {line}\n").bytes());
         self
     }
 
@@ -518,23 +526,32 @@ fn run_measured(row: &Row, place: &Place, most: &Path) -> Result<i32, String> {
     Ok(outcome.exit_status)
 }
 
-/// Checks the tool once, runs every row in its own child process, and fails with all the
-/// rows that differ.
-fn check_rows(name: &str, rows: &[Row]) {
-    assert!(!rows.is_empty(), "{name}: no rows");
-    let failures = std::thread::scope(|scope| {
+/// Checks the tool once, and does `work` with it on a thread with the stack of `ken run`.
+fn with_checked_tool<T: Send>(
+    name: &str,
+    work: impl FnOnce(&mut Option<Program>) -> T + Send,
+) -> T {
+    std::thread::scope(|scope| {
         let work = || {
             let started = Instant::now();
             let mut program = Some(checked_tool());
             eprintln!("{name}: checked: {:?}", started.elapsed());
-            let run = |row| difference(&mut program, row);
-            let failures: Vec<String> = rows.iter().filter_map(run).collect();
-            eprintln!("{name}: {} rows: {:?}", rows.len(), started.elapsed());
-            failures
+            let done = work(&mut program);
+            eprintln!("{name}: done: {:?}", started.elapsed());
+            done
         };
         let worker = std::thread::Builder::new().stack_size(STACK);
         let worker = worker.spawn_scoped(scope, work).unwrap();
         worker.join().expect("the row runner finished")
+    })
+}
+
+/// Runs every row in its own child process, and fails with all the rows that differ.
+fn check_rows(name: &str, rows: &[Row]) {
+    assert!(!rows.is_empty(), "{name}: no rows");
+    let failures: Vec<String> = with_checked_tool(name, |program| {
+        let run = |row| difference(program, row);
+        rows.iter().filter_map(run).collect()
     });
     assert!(
         failures.is_empty(),
@@ -570,8 +587,18 @@ fn waiting_text(pipe: std::io::PipeReader) -> Vec<u8> {
     text
 }
 
-/// How a run differs from what `row` expects, if it does.
-fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
+/// What came of a row.
+struct Seen {
+    exit: Option<i32>,
+    output: Vec<u8>,
+    errors: Vec<u8>,
+    before: Entries,
+    after: Entries,
+    /// Why the run did not come to an end of its own.
+    failure: Vec<u8>,
+}
+
+fn run(program: &mut Option<Program>, row: &Row) -> Seen {
     let mut place = Place::new(row);
     let kept = tempfile::tempdir_in("/tmp").unwrap();
     let at = |name: &str| kept.path().join(name);
@@ -627,27 +654,45 @@ fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
     place.swap_modes();
     let after = place.entries();
     assert_eq!(place.beside(), 2, "{row:?} made an entry outside");
-    let expected = changed(&before, &row.changes);
     let read = |name: &str| std::fs::read(at(name)).unwrap_or_default();
-    let (gave, said) = (read("stdout"), waiting_text(messages));
-    if exit == Some(row.exit) && gave == row.output && said == row.errors && after == expected {
+    Seen {
+        exit,
+        output: read("stdout"),
+        errors: waiting_text(messages),
+        before,
+        after,
+        failure: read("failure"),
+    }
+}
+
+/// How a run differs from what `row` expects, if it does.
+fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
+    let seen = run(program, row);
+    let expected = changed(&seen.before, &row.changes);
+    if seen.exit == Some(row.exit)
+        && seen.output == row.output
+        && seen.errors == row.errors
+        && seen.after == expected
+    {
         return None;
     }
     let short = |octets: &[u8]| octets[..octets.len().min(300)].escape_ascii().to_string();
     let args: Vec<String> = row.args.iter().map(|arg| short(arg)).collect();
-    let differing: Vec<String> = after
+    let differing: Vec<String> = seen
+        .after
         .iter()
         .filter(|(name, found)| expected.get(*name) != Some(*found))
         .map(|(name, (kind, text))| format!("{} {kind} \"{}\"", short(name), short(text)))
         .collect();
     Some(format!(
-        "[{}] {args:?} given {:?}, stdin \"{}\" {}\n  gave     exit {exit:?}, \"{}\", stderr \"{}\", files {differing:?}\n  expected exit {}, \"{}\", stderr \"{}\", {:?}",
+        "[{}] {args:?} given {:?}, stdin \"{}\" {}\n  gave     exit {:?}, \"{}\", stderr \"{}\", files {differing:?}\n  expected exit {}, \"{}\", stderr \"{}\", {:?}",
         row.group,
         row.given,
         short(&row.stdin),
-        String::from_utf8_lossy(&read("failure")),
-        short(&gave),
-        short(&said),
+        String::from_utf8_lossy(&seen.failure),
+        seen.exit,
+        short(&seen.output),
+        short(&seen.errors),
         row.exit,
         short(&row.output),
         short(&row.errors),
@@ -705,6 +750,13 @@ fn third_commands_of_the_frame_match_gnu() {
 #[test]
 fn fourth_commands_of_the_frame_match_gnu() {
     check_group("fourth_commands_of_the_frame_match_gnu", "frame 4");
+}
+
+/// AC-1. Promise class: normative compatibility vector. The commands with the options of the
+/// second part.
+#[test]
+fn fifth_commands_of_the_frame_match_gnu() {
+    check_group("fifth_commands_of_the_frame_match_gnu", "frame 5");
 }
 
 /// AC-1. Promise class: normative compatibility vector. Which ordering options go together,
@@ -782,6 +834,249 @@ fn first_failed_writes_match_gnu() {
 #[test]
 fn second_failed_writes_match_gnu() {
     check_part("second_failed_writes_match_gnu", "output", 1, 2);
+}
+
+/// AC-1. Promise class: normative compatibility vector. What `--debug` warns of: old keys,
+/// blanks that count, numbers in several fields, signs that are separators, and options that
+/// no key takes.
+#[test]
+fn first_debug_warnings_match_gnu() {
+    check_part("first_debug_warnings_match_gnu", "debug warnings", 0, 2);
+}
+
+/// AC-1. Promise class: normative compatibility vector. More of the rows of
+/// `first_debug_warnings_match_gnu`.
+#[test]
+fn second_debug_warnings_match_gnu() {
+    check_part("second_debug_warnings_match_gnu", "debug warnings", 1, 2);
+}
+
+/// AC-1, AC-2. Promise class: normative compatibility vector. What `--debug` marks, also in
+/// lines with a TAB, control characters and octets beyond ASCII.
+#[test]
+fn first_debug_marks_match_gnu() {
+    check_part("first_debug_marks_match_gnu", "debug marks", 0, 2);
+}
+
+/// AC-1. Promise class: normative compatibility vector. More of the rows of
+/// `first_debug_marks_match_gnu`.
+#[test]
+fn second_debug_marks_match_gnu() {
+    check_part("second_debug_marks_match_gnu", "debug marks", 1, 2);
+}
+
+/// AC-1. Promise class: normative compatibility vector. Which message a failed write has under
+/// `--debug`. It depends on whether GNU's buffer was full within a line or within the marks.
+#[test]
+fn failed_debug_writes_match_gnu() {
+    check_group("failed_debug_writes_match_gnu", "debug writes");
+}
+
+/// AC-1. Promise class: normative compatibility vector. When `--debug` is refused, and what
+/// comes before its warnings.
+#[test]
+fn debug_with_others_matches_gnu() {
+    check_group("debug_with_others_matches_gnu", "debug with others");
+}
+
+/// AC-1. Promise class: normative compatibility vector. `--files0-from`.
+#[test]
+fn files_named_by_a_file_match_gnu() {
+    check_group("files_named_by_a_file_match_gnu", "names");
+}
+
+/// AC-1, AC-2. Promise class: normative compatibility vector. `-g`: what is read as a number,
+/// and the order of numbers, of `nan` and of texts without a number.
+#[test]
+fn first_floating_numbers_match_gnu() {
+    check_part("first_floating_numbers_match_gnu", "floating", 0, 2);
+}
+
+/// AC-1. Promise class: normative compatibility vector. More of the rows of
+/// `first_floating_numbers_match_gnu`.
+#[test]
+fn second_floating_numbers_match_gnu() {
+    check_part("second_floating_numbers_match_gnu", "floating", 1, 2);
+}
+
+/// AC-1. Promise class: normative compatibility vector. What of `-R` and `--random-source`
+/// does not depend on the order.
+#[test]
+fn refusals_of_random_order_match_gnu() {
+    check_group("refusals_of_random_order_match_gnu", "random");
+}
+
+/// AC-1. Promise class: durable invariant.
+///
+/// MEASURED: for four ways to choose the key, two sources and no source: the lines of the
+/// output, which of them stand together, and whether two runs agree. CLAIMED: `-R` gives the
+/// lines of the input, equal keys stay together in the order of the input, and the source
+/// alone decides the order. THE GAP: that every order comes about equally often is measured
+/// and stated in the tool's text, not tested.
+#[test]
+fn a_random_order_keeps_equal_keys_together() {
+    let whole = |line: &[u8]| line.to_vec();
+    let first = |line: &[u8]| line.split(|octet| *octet == b' ').next().unwrap().to_vec();
+    let upper = |line: &[u8]| line.to_ascii_uppercase();
+    let words = "f 1\nb 2\na 3\nF 1\nb 1\nd 1\nb 2\nc 5\na 3\nf 2\ne 1\nE 1\ng 1\nh 1\na 1\n";
+    let versions = "a1\na01\na1.10\na1.9\n\n1.01\na1\n1.1\n~\nfile2\nfile10\n\n";
+    type Key<'a> = &'a dyn Fn(&[u8]) -> Vec<u8>;
+    let cases: [(&str, &str, Key); 4] = [
+        ("-R", words, &whole),
+        ("-RV", versions, &whole),
+        ("-Rf", words, &upper),
+        ("-k1,1R", words, &first),
+    ];
+    // `Key` is not `Sync`, so the cases go to the worker as what each needs.
+    let cases = cases.map(|(args, input, key)| {
+        let lines: Vec<(Vec<u8>, Vec<u8>)> = input
+            .lines()
+            .map(|line| (key(line.as_bytes()), line.as_bytes().to_vec()))
+            .collect();
+        (args, input, lines)
+    });
+    with_checked_tool("a_random_order_keeps_equal_keys_together", |program| {
+        let mut sorted = |args: &str, input: &[u8]| {
+            let seen = run(program, &Row::new("", args).reads(input));
+            let errors = String::from_utf8_lossy(&seen.errors);
+            assert_eq!((seen.exit, &*errors), (Some(0), ""), "{args}");
+            assert_eq!(seen.before, seen.after, "{args}");
+            seen.output
+        };
+        for (args, input, lines) in &cases {
+            let input = input.as_bytes();
+            let by = |source: &str| format!("-s {args} --random-source={source}");
+            let from_f = sorted(&by("f"), input);
+            let from_t = sorted(&by("t"), input);
+            let from_host = [0, 1].map(|_| sorted(&format!("-s {args}"), input));
+            for output in [&from_f, &from_t, &from_host[0], &from_host[1]] {
+                assert_eq!(output, &in_groups(lines, output), "{args}");
+            }
+            assert_eq!(
+                from_f,
+                sorted(&by("f"), input),
+                "{args}: one source, two orders"
+            );
+            assert_ne!(from_f, from_t, "{args}: two sources, one order");
+            assert_ne!(
+                from_host[0], from_host[1],
+                "{args}: the host's octets are not used"
+            );
+            // The order is one that `-c` and `-m` know, and `-u` keeps the first of a group.
+            assert_eq!(sorted(&format!("-c {}", by("f")), &from_f), b"");
+            assert_eq!(sorted(&format!("-m {}", by("f")), &from_f), from_f);
+            let firsts = first_of_groups(lines, &from_f);
+            assert_eq!(
+                sorted(&format!("-u {}", by("f")), input),
+                firsts,
+                "{args} -u"
+            );
+        }
+    });
+}
+
+/// AC-1. Promise class: durable invariant. The commands of the frame whose output depends on
+/// the random order. The last comparison puts lines with equal keys in the order of their
+/// octets.
+#[test]
+fn random_commands_of_the_frame_keep_every_line() {
+    let first = |line: &[u8]| line.split(|octet| *octet == b' ').next().unwrap().to_vec();
+    let whole = |line: &[u8]| line.to_vec();
+    let lines = |name: &str, key: &dyn Fn(&[u8]) -> Vec<u8>| {
+        let mut lines: Vec<Vec<u8>> = fixture_lines(name);
+        lines.sort();
+        lines
+            .into_iter()
+            .map(|line| (key(&line), line))
+            .collect::<Vec<_>>()
+    };
+    let cases = [
+        ("-RV v", lines("v", &whole)),
+        ("-R --random-source=f s1", lines("s1", &whole)),
+        ("-R -k1,1 --random-source=t f", lines("f", &first)),
+    ];
+    with_checked_tool("random_commands_of_the_frame_keep_every_line", |program| {
+        for (args, lines) in &cases {
+            let seen = run(program, &Row::new("", args));
+            assert_eq!(seen.output, in_groups(lines, &seen.output), "{args}");
+            assert_eq!((seen.exit, seen.errors), (Some(0), Vec::new()), "{args}");
+        }
+        let seen = run(program, &Row::new("", "-R -c f"));
+        let said = String::from_utf8(seen.errors).unwrap();
+        let mut possible = vec![(Some(0), String::new())];
+        for (at, line) in fixture_lines("f").iter().enumerate().skip(1) {
+            let line = String::from_utf8_lossy(line);
+            possible.push((Some(1), format!("sort: f:{}: disorder: {line}\n", at + 1)));
+        }
+        assert!(possible.contains(&(seen.exit, said.clone())), "{said}");
+    });
+}
+
+/// The lines of a file that every row has.
+fn fixture_lines(name: &str) -> Vec<Vec<u8>> {
+    let text = FIXTURE
+        .lines()
+        .find_map(|line| line.strip_prefix(&format!("+ {name} ")))
+        .expect("a file of the fixture");
+    let text = unescaped(text);
+    let text = text.strip_suffix(b"\n").expect("a last line with an end");
+    text.split(|octet| *octet == b'\n')
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+/// The input's lines, group by group: the groups as they begin in `output`, and each with all
+/// its lines in the order of the input. `lines` has the key of each line and the line.
+fn in_groups(lines: &[(Vec<u8>, Vec<u8>)], output: &[u8]) -> Vec<u8> {
+    group_lines(lines, output, usize::MAX)
+}
+
+fn first_of_groups(lines: &[(Vec<u8>, Vec<u8>)], output: &[u8]) -> Vec<u8> {
+    group_lines(lines, output, 1)
+}
+
+/// At most `most` lines of each group.
+fn group_lines(lines: &[(Vec<u8>, Vec<u8>)], output: &[u8], most: usize) -> Vec<u8> {
+    let mut text = Vec::new();
+    for key in keys_in_order(lines, output) {
+        for (_, line) in lines.iter().filter(|(other, _)| *other == key).take(most) {
+            text.extend_from_slice(line);
+            text.push(b'\n');
+        }
+    }
+    text
+}
+
+/// The keys of the lines of `output`, each once.
+fn keys_in_order(lines: &[(Vec<u8>, Vec<u8>)], output: &[u8]) -> Vec<Vec<u8>> {
+    let mut keys: Vec<Vec<u8>> = Vec::new();
+    for line in output.split_inclusive(|octet| *octet == b'\n') {
+        let line = line.strip_suffix(b"\n").expect("a whole line");
+        let known = lines.iter().find(|(_, other)| other == line);
+        let (key, _) = known.expect("a line of the input");
+        if !keys.contains(key) {
+            keys.push(key.clone());
+        }
+    }
+    keys
+}
+
+/// AC-2. Promise class: durable invariant. These two lines come to the same number: the first
+/// half of the source is zero, so the number is the line's octets as one number modulo
+/// 2^127 - 1, and the lines are that far apart. They are still two keys.
+#[test]
+fn different_keys_are_never_equal_at_random() {
+    let row = |args: &str| {
+        Row::new("", args)
+            .given("write zeros {\\x00*8}abcdefgh")
+            .reads(b"\xe1aaaaaaaaaaaaaa`\naaaaaaaaaaaaaaaa\n\xe1aaaaaaaaaaaaaa`\n")
+    };
+    let rows = [
+        row("-R -u --random-source=zeros").prints(b"aaaaaaaaaaaaaaaa\n\xe1aaaaaaaaaaaaaa`\n"),
+        row("-R --random-source=zeros")
+            .prints(b"aaaaaaaaaaaaaaaa\n\xe1aaaaaaaaaaaaaa`\n\xe1aaaaaaaaaaaaaa`\n"),
+    ];
+    check_rows("different_keys_are_never_equal_at_random", &rows);
 }
 
 /// AC-2. Promise class: durable invariant.
@@ -862,30 +1157,6 @@ fn a_file_that_does_not_close_is_reported() {
     check_rows("a_file_that_does_not_close_is_reported", &rows);
 }
 
-/// Promise class: transition sentinel. APP-COREUTILS-SORT-DROP-IN gives the tool these options
-/// and retires this test.
-#[test]
-fn options_of_the_second_part_are_refused() {
-    let later = |args: &str, name: &str| {
-        Row::new("", args).fails(&format!("option '{name}' is not supported yet"))
-    };
-    let rows = [
-        later("-g f", "-g"),
-        later("-ng f", "-g"),
-        later("-R f", "-R"),
-        later("-k1g f", "-g"),
-        later("-k1,1nR f", "-R"),
-        later("--general f", "--general-numeric-sort"),
-        later("--random-sort f", "--random-sort"),
-        later("--random-source=f s1", "--random-source"),
-        later("--debug f", "--debug"),
-        later("--files0-from=names", "--files0-from"),
-        later("--sort=g f", "--sort=general-numeric"),
-        later("--sort=random f", "--sort=random"),
-    ];
-    check_rows("options_of_the_second_part_are_refused", &rows);
-}
-
 /// Promise class: normative compatibility vector. The accepted divergences, as the tool's text
 /// states them. Each row says what GNU does. Only a new decision on a divergence changes its
 /// row.
@@ -895,10 +1166,29 @@ fn each_divergence_is_as_stated() {
     let sorted = "a 10\na 9\nb 3\nc 2\n";
     let gone = |args: &str| row(args).into(Out::Gone).exits(2);
     let rows = [
+        // GNU rounds both to the same `long double`, and keeps their order.
+        row("-g -s")
+            .reads("100000000000000000001\n100000000000000000000\n")
+            .prints("100000000000000000000\n100000000000000000001\n"),
+        // GNU adds one to the number, which overflows, and takes the first field.
+        row("-s +99999999999999999999 f").prints("b 3\na 10\nc 2\na 9\n"),
+        // GNU names the keys '+0' and '+1 -18446744073709551615'.
+        row("--debug -s -r +99999999999999999999b s2")
+            .prints("b\n ^ no match for key\nc\n ^ no match for key\n")
+            .warns("text ordering performed using simple byte comparison")
+            .warns("obsolescent key '+99999999999999999999' used; consider '-k 100000000000000000000' instead")
+            .warns("option '-r' is ignored"),
+        row("--debug -s +0b -99999999999999999999 s2")
+            .prints("b\n_\nc\n_\n")
+            .warns("text ordering performed using simple byte comparison")
+            .warns("obsolescent key '+0 -99999999999999999999' used; consider '-k 1,99999999999999999999' instead"),
         // GNU goes where these paths lead.
         row("/dev/null").fails("cannot read: /dev/null: Capability denied"),
         row("dir/../f").fails("cannot read: dir/../f: Capability denied"),
         row("-c dir/../f").fails("open failed: dir/../f: Capability denied"),
+        row("-R --random-source=/dev/urandom f")
+            .fails("open failed: /dev/urandom: Capability denied"),
+        row("--files0-from=/dev/stdin").fails("open failed: /dev/stdin: Capability denied"),
         row("-o dir/../O f").fails("open failed: dir/../O: Capability denied"),
         row("out")
             .given("link out ../else/x")
@@ -910,6 +1200,12 @@ fn each_divergence_is_as_stated() {
         row("p")
             .given("mkfifo p")
             .fails("read failed: p: Illegal seek"),
+        row("--files0-from=p")
+            .given("mkfifo p")
+            .fails("cannot read file names from 'p'"),
+        row("-R --random-source=p f")
+            .given("mkfifo p")
+            .fails("'p': read error: Illegal seek"),
         // GNU writes to it.
         row("-o p f")
             .given("mkfifo p")
@@ -948,7 +1244,7 @@ With no FILE, or where FILE is -, read standard input.\n\
 \n\
 What is compared:\n\
 \x20 -k, --key=F[.C][LETTERS][,F[.C][LETTERS]]  from field F, octet C, to\n\
-\x20                                field F, octet C; LETTERS are bdfhiMnrV\n\
+\x20                                field F, octet C; LETTERS are bdfghiMnRrV\n\
 \x20 -t, --field-separator=C        fields end at C\n\
 \x20 -b, --ignore-leading-blanks    leave out blanks at the start\n\
 \x20 -d, --dictionary-order         only blanks, letters and digits\n\
@@ -958,9 +1254,13 @@ What is compared:\n\
 The order:\n\
 \x20 -n, --numeric-sort             by numbers\n\
 \x20 -h, --human-numeric-sort       by numbers with a size letter, as 2K\n\
+\x20 -g, --general-numeric-sort     by numbers as 1e3, 0x1F, inf and nan\n\
 \x20 -M, --month-sort               by months, as JAN\n\
 \x20 -V, --version-sort             with runs of digits as numbers\n\
-\x20     --sort=WORD                numeric, human-numeric, month, version\n\
+\x20 -R, --random-sort              at random, with equal keys together\n\
+\x20     --random-source=FILE       take 16 random octets from FILE\n\
+\x20     --sort=WORD                general-numeric, human-numeric, month,\n\
+\x20                                numeric, random, version\n\
 \x20 -r, --reverse                  the largest first\n\
 \x20 -s, --stable                   lines with equal keys keep their order\n\
 \n\
@@ -971,6 +1271,10 @@ What is done:\n\
 \x20 -u, --unique                   keep the first of equal lines\n\
 \x20 -o, --output=FILE              write to FILE\n\
 \x20 -z, --zero-terminated          lines end with NUL\n\
+\x20     --files0-from=FILE         sort the files that FILE names, each name\n\
+\x20                                ended by NUL; for -, read standard input\n\
+\x20     --debug                    mark the part of each line that is compared,\n\
+\x20                                and warn of doubtful options\n\
 \n\
 Checked and otherwise without effect: -S, --buffer-size=SIZE,\n\
 -T, --temporary-directory=DIR, --parallel=N, --batch-size=N,\n\

@@ -4170,3 +4170,3659 @@ out b
 out c 2
 out a 9
 out d
+== frame 5
+$ -k1ng f
+! sort: options '-gn' are incompatible
+exit 2
+$ -g g
+out
+out abc
+out nan
+out -inf
+out -0
+out 0
+out 1.5e-2
+out +7
+out 12
+out 0x10
+out 1e3
+out inf
+$ -gr g
+out inf
+out 1e3
+out 0x10
+out 12
+out +7
+out 1.5e-2
+out 0
+out -0
+out -inf
+out nan
+out abc
+out
+$ -gu g
+out
+out nan
+out -inf
+out -0
+out 1.5e-2
+out +7
+out 12
+out 0x10
+out 1e3
+out inf
+$ -g n
+out -1
+out .5
+out 0.50
+out +1
+out 01
+out 1
+out 1,000
+out 1.0
+out  7
+$ -ng f
+! sort: options '-gn' are incompatible
+exit 2
+$ -dg f
+! sort: options '-dg' are incompatible
+exit 2
+$ -nR f
+! sort: options '-nR' are incompatible
+exit 2
+$ --gen g
+out
+out abc
+out nan
+out -inf
+out -0
+out 0
+out 1.5e-2
+out +7
+out 12
+out 0x10
+out 1e3
+out inf
+$ --sort=general-numeric g
+out
+out abc
+out nan
+out -inf
+out -0
+out 0
+out 1.5e-2
+out +7
+out 12
+out 0x10
+out 1e3
+out inf
+$ --sort=g g
+out
+out abc
+out nan
+out -inf
+out -0
+out 0
+out 1.5e-2
+out +7
+out 12
+out 0x10
+out 1e3
+out inf
+$ --files0-from=names
+out a 10
+out a 9
+out b
+out b 3
+out c
+out c 2
+$ --files0-from=names0
+! sort: names0:2: invalid zero-length file name
+exit 2
+$ --files0-from=namesnl
+! sort: cannot read: 's1'$'\\n''s2'$'\\n': No such file or directory
+exit 2
+$ --files0-from=none
+! sort: open failed: none: No such file or directory
+exit 2
+$ --files0-from=dir
+! sort: cannot read file names from 'dir'
+exit 2
+$ --files0-from=e
+! sort: no input from 'e'
+exit 2
+$ --files0-from=names f
+! sort: extra operand 'f'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ --files0-from=names -m
+out b
+out b 3
+out a 10
+out c
+out c 2
+out a 9
+$ --files0-from=names -c
+! sort: extra operand 's2' not allowed with -c
+exit 2
+$ --debug f
+out a 10
+out ____
+out a 9
+out ___
+out b 3
+out ___
+out c 2
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -k2n f
+out c 2
+out   _
+out ___
+out b 3
+out   _
+out ___
+out a 9
+out   _
+out ___
+out a 10
+out   __
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k2,2n -k1,1 f
+out c 2
+out   _
+out _
+out ___
+out b 3
+out   _
+out _
+out ___
+out a 9
+out   _
+out _
+out ___
+out a 10
+out   __
+out _
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 2; consider also specifying 'b'
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1.2,1.3 f
+out a 10
+out  __
+out ____
+out c 2
+out  __
+out ___
+out b 3
+out  __
+out ___
+out a 9
+out  __
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -t: -k2n t
+out z::a
+out   ^ no match for key
+out ____
+out x:2:r
+out   _
+out _____
+out x:3:q
+out   _
+out _____
+out y:10:p
+out   __
+out ______
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -b m
+out -a
+out __
+out __
+out A
+out _
+out _
+out B
+out _
+out _
+out _z
+out __
+out __
+out  a
+out  _
+out __
+out   b
+out   _
+out ___
+out >c
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+$ --debug -s -k1,1 f
+out a 10
+out _
+out a 9
+out _
+out b 3
+out _
+out c 2
+out _
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k3 f
+out a 10
+out     ^ no match for key
+out ____
+out a 9
+out    ^ no match for key
+out ___
+out b 3
+out    ^ no match for key
+out ___
+out c 2
+out    ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k2,1 f
+out a 10
+out  ^ no match for key
+out ____
+out a 9
+out  ^ no match for key
+out ___
+out b 3
+out  ^ no match for key
+out ___
+out c 2
+out  ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 has zero width and will be ignored
+$ --debug -n -k1 f
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -rn f
+out c 2
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out a 9
+out ^ no match for key
+out ___
+out a 10
+out ^ no match for key
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -r -k2n f
+out c 2
+out   _
+out ___
+out b 3
+out   _
+out ___
+out a 9
+out   _
+out ___
+out a 10
+out   __
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+! sort: option '-r' only applies to last-resort comparison
+$ --debug -h h
+out -3K
+out ___
+out ___
+out
+out ^ no match for key
+out ^ no match for key
+out 0
+out _
+out _
+out x
+out ^ no match for key
+out _
+out 512
+out ___
+out ___
+out 1.5K
+out ____
+out ____
+out 2k
+out __
+out __
+out 10K
+out ___
+out ___
+out 2M
+out __
+out __
+out 1G
+out __
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -g g
+out
+out ^ no match for key
+out ^ no match for key
+out abc
+out ^ no match for key
+out ___
+out nan
+out ___
+out ___
+out -inf
+out ____
+out ____
+out -0
+out __
+out __
+out 0
+out _
+out _
+out 1.5e-2
+out ______
+out ______
+out +7
+out __
+out __
+out 12
+out __
+out __
+out 0x10
+out ____
+out ____
+out 1e3
+out ___
+out ___
+out inf
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -M mo
+out
+out ^ no match for key
+out ^ no match for key
+out zzz
+out ^ no match for key
+out ___
+out JAN
+out ___
+out ___
+out  feb
+out  ___
+out ____
+out March
+out ___
+out _____
+out MAY1
+out ___
+out ____
+out dec
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -k 1n -k2 f
+out a 10
+out ^ no match for key
+out  ___
+out ____
+out c 2
+out ^ no match for key
+out  __
+out ___
+out b 3
+out ^ no match for key
+out  __
+out ___
+out a 9
+out ^ no match for key
+out  __
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: leading blanks are significant in key 2; consider also specifying 'b'
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -c f
+! sort: options '-c --debug' are incompatible
+exit 2
+$ --debug -u f
+out a 10
+out ____
+out a 9
+out ___
+out b 3
+out ___
+out c 2
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1 -k2 f
+out a 10
+out ____
+out  ___
+out ____
+out a 9
+out ___
+out  __
+out ___
+out b 3
+out ___
+out  __
+out ___
+out c 2
+out ___
+out  __
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: leading blanks are significant in key 2; consider also specifying 'b'
+$ --debug -t "" f
+! sort: empty tab
+exit 2
+$ --debug -i -k1n f
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+! sort: option '-i' is ignored
+$ --debug -o O f
+! sort: options '-o --debug' are incompatible
+exit 2
+$ -R --random-source=z -u s1
+! sort: 'z': end of file
+exit 2
+$ -R --random-source=none s1
+! sort: open failed: none: No such file or directory
+exit 2
+$ -R --random-source=e s1
+! sort: 'e': end of file
+exit 2
+$ --random-source=f s1
+out a
+out b
+out b
+out d
+$ --random-source=a --random-source=b s1
+! sort: multiple random sources specified
+exit 2
+$ --files0-from=-
+in q
+! sort: cannot read: q: No such file or directory
+exit 2
+== debug warnings
+$ --debug -b f
+out a 10
+out ____
+out ____
+out a 9
+out ___
+out ___
+out b 3
+out ___
+out ___
+out c 2
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -i f
+out a 10
+out ____
+out ____
+out a 9
+out ___
+out ___
+out b 3
+out ___
+out ___
+out c 2
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -bdfiV v
+out
+out ^ no match for key
+out ^ no match for key
+out .
+out _
+out _
+out ..
+out __
+out __
+out ~
+out _
+out _
+out 1.1
+out ___
+out ___
+out 1.01
+out ____
+out ____
+out a1.9
+out ____
+out ____
+out a1.09
+out _____
+out _____
+out a1.10
+out _____
+out _____
+out b-2.0
+out _____
+out _____
+out b-2.0~rc1
+out _________
+out _________
+out file1.txt
+out _________
+out _________
+out file2.txt
+out _________
+out _________
+out file10.txt
+out __________
+out __________
+out file.tar.gz
+out ___________
+out ___________
+out .h
+out __
+out __
+! sort: text ordering performed using simple byte comparison
+$ --debug -r f
+out c 2
+out ___
+out b 3
+out ___
+out a 9
+out ___
+out a 10
+out ____
+! sort: text ordering performed using simple byte comparison
+$ --debug -ru f
+out c 2
+out ___
+out b 3
+out ___
+out a 9
+out ___
+out a 10
+out ____
+! sort: text ordering performed using simple byte comparison
+$ --debug -rs -k1 f
+out c 2
+out ___
+out b 3
+out ___
+out a 9
+out ___
+out a 10
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -r -k1b f
+out a 10
+out ____
+out ____
+out a 9
+out ___
+out ___
+out b 3
+out ___
+out ___
+out c 2
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: option '-r' only applies to last-resort comparison
+$ --debug -r -k1nr -k2 f
+out a 9
+out ^ no match for key
+out  __
+out ___
+out b 3
+out ^ no match for key
+out  __
+out ___
+out c 2
+out ^ no match for key
+out  __
+out ___
+out a 10
+out ^ no match for key
+out  ___
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: leading blanks are significant in key 2; consider also specifying 'b'
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -b -k1 f
+out a 10
+out ____
+out ____
+out a 9
+out ___
+out ___
+out b 3
+out ___
+out ___
+out c 2
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -b -k1n f
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+! sort: option '-b' is ignored
+$ --debug -d -k1f -k2 f
+out a 10
+out ____
+out  ___
+out ____
+out a 9
+out ___
+out  __
+out ___
+out b 3
+out ___
+out  __
+out ___
+out c 2
+out ___
+out  __
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: leading blanks are significant in key 2; consider also specifying 'b'
+$ --debug -bf -k1d f
+out a 10
+out ____
+out ____
+out a 9
+out ___
+out ___
+out b 3
+out ___
+out ___
+out c 2
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: options '-bf' are ignored
+$ --debug -bdfir -k1n f
+out c 2
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out a 9
+out ^ no match for key
+out ___
+out a 10
+out ^ no match for key
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+! sort: options '-bdf' are ignored
+! sort: option '-r' only applies to last-resort comparison
+$ --debug -R -k1d f
+out a 10
+out ____
+out ____
+out a 9
+out ___
+out ___
+out b 3
+out ___
+out ___
+out c 2
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: option '-R' is ignored
+$ --debug -bn -k1d -k2 f
+out a 10
+out ____
+out   __
+out ____
+out a 9
+out ___
+out   _
+out ___
+out b 3
+out ___
+out   _
+out ___
+out c 2
+out ___
+out   _
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: key 2 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -rn -k1d f
+out a 10
+out ____
+out ____
+out a 9
+out ___
+out ___
+out b 3
+out ___
+out ___
+out c 2
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: option '-n' is ignored
+! sort: option '-r' only applies to last-resort comparison
+$ --debug -bdfiMr -k1n f
+out c 2
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out a 9
+out ^ no match for key
+out ___
+out a 10
+out ^ no match for key
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+! sort: options '-bdfM' are ignored
+! sort: option '-r' only applies to last-resort comparison
+$ --debug -k1bn f
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1Mb mo
+out
+out ^ no match for key
+out ^ no match for key
+out zzz
+out ^ no match for key
+out ___
+out JAN
+out ___
+out ___
+out  feb
+out  ___
+out ____
+out March
+out ___
+out _____
+out MAY1
+out ___
+out ____
+out dec
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1b,1 f
+out a 10
+out _
+out ____
+out a 9
+out _
+out ___
+out b 3
+out _
+out ___
+out c 2
+out _
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1,1b f
+out a 10
+out _
+out ____
+out a 9
+out _
+out ___
+out b 3
+out _
+out ___
+out c 2
+out _
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k1,1M f
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1,1V f
+out a 10
+out _
+out ____
+out a 9
+out _
+out ___
+out b 3
+out _
+out ___
+out c 2
+out _
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k2.2,2 f
+out a 10
+out   __
+out ____
+out c 2
+out   _
+out ___
+out b 3
+out   _
+out ___
+out a 9
+out   _
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k1.2n f
+out c 2
+out   _
+out ___
+out b 3
+out   _
+out ___
+out a 9
+out   _
+out ___
+out a 10
+out   __
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k2n,2.1 f
+out a 10
+out   ^ no match for key
+out ____
+out a 9
+out   ^ no match for key
+out ___
+out b 3
+out   ^ no match for key
+out ___
+out c 2
+out   ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k2b,2.1 f
+out a 10
+out   ^ no match for key
+out ____
+out a 9
+out   ^ no match for key
+out ___
+out b 3
+out   ^ no match for key
+out ___
+out c 2
+out   ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k1.2M f
+out a 10
+out   ^ no match for key
+out ____
+out a 9
+out   ^ no match for key
+out ___
+out b 3
+out   ^ no match for key
+out ___
+out c 2
+out   ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k1,2n f
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1.1,1.2 f
+out a 10
+out __
+out ____
+out a 9
+out __
+out ___
+out b 3
+out __
+out ___
+out c 2
+out __
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1,1.2 f
+out a 10
+out __
+out ____
+out a 9
+out __
+out ___
+out b 3
+out __
+out ___
+out c 2
+out __
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1n,2.1 f
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1n,1.5 f
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1n,2.0 f
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k2.3,2.2b f
+out a 9
+out    ^ no match for key
+out ___
+out b 3
+out    ^ no match for key
+out ___
+out c 2
+out    ^ no match for key
+out ___
+out a 10
+out    _
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k3,2 -k1 f
+out a 10
+out     ^ no match for key
+out ____
+out ____
+out a 9
+out    ^ no match for key
+out ___
+out ___
+out b 3
+out    ^ no match for key
+out ___
+out ___
+out c 2
+out    ^ no match for key
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 has zero width and will be ignored
+! sort: leading blanks are significant in key 2; consider also specifying 'b'
+$ --debug -b -k1b f
+out a 10
+out ____
+out ____
+out a 9
+out ___
+out ___
+out b 3
+out ___
+out ___
+out c 2
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: option '-b' is ignored
+$ --debug -b -k1b,1b f
+out a 10
+out _
+out ____
+out a 9
+out _
+out ___
+out b 3
+out _
+out ___
+out c 2
+out _
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -b -k1,1b f
+out a 10
+out _
+out ____
+out a 9
+out _
+out ___
+out b 3
+out _
+out ___
+out c 2
+out _
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: option '-b' is ignored
+$ --debug -i -k1d f
+out a 10
+out ____
+out ____
+out a 9
+out ___
+out ___
+out b 3
+out ___
+out ___
+out c 2
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: option '-i' is ignored
+$ --debug -di -k1n f
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+! sort: option '-d' is ignored
+$ --debug -r -k1n -k2r f
+out a 9
+out ^ no match for key
+out  __
+out ___
+out b 3
+out ^ no match for key
+out  __
+out ___
+out c 2
+out ^ no match for key
+out  __
+out ___
+out a 10
+out ^ no match for key
+out  ___
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: leading blanks are significant in key 2; consider also specifying 'b'
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -rs -k1b f
+out a 10
+out ____
+out a 9
+out ___
+out b 3
+out ___
+out c 2
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: option '-r' is ignored
+$ --debug +1 f
+out a 10
+out  ___
+out ____
+out c 2
+out  __
+out ___
+out b 3
+out  __
+out ___
+out a 9
+out  __
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: obsolescent key '+1' used; consider '-k 2' instead
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug +1n -2 f
+out c 2
+out   _
+out ___
+out b 3
+out   _
+out ___
+out a 9
+out   _
+out ___
+out a 10
+out   __
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: obsolescent key '+1 -2' used; consider '-k 2,2' instead
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug +1.2 -2.1 f
+out a 9
+out    ^ no match for key
+out ___
+out b 3
+out    ^ no match for key
+out ___
+out c 2
+out    ^ no match for key
+out ___
+out a 10
+out    _
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: obsolescent key '+1 -3' used; consider '-k 2,3' instead
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug +1 -0 f
+out a 10
+out  ^ no match for key
+out ____
+out a 9
+out  ^ no match for key
+out ___
+out b 3
+out  ^ no match for key
+out ___
+out c 2
+out  ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: obsolescent key '+1 -1' used; consider '-k 2,1' instead
+! sort: key 1 has zero width and will be ignored
+$ --debug +1.2bn -2.3r f
+out a 10
+out     ^ no match for key
+out ____
+out a 9
+out    ^ no match for key
+out ___
+out b 3
+out    ^ no match for key
+out ___
+out c 2
+out    ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: obsolescent key '+1 -3' used; consider '-k 2,3' instead
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1 +1 f
+out a 10
+out ____
+out  ___
+out ____
+out a 9
+out ___
+out  __
+out ___
+out b 3
+out ___
+out  __
+out ___
+out c 2
+out ___
+out  __
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: obsolescent key '+1' used; consider '-k 2' instead
+! sort: leading blanks are significant in key 2; consider also specifying 'b'
+$ --debug -t: +1 -2 t
+out z::a
+out   ^ no match for key
+out ____
+out y:10:p
+out   __
+out ______
+out x:2:r
+out   _
+out _____
+out x:3:q
+out   _
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: obsolescent key '+1 -2' used; consider '-k 2,2' instead
+$ --debug -t: -k2,2n t
+out z::a
+out   ^ no match for key
+out ____
+out x:2:r
+out   _
+out _____
+out x:3:q
+out   _
+out _____
+out y:10:p
+out   __
+out ______
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -t. -n n
+out -1
+out __
+out __
+out +1
+out ^ no match for key
+out __
+out .5
+out __
+out __
+out 0.50
+out ____
+out ____
+out 01
+out __
+out __
+out 1
+out _
+out _
+out 1,000
+out _
+out _____
+out 1.0
+out ___
+out ___
+out  7
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -t. -k1,1n n
+out -1
+out __
+out __
+out +1
+out ^ no match for key
+out __
+out .5
+out ^ no match for key
+out __
+out 0.50
+out _
+out ____
+out 01
+out __
+out __
+out 1
+out _
+out _
+out 1,000
+out _
+out _____
+out 1.0
+out _
+out ___
+out  7
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -t. -k1n n
+out -1
+out __
+out __
+out +1
+out ^ no match for key
+out __
+out .5
+out __
+out __
+out 0.50
+out ____
+out ____
+out 01
+out __
+out __
+out 1
+out _
+out _
+out 1,000
+out _
+out _____
+out 1.0
+out ___
+out ___
+out  7
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: field separator '.' is treated as a decimal point in numbers
+$ --debug -t- -k1n n
+out -1
+out __
+out __
+out +1
+out ^ no match for key
+out __
+out .5
+out __
+out __
+out 0.50
+out ____
+out ____
+out 01
+out __
+out __
+out 1
+out _
+out _
+out 1,000
+out _
+out _____
+out 1.0
+out ___
+out ___
+out  7
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: field separator '-' is treated as a minus sign in numbers
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -t- -k1,1n n
+out +1
+out ^ no match for key
+out __
+out -1
+out ^ no match for key
+out __
+out .5
+out __
+out __
+out 0.50
+out ____
+out ____
+out 01
+out __
+out __
+out 1
+out _
+out _
+out 1,000
+out _
+out _____
+out 1.0
+out ___
+out ___
+out  7
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -t- -k1g n
+out -1
+out __
+out __
+out .5
+out __
+out __
+out 0.50
+out ____
+out ____
+out +1
+out __
+out __
+out 01
+out __
+out __
+out 1
+out _
+out _
+out 1,000
+out _
+out _____
+out 1.0
+out ___
+out ___
+out  7
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: field separator '-' is treated as a minus sign in numbers
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -t+ -k1n n
+out -1
+out __
+out __
+out +1
+out ^ no match for key
+out __
+out .5
+out __
+out __
+out 0.50
+out ____
+out ____
+out 01
+out __
+out __
+out 1
+out _
+out _
+out 1,000
+out _
+out _____
+out 1.0
+out ___
+out ___
+out  7
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -t+ -k1g n
+out -1
+out __
+out __
+out .5
+out __
+out __
+out 0.50
+out ____
+out ____
+out +1
+out __
+out __
+out 01
+out __
+out __
+out 1
+out _
+out _
+out 1,000
+out _
+out _____
+out 1.0
+out ___
+out ___
+out  7
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: field separator '+' is treated as a plus sign in numbers
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -t+ -k1,1g -k1n n
+out +1
+out ^ no match for key
+out ^ no match for key
+out __
+out -1
+out __
+out __
+out __
+out .5
+out __
+out __
+out __
+out 0.50
+out ____
+out ____
+out ____
+out 01
+out __
+out __
+out __
+out 1
+out _
+out _
+out _
+out 1,000
+out _
+out _
+out _____
+out 1.0
+out ___
+out ___
+out ___
+out  7
+out  _
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: key 2 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -t. -k1M n
+out  7
+out  ^ no match for key
+out __
+out +1
+out ^ no match for key
+out __
+out -1
+out ^ no match for key
+out __
+out .5
+out ^ no match for key
+out __
+out 0.50
+out ^ no match for key
+out ____
+out 01
+out ^ no match for key
+out __
+out 1
+out ^ no match for key
+out _
+out 1,000
+out ^ no match for key
+out _____
+out 1.0
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -t. -k2,1n n
+out  7
+out   ^ no match for key
+out __
+out +1
+out   ^ no match for key
+out __
+out -1
+out   ^ no match for key
+out __
+out .5
+out  ^ no match for key
+out __
+out 0.50
+out   ^ no match for key
+out ____
+out 01
+out   ^ no match for key
+out __
+out 1
+out  ^ no match for key
+out _
+out 1,000
+out      ^ no match for key
+out _____
+out 1.0
+out   ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 has zero width and will be ignored
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -t: -k1,1n -k2n t
+out z::a
+out ^ no match for key
+out   ^ no match for key
+out ____
+out x:2:r
+out ^ no match for key
+out   _
+out _____
+out x:3:q
+out ^ no match for key
+out   _
+out _____
+out y:10:p
+out ^ no match for key
+out   __
+out ______
+! sort: text ordering performed using simple byte comparison
+! sort: key 2 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1,1n -k2 f
+out a 10
+out ^ no match for key
+out  ___
+out ____
+out c 2
+out ^ no match for key
+out  __
+out ___
+out b 3
+out ^ no match for key
+out  __
+out ___
+out a 9
+out ^ no match for key
+out  __
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 2; consider also specifying 'b'
+! sort: numbers use '.' as a decimal point in this locale
+== debug marks
+$ --debug
+in a\tb\tc\n
+out a>b>c
+out _____
+! sort: text ordering performed using simple byte comparison
+$ --debug -k2
+in a\tb\tc\n
+out a>b>c
+out  ____
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k2b,2
+in a\tb\tc\n
+out a>b>c
+out   _
+out _____
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1.2,1.2
+in a\tb\tc\n
+out a>b>c
+out  _
+out _____
+! sort: text ordering performed using simple byte comparison
+$ --debug -k3n
+in a\tb\tc\n
+out a>b>c
+out     ^ no match for key
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug
+in a\x01b\n\xe9\xc3\xa9x\n
+out a\x01b
+out __
+out \xe9\xc3\xa9x
+out ____
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1.2,1.2
+in a\x01b\n\xe9\xc3\xa9x\n
+out a\x01b
+out  ^ no match for key
+out __
+out \xe9\xc3\xa9x
+out  _
+out ____
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1.3
+in a\x01b\n\xe9\xc3\xa9x\n
+out a\x01b
+out  _
+out __
+out \xe9\xc3\xa9x
+out   __
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k1.4
+in a\x01b\n\xe9\xc3\xa9x\n
+out a\x01b
+out   ^ no match for key
+out __
+out \xe9\xc3\xa9x
+out    _
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k1.2,1.3
+in \x7f\x7fb\n\x0d\x0dz\n\x0b\x0cz\n
+out \x0b\x0cz
+out _
+out _
+out \x0d\x0dz
+out _
+out _
+out \x7f\x7fb
+out _
+out _
+! sort: text ordering performed using simple byte comparison
+$ --debug
+in a\x00b\n\x00\x00\n
+out \x00\x00
+out ^ no match for key
+out a\x00b
+out __
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1.2
+in a\x00b\n\x00\x00\n
+out \x00\x00
+out ^ no match for key
+out ^ no match for key
+out a\x00b
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k1.3n
+in a\x00b\n\x00\x00\n
+out \x00\x00
+out ^ no match for key
+out ^ no match for key
+out a\x00b
+out  ^ no match for key
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug
+in \n
+out
+out ^ no match for key
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1
+in \n
+out
+out ^ no match for key
+out ^ no match for key
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -s -k1
+in \n
+out
+out ^ no match for key
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug
+in a
+out a
+out _
+! sort: text ordering performed using simple byte comparison
+$ --debug
+in ""
+! sort: text ordering performed using simple byte comparison
+$ -z --debug -k1 z
+out a
+out _
+out _
+out b
+out _
+out _
+out c
+out _
+out _
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ -z --debug
+in a\nb\x00c\td\x00
+out a
+out b
+out __
+out c>d
+out ___
+! sort: text ordering performed using simple byte comparison
+$ -z --debug -k2
+in a\nb\x00c\td\x00
+out c>d
+out  __
+out ___
+out a
+out b
+out  _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ -z --debug -k1.2,1.2
+in a\nb\x00c\td\x00
+out c>d
+out  _
+out ___
+out a
+out b
+out  ^ no match for key
+out __
+! sort: text ordering performed using simple byte comparison
+$ --debug -n
+in \s\s12\sx\n
+out   12 x
+out   __
+out ______
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1n,1
+in \s\s12\sx\n
+out   12 x
+out   __
+out ______
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1.2,1.3n
+in \s\s12\sx\n
+out   12 x
+out   _
+out ______
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -n
+in \s\s-12.50\sx\n\s-\n\s-.\n\s-x\n\s--1\n\s.\n\s.x\n\s1.\n\s1.x\n\s+5\n-.5\n-0\n1..2\n00012\n1.2.3\n,1\n1,2\n-\s1\n
+out   -12.50 x
+out   ______
+out __________
+out -.5
+out ___
+out ___
+out  +5
+out  ^ no match for key
+out ___
+out  -
+out  ^ no match for key
+out __
+out  --1
+out  ^ no match for key
+out ____
+out  -.
+out  ^ no match for key
+out ___
+out  -x
+out  ^ no match for key
+out ___
+out  .
+out  ^ no match for key
+out __
+out  .x
+out  ^ no match for key
+out ___
+out ,1
+out ^ no match for key
+out __
+out - 1
+out ^ no match for key
+out ___
+out -0
+out __
+out __
+out  1.
+out  __
+out ___
+out  1.x
+out  __
+out ____
+out 1,2
+out _
+out ___
+out 1..2
+out __
+out ____
+out 1.2.3
+out ___
+out _____
+out 00012
+out _____
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -h
+in \s\s-12.50\sx\n\s-\n\s-.\n\s-x\n\s--1\n\s.\n\s.x\n\s1.\n\s1.x\n\s+5\n-.5\n-0\n1..2\n00012\n1.2.3\n,1\n1,2\n-\s1\n
+out   -12.50 x
+out   ______
+out __________
+out -.5
+out ___
+out ___
+out  +5
+out  ^ no match for key
+out ___
+out  -
+out  ^ no match for key
+out __
+out  --1
+out  ^ no match for key
+out ____
+out  -.
+out  ^ no match for key
+out ___
+out  -x
+out  ^ no match for key
+out ___
+out  .
+out  ^ no match for key
+out __
+out  .x
+out  ^ no match for key
+out ___
+out ,1
+out ^ no match for key
+out __
+out - 1
+out ^ no match for key
+out ___
+out -0
+out __
+out __
+out  1.
+out  __
+out ___
+out  1.x
+out  __
+out ____
+out 1,2
+out _
+out ___
+out 1..2
+out __
+out ____
+out 1.2.3
+out ___
+out _____
+out 00012
+out _____
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -g
+in \s\s-12.50\sx\n\s-\n\s-.\n\s-x\n\s--1\n\s.\n\s.x\n\s1.\n\s1.x\n\s+5\n-.5\n-0\n1..2\n00012\n1.2.3\n,1\n1,2\n-\s1\n
+out  -
+out  ^ no match for key
+out __
+out  --1
+out  ^ no match for key
+out ____
+out  -.
+out  ^ no match for key
+out ___
+out  -x
+out  ^ no match for key
+out ___
+out  .
+out  ^ no match for key
+out __
+out  .x
+out  ^ no match for key
+out ___
+out ,1
+out ^ no match for key
+out __
+out - 1
+out ^ no match for key
+out ___
+out   -12.50 x
+out   ______
+out __________
+out -.5
+out ___
+out ___
+out -0
+out __
+out __
+out  1.
+out  __
+out ___
+out  1.x
+out  __
+out ____
+out 1,2
+out _
+out ___
+out 1..2
+out __
+out ____
+out 1.2.3
+out ___
+out _____
+out  +5
+out  __
+out ___
+out 00012
+out _____
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -h
+in 1K\n1k\n1Ki\n1KK\n1m\n1M\n0K\nK\n.K\n-K\n1.K\n1.5K\n-1K\n\s1Kx\n1R\n1r\n1Q\n1\sK\n
+out -1K
+out ___
+out ___
+out -K
+out ^ no match for key
+out __
+out .K
+out ^ no match for key
+out __
+out 0K
+out __
+out __
+out K
+out ^ no match for key
+out _
+out 1 K
+out _
+out ___
+out 1m
+out _
+out __
+out 1r
+out _
+out __
+out  1Kx
+out  __
+out ____
+out 1.K
+out ___
+out ___
+out 1K
+out __
+out __
+out 1KK
+out __
+out ___
+out 1Ki
+out __
+out ___
+out 1k
+out __
+out __
+out 1.5K
+out ____
+out ____
+out 1M
+out __
+out __
+out 1R
+out __
+out __
+out 1Q
+out __
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -n
+in 1K\n1k\n0K\n
+out 0K
+out _
+out __
+out 1K
+out _
+out __
+out 1k
+out _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -M
+in JAN\n\sjan\n\s\sjanx\nJA\nxJAN\n\nJan\suary\n\sjann\n
+out
+out ^ no match for key
+out ^ no match for key
+out JA
+out ^ no match for key
+out __
+out xJAN
+out ^ no match for key
+out ____
+out   janx
+out   ___
+out ______
+out  jan
+out  ___
+out ____
+out  jann
+out  ___
+out _____
+out JAN
+out ___
+out ___
+out Jan uary
+out ___
+out ________
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1,1M
+in JAN\n\sjan\n\s\sjanx\nJA\nxJAN\n\nJan\suary\n\sjann\n
+out
+out ^ no match for key
+out ^ no match for key
+out JA
+out ^ no match for key
+out __
+out xJAN
+out ^ no match for key
+out ____
+out   janx
+out   ___
+out ______
+out  jan
+out  ___
+out ____
+out  jann
+out  ___
+out _____
+out JAN
+out ___
+out ___
+out Jan uary
+out ___
+out ________
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1.1,1.2M
+in JAN\n\sjan\n
+out  jan
+out  ^ no match for key
+out ____
+out JAN
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug -d
+in \sa-b\n
+out  a-b
+out ____
+out ____
+! sort: text ordering performed using simple byte comparison
+$ --debug -bd
+in \sa-b\n
+out  a-b
+out  ___
+out ____
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1.3,1.3d
+in \sa-b\n-\n
+out  a-b
+out   _
+out ____
+out -
+out  ^ no match for key
+out _
+! sort: text ordering performed using simple byte comparison
+$ --debug -b
+in \s\s\n
+out \s\s
+out   ^ no match for key
+out __
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1b
+in \s\s\n
+out \s\s
+out   ^ no match for key
+out __
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1n
+in \s\s\n
+out \s\s
+out   ^ no match for key
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1M
+in \s\s\n
+out \s\s
+out   ^ no match for key
+out __
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1V
+in \s\s\n
+out \s\s
+out __
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k1.2,1.9
+in ab\scd\n
+out ab cd
+out  ____
+out _____
+! sort: text ordering performed using simple byte comparison
+$ --debug -k1.9
+in ab\scd\n
+out ab cd
+out      ^ no match for key
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k1.4,1
+in ab\scd\n
+out ab cd
+out    ^ no match for key
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -k2.2,2.2 -k1.2,1.2 -k1
+in ab\scd\n
+out ab cd
+out    _
+out  _
+out _____
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: leading blanks are significant in key 3; consider also specifying 'b'
+$ --debug -k2.2,1.1
+in ab\scd\n
+out ab cd
+out    ^ no match for key
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 has zero width and will be ignored
+$ --debug -s
+in ab\scd\n
+out ab cd
+out _____
+! sort: text ordering performed using simple byte comparison
+$ --debug -s -k2
+in ab\scd\n
+out ab cd
+out   ___
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -u -k1,1
+in ab\scd\nab\scd\n
+out ab cd
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+$ --debug -m - s1
+in b\na\n
+out a
+out _
+out b
+out _
+out a
+out _
+out b
+out _
+out b
+out _
+out d
+out _
+! sort: text ordering performed using simple byte comparison
+$ --debug -g
+in \s\x0b\sx\n\s\x0b\s1\n\x0b\x0c-\n
+out \x0b\x0c-
+out ^ no match for key
+out _
+out  \x0b x
+out  ^ no match for key
+out ___
+out  \x0b 1
+out  __
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ -z --debug -g
+in \n1\x00
+out
+out 1
+out _
+out _
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -g
+in 1\x002\n1\n1\x001\n
+out 1
+out _
+out _
+out 1\x001
+out _
+out __
+out 1\x002
+out _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -n
+in 1\x002\n1\n1\x001\n
+out 1
+out _
+out _
+out 1\x001
+out _
+out __
+out 1\x002
+out _
+out __
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1.2,1.3g
+in 12345\n
+out 12345
+out  __
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1.1,1.3g
+in 0x1F\n
+out 0x1F
+out ___
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1.1,1.2g
+in 0x1F\n
+out 0x1F
+out _
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1.1,1.2g
+in 1e10\n
+out 1e10
+out _
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -k1.1,1.3g
+in 1e10\n
+out 1e10
+out ___
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ -t. --debug -k1n
+in 1.5\n
+out 1.5
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: field separator '.' is treated as a decimal point in numbers
+$ -t. --debug -k1,1n
+in 1.5\n
+out 1.5
+out _
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ -t. --debug -k1n,2
+in 1.5\n
+out 1.5
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: field separator '.' is treated as a decimal point in numbers
+== debug with others
+$ --debug -C f
+! sort: options '-C --debug' are incompatible
+exit 2
+$ --debug -cC f
+! sort: options '-cC' are incompatible
+exit 2
+$ --debug -c -o O f
+! sort: options '-c --debug' are incompatible
+exit 2
+$ --debug -c f s1
+! sort: options '-c --debug' are incompatible
+exit 2
+$ --debug=x f
+! sort: option '--debug' doesn't allow an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --debug -o O none
+! sort: options '-o --debug' are incompatible
+exit 2
+$ --debug none
+! sort: text ordering performed using simple byte comparison
+! sort: cannot read: none: No such file or directory
+exit 2
+$ --debug f none
+! sort: text ordering performed using simple byte comparison
+! sort: cannot read: none: No such file or directory
+exit 2
+$ --debug -k0 f
+! sort: field number is zero: invalid field specification '0'
+exit 2
+$ --debug -nd f
+! sort: options '-dn' are incompatible
+exit 2
+$ --debug -k1n -S x f
+! sort: invalid -S argument 'x'
+exit 2
+$ --debug -o O -nd f
+! sort: options '-dn' are incompatible
+exit 2
+$ --debug -c -nd f
+! sort: options '-dn' are incompatible
+exit 2
+$ --debug --files0-from=names -c
+! sort: options '-c --debug' are incompatible
+exit 2
+$ --debug --files0-from=names
+out a 10
+out ____
+out a 9
+out ___
+out b
+out _
+out b 3
+out ___
+out c
+out _
+out c 2
+out ___
+! sort: text ordering performed using simple byte comparison
+$ --debug --files0-from=none
+! sort: open failed: none: No such file or directory
+exit 2
+$ --debug --files0-from=names f
+! sort: extra operand 'f'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ --debug -R --random-source=e s1
+! sort: text ordering performed using simple byte comparison
+! sort: 'e': end of file
+exit 2
+$ --debug -R --random-source=none f
+! sort: text ordering performed using simple byte comparison
+! sort: open failed: none: No such file or directory
+exit 2
+$ --debug -R --random-source=f none
+! sort: text ordering performed using simple byte comparison
+! sort: cannot read: none: No such file or directory
+exit 2
+$ --debug f
+full
+! sort: text ordering performed using simple byte comparison
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug -k1n f f
+out a 10
+out ^ no match for key
+out ____
+out a 10
+out ^ no match for key
+out ____
+out a 9
+out ^ no match for key
+out ___
+out a 9
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out b 3
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+out c 2
+out ^ no match for key
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug f -k1
+posix
+! sort: text ordering performed using simple byte comparison
+! sort: cannot read: -k1: No such file or directory
+exit 2
+$ --deb f
+out a 10
+out ____
+out a 9
+out ___
+out b 3
+out ___
+out c 2
+out ___
+! sort: text ordering performed using simple byte comparison
+== debug writes
+$ --debug
+full
+in {a*2047}\n
+! sort: text ordering performed using simple byte comparison
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug
+full
+in {a*2048}\n
+! sort: text ordering performed using simple byte comparison
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug
+full
+in {a*4095}\n
+! sort: text ordering performed using simple byte comparison
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug
+full
+in {a*4096}\n
+! sort: text ordering performed using simple byte comparison
+! sort: write failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug
+full
+in {a*1023}\n{b*1023}\n
+! sort: text ordering performed using simple byte comparison
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug
+full
+in {a*1023}\n{b*1023}\nc\n
+! sort: text ordering performed using simple byte comparison
+! sort: write failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug
+full
+in {a*2047}\nb\n
+! sort: text ordering performed using simple byte comparison
+! sort: write failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug
+full
+in {a*2048}\nb\n
+! sort: text ordering performed using simple byte comparison
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug
+full
+in {a*2048}\n{b*4094}\n
+! sort: text ordering performed using simple byte comparison
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug
+full
+in {a*2048}\n{b*4095}\n
+! sort: text ordering performed using simple byte comparison
+! sort: write failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug -k9
+full
+in {a*1000}\n{b*1000}\n
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug -k9
+full
+in {a*2000}\n{b*2000}\n
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+$ --debug -s -k1b
+full
+in {a*700}\n{b*700}\n{c*700}\n{d*700}\n
+! sort: text ordering performed using simple byte comparison
+! sort: fflush failed: 'standard output': No space left on device
+! sort: write error
+exit 2
+== names
+$ --files0-from
+! sort: option '--files0-from' requires an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --files0-from=
+! sort: open failed: '': No such file or directory
+exit 2
+$ --files0-from=-
+in ""
+! sort: no input from '-'
+exit 2
+$ --files0-from=-
+in s1\x00-\x00
+! sort: when reading file names from stdin, no file name of '-' allowed
+exit 2
+$ --files0-from=-
+in -\x00
+! sort: when reading file names from stdin, no file name of '-' allowed
+exit 2
+$ --files0-from=-
+in s1\x00\x00
+! sort: -:2: invalid zero-length file name
+exit 2
+$ --files0-from=-
+in \x00
+! sort: -:1: invalid zero-length file name
+exit 2
+$ --files0-from=-
+in s1
+out a
+out b
+out b
+out d
+$ --files0-from=- -m
+in s1\x00s2
+out a
+out b
+out b
+out b
+out c
+out d
+$ --files0-from=-
+in s1\x00none\x00-\x00\x00
+! sort: when reading file names from stdin, no file name of '-' allowed
+exit 2
+$ --files0-from=-
+in none\x00\x00
+! sort: -:2: invalid zero-length file name
+exit 2
+$ --files0-from=- -
+in s1\x00
+! sort: extra operand '-'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ --files0-from=l
+given write l s1\x00-\x00
+in zz\naa\n
+! sort: when reading file names from stdin, no file name of '-' allowed
+exit 2
+$ --files0-from=l
+given write l -\x00-\x00
+in zz\naa\n
+! sort: when reading file names from stdin, no file name of '-' allowed
+exit 2
+$ --files0-from=l
+given write l \x00
+! sort: l:1: invalid zero-length file name
+exit 2
+$ --files0-from=l
+given write l \x00s1
+! sort: l:1: invalid zero-length file name
+exit 2
+$ --files0-from=l
+given write l s1\x00\x00\x00
+! sort: l:2: invalid zero-length file name
+exit 2
+$ --files0-from=l\sl
+given write l\sl s1\x00\x00\x00
+! sort: 'l l':2: invalid zero-length file name
+exit 2
+$ --files0-from=l
+given write l none\x00\x00
+! sort: l:2: invalid zero-length file name
+exit 2
+$ --files0-from=l
+given write l s1\x00none\x00s2
+! sort: cannot read: none: No such file or directory
+exit 2
+$ --files0-from=l
+given write l dir\x00
+! sort: read failed: dir: Is a directory
+exit 2
+$ --files0-from=l -c
+given write l s1\x00none\x00
+! sort: extra operand 'none' not allowed with -c
+exit 2
+$ --files0-from=l -c
+given write l none\x00s1
+! sort: extra operand 's1' not allowed with -c
+exit 2
+$ --files0-from=l -c
+given write l s1\x00
+$ --files0-from=l -c
+given write l f\x00
+! sort: f:2: disorder: a 10
+exit 1
+$ --files0-from=l -C
+given write l f\x00
+exit 1
+$ --files0-from=l -C
+given write l f\x00s1
+! sort: extra operand 's1' not allowed with -C
+exit 2
+$ --files0-from=l -o f
+given write l f\x00
+file f a\s10\na\s9\nb\s3\nc\s2\n
+$ --files0-from=l -o O
+given write l f\x00none\x00
+! sort: cannot read: none: No such file or directory
+exit 2
+$ --files0-from=l --files0-from=names
+given write l f
+out a 10
+out a 9
+out b
+out b 3
+out c
+out c 2
+$ --files0-from=names --files0-from=l
+given write l f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --files0-from=none --files0-from=l
+given write l f
+out a 10
+out a 9
+out b 3
+out c 2
+$ --files0-from=names
+given chmod 000 names
+! sort: open failed: names: Permission denied
+exit 2
+$ --files0-from=ld
+given link ld dir
+! sort: cannot read file names from 'ld'
+exit 2
+$ --files0-from=dir/
+! sort: cannot read file names from 'dir/'
+exit 2
+$ --files0-from=f/
+! sort: open failed: f/: Not a directory
+exit 2
+$ --files0-from f
+! sort: cannot read: 'b 3'$'\\n''a 10'$'\\n''c 2'$'\\n''a 9'$'\\n': No such file or directory
+exit 2
+$ --files0-from names
+out a 10
+out a 9
+out b
+out b 3
+out c
+out c 2
+$ f --files0-from=names
+! sort: extra operand 'f'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ --files0-from=names -- f
+! sort: extra operand 'f'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ --files0-from=names f -k0
+posix
+! sort: extra operand 'f'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ f --files0-from=names
+posix
+! sort: cannot read: '--files0-from=names': No such file or directory
+exit 2
+$ --files0-from=none f
+! sort: extra operand 'f'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ --files0-from=names f -k0
+! sort: field number is zero: invalid field specification '0'
+exit 2
+$ --files0-from=names0 -nd
+! sort: names0:2: invalid zero-length file name
+exit 2
+$ --files0-from=names0 -c
+! sort: names0:2: invalid zero-length file name
+exit 2
+$ --files0-from=none -c
+! sort: open failed: none: No such file or directory
+exit 2
+$ --files0-from=names -c -o O
+! sort: extra operand 's2' not allowed with -c
+exit 2
+$ --files0-from=none -o O
+! sort: open failed: none: No such file or directory
+exit 2
+$ --files0-from=none -R --random-source=none
+! sort: open failed: none: No such file or directory
+exit 2
+$ --files0-from=names -R --random-source=e
+! sort: 'e': end of file
+exit 2
+$ --files0-from=names f -R --random-source=none
+! sort: extra operand 'f'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ --fi=names
+! sort: option '--fi=names' is ambiguous; possibilities: '--files0-from' '--field-separator'
+! Try 'sort --help' for more information.
+exit 2
+$ --files0-from=names +1
+out b
+out c
+out a 10
+out c 2
+out b 3
+out a 9
+$ --files0-from=names a\sb
+! sort: extra operand 'a b'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ --files0-from=l
+given write l s1\x00a\nb\x00
+! sort: cannot read: 'a'$'\\n''b': No such file or directory
+exit 2
+$ --files0-from=l\nl
+given write l\nl s1\x00\x00
+! sort: 'l'$'\\n''l':2: invalid zero-length file name
+exit 2
+$ --files0-from=l -u
+given write l s1\x00s1\x00s1
+out a
+out b
+out d
+$ --files0-from=l
+given write l l\x00
+out l\x00
+$ --files0-from=out/x
+! sort: open failed: out/x: No such file or directory
+exit 2
+$ --files0-from=f -o f
+! sort: cannot read: 'b 3'$'\\n''a 10'$'\\n''c 2'$'\\n''a 9'$'\\n': No such file or directory
+exit 2
+$ --files0-from=l -m -o s1
+given write l s1\x00
+$ --files0-from=lf
+! sort: cannot read: 'b 3'$'\\n''a 10'$'\\n''c 2'$'\\n''a 9'$'\\n': No such file or directory
+exit 2
+$ --files0-from=dir
+given chmod 000 dir
+! sort: open failed: dir: Permission denied
+exit 2
+$ --files0-from=a\sb
+! sort: open failed: 'a b': No such file or directory
+exit 2
+== random
+$ -R f -nR
+! sort: options '-nR' are incompatible
+exit 2
+$ -Rh f
+! sort: options '-hR' are incompatible
+exit 2
+$ -Rg f
+! sort: options '-gR' are incompatible
+exit 2
+$ -RMV f
+! sort: options '-MRV' are incompatible
+exit 2
+$ -k1R,1n f
+! sort: options '-nR' are incompatible
+exit 2
+$ -k1g,1R f
+! sort: options '-gR' are incompatible
+exit 2
+$ -RgnhMV f
+! sort: options '-ghMnRV' are incompatible
+exit 2
+$ -gdV f
+! sort: options '-dgV' are incompatible
+exit 2
+$ -gM f
+! sort: options '-gM' are incompatible
+exit 2
+$ -gh f
+! sort: options '-gh' are incompatible
+exit 2
+$ -R --random-source=
+! sort: open failed: '': No such file or directory
+exit 2
+$ -R --random-source= s1
+! sort: open failed: '': No such file or directory
+exit 2
+$ --random-source= s1
+out a
+out b
+out b
+out d
+$ --random-source=none s1
+out a
+out b
+out b
+out d
+$ --random-source=none -R s1
+! sort: open failed: none: No such file or directory
+exit 2
+$ -R --random-source=dir s1
+! sort: 'dir': read error: Is a directory
+exit 2
+$ -R --random-source=dir/ s1
+! sort: 'dir/': read error: Is a directory
+exit 2
+$ -R --random-source=f/ s1
+! sort: open failed: f/: Not a directory
+exit 2
+$ -R --random-source=f s1
+given chmod 000 f
+! sort: open failed: f: Permission denied
+exit 2
+$ -R --random-source=r s1
+given write r 0123456789abcde
+! sort: 'r': end of file
+exit 2
+$ -R --random-source=r\sr s1
+given write r\sr 0
+! sort: 'r r': end of file
+exit 2
+$ -R --random-source=e none
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=none none
+! sort: open failed: none: No such file or directory
+exit 2
+$ -R --random-source=e -o O s1
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e -o dir s1
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e -o O none
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=none -o O s1
+! sort: open failed: none: No such file or directory
+exit 2
+$ -R --random-source=e -c s1
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e -c none
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e -c s1 s2
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e -C s1
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e -m s1
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e e
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e -s e
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e -k1 f
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e -k1n f
+out a 10
+out a 9
+out b 3
+out c 2
+$ -k1n -k2R --random-source=e f
+! sort: 'e': end of file
+exit 2
+$ -r -k1R --random-source=e f
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=f --random-source=e s1
+! sort: multiple random sources specified
+exit 2
+$ --random-source
+! sort: option '--random-source' requires an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --random-s f
+! sort: option '--random-s' is ambiguous; possibilities: '--random-sort' '--random-source'
+! Try 'sort --help' for more information.
+exit 2
+$ --random-so=f s1
+! sort: option '--random-so=f' is ambiguous; possibilities: '--random-sort' '--random-source'
+! Try 'sort --help' for more information.
+exit 2
+$ --random-sort=x f
+! sort: option '--random-sort' doesn't allow an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --so=r --random-source=e f
+! sort: 'e': end of file
+exit 2
+$ --sort=ran --random-source=e f
+! sort: 'e': end of file
+exit 2
+$ --so=rand f -n
+! sort: options '-nR' are incompatible
+exit 2
+$ --general-numeric-sort=1 g
+! sort: option '--general-numeric-sort' doesn't allow an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --sort=ge g
+out
+out abc
+out nan
+out -inf
+out -0
+out 0
+out 1.5e-2
+out +7
+out 12
+out 0x10
+out 1e3
+out inf
+$ --sort=gen -n f
+! sort: options '-gn' are incompatible
+exit 2
+$ -R --random-source=e -nd f
+! sort: options '-dnR' are incompatible
+exit 2
+$ -R --random-source=e -o O -c f
+! sort: 'e': end of file
+exit 2
+$ -R --random-source=e -S x f
+! sort: invalid -S argument 'x'
+exit 2
+$ -R -c
+in b\nb\nb\n
+$ -R -cu
+in b\nb\nb\n
+! sort: -:2: disorder: b
+exit 1
+$ -R
+in \n\n\n
+out
+out
+out
+== floating
+$ -g -s
+in 1\x002\n1\n1\x001\n
+out 1\x002
+out 1
+out 1\x001
+$ -gu
+in -0\n0\n+0\n0x0\n
+out -0
+$ -g -s
+in 1e5000\n1e6000\n
+out 1e5000
+out 1e6000
+$ -g -s
+in 1e6000\n1e5000\n
+out 1e6000
+out 1e5000
+$ -g
+in 1e6000\n1e5000\n
+out 1e5000
+out 1e6000
+$ -g -s
+in 1e-5000\n0\n
+out 1e-5000
+out 0
+$ -g -s
+in 1e-5000\n0\n-1e-5000\n
+out 1e-5000
+out 0
+out -1e-5000
+$ -gr
+in nan\n-nan\nnan(1)\nx\n\ninf\n
+out inf
+out nan(1)
+out nan
+out -nan
+out x
+out
+$ -g
+in nan\n-nan\nnan(1)\nx\n\ninf\n
+out
+out x
+out -nan
+out nan
+out nan(1)
+out inf
+$ -gu
+in nan\n-nan\nnan(1)\nx\n\ninf\n
+out x
+out -nan
+out nan
+out inf
+$ -c -g
+in nan\nNaN\n
+! sort: -:2: disorder: NaN
+exit 1
+$ -c -g
+in 2\n1\nnan\n
+! sort: -:2: disorder: 1
+exit 1
+$ -C -g
+in x\ninf\n1\n
+exit 1
+$ -g
+in 1e3\n999\n0x3e9\n1000.5\n
+out 999
+out 1e3
+out 1000.5
+out 0x3e9
+$ -gs
+in 0x1p-3\n0.125\n.13\n0x.1\n
+out 0x.1
+out 0x1p-3
+out 0.125
+out .13
+$ -gs
+in 0x1p+16383\n1e4931\n1e4932\n0x1p99999\ninf\n
+out 1e4931
+out 0x1p+16383
+out 1e4932
+out 0x1p99999
+out inf
+$ -gs
+in 0x1p-99999\n0\n1e-4940\n
+out 0x1p-99999
+out 0
+out 1e-4940
+$ -g -s
+in 1e7000\n0x1p20000\n1e5000\n
+out 1e7000
+out 0x1p20000
+out 1e5000
+$ -g -s
+in 0x1p20000\n1e7000\ninf\n1e5000\n
+out 0x1p20000
+out 1e7000
+out inf
+out 1e5000
+$ -g -s
+in 0x1p-20000\n1e-7000\n0\n
+out 0x1p-20000
+out 1e-7000
+out 0
+$ -g -s
+in inf\n2e4932\n1.18973149535723176509e4932\n1.18973149535723176505e4932\n
+out 1.18973149535723176505e4932
+out inf
+out 2e4932
+out 1.18973149535723176509e4932
+$ -g -s
+in inf\n0x1p16384\n0x.ffffffffffffffff8p16384\n0x.ffffffffffffffff7p16384\n
+out 0x.ffffffffffffffff7p16384
+out inf
+out 0x1p16384
+out 0x.ffffffffffffffff8p16384
+$ -g -s
+in 0x1.0000001p-16446\n1.9e-4951\n1.8e-4951\n0\n0x1p-16446\n
+out 1.8e-4951
+out 0
+out 0x1p-16446
+out 0x1.0000001p-16446
+out 1.9e-4951
+$ -g -s
+in -1e5000\n-inf\n-1e4932\n
+out -1e5000
+out -inf
+out -1e4932
+$ -g -s
+in 1e99999999999999999999\ninf\n1e-99999999999999999999\n0\n0x1p99999999999999999999\n0x1p-99999999999999999999\n
+out 1e-99999999999999999999
+out 0
+out 0x1p-99999999999999999999
+out 1e99999999999999999999
+out inf
+out 0x1p99999999999999999999
+$ --debug -g
+in 0x1p99999999999999999999\n
+out 0x1p99999999999999999999
+out ________________________
+out ________________________
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ -z --debug -g
+in nan\x00nan(1)\x00nan(a\sb)\x00inf\x00infinityx\x00na\x00x1\x00x1p+2\x00x1.8p1\x01e+\x01e+2\x01\se3\x00--1\x00\x0d1\x01,5\x01L\x00\n1
+out --1
+out ^ no match for key
+out ___
+out na
+out ^ no match for key
+out __
+out x1
+out ^ no match for key
+out __
+out x1.8p1\x01e+\x01e+2\x01 e3
+out ^ no match for key
+out ______________
+out x1p+2
+out ^ no match for key
+out _____
+out nan
+out ___
+out ___
+out nan(1)
+out ______
+out ______
+out nan(a b)
+out ___
+out ________
+out
+out 1
+out _
+out _
+out \x0d1\x01,5\x01L
+out _
+out ____
+out inf
+out ___
+out ___
+out infinityx
+out ________
+out _________
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ -z --debug -g
+in -nan\x00nan(0x5)\x00nan(a_b)\x00INF\x00-infinity\x00x\x00X1P3\x00x1p-2x\x00xg\x01e5x\x00.e5\x00+\x00+.5\x00\t1\x00x1\x00b11
+out +
+out ^ no match for key
+out _
+out .e5
+out ^ no match for key
+out ___
+out X1P3
+out ^ no match for key
+out ____
+out b11
+out ^ no match for key
+out ___
+out x
+out ^ no match for key
+out _
+out x1
+out ^ no match for key
+out __
+out x1p-2x
+out ^ no match for key
+out ______
+out xg\x01e5x
+out ^ no match for key
+out _____
+out -nan
+out ____
+out ____
+out nan(0x5)
+out ________
+out ________
+out nan(a_b)
+out ________
+out ________
+out -infinity
+out _________
+out _________
+out +.5
+out ___
+out ___
+out >1
+out  _
+out __
+out INF
+out ___
+out ___
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ -z --debug -g
+in +nan\x00nan()\x00nanx\x00infi\x00+inf\x00x.\x00x1p\x00x.8\x00x1e3\x01E5\x00.5e1\x00-\x00\x0b1\x00\s\t\s1\x01p3\x00-0x1p1
+out -
+out ^ no match for key
+out _
+out x.
+out ^ no match for key
+out __
+out x.8
+out ^ no match for key
+out ___
+out x1e3\x01E5
+out ^ no match for key
+out ______
+out x1p
+out ^ no match for key
+out ___
+out +nan
+out ____
+out ____
+out nan()
+out _____
+out _____
+out nanx
+out ___
+out ____
+out -0x1p1
+out ______
+out ______
+out \x0b1
+out _
+out _
+out  > 1\x01p3
+out    _
+out ______
+out .5e1
+out ____
+out ____
+out +inf
+out ____
+out ____
+out infi
+out ___
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ -z --debug -g
+in NaN\x00nan(\x00-nan(1)\x00infinity\x00in\x00x.p1\x00x1p+\x00x1.\x01e\x01e-2\x05.e1\x00+-1\x00\x0c1\x01_000\x01d3\x00x1P1.5
+out +-1
+out ^ no match for key
+out ___
+out in
+out ^ no match for key
+out __
+out x.p1
+out ^ no match for key
+out ____
+out x1.\x01e\x01e-2\x05.e1
+out ^ no match for key
+out __________
+out x1P1.5
+out ^ no match for key
+out ______
+out x1p+
+out ^ no match for key
+out ____
+out -nan(1)
+out _______
+out _______
+out NaN
+out ___
+out ___
+out nan(
+out ___
+out ____
+out \x0c1\x01_000\x01d3
+out _
+out _______
+out infinity
+out ________
+out ________
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -g -k3.1biM,2.0 -t- -u
+in \s\s-16.e3\t2\n
+! sort: options '-iM' are incompatible
+exit 2
+$ --debug -g -b -i
+in nan(x)\t2\n-255.:3\n-1.062500e-1\n10.5e+\n-inf\t2\n
+! sort: options '-gi' are incompatible
+exit 2
+$ --debug -g -k1.1f
+in \xe9Bbinfinity0\n0\xe9\x7f\n0\n\n0x1.8_B\n\s10+2nan
+out
+out ^ no match for key
+out ^ no match for key
+out  10+2nan
+out ________
+out ________
+out 0
+out _
+out _
+out 0x1.8_B
+out _______
+out _______
+out 0\xe9\x7f
+out __
+out __
+out \xe9Bbinfinity0
+out ____________
+out ____________
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: option '-g' is ignored
+$ -g -i -k3.3n
+in -255.5e\n+0xc.\n0.0\n+10.125x\t2\n
+out +0xc.
+out +10.125x\t2
+out -255.5e
+out 0.0
+$ -g -M
+in +0.062500x\sb\n\s00.25E+2\n\s1.0E+2\sb\n0xc0B.\n\s0Xc8.p6\n1.5\x7f.\n-00.125\n-NaN\t2\n255.125E+2\t2\n
+! sort: options '-gM' are incompatible
+exit 2
+$ --debug -g -k2.3 -u
+in -3e\sb
+out -3e b
+out      ^ no match for key
+! sort: text ordering performed using simple byte comparison
+! sort: leading blanks are significant in key 1; consider also specifying 'b'
+! sort: key 1 is numeric and spans multiple fields
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -g -f -u
+in +255.
+out +255.
+out _____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ --debug -g -k3,2.3g -s -u
+in -0x7Df:3
+out -0x7Df:3
+out         ^ no match for key
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 has zero width and will be ignored
+! sort: numbers use '.' as a decimal point in this locale
+$ -g -M -k3.2 -t- -z
+in \s\s-0X9\x00\s\s-12.0\x00X8C.f\x00\s\s-0x6.0\x00X2aP+5\x00Xa7F.0fp-3\t2\x0e.0\sb\x00\s0X7bDp-\t2\x00
+! sort: options '-gM' are incompatible
+exit 2
+$ --debug -g -k1.1,1.2 -k2.3f,3.1b -t. -z
+in \s\s-10.062500\sb\x00-16.25e+\x00\s\s-nan(x)\x00-0.x\x00X3A7p-
+out   -nan(x)
+out   ^ no match for key
+out          ^ no match for key
+out _________
+out X3A7p-
+out ^ no match for key
+out       ^ no match for key
+out ______
+out   -10.062500 b
+out   ^ no match for key
+out         ______
+out ______________
+out -16.25e+
+out __
+out       __
+out ________
+out -0.x
+out __
+out     ^ no match for key
+out ____
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ -g
+in \s0X16p\n\s255.125\n\s\s-0x419.0p\n10.0\n+.0x\n
+out   -0x419.0p
+out +.0x
+out 10.0
+out  0X16p
+out  255.125
+$ -g -k2.1,2.3fg -k2,1.2 -s
+in \snannan(1)jan(\xe9\n+nan\nFeb10x\n+3.0\n\s12.0x\n-.25\t2\n
+out  nannan(1)jan(\xe9
+out +nan
+out Feb10x
+out +3.0
+out  12.0x
+out -.25\t2
+$ --debug -g -k2,1bh -m
+in \snan(x)\t2\n0Xe\t2\n\s0XA:3\n\s\s-255.5\n-e-2\n\s\s-0XEE.fp-\n0x1\n+0xc\n0nan(1)\n
+out  nan(x)>2
+out        ^ no match for key
+out _________
+out 0Xe>2
+out    ^ no match for key
+out _____
+out  0XA:3
+out       ^ no match for key
+out ______
+out   -255.5
+out         ^ no match for key
+out ________
+out -e-2
+out     ^ no match for key
+out ____
+out   -0XEE.fp-
+out            ^ no match for key
+out ___________
+out 0x1
+out    ^ no match for key
+out ___
+out +0xc
+out     ^ no match for key
+out ____
+out 0nan(1)
+out        ^ no match for key
+out _______
+! sort: text ordering performed using simple byte comparison
+! sort: key 1 has zero width and will be ignored
+! sort: numbers use '.' as a decimal point in this locale
+! sort: option '-g' is ignored
+$ -g -t: -m
+in E-2\x0b)--inf\n+16.\sb\np3p3\x01nan(1)\n-inf\sb\n\s\s-3.e+\n-\n
+out E-2\x0b)--inf
+out +16. b
+out p3p3\x01nan(1)
+out -inf b
+out   -3.e+
+out -
+$ --debug -g -g -t: -z
+in \x00+10.e2\x00-0XeF8p-9\x00+10.0:3\x00nan(1).0x1.8.infk\x00
+out
+out ^ no match for key
+out ^ no match for key
+out nan(1).0x1.8.infk
+out ______
+out _________________
+out -0XeF8p-9
+out _________
+out _________
+out +10.0:3
+out _____
+out _______
+out +10.e2
+out ______
+out ______
+! sort: text ordering performed using simple byte comparison
+! sort: numbers use '.' as a decimal point in this locale
+$ -g -i
+in 255.125e2\sb\n-\n+0x205\n0xdB.00\n0Xb7.\sb\n+00.062500\n,e1-e1\n0X9p\t2\n+10.0e-3\n
+! sort: options '-gi' are incompatible
+exit 2
