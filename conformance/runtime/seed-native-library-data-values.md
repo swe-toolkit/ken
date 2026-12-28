@@ -326,16 +326,37 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: normative compatibility vector.
 - spec: §49 §3.1; §46 §1.3.
-- given: use `Vec Int 0` where `Nil`'s constructor target index contains
-  the literal `0` and the saved export has its literal-table entry. Supply
-  the independently computed type string whose reached declarations include
-  the constructor payload, with the literal represented by its saved symbol
-  and not as another declaration. Pair it with a companion whose type string
-  adds the literal as a separate declaration; refresh each hash and pin.
+- given: Define the text constant and indexed family, then export `f`:
+
+  ```ken
+  const plain : String = "plain"
+
+  pub data Mark (a : Type) : (s : String) → Type where {
+    Plain : (_ : a) -> Mark a plain;
+    Other : (s : String) -> (_ : Int) -> Mark a s
+  }
+
+  pub fn f (s : String) (m : Mark Bool s) : Int = (0 : Int)
+  ```
+
+  The saved export has a literal-table entry for `String "plain"`, and
+  `plain` is a reached declaration through the `Plain` constructor target.
+  The type string encodes `Bool` as the family type argument; the `String`
+  index value is omitted from the family-application encoding. Supply the
+  independently computed type string whose declaration set contains
+  `Mark`, its generated support family, the prelude `Int` and `String`
+  identities, and `plain`, but not the literal-table entry as an extra
+  declaration. Pair it with an otherwise identical companion whose
+  type string adds the literal symbol as an extra reached entry. Keep the
+  source, saved export, archive and provider semantic hash fixed; recompute
+  the companion hash and pin for each type string.
 - expect: accept the correctly computed shape. Refuse the literal-counted
   variant at step 4 as a type-shape mismatch.
-- why: literals occur in declaration payloads but are not declarations in
-  the type-shape reach count.
+- why: the source constant `plain` is a reached declaration, but its text
+  literal is a separate `String` literal-table entry, not another declaration
+  in the type-shape reach count. An `Int` literal in a term would not exercise
+  this table boundary. The provider semantic hash is held fixed; this case
+  does not test its sensitivity to text-constant values.
 
 ### runtime/native-library/data-values-type-shape-excludes-export-body
 
