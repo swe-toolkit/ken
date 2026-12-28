@@ -217,13 +217,16 @@ fn the_start_opens_the_closed_streams_and_nothing_else() {
     }
 }
 
-/// The host cannot open `/dev/null`: the program ends before its first effect. A
-/// library that stands before the C library refuses that one name.
+/// The host cannot open `/dev/null` for one stream: the program ends before its
+/// first effect. A library that stands before the C library refuses that name once
+/// it would get the number of the stream.
 ///
-/// Promise class: durable invariant. MEASURED: the exit code, the message, and that
-/// nothing was written, with standard input closed; and the same library with all
-/// streams open, where the program runs as usual. CLAIMED: no program runs with a
-/// closed stream that could not be opened. THE GAP: one closed stream of three.
+/// Promise class: durable invariant. MEASURED: for each of the eight ways and each
+/// stream closed in it, the exit code, the message where standard error was open,
+/// and that nothing else was written. With no stream closed the program runs as
+/// usual under the same library. CLAIMED: no program runs with a closed stream that
+/// could not be opened, whether or not an earlier one could. THE GAP: one cause of
+/// failure, a refused open.
 #[test]
 fn a_stream_that_cannot_be_opened_stops_the_start() {
     let place = Place::new();
@@ -235,14 +238,24 @@ fn a_stream_that_cannot_be_opened_stops_the_start() {
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
-static int refuse(const char *name, const char *path, int flags, int mode) {
-  if (!strcmp(path, "/dev/null")) return errno = EACCES, -1;
-  return ((int (*)(const char *, int, ...))dlsym(RTLD_NEXT, name))(path, flags, mode);
+#include <unistd.h>
+/* The caller passes a mode only with a flag that can make a file. */
+static int has_mode(int flags) {
+  return (flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE;
+}
+static int refuse(int opened) {
+  if (opened != atoi(getenv("REFUSED_STREAM"))) return opened;
+  close(opened);
+  return errno = EACCES, -1;
 }
 #define REFUSING(name) int name(const char *path, int flags, ...) { \
-  va_list rest; va_start(rest, flags); int mode = va_arg(rest, int); va_end(rest); \
-  return refuse(#name, path, flags, mode); }
+  int (*next)(const char *, int, ...) = dlsym(RTLD_NEXT, #name); \
+  if (!strcmp(path, "/dev/null")) return refuse(next(path, flags)); \
+  if (!has_mode(flags)) return next(path, flags); \
+  va_list rest; va_start(rest, flags); mode_t mode = va_arg(rest, mode_t); va_end(rest); \
+  return next(path, flags, mode); }
 REFUSING(open)
 REFUSING(open64)
 "#,
@@ -254,15 +267,20 @@ REFUSING(open64)
         .status()
         .expect("compile the refusing library");
     assert!(compiled.success(), "the refusing library did not compile");
-    for (closed, text, errors, code) in [
-        (&[][..], OUTPUT, ERRORS, 11),
-        (
-            &[0][..],
-            "",
-            "ken native: standard streams unavailable: Permission denied (os error 13)\n",
-            1,
-        ),
-    ] {
+    let refused = "ken native: standard streams unavailable: Permission denied (os error 13)\n";
+    let cells = ways().flat_map(|closed| match closed[..] {
+        [] => vec![(closed, 0)],
+        _ => closed
+            .iter()
+            .map(|stream| (closed.clone(), *stream))
+            .collect(),
+    });
+    for (closed, stream) in cells {
+        let place = Place::new();
+        let (text, errors, code) = match closed[..] {
+            [] => (OUTPUT, ERRORS, 11),
+            _ => ("", unless(closed.contains(&2), refused), 1),
+        };
         let command = [
             "timeout",
             "--kill-after=5s",
@@ -270,8 +288,9 @@ REFUSING(open64)
             native().to_str().unwrap(),
         ];
         let ended = place
-            .start(closed, &command, |shell| {
+            .start(&closed, &command, |shell| {
                 shell.env("LD_PRELOAD", &library);
+                shell.env("REFUSED_STREAM", stream.to_string());
             })
             .wait()
             .unwrap();
@@ -282,8 +301,12 @@ REFUSING(open64)
                 ended.code()
             ),
             (text, errors, Some(code)),
-            "closed: {closed:?}"
+            "closed: {closed:?}, refused: {stream}"
         );
-        assert_eq!(place.text("work/kept"), KEPT, "closed: {closed:?}");
+        assert_eq!(
+            place.text("work/kept"),
+            KEPT,
+            "closed: {closed:?}, refused: {stream}"
+        );
     }
 }
