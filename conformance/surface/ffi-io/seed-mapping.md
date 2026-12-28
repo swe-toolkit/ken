@@ -65,6 +65,31 @@ inspected a raw address would be testing a surface §1.9 forbids.
 - why: privacy is the whole denotation (`38 §1.9` preserves D4); a write-through
   surface silently corrupts the backing file, the exact hazard the contract bars.
 
+### surface/ffi-io/mapping-held-stdin-uses-read-right-and-stays-private
+
+- promise class: **normative property** — a held standard-input handle needs
+  only read authority for either file-mapping protection, and private writes do
+  not reach the file
+- spec: `38 §1.18`, `§1.9`
+- given: pass a regular file with known bytes as standard input. Hold
+  `ConsoleStream.Stdin` with `withStandardStream`, then use the held
+  `FsHandle` as the `FileBacked` source of two mappings. The first uses
+  `MappingProt.ReadOnly` and reads an in-range window. The second uses
+  `MappingProt.ReadWrite`, performs one in-range `mapWrite` of different bytes,
+  and reads that window before its bracket settles. After both brackets settle,
+  read the original file through an independent file handle.
+- expect: both mappings acquire using the held stream's read right. The
+  read-only mapping returns the original bytes. The read-write mapping accepts
+  `mapWrite` and its local view returns the replacement bytes; the independent
+  file read still returns the original bytes.
+- control: an implementation that requires WRITE on the source refuses the
+  `ReadWrite` mapping even though the held stream has READ. A write-through
+  mapping changes the independent file read to the replacement bytes. Both
+  diverge from the required result.
+- why: a `ResourceRead` file handle is not the held-stream source. The pair
+  verifies that standard-input authority is preserved at the mapping boundary
+  while the mapping's private-write guarantee remains observable.
+
 ### surface/ffi-io/mapping-charges-fixed-4kib-granule (page-accounting)
 
 - promise class: **normative property** — page-accounting is a fixed 4 KiB

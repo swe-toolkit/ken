@@ -1,0 +1,188 @@
+# Held standard-stream resource conformance
+
+Format: `../../README.md`. RT-CONSOLE-STANDARD-INPUT-METADATA cases pin the
+standard-stream bracket, held-handle behavior, and resource-lifetime export
+required by `38 §1.18`, `36 §2.1`, `36 §2.5`, `62 §1`, and `71 §2.3`.
+
+This is an authored contract seed, not a report of execution. No semantic
+tests or official conformance runner were run for it. The native closed-stream
+case is gated on RT-NATIVE-CLOSED-STANDARD-STREAMS; external Ward monitoring
+remains Ward-delegated and out of Ken.
+
+Every source client explicitly imports `withStandardStream` from
+`Capability.System.Resource` and imports other package names from their
+specified homes. The cases use qualified `ConsoleStream` constructors; they do
+not assume that `withStandardStream` or its selector is in the prelude.
+
+## Operation and inventory boundary
+
+`FsOpenStandardStream` is the one additional host operation, with ABI identity
+`0x0318`. The checked acquisition is one private `FSOp` constructor carrying a
+`ConsoleStream` and no `Cap`. The bracket declares `[Console, FS]`; `ConsoleOp`
+retains its four existing constructors. This is a `+1` HostOp inventory delta,
+not a new `ConsoleOp` case. `HostOpV1::ALL`/`COUNT` remain the authoritative
+exhaustive inventory; do not duplicate their aggregate count in conformance.
+
+## Standard-stream cases
+
+### standard-stream/bracket-and-row-require-both-labels
+
+- promise class: durable invariant.
+- spec: `38 §1.18`; `36 §2.1`, `§2.5`.
+- given: a client explicitly imports `withStandardStream` and calls it with a
+  stream selector. Its row is `[Console, FS]`. Compare with otherwise
+  identical clients declaring only `[FS]` and only `[Console]`.
+- expect: the full-row client accepts and reaches the real host operation
+  `FsOpenStandardStream` (`0x0318`) through the private `FSOp` constructor.
+  Each single-label client is refused by the row check. The host request has
+  one selector, no path, and no capability argument. A successful acquisition
+  yields a duplicate descriptor numbered at least 3 with `FD_CLOEXEC`. The
+  bracket adds no `ConsoleOp` constructor.
+- why: the success arm proves the operation is reachable through the public
+  bracket; the two refusals show that neither the `FS` operation family nor
+  the `Console` observation label can be dropped from the declared row.
+
+### standard-stream/runtime-selector-and-rights
+
+- promise class: durable invariant.
+- spec: `38 §1.18`; `62 §1`.
+- given: select `Stdin`, `Stdout`, or `Stderr` from a runtime value, not a
+  constant at the call site. Back all three descriptors with valid read-write
+  fixture files. In separate observations, call `resourceMetadata` on each
+  held handle; also attempt `writeAt` on held `Stdin` and `readAt` on held
+  `Stdout` and `Stderr`. Use positive, otherwise valid ranges. In another
+  `AFull` run, revoke an FS grant after acquiring held `Stdin`, then retry a
+  permitted metadata or read operation.
+- expect: each selector describes the descriptor it selected. `Stdin` permits
+  metadata and reads; `Stdout` and `Stderr` permit metadata only. The three
+  forbidden transfers return `Err (ResourceError.RightNotHeld)` without a host
+  transfer, although each backing descriptor would allow that transfer. The
+  bracket takes no `Cap`; a client with `ANone` and the required
+  `[Console, FS]` row can acquire and use held `Stdin`.
+- expect: revoking an unrelated FS grant after acquisition does not revoke the
+  held stream handle; a subsequent permitted metadata or stdin-read operation
+  remains live.
+- why: a constant-only fixture misses a selector accidentally hardwired to
+  one descriptor. The rights controls distinguish the three selected streams
+  and the `ANone` arm separates effect declaration from FS authority.
+
+### standard-stream/metadata-follows-the-held-object
+
+- promise class: durable invariant.
+- spec: `38 §1.18`, `§1.12`.
+- given: pass one regular file as both standard input and standard output, then
+  pass two distinct regular files in a second run. Hold both selected streams
+  and observe device, inode, and size through `resourceMetadata`. In a third
+  observation, grow the file behind a held stream between two metadata calls;
+  obtain each expected size independently from the fixture.
+- expect: for one file, the held input and output report the same device and
+  inode. For two files, their pairs differ. Each metadata call reports the
+  current size of the held object, including the size after external growth;
+  no field is inferred from the stream's name.
+- why: same-object and distinct-object controls reject a fabricated identity
+  keyed only by stream role. Changing the file between calls distinguishes
+  current metadata from an acquisition-time snapshot.
+
+### standard-stream/positioned-read-does-not-move-console-input
+
+- promise class: durable invariant.
+- spec: `38 §1.18`; `36 §2.1`.
+- given: a readable regular file is standard input, and the parent has already
+  advanced its open-file position to a known nonzero offset before starting the
+  program. Hold `Stdin`, perform a positive `readAt` at offset zero, then call
+  `ConsoleOp.Read` on the original standard input. Also call `ConsoleOp.Read`
+  after the `withStandardStream` bracket has settled.
+- expect: `readAt` may return earlier octets, including octets already read by
+  the parent, without changing the stream position. `ConsoleOp.Read` starts at
+  the parent's current position, both before and after the bracket settles.
+  Releasing the bracket closes only its duplicate and leaves the original
+  stream open.
+- why: the offset-zero result and the later sequential read observe different
+  positions on the same open file. A shared cursor or release of the original
+  descriptor changes one of those observations.
+
+### standard-stream/linux-stdin-kind-and-positive-read-results
+
+- promise class: normative compatibility vector for the Linux reference host.
+- spec: `38 §1.18`, `§1.12`.
+- given: for each row below, select that object as `Stdin` and make a positive,
+  otherwise valid `readAt` request at offset zero. The read is an actual
+  transfer attempt, not a zero-length short circuit.
+- expect:
+
+| Standard input object | Metadata kind | Read at offset zero |
+|---|---|---|
+| Readable regular file | `KFile` | octets from zero, or end if empty |
+| Pipe | `KFifo` | `ResourceHostIO (IOError.Other 29)` |
+| Terminal | `KCharDevice` | `ResourceHostIO (IOError.Other 29)` |
+| Socket | `KSocket` | `ResourceHostIO (IOError.Other 29)` |
+| `/dev/null` | `KCharDevice` | end |
+| Directory | `KDirectory` | `ResourceHostIO IOError.IsDirectory` |
+| Write-only regular file | `KFile` | `ResourceHostIO (IOError.Other 9)` |
+
+- expect: a standard stream closed at startup is the `/dev/null` row, not a
+  special closed-stream error. Its native arm is
+  **RED-UNTIL-RT-NATIVE-CLOSED-STANDARD-STREAMS**.
+- why: each exact kind and transfer outcome is specified by the Linux table in
+  §1.18. The positive-request precondition excludes the zero-length path that
+  performs no host read.
+
+### standard-stream/failed-duplication-skips-body-and-returns
+
+- promise class: durable invariant.
+- spec: `38 §1.18`.
+- given: exhaust the available descriptor table after keeping the selected
+  standard stream open, then call `withStandardStream`. The surrounding
+  program records whether the bracket body ran and handles the returned result.
+- expect: duplication failure returns outer `Err` with the system error mapped
+  to `IOError`; the body is not called. The caller receives the error and
+  continues its own computation. A closed-at-startup stream is not this case;
+  it is already `/dev/null`.
+- why: a scripted or resource-exhaustion failure at the duplication boundary
+  distinguishes acquisition failure from a body error and proves that no
+  partially acquired handle reaches the body.
+
+### standard-stream/export-binds-the-second-fshandle-origin
+
+- promise class: durable invariant for the emitted `T` body; Ward monitor
+  execution is separately deferred.
+- status: the emitter arm is red until RT-CONSOLE-STANDARD-INPUT-METADATA;
+  runtime identity matching is Ward-delegated / out of Ken.
+- spec: `71 §2.3`; `38 §1.18`.
+- given: one checked target whose denotation-derived `Σ` contains
+  `FsOpenStandardStream`, `FsHandleMetadata`, `FsReadAt`, and
+  `ResourceRelease`, but not `FsOpen` or `BufferAllocate`. A second target's
+  `Σ` contains both `FsOpen` and `FsOpenStandardStream`, plus
+  `FsHandleMetadata`, `FsReadAt`, and `ResourceRelease`, but not `FsWriteAt`
+  or `BufferAllocate`.
+- expect: the direct `ResourceLifetimeObligation` contains exactly one
+  `FsHandle` plan, bound at `Successful(FsOpenStandardStream, Target)`. Its
+  `require_same_at` is the canonical ordered subsequence
+  `[(FsHandleMetadata, Target), (FsReadAt, File),
+  (ResourceRelease, Target)]`. There is no `FsOpen` plan or Buffer plan.
+- expect: for the second target, the direct body contains two `FsHandle`
+  plans in that order. Both have the `require_same_at` sequence
+  `[(FsHandleMetadata, Target), (FsReadAt, File),
+  (ResourceRelease, Target)]`. A Buffer plan appears only when
+  `BufferAllocate ∈ Σ`. The two plans retain separate `bind_at` values.
+- Ward-deferred discriminator: with distinct acquisition identities `r1` and
+  `r2`, compare `FsOpen(r1); FsOpenStandardStream(r2); ResourceRelease(r1);
+  ResourceRelease(r2)` with the same trace except that the first release
+  carries `r2`. The monitor must accept the first and reject the second;
+  substituting `r2` leaves `r1` unsettled and settles `r2` twice.
+- expect: external Ward matches every use and settlement to the plan whose
+  acquisition bound that identity. The closed set of use sites is the global
+  `FsHandle` inventory in `71 §2.3`, filtered by exact `Σ`. Runtime monitor
+  execution remains out of Ken.
+- why: the first target proves the second origin is sufficient by itself. The
+  two-origin plan order makes both same-kind origins explicit; the deferred
+  identity pair distinguishes per-acquisition matching from operation-name
+  matching or a single shared `FsHandle` plan.
+
+## Evidence boundary
+
+These are spec-grounded expectations, not claims about implementation or
+execution. No reference implementation or `local/refs/` material was
+consulted. The file-backed mapping case for held `Stdin` is in
+`seed-mapping.md`; the close-on-exec descriptor case is also added to
+`behavioral/file-io/seed-descriptor-operations.md` FS-E.

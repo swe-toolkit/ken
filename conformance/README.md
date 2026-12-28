@@ -280,6 +280,15 @@ claim with no conformance case is a claim no one can rely on
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.
+- `surface/ffi-io/seed-standard-stream-metadata.md` —
+  RT-CONSOLE-STANDARD-INPUT-METADATA `38 §1.18`: one new host operation and
+  private `FSOp` constructor, the `[Console, FS]` row, close-on-exec duplicate,
+  stream rights, metadata and positioned-read behavior, Linux stdin results,
+  duplication failure, and the second `FsHandle` export origin. Public names
+  are imported from their package homes, not assumed to be prelude names.
+- `surface/ffi-io/seed-mapping.md` — ABI-S6 `38 §1.9`: opaque bounded mapping
+  views and private file-backed writes, including a held-stdin case that needs
+  only the stream's read right and leaves the backing file unchanged.
 - `surface/ffi-io/seed-console-write.md` — RT-CONSOLE-WRITE-LOST-UNFINISHED-LINE
   `36 §2.1`: stdout and stderr accept every byte before `Ok`; after `Err`, no
   later operation delivers an unwritten suffix; closed or non-writable output
@@ -602,8 +611,9 @@ claim with no conformance case is a claim no one can rely on
 - `behavioral/file-io/seed-descriptor-operations.md` — DESCRIPTOR's
   black-box `setLength` and `sync` behavior: retained-prefix truncation,
   zero-filled extension, pre-dispatch refusals, host flush request/outcome,
-  the non-claim about machine-failure durability, and the per-mode `FsHandle`
-  `FD_CLOEXEC` observation with its separate PX10 child-descriptor control.
+  the non-claim about machine-failure durability, and the `FD_CLOEXEC`
+  observation for each `ResourceOpenMode` handle and the held-standard-stream
+  duplicate, separate from the PX10 child-descriptor control.
 - `behavioral/agentic/seed-agentic.md` — B4 the agentic boundary (WS-B capstone,
   `74`): assuring an embedded agent's outputs **reduces to the existing seam**
   aimed at a maximally-nondeterministic component (agent = maximal `P`) — **no
