@@ -581,7 +581,7 @@ fn plain(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalId]) -> bool
 /// It cannot if a function or a host computation may stand in one of its fields, nor
 /// if what stands there is not known.
 pub(super) fn storable(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalId]) -> bool {
-    need_of_type(env, ctx, ty, &mut Vec::new(), absent, Asked::Inside) != Need::Constant
+    need_of_type(env, ctx, ty, &mut Around::default(), absent, Asked::Inside) != Need::Constant
 }
 
 /// Whether a proof may stand in a field of a value of `ty`, however deep. `within` are
