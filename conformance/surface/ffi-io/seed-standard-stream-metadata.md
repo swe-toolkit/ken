@@ -51,24 +51,26 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
   fixture files whose independently measured device/inode pairs are distinct.
   In separate observations, call `resourceMetadata` on each held handle and
   compare it with the host fixture's measurement. Make a positive `readAt` on
-  held `Stdin` as the success control. Also attempt `writeAt` on every held
-  handle and `readAt` on held `Stdout` and `Stderr`. After each bracket
-  settles, read from the original stdin or write distinct bytes to the original
-  stdout and stderr; observe each result and the fixture files. Use positive,
-  otherwise valid ranges. In another `AFull` run, revoke an FS grant after
-  acquiring held `Stdin`, then retry a
-  permitted metadata or read operation.
+  held `Stdin` as the success control. Also attempt `writeAt`, `setLength`, and
+  `sync` on every held handle, plus `readAt` on held `Stdout` and `Stderr`.
+  Use a valid new length distinct from each fixture's initial size. After each
+  bracket settles, read from the original stdin or write distinct bytes to the
+  original stdout and stderr; observe each result and the fixture files. Use
+  positive, otherwise valid ranges. In another `AFull` run, revoke an FS grant
+  after acquiring held `Stdin`, then retry a permitted metadata or read
+  operation.
 - expect: each selector's metadata matches the independently measured
   descriptor it selected. In particular, the `Stderr` metadata identifies its
   distinct fixture object, not the `Stdout` object. `Stdin` permits metadata and
   reads; `Stdout` and `Stderr` permit metadata only. The positive stdin read
-  returns its fixture bytes. Every `writeAt`, and each output or
-  error `readAt`, returns `Err (ResourceError.RightNotHeld)` without a host
-  transfer, although each backing descriptor would allow that transfer. After
-  release, the original stdin still returns its next fixture byte, and writes
-  to original stdout and stderr reach their respective fixture files. The
-  bracket takes no `Cap`; a client with `ANone` and the required
-  `[Console, FS]` row can acquire and use held `Stdin`.
+  returns its fixture bytes. Every `writeAt`, `setLength`, and `sync` returns
+  `Err (ResourceError.RightNotHeld)` before its host operation. Each output or
+  error `readAt` returns the same refusal without a host transfer, although the
+  backing descriptor would allow that transfer. The requested new length is
+  not applied. After release, the original stdin still returns its next
+  fixture byte, and writes to original stdout and stderr reach their respective
+  fixture files. The bracket takes no `Cap`; a client with `ANone` and the
+  required `[Console, FS]` row can acquire and use held `Stdin`.
 - expect: revoking an unrelated FS grant after acquisition does not revoke the
   held stream handle; a subsequent permitted metadata or stdin-read operation
   remains live.
@@ -77,6 +79,23 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
 - why: a constant-only fixture misses a selector accidentally hardwired to
   one descriptor. The rights controls distinguish the three selected streams
   and the `ANone` arm separates effect declaration from FS authority.
+
+### standard-stream/cannot-enumerate-with-held-fshandle
+
+- promise class: durable invariant.
+- spec: `38 §1.18`; `38 §1.14.1`.
+- given: explicitly import `withStandardStream` from
+  `Capability.System.Resource` and `readDirectoryBatch` from
+  `Capability.System.IO`. In the bracket body, attempt to pass its
+  `Resource ResourceKind.FsHandle` argument to `readDirectoryBatch`.
+- expect: the source is rejected at type checking because `readDirectoryBatch`
+  requires `DirectoryHandle`, not the ordinary held-stream resource. No
+  `FsReadDirectoryBatch` request is reachable. Do not pin diagnostic wording.
+- control: the directory-stream seed obtains `DirectoryHandle` from
+  `withDirectory` and calls `readDirectoryBatch` on that value.
+- why: `withStandardStream` adds neither the directory wrapper nor an
+  enumeration authority; the existing directory acquisition remains the only
+  source route to directory batches.
 
 ### standard-stream/metadata-follows-the-held-object
 

@@ -283,10 +283,11 @@ claim with no conformance case is a claim no one can rely on
 - `surface/ffi-io/seed-standard-stream-metadata.md` —
   RT-CONSOLE-STANDARD-INPUT-METADATA `38 §1.18`: one new host operation and
   private `FSOp` constructor, the `[Console, FS]` row, close-on-exec duplicate,
-  stream rights, metadata and positioned-read behavior, Linux stdin results,
-  closed-stream startup and failure, duplication failure, and the second
-  `FsHandle` export origin. Public names
-  are imported from their package homes, not assumed to be prelude names.
+  stream rights (including `writeAt`, `setLength`, and `sync` refusal and the
+  directory-handle type boundary), metadata and positioned-read behavior,
+  Linux stdin results, closed-stream startup and failure, duplication failure,
+  and the second `FsHandle` export origin. Public names are imported from
+  their package homes, not assumed to be prelude names.
 - `surface/ffi-io/seed-mapping.md` — ABI-S6 `38 §1.9`: opaque bounded mapping
   views and private file-backed writes, including a held-stdin case that needs
   only the stream's read right and leaves the backing file unchanged.
