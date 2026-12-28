@@ -203,9 +203,9 @@ fn close_in_child(command: &mut Command, descriptor: i32) {
 ///
 /// MEASURED: in both lanes, for standard output and for standard error, the
 /// answer when the descriptor is open for reading only, and when it is closed.
-/// CLAIMED: such a write answers `Ok`. THE GAP: `ken run` opens `/dev/null` in
-/// place of a closed descriptor when it starts, so only the native lane writes
-/// to a closed one.
+/// CLAIMED: such a write answers `Ok`. THE GAP: both lanes open `/dev/null` in
+/// place of a closed descriptor when they start, so no write here meets a closed
+/// one. The one open for reading only gives the host the same error.
 #[test]
 fn an_output_that_is_closed_or_not_open_for_writing_answers_ok() {
     let read_only = || File::open("/dev/null").unwrap();

@@ -158,9 +158,9 @@ fn a_read_is_not_cut_at_a_buffer() {
 ///
 /// MEASURED: in both lanes, a read of 2 octets, one of 0 and one of 2, where standard input
 /// is closed, open for writing only, at its end, and a folder. CLAIMED: the first three read
-/// as empty, a folder answers an error, and a read of 0 octets gives none. THE GAP: `ken
-/// run` opens `/dev/null` in place of a closed descriptor, so only the native lane reads
-/// from a closed one.
+/// as empty, a folder answers an error, and a read of 0 octets gives none. THE GAP: both
+/// lanes open `/dev/null` in place of a closed descriptor when they start, so no read
+/// here meets a closed one. The one open for writing only gives the host the same error.
 #[test]
 fn an_input_that_gives_nothing_answers_as_through_the_library() {
     let open = |path| Stdio::from(File::open(path).unwrap());

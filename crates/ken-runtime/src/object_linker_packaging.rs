@@ -2597,6 +2597,7 @@ extern long long ken_activation_v1_services(const void *activation, const void *
 extern long long ken_activation_v1_bind_process_frame(void *activation, const void *process_input, void *host_context, uint64_t capability, const void **out_frame);
 extern long long ken_activation_v1_finish(void *activation, void *store, uint64_t escaping, uint64_t *out_word);
 extern long long ken_activation_v1_destroy(void *activation);
+extern long long ken_host_open_closed_standard_streams_v1(void);
 extern long long ken_host_invocation_v1_init(
     const unsigned char *cwd,
     size_t len,
@@ -2710,6 +2711,8 @@ static int environment(
 __KEN_STATUS_REPORT__
 
 int main(int argc, char **argv, char **envp) {
+    /* A file opened before this could take the number of a closed stream. */
+    if (ken_host_open_closed_standard_streams_v1() != 0) return 1;
     size_t argument_count = argc < 0 ? 0 : (size_t)argc;
     /* argv[0] names the program; ProcessInput's arguments are the rest. */
     size_t first_argument = argument_count == 0 ? 0 : 1;
