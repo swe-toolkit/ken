@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LIST-WALK-FIVE-KIB-FRAME
 title: "An ordinary walk over a list takes 5 KiB of stack for each element natively and dies of SIGSEGV near 1,500 octets: cat -A cannot show a full block"
-status: ready
+status: active
 owner: runtime
 size: S
 tier: T1

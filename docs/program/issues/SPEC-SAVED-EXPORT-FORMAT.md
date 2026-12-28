@@ -1,7 +1,7 @@
 ---
 id: SPEC-SAVED-EXPORT-FORMAT
 title: "The format of a saved export has no text in the specification: write it before a second program reads it"
-status: active
+status: merged
 owner: spec
 size: S
 tier: T1

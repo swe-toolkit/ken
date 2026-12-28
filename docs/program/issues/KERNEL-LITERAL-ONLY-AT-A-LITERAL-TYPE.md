@@ -1,7 +1,7 @@
 ---
 id: KERNEL-LITERAL-ONLY-AT-A-LITERAL-TYPE
 title: "The kernel admits a literal of any type, an empty one included, and its report of assumptions leaves literals out: today only the elaborator keeps a literal of type Bottom away"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1

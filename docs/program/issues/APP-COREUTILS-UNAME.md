@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-UNAME
 title: "The coreutils uname tool does not exist: print the name, release, version and machine of the system"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T2

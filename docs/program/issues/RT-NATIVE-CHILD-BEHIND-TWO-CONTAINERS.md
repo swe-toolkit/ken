@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CHILD-BEHIND-TWO-CONTAINERS
 title: "A fold over a tree whose children lie behind two containers, such as a list of labelled children, builds natively and then traps; before UNION-25 the build refused it"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1

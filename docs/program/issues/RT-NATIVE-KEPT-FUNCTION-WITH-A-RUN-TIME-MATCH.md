@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-KEPT-FUNCTION-MEASURED-WITHOUT-ITS-CONSTANTS]
-blocks: []
+blocks: [RT-NATIVE-KEPT-FUNCTION-FOLD-OF-TWO-PARAMETERS]
 github: null
 origin: "Adversary evt_7cgmtcjhvgj49 on UNION-26 (c0167dec3), a regression. Reproduced by the Steward 2026-12-27. Steward-framed 2026-12-27."
 ---
