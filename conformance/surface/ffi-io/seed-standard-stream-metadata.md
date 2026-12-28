@@ -5,14 +5,13 @@ standard-stream bracket, held-handle behavior, and resource-lifetime export
 required by `38 §1.18`, `36 §2.1`, `36 §2.5`, `62 §1`, and `71 §2.3`.
 
 This is an authored contract seed, not a report of execution. No semantic
-tests or official conformance runner were run for it. The native closed-stream
-case is gated on RT-NATIVE-CLOSED-STANDARD-STREAMS; external Ward monitoring
+tests or official conformance runner were run for it. External Ward monitoring
 remains Ward-delegated and out of Ken.
 
 Every source client explicitly imports `withStandardStream` from
 `Capability.System.Resource` and imports other package names from their
-specified homes. The cases use qualified `ConsoleStream` constructors; they do
-not assume that `withStandardStream` or its selector is in the prelude.
+specified homes. The selectors use the scoped `ConsoleStream` constructors
+specified by `30-taxonomy §4`.
 
 ## Operation and inventory boundary
 
@@ -28,19 +27,26 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
 ### standard-stream/bracket-and-row-require-both-labels
 
 - promise class: durable invariant.
-- spec: `38 §1.18`; `36 §2.1`, `§2.5`.
-- given: a client explicitly imports `withStandardStream` and calls it with a
-  stream selector. Its row is `[Console, FS]`. Compare with otherwise
-  identical clients declaring only `[FS]` and only `[Console]`.
+- spec: `33 §3.3`; `38 §1.18`; `36 §2.1`, `§2.5`.
+- given: a fresh Strict-root client explicitly imports
+  `withStandardStream` and calls it with a stream selector. Its row is
+  `[Console, FS]`. Compare with otherwise identical clients declaring only
+  `[FS]` and only `[Console]`, and a client whose otherwise-identical Resource
+  import omits only `withStandardStream`.
 - expect: the full-row client accepts and reaches the real host operation
   `FsOpenStandardStream` (`0x0318`) through the private `FSOp` constructor.
-  Each single-label client is refused by the row check. The host request has
-  one selector, no path, and no capability argument. A successful acquisition
-  yields a duplicate descriptor numbered at least 3 with `FD_CLOEXEC`. The
-  bracket adds no `ConsoleOp` constructor.
-- why: the success arm proves the operation is reachable through the public
-  bracket; the two refusals show that neither the `FS` operation family nor
-  the `Console` observation label can be dropped from the declared row.
+  The `[FS]`-only client refuses with `EFFECT-ESCAPE` naming `Console`; the
+  `[Console]`-only client refuses with `EFFECT-ESCAPE` naming `FS`. The
+  omitted-import client refuses with `UnboundName` naming
+  `withStandardStream`. The host request has one selector, no path, and no
+  capability argument. A successful acquisition yields a duplicate descriptor
+  numbered at least 3 with `FD_CLOEXEC`. The bracket adds no `ConsoleOp`
+  constructor.
+- controls: the fully imported, full-row client is the positive control for
+  both missing-effect refusals and the omitted-import refusal.
+- why: the positive client proves the public import reaches the bracket; the
+  import refusal pins its provider edge, and the two row refusals show that
+  neither effect can be dropped from the declared row.
 
 ### standard-stream/runtime-selector-and-rights
 
@@ -153,8 +159,7 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
 | Write-only regular file | `KFile` | `ResourceHostIO (IOError.Other 9)` |
 
 - expect: a standard stream closed at startup is the `/dev/null` row, not a
-  special closed-stream error. Its native arm is
-  **RED-UNTIL-RT-NATIVE-CLOSED-STANDARD-STREAMS**.
+  special closed-stream error.
 - why: each exact kind and transfer outcome is specified by the Linux table in
   §1.18. The positive-request precondition excludes the zero-length path that
   performs no host read.
@@ -182,15 +187,35 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
   closed, replacing every stream, or using another character device. It also
   pins the `ConsoleOp.Read` result specified by `38 §1.10`.
 
+### standard-stream/closed-streams-do-not-capture-later-file-opens
+
+- promise class: durable host-behavior invariant.
+- spec: `38 §1.10`.
+- given: in both lanes, run a program for every subset of closed descriptors
+  among 0, 1, and 2, including the empty and full subsets. Attach each open
+  stream to its own known file. After startup, the program opens a known file
+  under its FS root for writing but never writes to it. Then it writes distinct
+  bytes to standard output and error. Observe the three files after the run.
+- expect: each open stream still writes only to its attached file. Writes to
+  a closed output stream are discarded, and the file opened by the program
+  remains unchanged. Closing one or more descriptors never redirects a
+  standard stream into a file the program opens later.
+- control: with all descriptors open, both output markers reach their
+  respective fixture files and the program-opened file remains unchanged.
+- why: replacing each closed descriptor with `/dev/null` before the working
+  directory or capability root is obtained prevents a later file open from
+  taking a standard-stream descriptor.
+
 ### standard-stream/native-startup-replacement-failure-stops-before-program
 
 - promise class: durable native-startup invariant.
 - spec: `38 §1.10`.
-- given: close one standard descriptor before launching a native artifact. A
-  host fixture makes the attempt to open `/dev/null` for replacement fail and
-  records current-directory and capability-root access. The Ken program would
-  create an observable marker under its declared root if it ran. In a control
-  run, allow the replacement to succeed with the same program.
+- given: for every nonempty subset of descriptors 0, 1, and 2, close those
+  descriptors before launching a native artifact. In separate runs, make the
+  host fixture refuse replacement of each closed descriptor and record
+  current-directory and capability-root access. The Ken program would create
+  an observable marker under its declared root if it ran. Include a run with
+  no descriptor closed as the positive control.
 - measured: process status, marker presence, and the fixture's startup event
   order. The fixture's mechanism for injecting the open failure is a harness
   detail, not a Ken interface.
@@ -221,8 +246,6 @@ exhaustive inventory; do not duplicate their aggregate count in conformance.
 
 - promise class: durable invariant for the emitted `T` body; Ward monitor
   execution is separately deferred.
-- status: the emitter arm is red until RT-CONSOLE-STANDARD-INPUT-METADATA;
-  runtime identity matching is Ward-delegated / out of Ken.
 - spec: `71 §2.3`; `38 §1.18`.
 - given: one checked target whose denotation-derived `Σ` contains
   `FsOpenStandardStream`, `BufferAllocate`, `FsHandleMetadata`, `FsReadAt`,

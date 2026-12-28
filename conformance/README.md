@@ -289,9 +289,10 @@ claim with no conformance case is a claim no one can rely on
   private `FSOp` constructor, the `[Console, FS]` row, close-on-exec duplicate,
   stream rights (including `writeAt`, `setLength`, and `sync` refusal and the
   directory-handle type boundary), metadata and positioned-read behavior,
-  Linux stdin results, closed-stream startup and failure, duplication failure,
-  and the second `FsHandle` export origin. Public names are imported from
-  their package homes, not assumed to be prelude names.
+  Linux stdin results, closed-stream startup and later-file isolation,
+  replacement and duplication failure, and the second `FsHandle` export origin.
+  The wrapper and package names are imported from their homes; selectors use
+  the scoped `ConsoleStream` constructors.
 - `surface/ffi-io/seed-mapping.md` — ABI-S6 `38 §1.9`: opaque bounded mapping
   views and private file-backed writes, including a held-stdin case that needs
   only the stream's read right and leaves the backing file unchanged.
