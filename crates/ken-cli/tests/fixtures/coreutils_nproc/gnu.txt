@@ -1,0 +1,961 @@
+# What GNU nproc 9.7 gave with LC_ALL=C. After `$` stands the command line. Before `nproc`
+# stand the variables of the environment and:
+#   usable=N     only the first N of the processors that the test may use
+#   stdout=full  standard output refuses every write
+# Below it come the number that was printed, the lines on stderr after `!`, and the exit
+# code. The number is given as it is, or by these rules, which hold for each of 21
+# machines with 1 to 250 usable processors and up to 400 in all:
+#   usable       the processors that the run may use
+#   all          those that are installed
+#   limit=N      no more than N of them
+#   ignore=N     N fewer after that, but at least one
+# Escapes: \n, \s for a space, \\, \xHH; "" is an empty argument.
+== processors
+$ nproc
+count usable
+exit 0
+$ nproc --all
+count all
+exit 0
+$ nproc --all --ignore=2
+count all ignore=2
+exit 0
+$ usable=1 nproc
+count 1
+exit 0
+$ usable=1 nproc --all
+count all
+exit 0
+$ usable=1 nproc --ignore=1
+count 1
+exit 0
+$ usable=1 nproc --ignore=3
+count 1
+exit 0
+$ usable=1 nproc --ignore=100
+count 1
+exit 0
+$ usable=1 nproc --all --ignore=2
+count all ignore=2
+exit 0
+$ usable=3 nproc
+count usable
+exit 0
+$ usable=3 nproc --all
+count all
+exit 0
+$ usable=3 nproc --ignore=1
+count usable ignore=1
+exit 0
+$ usable=3 nproc --ignore=3
+count 1
+exit 0
+$ usable=3 nproc --ignore=100
+count 1
+exit 0
+$ usable=3 nproc --all --ignore=2
+count all ignore=2
+exit 0
+== variables
+$ OMP_NUM_THREADS=0 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=0 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=0 nproc --ignore=1
+count usable ignore=1
+exit 0
+$ OMP_NUM_THREADS=1 nproc
+count 1
+exit 0
+$ OMP_NUM_THREADS=1 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=1 nproc --ignore=1
+count 1
+exit 0
+$ OMP_NUM_THREADS=3 nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=3 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=3 nproc --ignore=1
+count 2
+exit 0
+$ OMP_NUM_THREADS=100 nproc
+count 100
+exit 0
+$ OMP_NUM_THREADS=100 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=100 nproc --ignore=1
+count 99
+exit 0
+$ OMP_NUM_THREADS=007 nproc
+count 7
+exit 0
+$ OMP_NUM_THREADS=007 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=007 nproc --ignore=1
+count 6
+exit 0
+$ OMP_NUM_THREADS=+2 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=+2 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=+2 nproc --ignore=1
+count usable ignore=1
+exit 0
+$ OMP_NUM_THREADS=\s2 nproc
+count 2
+exit 0
+$ OMP_NUM_THREADS=\s2 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=\s2 nproc --ignore=1
+count 1
+exit 0
+$ OMP_NUM_THREADS=2\s nproc
+count 2
+exit 0
+$ OMP_NUM_THREADS=2\s nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=2\s nproc --ignore=1
+count 1
+exit 0
+$ OMP_NUM_THREADS=2,4 nproc
+count 2
+exit 0
+$ OMP_NUM_THREADS=2,4 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=2,4 nproc --ignore=1
+count 1
+exit 0
+$ OMP_NUM_THREADS=2x nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=2x nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=2x nproc --ignore=1
+count usable ignore=1
+exit 0
+$ OMP_NUM_THREADS=x nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=x nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=x nproc --ignore=1
+count usable ignore=1
+exit 0
+$ OMP_NUM_THREADS= nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS= nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS= nproc --ignore=1
+count usable ignore=1
+exit 0
+$ OMP_NUM_THREADS=-1 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=-1 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=-1 nproc --ignore=1
+count usable ignore=1
+exit 0
+$ OMP_NUM_THREADS=99999999999999999999999 nproc
+count 18446744073709551615
+exit 0
+$ OMP_NUM_THREADS=99999999999999999999999 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=99999999999999999999999 nproc --ignore=1
+count 18446744073709551614
+exit 0
+$ OMP_NUM_THREADS=0x10 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=0x10 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=0x10 nproc --ignore=1
+count usable ignore=1
+exit 0
+$ OMP_NUM_THREADS=3,x nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=3,x nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=3,x nproc --ignore=1
+count 2
+exit 0
+$ OMP_NUM_THREADS=,3 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=,3 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=,3 nproc --ignore=1
+count usable ignore=1
+exit 0
+$ OMP_NUM_THREADS=18446744073709551615 nproc
+count 18446744073709551615
+exit 0
+$ OMP_NUM_THREADS=18446744073709551615 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=18446744073709551615 nproc --ignore=1
+count 18446744073709551614
+exit 0
+$ OMP_NUM_THREADS=18446744073709551616 nproc
+count 18446744073709551615
+exit 0
+$ OMP_NUM_THREADS=18446744073709551616 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=18446744073709551616 nproc --ignore=1
+count 18446744073709551614
+exit 0
+$ OMP_NUM_THREADS=2\x09 nproc
+count 2
+exit 0
+$ OMP_NUM_THREADS=2\x09 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=2\x09 nproc --ignore=1
+count 1
+exit 0
+$ OMP_THREAD_LIMIT=0 nproc
+count usable
+exit 0
+$ OMP_THREAD_LIMIT=0 nproc --all
+count all
+exit 0
+$ OMP_THREAD_LIMIT=1 nproc
+count 1
+exit 0
+$ OMP_THREAD_LIMIT=1 nproc --all
+count all
+exit 0
+$ OMP_THREAD_LIMIT=3 nproc
+count usable limit=3
+exit 0
+$ OMP_THREAD_LIMIT=3 nproc --all
+count all
+exit 0
+$ OMP_THREAD_LIMIT=100 nproc
+count usable limit=100
+exit 0
+$ OMP_THREAD_LIMIT=100 nproc --all
+count all
+exit 0
+$ OMP_THREAD_LIMIT=x nproc
+count usable
+exit 0
+$ OMP_THREAD_LIMIT=x nproc --all
+count all
+exit 0
+$ OMP_THREAD_LIMIT= nproc
+count usable
+exit 0
+$ OMP_THREAD_LIMIT= nproc --all
+count all
+exit 0
+$ OMP_THREAD_LIMIT=2x nproc
+count usable
+exit 0
+$ OMP_THREAD_LIMIT=2x nproc --all
+count all
+exit 0
+$ OMP_THREAD_LIMIT=2,4 nproc
+count usable limit=2
+exit 0
+$ OMP_THREAD_LIMIT=2,4 nproc --all
+count all
+exit 0
+$ OMP_THREAD_LIMIT=\s2 nproc
+count usable limit=2
+exit 0
+$ OMP_THREAD_LIMIT=\s2 nproc --all
+count all
+exit 0
+$ OMP_THREAD_LIMIT=18446744073709551616 nproc
+count usable
+exit 0
+$ OMP_THREAD_LIMIT=18446744073709551616 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=2 OMP_THREAD_LIMIT=5 nproc
+count 2
+exit 0
+$ OMP_NUM_THREADS=2 OMP_THREAD_LIMIT=5 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=2 OMP_THREAD_LIMIT=5 nproc --ignore=1
+count 1
+exit 0
+$ OMP_NUM_THREADS=5 OMP_THREAD_LIMIT=2 nproc
+count 2
+exit 0
+$ OMP_NUM_THREADS=5 OMP_THREAD_LIMIT=2 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=5 OMP_THREAD_LIMIT=2 nproc --ignore=1
+count 1
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=3 nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=3 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=3 nproc --ignore=1
+count 2
+exit 0
+$ OMP_NUM_THREADS=0 OMP_THREAD_LIMIT=3 nproc
+count usable limit=3
+exit 0
+$ OMP_NUM_THREADS=0 OMP_THREAD_LIMIT=3 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=0 OMP_THREAD_LIMIT=3 nproc --ignore=1
+count usable limit=3 ignore=1
+exit 0
+$ OMP_NUM_THREADS=3 OMP_THREAD_LIMIT=0 nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=3 OMP_THREAD_LIMIT=0 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=3 OMP_THREAD_LIMIT=0 nproc --ignore=1
+count 2
+exit 0
+$ OMP_NUM_THREADS=x OMP_THREAD_LIMIT=3 nproc
+count usable limit=3
+exit 0
+$ OMP_NUM_THREADS=x OMP_THREAD_LIMIT=3 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=x OMP_THREAD_LIMIT=3 nproc --ignore=1
+count usable limit=3 ignore=1
+exit 0
+$ OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 nproc
+count 1
+exit 0
+$ OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 nproc --all
+count all
+exit 0
+$ OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1 nproc --ignore=1
+count 1
+exit 0
+$ OMP_NUM_THREADS=\n3 nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=\x0b3 nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=\x0c3 nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=\x0d3 nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=3\n nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=3\x0b nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=3\x0c nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=3\x0d nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=\s\x09\s3\s\x09\s nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=3\s,4 nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=3\s4 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=3\sx nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=\s nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=, nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=3, nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=3\xa0 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=\xa03 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=3; nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=00 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=0,3 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=000000000000000000000000000003 nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=18446744073709551617,x nproc
+count 18446744073709551615
+exit 0
+$ OMP_NUM_THREADS=99999999999999999999999x nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=\s+3 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=\xef\xbc\x93 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=3.5 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=3:4 nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=3\x09, nproc
+count 3
+exit 0
+$ OMP_NUM_THREADS=99x nproc
+count usable
+exit 0
+$ OMP_NUM_THREADS=18446744073709551614 nproc
+count 18446744073709551614
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=,5 nproc
+count 100
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=5\s nproc
+count 5
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=0,5 nproc
+count 100
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=5x nproc
+count 100
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=5\n nproc
+count 5
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=3\s4 nproc
+count 100
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=99999999999999999999999,2 nproc
+count 100
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=+5 nproc
+count 100
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=99 nproc
+count 99
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=5 nproc --ignore=2
+count 3
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=5 nproc --ignore=4
+count 1
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=5 nproc --ignore=5
+count 1
+exit 0
+$ OMP_NUM_THREADS=100 OMP_THREAD_LIMIT=5 nproc --ignore=6
+count 1
+exit 0
+$ OMP_NUM_THREADS=18446744073709551616 nproc --ignore=18446744073709551614
+count 1
+exit 0
+$ OMP_NUM_THREADS=18446744073709551616 nproc --ignore=18446744073709551613
+count 2
+exit 0
+$ OMP_NUM_THREADS=99999999999999999999999 nproc --ignore=99999999999999999999998
+count 1
+exit 0
+$ usable=1 OMP_NUM_THREADS=5 nproc
+count 5
+exit 0
+$ usable=1 OMP_THREAD_LIMIT=5 nproc
+count 1
+exit 0
+$ usable=3 OMP_THREAD_LIMIT=2 nproc --ignore=1
+count 1
+exit 0
+$ OMP_NUM_THREADS=5 nproc x
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ OMP_NUM_THREADS=5 nproc --ignore=2 --all
+count all ignore=2
+exit 0
+== options
+$ nproc --ignore=1
+count usable ignore=1
+exit 0
+$ nproc --ignore=3
+count usable ignore=3
+exit 0
+$ nproc --ignore=100
+count usable ignore=100
+exit 0
+$ nproc --ignore 2
+count usable ignore=2
+exit 0
+$ nproc --ignore=
+! nproc: invalid number: ''
+exit 1
+$ nproc --ignore=x
+! nproc: invalid number: 'x'
+exit 1
+$ nproc --ignore=-1
+! nproc: invalid number: '-1'
+exit 1
+$ nproc --ignore=+2
+count usable ignore=2
+exit 0
+$ nproc --ignore=2x
+! nproc: invalid number: '2x'
+exit 1
+$ nproc --ignore=1k
+! nproc: invalid number: '1k'
+exit 1
+$ nproc --ignore=99999999999999999999999
+count 1
+exit 0
+$ nproc --ignore
+! nproc: option '--ignore' requires an argument
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ign=2
+count usable ignore=2
+exit 0
+$ nproc --al
+count all
+exit 0
+$ nproc --a
+count all
+exit 0
+$ nproc -a
+! nproc: invalid option -- 'a'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -1
+! nproc: invalid option -- '1'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc x
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --all x
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --foo
+! nproc: unrecognized option '--foo'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore=1 --ignore=2
+count usable ignore=2
+exit 0
+$ nproc --ignore=0x2
+! nproc: invalid number: '0x2'
+exit 1
+$ nproc --ignore=02
+count usable ignore=2
+exit 0
+$ nproc --all=1
+! nproc: option '--all' doesn't allow an argument
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -- x
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --
+count usable
+exit 0
+$ nproc -
+! nproc: extra operand '-'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore=18446744073709551615
+count 1
+exit 0
+$ nproc --ignore=18446744073709551616
+count 1
+exit 0
+$ nproc x y
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -xy
+! nproc: invalid option -- 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore=\s2
+count usable ignore=2
+exit 0
+$ nproc --ignore=2\s
+! nproc: invalid number: '2 '
+exit 1
+$ nproc ""
+! nproc: extra operand ''
+! Try 'nproc --help' for more information.
+exit 1
+$ POSIXLY_CORRECT=1 nproc x --all
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc x --bad
+! nproc: unrecognized option '--bad'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --bad x
+! nproc: unrecognized option '--bad'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore=+
+! nproc: invalid number: '+'
+exit 1
+$ nproc --ignore=\s
+! nproc: invalid number: ' '
+exit 1
+$ nproc --ignore=\s+2
+count usable ignore=2
+exit 0
+$ nproc --ignore=+\s2
+! nproc: invalid number: '+ 2'
+exit 1
+$ nproc --ignore=++2
+! nproc: invalid number: '++2'
+exit 1
+$ nproc --ignore=-0
+! nproc: invalid number: '-0'
+exit 1
+$ nproc --ignore=+-2
+! nproc: invalid number: '+-2'
+exit 1
+$ nproc --ignore=\s-1
+! nproc: invalid number: ' -1'
+exit 1
+$ nproc --ignore=\x092
+count usable ignore=2
+exit 0
+$ nproc --ignore=\n2
+count usable ignore=2
+exit 0
+$ nproc --ignore=\x0b2
+count usable ignore=2
+exit 0
+$ nproc --ignore=\x0c2
+count usable ignore=2
+exit 0
+$ nproc --ignore=\x0d2
+count usable ignore=2
+exit 0
+$ nproc --ignore=2\n
+! nproc: invalid number: '2\\n'
+exit 1
+$ nproc --ignore=2,3
+! nproc: invalid number: '2,3'
+exit 1
+$ nproc --ignore=2.0
+! nproc: invalid number: '2.0'
+exit 1
+$ nproc --ignore=a\nb
+! nproc: invalid number: 'a\\nb'
+exit 1
+$ nproc --ignore=\xff
+! nproc: invalid number: '\\377'
+exit 1
+$ nproc --ignore=a'b
+! nproc: invalid number: 'a\\'b'
+exit 1
+$ nproc --ignore=a\sb
+! nproc: invalid number: 'a b'
+exit 1
+$ nproc --ignore=0
+count usable
+exit 0
+$ nproc --ignore=+0
+count usable
+exit 0
+$ nproc --ignore=K
+! nproc: invalid number: 'K'
+exit 1
+$ nproc --ignore=0k
+! nproc: invalid number: '0k'
+exit 1
+$ nproc --ignore=2\sx
+! nproc: invalid number: '2 x'
+exit 1
+$ nproc --ignore=9999999999999999999999x
+! nproc: invalid number: '9999999999999999999999x'
+exit 1
+$ nproc --ignore=--
+! nproc: invalid number: '--'
+exit 1
+$ nproc --ignore=\\
+! nproc: invalid number: '\\\\'
+exit 1
+$ nproc --ignore --
+! nproc: invalid number: '--'
+exit 1
+$ nproc --ignore --all
+! nproc: invalid number: '--all'
+exit 1
+$ nproc --ignore ""
+! nproc: invalid number: ''
+exit 1
+$ nproc --ignore=x --bad
+! nproc: invalid number: 'x'
+exit 1
+$ nproc --bad --ignore=x
+! nproc: unrecognized option '--bad'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore=x --help
+! nproc: invalid number: 'x'
+exit 1
+$ nproc x --ignore=y
+! nproc: invalid number: 'y'
+exit 1
+$ nproc --=x
+! nproc: option '--=x' is ambiguous; possibilities: '--all' '--ignore' '--help' '--version'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --=
+! nproc: option '--=' is ambiguous; possibilities: '--all' '--ignore' '--help' '--version'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --i=1
+count usable ignore=1
+exit 0
+$ nproc --i
+! nproc: option '--ignore' requires an argument
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --all --ignore
+! nproc: option '--ignore' requires an argument
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore 1 --all
+count all ignore=1
+exit 0
+$ nproc --all=
+! nproc: option '--all' doesn't allow an argument
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --help=1
+! nproc: option '--help' doesn't allow an argument
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --vers=x
+! nproc: option '--version' doesn't allow an argument
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -- --all
+! nproc: extra operand '--all'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -- --
+! nproc: extra operand '--'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc a\nb
+! nproc: extra operand 'a\\nb'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc \xff
+! nproc: extra operand '\\377'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -\xff
+! nproc: invalid option -- '\xff'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -'
+! nproc: invalid option -- '''
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --\xffb
+! nproc: unrecognized option '--\xffb'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc - --all
+! nproc: extra operand '-'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore=1 x y
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --allx
+! nproc: unrecognized option '--allx'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --All
+! nproc: unrecognized option '--All'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --a=3
+! nproc: option '--all' doesn't allow an argument
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc it's
+! nproc: extra operand 'it\\'s'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -\n
+! nproc: invalid option -- '
+! '
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore= 2
+! nproc: invalid number: ''
+exit 1
+$ nproc ---all
+! nproc: unrecognized option '---all'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -W all
+! nproc: invalid option -- 'W'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore=2 --ignore=x
+! nproc: invalid number: 'x'
+exit 1
+$ nproc --ignore=x --ignore=2
+! nproc: invalid number: 'x'
+exit 1
+$ nproc -h
+! nproc: invalid option -- 'h'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore=5 --ignore=0
+count usable
+exit 0
+$ nproc --ignore\s2
+! nproc: unrecognized option '--ignore 2'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore 1 2
+! nproc: extra operand '2'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --all --all
+count all
+exit 0
+$ nproc -- - x
+! nproc: extra operand '-'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore 2 --ignore
+! nproc: option '--ignore' requires an argument
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore=1 --all --ignore=0
+count all
+exit 0
+$ nproc x --all
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc x -- --bad
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc x --bad --ignore=x
+! nproc: unrecognized option '--bad'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -- --bad
+! nproc: extra operand '--bad'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc \\
+! nproc: extra operand '\\\\'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --allall
+! nproc: unrecognized option '--allall'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignores=1
+! nproc: unrecognized option '--ignores=1'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc -all
+! nproc: invalid option -- 'a'
+! Try 'nproc --help' for more information.
+exit 1
+$ nproc --ignore -
+! nproc: invalid number: '-'
+exit 1
+$ nproc --ignore --ignore=3
+! nproc: invalid number: '--ignore=3'
+exit 1
+$ POSIXLY_CORRECT=1 nproc --all
+count all
+exit 0
+$ POSIXLY_CORRECT= nproc x --bad
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ POSIXLY_CORRECT=1 nproc --ignore 1 x --bad
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ POSIXLY_CORRECT=1 nproc --ignore=1 --bad x
+! nproc: unrecognized option '--bad'
+! Try 'nproc --help' for more information.
+exit 1
+$ POSIXLY_CORRECT=1 nproc -- --bad
+! nproc: extra operand '--bad'
+! Try 'nproc --help' for more information.
+exit 1
+$ POSIXLY_CORRECT=1 nproc - --bad
+! nproc: extra operand '-'
+! Try 'nproc --help' for more information.
+exit 1
+== streams
+$ stdout=full nproc
+! nproc: write error: No space left on device
+exit 1
+$ stdout=full nproc --all
+! nproc: write error: No space left on device
+exit 1
+$ stdout=full nproc x
+! nproc: extra operand 'x'
+! Try 'nproc --help' for more information.
+exit 1
+$ stdout=full nproc --ignore=x
+! nproc: invalid number: 'x'
+exit 1

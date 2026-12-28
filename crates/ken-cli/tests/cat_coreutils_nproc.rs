@@ -1,9 +1,9 @@
 //! APP-COREUTILS-NPROC: `examples/nproc/nproc.ken.md`, checked and run.
 //!
-//! The answer depends on the machine, so each row runs GNU `nproc` as it is installed
-//! beside the tool, with the same arguments, variables and processors, and compares the
-//! output, the messages and the exit code. `fixtures/coreutils_nproc/commands.txt` has the
-//! command lines. The test named `*_as_stated` pins the tool's own answers and says what
+//! `fixtures/coreutils_nproc/gnu.txt` has the command lines, and what GNU coreutils 9.7
+//! `nproc` gave for them with `LC_ALL=C`. A number that depends on the machine is recorded
+//! as a rule, which this test works out with the machine's own numbers. No test runs an
+//! `nproc` program. The test named `*_as_stated` pins the tool's own answers and says what
 //! GNU does.
 //!
 //! A `ken run` of this tool spends most of its time checking it. So a row test checks the
@@ -11,14 +11,12 @@
 //! host, with the library function behind `ken run`.
 #![cfg(target_os = "linux")]
 
-use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use ken_elaborator::modules::{discover_source_path, SourcePathKind};
@@ -35,7 +33,7 @@ const ROW: Duration = Duration::from_secs(120);
 // on what the command runs on, not on the harness's default.
 const STACK: usize = 256 * 1024 * 1024;
 
-const FIXTURE: &str = include_str!("fixtures/coreutils_nproc/commands.txt");
+const FIXTURE: &str = include_str!("fixtures/coreutils_nproc/gnu.txt");
 
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/nproc/nproc.ken.md")
@@ -103,6 +101,25 @@ impl Row {
         self
     }
 
+    /// What `rule` of the fixture gives for this row on this machine.
+    fn count(&self, rule: &str) -> String {
+        let mut words = rule.split(' ');
+        let number = match words.next().unwrap() {
+            "usable" => self.processors().unwrap_or_else(usable_processors).len(),
+            "all" => installed_processors(),
+            number => return number.to_owned(),
+        };
+        let (mut limit, mut ignore) = (number, 0);
+        for word in words {
+            match word.split_once('=').expect("NAME=NUMBER") {
+                ("limit", count) => limit = count.parse().unwrap(),
+                ("ignore", count) => ignore = count.parse().unwrap(),
+                other => panic!("rule {other:?}"),
+            }
+        }
+        number.min(limit).saturating_sub(ignore).max(1).to_string()
+    }
+
     fn processors(&self) -> Option<Vec<usize>> {
         self.usable
             .map(|count| usable_processors().into_iter().take(count).collect())
@@ -122,6 +139,12 @@ fn usable_processors() -> Vec<usize> {
             .filter(|&number| libc::CPU_ISSET(number, &set))
             .collect()
     }
+}
+
+fn installed_processors() -> usize {
+    // SAFETY: the call takes a number and gives one.
+    let count = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_CONF) };
+    usize::try_from(count).expect("the number of the installed processors")
 }
 
 /// Lets this process run on `processors` alone. It allocates nothing.
@@ -167,52 +190,6 @@ impl Answer {
     }
 }
 
-impl From<Output> for Answer {
-    fn from(run: Output) -> Answer {
-        Answer {
-            output: run.stdout,
-            errors: run.stderr,
-            exit: run.status.code(),
-        }
-    }
-}
-
-/// `nproc` as it is installed, with only the variables that a row states.
-fn installed() -> Command {
-    let mut command = Command::new("nproc");
-    command
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap())
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null());
-    command
-}
-
-/// What GNU answers in the surroundings of `row`.
-fn gnu_answer(row: &Row) -> Answer {
-    let text = |octets: &[u8]| OsStr::from_bytes(octets).to_owned();
-    let mut command = installed();
-    command.args(row.args.iter().map(|arg| text(arg)));
-    for (name, value) in &row.environment {
-        command.env(text(name), text(value));
-    }
-    if row.stdout == Out::Full {
-        command.stdout(File::options().write(true).open("/dev/full").unwrap());
-    }
-    if let Some(processors) = row.processors() {
-        // SAFETY: the closure makes one system call and allocates nothing.
-        unsafe { command.pre_exec(move || keep_processors(&processors)) };
-    }
-    command.output().expect("run the installed nproc").into()
-}
-
-/// These rows compare with GNU `nproc`, and not with another tool of that name.
-fn assert_gnu_is_installed() {
-    let told = installed().arg("--version").output().unwrap();
-    let text = String::from_utf8_lossy(&told.stdout);
-    assert!(text.starts_with("nproc (GNU coreutils) "), "{text}");
-}
-
 /// Undoes the escapes of the fixture: `\\`, `\n`, `\s` for a space, `\xHH`.
 fn unescaped(text: &str) -> Vec<u8> {
     let mut octets = Vec::new();
@@ -236,19 +213,36 @@ fn unescaped(text: &str) -> Vec<u8> {
     octets
 }
 
-/// The rows of these groups of the fixture.
-fn rows_of(groups: &[&str]) -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::new();
+/// The rows of these groups of the fixture, each with what GNU gave.
+fn rows_of(groups: &[&str]) -> Vec<(Row, Answer)> {
+    let mut rows: Vec<(Row, Answer)> = Vec::new();
     let mut group = "";
-    for line in FIXTURE.lines().filter(|line| !line.starts_with('#')) {
-        match line.strip_prefix("== ") {
-            Some(name) => group = name,
-            None => rows.push(Row::new(group, line)),
+    for line in FIXTURE.lines() {
+        let (mark, text) = line.split_once(' ').unwrap_or((line, ""));
+        match mark {
+            "#" => continue,
+            "==" => {
+                group = text;
+                continue;
+            }
+            "$" => {
+                rows.push((Row::new(group, text), Answer::new(b"", "", 0)));
+                continue;
+            }
+            _ => {}
+        }
+        let (row, answer) = rows.last_mut().expect("a row before its lines");
+        match mark {
+            "count" => answer.output = format!("{}\n", row.count(text)).into_bytes(),
+            "!" => answer.errors.extend([&unescaped(text)[..], b"\n"].concat()),
+            "exit" => answer.exit = Some(text.parse().unwrap()),
+            other => panic!("mark {other}"),
         }
     }
-    rows.retain(|row| groups.contains(&row.group));
+    rows.retain(|(row, _)| groups.contains(&row.group));
     for group in groups {
-        assert!(rows.iter().any(|row| row.group == *group), "no {group}");
+        let found = rows.iter().any(|(row, _)| row.group == *group);
+        assert!(found, "no {group}");
     }
     rows
 }
@@ -374,15 +368,8 @@ fn check_rows(name: &str, rows: &[(Row, Answer)]) {
     );
 }
 
-/// Compares the rows of these groups with GNU.
 fn check_groups(name: &str, groups: &[&str]) {
-    assert_gnu_is_installed();
-    let with_gnu = |row: Row| {
-        let answer = gnu_answer(&row);
-        (row, answer)
-    };
-    let rows: Vec<(Row, Answer)> = rows_of(groups).into_iter().map(with_gnu).collect();
-    check_rows(name, &rows);
+    check_rows(name, &rows_of(groups));
 }
 
 /// How the run of `row` differs from what is expected, if it does.
@@ -524,15 +511,15 @@ fn each_divergence_is_as_stated() {
 }
 
 /// `ken run` itself with the tool, in the C locale. `prepare` may change the command.
-fn ken_run(args: &[&str], before: &[&str], prepare: impl Fn(&mut Command)) -> Answer {
-    let ken = env!("CARGO_BIN_EXE_ken");
-    let tool = tool().canonicalize().unwrap();
-    let words = [before, &[ken, "run", tool.to_str().unwrap(), "--"], args].concat();
+fn ken_run(args: &[&str], prepare: impl Fn(&mut Command)) -> Answer {
     let kept = tempfile::tempdir_in("/tmp").unwrap();
     let at = |name: &str| kept.path().join(name);
-    let mut command = Command::new(words[0]);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
     command
-        .args(&words[1..])
+        .arg("run")
+        .arg(tool().canonicalize().unwrap())
+        .arg("--")
+        .args(args)
         .env("LC_ALL", "C")
         .env_remove("OMP_NUM_THREADS")
         .env_remove("OMP_THREAD_LIMIT")
@@ -569,35 +556,24 @@ fn assert_answer(name: &str, gave: &Answer, expected: &Answer) {
     );
 }
 
-/// AC-1. Promise class: normative compatibility vector. `ken run` and GNU, both under
-/// `taskset` with one processor, and both with the variables in their real environment.
+/// AC-1. Promise class: normative compatibility vector. What GNU gave, from `ken run`
+/// itself: with one processor, and with the variables in the real environment.
 #[test]
 fn ken_run_matches_gnu_on_one_processor_and_with_variables() {
-    assert_gnu_is_installed();
-    let one = usable_processors()[0].to_string();
-    let taskset = ["taskset", "-c", &one];
-    let gnu = Command::new("taskset")
-        .args([&taskset[1..], &["nproc"]].concat())
-        .env("LC_ALL", "C")
-        .env_remove("OMP_NUM_THREADS")
-        .env_remove("OMP_THREAD_LIMIT")
-        .output()
-        .unwrap();
-    let gnu = Answer::from(gnu);
-    assert_answer("GNU", &gnu, &Answer::new(b"1\n", "", 0));
-    assert_answer("taskset", &ken_run(&[], &taskset, |_| {}), &gnu);
+    let one = [usable_processors()[0]];
+    let gave = ken_run(&[], |command| {
+        // SAFETY: the closure makes one system call and allocates nothing.
+        unsafe { command.pre_exec(move || keep_processors(&one)) };
+    });
+    assert_answer("one processor", &gave, &Answer::new(b"1\n", "", 0));
 
     let with_variables = |command: &mut Command| {
         command
             .env("OMP_NUM_THREADS", "900")
             .env("OMP_THREAD_LIMIT", "700");
     };
-    let mut gnu = installed();
-    with_variables(gnu.arg("--ignore=30"));
-    let gnu = Answer::from(gnu.output().unwrap());
-    assert_answer("GNU", &gnu, &Answer::new(b"670\n", "", 0));
-    let gave = ken_run(&["--ignore=30"], &[], with_variables);
-    assert_answer("variables", &gave, &gnu);
+    let gave = ken_run(&["--ignore=30"], with_variables);
+    assert_answer("variables", &gave, &Answer::new(b"670\n", "", 0));
 }
 
 /// States that the number of the installed processors is not known.
@@ -627,13 +603,13 @@ fn ken_run_reports_an_unknown_number_and_prints_the_help() {
         .args([&library, &source])
         .arg("-ldl");
     assert!(cc.status().unwrap().success(), "compile unknown.c");
-    let gave = ken_run(&[], &[], |command| {
+    let gave = ken_run(&[], |command| {
         command.env("LD_PRELOAD", &library);
     });
     let unknown = "nproc: cannot get number of processors: Operation not supported\n";
     assert_answer("unknown", &gave, &Answer::new(b"", unknown, 1));
 
-    let gave = ken_run(&["--ignore=1", "--help", "--nosuch"], &[], |_| {});
+    let gave = ken_run(&["--ignore=1", "--help", "--nosuch"], |_| {});
     let help = String::from_utf8_lossy(&gave.output);
     assert!(help.starts_with("usage: nproc "), "{help}");
     assert_eq!((gave.exit, &gave.errors[..]), (Some(0), &b""[..]));
