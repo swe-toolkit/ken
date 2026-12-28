@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-HAND-WRITTEN-OPERATION-CONTINUATION
 title: "A procedure that performs a list of actions one after the other is refused natively, and so is an operation written out by hand with a continuation that performs another: a carried recursive hypothesis is an eliminated value"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-ARM-BRACKET-THEN-MORE-WORK
 title: "native-build stops with an internal error when one arm of a match opens a resource, does I/O with it, and then does more I/O, and the program goes on after the match"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T1

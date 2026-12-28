@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-ANSWERED-ACTION-PERFORMED-EARLY
 title: "A native program performs an action that a procedure only gives back as its answer: it writes what ken run never writes, or writes it too early and then traps"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

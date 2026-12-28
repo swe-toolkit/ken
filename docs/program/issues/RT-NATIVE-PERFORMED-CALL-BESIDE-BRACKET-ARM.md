@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PERFORMED-CALL-BESIDE-BRACKET-ARM
 title: "native-build refuses host_bind (match c { A ↦ one write; B ↦ a recursive I/O function }) next with E0079, though two writes or two recursive functions build: with no operands print a line, otherwise walk over them"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1

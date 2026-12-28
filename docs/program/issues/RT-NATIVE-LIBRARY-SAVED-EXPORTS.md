@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LIBRARY-SAVED-EXPORTS
 title: "The library build writes a companion that spec 49 no longer accepts: it has no digest of a saved export, and no saved-export files stand beside the archive, so no program can check what it calls"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

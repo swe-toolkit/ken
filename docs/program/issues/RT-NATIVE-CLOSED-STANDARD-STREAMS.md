@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSED-STANDARD-STREAMS
 title: "A native program that is started with closed standard streams writes its console output into a file that it has open. The native start opens /dev/null for each closed stream first, as ken run does"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

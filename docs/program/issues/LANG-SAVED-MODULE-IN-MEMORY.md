@@ -1,7 +1,7 @@
 ---
 id: LANG-SAVED-MODULE-IN-MEMORY
 title: "A checked catalog module can be written and loaded again, and the loaded environment equals the one from source: the first part of saved modules, in memory, with nothing visible to the user"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1
