@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-NPROC
 title: "The nproc client: print how many processors a program may use, with the options and the environment variables of GNU nproc"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2

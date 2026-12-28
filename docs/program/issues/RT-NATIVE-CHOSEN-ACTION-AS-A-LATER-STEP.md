@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CHOSEN-ACTION-AS-A-LATER-STEP
 title: "While a resource is open, a step whose action is chosen by a match is refused natively when it comes after a checked step"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1
