@@ -10,8 +10,8 @@
 //! **MEASURED:** exit status and both outputs of the two lanes, for arguments that
 //! take each arm, with standard output normal and full. **CLAIMED:** a step that is
 //! performed in its place leaves the steps after it once, and in their order.
-//! **GAP:** the whole of `readlink` is not built here. Its other half, which follows
-//! links, does not end in a native build.
+//! **GAP:** the whole of `readlink` is not built here, since that build takes
+//! minutes on a loaded machine. Its page says what was compared.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
