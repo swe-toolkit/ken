@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-SORT-KEYS-AND-MODES
 title: "The sort tool knows -n, -r and -u, and 64 KiB take it minutes and a gigabyte. Give it keys, separators, the orders of GNU sort 9.7, check, merge and output files, with GNU's messages, and let time and memory grow as a sort should"
-status: active
+status: merged
 owner: ergo
 size: L
 tier: T1
