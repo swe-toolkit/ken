@@ -295,15 +295,4 @@ fn the_variable_names_the_folder() {
     let before = files(place.folder.path());
     assert_eq!(answer(&mut place.command()), source);
     assert_eq!(files(place.folder.path()), before);
-    // A resolution report comes from a run that has no saved modules.
-    let mut command = Command::new(&place.ken);
-    command.env("KEN_MODULE_CACHE", place.path("report-cache"));
-    let mut option = std::ffi::OsString::from("--resolution-report=");
-    option.push(place.path("report"));
-    command
-        .arg("check")
-        .arg(option)
-        .arg(place.path("program.ken"));
-    assert_eq!(answer(&mut command), source);
-    assert!(place.path("report").exists() && !place.path("report-cache").exists());
 }

@@ -29,6 +29,9 @@ use ken_elaborator::{ElabEnv, ElabResult};
 #[path = "support/name_swap.rs"]
 mod name_swap;
 
+#[path = "support/checked_both_ways.rs"]
+mod checked_both_ways;
+
 #[path = "support/open_refusals.rs"]
 mod open_refusals;
 
@@ -335,16 +338,29 @@ fn run_row(program: Program, row: &Row, dir: &Path, streams: [File; 3]) -> Resul
 fn check_rows(name: &'static str, rows: Vec<Row>) {
     let worker = std::thread::Builder::new()
         .stack_size(STACK)
-        .spawn(move || differing_rows(name, &rows))
+        .spawn(move || differing_rows(name, &rows, checked_tool()))
         .unwrap();
     let failures = worker.join().expect("the row runner finished");
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-fn differing_rows(name: &str, rows: &[Row]) -> Vec<String> {
+/// The same with the tool checked from source and with saved modules
+/// (`LANG-RUN-LOADS-SAVED-MODULES`, AC-1).
+fn check_rows_both_ways(name: &'static str, rows: Vec<Row>) {
+    let worker = std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || {
+            let programs = checked_both_ways::checked_both_ways(&tool());
+            programs.map(|(way, program)| (way, differing_rows(name, &rows, program)))
+        })
+        .unwrap();
+    for (way, failures) in worker.join().expect("the row runner finished") {
+        assert!(failures.is_empty(), "{way}:\n{}", failures.join("\n"));
+    }
+}
+
+fn differing_rows(name: &str, rows: &[Row], program: Program) -> Vec<String> {
     let started = Instant::now();
-    let program = checked_tool();
-    eprintln!("{name}: checked: {:?}", started.elapsed());
     let mut failures = Vec::new();
     let mut longest = Duration::ZERO;
     for row in rows {
@@ -572,7 +588,7 @@ fn files_are_copied_as_by_gnu() {
         &[],
         &["i 644 I\n", "s 700/", "s/j 644 J\n"],
     ));
-    check_rows("files_are_copied_as_by_gnu", rows);
+    check_rows_both_ways("files_are_copied_as_by_gnu", rows);
 }
 
 /// AC-1. Promise class: normative compatibility vector (several sources, and

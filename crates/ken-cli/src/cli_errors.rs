@@ -165,7 +165,7 @@ impl fmt::Display for CliError {
             }
             Self::CheckModuleCache(value) => write!(
                 f,
-                "ken check: KEN_MODULE_CACHE is {value:?}; it must be 'off' or an absolute path"
+                "ken: KEN_MODULE_CACHE is {value:?}; it must be 'off' or an absolute path"
             ),
         }
     }

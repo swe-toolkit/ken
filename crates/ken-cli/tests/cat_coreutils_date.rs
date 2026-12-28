@@ -87,6 +87,9 @@ impl Row {
     }
 }
 
+#[path = "support/checked_both_ways.rs"]
+mod checked_both_ways;
+
 type Program = (ElabEnv, Vec<ElabResult>);
 
 /// Checks the tool the way `ken run` does.
@@ -144,16 +147,29 @@ fn run_row(program: Program, row: &Row, out: &Path) -> Result<(), String> {
 fn check_rows(rows: Vec<Row>) {
     let worker = std::thread::Builder::new()
         .stack_size(STACK)
-        .spawn(move || differing_rows(&rows))
+        .spawn(move || differing_rows(&rows, checked_tool()))
         .unwrap();
     let failures = worker.join().expect("the row runner finished");
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
-fn differing_rows(rows: &[Row]) -> Vec<String> {
+/// The same with the tool checked from source and with saved modules
+/// (`LANG-RUN-LOADS-SAVED-MODULES`, AC-1).
+fn check_rows_both_ways(rows: Vec<Row>) {
+    let worker = std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(move || {
+            let programs = checked_both_ways::checked_both_ways(&tool());
+            programs.map(|(way, program)| (way, differing_rows(&rows, program)))
+        })
+        .unwrap();
+    for (way, failures) in worker.join().expect("the row runner finished") {
+        assert!(failures.is_empty(), "{way}:\n{}", failures.join("\n"));
+    }
+}
+
+fn differing_rows(rows: &[Row], program: Program) -> Vec<String> {
     let started = Instant::now();
-    let program = checked_tool();
-    eprintln!("date checked: {:?}", started.elapsed());
     let mut failures = Vec::new();
     for row in rows {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
@@ -230,7 +246,7 @@ fn wait_for(child: libc::pid_t) -> Option<i32> {
 fn each_form_matches_gnu() {
     let leap = "@951782400";
     let fraction = "@951786305.0123";
-    check_rows(vec![
+    check_rows_both_ways(vec![
         row("no form", &["-d", leap]).prints("Tue Feb 29 00:00:00 UTC 2000"),
         row("-R", &["-d", leap, "-R"]).prints("Tue, 29 Feb 2000 00:00:00 +0000"),
         row("--rfc-email", &["--rfc-email", "-d", leap]).prints("Tue, 29 Feb 2000 00:00:00 +0000"),

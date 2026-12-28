@@ -1,14 +1,15 @@
-# Saved modules preserve source checking
+# Saved modules preserve source behavior
 
 Format: `../../README.md`.
 Spec: `33 §3.2.2`; kernel admission is `18 §4`.
 
-These are black-box expectations for `ken check`; no official conformance
-runner result is claimed. The cases are authored contract expectations, not
-reports of execution. The cache encoding, saved-file
-names, cache-hit count, retention period, and timing are not observable
-contract: saved units may be absent or deleted at any time. Each case compares
-the result with source checking and does not require a cache hit.
+These are black-box expectations for `ken check` and `ken run`; no official
+conformance runner result is claimed. The cases are authored contract
+expectations, not reports of execution. The cache encoding, saved-file names,
+cache-hit count, retention period, and timing are not observable contract:
+saved units may be absent or deleted at any time. Where the spec requires
+source-equivalent behavior, compare each command with the same command run
+using `KEN_MODULE_CACHE=off`; no case requires a cache hit.
 
 ## Source-equivalent checking
 
@@ -28,6 +29,37 @@ the result with source checking and does not require a cache hit.
 - why: a cache-enabled run is correct only when it gives the answer of a run
   that elaborates every unit from source. This case does not require that a
   saved unit remain present or that a later run use one.
+
+## Source-equivalent execution
+
+### surface/modules/saved-run-effects-match-source
+
+- promise class: durable invariant.
+- spec: `33 §3.2.2`; effect ordering and faults are `42 §2`.
+- given: create `program.ken` importing `Near`, which imports `Far`. The
+  imported units provide a value and a function body used by the program. Its
+  entry writes a marker to stdout and a file before calling imported code that
+  either returns normally or divides by zero, depending on the input. Compare
+  each input with `KEN_MODULE_CACHE=off` and with a private absolute
+  user-owned cache path; repeat the cache-configured run. After that run,
+  change only a reached value in `Far.ken` and compare the cache-configured run
+  with a fresh source-only run of the changed input. Finally, add a source-level
+  type error to only the command-line `program.ken` and compare both cache
+  settings. Capture status, stdout, stderr, and all program-visible file
+  effects outside the module-cache directory.
+- expect: for accepted inputs, status, stdout, stderr, and file effects agree
+  with the source-only run. The normal input completes; the faulting input
+  retains exactly the effects preceding the fault. After the `Far.ken` change,
+  both paths reflect the changed source rather than a prior saved declaration.
+  The root type error refuses under both settings before any program effect.
+  Do not pin a cache hit or an exit-code value.
+- control: the source-only normal input completes and writes its marker; the
+  source-only fault input reaches the fault after that marker; the changed
+  `Far.ken` changes the source-only result; the root type error produces no
+  marker. Each comparison uses identical source and capabilities; only the
+  cache setting differs.
+- why: `ken run` may use saved modules, but a cache or a pre-start recheck
+  cannot alter program results or duplicate, lose, or reorder its effects.
 
 ## Reached-unit identity
 
@@ -86,44 +118,101 @@ the result with source checking and does not require a cache hit.
 - why: imports are read from source in every run, not recovered from a saved
   unit.
 
+## Current program admission
+
+### surface/modules/saved-check-rechecks-importer-admission
+
+- promise class: durable invariant.
+- spec: `33 §3.2.2`; admission is `33 §5.5.1`.
+- availability: red until N4 Lane B, like the admission cases in
+  `seed-modules.md`.
+- given: use the `P` provider and `Render PItem` instance from
+  `seed-modules.md` case `two-explicit-admits-resolve-ambient-with-provenance`.
+  Put an ordinary unit `Near` between the program root and the instance use:
+  `Near` imports the names it needs from `P` and has a declaration whose
+  checked body dispatches `Render PItem`; the program imports `Near` and
+  starts with `admits P`. Run `ken check` with `KEN_MODULE_CACHE=off`, then
+  with a private cache path and again with that path. Leave `Near` and the
+  cache unchanged; remove only `P` from the program's `admits` line and repeat
+  both settings. Restore `admits P` and check once more.
+- expect: the original and restored program accept under both settings. With
+  `P` removed, both source-only and cache-configured checks refuse with
+  `UnadmittedInstance` naming `P` and the selected instance. No cache-specific
+  diagnostic appears. Do not require a cache hit or retained file.
+- control: restoring only `admits P` accepts with the same source graph and
+  cached unit. The source-only refusal is the comparator for the cache path.
+- why: the importing program's current admission set is not in a saved unit's
+  identity; each instance use that unit records must be checked again at the
+  current program boundary.
+
 ## Cache controls
 
 ### surface/modules/saved-check-cache-setting-and-resolution-report
 
 - promise class: normative compatibility vector.
-- spec: `33 §3.2.2`; `spec/50-stdlib/70-diagnostic-codes.md`.
-- given: run a valid source check with `KEN_MODULE_CACHE=off` and with an
-  absolute cache path. Also try an empty value, `on`, and a relative path.
-  With the variable unset, use a controlled `XDG_CACHE_HOME`, then a
-  controlled `HOME` with `XDG_CACHE_HOME` unset. Run `off` with the controlled
-  default-cache tree pre-existing and record its contents before and after.
-  Finally, use the changed `Far.ken` signature from the preceding case with an
-  absolute cache path and a new resolution-report destination.
-- expect: `off` and the absolute path give the source result; an `off` run
-  creates or changes no file in the controlled default-cache tree. Each other
-  explicit value is refused with `cli.check_module_cache`. If a saved unit is
+- spec: `33 §3.2.2`; `70 §1.2` and `70 §1.4`.
+- given: run a valid program through both `ken check` and `ken run` with
+  `KEN_MODULE_CACHE=off` and a private absolute user-owned cache path. Also try
+  an empty value, `on`, and a relative path for both commands. With the
+  variable unset, use a controlled `XDG_CACHE_HOME`, then a controlled `HOME`
+  with `XDG_CACHE_HOME` unset. Run `off` with the controlled default-cache tree
+  pre-existing and record its contents before and after. Finally, use the
+  changed `Far.ken` signature from the preceding case with `KEN_MODULE_CACHE`
+  set to `off` and an absolute cache path, each with a fresh resolution-report
+  destination.
+- expect: for both commands, `off` and the absolute path give the source result;
+  an `off` run creates or changes no file in the controlled default-cache tree.
+  Each other explicit value is refused with `cli.check_module_cache`; an
+  invalid `ken run` setting starts no program effect. If a saved unit is
   retained, the default locations are `XDG_CACHE_HOME/ken/modules` or
   `HOME/.cache/ken/modules`, respectively; no file count or retention is
-  required. The resolution-report run gives the same refusal as source
-  checking for the changed `Far.ken`, even when a cache path is configured.
-  Do not pin report field spelling here.
-- control: the valid absolute path and `off` runs use identical source and
-  executable inputs. The report arm uses the same source as its source-check
-  control.
-- why: the variable selects only `off` or an absolute path; a report is
-  explicitly sourced, and the spec leaves cache contents and eviction open.
+  required. The two `ken check` report runs for changed `Far.ken` have the same
+  stdout, stderr, and exit status. Neither leaves a report file after the
+  controlled type refusal.
+- control: the source-only program succeeds under both commands; the `ken run`
+  positive control is the normal input in `saved-run-effects-match-source`.
+  The report arm uses the same changed source in both cache settings.
+- why: only `off` or an absolute path is accepted, and neither a cache
+  setting nor saved declarations may change a command's source result or report.
+
+### surface/modules/saved-resolution-report-matches-source
+
+- promise class: durable invariant.
+- spec: `33 §3.2.2`; report behavior is `70 §1.4`.
+- given: create `Far` with a value and public data constructor, and `Near`
+  that imports them. The valid root imports both `Near` and `Far` and uses an
+  imported declaration and constructor. Its entry has no filesystem
+  authority and cannot write the report destination. Run it with both
+  `ken check` and `ken run`, placing
+  `--resolution-report=<new-path>` immediately after each subcommand. For each
+  route, compare `KEN_MODULE_CACHE=off` with a private absolute user-owned
+  cache path and repeat the cache-configured invocation. Use identical source,
+  executable, and root with a fresh report destination per invocation. Capture
+  stdout, stderr, status, and report bytes.
+- expect: for each route, the cache-configured output, status, and complete
+  report bytes match the source-only invocation; the program's effects also
+  match for `ken run`. Each source-only report is present and complete, with
+  an imported reference from the fixture. Do not restate the report schema,
+  field spellings, or ordering pinned by `seed-modules.md`; do not require a
+  cache hit.
+- control: the source-only `ken check` and `ken run` each succeed and produce
+  a complete report. The imported reference is the positive control that the
+  report was not silently omitted.
+- why: `33 §3.2.2` requires a resolution report to remain source-equivalent
+  even when the route's checked environment contains saved declarations.
 
 ### surface/modules/saved-check-unusable-cache-is-no-cache
 
 - promise class: durable invariant.
 - spec: `33 §3.2.2`.
-- given: compare a source check with `KEN_MODULE_CACHE=off` to checks naming
-  an absolute path that is a regular file and an initially empty, user-owned
-  directory writable by other users. Record the latter directory tree before
-  and after the check.
-- expect: each check gives the source result without a cache-related failure.
-  The unsafe directory stays empty. A private, usable directory is the control;
-  no cache-hit or retention count is pinned.
+- given: compare both `ken check` and `ken run` with `KEN_MODULE_CACHE=off`
+  to the same commands naming an absolute path that is a regular file and an
+  initially empty, user-owned directory writable by other users. Record the
+  latter directory tree before and after; capture `ken run` effects.
+- expect: each check gives the source result, and each run gives the source
+  result and effects, without a cache-related failure. The unsafe directory
+  stays empty. A private, usable directory is the control; no cache-hit or
+  retention count is pinned.
 - control: all runs use identical source and executable inputs; only the
   cache path's usability differs.
 - why: unavailable or untrusted cache storage is equivalent to having no

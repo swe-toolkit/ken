@@ -385,10 +385,11 @@ claim with no conformance case is a claim no one can rely on
   minting orthogonal. Each assertion names its parser, N4, or
   I-4 §B reachability gate; re-export-carried instance surfaces and multi-root
   precedence remain out.
-- `surface/modules/seed-saved-modules.md` — `33 §3.2.2`: `ken check` keeps
-  the source answer across cache-enabled, changed-source, and literate-file
-  cases; cache settings and unusable-folder boundaries without pinning its
-  format, hit count, or eviction.
+- `surface/modules/seed-saved-modules.md` — `33 §3.2.2`: `ken check` and
+  `ken run` preserve source-equivalent results, reports and effects; changed
+  source, cache-setting and unusable-folder boundaries are covered. An
+  importer-admission recheck is gated on N4; cache format, hits and eviction
+  are not pinned.
 - `surface/modules/seed-pair-strict-boundary.md` — the compiler-origin floor
   boundary for named `Pair`: a build-gated four-name Strict accept matrix on the
   existing ids, the exact 32-name floor-identity roster (8 signature and 24

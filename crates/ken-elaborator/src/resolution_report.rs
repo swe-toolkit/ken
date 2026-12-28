@@ -69,55 +69,64 @@ fn declaration_references(
     Ok(())
 }
 
-fn ownership(results: &[ElabResult]) -> BTreeMap<GlobalId, (String, Option<String>)> {
+fn ownership(results: &[ElabResult]) -> BTreeMap<GlobalId, String> {
     let mut owned = BTreeMap::new();
     for result in results {
-        owned.insert(result.def_id, (result.name.clone(), None));
+        owned.insert(result.def_id, result.name.clone());
         for id in &result.auxiliary_ids {
-            owned.insert(*id, (result.name.clone(), None));
+            owned.insert(*id, result.name.clone());
         }
         for id in &result.postulate_ids {
-            owned.insert(*id, (result.name.clone(), None));
+            owned.insert(*id, result.name.clone());
         }
     }
     owned
 }
 
-fn add_constructors(
+/// The declaration of `owned` that `id` belongs to. A constructor belongs to the
+/// declaration of its family, which the checked family itself says. Its source
+/// spelling was captured with the declaration, never searched for by its identity.
+fn owner<'o>(
     env: &ElabEnv,
-    owned: &mut BTreeMap<GlobalId, (String, Option<String>)>,
-) -> Result<(), ElabError> {
-    let families: Vec<_> = owned
-        .iter()
-        .map(|(id, (name, _))| (*id, name.clone()))
-        .collect();
-    for (id, name) in families {
-        if let Some(Decl::Inductive(ind)) = env.env.lookup(id) {
-            // The checked family owns its constructor identities. The source
-            // constructor spelling is captured at the owning result, never
-            // obtained by reverse-searching mutable globals for an identity.
-            for ctor in &ind.constructors {
-                let key = env
-                    .module_state
-                    .source_name_for_report(ctor.id)
-                    .ok_or_else(|| {
-                        ElabError::Internal(format!(
-                            "resolution report: constructor {:?} has no captured name",
-                            ctor.id
-                        ))
-                    })?;
-                let constructor = key.rsplit('.').next().unwrap_or(key).to_owned();
-                owned.insert(ctor.id, (name.clone(), Some(constructor)));
-            }
-        }
-    }
-    Ok(())
+    owned: &'o BTreeMap<GlobalId, String>,
+    id: GlobalId,
+) -> Result<Option<(&'o String, Option<String>)>, ElabError> {
+    let family = env.env.constructor(id).map(|(family, _)| family.id);
+    let Some(name) = family.and_then(|family| owned.get(&family)) else {
+        return Ok(owned.get(&id).map(|name| (name, None)));
+    };
+    let key = env.module_state.source_name_for_report(id).ok_or_else(|| {
+        ElabError::Internal(format!(
+            "resolution report: constructor {id:?} has no captured name"
+        ))
+    })?;
+    let constructor = key.rsplit('.').next().unwrap_or(key).to_owned();
+    Ok(Some((name, Some(constructor))))
 }
 
 fn root_name<'a>(name: &'a str, module: Option<&str>) -> &'a str {
     module
         .and_then(|m| name.strip_prefix(m).and_then(|rest| rest.strip_prefix('.')))
         .unwrap_or(name)
+}
+
+/// The unit that declares `id`, and the name that the declaration has in it.
+fn imported_name(
+    env: &ElabEnv,
+    imported: &[(&String, BTreeMap<GlobalId, String>)],
+    id: GlobalId,
+) -> Result<Option<(String, String)>, ElabError> {
+    for (unit, owned) in imported {
+        if let Some((name, constructor)) = owner(env, owned, id)? {
+            let name = root_name(name, Some(unit));
+            let name = match constructor {
+                Some(constructor) => format!("{name}.{constructor}"),
+                None => name.to_owned(),
+            };
+            return Ok(Some((unit.to_string(), name)));
+        }
+    }
+    Ok(None)
 }
 
 fn quoted(s: &str) -> String {
@@ -161,23 +170,14 @@ pub fn resolution_report(
             "resolution report: unknown route".into(),
         ));
     }
-    let mut source = ownership(results);
-    add_constructors(env, &mut source)?;
-    let mut imported = BTreeMap::new();
-    for (unit, declarations) in env.module_state.loaded_results_for_report() {
-        if Some(unit.as_str()) == module {
-            continue;
-        }
-        let mut owned = ownership(declarations);
-        add_constructors(env, &mut owned)?;
-        for (id, (name, constructor)) in owned {
-            let declaration = match constructor {
-                Some(ctor) => format!("{}.{ctor}", root_name(&name, Some(unit))),
-                None => root_name(&name, Some(unit)).to_owned(),
-            };
-            imported.insert(id, (unit.clone(), declaration));
-        }
-    }
+    let source = ownership(results);
+    let imported: Vec<_> = env
+        .module_state
+        .loaded_results_for_report()
+        .iter()
+        .filter(|(unit, _)| Some(unit.as_str()) != module)
+        .map(|(unit, declarations)| (unit, ownership(declarations)))
+        .collect();
     let mut declarations = Vec::new();
     for result in results {
         let mut ids = BTreeSet::new();
@@ -195,10 +195,10 @@ pub fn resolution_report(
                         .cloned()
                         .or_else(|| name.clone()),
                 )
-            } else if let Some((name, constructor)) = source.get(&id) {
-                Reference::Source(root_name(name, module).to_owned(), constructor.clone())
-            } else if let Some((unit, name)) = imported.get(&id) {
-                Reference::Imported(unit.clone(), name.clone())
+            } else if let Some((name, constructor)) = owner(env, &source, id)? {
+                Reference::Source(root_name(name, module).to_owned(), constructor)
+            } else if let Some((unit, name)) = imported_name(env, &imported, id)? {
+                Reference::Imported(unit, name)
             } else if env.num_values.contains_key(&id) {
                 continue;
             } else {

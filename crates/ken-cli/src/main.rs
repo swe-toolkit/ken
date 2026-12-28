@@ -858,23 +858,8 @@ fn elaborate_cli_file(
             }
         }
     };
-    let folder = module_folder(report.is_some()).unwrap_or_else(|error| {
-        emit_cli_error(error);
-        if let Some(report) = report.as_deref_mut() {
-            report.abort();
-        }
-        std::process::exit(1);
-    });
-    let checked = match folder {
-        None => ken_elaborator::ElabEnv::new().map(|mut elab_env| {
-            let results = elaborate(&mut elab_env);
-            (elab_env, results)
-        }),
-        #[cfg(target_os = "linux")]
-        Some(path) => check_with_folder(&path, &discovered.kind, &src, literate, elaborate),
-        #[cfg(not(target_os = "linux"))]
-        Some(path) => match path {},
-    };
+    let folder = module_folder(&mut report);
+    let checked = elaborate_with_folder(folder, &discovered.kind, &src, literate, &elaborate);
     let (elab_env, results_result) = match checked {
         Ok(checked) => checked,
         Err(e) => {
@@ -909,30 +894,62 @@ fn elaborate_cli_file(
     (discovered.kind, elab_env, results)
 }
 
-/// Where saved modules are, if this run may use them. A run with a resolution
-/// report checks every module from source.
+/// Where saved modules are, if this run may use them. Only Linux names the running
+/// executable, which names the folder.
 #[cfg(target_os = "linux")]
-fn module_folder(with_report: bool) -> Result<Option<PathBuf>, CliError> {
-    let path = module_folder::chosen().map_err(CliError::CheckModuleCache)?;
-    Ok(path.filter(|_| !with_report))
-}
-
-/// Only Linux names the running executable, which names the folder.
+type Folder = PathBuf;
 #[cfg(not(target_os = "linux"))]
-fn module_folder(_with_report: bool) -> Result<Option<std::convert::Infallible>, CliError> {
-    Ok(None)
+type Folder = std::convert::Infallible;
+
+/// The folder that the user chose. Exits 1 if the choice names none.
+#[cfg(target_os = "linux")]
+fn module_folder(report: &mut Option<&mut resolution_report::ReportFile>) -> Option<Folder> {
+    module_folder::chosen().unwrap_or_else(|value| {
+        emit_cli_error(CliError::CheckModuleCache(value));
+        if let Some(report) = report {
+            report.abort();
+        }
+        std::process::exit(1);
+    })
 }
 
-/// Check a program with the saved modules below `path`, and save the ones that it
-/// had to check from source.
+#[cfg(not(target_os = "linux"))]
+fn module_folder(_report: &mut Option<&mut resolution_report::ReportFile>) -> Option<Folder> {
+    None
+}
+
+/// Elaborate the program `text` with the saved modules in `folder`, or without a
+/// folder from source.
+fn elaborate_with_folder(
+    folder: Option<Folder>,
+    kind: &ken_elaborator::modules::SourcePathKind,
+    text: &str,
+    literate: bool,
+    elaborate: &ken_cli::Elaborate<'_>,
+) -> ken_cli::Elaborated {
+    match folder {
+        None => ken_cli::elaborate_from_source(elaborate),
+        #[cfg(target_os = "linux")]
+        Some(path) => elaborate_with_saved_modules(&path, kind, text, literate, elaborate),
+        #[cfg(not(target_os = "linux"))]
+        Some(path) => match path {},
+    }
+}
+
+/// Elaborate a program with the saved modules below `path`, and save the ones that
+/// had to be checked from source.
+///
+/// An accepted program can be started from this answer. The kernel looked up every
+/// declaration that the program reaches, and a run in which it asked for one that
+/// was left out does not count.
 #[cfg(target_os = "linux")]
-fn check_with_folder(
+fn elaborate_with_saved_modules(
     path: &Path,
     kind: &ken_elaborator::modules::SourcePathKind,
     text: &str,
     literate: bool,
-    elaborate: impl Fn(&mut ken_elaborator::ElabEnv) -> CheckResults,
-) -> Result<(ken_elaborator::ElabEnv, CheckResults), ken_elaborator::ElabError> {
+    elaborate: &ken_cli::Elaborate<'_>,
+) -> ken_cli::Elaborated {
     use ken_elaborator::modules::{self, SourcePathKind};
     let (root, program) = match kind {
         SourcePathKind::CatalogUnit(unit) => {
@@ -954,11 +971,12 @@ fn check_with_folder(
         .iter()
         .filter_map(|(module, key)| Some((module.clone(), file(key)?)))
         .collect();
-    let run = modules::check_with_saved_modules(sources, files, elaborate)?;
+    let mut run = modules::check_with_saved_modules(sources, files, elaborate)?;
+    // A program that runs has no use for them.
+    let saved = run.elab.module_state.saved_modules.take();
     if let Some(folder) = &folder {
-        let saved = run.elab.module_state.saved_modules.as_ref();
         let mut written = false;
-        for (module, octets) in saved.into_iter().flat_map(|saved| saved.made_now()) {
+        for (module, octets) in saved.iter().flat_map(|saved| saved.made_now()) {
             if let Some(key) = keys.get(module) {
                 folder.write(&key.hex(), &key.seal(octets));
                 written = true;
@@ -970,8 +988,6 @@ fn check_with_folder(
     }
     Ok((run.elab, run.results))
 }
-
-type CheckResults = Result<Vec<ken_elaborator::ElabResult>, ken_elaborator::ElabError>;
 
 /// `ken check <file>` — FR-3 (`docs/program/wp/ds-1-findings-remediation.md`):
 /// a library check-mode for pure-library catalog entries, which have no
@@ -1064,6 +1080,11 @@ fn run_file(
     } else {
         ken_cli::SourceFormat::Ken
     };
+    let folder = module_folder(&mut report.as_mut());
+    let literate = format == ken_cli::SourceFormat::LiterateKen;
+    let environment_for = |elaborate: &ken_cli::Elaborate<'_>| {
+        elaborate_with_folder(folder, &discovered.kind, &source, literate, elaborate)
+    };
     // SAFETY: no thread of this process changes the environment. `role` and
     // `run_parent` do, both on the main thread before any other is started.
     let environment = unsafe { ken_interp::environment_pairs_v1() };
@@ -1094,6 +1115,7 @@ fn run_file(
     let result = match &discovered.kind {
         ken_elaborator::modules::SourcePathKind::CatalogUnit(unit) => {
             ken_cli::run_loaded_catalog_unit_with_resolution_report(
+                environment_for,
                 unit,
                 arguments,
                 &environment,
@@ -1106,6 +1128,7 @@ fn run_file(
         ken_elaborator::modules::SourcePathKind::Isolated(root) => {
             let roots: Vec<_> = root.iter().cloned().collect();
             ken_cli::run_program_with_resolution_report(
+                environment_for,
                 &source,
                 format,
                 &roots,
