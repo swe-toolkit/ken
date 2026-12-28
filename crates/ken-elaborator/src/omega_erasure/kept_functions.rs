@@ -170,8 +170,11 @@ pub(super) enum Need {
     /// It holds a fold or a match on a quotient. Native code takes some of these
     /// where the value is made while the program runs.
     Perhaps,
-    /// It holds a match that answers a function, a pair or a type that a match
-    /// computes, or a transport. Native code refuses each of these.
+    /// It holds a match that answers data with a pair in a field. Native code takes
+    /// the value, but not every projection from the field.
+    PairInside,
+    /// It holds a transport, or a match whose answer is a function, a pair or of a
+    /// type that a match computes. Native code refuses each of these.
     Constant,
 }
 
@@ -224,8 +227,10 @@ impl Needs {
         }
     }
 
-    /// The sum over the parameters. A call is written out if that lowers it: a
-    /// constant has then decided a match, whatever another argument still needs.
+    /// The sum over the parameters, each need by its rank. A call is written out if
+    /// that lowers it: a constant has then decided a match, whatever another argument
+    /// still needs. So it is where one constant decides a match that needs it and
+    /// lays two folds open: native code refuses the first and takes many of the others.
     pub(super) fn total(&self) -> usize {
         self.of
             .iter()
@@ -350,11 +355,10 @@ impl NeedsWalk<'_> {
                         ctx.truncate(depth);
                         let need = match answer {
                             MatchAnswer::NotRun => return,
-                            MatchAnswer::Other => Need::Constant,
-                            MatchAnswer::Plain if uses_induction(env, *fam, methods) => {
-                                Need::Perhaps
+                            MatchAnswer::Runs(need) if uses_induction(env, *fam, methods) => {
+                                need.max(Need::Perhaps)
                             }
-                            MatchAnswer::Plain => Need::Nothing,
+                            MatchAnswer::Runs(need) => need,
                         };
                         let mut from = self.parameters(scrut);
                         self.found.add(need, &from);
@@ -401,11 +405,10 @@ impl NeedsWalk<'_> {
 }
 
 enum MatchAnswer {
-    /// Plain data, as are the arguments it is applied to.
-    Plain,
     /// A type or a proof.
     NotRun,
-    Other,
+    /// A value, with what native code needs to take it from the run.
+    Runs(Need),
 }
 
 /// What a match with `motive`, of `binders` binders, answers once it has
@@ -425,7 +428,7 @@ fn match_answer(
                 ctx.push((**domain).clone());
                 (motive, binders) = (body, binders - 1);
             }
-            _ => return MatchAnswer::Other,
+            _ => return MatchAnswer::Runs(Need::Constant),
         }
     }
     let is_proof = |ctx: &Context, ty: &Term| matches!(is_omega_classified(env, ctx, ty), Ok(true));
@@ -435,20 +438,19 @@ fn match_answer(
             return MatchAnswer::NotRun;
         }
         let Term::Pi(domain, codomain) = answer else {
-            return MatchAnswer::Other;
+            return MatchAnswer::Runs(Need::Constant);
         };
-        if !is_proof(ctx, &domain) && !plain(env, ctx, &domain, &mut Vec::new(), absent, false) {
-            return MatchAnswer::Other;
+        if !is_proof(ctx, &domain) && !plain(env, ctx, &domain, absent) {
+            return MatchAnswer::Runs(Need::Constant);
         }
         ctx.push(*domain);
         answer = whnf(env, ctx, &codomain);
     }
     if matches!(answer, Term::Type(_) | Term::Omega(_)) || is_proof(ctx, &answer) {
         MatchAnswer::NotRun
-    } else if plain(env, ctx, &answer, &mut Vec::new(), absent, true) {
-        MatchAnswer::Plain
     } else {
-        MatchAnswer::Other
+        let need = need_of_type(env, ctx, &answer, &mut Vec::new(), absent, Asked::Answer);
+        MatchAnswer::Runs(need)
     }
 }
 
@@ -540,7 +542,7 @@ fn plain_signature(
     let ctx = Context::new();
     let mut rest = &ty;
     while let Term::Pi(domain, codomain) = rest {
-        if has_free_var(domain, 0) || !plain(env, &ctx, domain, &mut Vec::new(), absent, false) {
+        if has_free_var(domain, 0) || !plain(env, &ctx, domain, absent) {
             return false;
         }
         rest = codomain;
@@ -549,24 +551,46 @@ fn plain_signature(
         && matches!(whnf(env, &ctx, rest), Term::Const { id, .. } if answers.contains(&id))
 }
 
-/// Whether every value of `ty` is data through and through: a primitive value,
-/// or a constructor whose fields are plain. The host computation tree is not,
-/// because one of its fields is a function. `within` are the families around
-/// `ty`, whose own fields are being asked about already. A type in `absent` is not
-/// plain: native code has no value for it, so a constant of it must not be left
-/// in a call. `indexed`: a family may have indices, which are not data.
-fn plain(
+/// Whether every value of `ty`, the type of a parameter, is data through and
+/// through: a primitive value, or a constructor whose fields are plain. A family
+/// with indices, a proof and a pair are not.
+fn plain(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalId]) -> bool {
+    need_of_type(env, ctx, ty, &mut Vec::new(), absent, Asked::Parameter) == Need::Nothing
+}
+
+/// What `need_of_type` is asked about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// The type of a parameter of a function, or a part of it.
+    Parameter,
+    /// What a match answers.
+    Answer,
+    /// A field or a parameter of a family in such an answer.
+    Inside,
+}
+
+/// What native code needs to take a value of `ty` from the run. It takes a
+/// primitive value, and a constructor as far as it takes the fields. The host
+/// computation tree it does not, because one of its fields is a function. `within`
+/// are the families around `ty`, whose own fields are being asked about already. A
+/// type in `absent` needs a constant: native code has no value for it, so one of
+/// its constants must not be left in a call.
+///
+/// Erasure leaves nothing of a proof in a field, and of a pair with a proof second
+/// its first component.
+fn need_of_type(
     env: &GlobalEnv,
     ctx: &Context,
     ty: &Term,
     within: &mut Vec<GlobalId>,
     absent: &[GlobalId],
-    indexed: bool,
-) -> bool {
+    asked: Asked,
+) -> Need {
+    let is_proof = |ctx: &Context, ty: &Term| matches!(is_omega_classified(env, ctx, ty), Ok(true));
     let (head, args) = peel_app(&whnf(env, ctx, ty));
     let id = match head {
         // A parameter of a family around it; its argument is asked about there.
-        Term::Var(_) => return args.is_empty() && !within.is_empty(),
+        Term::Var(_) if args.is_empty() && !within.is_empty() => return Need::Nothing,
         Term::Const { id, .. } => {
             let primitive = matches!(
                 env.lookup(id),
@@ -575,42 +599,72 @@ fn plain(
                     ..
                 })
             );
-            return args.is_empty() && primitive && !absent.contains(&id);
+            return if args.is_empty() && primitive && !absent.contains(&id) {
+                Need::Nothing
+            } else {
+                Need::Constant
+            };
+        }
+        Term::Sigma(first, second) if asked != Asked::Parameter => {
+            let mut inner = ctx.clone();
+            inner.push((*first).clone());
+            if is_proof(&inner, &second) {
+                return need_of_type(env, ctx, &first, within, absent, asked);
+            }
+            if asked == Asked::Answer {
+                return Need::Constant;
+            }
+            let first = if is_proof(ctx, &first) {
+                Need::Nothing
+            } else {
+                need_of_type(env, ctx, &first, within, absent, asked)
+            };
+            let second = need_of_type(env, &inner, &second, within, absent, asked);
+            return Need::PairInside.max(first).max(second);
         }
         Term::IndFormer { id, .. } => id,
-        _ => return false,
+        _ => return Need::Constant,
     };
     let Some(family) = env.inductive(id) else {
-        return false;
+        return Need::Constant;
     };
-    if !(indexed || family.indices.is_empty())
+    if (asked == Asked::Parameter && !family.indices.is_empty())
         || !matches!(is_omega_classified(env, ctx, ty), Ok(false))
     {
-        return false;
+        return Need::Constant;
     }
-    let parameters = &args[..family.params.len().min(args.len())];
-    if !parameters
-        .iter()
-        .all(|arg| plain(env, ctx, arg, within, absent, indexed))
-    {
-        return false;
+    let asked = match asked {
+        Asked::Parameter => Asked::Parameter,
+        Asked::Answer | Asked::Inside => Asked::Inside,
+    };
+    let part = |ctx: &Context, ty: &Term, within: &mut Vec<GlobalId>| {
+        if asked == Asked::Inside && is_proof(ctx, ty) {
+            Need::Nothing
+        } else {
+            need_of_type(env, ctx, ty, within, absent, asked)
+        }
+    };
+    let mut need = Need::Nothing;
+    for arg in &args[..family.params.len().min(args.len())] {
+        need = need.max(part(ctx, arg, within));
     }
-    if within.contains(&id) {
-        return true;
+    if need == Need::Constant || within.contains(&id) {
+        return need;
     }
     within.push(id);
-    let plain_fields = family.constructors.iter().all(|constructor| {
+    'fields: for constructor in &family.constructors {
         let mut ctx = Context::new();
-        family
-            .params
-            .iter()
-            .for_each(|param| ctx.push(param.clone()));
-        constructor.args.iter().all(|field| {
-            let is_plain = plain(env, &ctx, field, within, absent, indexed);
+        for param in &family.params {
+            ctx.push(param.clone());
+        }
+        for field in &constructor.args {
+            need = need.max(part(&ctx, field, within));
+            if need == Need::Constant {
+                break 'fields;
+            }
             ctx.push(field.clone());
-            is_plain
-        })
-    });
+        }
+    }
     within.pop();
-    plain_fields
+    need
 }
