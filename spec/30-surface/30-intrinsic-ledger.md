@@ -208,6 +208,7 @@ alone reserves a name.
 | `readFile` (package) | `Capability.Filesystem.Authority` exports the checked public read wrapper (`38 §1.3.1`); no floor identity is added. |
 | `writeFile` (package) | The same Authority package exports the checked full-authority write wrapper with its `CreatePolicy` argument. |
 | `withResource` (package) | `Capability.System.Resource` exports the checked FS acquisition bracket, which names floor `ResourceOpenMode` (`38 §1.3.1`). |
+| `withStandardStream` (package) | The same Resource package exports the checked bracket over a standard stream (`38 §1.18`). |
 | `withBuffer` (package) | The same Resource package exports the checked buffer-acquisition bracket (`38 §1.7.1`). |
 | `withMapping` (package) | The same Resource package exports the checked mapping bracket using floor `MappingProt` (`38 §1.9`). |
 | `release` (package) | The same Resource package exports the checked explicit settlement operation, not a floor member. |

@@ -634,11 +634,13 @@ returns the host's outcome. Durability after machine failure is the kernel
 and filesystem's contract and is not tested by Ken.
 
 Every FsHandle descriptor is created with close-on-exec, and no Ken operation
-clears that flag or duplicates a descriptor. Inheritance into a child is decided
-only by the spawn plan (§1.11), which starts the child with exactly {0, 1, 2};
-the plan's closefrom step and the per-descriptor flag are independent, as for
-sockets (§1.13). The host ABI has no descriptor-inheritance query, inheritance
-setter or duplication operation.
+clears that flag. Only `FsOpenStandardStream` (§1.18) duplicates a descriptor:
+it makes a new FsHandle from one of the program's own standard streams.
+Inheritance into a child is decided only by the spawn plan (§1.11), which
+starts the child with exactly {0, 1, 2}; the plan's closefrom step and the
+per-descriptor flag are independent, as for sockets (§1.13).
+The host ABI has no descriptor-inheritance query, inheritance setter or
+operation that duplicates any other descriptor.
 
 Derived `readAt` admits a raw `BufferWindow` in this exact order:
 
@@ -3933,8 +3935,10 @@ program's FS authority: `ANone` suffices. The handle has no originating
 grant, so revoking an FS grant does not end it. There is no write or
 directory-enumeration right. An otherwise valid `writeAt` on held standard
 input or `readAt` on held standard output or error returns
-`ResourceError.RightNotHeld`. A writable mapping is not allowed. Read-only
-mapping uses the ordinary read right (§1.9) without adding a grant.
+`ResourceError.RightNotHeld`. A file-backed mapping of held standard input
+needs only the read right, for both protections of §1.9. A
+`MappingProt.ReadWrite` mapping is private, so a write to it does not reach
+the file. The mapping has no originating grant either.
 
 `resourceMetadata` describes the held object at the time of each call,
 including its current size, device and inode where supplied by the existing
