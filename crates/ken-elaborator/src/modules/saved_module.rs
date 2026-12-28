@@ -10,8 +10,17 @@
 //! what a program means. So a file is only for the executable and the user that
 //! wrote it. It is not the compiled interface of `63-supply-chain.md` §2, which
 //! comes from someone else.
+//!
+//! A run can leave out the declarations that its program does not need. They
+//! keep their numbers and their entries in the tables, and the kernel notes when
+//! it is asked about one (`GlobalEnv::leave_out`).
 
+mod needed;
+mod sources;
+
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use ken_kernel::check::{admit_bodies, declare_checked_string_literal};
 use ken_kernel::{
@@ -34,17 +43,35 @@ use crate::resolve::RType;
 use crate::saved_export::{closed_in, collect_heads, literal_octets, telescopes_closed, uses};
 use crate::{ElabEnv, NumericLitVal};
 
+pub(super) use needed::Needed;
+pub use sources::{check_with_saved_modules, ModuleKey, Program, SavedRun, Sources, Way};
+
 /// The saved modules of one run, kept in memory by their dotted path.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct SavedModules {
     pub files: BTreeMap<String, Vec<u8>>,
+    /// The sources that the files belong to. A run without them reads its modules
+    /// itself.
+    pub(super) sources: Option<Arc<Sources>>,
+    /// What to admit of the files. Without it, all of them.
+    pub(super) needed: Option<Needed>,
+    /// How many declarations and literals were left out.
+    pub left_out: usize,
     /// The modules that were loaded from a file, in order.
     pub loaded: Vec<String>,
-    /// The modules whose file was refused, with the reason. They were checked
-    /// from source.
+    /// The module whose file was refused, with the reason. The run ends there,
+    /// and `check_with_saved_modules` repeats it from source.
     pub refused: Vec<(String, String)>,
     /// The modules that have no saved form, with the reason.
     pub unsaved: Vec<(String, String)>,
+}
+
+impl SavedModules {
+    /// The modules that this run checked from source, in their saved form.
+    pub fn made_now(&self) -> impl Iterator<Item = (&String, &Vec<u8>)> {
+        let files = self.files.iter();
+        files.filter(|(module, _)| !self.loaded.contains(module))
+    }
 }
 
 /// What the tables that are keyed by a name got from the module that is being
@@ -90,7 +117,11 @@ pub(super) struct Unit {
 enum Step {
     /// Numbers without a declaration.
     Skip(u32),
-    Data(InductiveSpec),
+    /// A data type, and how many numbers the kernel gives to it.
+    Data {
+        spec: InductiveSpec,
+        numbers: u32,
+    },
     Postulate {
         label: String,
         level_params: Vec<LevelVar>,
@@ -111,12 +142,35 @@ enum Step {
 
 octets_enum!(Step {
     0 Skip(a),
-    1 Data(a),
+    1 Data { spec, numbers },
     2 Postulate { label, level_params, ty },
     3 Literal { ty, value },
     4 Stage { level_params, ty },
     5 Bodies(a),
 });
+
+/// The steps of a module in order. A reader also gets the declarations that each
+/// step mentions, so that nothing has to go through the terms for them.
+#[derive(Default)]
+struct Steps {
+    steps: Vec<Step>,
+    mentioned: Vec<Vec<GlobalId>>,
+}
+
+impl Octets for Steps {
+    fn put(&self, out: &mut Out<'_>) {
+        self.steps.put(out);
+    }
+    fn get(from: &mut In<'_>) -> Result<Self, String> {
+        let mut read = Self::default();
+        for _ in 0..from.count()? {
+            from.read.clear();
+            read.steps.push(Step::get(from)?);
+            read.mentioned.push(std::mem::take(&mut from.read));
+        }
+        Ok(read)
+    }
+}
 
 octets_enum!(MintedSpelling {
     0 Dictionary { class, head },
@@ -149,7 +203,7 @@ octets_struct!(ExportProvenance {
 });
 
 struct File {
-    steps: Vec<Step>,
+    steps: Steps,
     uses: Vec<InstanceResolution>,
     results: Vec<ElabResult>,
 
@@ -379,7 +433,8 @@ fn steps(elab: &ElabEnv, own: (u32, u32)) -> Result<Vec<Step>, String> {
                     level: family.level.clone(),
                     constructors: constructors.collect(),
                 };
-                (Step::Data(spec), numbers_of_data(elab, id))
+                let numbers = numbers_of_data(elab, id);
+                (Step::Data { spec, numbers }, numbers)
             }
             Decl::Opaque {
                 name,
@@ -549,7 +604,10 @@ impl File {
         });
 
         Ok(Self {
-            steps: steps(elab, own)?,
+            steps: Steps {
+                steps: steps(elab, own)?,
+                mentioned: Vec::new(),
+            },
             uses: elab.resolution_provenance[start.uses..].to_vec(),
             results: state
                 .loaded_unit_results
@@ -607,14 +665,29 @@ impl File {
 
 // --- loader -----------------------------------------------------------------
 
-/// Load `module` from `octets`. A refusal leaves `elab` as it was, and the
-/// module is then checked from source.
+/// Which declarations of a file the kernel is given.
+#[derive(Clone, Copy)]
+struct Admitted<'n> {
+    first: u32,
+    /// By the distance from `first`. Without it, all of them.
+    needed: Option<&'n HashSet<u32>>,
+}
+
+impl Admitted<'_> {
+    fn has(&self, id: GlobalId) -> bool {
+        self.needed
+            .is_none_or(|needed| needed.contains(&id.0.wrapping_sub(self.first)))
+    }
+}
+
+/// Load `module` from `octets`. A refusal leaves the declarations as they were.
 pub(super) fn load(
     elab: &mut ElabEnv,
     module: &str,
     imports: &[String],
     octets: &[u8],
-) -> Result<Unit, String> {
+    needed: Option<&HashSet<u32>>,
+) -> Result<(Unit, usize), String> {
     let first = elab.env.next_global_id().0;
     let mut numbers = Numbers {
         prelude: elab.module_state.prelude_numbers,
@@ -646,10 +719,17 @@ pub(super) fn load(
 
     let mark = env_mark(&elab.env);
     let mut literals = HashMap::new();
-    let admitted = admit(elab, &file.steps, numbers.own.1, &mut literals)
-        .and_then(|()| Checked::of(elab, &file, numbers.own));
-    match admitted {
-        Ok(checked) => Ok(file.install(elab, literals, checked)),
+    let admitted = Admitted { first, needed };
+    let checked = admit(
+        elab,
+        &file.steps.steps,
+        numbers.own.1,
+        admitted,
+        &mut literals,
+    )
+    .and_then(|left_out| Ok((Checked::of(elab, &file, numbers.own, admitted)?, left_out)));
+    match checked {
+        Ok((checked, left_out)) => Ok((file.install(elab, literals, checked), left_out)),
         Err(reason) => match rollback_to_mark(&mut elab.env, mark) {
             Ok(_) => Err(reason),
             Err(error) => unreachable!("the mark was made above: {error}"),
@@ -657,35 +737,61 @@ pub(super) fn load(
     }
 }
 
-/// The kernel admits every declaration. It must be given well-formed terms
-/// (`18-judgments.md` §4.2). A literal may only have a type at which the
-/// elaborator makes literals.
+/// The kernel admits each declaration that is not left out. It must be given
+/// well-formed terms (`18-judgments.md` §4.2). A literal may only have a type at
+/// which the elaborator makes literals. The answer is how many were left out.
 fn admit(
     elab: &mut ElabEnv,
     steps: &[Step],
     end: u32,
+    admitted: Admitted<'_>,
     literals: &mut HashMap<GlobalId, NumericLitVal>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     let refused = |error: ken_kernel::KernelError| format!("the kernel refuses it: {error}");
     let closed = |term: &Term| closed_in(&Context::new(), term).map_err(refused);
     // The definitions of this module that have a type and no body yet.
     let mut open: BTreeSet<GlobalId> = BTreeSet::new();
+    let mut left_out = 0;
     for step in steps {
+        let next = elab.env.next_global_id();
+        if !admitted.has(next) {
+            let numbers = match step {
+                Step::Data { numbers, .. } => *numbers,
+                Step::Postulate { .. } | Step::Stage { .. } => 1,
+                Step::Literal { value, .. } => {
+                    // The table of the literals has them all, like every table.
+                    literals.insert(next, value.clone());
+                    1
+                }
+                Step::Skip(_) | Step::Bodies(_) => 0,
+            };
+            if numbers > end.saturating_sub(next.0) {
+                return Err("a data type has more numbers than there are".into());
+            }
+            if numbers > 0 {
+                elab.env.leave_out(numbers);
+                left_out += 1;
+                continue;
+            }
+        }
         match step {
             Step::Skip(count) => {
-                if *count > end.saturating_sub(elab.env.next_global_id().0) {
+                if *count > end.saturating_sub(next.0) {
                     return Err("more numbers are left out than there are".into());
                 }
                 for _ in 0..*count {
                     elab.env.fresh_id();
                 }
             }
-            Step::Data(spec) => {
+            Step::Data { spec, numbers } => {
                 let constructors = spec.constructors.iter();
                 let constructors = constructors.map(|c| (&c.args[..], &c.target_indices[..]));
                 telescopes_closed(&spec.params, &spec.indices, constructors).map_err(refused)?;
                 declare_inductive_try(&mut elab.env, |_| Ok::<_, String>(spec.clone()))
                     .map_err(refused)??;
+                if elab.env.next_global_id().0 != next.0.saturating_add(*numbers) {
+                    return Err(format!("{next:?} has another count of numbers"));
+                }
             }
             Step::Postulate {
                 label,
@@ -729,13 +835,21 @@ fn admit(
                 open.extend(staged.ids().iter().copied());
             }
             Step::Bodies(group) => {
-                for (id, body) in group {
+                let kept = |id: &GlobalId| *id >= next || admitted.has(*id);
+                let left_out = group.iter().any(|(id, _)| !kept(id));
+                let group: Cow<'_, [_]> = match left_out {
+                    true => group.iter().filter(|(id, _)| kept(id)).cloned().collect(),
+                    false => group.into(),
+                };
+                for (id, body) in &*group {
                     if !open.remove(id) {
                         return Err(format!("{id:?} has a body before it has a type"));
                     }
                     closed(body)?;
                 }
-                admit_bodies(&mut elab.env, group).map_err(refused)?;
+                if !group.is_empty() {
+                    admit_bodies(&mut elab.env, &group).map_err(refused)?;
+                }
             }
         }
     }
@@ -745,7 +859,7 @@ fn admit(
     if let Some(id) = open.first() {
         return Err(format!("{id:?} has a type and no body"));
     }
-    Ok(())
+    Ok(left_out)
 }
 
 /// What the loader reads off the admitted declarations and not off the file.
@@ -758,7 +872,12 @@ struct Checked {
 impl Checked {
     /// Compare the tables with the declarations as far as these say something.
     /// Nothing is written before all of it holds.
-    fn of(elab: &ElabEnv, file: &File, own: (u32, u32)) -> Result<Self, String> {
+    fn of(
+        elab: &ElabEnv,
+        file: &File,
+        own: (u32, u32),
+        admitted: Admitted<'_>,
+    ) -> Result<Self, String> {
         for name in file.names.keys() {
             if elab.globals.contains_key(name) {
                 return Err(format!("{name} is already declared"));
@@ -777,7 +896,9 @@ impl Checked {
                 return Err(format!("the assumption {id:?} belongs to no result"));
             }
         }
-        for (family, members) in &file.constructors {
+        // There is nothing to compare for a type that was left out.
+        let constructors = file.constructors.iter();
+        for (family, members) in constructors.filter(|(family, _)| admitted.has(**family)) {
             let made = elab.env.inductive(*family);
             let made: HashSet<GlobalId> = made
                 .into_iter()

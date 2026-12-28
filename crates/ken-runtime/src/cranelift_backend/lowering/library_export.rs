@@ -91,35 +91,79 @@ impl Lowering<'_> {
                 arguments,
                 at + CARRIER_WORD1,
             );
-            inputs.push(LoweringOperand::Specialized(match scalar {
-                LibraryScalar::Int => {
-                    Self::require_one_of_i64(
-                        builder,
-                        word0,
-                        &[
-                            crate::NATIVE_INT_SMALL_TAG_V1 as i64,
-                            crate::NATIVE_INT_BIG_TAG_V1 as i64,
-                        ],
-                    );
-                    self.lowered_from_scalar_pair(
-                        ScalarMergeKind::Int,
-                        NativeScalarPairV1 {
-                            tag: word0,
-                            payload: word1,
-                        },
-                    )
-                }
-                LibraryScalar::Bool => {
-                    Self::require_one_of_i64(builder, word0, &[0, 1]);
-                    Self::require_i64(builder, word1, 0);
-                    Lowered::Bool {
-                        value: word0,
-                        known: None,
-                    }
-                }
-            }));
+            inputs.push(LoweringOperand::Specialized(
+                self.checked_carrier(builder, word0, word1, *scalar),
+            ));
         }
         Ok(inputs)
+    }
+
+    /// The value of a carrier that code of another object wrote. A form that the
+    /// contract does not know traps.
+    pub(super) fn checked_carrier(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        word0: Value,
+        word1: Value,
+        scalar: LibraryScalar,
+    ) -> Lowered {
+        match scalar {
+            LibraryScalar::Int => {
+                Self::require_one_of_i64(
+                    builder,
+                    word0,
+                    &[
+                        crate::NATIVE_INT_SMALL_TAG_V1 as i64,
+                        crate::NATIVE_INT_BIG_TAG_V1 as i64,
+                    ],
+                );
+                self.lowered_from_scalar_pair(
+                    ScalarMergeKind::Int,
+                    NativeScalarPairV1 {
+                        tag: word0,
+                        payload: word1,
+                    },
+                )
+            }
+            LibraryScalar::Bool => {
+                Self::require_one_of_i64(builder, word0, &[0, 1]);
+                Self::require_i64(builder, word1, 0);
+                Lowered::Bool {
+                    value: word0,
+                    known: None,
+                }
+            }
+        }
+    }
+
+    /// The carrier of a boundary word that holds a `scalar`.
+    pub(super) fn carrier_of_word(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        word: CarriedBoundaryWord,
+        scalar: LibraryScalar,
+    ) -> Result<[Value; 2], CraneliftBackendError> {
+        Ok(match scalar {
+            LibraryScalar::Int => {
+                let Lowered::Int { value, known } =
+                    self.decode_carried_int_operand(builder, word)?
+                else {
+                    return Err(backend_module(
+                        LoweringCause::PlannerInvariant,
+                        "a decoded Int is not an Int".to_string(),
+                    ));
+                };
+                [self.native_int_tag(builder, value, known)?, value]
+            }
+            LibraryScalar::Bool => {
+                let tag = builder
+                    .ins()
+                    .band_imm(word.word, crate::boundary_value::BOUNDARY_TAG_MASK as i64);
+                Self::require_i64(builder, tag, BoundaryTag::ImmediateBool as i64);
+                let value = self.emit_carrier_scalar(builder, word)?;
+                [value, builder.ins().iconst(types::I64, 0)]
+            }
+        })
     }
 
     /// No path returns status 0 without both stores.
@@ -130,27 +174,7 @@ impl Lowering<'_> {
         scalar: LibraryScalar,
         target: Value,
     ) -> Result<(), CraneliftBackendError> {
-        let (word0, word1) = match scalar {
-            LibraryScalar::Int => {
-                let Lowered::Int { value, known } =
-                    self.decode_carried_int_operand(builder, word)?
-                else {
-                    return Err(backend_module(
-                        LoweringCause::PlannerInvariant,
-                        "a decoded Int answer is not an Int".to_string(),
-                    ));
-                };
-                (self.native_int_tag(builder, value, known)?, value)
-            }
-            LibraryScalar::Bool => {
-                let tag = builder
-                    .ins()
-                    .band_imm(word.word, crate::boundary_value::BOUNDARY_TAG_MASK as i64);
-                Self::require_i64(builder, tag, BoundaryTag::ImmediateBool as i64);
-                let value = self.emit_carrier_scalar(builder, word)?;
-                (value, builder.ins().iconst(types::I64, 0))
-            }
-        };
+        let [word0, word1] = self.carrier_of_word(builder, word, scalar)?;
         builder.ins().store(MemFlags::trusted(), word0, target, 0);
         builder
             .ins()

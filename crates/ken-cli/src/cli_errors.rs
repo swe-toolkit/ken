@@ -18,6 +18,8 @@ pub(crate) enum CliError {
     NativeBuildInvalidResourceProfile(String),
     NativeBuildSourceRead(PathBuf, io::Error),
     NativeBuildMissingExport,
+    NativeBuildImportLibrary,
+    NativeBuildLibraryWithImport,
     FmtPathNotUtf8(OsString),
     FmtUnknownOption(String),
     FmtMissingPaths,
@@ -33,6 +35,7 @@ pub(crate) enum CliError {
     ElaborationWorkerStackOverflow,
     ResolutionReportCreate(io::Error),
     ResolutionReportWrite(io::Error),
+    CheckModuleCache(OsString),
 }
 
 ken_diagnostic::define_error_codes! {
@@ -64,6 +67,9 @@ ken_diagnostic::define_error_codes! {
     Self::ResolutionReportCreate(..) => ("C0024", "cli.resolution_report_create"),
     Self::ResolutionReportWrite(..) => ("C0025", "cli.resolution_report_write"),
     Self::NativeBuildMissingExport [] => ("C0026", "cli.native_build_missing_export"),
+    Self::NativeBuildImportLibrary [] => ("C0027", "cli.native_build_import_library"),
+    Self::NativeBuildLibraryWithImport [] => ("C0028", "cli.native_build_library_with_import"),
+    Self::CheckModuleCache(..) => ("C0029", "cli.check_module_cache"),
     ;
 }
 
@@ -102,6 +108,15 @@ impl fmt::Display for CliError {
             Self::NativeBuildMissingExport => {
                 write!(f, "ken native-build --library: missing <export> argument")
             }
+            Self::NativeBuildImportLibrary => write!(
+                f,
+                "ken native-build --import-library: expected a companion file and the 64 \
+                 hexadecimal digits of its companion_hash"
+            ),
+            Self::NativeBuildLibraryWithImport => write!(
+                f,
+                "ken native-build --library: a library cannot import another library"
+            ),
             Self::NativeBuildSourceRead(path, error) => {
                 write!(
                     f,
@@ -148,6 +163,10 @@ impl fmt::Display for CliError {
             Self::ResolutionReportWrite(error) => {
                 write!(f, "ken: cannot write resolution report: {error}")
             }
+            Self::CheckModuleCache(value) => write!(
+                f,
+                "ken check: KEN_MODULE_CACHE is {value:?}; it must be 'off' or an absolute path"
+            ),
         }
     }
 }

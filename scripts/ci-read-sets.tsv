@@ -97,6 +97,7 @@ crates/ken-cli/tests/ken_check_mode.rs	catalog/packages/	ken-cli::ken_check_mode
 crates/ken-cli/tests/ken_check_mode.rs	catalog/packages/Core/Logic/Transport.ken.md	ken-cli::ken_check_mode
 crates/ken-cli/tests/ken_fmt.rs	catalog/packages/	ken-cli::ken_fmt
 crates/ken-cli/tests/ken_md_literate_cli.rs	catalog/packages/	ken-cli::ken_md_literate_cli
+crates/ken-cli/tests/lang_check_saved_modules.rs	catalog/packages/	-
 crates/ken-cli/tests/lang_checked_ih_body_view_cause.rs	catalog/packages/	ken-cli::lang_checked_ih_body_view_cause
 crates/ken-cli/tests/lang_cli_resolution_report.rs	catalog/packages/	ken-cli::lang_cli_resolution_report
 crates/ken-cli/tests/lang_effect_row_cell_scrutinee_carried_row.rs	catalog/packages/	ken-cli::lang_effect_row_cell_scrutinee_carried_row

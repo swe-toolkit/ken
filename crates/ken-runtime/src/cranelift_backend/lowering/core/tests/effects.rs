@@ -170,6 +170,7 @@ fn run_checked_bounded_nat_fixture(
             ownerless_boundary_arena: false,
             native_int_arena: None,
             boundary_arena: None,
+            library_calls: Default::default(),
             native_int_binop: None,
             native_int_compare: None,
             native_int_intern: None,

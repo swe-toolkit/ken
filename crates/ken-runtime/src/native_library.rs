@@ -11,7 +11,9 @@ use object::read::archive::ArchiveFile;
 use object::{Object, ObjectSection, ObjectSymbol, SectionFlags, SymbolKind};
 
 use crate::object_linker_packaging::{packaging_error, packaging_error_with_cause};
-use crate::{ObjectLinkerPackagingError, ObjectLinkerPackagingStage, RuntimeProgram};
+use crate::{
+    LibraryExportShape, ObjectLinkerPackagingError, ObjectLinkerPackagingStage, RuntimeProgram,
+};
 
 /// The calling convention of section 4 with the import set below.
 pub const LIBRARY_ABI_PROFILE_ID: &str = "ken-library-static-v0";
@@ -29,30 +31,6 @@ pub const LIBRARY_IMPORT_SET: [&str; 8] = [
     "ken_text_v1_nfc",
     "malloc",
 ];
-
-/// The types that cross the boundary of a library.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LibraryScalar {
-    Int,
-    Bool,
-}
-
-impl LibraryScalar {
-    /// The type's spelling in the contract's encodings.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Int => "Int",
-            Self::Bool => "Bool",
-        }
-    }
-}
-
-/// `arguments` is not empty: the driver refuses a constant.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LibraryExportShape {
-    pub arguments: Vec<LibraryScalar>,
-    pub result: LibraryScalar,
-}
 
 /// The object of one export. `target` is its declaration in `program`,
 /// `native_name` the object's only Global symbol.

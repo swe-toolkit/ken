@@ -1,13 +1,14 @@
-//! RT-NATIVE-LIBRARY-EMIT and RT-NATIVE-LIBRARY-SAVED-EXPORTS: `ken native-build
-//! --library` makes a static library that another program links and calls, with the
-//! files from which that program's kernel can check each export again.
+//! RT-NATIVE-LIBRARY-EMIT, RT-NATIVE-LIBRARY-SAVED-EXPORTS and
+//! RT-NATIVE-LIBRARY-FUNCTION-ARGUMENT-IN-A-RECURSION: `ken native-build --library`
+//! makes a static library that another program links and calls, with the files from
+//! which that program's kernel can check each export again.
 //!
 //! **Source.** `spec/40-runtime/49-library-artifact-contract.md` sections 2 to 5 for
 //! the companion, the native name, the carriers and the archive,
 //! `spec/40-runtime/46-checked-core-package.md` section 1.3 for the saved exports, and
 //! `docs/program/issues/RT-NATIVE-LIBRARY-EMIT.md` for the exported function and its
 //! numbers. The consumer's half of `conformance/runtime/seed-native-library-contract.md`
-//! is not here: no Ken program imports a library yet.
+//! is in `rt_native_library_import.rs`.
 //!
 //! **Promise classes.** The octets of the companion and of the preimage of a name are
 //! a normative compatibility vector of the contract, so this file writes them out
@@ -125,10 +126,15 @@ impl Library {
         for export in &library.companion().exports {
             paths.push(library.path(&format!("small.{}.kenexport", export.name())));
         }
-        assert!(files
-            .lines()
-            .map(Path::new)
-            .eq(paths.iter().map(PathBuf::as_path)));
+        let octets = std::fs::read(library.path("small.kenlib")).unwrap();
+        let hash = Sha256::digest(&octets[..octets.len() - 32]);
+        let hash = hash.iter().map(|octet| format!("{octet:02x}"));
+        let mut lines = paths
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect::<Vec<_>>();
+        lines.push(format!("companion_hash {}", hash.collect::<String>()));
+        assert!(files.lines().eq(&lines), "{files}");
         library
     }
 
@@ -758,6 +764,135 @@ fn a_division_by_zero_in_an_export_traps() {
     let answers = library.answers(&["quotient s7 s0", "quotient s7 s2"].map(String::from));
     assert_eq!(answers[0], Answer::Trap);
     answers[1].is_int(&number("3"));
+}
+
+/// Functions that are given a function and pass it on to themselves.
+const PASSED_ON: &str = "
+fn upto (k : Nat) (n : Int) : List Int = match k {
+  Zero ↦ Nil Int;
+  Suc less ↦ Cons Int n (upto less (add_int n (1 : Int))) }
+fn five (n : Int) : List Int = upto (Suc (Suc (Suc (Suc (Suc Zero))))) n
+fn times (k : Nat) (g : Int → Int) (x : Int) : Int = match k {
+  Zero ↦ x;
+  Suc less ↦ times less g (g x) }
+fn mapped (g : Int → Int) (l : List Int) : List Int = match l {
+  Nil ↦ Nil Int;
+  Cons x r ↦ Cons Int (g x) (mapped g r) }
+fn sum (g : Int → Int) (l : List Int) : Int = match l {
+  Nil ↦ (0 : Int);
+  Cons x r ↦ add_int (g x) (sum g r) }
+fn total (l : List Int) : Int = match l { Nil ↦ (0 : Int); Cons x r ↦ add_int x (total r) }
+fn all (p : Int → Bool) (l : List Int) : Bool = match l {
+  Nil ↦ True;
+  Cons x r ↦ match p x { True ↦ all p r; False ↦ False } }
+fn turned (k : Nat) (g : Bool → Bool) (b : Bool) : Bool = match k {
+  Zero ↦ b;
+  Suc less ↦ turned less g (g b) }
+fn grown (k : Nat) (g : Int → Int) (x : Int) : Int = match k {
+  Zero ↦ g x;
+  Suc less ↦ grown less (λy. g (add_int y (1 : Int))) x }
+";
+
+/// The answers of `f`, defined by `export` beside `PASSED_ON`, for small and large
+/// integers.
+#[track_caller]
+fn answers_of_f(export: &str) -> Vec<(BigInt, Answer)> {
+    let library = Library::new(&format!("{PASSED_ON}{export}\n"), &["f"]);
+    let given = [
+        "0",
+        "3",
+        "4",
+        "-7",
+        "36028797018963967",
+        "9223372036854775807",
+        "-100000000000000000000000000000",
+    ]
+    .map(number);
+    let answers = library.answers(
+        &given
+            .iter()
+            .map(|n| format!("f {}", carrier(n)))
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(answers.len(), given.len());
+    given.into_iter().zip(answers).collect()
+}
+
+fn sum_of_squares(n: &BigInt) -> BigInt {
+    (0..5).map(|k| (n + k) * (n + k)).sum()
+}
+
+#[test]
+fn a_recursion_applies_the_function_it_is_given() {
+    let export = "pub fn f (n : Int) : Int = times (Suc (Suc Zero)) (λx. add_int x (1 : Int)) n";
+    for (n, answer) in answers_of_f(export) {
+        answer.is_int(&(n + 2));
+    }
+}
+
+#[test]
+fn a_library_maps_a_function_over_a_list() {
+    let export = "pub fn f (n : Int) : Int = total (mapped (λx. mul_int x x) (five n))";
+    for (n, answer) in answers_of_f(export) {
+        answer.is_int(&sum_of_squares(&n));
+    }
+}
+
+#[test]
+fn a_library_folds_a_list_with_a_function() {
+    let export = "pub fn f (n : Int) : Int = sum (λx. mul_int x x) (five n)";
+    for (n, answer) in answers_of_f(export) {
+        answer.is_int(&sum_of_squares(&n));
+    }
+}
+
+#[test]
+fn a_library_tests_every_element_with_a_function() {
+    let export = "pub fn f (n : Int) : Bool = all (λx. leq_int x (7 : Int)) (five n)";
+    for (n, answer) in answers_of_f(export) {
+        assert_eq!(answer, truth(n <= 3.into()));
+    }
+}
+
+#[test]
+fn a_function_passed_to_a_recursion_keeps_what_it_captured() {
+    let export = "pub fn f (n : Int) : Int = sum (λx. mul_int x n) (five n)";
+    for (n, answer) in answers_of_f(export) {
+        answer.is_int(&(&n * (5 * &n + 10)));
+    }
+}
+
+#[test]
+fn a_recursion_applies_a_function_of_truth_values() {
+    let export = "pub fn f (b : Bool) : Bool =
+  turned (Suc (Suc (Suc Zero))) (λx. match x { True ↦ False; False ↦ True }) b";
+    let library = Library::new(&format!("{PASSED_ON}{export}\n"), &["f"]);
+    let answers = library.answers(&["f r1,0", "f r0,0"].map(String::from));
+    assert_eq!(answers, [false, true].map(truth));
+}
+
+/// The fault is in the passed function: in its first call for 0, in its second for
+/// 200. The activation goes on after it.
+#[test]
+fn a_division_by_zero_in_a_passed_function_traps() {
+    let export = "pub fn f (n : Int) : Int = times (Suc (Suc Zero)) (λx. div_int (100 : Int) x) n";
+    let library = Library::new(&format!("{PASSED_ON}{export}\n"), &["f"]);
+    let answers = library.answers(&["f s0", "f s200", "f s7"].map(String::from));
+    assert_eq!(answers[..2], [const { Answer::Trap }; 2]);
+    answers[2].is_int(&number("7"));
+}
+
+/// Here `grown` is given one of two functions, and a label says at run time which
+/// one it is. This is the control of the rows above, whose calls have one target
+/// each: a library could always make this choice, so the row stays green without
+/// the change that the others need.
+#[test]
+fn a_library_chooses_a_passed_function_at_run_time() {
+    let export =
+        "pub fn f (n : Int) : Int = grown (Suc (Suc (Suc Zero))) (λx. mul_int x (2 : Int)) n";
+    for (n, answer) in answers_of_f(export) {
+        answer.is_int(&(2 * (n + 3)));
+    }
 }
 
 /// The consumer owns the store, and a full one is a trap that names what is full.

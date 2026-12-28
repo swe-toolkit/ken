@@ -16,8 +16,8 @@ use std::collections::{HashMap, HashSet};
 
 use ken_kernel::subst::weaken;
 use ken_kernel::{
-    declare_inductive, declare_inductive_try, infer, level_eq, whnf, Context, CtorSpec, GlobalEnv,
-    GlobalId, InductiveSpec, KernelError, Level, Term,
+    declare_inductive, declare_inductive_try, infer, level_eq, whnf, Context, CtorSpec, Decl,
+    GlobalEnv, GlobalId, InductiveSpec, KernelError, Level, Term,
 };
 
 use crate::error::{ElabError, Span};
@@ -75,16 +75,7 @@ pub(crate) fn elab_data_decl_with_field_types(
 
     // Snapshot globals + inductive-id set BEFORE the `declare_inductive` closure borrows `env`.
     let global_info: HashMap<String, GlobalId> = globals.clone();
-    let ind_id_set: HashSet<GlobalId> = globals
-        .values()
-        .copied()
-        .filter(|&id| env.inductive(id).is_some())
-        .collect();
-    let ctor_id_set: HashSet<GlobalId> = globals
-        .values()
-        .copied()
-        .filter(|&id| env.constructor(id).is_some())
-        .collect();
+    let (ind_id_set, ctor_id_set) = types_and_constructors(env, globals);
 
     // Params: m params each of type `Type 0` (left-to-right, innermost-last in the Π-chain).
     let params: Vec<Term> = (0..m).map(|_| Term::ty(Level::Zero)).collect();
@@ -166,6 +157,28 @@ fn guard_constructor_spelling(
         }
     }
     Ok(())
+}
+
+/// The named data types and the named constructors. This goes through what is
+/// declared and does not ask about each name: most names of a program have no
+/// part in the new type, and the environment notes a question about one that was
+/// left out (`GlobalEnv::leave_out`).
+fn types_and_constructors(
+    env: &GlobalEnv,
+    globals: &HashMap<String, GlobalId>,
+) -> (HashSet<GlobalId>, HashSet<GlobalId>) {
+    let named: HashSet<GlobalId> = globals.values().copied().collect();
+    let families = env.decls().filter_map(|decl| match decl {
+        Decl::Inductive(family) => Some(family),
+        _ => None,
+    });
+    let (mut types, mut constructors) = (HashSet::new(), HashSet::new());
+    for family in families {
+        types.extend([family.id].into_iter().filter(|id| named.contains(id)));
+        let own = family.constructors.iter().map(|constructor| constructor.id);
+        constructors.extend(own.filter(|id| named.contains(id)));
+    }
+    (types, constructors)
 }
 
 fn build_legacy_inductive_spec(
@@ -257,16 +270,7 @@ pub(crate) fn elab_explicit_data_decl_with_types(
     }
 
     let global_info: HashMap<String, GlobalId> = globals.clone();
-    let ind_id_set: HashSet<GlobalId> = globals
-        .values()
-        .copied()
-        .filter(|&id| env.inductive(id).is_some())
-        .collect();
-    let ctor_id_set: HashSet<GlobalId> = globals
-        .values()
-        .copied()
-        .filter(|&id| env.constructor(id).is_some())
-        .collect();
+    let (ind_id_set, ctor_id_set) = types_and_constructors(env, globals);
 
     let param_terms = params
         .iter()

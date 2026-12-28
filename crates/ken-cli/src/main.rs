@@ -1,6 +1,8 @@
 //! The `ken` command-line driver.
 
 mod cli_errors;
+#[cfg(target_os = "linux")]
+mod module_folder;
 mod repl;
 mod resolution_report;
 #[cfg(unix)]
@@ -169,13 +171,20 @@ fn dispatch() -> i32 {
         "native-build" if positional.first().is_some_and(|arg| arg == "--library") => {
             native_build_library(&positional[1..], report)
         }
-        "native-build" => native_build_file(
-            positional.first().map(OsString::as_os_str),
-            positional.get(1).map(OsString::as_os_str),
-            positional.get(2).map(OsString::as_os_str),
-            positional.get(3).is_some(),
-            report,
-        ),
+        "native-build" => match library_imports(positional) {
+            Ok((imports, positional)) => native_build_file(
+                &imports,
+                positional.first().map(OsString::as_os_str),
+                positional.get(1).map(OsString::as_os_str),
+                positional.get(2).map(OsString::as_os_str),
+                positional.get(3).is_some(),
+                report,
+            ),
+            Err(error) => {
+                emit_cli_error(error);
+                1
+            }
+        },
         "fmt" => {
             format_files(&args[2..]);
             0
@@ -287,7 +296,48 @@ mod capacity_profile_tests {
     }
 }
 
+/// The leading `--import-library <companion> <companion_hash>` of a native build, and
+/// the other arguments.
+fn library_imports(
+    mut arguments: &[OsString],
+) -> Result<(Vec<ken_elaborator::compiler_driver::LibraryImport>, &[OsString]), CliError> {
+    let mut imports = Vec::new();
+    while let Some((option, rest)) = arguments.split_first() {
+        if option == "--library" && !imports.is_empty() {
+            return Err(CliError::NativeBuildLibraryWithImport);
+        }
+        if option != "--import-library" {
+            break;
+        }
+        let [companion, hash, rest @ ..] = rest else {
+            return Err(CliError::NativeBuildImportLibrary);
+        };
+        imports.push(ken_elaborator::compiler_driver::LibraryImport {
+            companion: PathBuf::from(companion),
+            companion_hash: hash
+                .to_str()
+                .and_then(digest_of_hexadecimal)
+                .ok_or(CliError::NativeBuildImportLibrary)?,
+        });
+        arguments = rest;
+    }
+    Ok((imports, arguments))
+}
+
+fn digest_of_hexadecimal(text: &str) -> Option<[u8; 32]> {
+    let digits = text
+        .chars()
+        .map(|digit| digit.to_digit(16))
+        .collect::<Option<Vec<_>>>()?;
+    let octets = digits.chunks(2).map(|pair| match pair {
+        [high, low] => Some((high * 16 + low) as u8),
+        _ => None,
+    });
+    octets.collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
 fn native_build_file(
+    imports: &[ken_elaborator::compiler_driver::LibraryImport],
     path: Option<&OsStr>,
     output_dir: Option<&OsStr>,
     profile_path: Option<&OsStr>,
@@ -296,7 +346,7 @@ fn native_build_file(
 ) -> i32 {
     let Some(path) = path else {
         emit_cli_error(CliError::NativeBuildMissingFile);
-        eprintln!("Usage: ken native-build <file.ken> <output-dir> <resource-profile.json>");
+        eprintln!("Usage: ken native-build [--import-library <companion> <companion_hash>]... <file.ken> <output-dir> <resource-profile.json>");
         if let Some(report) = &mut report {
             report.abort();
         }
@@ -304,7 +354,7 @@ fn native_build_file(
     };
     let Some(output_dir) = output_dir else {
         emit_cli_error(CliError::NativeBuildMissingOutputDir);
-        eprintln!("Usage: ken native-build <file.ken> <output-dir> <resource-profile.json>");
+        eprintln!("Usage: ken native-build [--import-library <companion> <companion_hash>]... <file.ken> <output-dir> <resource-profile.json>");
         return 1;
     };
     let Some(profile_path) = profile_path else {
@@ -359,6 +409,7 @@ fn native_build_file(
                 let mut env = ken_elaborator::ElabEnv::new()
                     .map_err(CompilerDriverError::Elaboration)
                     .map_err(NativeProgramBuildError::Driver)?;
+                let libraries = compiler_driver::import_libraries(&mut env, imports)?;
                 env.elaborate_module_from_roots_v1(&[unit.root.clone()], &unit.entry)
                     .map_err(CompilerDriverError::Elaboration)
                     .map_err(NativeProgramBuildError::Driver)?;
@@ -368,7 +419,8 @@ fn native_build_file(
                 };
                 let source = CompilerSource::new(name, &source);
                 let carrier =
-                    ElaboratedNativeProgramV1::from_loaded_unit(env, source, &unit.entry)?;
+                    ElaboratedNativeProgramV1::from_loaded_unit(env, source, &unit.entry)?
+                        .with_libraries(libraries);
                 let preparation = compiler_driver::prepare_native_program_from_loaded_unit_v1(
                     "native-program",
                     carrier,
@@ -386,7 +438,32 @@ fn native_build_file(
         }
         ken_elaborator::modules::SourcePathKind::Isolated(root) => {
             let roots: Vec<_> = root.iter().cloned().collect();
-            if let Some(report) = &mut report {
+            if !imports.is_empty() {
+                use ken_elaborator::compiler_driver::{self, CompilerSource};
+                let name = match format {
+                    ken_cli::SourceFormat::Ken => "src/main.ken",
+                    ken_cli::SourceFormat::LiterateKen => "src/main.ken.md",
+                };
+                let source = CompilerSource::new(name, &source).with_roots(roots);
+                compiler_driver::elaborate_native_program_with_libraries(vec![source], imports)
+                    .and_then(|program| {
+                        compiler_driver::prepare_native_program_from_loaded_unit_v1(
+                            "native-program",
+                            program,
+                            report.is_some(),
+                        )
+                    })
+                    .and_then(|preparation| {
+                        if let Some(report) = &mut report {
+                            report.write(preparation.resolution_report().expect("report requested"));
+                        }
+                        compiler_driver::complete_native_program_preparation(
+                            preparation,
+                            PathBuf::from(output_dir),
+                            profile,
+                        )
+                    })
+            } else if let Some(report) = &mut report {
                 let name = match format {
                     ken_cli::SourceFormat::Ken => "src/main.ken",
                     ken_cli::SourceFormat::LiterateKen => "src/main.ken.md",
@@ -440,6 +517,9 @@ fn native_build_library(args: &[OsString], mut report: Option<resolution_report:
     };
     use ken_elaborator::modules::SourcePathKind;
 
+    if args.iter().any(|argument| argument == "--import-library") {
+        return library_usage(CliError::NativeBuildLibraryWithImport);
+    }
     let (exports, path, output_dir) = match args {
         [] => return library_usage(CliError::NativeBuildMissingFile),
         [_] => return library_usage(CliError::NativeBuildMissingOutputDir),
@@ -497,6 +577,9 @@ fn native_build_library(args: &[OsString], mut report: Option<resolution_report:
             for path in &output.saved_export_paths {
                 println!("{}", path.display());
             }
+            let hash = output.companion.companion_hash();
+            let hash = hash.map(|octet| format!("{octet:02x}")).concat();
+            println!("companion_hash {hash}");
             0
         }
         Err(error) => {
@@ -753,22 +836,10 @@ fn elaborate_cli_file(
         }
         std::process::exit(1);
     });
+    let literate = discovered.canonical.to_string_lossy().ends_with(".ken.md");
 
-    let mut elab_env = match ken_elaborator::ElabEnv::new() {
-        Ok(e) => e,
-        Err(e) => {
-            emit_coded_error(
-                e.code(),
-                format_args!("ken check: elaborator init failed: {e:?}"),
-            );
-            if let Some(report) = report.as_deref_mut() {
-                report.abort();
-            }
-            std::process::exit(1);
-        }
-    };
-
-    let results_result = match &discovered.kind {
+    // The elaboration of the program, in an environment that has the prelude.
+    let elaborate = |elab_env: &mut ken_elaborator::ElabEnv| match &discovered.kind {
         ken_elaborator::modules::SourcePathKind::CatalogUnit(unit) => {
             let roots = [unit.root.clone()];
             elab_env
@@ -780,11 +851,41 @@ fn elaborate_cli_file(
         }
         ken_elaborator::modules::SourcePathKind::Isolated(root) => {
             let roots: Vec<_> = root.iter().cloned().collect();
-            if discovered.canonical.to_string_lossy().ends_with(".ken.md") {
+            if literate {
                 elab_env.elaborate_isolated_ken_md_file_strict_v1(&roots, &src)
             } else {
                 elab_env.elaborate_isolated_file_strict_v1(&roots, &src)
             }
+        }
+    };
+    let folder = module_folder(report.is_some()).unwrap_or_else(|error| {
+        emit_cli_error(error);
+        if let Some(report) = report.as_deref_mut() {
+            report.abort();
+        }
+        std::process::exit(1);
+    });
+    let checked = match folder {
+        None => ken_elaborator::ElabEnv::new().map(|mut elab_env| {
+            let results = elaborate(&mut elab_env);
+            (elab_env, results)
+        }),
+        #[cfg(target_os = "linux")]
+        Some(path) => check_with_folder(&path, &discovered.kind, &src, literate, elaborate),
+        #[cfg(not(target_os = "linux"))]
+        Some(path) => match path {},
+    };
+    let (elab_env, results_result) = match checked {
+        Ok(checked) => checked,
+        Err(e) => {
+            emit_coded_error(
+                e.code(),
+                format_args!("ken check: elaborator init failed: {e:?}"),
+            );
+            if let Some(report) = report.as_deref_mut() {
+                report.abort();
+            }
+            std::process::exit(1);
         }
     };
 
@@ -807,6 +908,70 @@ fn elaborate_cli_file(
 
     (discovered.kind, elab_env, results)
 }
+
+/// Where saved modules are, if this run may use them. A run with a resolution
+/// report checks every module from source.
+#[cfg(target_os = "linux")]
+fn module_folder(with_report: bool) -> Result<Option<PathBuf>, CliError> {
+    let path = module_folder::chosen().map_err(CliError::CheckModuleCache)?;
+    Ok(path.filter(|_| !with_report))
+}
+
+/// Only Linux names the running executable, which names the folder.
+#[cfg(not(target_os = "linux"))]
+fn module_folder(_with_report: bool) -> Result<Option<std::convert::Infallible>, CliError> {
+    Ok(None)
+}
+
+/// Check a program with the saved modules below `path`, and save the ones that it
+/// had to check from source.
+#[cfg(target_os = "linux")]
+fn check_with_folder(
+    path: &Path,
+    kind: &ken_elaborator::modules::SourcePathKind,
+    text: &str,
+    literate: bool,
+    elaborate: impl Fn(&mut ken_elaborator::ElabEnv) -> CheckResults,
+) -> Result<(ken_elaborator::ElabEnv, CheckResults), ken_elaborator::ElabError> {
+    use ken_elaborator::modules::{self, SourcePathKind};
+    let (root, program) = match kind {
+        SourcePathKind::CatalogUnit(unit) => {
+            (Some(&unit.root), modules::Program::Unit(&unit.entry))
+        }
+        SourcePathKind::Isolated(root) => {
+            (root.as_ref(), modules::Program::Isolated { text, literate })
+        }
+    };
+    let roots: Vec<PathBuf> = root.into_iter().cloned().collect();
+    let sources = modules::Sources::read(&roots, program);
+    let keys = sources.keys();
+    // A program without imports has no use for the folder, and finding the name of
+    // this compiler takes a while.
+    let folder = Some(path).filter(|_| !keys.is_empty());
+    let folder = folder.and_then(module_folder::ModuleFolder::open);
+    let file = |key: &modules::ModuleKey| key.open(&folder.as_ref()?.read(&key.hex())?);
+    let files = keys
+        .iter()
+        .filter_map(|(module, key)| Some((module.clone(), file(key)?)))
+        .collect();
+    let run = modules::check_with_saved_modules(sources, files, elaborate)?;
+    if let Some(folder) = &folder {
+        let saved = run.elab.module_state.saved_modules.as_ref();
+        let mut written = false;
+        for (module, octets) in saved.into_iter().flat_map(|saved| saved.made_now()) {
+            if let Some(key) = keys.get(module) {
+                folder.write(&key.hex(), &key.seal(octets));
+                written = true;
+            }
+        }
+        if written {
+            folder.trim();
+        }
+    }
+    Ok((run.elab, run.results))
+}
+
+type CheckResults = Result<Vec<ken_elaborator::ElabResult>, ken_elaborator::ElabError>;
 
 /// `ken check <file>` — FR-3 (`docs/program/wp/ds-1-findings-remediation.md`):
 /// a library check-mode for pure-library catalog entries, which have no
@@ -1029,6 +1194,8 @@ fn print_help() {
     println!("                without driving IO (for pure-library entries)");
     println!("  native-build <file> <output-dir> <resource-profile.json>");
     println!("                Build the checked Program I main as a native artifact");
+    println!("    --import-library <companion> <companion_hash>, before <file>, for each");
+    println!("                library that the program calls");
     println!("  native-build --library <export>... <file> <output-dir>");
     println!("                Build pure functions as a static library for Ken programs");
     println!("  fmt [--check] <paths...>");

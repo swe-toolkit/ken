@@ -269,17 +269,29 @@ impl Named {
     }
 
     fn of(env: &ElabEnv) -> Result<Self, SavedExportError> {
+        Self::of_those(env, |_| true)
+    }
+
+    fn of_prelude(env: &ElabEnv) -> Result<Self, SavedExportError> {
+        let pre_source = &env.prelude_env.pre_source_names;
+        Self::of_those(env, |id| pre_source.contains_key(&id))
+    }
+
+    fn of_those(
+        env: &ElabEnv,
+        keep: impl Fn(GlobalId) -> bool,
+    ) -> Result<Self, SavedExportError> {
         let (symbols, _) = crate::compiler_driver::stable_symbols_for_env(SOURCE, env, false)
             .map_err(|error| SavedExportError::Names(error.to_string()))?;
         let pre_source = &env.prelude_env.pre_source_names;
         let mut named = Self::default();
-        for (id, mut symbol) in symbols {
+        for (id, mut symbol) in symbols.into_iter().filter(|(id, _)| keep(*id)) {
             if pre_source.contains_key(&id) {
                 symbol.components[0] = PRELUDE.into();
             }
             named.name(id, symbol);
         }
-        for decl in env.env.decls() {
+        for decl in env.env.decls().filter(|decl| keep(decl.id())) {
             let Decl::Primitive {
                 id,
                 ty,
@@ -756,6 +768,16 @@ fn at_end(cursor: &CanonicalCursor<'_>) -> Parsed<()> {
 }
 
 impl<'a> File<'a> {
+    /// The kind and version come first, then the digest, then all else.
+    fn expected(octets: &'a [u8], expected: [u8; 32]) -> Result<Self, SavedExportError> {
+        Self::header(&mut CanonicalCursor::new(octets))?;
+        let found = saved_export_digest(octets);
+        if found != expected {
+            return Err(SavedExportError::Digest { found });
+        }
+        Self::parse(octets)
+    }
+
     /// The first step of reading, alone, so that an unknown version is named as
     /// such whatever follows it.
     fn header(cursor: &mut CanonicalCursor<'a>) -> Result<(), SavedExportError> {
@@ -1219,12 +1241,7 @@ pub fn read_saved_export(
     octets: &[u8],
     expected: [u8; 32],
 ) -> Result<ReadExport, SavedExportError> {
-    File::header(&mut CanonicalCursor::new(octets))?;
-    let found = saved_export_digest(octets);
-    if found != expected {
-        return Err(SavedExportError::Digest { found });
-    }
-    let file = File::parse(octets)?;
+    let file = File::expected(octets, expected)?;
     let own = Named::of(prelude)?;
     for decl in prelude.env.decls() {
         if !prelude
@@ -1237,22 +1254,63 @@ pub fn read_saved_export(
             });
         }
     }
-    let mut reader = Reader {
-        env: prelude.env.clone(),
-        prelude,
-        known: Known::default(),
-        literals: BTreeMap::new(),
-        named: own,
-    };
-    reader.prelude(&file.prelude)?;
-    reader.literals(&file.literals)?;
-    for group in &file.groups {
-        reader.admit(group)?;
+    let mut reader = Reader::new(prelude, own);
+    let (root, assumptions) = reader.read(&file)?;
+    let names = reader.known.0.into_iter();
+    Ok(ReadExport {
+        root,
+        assumptions,
+        env: reader.env,
+        names: names.map(|(name, (id, _))| (name, id)).collect(),
+        literals: reader.literals,
+        named: reader.named,
+    })
+}
+
+/// The exports of one library, read into the environment of the program that calls
+/// them. The checks are those of [`read_saved_export`], but for the bare prelude:
+/// other libraries may stand in the environment already. No file can name what is
+/// theirs, because only the prelude has names here.
+///
+/// The files of one library share their names. What an earlier file declared is
+/// compared and used again.
+pub(crate) struct LibraryReader<'p>(Reader<'p>);
+
+impl<'p> LibraryReader<'p> {
+    pub(crate) fn new(env: &'p ElabEnv) -> Result<Self, SavedExportError> {
+        Ok(Self(Reader::new(env, Named::of_prelude(env)?)))
     }
-    for saved in file.groups.iter().flat_map(Group::declarations) {
-        reader.compare(saved)?;
+
+    /// The export's identity and everything assumed that it reaches. After an error
+    /// the reader is of no use.
+    pub(crate) fn read(
+        &mut self,
+        octets: &[u8],
+        expected: [u8; 32],
+    ) -> Result<(StableSymbol, GlobalId, Vec<Assumption>), SavedExportError> {
+        let file = File::expected(octets, expected)?;
+        let (root, assumptions) = self.0.read(&file)?;
+        Ok((file.root.clone(), root, assumptions))
     }
-    reader.finish(&file)
+
+    /// What `assumption` states, with the names of the file in place of numbers.
+    pub(crate) fn statement(&self, assumption: &Assumption) -> String {
+        let mut text = format!("{:?}", assumption.ty);
+        let mut heads = BTreeSet::new();
+        collect_heads(&self.0.env, &assumption.ty, &mut heads);
+        // The larger numbers first: `g12` is a part of `g123`.
+        for id in heads.iter().rev() {
+            if let Some(symbol) = self.0.named.symbols.get(id) {
+                text = text.replace(&id.to_string(), &symbol.to_string());
+            }
+        }
+        text
+    }
+
+    /// The environment with all declarations, and the values of the literals.
+    pub(crate) fn finish(self) -> (GlobalEnv, BTreeMap<GlobalId, NumericLitVal>) {
+        (self.0.env, self.0.literals)
+    }
 }
 
 /// The names given so far, and what each stands for. A term may use no other,
@@ -1304,7 +1362,44 @@ struct Reader<'p> {
     named: Named,
 }
 
-impl Reader<'_> {
+impl<'p> Reader<'p> {
+    /// `named` holds the names of the prelude.
+    fn new(prelude: &'p ElabEnv, named: Named) -> Self {
+        Self {
+            env: prelude.env.clone(),
+            prelude,
+            known: Known::default(),
+            literals: BTreeMap::new(),
+            named,
+        }
+    }
+
+    /// The root and what it assumes, after every check.
+    fn read(&mut self, file: &File<'_>) -> Result<(GlobalId, Vec<Assumption>), SavedExportError> {
+        self.prelude(&file.prelude)?;
+        self.literals(&file.literals)?;
+        for group in &file.groups {
+            // An earlier file of the same library may hold the whole group. The
+            // comparison below then shows that it is the same one. A part of it
+            // cannot stand alone.
+            let mut earlier = group.declarations().into_iter();
+            let known = |saved: &&Saved<'_>| self.known.0.contains_key(&saved.symbol);
+            match earlier.clone().find(known) {
+                None => self.admit(group)?,
+                Some(part) if !earlier.all(|saved| known(&saved)) => {
+                    return Err(SavedExportError::Compare {
+                        symbol: part.symbol.clone(),
+                    });
+                }
+                Some(_) => {}
+            }
+        }
+        for saved in file.groups.iter().flat_map(Group::declarations) {
+            self.compare(saved)?;
+        }
+        self.reached(file)
+    }
+
     fn give(&mut self, symbol: &StableSymbol, id: GlobalId, is: Use) {
         self.known.0.insert(symbol.clone(), (id, is));
         self.named.name(id, symbol.clone());
@@ -1314,8 +1409,11 @@ impl Reader<'_> {
     /// this prelude.
     fn prelude(&mut self, listed: &[(StableSymbol, &[u8])]) -> Result<(), SavedExportError> {
         let mut own: BTreeMap<StableSymbol, GlobalId> = BTreeMap::new();
+        let pre_source = &self.prelude.prelude_env.pre_source_names;
         for decl in self.prelude.env.decls() {
-            own.insert(self.named.symbol(decl.id())?.clone(), decl.id());
+            if pre_source.contains_key(&decl.id()) {
+                own.insert(self.named.symbol(decl.id())?.clone(), decl.id());
+            }
         }
         for (symbol, digest) in listed {
             let refused = || SavedExportError::Prelude {
@@ -1551,7 +1649,8 @@ impl Reader<'_> {
         }
     }
 
-    fn finish(self, file: &File<'_>) -> Result<ReadExport, SavedExportError> {
+    /// The root reaches exactly what the file lists.
+    fn reached(&self, file: &File<'_>) -> Result<(GlobalId, Vec<Assumption>), SavedExportError> {
         let root = self
             .known
             .id(&file.root)
@@ -1581,19 +1680,7 @@ impl Reader<'_> {
                 listed: listed.contains(symbol),
             });
         }
-        Ok(ReadExport {
-            root,
-            assumptions: assumptions(&self.env, &self.named, &reached)?,
-            env: self.env,
-            names: self
-                .known
-                .0
-                .into_iter()
-                .map(|(name, (id, _))| (name, id))
-                .collect(),
-            literals: self.literals,
-            named: self.named,
-        })
+        Ok((root, assumptions(&self.env, &self.named, &reached)?))
     }
 }
 

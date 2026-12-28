@@ -134,6 +134,7 @@ ken_diagnostic::define_error_codes! {
     Self::Erasure(..) => ("E0079", "native_build.erasure"),
     Self::Unavailable(..) => ("E0081", "native_build.unavailable"),
     Self::LibraryExport { .. } => ("E0092", "native_build.library_export"),
+    Self::LibraryImport { .. } => ("E0093", "native_build.library_import"),
     ;
     Self::Driver(error) => error.code(),
     Self::Packaging(error) => error.code(),

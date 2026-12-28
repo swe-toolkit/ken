@@ -13,7 +13,8 @@
 //! that makes `infer` O(1).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 
 use crate::error::{KernelError, KernelResult};
 use crate::subst::weaken;
@@ -405,6 +406,11 @@ impl Clone for EnvInstance {
     }
 }
 
+/// Set once the environment was asked about a left-out number. Clones share it,
+/// so that a trial on a clone which is then thrown away counts too.
+#[derive(Clone, Debug, Default)]
+struct AskedForLeftOut(Arc<AtomicBool>);
+
 /// Allocation history at an environment prefix boundary, used to refuse marks
 /// whose GlobalIds were removed and later reallocated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,6 +449,10 @@ pub struct GlobalEnv {
     /// constructors).
     ctor_index: HashMap<GlobalId, (usize, usize)>,
     next_id: u32,
+    /// Numbers that [`GlobalEnv::leave_out`] gave out, as ranges in order, none
+    /// next to another. No judgment reads them.
+    left_out: Vec<(u32, u32)>,
+    asked_for_left_out: AskedForLeftOut,
     /// `(host former, positive parameter, leaf sort) -> generated All family`.
     /// These entries are installed only after the complete host transaction
     /// succeeds; callers cannot mark declarations as terminal support.
@@ -521,6 +531,9 @@ impl PartialEq for GlobalEnv {
             body_refs,
             ctor_index,
             next_id,
+            left_out,
+            // What was asked is no part of what is declared.
+            asked_for_left_out: _,
             prefix_generations: _,
             next_prefix_generation: _,
             all_supports,
@@ -549,6 +562,7 @@ impl PartialEq for GlobalEnv {
             && body_refs == &other.body_refs
             && ctor_index == &other.ctor_index
             && next_id == &other.next_id
+            && left_out == &other.left_out
             && all_supports == &other.all_supports
             && terminal_supports == &other.terminal_supports
             && support_edges == &other.support_edges
@@ -716,6 +730,58 @@ impl GlobalEnv {
         id
     }
 
+    /// Give out `count` numbers for declarations that the caller knows to exist
+    /// and does not have admitted. They stay unknown here like any other number
+    /// without a declaration. But where the answer about one of them would be
+    /// "no", the environment notes that it was asked, because the answer about
+    /// the declaration itself could be another: see
+    /// [`GlobalEnv::asked_for_left_out`].
+    pub fn leave_out(&mut self, count: u32) {
+        let first = self.next_id;
+        for _ in 0..count {
+            self.fresh_id();
+        }
+        match self.left_out.last_mut() {
+            _ if count == 0 => {}
+            Some((_, end)) if *end == first => *end = self.next_id,
+            _ => self.left_out.push((first, self.next_id)),
+        }
+    }
+
+    /// Whether this environment or a clone of it answered "no" about a number
+    /// that was left out. If not, every answer so far was the one that an
+    /// environment with these declarations gives.
+    pub fn asked_for_left_out(&self) -> bool {
+        self.asked_for_left_out.0.load(Ordering::Relaxed)
+    }
+
+    /// Every function that answers "no" about `id` calls this first.
+    fn note_unknown(&self, id: GlobalId) {
+        let after = self.left_out.partition_point(|(first, _)| *first <= id.0);
+        if after > 0 && id.0 < self.left_out[after - 1].1 {
+            self.asked_for_left_out.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// `found`, or a noted "no" about `id`.
+    fn known<T>(&self, id: GlobalId, found: Option<T>) -> Option<T> {
+        if found.is_none() {
+            self.note_unknown(id);
+        }
+        found
+    }
+
+    /// Numbers from `next_id` on can be given out again, for anything.
+    fn forget_left_out_after_rewind(&mut self) {
+        while let Some((first, end)) = self.left_out.last_mut() {
+            if *first < self.next_id {
+                *end = (*end).min(self.next_id);
+                break;
+            }
+            self.left_out.pop();
+        }
+    }
+
     /// Allocation incarnation at one prefix boundary. `None` means the
     /// requested nonempty prefix is not present in this environment.
     pub(crate) fn allocation_prefix_generation_at(
@@ -779,7 +845,8 @@ impl GlobalEnv {
     }
 
     pub(crate) fn is_upgradable_opaque(&self, id: GlobalId) -> bool {
-        self.opaque_upgrade_origins.contains_key(&id)
+        self.known(id, self.opaque_upgrade_origins.get(&id))
+            .is_some()
             && matches!(self.lookup(id), Some(Decl::Opaque { .. }))
     }
 
@@ -800,12 +867,14 @@ impl GlobalEnv {
         parameter: usize,
         sort: AllSupportSort,
     ) -> Option<GlobalId> {
-        self.all_supports.get(&(host, parameter, sort)).copied()
+        let found = self.all_supports.get(&(host, parameter, sort)).copied();
+        self.known(host, found)
     }
 
     /// Fixed terminal-support children of a host declaration.
     pub fn all_supports_for(&self, host: GlobalId) -> &[GlobalId] {
-        self.support_edges.get(&host).map_or(&[], Vec::as_slice)
+        self.known(host, self.support_edges.get(&host))
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Kernel-recorded origin of a generated terminal support family.
@@ -813,16 +882,19 @@ impl GlobalEnv {
         &self,
         family: GlobalId,
     ) -> Option<(GlobalId, usize, AllSupportSort)> {
-        self.all_supports
+        let found = self
+            .all_supports
             .iter()
             .find_map(|(&(host, parameter, sort), &candidate)| {
                 (candidate == family).then_some((host, parameter, sort))
-            })
+            });
+        self.known(family, found)
     }
 
     /// Whether kernel provenance classifies an inductive as terminal support.
     pub fn is_terminal_support(&self, family: GlobalId) -> bool {
-        self.terminal_supports.contains(&family)
+        self.known(family, self.terminal_supports.get(&family))
+            .is_some()
     }
 
     pub(crate) fn register_all_supports(
@@ -840,7 +912,7 @@ impl GlobalEnv {
     }
 
     pub fn lookup(&self, id: GlobalId) -> Option<&Decl> {
-        self.by_id.get(&id).map(|&i| &self.decls[i])
+        self.known(id, self.by_id.get(&id)).map(|&i| &self.decls[i])
     }
 
     /// Remove the most-recently added declaration. Reindexes lookup maps and
@@ -867,6 +939,7 @@ impl GlobalEnv {
         // the lookup tables.
         self.next_id = self.next_id.min(decl.id().0);
         self.prefix_generations.truncate(self.next_id as usize);
+        self.forget_left_out_after_rewind();
         self.top_id = self.top_id.filter(|id| *id != decl.id());
         self.bottom_id = self.bottom_id.filter(|id| *id != decl.id());
         self.tt_id = self.tt_id.filter(|id| *id != decl.id());
@@ -952,6 +1025,7 @@ impl GlobalEnv {
         debug_assert!(self.by_id.keys().all(|id| id.0 < mark.0));
         self.next_id = mark.0;
         self.prefix_generations.truncate(mark.0 as usize);
+        self.forget_left_out_after_rewind();
     }
 
     /// The (level_params, type) of a const/former/primitive use, for `infer`.
@@ -976,13 +1050,14 @@ impl GlobalEnv {
     /// Whether `id` lies on a cycle of references between transparent bodies.
     /// This is not an SCT/admission-route flag: an acyclic group member is false.
     pub fn is_recursive_transparent(&self, id: GlobalId) -> bool {
-        self.recursive_transparent.contains(&id)
+        self.known(id, self.recursive_transparent.get(&id))
+            .is_some()
     }
 
     /// Positions witnessed by the exact SCT closure during checked admission.
     /// `None` is not an empty proof: the body was installed outside the gate.
     pub(crate) fn sct_decreasing_positions(&self, id: GlobalId) -> Option<&BTreeSet<usize>> {
-        self.sct_decreasing.get(&id)
+        self.known(id, self.sct_decreasing.get(&id))
     }
 
     pub(crate) fn install_sct_decreasing(
@@ -1116,7 +1191,7 @@ impl GlobalEnv {
     /// Indexed references from one transparent body, for checked upgrades.
     /// The index also records edges to targets that are still opaque.
     pub(crate) fn transparent_body_refs(&self, id: GlobalId) -> Option<&HashSet<GlobalId>> {
-        self.body_refs.get(&id)
+        self.known(id, self.body_refs.get(&id))
     }
 
     /// The body of a transparent definition, for δ-unfolding (`11 §4`).
@@ -1139,7 +1214,7 @@ impl GlobalEnv {
 
     /// The parent inductive and constructor index, if `id` is a constructor.
     pub fn constructor(&self, id: GlobalId) -> Option<(&InductiveDecl, usize)> {
-        let &(di, ci) = self.ctor_index.get(&id)?;
+        let &(di, ci) = self.known(id, self.ctor_index.get(&id))?;
         let decl = &self.decls[di];
         match decl {
             Decl::Inductive(ind) => Some((ind, ci)),
@@ -1199,7 +1274,7 @@ impl GlobalEnv {
     /// `None` for every unregistered primitive — the fail-safe default is
     /// unchanged.
     pub fn deceq_cert(&self, prim_ty: GlobalId) -> Option<&DecEqCert> {
-        self.deceq_certs.get(&prim_ty)
+        self.known(prim_ty, self.deceq_certs.get(&prim_ty))
     }
 
     /// Store the checked `Term::IntLit` carrier (ADR 0013 Layer 2).
@@ -1228,7 +1303,7 @@ impl GlobalEnv {
     /// The literal operation registered under `id`, if any. Lookup is by
     /// identity only.
     pub fn literal_operation(&self, id: GlobalId) -> Option<LiteralOperation> {
-        self.literal_operations.get(&id).copied()
+        self.known(id, self.literal_operations.get(&id)).copied()
     }
 
     /// Only `check::register_literal_operation` may authorize this setter.
@@ -1238,7 +1313,8 @@ impl GlobalEnv {
 
     /// The recorded truth constructor of a Bool inductive, if any.
     pub fn truth_constructor(&self, bool_ind: GlobalId) -> Option<GlobalId> {
-        self.truth_constructors.get(&bool_ind).copied()
+        self.known(bool_ind, self.truth_constructors.get(&bool_ind))
+            .copied()
     }
 
     /// Record `truth` for `bool_ind` if none is recorded. Callers check
@@ -1261,7 +1337,7 @@ impl GlobalEnv {
     /// Only a live literal primitive at the exact registered String carrier
     /// can expose one, even if a stale entry is present in the backing table.
     pub fn checked_literal(&self, id: GlobalId) -> Option<&CheckedStringLiteral> {
-        let literal = self.checked_literals.get(&id)?;
+        let literal = self.known(id, self.checked_literals.get(&id))?;
         let carrier = self.checked_string_carrier?;
         match self.lookup(id)? {
             Decl::Primitive {
@@ -1279,8 +1355,10 @@ impl GlobalEnv {
         &self,
         operation: GlobalId,
     ) -> Option<(GlobalId, GlobalId, GlobalId)> {
-        let view = self.literal_char_view.as_ref()?;
-        (view.operation == operation).then_some((view.char_type, view.nil, view.cons))
+        let view = self.literal_char_view.as_ref();
+        let view = view.filter(|view| view.operation == operation);
+        self.known(operation, view)
+            .map(|view| (view.char_type, view.nil, view.cons))
     }
 
     pub(crate) fn has_literal_char_view(&self) -> bool {
@@ -1785,5 +1863,124 @@ mod postulates_reachable_kb_tests {
             postulates_reachable(&env, &clean_projection),
             BTreeSet::from([audit])
         );
+    }
+}
+
+/// SOURCE: `docs/program/issues/LANG-CHECK-LOADS-SAVED-MODULES.md`, ruled in
+/// `evt_3q6zz7r1sjjxh`. Promise class: durable invariant.
+#[cfg(test)]
+mod left_out_tests {
+    use super::*;
+
+    type Asks = fn(&GlobalEnv, GlobalId);
+
+    /// Every function of the environment that takes a number and can answer
+    /// "no".
+    const QUESTIONS: [(&str, Asks); 15] = [
+        ("lookup", |env, id| assert!(env.lookup(id).is_none())),
+        ("constructor", |env, id| {
+            assert!(env.constructor(id).is_none())
+        }),
+        ("all_support", |env, id| {
+            assert!(env.all_support(id, 0, AllSupportSort::Type).is_none())
+        }),
+        ("all_supports_for", |env, id| {
+            assert!(env.all_supports_for(id).is_empty())
+        }),
+        ("all_support_origin", |env, id| {
+            assert!(env.all_support_origin(id).is_none())
+        }),
+        ("is_terminal_support", |env, id| {
+            assert!(!env.is_terminal_support(id))
+        }),
+        ("is_recursive_transparent", |env, id| {
+            assert!(!env.is_recursive_transparent(id))
+        }),
+        ("sct_decreasing_positions", |env, id| {
+            assert!(env.sct_decreasing_positions(id).is_none())
+        }),
+        ("transparent_body_refs", |env, id| {
+            assert!(env.transparent_body_refs(id).is_none())
+        }),
+        ("is_upgradable_opaque", |env, id| {
+            assert!(!env.is_upgradable_opaque(id))
+        }),
+        ("deceq_cert", |env, id| {
+            assert!(env.deceq_cert(id).is_none())
+        }),
+        ("literal_operation", |env, id| {
+            assert!(env.literal_operation(id).is_none())
+        }),
+        ("truth_constructor", |env, id| {
+            assert!(env.truth_constructor(id).is_none())
+        }),
+        ("checked_literal", |env, id| {
+            assert!(env.checked_literal(id).is_none())
+        }),
+        ("literal_char_view", |env, id| {
+            assert!(env.literal_char_view(id).is_none())
+        }),
+    ];
+
+    /// MEASURED: each function, asked on an environment of its own, sets the
+    /// note for a number that was left out and not for one that was only
+    /// skipped. CLAIMED: a run without the note got no "no" because of a
+    /// left-out number. THE GAP: that the list is complete was read from this
+    /// file.
+    #[test]
+    fn every_no_about_a_left_out_number_is_noted() {
+        for (name, ask) in QUESTIONS {
+            let mut env = GlobalEnv::new();
+            let skipped = env.fresh_id();
+            let left_out = env.next_global_id();
+            env.leave_out(2);
+            let after = env.fresh_id();
+            assert_eq!(after.0, left_out.0 + 2);
+            ask(&env, skipped);
+            ask(&env, after);
+            assert!(!env.asked_for_left_out(), "{name}: skipped");
+            // The answer to a clone counts for the original.
+            ask(&env.clone(), GlobalId(left_out.0 + 1));
+            assert!(env.asked_for_left_out(), "{name}: left out");
+        }
+    }
+
+    #[test]
+    fn a_number_that_is_given_out_again_is_no_longer_left_out() {
+        let mut env = GlobalEnv::new();
+        env.leave_out(1);
+        let kept = GlobalId(env.next_global_id().0 - 1);
+        let mark = crate::check::env_mark(&env);
+        env.leave_out(2);
+        crate::check::rollback_to_mark(&mut env, mark).expect("a rollback");
+        let again = env.fresh_id();
+        assert!(env.lookup(again).is_none());
+        assert!(!env.asked_for_left_out());
+        assert!(env.lookup(kept).is_none());
+        assert!(env.asked_for_left_out());
+
+        let mut env = GlobalEnv::new();
+        let ty = Term::ty(Level::zero());
+        let removed = crate::check::declare_postulate(&mut env, "a".into(), Vec::new(), ty);
+        env.leave_out(1);
+        env.remove_last();
+        assert_eq!(env.fresh_id(), removed.expect("a postulate"));
+        let next = env.fresh_id();
+        assert!(env.lookup(next).is_none());
+        assert!(!env.asked_for_left_out());
+    }
+
+    #[test]
+    fn what_was_left_out_is_part_of_the_environment_and_what_was_asked_is_not() {
+        let (mut left_out, mut skipped) = (GlobalEnv::new(), GlobalEnv::new());
+        let id = left_out.next_global_id();
+        left_out.leave_out(1);
+        skipped.fresh_id();
+        assert_ne!(left_out, skipped);
+        let mut asked = GlobalEnv::new();
+        asked.leave_out(1);
+        assert!(asked.lookup(id).is_none());
+        assert!(asked.asked_for_left_out() && !left_out.asked_for_left_out());
+        assert_eq!(left_out, asked);
     }
 }

@@ -1,0 +1,491 @@
+//! RT-NATIVE-BRACKET-ARM-BESIDE-A-STEP: one arm of a match opens a resource, the
+//! other performs a step, and the program goes on with the answer.
+//!
+//! Such a choice was kept as data. If nothing stored as data came before it, no
+//! function owned its answer, and the build was refused with
+//! "UnsupportedRouteEdge", depending only on where the program made the choice.
+//! There it is now performed where it stands (Architect `evt_7ywbvdve241v9`).
+//!
+//! Promise class: durable invariant, but for one row. The interpreter is the
+//! oracle for a native program (`spec/40-runtime/45-native-backend.md` section 4).
+//! MEASURED, in each row that calls `assert_same`: the program first gives its
+//! stated output under `ken run`; the native program then gives the same stdout,
+//! stderr and exit status for no, one and two operands, with standard output
+//! normal and full. Two of these programs are also compared by their ordered
+//! effects. CLAIMED: of a choice, exactly the chosen arm is performed, once; the
+//! other opens nothing; and a resource is released before the program goes on.
+//! THE GAP: the resource is a buffer and the step a write to the console.
+//! `a_choice_after_a_stored_step_stays_data` and the programs under `controls`
+//! were built before too.
+//!
+//! The one row is `a_pipe_closed_beside_a_buffer_is_still_refused`, a transition
+//! sentinel. It says there what it measures and what retires it.
+
+#![cfg(all(target_os = "linux", target_env = "gnu"))]
+
+use std::process::{Command, Output, Stdio};
+
+use ken_runtime::HostOpV1::{self, BufferAllocate, ConsoleWrite, ResourceRelease};
+
+const KEN: &str = env!("CARGO_BIN_EXE_ken");
+const PROFILE: &str = include_str!("fixtures/rt_native_result_join_phase/profile.json");
+const PIPE_CLOSE: &str =
+    include_str!("fixtures/rt_native_bracket_arm_beside_a_step/pipe_close_beside_a_buffer.ken");
+
+/// A program exits with 7 if its body passed, 8 if it failed.
+const PASSED: i32 = 7;
+const FAILED: i32 = 8;
+
+const PRELUDE: &str = r#"program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult,
+    withBuffer)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Said : Type = Result IOError Unit
+
+const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+fn t (text : String) : Bytes = bytes_encode text
+
+proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout text)) (λ_. next)
+
+proc checked (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout text))
+    (λdone. match done { Err _ ↦ failed; Ok _ ↦ next })
+
+proc wrote (text : Bytes) : HostIO AFull Bracket visits [FS, Console] =
+  host_bind AFull Said Bracket (host_console AFull Said (write ConsoleStream.Stdout text))
+    (λ_. host_pure AFull Bracket
+      (Ok ResourceError (ResourceBracketResult Unit Unit) (ResourceBracketOk Unit Unit MkUnit)))
+
+proc pick (args : List Bytes) : HostIO AFull Said visits [FS, Console] =
+  match args {
+    Nil ↦ host_bind AFull Bracket Said (withBuffer AFull Unit Unit (1 : Int) (λ_. passed))
+      (λ_. host_pure AFull Said (Ok IOError Unit MkUnit));
+    Cons a _ ↦ host_console AFull Said (write ConsoleStream.Stdout a)
+  }
+
+proc picked (args : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Said Body (pick args) (λseen. match seen { Ok _ ↦ passed; Err _ ↦ failed })
+
+proc picked_twice (args : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout (t "m")))
+    (λfirst. match first {
+      Err _ ↦ host_bind AFull Said Body (pick args) (λ_. failed);
+      Ok _ ↦ picked args
+    })
+
+proc finish (text : Bytes) (code : ExitCode) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Said ExitCode (host_console AFull Said (write ConsoleStream.Stdout text))
+    (λ_. host_pure AFull ExitCode code)
+"#;
+
+/// A program that runs `body`, which sees the operands as `args`, and then
+/// writes `k` if it passed, `x` if not.
+fn program(more: &str, body: &str) -> String {
+    format!(
+        r#"{PRELUDE}{more}
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  match input {{ MkProcessInput args _ _ ↦
+    host_bind AFull Body ExitCode ({body})
+      (λseen. match seen {{
+        ResourceBodyOk _ ↦ finish (t "k") (ExitCode.Failure ({PASSED} : UInt8));
+        ResourceBodyErr _ ↦ finish (t "x") (ExitCode.Failure ({FAILED} : UInt8))
+      }})
+  }}
+"#
+    )
+}
+
+/// The same, but `body` runs in a buffer, and nothing stands between the two.
+fn in_a_buffer(more: &str, body: &str) -> String {
+    format!(
+        r#"{PRELUDE}{more}
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  match input {{ MkProcessInput args _ _ ↦
+    host_bind AFull Bracket ExitCode {}
+      (λseen. match seen {{
+        Ok (ResourceBracketOk _) ↦ finish (t "k") (ExitCode.Failure ({PASSED} : UInt8));
+        Ok _ ↦ finish (t "x") (ExitCode.Failure ({FAILED} : UInt8));
+        Err _ ↦ finish (t "y") (ExitCode.Failure ({FAILED} : UInt8))
+      }})
+  }}
+"#,
+        buffer(body)
+    )
+}
+
+fn buffer(body: &str) -> String {
+    format!("(withBuffer AFull Unit Unit (8 : Int) (λ_. {body}))")
+}
+
+/// Performs `action`, which answers as a bracket does, then `next`.
+fn after(action: &str, next: &str) -> String {
+    format!("host_bind AFull Bracket Body ({action}) (λ_. {next})")
+}
+
+fn choose(none: &str, some: &str) -> String {
+    format!("match args {{ Nil ↦ {none}; Cons a rest ↦ {some} }}")
+}
+
+struct Built {
+    folder: tempfile::TempDir,
+    output: Output,
+}
+
+impl Built {
+    fn new(source: &str) -> Self {
+        // Inside the package, so that the catalog is found.
+        let folder = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        std::fs::write(folder.path().join("program.ken"), source).unwrap();
+        std::fs::write(folder.path().join("profile.json"), PROFILE).unwrap();
+        std::fs::create_dir(folder.path().join("artifact")).unwrap();
+        let output = Command::new(KEN)
+            .args(["native-build", "program.ken", "artifact", "profile.json"])
+            .current_dir(folder.path())
+            .output()
+            .unwrap();
+        Self { folder, output }
+    }
+
+    /// The path of the native program, which must have been built.
+    #[track_caller]
+    fn executable(&self) -> String {
+        assert!(self.output.status.success(), "{:?}", self.output);
+        let said = String::from_utf8(self.output.stdout.clone()).unwrap();
+        said.trim().to_string()
+    }
+
+    /// What `ken run` does with the program: see `run`.
+    fn interpret(&self, operands: &[&str], full: bool) -> (Option<i32>, String, String) {
+        let mut command = Command::new(KEN);
+        command.args(["run", "program.ken", "--"]);
+        self.run(command, operands, full)
+    }
+
+    /// The exit status, stdout and stderr of a program that gets `operands`.
+    fn run(
+        &self,
+        mut command: Command,
+        operands: &[&str],
+        full: bool,
+    ) -> (Option<i32>, String, String) {
+        let stdout = if full {
+            Stdio::from(std::fs::File::create("/dev/full").unwrap())
+        } else {
+            Stdio::piped()
+        };
+        let done = command
+            .args(operands)
+            .current_dir(self.folder.path())
+            .env_remove("RUST_MIN_STACK")
+            .stdin(Stdio::null())
+            .stdout(stdout)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+            .wait_with_output()
+            .unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (done.status.code(), text(&done.stdout), text(&done.stderr))
+    }
+}
+
+const OPERANDS: [&[&str]; 3] = [&[], &["a"], &["a", "bc"]];
+
+/// For no, one and two operands, the program passes and writes the stated text.
+/// If standard output is full, it exits with the stated status.
+#[track_caller]
+fn assert_same(source: &str, expected: [(&str, i32); 3]) {
+    let built = Built::new(source);
+    let executable = built.executable();
+    for (operands, (stdout, full)) in OPERANDS.into_iter().zip(expected) {
+        for to_full in [false, true] {
+            let interpreted = built.interpret(operands, to_full);
+            let (code, said) = if to_full {
+                (full, "")
+            } else {
+                (PASSED, stdout)
+            };
+            assert_eq!(
+                (interpreted.0, interpreted.1.as_str()),
+                (Some(code), said),
+                "{operands:?}"
+            );
+            let native = built.run(Command::new(&executable), operands, to_full);
+            assert_eq!(native, interpreted, "{operands:?}");
+        }
+    }
+}
+
+/// The build of a program is refused with `reason` and leaves no file.
+#[track_caller]
+fn assert_refused(built: &Built, reason: &str) {
+    let said = String::from_utf8_lossy(&built.output.stderr);
+    assert_eq!(built.output.status.code(), Some(1), "{said}");
+    assert!(said.contains(reason), "{said}");
+    let left = std::fs::read_dir(built.folder.path().join("artifact")).unwrap();
+    assert_eq!(left.count(), 0);
+}
+
+fn called_in_a_buffer() -> String {
+    in_a_buffer("", "picked args")
+}
+
+fn called_twice_after_a_write() -> String {
+    program("", "picked_twice args")
+}
+
+/// The choice is the first step of the buffer's body.
+#[test]
+fn a_choice_that_begins_the_body_of_a_buffer() {
+    let expected = [("k", PASSED), ("ak", FAILED), ("ak", FAILED)];
+    assert_same(&called_in_a_buffer(), expected);
+}
+
+/// The choice is made in both arms of a match on the answer of a write.
+#[test]
+fn a_choice_in_both_arms_after_a_write() {
+    let expected = [("mk", FAILED), ("mak", FAILED), ("mak", FAILED)];
+    assert_same(&called_twice_after_a_write(), expected);
+}
+
+/// The operands are taken out of the input outside the buffer, and the arm with
+/// the inner buffer goes on after it.
+#[test]
+fn a_buffer_in_one_arm_and_a_write_after_it() {
+    let none = after(&buffer(r#"say (t "m") passed"#), r#"say (t "z") passed"#);
+    let source = in_a_buffer("", &choose(&none, "say a passed"));
+    assert_same(&source, [("mzk", PASSED), ("ak", PASSED), ("ak", PASSED)]);
+}
+
+/// Each arm is the buffer itself, and a bind takes the answer of both. If the
+/// choice ended in a release that no bind takes, it would stay data.
+#[test]
+fn a_buffer_in_both_arms() {
+    let choice = choose(&buffer("passed"), &buffer("say a passed"));
+    let source = in_a_buffer("", &after(&choice, "passed"));
+    assert_same(&source, [("k", PASSED), ("ak", PASSED), ("ak", PASSED)]);
+}
+
+/// What follows tells the end of a body that passed from one that failed.
+#[test]
+fn the_answer_of_the_chosen_arm_is_read() {
+    let choice = choose(r#"wrote (t "s")"#, &buffer("failed"));
+    let body = format!(
+        r#"host_bind AFull Bracket Body ({choice})
+          (λended. match ended {{
+            Ok (ResourceBracketOk _) ↦ say (t "O") passed; Ok _ ↦ say (t "B") passed; Err _ ↦ failed
+          }})"#
+    );
+    let expected = [("sOk", PASSED), ("Bk", PASSED), ("Bk", PASSED)];
+    assert_same(&in_a_buffer("", &body), expected);
+}
+
+#[test]
+fn a_choice_with_a_nested_pattern() {
+    let opened = buffer(r#"checked (t "w") passed"#);
+    let choice = format!(
+        r#"match args {{ Nil ↦ {opened}; Cons a (Cons b _) ↦ {opened}; Cons a Nil ↦ wrote (t "s") }}"#
+    );
+    let body = after(&choice, r#"checked (t "e") passed"#);
+    let expected = [("wek", FAILED), ("sek", FAILED), ("wek", FAILED)];
+    assert_same(&in_a_buffer("", &body), expected);
+}
+
+#[test]
+fn one_such_choice_after_another() {
+    let opened = buffer(r#"checked (t "w") passed"#);
+    let stepped = r#"wrote (t "s")"#;
+    let second = after(&choose(stepped, &opened), r#"checked (t "e") passed"#);
+    let body = after(&choose(&opened, stepped), &second);
+    let expected = [("wsek", FAILED), ("swek", FAILED), ("swek", FAILED)];
+    assert_same(&in_a_buffer("", &body), expected);
+}
+
+/// An arm is itself a bind over such a choice. The inner choice is reached while
+/// the outer one is performed.
+#[test]
+fn a_choice_in_an_arm_of_a_choice() {
+    let stepped = r#"wrote (t "s")"#;
+    let opened = buffer(r#"checked (t "w") passed"#);
+    let inner = format!(
+        "host_bind AFull Bracket Bracket (match rest {{ Nil ↦ {opened}; Cons _ _ ↦ {stepped} }})
+          (λ_. {stepped})"
+    );
+    let body = after(&choose(stepped, &inner), r#"checked (t "e") passed"#);
+    let expected = [("sek", FAILED), ("wsek", FAILED), ("ssek", FAILED)];
+    assert_same(&in_a_buffer("", &body), expected);
+}
+
+/// Each turn opens a buffer and makes the choice in it. The first turn stands
+/// after a checked step of another buffer.
+#[test]
+fn a_choice_on_each_turn_of_a_recursion() {
+    let opened = after(&buffer("say a passed"), r#"say (t "z") passed"#);
+    let turn = buffer(&format!(
+        "match eq_int (bytes_length a) (1 : Int) {{ True ↦ {opened}; False ↦ say a passed }}"
+    ));
+    let more = format!(
+        "
+proc turns (list : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match list {{ Nil ↦ passed; Cons a rest ↦ {} }}
+",
+        after(&turn, "turns rest")
+    );
+    let body = r#"checked (t "1") (host_bind AFull Body Body (turns args)
+      (λended. match ended { ResourceBodyOk _ ↦ say (t "e") passed; ResourceBodyErr _ ↦ failed }))"#;
+    let expected = [("1ek", FAILED), ("1azek", FAILED), ("1azbcek", FAILED)];
+    assert_same(&in_a_buffer(&more, body), expected);
+}
+
+/// Here a step stored as data comes before the choice, so the choice stays data.
+/// Performed there, it would end the program with a trap after the inner buffer.
+/// The pure arm keeps the choice as data too, so this row turns red only if the
+/// place and the two counts are both ignored. The buffer has to be in the first
+/// arm: in the second one, the program would be right there as well.
+#[test]
+fn a_choice_after_a_stored_step_stays_data() {
+    let pure = "host_pure AFull Bracket
+      (Ok ResourceError (ResourceBracketResult Unit Unit) (ResourceBracketOk Unit Unit MkUnit))";
+    let choice = choose(&buffer(r#"say (t "i") passed"#), pure);
+    let body = format!(
+        r#"checked (t "1") ({})"#,
+        after(&choice, r#"say (t "3") passed"#)
+    );
+    let expected = [("1i3k", FAILED), ("13k", FAILED), ("13k", FAILED)];
+    assert_same(&in_a_buffer("", &body), expected);
+}
+
+/// Both lanes perform `expected`, with equal requests and answers.
+#[track_caller]
+fn assert_effects(name: &str, source: &str, operands: &[&str], expected: &[HostOpV1]) {
+    let folder = tempfile::tempdir().unwrap();
+    let roots = [std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
+    let built = ken_cli::build_native_program_with_roots(
+        source,
+        ken_cli::SourceFormat::Ken,
+        &roots,
+        name,
+        folder.path(),
+        ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+    )
+    .unwrap();
+    let native = ken_runtime::run_bound_process_effect_observation(
+        &built.artifact,
+        &ken_runtime::NativeEffectRunOptionsV1 {
+            arguments: operands.iter().map(|text| (*text).into()).collect(),
+            environment: Vec::new(),
+            cwd: folder.path().to_owned(),
+            plan_hash: built.plan_transport_hash,
+        },
+    )
+    .unwrap();
+    let interpreted = ken_cli::run_program_effect_observation(
+        source,
+        ken_cli::SourceFormat::Ken,
+        &roots,
+        &operands
+            .iter()
+            .map(|text| text.as_bytes().to_vec())
+            .collect::<Vec<_>>(),
+        &[],
+        folder.path().as_os_str().as_encoded_bytes(),
+        &mut ken_interp::PosixHost::new_at(folder.path()),
+    )
+    .unwrap();
+    let operations: Vec<_> = native
+        .effect_trace
+        .iter()
+        .map(|event| event.operation)
+        .collect();
+    assert_eq!(operations, expected);
+    assert_eq!(native.effect_trace, interpreted.effect_trace);
+    assert_eq!(native.exit_status, interpreted.exit_status);
+}
+
+/// The buffer of the chosen arm is released before the program goes on, and the
+/// arm that is not chosen opens none.
+#[test]
+fn only_the_chosen_arm_opens_its_buffer() {
+    let source = called_in_a_buffer();
+    let opened = [
+        BufferAllocate,
+        BufferAllocate,
+        ResourceRelease,
+        ResourceRelease,
+        ConsoleWrite,
+    ];
+    assert_effects("rt-beside-inner", &source, &[], &opened);
+    let stepped = [BufferAllocate, ConsoleWrite, ResourceRelease, ConsoleWrite];
+    assert_effects("rt-beside-inner-step", &source, &["a"], &stepped);
+
+    let source = called_twice_after_a_write();
+    let opened = [ConsoleWrite, BufferAllocate, ResourceRelease, ConsoleWrite];
+    assert_effects("rt-beside-twice", &source, &[], &opened);
+    assert_effects("rt-beside-twice-step", &source, &["a"], &[ConsoleWrite; 3]);
+}
+
+/// The limit of the rule: here a step that is stored as data comes before the
+/// choice, so the choice stays data, and the build is refused for another cause.
+///
+/// Promise class: transition sentinel. MEASURED: the native build refuses the
+/// program with the stated text, though `ken run` runs it to its end.
+/// With a pure answer in place of the close it is built, and both lanes end as
+/// `ken run` does with the close. CLAIMED: the choice between a buffer and the
+/// close is what native code refuses, and the program is a valid one. It stands
+/// here because its choice has the form that this file is about.
+///
+/// It is retired when a native build takes the program, whichever package does
+/// that: the row then becomes an ordinary comparison of both lanes. A refusal with
+/// another text is a change to look at, not a reason to retire it.
+#[test]
+fn a_pipe_closed_beside_a_buffer_is_still_refused() {
+    let ends = (Some(0), String::new(), String::new());
+    let refused = Built::new(PIPE_CLOSE);
+    assert_refused(
+        &refused,
+        "plain Match branches declare different recursive body units",
+    );
+    assert_eq!(refused.interpret(&[], false), ends);
+
+    let (before, after) = PIPE_CLOSE
+        .split_once("False ↦ close_pipe_read AFull pipe")
+        .unwrap();
+    let pure = "False ↦ host_pure AFull (Result ResourceError Unit) (Ok ResourceError Unit MkUnit)";
+    let control = Built::new(&format!("{before}{pure}{after}"));
+    assert_eq!(control.interpret(&[], false), ends);
+    let native = Command::new(control.executable());
+    assert_eq!(control.run(native, &[], false), ends);
+}
+
+/// The same choice where it was built before.
+mod controls {
+    use super::*;
+
+    #[test]
+    fn a_choice_at_the_top_of_main() {
+        let expected = [("k", PASSED), ("ak", FAILED), ("ak", FAILED)];
+        assert_same(&program("", "picked args"), expected);
+    }
+
+    #[test]
+    fn a_choice_after_a_step_in_a_buffer() {
+        let expected = [("mk", FAILED), ("mak", FAILED), ("mak", FAILED)];
+        assert_same(&in_a_buffer("", "picked_twice args"), expected);
+    }
+}
