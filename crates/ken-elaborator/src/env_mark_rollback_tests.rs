@@ -153,6 +153,7 @@ fn failed_operation_scrubs_elab_identity_tables_before_id_reuse() {
             class_name: "probe".into(),
             head_type: "probe".into(),
             defining_package: "probe".into(),
+            after_own_instance: false,
         });
         Err(ElabError::Internal("rollback probe".into()))
     });

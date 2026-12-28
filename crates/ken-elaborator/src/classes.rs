@@ -27,6 +27,7 @@ pub enum ClassKind {
 }
 
 /// Per-class metadata registered at declaration time.
+#[derive(Debug)]
 pub struct ClassInfo {
     /// The optional single type-parameter name (e.g. `A` in `class Eq A`).
     pub param: Option<String>,
@@ -92,6 +93,7 @@ impl ClassInfo {
 }
 
 /// Projection metadata shared by every named-field owner.
+#[derive(Debug)]
 struct ProjectionInfo {
     type_id: GlobalId,
     head_param: Option<String>,
@@ -112,6 +114,7 @@ impl ProjectionInfo {
 }
 
 /// Metadata meaningful only for class owners and instance resolution.
+#[derive(Debug)]
 struct ClassOnlyInfo {
     param_kind: Option<Term>,
     field_purities: Vec<Option<DefKeyword>>,
@@ -132,12 +135,14 @@ impl ClassOnlyInfo {
 }
 
 /// The closed owner classification stored atomically with projection facts.
+#[derive(Debug)]
 enum NamedFieldKind {
     Class(ClassOnlyInfo),
     Record,
 }
 
 /// The sole private registry entry for every named-field owner.
+#[derive(Debug)]
 struct NamedFieldInfo {
     owner_name: String,
     projection: ProjectionInfo,
@@ -154,7 +159,7 @@ pub(crate) enum InstanceHeadKey {
 }
 
 /// Per-instance metadata.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct InstanceInfo {
     /// Kernel `GlobalId` of the instance's Σ-record value.
     pub instance_id: GlobalId,
@@ -189,10 +194,13 @@ pub struct InstanceResolution {
     pub class_name: String,
     pub head_type: String,
     pub defining_package: String,
+    /// Whether the package that uses the instance had already registered one of
+    /// its own. Then the implicit single provider is no longer single.
+    pub after_own_instance: bool,
 }
 
 /// A prerequisite dictionary required by a polymorphic instance.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct InstanceConstraintInfo {
     pub class_name: String,
     pub class_id: GlobalId,
@@ -257,6 +265,40 @@ impl ClassEnv {
         });
         self.global_modules.retain(|id, _| !removed.contains(id));
         self.direct_use_instances.retain(|id| !removed.contains(id));
+    }
+
+    /// Whether the unit that is being elaborated may use this instance
+    /// (`33 §5.5.1`). `after_own_instance` is as in [`InstanceResolution`].
+    pub(crate) fn grants_direct_use(
+        &self,
+        instance_id: GlobalId,
+        defining_package: &str,
+        after_own_instance: bool,
+    ) -> bool {
+        let Some(admitted) = &self.direct_use_packages else {
+            return true;
+        };
+        let current = self.current_package.as_deref();
+        let mut others = self
+            .source_instance_packages
+            .iter()
+            .map(String::as_str)
+            .filter(|package| Some(*package) != current);
+        let sole_implicit_provider = self.implicit_single_provider
+            && !after_own_instance
+            && others.next() == Some(defining_package)
+            && others.next().is_none();
+        current == Some(defining_package)
+            || sole_implicit_provider
+            || admitted.contains(defining_package)
+            || self.direct_use_instances.contains(&instance_id)
+    }
+
+    /// Whether the package that is being elaborated has registered an instance.
+    pub(crate) fn has_own_instance(&self) -> bool {
+        self.current_package
+            .as_ref()
+            .is_some_and(|package| self.source_instance_packages.contains(package))
     }
 
     /// Enumerate every registered class through the storage-independent
@@ -363,4 +405,43 @@ impl ClassEnv {
             .get(&(class_name.to_string(), head_name.to_string()))
             .map(|i| i.instance_id)
     }
+}
+
+/// The registry by table, for the comparison of two environments.
+#[cfg(test)]
+pub(crate) fn tables(classes: &ClassEnv) -> Vec<(&'static str, Vec<String>)> {
+    let ClassEnv {
+        named_field_owners,
+        instances,
+        instances_by_id,
+        record_nil_id,
+        record_nil_val_id,
+        current_module,
+        global_modules,
+        current_package,
+        direct_use_packages,
+        direct_use_instances,
+        implicit_single_provider,
+        source_instance_packages,
+    } = classes;
+    fn sorted(rows: impl Iterator<Item = String>) -> Vec<String> {
+        let mut rows: Vec<String> = rows.collect();
+        rows.sort();
+        rows
+    }
+    vec![
+        ("classes and records", sorted(named_field_owners.iter().map(|e| format!("{e:?}")))),
+        ("instances by name", sorted(instances.iter().map(|e| format!("{e:?}")))),
+        ("instances", sorted(instances_by_id.iter().map(|e| format!("{e:?}")))),
+        ("module numbers", sorted(global_modules.iter().map(|e| format!("{e:?}")))),
+        ("packages with instances", sorted(source_instance_packages.iter().cloned())),
+        ("current module", vec![format!("{current_module}")]),
+        (
+            "state of the registry",
+            vec![format!(
+                "{record_nil_id:?} {record_nil_val_id:?} {current_package:?} \
+                 {direct_use_packages:?} {direct_use_instances:?} {implicit_single_provider}"
+            )],
+        ),
+    ]
 }
