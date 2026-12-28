@@ -5,12 +5,18 @@
 //! The program opens the file `kept` for writing, never writes to it, writes one
 //! line to each output stream, and ends with 10 if standard input was at its end
 //! or 11 if it had octets. With an argument it holds `kept` and sleeps instead.
+//!
+//! Nothing stands between a test and the program: a `timeout` or `env` that is
+//! written in Rust would open the closed streams itself, and the program would
+//! start with all three open. So each test keeps the deadline itself, and sees
+//! which program started and with which streams closed.
 #![cfg(target_os = "linux")]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -20,9 +26,10 @@ const KEPT: &str = "octets that the program never writes over\n";
 const OUTPUT: &str = "text for output\n";
 const ERRORS: &str = "text for errors\n";
 
-/// The deadlines in seconds. `timeout` ends a run that waits for ever.
+/// `timeout` ends a build that waits for ever.
 const BUILD_DEADLINE: &str = "600s";
-const RUN_DEADLINE: &str = "120s";
+/// A test ends a run that takes longer.
+const RUN_DEADLINE: Duration = Duration::from_secs(120);
 /// Until a program that holds `kept` has opened it.
 const HELD_DEADLINE: Duration = Duration::from_secs(60);
 
@@ -54,6 +61,90 @@ fn native() -> &'static Path {
     program
 }
 
+/// A library that stands before the C library in the program under test, built
+/// once. Before `main` it writes which program this is and which of the three
+/// streams are closed. Only the first program that has it does so, since a process
+/// that the program starts has it too. It refuses the open that would give the
+/// stream `REFUSED_STREAM` to `/dev/null`, if there is one.
+fn library() -> &'static Path {
+    static BUILT: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
+    let (_, library) = BUILT.get_or_init(|| {
+        let work = tempfile::tempdir().unwrap();
+        let (source, library) = (work.path().join("start.c"), work.path().join("libstart.so"));
+        std::fs::write(&source, LIBRARY).unwrap();
+        let compiled = Command::new("cc")
+            .args(["-shared", "-fPIC", "-o"])
+            .args([&library, &source])
+            .status()
+            .expect("compile the library");
+        assert!(compiled.success(), "the library did not compile");
+        (work, library)
+    });
+    library
+}
+
+const LIBRARY: &str = r#"#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+__attribute__((constructor)) static void started(void) {
+  char line[4096 + 4];
+  ssize_t length = readlink("/proc/self/exe", line, 4096);
+  if (length < 0) _exit(99);
+  line[length++] = '\n';
+  for (int stream = 0; stream < 3; stream++)
+    if (fcntl(stream, F_GETFD) == -1) line[length++] = '0' + stream;
+  int file = open(getenv("STARTED"), O_WRONLY | O_CREAT | O_EXCL, 0600);
+  if (file == -1 && errno == EEXIST) return;
+  if (file == -1 || write(file, line, length) != length || close(file)) _exit(99);
+}
+/* The caller passes a mode only with a flag that can make a file. */
+static int has_mode(int flags) {
+  return (flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE;
+}
+static int refuse(int opened) {
+  const char *stream = getenv("REFUSED_STREAM");
+  if (!stream || opened != atoi(stream)) return opened;
+  close(opened);
+  return errno = EACCES, -1;
+}
+#define REFUSING(name) int name(const char *path, int flags, ...) { \
+  int (*next)(const char *, int, ...) = dlsym(RTLD_NEXT, #name); \
+  if (!strcmp(path, "/dev/null")) return refuse(next(path, flags)); \
+  if (!has_mode(flags)) return next(path, flags); \
+  va_list rest; va_start(rest, flags); mode_t mode = va_arg(rest, mode_t); va_end(rest); \
+  return next(path, flags, mode); }
+REFUSING(open)
+REFUSING(open64)
+"#;
+
+/// A program under test. It does not outlive the test, whatever that finds.
+struct Running(Child);
+
+impl Running {
+    fn ended(mut self) -> ExitStatus {
+        let since = Instant::now();
+        loop {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                return status;
+            }
+            assert!(since.elapsed() < RUN_DEADLINE, "no end in {RUN_DEADLINE:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// A folder with `kept`, and a file for each of the standard streams.
 struct Place(tempfile::TempDir);
 
@@ -74,24 +165,39 @@ impl Place {
         std::fs::read_to_string(self.path(name)).unwrap()
     }
 
-    /// `command`, started by a shell that first closes the streams `closed`. The
-    /// shell becomes the command, which keeps its process number.
-    fn start(&self, closed: &[u8], command: &[&str], alter: impl Fn(&mut Command)) -> Child {
-        let closes: String = closed
-            .iter()
-            .map(|stream| format!(" {stream}>&-"))
-            .collect();
-        let mut shell = Command::new("sh");
-        shell
-            .args(["-c", &format!("exec \"$@\"{closes}"), "sh"])
-            .args(command)
+    /// Starts `command` with the streams `closed`.
+    fn start(&self, closed: &[u8], mut command: Command) -> Running {
+        command
             .current_dir(self.path("work"))
             .env_remove("RUST_MIN_STACK")
+            .env("LD_PRELOAD", library())
+            .env("STARTED", self.path("started"))
             .stdin(File::open(self.path("0")).unwrap())
             .stdout(File::create(self.path("1")).unwrap())
             .stderr(File::create(self.path("2")).unwrap());
-        alter(&mut shell);
-        shell.spawn().unwrap()
+        let closed = closed.to_vec();
+        // SAFETY: `close` may be called between fork and exec, and nothing in the
+        // child uses its standard streams before the program does.
+        unsafe {
+            command.pre_exec(move || {
+                for stream in &closed {
+                    if libc::close((*stream).into()) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        Running(command.spawn().unwrap())
+    }
+
+    /// The first program that `start` started was `program`, with these streams
+    /// closed and the others open.
+    fn assert_started(&self, program: &Path, closed: &[u8]) {
+        let program = std::fs::canonicalize(program).unwrap();
+        let closed: String = closed.iter().map(u8::to_string).collect();
+        let expected = format!("{}\n{closed}", program.display());
+        assert_eq!(self.text("started"), expected, "what started");
     }
 }
 
@@ -111,22 +217,23 @@ fn ways() -> impl Iterator<Item = Vec<u8>> {
 /// AC-1 and the read of AC-2.
 ///
 /// Promise class: durable invariant. MEASURED: for each of the eight ways, in both
-/// lanes, the octets of `kept`, what reached each stream that was open, and the
-/// exit code, which says what the read found. CLAIMED: console output never goes
+/// lanes, that the program started with just those streams closed, the octets of
+/// `kept`, what reached each stream that was open, and the exit code, which says
+/// what the read found. CLAIMED: console output never goes
 /// into a file that the program opened, and an open stream stays what it was. THE
 /// GAP: one program with one file; the next test looks at the numbers themselves.
 #[test]
 fn a_closed_stream_takes_no_file_of_the_program() {
     let (source, native) = (fixture(), native());
-    let interpreted = [KEN, "run", source.to_str().unwrap()];
-    for (lane, program) in [
-        ("run", &interpreted[..]),
-        ("native", &[native.to_str().unwrap()]),
-    ] {
+    for (lane, program) in [("run", Path::new(KEN)), ("native", native)] {
         for closed in ways() {
             let place = Place::new();
-            let command = [&["timeout", "--kill-after=5s", RUN_DEADLINE], program].concat();
-            let ended = place.start(&closed, &command, |_| {}).wait().unwrap();
+            let mut command = Command::new(program);
+            if lane == "run" {
+                command.arg("run").arg(&source);
+            }
+            let ended = place.start(&closed, command).ended();
+            place.assert_started(program, &closed);
             assert_eq!(
                 (
                     place.text("work/kept").as_str(),
@@ -146,16 +253,6 @@ fn a_closed_stream_takes_no_file_of_the_program() {
     }
 }
 
-/// Ends the program, whatever the test finds.
-struct Held(Child);
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 /// What each descriptor of the process stands for.
 fn descriptors(process: u32) -> BTreeMap<u32, PathBuf> {
     std::fs::read_dir(format!("/proc/{process}/fd"))
@@ -171,18 +268,20 @@ fn descriptors(process: u32) -> BTreeMap<u32, PathBuf> {
 
 /// AC-2 and AC-3.
 ///
-/// Promise class: durable invariant. MEASURED: for each of the eight ways, what the
-/// descriptors of the native program stand for while it holds `kept`. CLAIMED: a
-/// closed stream is `/dev/null`, an open one is not replaced, and beside them the
-/// program holds only its root folder and `kept`. THE GAP: it is seen once, after
-/// the start; a descriptor that was opened and closed again before does not show.
+/// Promise class: durable invariant. MEASURED: for each of the eight ways, that the
+/// native program started so, and what its descriptors stand for while it holds
+/// `kept`. CLAIMED: a closed stream is `/dev/null`, an open one is not replaced, and
+/// beside them the program holds only its root folder and `kept`. THE GAP: it is
+/// seen once, after the start; a descriptor that was opened and closed again before
+/// does not show.
 #[test]
 fn the_start_opens_the_closed_streams_and_nothing_else() {
     let null = Path::new("/dev/null");
     for closed in ways() {
         let place = Place::new();
-        let child = place.start(&closed, &[native().to_str().unwrap(), "hold"], |_| {});
-        let mut held = Held(child);
+        let mut command = Command::new(native());
+        command.arg("hold");
+        let mut held = place.start(&closed, command);
         let [work, kept] =
             ["work", "work/kept"].map(|name| std::fs::canonicalize(place.path(name)).unwrap());
         let since = Instant::now();
@@ -198,6 +297,7 @@ fn the_start_opens_the_closed_streams_and_nothing_else() {
             );
             std::thread::sleep(Duration::from_millis(5));
         };
+        place.assert_started(native(), &closed);
         for stream in 0..3u8 {
             let own = std::fs::canonicalize(place.path(&stream.to_string())).unwrap();
             let expected = if closed.contains(&stream) { null } else { &own };
@@ -218,55 +318,17 @@ fn the_start_opens_the_closed_streams_and_nothing_else() {
 }
 
 /// The host cannot open `/dev/null` for one stream: the program ends before its
-/// first effect. A library that stands before the C library refuses that name once
-/// it would get the number of the stream.
+/// first effect. The library refuses that name once it would get the number of the
+/// stream.
 ///
 /// Promise class: durable invariant. MEASURED: for each of the eight ways and each
-/// stream closed in it, the exit code, the message where standard error was open,
-/// and that nothing else was written. With no stream closed the program runs as
-/// usual under the same library. CLAIMED: no program runs with a closed stream that
-/// could not be opened, whether or not an earlier one could. THE GAP: one cause of
-/// failure, a refused open.
+/// stream closed in it, that the program started so, the exit code, the message where
+/// standard error was open, and that nothing else was written. With no stream closed
+/// the program runs as usual under the same library. CLAIMED: no program runs with a
+/// closed stream that could not be opened, whether or not an earlier one could. THE
+/// GAP: one cause of failure, a refused open.
 #[test]
 fn a_stream_that_cannot_be_opened_stops_the_start() {
-    let place = Place::new();
-    let (source, library) = (place.path("refuse.c"), place.path("librefuse.so"));
-    std::fs::write(
-        &source,
-        r#"#define _GNU_SOURCE
-#include <dlfcn.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <stdarg.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-/* The caller passes a mode only with a flag that can make a file. */
-static int has_mode(int flags) {
-  return (flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE;
-}
-static int refuse(int opened) {
-  if (opened != atoi(getenv("REFUSED_STREAM"))) return opened;
-  close(opened);
-  return errno = EACCES, -1;
-}
-#define REFUSING(name) int name(const char *path, int flags, ...) { \
-  int (*next)(const char *, int, ...) = dlsym(RTLD_NEXT, #name); \
-  if (!strcmp(path, "/dev/null")) return refuse(next(path, flags)); \
-  if (!has_mode(flags)) return next(path, flags); \
-  va_list rest; va_start(rest, flags); mode_t mode = va_arg(rest, mode_t); va_end(rest); \
-  return next(path, flags, mode); }
-REFUSING(open)
-REFUSING(open64)
-"#,
-    )
-    .unwrap();
-    let compiled = Command::new("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .args([&library, &source])
-        .status()
-        .expect("compile the refusing library");
-    assert!(compiled.success(), "the refusing library did not compile");
     let refused = "ken native: standard streams unavailable: Permission denied (os error 13)\n";
     let cells = ways().flat_map(|closed| match closed[..] {
         [] => vec![(closed, 0)],
@@ -281,19 +343,10 @@ REFUSING(open64)
             [] => (OUTPUT, ERRORS, 11),
             _ => ("", unless(closed.contains(&2), refused), 1),
         };
-        let command = [
-            "timeout",
-            "--kill-after=5s",
-            RUN_DEADLINE,
-            native().to_str().unwrap(),
-        ];
-        let ended = place
-            .start(&closed, &command, |shell| {
-                shell.env("LD_PRELOAD", &library);
-                shell.env("REFUSED_STREAM", stream.to_string());
-            })
-            .wait()
-            .unwrap();
+        let mut command = Command::new(native());
+        command.env("REFUSED_STREAM", stream.to_string());
+        let ended = place.start(&closed, command).ended();
+        place.assert_started(native(), &closed);
         assert_eq!(
             (
                 place.text("1").as_str(),
