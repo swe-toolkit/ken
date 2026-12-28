@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND
 title: "Ordinary code is refused natively: a call that chooses between two writes, followed by a choice on its answer, inside a function that main binds"
-status: ready
+status: active
 owner: verify
 size: M
 tier: T1
