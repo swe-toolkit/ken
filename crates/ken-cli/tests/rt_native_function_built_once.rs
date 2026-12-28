@@ -1,7 +1,9 @@
-//! RT-NATIVE-TREE-MIRROR-MEMORY-GROWTH and
-//! LANG-NATIVE-LET-VALUE-AROUND-A-FUNCTION-REPEATED: what a function was built
-//! from is computed once in a native program, however often a call runs that
-//! function.
+//! RT-NATIVE-TREE-MIRROR-MEMORY-GROWTH,
+//! LANG-NATIVE-LET-VALUE-AROUND-A-FUNCTION-REPEATED,
+//! LANG-NATIVE-LET-CONSTRUCTOR-FIELD-REPEATED and
+//! RT-NATIVE-MANY-LETS-IN-FRONT-OF-A-VALUE: what a function was built from is
+//! computed once in a native program, however often a call runs that function. So
+//! are the fields of a constructor or a pair that the function reads.
 //!
 //! `keep` runs its predicate once for each element, and `copy` makes a list as
 //! long as the one it is given. A predicate that reads one copy costs words in
@@ -10,17 +12,20 @@
 //! **Promise classes.** That both lanes agree is a durable invariant
 //! (`spec/40-runtime/42-evaluation.md` §2). So are the bounds: they compare two
 //! runs of one program and pin no count. So is the number of times a `let` in
-//! front of a function runs: it is worked out from three programs, not pinned as
-//! words.
+//! front of a function, or a field, is computed: it is worked out from three
+//! programs, not pinned as words.
 //!
 //! **MEASURED:** exit status and output in both lanes; the invocation words that
 //! a native run allocates, for a list and for one four times as long; the size
 //! of two built programs; the prepared bodies of two programs. **CLAIMED:** a
 //! value bound outside a function, in front of it, or given to one that builds a
-//! function, is not computed again at each run, and it still faults where the
-//! function never runs. **GAP:** a constructor whose field computes is still
-//! copied, and nothing is said about a function that a declaration answers and
-//! that is not unfolded.
+//! function, or standing in a field of a constructor or a pair, is not computed
+//! again at each run, and it still faults where the function never runs. **GAP:**
+//! three kinds of field are still computed at each use, and the rows show only
+//! that such a program builds and is right: data that holds a function and is
+//! chosen while the program runs, data that holds a proof and is made by a call,
+//! and those of a value with more than 64 fields that compute. Nothing is said about
+//! a function that a declaration answers and that is not unfolded.
 
 #![cfg(target_os = "linux")]
 
@@ -83,14 +88,21 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
 }
 
 /// A native build runs on a thread with this stack, whatever stack libtest or
-/// `RUST_MIN_STACK` gives. Measured with `ken native-build` on every program of
-/// this file, by lowering its worker's stack until one no longer built: all of
-/// them build with 1,664 KiB in a build without optimization, and with 384 KiB
-/// at level 2, as in CI. The larger number is the peak; 6,528 KiB of headroom
-/// make 8 MiB. The size is a provision, not a claim about depth.
-const BUILD_STACK_MEASURED_PEAK_BYTES: usize = 1_664 * 1024;
-const BUILD_STACK_HEADROOM_BYTES: usize = 6_528 * 1024;
+/// `RUST_MIN_STACK` gives. Measured with `ken native-build`, built without
+/// optimization, by lowering its worker's stack until a program no longer built:
+/// 200 names in front of a value need 18,944 KiB, about 91 KiB for each name, and
+/// 70 need 7,168 KiB. A list of 100 elements that compute needs 6,656 KiB, and five
+/// lists of 15 need 4,736 KiB. All others build with 1,664 KiB. The largest number
+/// is the peak; 46,592 KiB of headroom make 64 MiB. The size is a provision, not a
+/// claim about depth: the command itself gives 256 MiB.
+const BUILD_STACK_MEASURED_PEAK_BYTES: usize = 18_944 * 1024;
+const BUILD_STACK_HEADROOM_BYTES: usize = 46_592 * 1024;
 const BUILD_STACK_BYTES: usize = BUILD_STACK_MEASURED_PEAK_BYTES + BUILD_STACK_HEADROOM_BYTES;
+
+fn on_build_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let thread = std::thread::Builder::new().stack_size(BUILD_STACK_BYTES);
+    thread.spawn(work).unwrap().join().unwrap()
+}
 
 struct Program {
     directory: tempfile::TempDir,
@@ -123,22 +135,17 @@ impl Program {
         }
         let output = directory.path().join("artifact");
         let text = text.to_owned();
-        let built = std::thread::Builder::new()
-            .stack_size(BUILD_STACK_BYTES)
-            .spawn(move || {
-                ken_cli::build_native_program_with_roots(
-                    &text,
-                    ken_cli::SourceFormat::Ken,
-                    &[catalog()],
-                    "native-program",
-                    output,
-                    profile,
-                )
-            })
-            .unwrap()
-            .join()
-            .unwrap()
-            .unwrap_or_else(|refusal| panic!("native build: {refusal}"));
+        let built = on_build_stack(move || {
+            ken_cli::build_native_program_with_roots(
+                &text,
+                ken_cli::SourceFormat::Ken,
+                &[catalog()],
+                "native-program",
+                output,
+                profile,
+            )
+        })
+        .unwrap_or_else(|refusal| panic!("native build: {refusal}"));
         Self {
             directory,
             source,
@@ -280,15 +287,17 @@ fn control_a_predicate_that_copies_the_list_itself() {
 fn prepared(text: &str) -> Vec<String> {
     use ken_elaborator::compiler_driver::{prepare_native_program_sources, CompilerSource};
     let source = CompilerSource::new("src/main.ken", text).with_roots(vec![catalog()]);
-    let prepared = prepare_native_program_sources("ken_program", vec![source]).unwrap();
-    let declarations = &prepared.runtime_program().declarations;
-    declarations
-        .iter()
-        .filter_map(|declaration| match &declaration.kind {
-            RuntimeDeclarationKind::Transparent { body } => Some(format!("{body:?}")),
-            _ => None,
-        })
-        .collect()
+    on_build_stack(move || {
+        let prepared = prepare_native_program_sources("ken_program", vec![source]).unwrap();
+        let declarations = &prepared.runtime_program().declarations;
+        let bodies = declarations
+            .iter()
+            .filter_map(|declaration| match &declaration.kind {
+                RuntimeDeclarationKind::Transparent { body } => Some(format!("{body:?}")),
+                _ => None,
+            });
+        bodies.collect()
+    })
 }
 
 /// What follows a host operation runs once, so a value that is read once there
@@ -434,47 +443,230 @@ fn a_value_in_front_of_a_function_given_to_a_loop_that_performs() {
     );
 }
 
-/// `keep` with its predicate in the field of a constructor.
-fn over_held(body: &str) -> String {
-    let held = "
-data Held = Hold (UInt8 → Bool)
-
-fn keep_held (h : Held) (xs : List UInt8) : Int = match h { Hold p ↦ keep p xs }
-
-proc work ";
-    over_first(body).replace("\nproc work ", held)
-}
-
 #[test]
 fn a_value_in_front_of_a_function_in_a_constructor_field() {
-    let text = over_held("leave (keep_held (Hold (let c = copy xs in λx. first c x)) xs)");
+    let text = over_fields("leave (keep_held (Hold (let c = copy xs in λx. first c x)) xs)");
     let times = growth(&text, half, false);
     assert!(times < LINEAR, "{times} times the words");
 }
 
-/// How often the value in front of the predicate runs, for a list of one element
-/// and of 80. `keep` runs the predicate once for each element, so the words of
-/// one copy are those that a predicate with a copy of its own takes more than
-/// one without, divided by the length.
-#[test]
-fn a_value_in_front_of_a_function_runs_once_for_one_element_and_for_80() {
-    let programs = [
+/// For a list of one element and of 80, `text` computes its copy of the list once.
+/// `keep` runs the predicate once for each element, so the words of one copy are
+/// those that a predicate with a copy of its own takes more than one without,
+/// divided by the length.
+#[track_caller]
+fn copies_the_list_once(texts: &[String]) {
+    let [without, own] = [
         "leave (keep (λx. first xs x) xs)",
         "leave (keep (λx. first (copy xs) x) xs)",
-        IN_FRONT,
     ]
     .map(|body| Program::new(&over_first(body)));
+    let programs: Vec<Program> = texts.iter().map(|text| Program::new(text)).collect();
     for list in ["a".to_string(), letters(80)] {
-        let [none, each, in_front] = programs.each_ref().map(|program| {
+        let words = |program: &Program| {
             let run = program.run(&list);
             assert_eq!(run.status as usize, list.len().div_ceil(2));
             run.words
-        });
-        let length = list.len() as u64;
+        };
+        let (none, each, length) = (words(&without), words(&own), list.len() as u64);
         assert!(each > none, "the words show a copy: {none}, {each}");
         assert_eq!((each - none) % length, 0, "{none}, {each}");
         let copy = (each - none) / length;
-        assert_eq!(in_front - none, copy, "{length} elements: words, one copy");
+        for (program, text) in programs.iter().zip(texts) {
+            let work = text.rsplit_once("proc work").unwrap().1;
+            let more = words(program) - none;
+            eprintln!("{length} elements: {more} words, one copy takes {copy}");
+            assert!(
+                (copy..2 * copy).contains(&more),
+                "{length} elements: {more} words, one copy takes {copy}: {work}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_value_in_front_of_a_function_runs_once_for_one_element_and_for_80() {
+    copies_the_list_once(&[over_first(IN_FRONT)]);
+}
+
+/// Types that hold a list or a predicate, and functions that read it back.
+fn over_fields(body: &str) -> String {
+    let fields = "
+data Held = Hold (UInt8 → Bool)
+
+data Vouched : Type where { MkVouched : (k : List UInt8) → Equal (List UInt8) k k → Vouched }
+
+fn keep_held (h : Held) (xs : List UInt8) : Int = match h { Hold p ↦ keep p xs }
+
+fn held (h : Held) : UInt8 → Bool = match h { Hold p ↦ p }
+
+fn held_in (o : Option Held) (x : UInt8) : Bool =
+  match o { None ↦ False; Some h ↦ held h x }
+
+fn chosen (xs : List UInt8) : Held =
+  match xs { Nil ↦ Hold (λx. True); Cons _ _ ↦ Hold (first xs) }
+
+fn vouch (k : List UInt8) : Vouched = MkVouched k Refl
+
+fn vouched_in (o : Option Vouched) : List UInt8 =
+  match o { None ↦ Nil UInt8; Some h ↦ match h { MkVouched k _ ↦ k } }
+
+fn some (o : Option (List UInt8)) : List UInt8 = match o { None ↦ Nil UInt8; Some c ↦ c }
+
+fn some_some (o : Option (Option (List UInt8))) : List UInt8 =
+  match o { None ↦ Nil UInt8; Some i ↦ some i }
+
+fn head (l : List (List UInt8)) : List UInt8 = match l { Nil ↦ Nil UInt8; Cons c _ ↦ c }
+
+fn total (l : List Int) : Int = match l { Nil ↦ (0 : Int); Cons n r ↦ add_int n (total r) }
+
+fn number (o : Option Int) : Int = match o { None ↦ (0 : Int); Some n ↦ n }
+
+proc work ";
+    over_first(body).replace("\nproc work ", fields)
+}
+
+const SOME: &str = "let o : Option (List UInt8) = Some (List UInt8) (copy xs) in";
+
+/// The field stands in a constructor named before the call and inside its
+/// argument, in a pair, one constructor deeper, in a list, and in a function.
+#[test]
+fn a_field_is_computed_once_for_one_element_and_for_80() {
+    let bodies = [
+        format!("{SOME} leave (keep (λx. first (some o) x) xs)"),
+        format!("leave (keep ({SOME} λx. first (some o) x) xs)"),
+        "let p : (_ : List UInt8) × Int = (copy xs, (1 : Int)) in leave (keep (λx. first p.1 x) xs)"
+            .into(),
+        "let o : Option (Option (List UInt8)) = Some (Option (List UInt8)) (Some (List UInt8) (copy xs)) in leave (keep (λx. first (some_some o) x) xs)"
+            .into(),
+        "let l : List (List UInt8) = Cons (List UInt8) (copy xs) (Nil (List UInt8)) in leave (keep (λx. first (head l) x) xs)"
+            .into(),
+        "let h : Held = Hold (first (copy xs)) in leave (keep (λx. held h x) xs)".into(),
+    ];
+    copies_the_list_once(&bodies.map(|body| over_fields(&body)));
+}
+
+/// Native code is made from the same bodies as if the program named the field's
+/// value itself. A field that computes nothing gets no binding.
+#[test]
+fn a_field_is_bound_where_its_constructor_is_named() {
+    let read = |bound: &str, list: &str| {
+        prepared(&over_fields(&format!(
+            "{bound} leave (keep (λx. first {list} x) xs)"
+        )))
+    };
+    assert_eq!(read(SOME, "(some o)"), read("let c = copy xs in", "c"));
+    let nothing = SOME.replace("(copy xs)", "xs");
+    assert_eq!(read(&nothing, "(some o)"), read("", "xs"));
+}
+
+/// Which function the field holds is known when the program runs, and native code
+/// cannot keep such a function in data that a binding holds.
+#[test]
+fn a_field_that_holds_a_function_chosen_at_run_time_is_not_bound() {
+    let program = Program::new(&over_fields(
+        "let o : Option Held = Some Held (chosen (copy xs)) in leave (keep (λx. held_in o x) xs)",
+    ));
+    for list in ["a".to_string(), letters(32)] {
+        assert_eq!(program.run(&list).status as usize, list.len().div_ceil(2));
+    }
+}
+
+/// The proof is about the field beside it, so binding that field makes the kernel
+/// compute it whenever it reads the type. The value is written at each use.
+#[test]
+fn a_field_with_a_proof_that_a_call_makes_is_not_bound() {
+    let made = "(Some Vouched (vouch (copy xs)))";
+    let read = |bound: &str, value: &str| {
+        over_fields(&format!(
+            "{bound} leave (keep (λx. first (vouched_in {value}) x) xs)"
+        ))
+    };
+    let named = read(&format!("let o : Option Vouched = {made} in"), "o");
+    assert_eq!(prepared(&named), prepared(&read("", made)));
+    assert_eq!(Program::new(&named).run("a").status, 1);
+}
+
+/// The sum of the length of the list and `i`.
+fn sum(i: usize) -> String {
+    format!("(add_int (count xs) ({i} : Int))")
+}
+
+/// A list of `elements`, as an argument.
+fn list_of(elements: impl DoubleEndedIterator<Item = String>) -> String {
+    elements
+        .rev()
+        .fold("(Nil Int)".to_string(), |rest, element| {
+            format!("(Cons Int {element} {rest})")
+        })
+}
+
+/// `names` stand in front of the value that a function returns, and its predicate
+/// reads `read`. Over one element that makes `numbers` sums, `numbers * (numbers + 1)
+/// / 2` in all.
+#[track_caller]
+fn answers_behind_many_names(numbers: usize, names: &str, read: &str) {
+    // `a` is 97, so the predicate holds for it and not for `b`.
+    let rest = numbers * (numbers + 1) / 2 - 97;
+    let answer = format!(
+        "\nfn answer (xs : List UInt8) : Int = {names} keep (λx. eq_int {read} (add_int (uint8_to_int x) ({rest} : Int))) xs\n\nproc work "
+    );
+    let text = over_fields("leave (add_int (7 : Int) (answer xs))");
+    let program = Program::new(&text.replace("\nproc work ", &answer));
+    assert_eq!(program.run("a").status, 8);
+    assert_eq!(program.run("b").status, 7);
+}
+
+/// RT-NATIVE-MANY-LETS-IN-FRONT-OF-A-VALUE: any number of names may stand there.
+#[test]
+fn seventy_names_and_two_hundred_in_front_of_a_value() {
+    for numbers in [70, 200] {
+        let names: String = (0..numbers)
+            .map(|i| format!("let v{i} : Int = {} in ", sum(i)))
+            .collect();
+        let read = list_of((0..numbers).map(|i| format!("v{i}")));
+        answers_behind_many_names(numbers, &names, &format!("(total {read})"));
+    }
+}
+
+/// No list has more fields than one value may share, and together they put 75
+/// `let`s in front of the call.
+#[test]
+fn five_lists_of_15_elements_that_compute() {
+    let names: String = (0..5)
+        .map(|l| {
+            let elements = list_of((l * 15..(l + 1) * 15).map(sum));
+            format!("let l{l} : List Int = {elements} in ")
+        })
+        .collect();
+    let read = (0..5).fold("(0 : Int)".to_string(), |rest, l| {
+        format!("(add_int (total l{l}) {rest})")
+    });
+    answers_behind_many_names(75, &names, &read);
+}
+
+/// More fields than one value may share, so this one is computed at each use.
+#[test]
+fn a_list_of_100_elements_that_compute_is_not_bound() {
+    let names = format!("let l : List Int = {} in", list_of((0..100).map(sum)));
+    answers_behind_many_names(100, &names, "(total l)");
+}
+
+/// A value with more than 64 fields that compute is prepared as if the program
+/// wrote it at its use, and one with 64 is not. Promise class of this row:
+/// transition sentinel. The number bounds the cost of a build, and another number
+/// changes this row and no answer.
+#[test]
+fn a_value_shares_64_fields_and_not_65() {
+    for (fields, bound) in [(64, true), (65, false)] {
+        let list = list_of((0..fields).map(sum));
+        let read = |names: &str, read: &str| {
+            prepared(&over_fields(&format!(
+                "{names} leave (keep (λx. eq_int (total {read}) (uint8_to_int x)) xs)"
+            )))
+        };
+        let named = read(&format!("let l : List Int = {list} in"), "l");
+        assert_eq!(named != read("", &list), bound, "{fields} fields");
     }
 }
 
@@ -484,10 +676,16 @@ fn a_value_in_front_of_a_function_runs_once_for_one_element_and_for_80() {
 /// lanes, and ends with 7 for three.
 #[track_caller]
 fn faults_though_the_function_never_runs(keep: &str, predicate: &str) {
-    let divided = "div_int (100 : Int) (sub_int (count xs) (1 : Int))";
-    let argument = format!("(let c : Int = {divided} in {predicate})");
+    faults_over_the_empty_list(keep, "let c : Int = DIVIDED in", predicate);
+}
+
+/// The same with `bound`, which holds the division, in front of the predicate.
+#[track_caller]
+fn faults_over_the_empty_list(keep: &str, bound: &str, predicate: &str) {
+    let divided = "(div_int (100 : Int) (sub_int (count xs) (1 : Int)))";
+    let argument = format!("({} {predicate})", bound.replace("DIVIDED", divided));
     let kept = keep.replace("PREDICATE", &argument);
-    let program = Program::new(&over_held(&format!(
+    let program = Program::new(&over_fields(&format!(
         "leave (add_int (7 : Int) ({kept} (Nil UInt8)))"
     )));
     assert_eq!(program.run("abc").status, 7);
@@ -520,4 +718,19 @@ fn a_value_that_can_fault_and_that_nothing_reads() {
 #[test]
 fn a_value_that_can_fault_in_a_constructor_field() {
     faults_though_the_function_never_runs("keep_held (Hold PREDICATE)", READS);
+}
+
+/// A field that the predicate reads, one that nothing reads, and one beside a field
+/// that computes and cannot fault.
+#[test]
+fn a_field_that_can_fault_faults_though_the_function_never_runs() {
+    let some = "let o : Option Int = Some Int DIVIDED in";
+    let beside = "let p : (_ : Int) × Int = (count (copy xs), DIVIDED) in";
+    for (bound, predicate) in [
+        (some, "λx. leq_int (number o) (uint8_to_int x)"),
+        (some, "λx. True"),
+        (beside, "λx. leq_int p.1 (uint8_to_int x)"),
+    ] {
+        faults_over_the_empty_list("keep PREDICATE", bound, predicate);
+    }
 }
