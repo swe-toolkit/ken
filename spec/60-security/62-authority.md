@@ -343,6 +343,10 @@ observable outcomes:
   revoke does not rewrite that result to `Revoked`, and a side effect may already
   have committed.
 
+`set_times` and `set_entry_times` (§38 §1.12) require `AFull` and the write
+right (`WRITE`), not the change-mode right. `FileTime.Now` does not add a
+`Clock` effect or a clock authority demand.
+
 Revocation promises **neither rollback nor cancellation**. Cancellation is a
 separate operation and cannot be inferred from revocation. Revocation closes
 new admissions immediately, while an already-admitted operation settles

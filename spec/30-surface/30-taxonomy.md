@@ -359,12 +359,12 @@ These four admissions allocate no new checked identity and add no
 checked `host_bind` and related wrappers without admitting their
 `FSOp`, `AmbientOp`, `fs_resp` or `ambient_resp` internals.
 
-Thus the closed **floor-identity roster** has sixty-one names: the exact
+Thus the closed **floor-identity roster** has sixty-two names: the exact
 checked identities source may name without an import, not a type
 roster. **`{Auth, Bool, Bottom, BufferSpan, Char, ChildExit,
 ConsoleOp, ConsoleStream, Coproduct, CreatePolicy, Deadline, Decimal,
 DirEntry, DirectoryHandle, DirectoryProgress, Equal, ExitCode, FileError, FileKind,
-FileMetadata, FileOperation, HostIO,
+FileMetadata, FileOperation, FileTime, HostIO,
 IOError, ITree, Instant, List, MappingProt, MonotonicInstant, Nat, Nonblocking,
 Option, Pair, ProcessIdentity, ProcessInput, Prod, ProgramCaps, Prop,
 Proved, ReadProgress,
@@ -376,7 +376,7 @@ run_state, state_get, state_put}`**. The prior forty-seven identities,
 `ConsoleOp`, `console_resp`, `itree_bind` and `resp_coproduct` are
 re-checked; floor admission alone adds no postulate or `trusted_base()`
 entry. Their qualified constructors and the Pair companions are
-separate from this 61-name count. These identities are not all types:
+separate from this 62-name count. These identities are not all types:
 `Top` and `Bottom` are proposition constants, `Proved` is a proof
 binding, `HostIO` a type-level function, and `console_resp`, `eqChar`,
 `itree_bind`, `resp_coproduct`, `resp_state`, `run_state`, `state_get`
@@ -469,7 +469,7 @@ Increment 3a admits six more complete scoped families:
 `FileKind.KDirectory`/`FileKind.KSymlink`/`FileKind.KOther`/
 `FileKind.KFifo`/`FileKind.KSocket`/`FileKind.KBlockDevice`/
 `FileKind.KCharDevice`,
-`FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`, the thirteen exact
+`FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`, the now fourteen exact
 checked path-operation cases of `FileOperation` as `FileOperation.Op*` paths
 (§38 §1.12), and `StateOp.Get`/`StateOp.Put` (§36 §4.2). The `State`
 label is not a second checked operation type: `StateOp s` is that
@@ -562,7 +562,11 @@ Datagram package re-exports carry that same scoped identity; neither
 adds a floor name. `SystemNames`, `SystemProcessors`, and `ProcessIdentity`
 meet the same two-witness rule (§38 §1.17): host replies select their exact
 checked constructors, and source needs the types to name and inspect the
-answers. They bring the floor to the sixty-one-identity set above.
+answers. They brought the floor to sixty-one. The native operand reader
+selects `FileTime`'s exact constructors, and source independently needs the
+type to supply time operands (§38 §1.12). Only `FileTime.Unchanged`,
+`FileTime.Now`, and `FileTime.At` resolve; their bare leaves are not
+reserved. `FileTime` brings the floor to the sixty-two identities above.
 Until D0 proves both witness clauses for another candidate, that candidate
 has no new ambient availability.
 `BufferWindow`, `ResourceBodyResult`, `ResourceBracketResult`, the `FS`
@@ -696,6 +700,8 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `create_private_directory` | H | `Capability.Filesystem.Authority` (§38 §1.3.1). |
 | `create_symbolic_link` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
 | `create_hard_link` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
+| `set_times` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
+| `set_entry_times` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
 | `inject_r` | H: `Core.Effect.Coproduct`; exact HostIO uses may still rewrite to `host_console a R act` | Import the checked generic injection for direct coproduct trees; HostIO rewrite imports `Capability.Process.Exit`. |
 | `intToInt8` | H | The same eight-name `Data.Numeric.FixedWidth` home; not a separate two-name route. |
 | `withDirectory` | H | `Capability.Filesystem.Authority`; checked directory bracket (§38 §1.14). |
@@ -832,7 +838,8 @@ RT-CLOCK-OP-NATIVE-PROMOTION adds `MonotonicInstant` and `Deadline`
 `Nonblocking` (`38 §1.13.4`), yielding fifty-eight. Host system facts
 (§38 §1.17) add three scoped types, yielding sixty-one, and three separate
 H operation rows in `Capability.System.Host`; the historical H counts
-above do not include them.
+above do not include them. `FileTime` (§38 §1.12) then brings the floor to
+sixty-two; the two filesystem wrappers are separate H rows.
 The prior forty were delivered before Increment 3a; `ReadResult`,
 `FileMetadata`, `FileKind`, `DirEntry`, `FileOperation`, `StateOp` and
 `ConsoleOp` require complete scoped constructor families and source-path

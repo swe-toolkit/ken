@@ -1,7 +1,7 @@
 # Open intrinsic and package-surface ledger
 
 > Status: **open evidence ledger, not a floor-membership witness**. The
-> normative sixty-one-identity prelude and its exact
+> normative sixty-two-identity prelude and its exact
 > constructor/companion closure are `30-taxonomy §4`; resolution and
 > protected names are `33 §3.3`.
 > This ledger alone cannot admit another member or change `trusted_base()`.
@@ -45,7 +45,8 @@ Apart from internal-only `Empty`, the original fifteen floor identities
 earlier FS/resource families, the five scoped
 progress/acquisition/mapping/child-result families, the five
 Increment 3a scoped families (`ReadResult`, `FileMetadata`, `FileKind`,
-`DirEntry`, `FileOperation`), the two scoped ABI-S2 directory families,
+`DirEntry`, `FileOperation`), the scoped `FileTime` operand family,
+the two scoped ABI-S2 directory families,
 the two scoped monotonic clock types, scoped `StateOp` and checked `resp_state`,
 the four direct-ITree floor identities (`ConsoleOp`, `console_resp`,
 `itree_bind`, `resp_coproduct`), `ConsoleStream`, `eqChar`, `Decimal`,
@@ -100,7 +101,7 @@ constructor still has the same checked parent and `GlobalId`.
 | `FileMetadata` (floor) | Yes | The native-selected constructor resolves only as `FileMetadata.MkFileMetadata`, with no bare reservation. |
 | `FileKind` (floor) | Yes | The eight native-selected kind cases resolve only as `FileKind.KFile`, `FileKind.KDirectory`, `FileKind.KSymlink`, `FileKind.KOther`, `FileKind.KFifo`, `FileKind.KSocket`, `FileKind.KBlockDevice` and `FileKind.KCharDevice`. |
 | `DirEntry` (floor) | Yes | The native-selected constructor resolves only as `DirEntry.MkDirEntry`, with no bare reservation. |
-| `FileOperation` (floor; former package home) | Yes | All thirteen checked path-operation cases resolve only as `FileOperation.Op*` paths; the old bare exports and home rows were withdrawn together at Increment 3a. |
+| `FileOperation` (floor; former package home) | Yes | All fourteen checked path-operation cases resolve only as `FileOperation.Op*` paths; the old bare exports and home rows were withdrawn together at Increment 3a. |
 | `SocketAddress` (floor) | Yes | `PrivateSocketIPv4`, `PrivateSocketIPv6` and `PrivateSocketUnix` are private at their qualified paths and no leaf is bare-reserved; values come only from the `Capability.Net.Stream` smart constructors, which `Capability.Net.Datagram` re-exports. |
 | `StateOp` (floor) | Yes | The exact checked State operation carrier resolves as `StateOp.Get` and `StateOp.Put`; neither generic leaf is bare-reserved. `State s` is its signature label, not a separate source type (§36 §4.2). |
 | `ResourceBodyResult`, `ResourceBracketResult` (package) | Yes if later admitted | Both are source-promised and unkeyed: they stay outside B; qualification here is not an admission. |
@@ -111,6 +112,7 @@ constructor still has the same checked parent and `GlobalId`.
 | `ITree` (current floor) | Yes | The whole checked `Ret`/`Vis` family is reachable as `ITree.Ret`/`ITree.Vis`; bare `Ret`/`Vis` are free for source declarations, not reserved or renamed. |
 | `ConsoleStream` (floor) | Yes | The complete checked console-selector family uses only `ConsoleStream.Stdin`, `ConsoleStream.Stdout` and `ConsoleStream.Stderr` in source; bare leaves and generic `Stream` are not reserved. |
 | `CreatePolicy` (floor) | Yes | All four cases use `CreatePolicy.C`; the original three native artifact leaves are unchanged. |
+| `FileTime` (floor) | Yes | `FileTime.Unchanged`, `FileTime.Now`, and `FileTime.At` resolve at their exact checked IDs; no bare leaf is reserved. |
 | `ProcessInput` (floor) | No | Its `MkProcessInput` constructor is bare and reserved with its type. |
 | `Unit` (current floor) | No | `MkUnit` names its exact checked parent and remains bare and reserved. |
 | `FileError` (floor) | No | `MkFileError` remains bare and reserved with its parent. |
@@ -248,6 +250,10 @@ alone reserves a name.
 | `CreateOrTruncate` (qualified floor constructor) | Exact-ID native policy reader; source `CreatePolicy.CreateOrTruncate`, not bare; retain its native artifact leaf. |
 | `CreateOrKeep` (qualified floor constructor) | Exact-ID native policy reader; source `CreatePolicy.CreateOrKeep`, not bare; retain its native artifact leaf. |
 | `CreateNewPrivate` (qualified floor constructor) | Exact-ID native policy reader; source `CreatePolicy.CreateNewPrivate`, not bare; native artifact leaf `CreatePolicy::CreateNewPrivate`. |
+| `FileTime` (floor, scoped) | The native operand reader keys the exact family and its cases; source names the family to supply timestamp operands (§38 §1.12). |
+| `Unchanged` (qualified floor constructor) | Exact operand ID; source `FileTime.Unchanged`, not bare. |
+| `Now` (qualified floor constructor) | Exact operand ID; source `FileTime.Now`, not bare. |
+| `At` (qualified floor constructor) | Exact operand ID carrying `Instant`; source `FileTime.At`, not bare. |
 | `BufferSpan` (floor, scoped) | `38 §1.7.1–2` requires this exact bounded span across operations; native code mints `PrivateBufferSpan`, fixing its checked parent. |
 | `PrivateBufferSpan` (private floor constructor) | Exact checked `BufferSpan` constructor minted by the host; its parent is admitted without changing constructor privacy or reserving a bare name. |
 | `BufferWindow` (package, not floor) | Source-promised public request descriptor (`38 §1.7.1`); no native ID reader. A same-name source declaration remains legal under the non-B rules. |
@@ -294,7 +300,7 @@ alone reserves a name.
 | `FileMetadata` (floor, scoped) | Native metadata replies create `MkFileMetadata` by exact ID; §38 §1.12 requires source to name the result. |
 | `FileKind` (floor, scoped) | Native metadata and directory replies create exact kind constructors; §38 §1.12 requires source case analysis. |
 | `DirEntry` (floor, scoped) | Native directory replies create `MkDirEntry` by exact ID; §38 §1.12 requires source to name it. |
-| `FileOperation` (floor, scoped; former package home) | Native FileError paths create the thirteen exact path-operation cases; §33 §3.3 requires source to name this family. Its former H home and constructor rows were withdrawn together at Increment 3a. |
+| `FileOperation` (floor, scoped; former package home) | Native FileError paths create the fourteen exact path-operation cases; §33 §3.3 requires source to name this family. Its former H home and constructor rows were withdrawn together at Increment 3a. |
 | `Exited` (qualified floor constructor) | Checked exit-code result, source `ChildExit.Exited`, not bare. |
 | `Signaled` (qualified floor constructor) | Checked signal result, source `ChildExit.Signaled`, not bare. |
 | `Chunk` (qualified floor constructor) | Native Console-read reply constructs its exact checked ID; source `ReadResult.Chunk`. |
@@ -322,9 +328,11 @@ alone reserves a name.
 | `OpReadLink` (qualified floor constructor) | Exact FileError operation ID for `read_link`; source `FileOperation.OpReadLink`. |
 | `OpCreateSymbolicLink` (qualified floor constructor) | Exact FileError operation ID for `create_symbolic_link`; source `FileOperation.OpCreateSymbolicLink`. |
 | `OpCreateHardLink` (qualified floor constructor) | Exact FileError operation ID for `create_hard_link`; source `FileOperation.OpCreateHardLink`. |
+| `OpSetTimes` (qualified floor constructor) | Exact FileError operation ID for both timestamp setters; source `FileOperation.OpSetTimes`. |
 | `read_link` (package) | `Capability.Filesystem.Authority` exports the checked link-text wrapper (§38 §1.12); it is not a floor name. |
 | `create_symbolic_link` (package) | `Capability.Filesystem.Authority` exports the checked symbolic-link creation wrapper (§38 §1.12); it is not a floor name. |
 | `create_hard_link` (package) | `Capability.Filesystem.Authority` exports the checked hard-link creation wrapper (§38 §1.12); it is not a floor name. |
+| `set_times`, `set_entry_times` (package) | `Capability.Filesystem.Authority` exports the checked timestamp setters (§38 §1.12); neither is a floor name. |
 | `ResourceBodyResult` (package, not floor) | Source-promised bracket body-result carrier (`38 §1.7.1`); no native reader or producer of its exact ID. |
 | `ResourceBodyOk` (package constructor) | Checked `ResourceBodyResult` case, not a floor constructor or bare reservation. |
 | `ResourceBodyErr` (package constructor) | Checked `ResourceBodyResult` case, not a floor constructor or bare reservation. |
@@ -346,11 +354,12 @@ fifty-one, giving fifty-two counted identities; PX11's `SocketAddress`
 `DirectoryProgress` (`38 §1.14`) give fifty-five. `MonotonicInstant` and
 `Deadline` (`38 §1.15`) give fifty-seven. PX12-NONBLOCKING Inc A adds
 `Nonblocking` (`38 §1.13.4`), giving fifty-eight. The three scoped host-fact
-types (§38 §1.17) give sixty-one. Their floor spellings
-are protected; scoped case leaves and bare `get`, `put` and `bind` do not
-enter B through the checked operations. The package-home roster's
-Increment 3a target has ninety-six rows: the eighty-one at its base,
-minus seventeen retired FileOperation family rows, plus thirty-two
+types (§38 §1.17) give sixty-one. `FileTime` (§38 §1.12) brings the
+count to sixty-two. Their floor spellings are protected; scoped case leaves
+and bare `get`, `put` and `bind` do not enter B through the checked
+operations. The package-home roster's Increment 3a target has ninety-six
+rows: the eighty-one at its base, minus seventeen retired FileOperation
+family rows, plus thirty-two
 new H rows (fifteen further checked wrappers/operations, four Child
 names, three formerly held wrappers, eight safe fixed-width narrowings,
 and two generic coproduct injections). The scoped families were never
