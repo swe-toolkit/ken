@@ -152,40 +152,40 @@ fn px8i_jit_and_object_construct_identical_local_helper_clif() {
     assert!(!jit_clif.is_empty());
     // Rework (Q-RESIDUE, 2026-07-21): the bare `5` was unverified
     // provenance. Grounded against `emit_native_int_local_graph`, which
-    // calls exactly seven `define_*` helpers (resolve, intern, compare,
+    // calls exactly eight `define_*` helpers (resolve, grow, intern, compare,
     // narrow, export, export-parts, binop); `capture_native_int_local_graph` joins
     // their captured CLIF bodies with "-- helper --", so N helpers yield
     // N-1 separators. This is a fixed property of the compiler's own
     // small, deliberately-enumerated local-helper set, not an external or
     // growable corpus -- pinning it here catches a helper silently
     // failing to emit a body.
-    const LOCAL_HELPER_COUNT: usize = 7;
+    const LOCAL_HELPER_COUNT: usize = 8;
     assert_eq!(
         jit_clif.matches("-- helper --").count(),
         LOCAL_HELPER_COUNT - 1,
-        "expected all {LOCAL_HELPER_COUNT} native-Int local helpers (resolve, intern, compare, narrow, export, export-parts, binop) to emit a captured CLIF body"
+        "expected all {LOCAL_HELPER_COUNT} native-Int local helpers (resolve, grow, intern, compare, narrow, export, export-parts, binop) to emit a captured CLIF body"
     );
 }
 
 /// **`RT-FNSPLIT-B2F` `AC-8`(b) — the native-`Int` module's DECLARED inventory
-/// is exactly nine functions, pinned as a SET rather than as a count.**
+/// is exactly ten functions, pinned as a SET rather than as a count.**
 ///
-/// ⭐ **The completed carrier export path measures *"7 definitions / 9
+/// ⭐ **The completed carrier export path measures *"8 definitions / 10
 /// declarations,
 /// Θ(1) per native module"* and says the definitions are already pinned
 /// (`LOCAL_HELPER_COUNT`, above) while ⛔ **the declarations are genuinely
 /// unpinned.** This is that pin.
 ///
-/// ## Why a set and not the number 9
+/// ## Why a set and not the number 10
 ///
-/// ⛔ A count is satisfied by any nine names, so swapping a helper for a
+/// ⛔ A count is satisfied by any ten names, so swapping a helper for a
 /// different import keeps it green. `pin-a-property` §5: assert the **exact
 /// permitted inventory**, so that *any* addition reddens — including one nobody
 /// imagined — and so that a removal reddens as the same failure rather than as a
 /// different one.
 ///
 /// ⚠ **And the two linkages are asserted separately on purpose.** `malloc` and
-/// `free` are `Import`s the host supplies; the seven helpers are `Local`
+/// `free` are `Import`s the host supplies; the eight helpers are `Local`
 /// definitions this module owns. Collapsing them into one name set would accept
 /// a helper silently demoted to an import — which is precisely how a body that
 /// stopped being emitted would look from a name census.
@@ -204,7 +204,7 @@ fn px8i_jit_and_object_construct_identical_local_helper_clif() {
 /// native-`Int` ABI publishes into every module, and changing one is a contract
 /// decision, not a refactor.
 #[test]
-fn b2f_ac8_the_native_int_module_declares_exactly_its_nine_functions() {
+fn b2f_ac8_the_native_int_module_declares_exactly_its_ten_functions() {
     let mut module = new_jit_module().expect("JIT module constructs");
     crate::native_int_clif::emit_native_int_local_graph(&mut module, false)
         .expect("local helper graph emits");
@@ -222,12 +222,13 @@ fn b2f_ac8_the_native_int_module_declares_exactly_its_nine_functions() {
                 "ken_native_int_export_parts_local".to_string(),
                 Linkage::Local,
             ),
+            ("ken_native_int_grow_local".to_string(), Linkage::Local),
             ("ken_native_int_intern_local".to_string(), Linkage::Local),
             ("ken_native_int_narrow_local".to_string(), Linkage::Local),
             ("ken_native_int_resolve_local".to_string(), Linkage::Local),
             ("malloc".to_string(), Linkage::Import),
         ],
-        "the native-Int module's declared inventory moved; the `9 declarations` \
+        "the native-Int module's declared inventory moved; the `10 declarations` \
          is a claim about THIS set, not about the number"
     );
 }
@@ -282,7 +283,7 @@ fn b2f_ac8_the_inventory_enumerator_sees_a_second_emitters_declarations() {
 ///
 /// ⛔ Read from `ModuleDeclarations`, which is what the module actually holds —
 /// ⛔ **not** from the source text of the emitter, and not from the `FuncId`s
-/// the emitter happened to return. An emitter that declared a ninth function and
+/// the emitter happened to return. An emitter that declared an eleventh function and
 /// forgot to mention it in its return type is exactly the case this must catch.
 fn native_int_declared_inventory<M: Module>(module: &M) -> Vec<(String, Linkage)> {
     let mut declared = module
@@ -398,6 +399,89 @@ fn px8i_local_helpers_reject_invalid_zero_stale_and_wrong_arena_slots() {
     assert_eq!(check(&mut first, crate::NATIVE_INT_BIG_TAG_V1, 0), -1);
     assert_eq!(check(&mut second, crate::NATIVE_INT_BIG_TAG_V1, slot), -1);
     assert_eq!(check(&mut first, 9, slot), -1);
+}
+
+/// The arena's header, and the word behind it in which the counting graph counts.
+#[repr(C)]
+#[derive(Default)]
+struct CountingArena {
+    header: crate::NativeIntArenaV1,
+    buckets: u64,
+}
+
+/// Interning looks at a number of buckets that does not grow with the integers
+/// already there, for three kinds of sequences. In two of them the integers differ
+/// only in the high bits of their last limb.
+///
+/// Promise class: durable invariant. The bounds hold for any table that is at most
+/// half full and any hash that spreads these sequences; they do not state the
+/// counts of this one. MEASURED: buckets looked at by the emitted search and by the
+/// emitted growth. CLAIMED: a loop over large integers takes a time that grows with
+/// its steps. GAP: a sequence chosen against the hash is outside.
+#[test]
+fn interning_looks_at_few_buckets_however_many_integers_there_are() {
+    const MANY: u64 = 8_192;
+    let mut module = new_jit_module().expect("JIT module constructs");
+    let helpers =
+        crate::native_int_clif::emit_native_int_local_graph_that_counts_buckets(&mut module)
+            .expect("counting helper graph emits");
+    module
+        .finalize_definitions()
+        .expect("counting module finalizes");
+    type Intern = extern "C" fn(*mut CountingArena, u64, *const u64, u64, *mut [u64; 2]) -> i64;
+    type Resolve = extern "C" fn(*mut CountingArena, u64, u64, *mut [u64; 4]) -> i64;
+    let intern: Intern = unsafe { mem::transmute(module.get_finalized_function(helpers.intern)) };
+    let resolve: Resolve =
+        unsafe { mem::transmute(module.get_finalized_function(helpers.resolve)) };
+    let slot_of = |arena: &mut CountingArena, (sign, limbs): &(u64, Vec<u64>)| {
+        let mut pair = [u64::MAX; 2];
+        let len = limbs.len() as u64;
+        assert_eq!(intern(arena, *sign, limbs.as_ptr(), len, &mut pair), 0);
+        assert_eq!(pair[0], crate::NATIVE_INT_BIG_TAG_V1);
+        pair[1]
+    };
+
+    let families: [(&str, fn(u64) -> (u64, Vec<u64>)); 3] = [
+        ("consecutive from 2^64", |at| (0, vec![at, 1])),
+        ("step 2^104", |at| (0, vec![0, (at + 1) << 40])),
+        ("step -2^172", |at| (1, vec![0, 0, (at + 1) << 44])),
+    ];
+    let mut slow = Vec::new();
+    for (family, integer) in families {
+        let fill = |many: u64| {
+            let mut arena = CountingArena::default();
+            for at in 0..many {
+                assert_eq!(slot_of(&mut arena, &integer(at)), at + 1, "{family}");
+            }
+            arena
+        };
+        let half = fill(MANY / 2).buckets;
+        let mut arena = fill(MANY);
+        let whole = arena.buckets;
+        assert!(half >= MANY / 2, "{family}: {half} buckets are too few");
+        if 2 * whole > 5 * half || whole > 6 * MANY {
+            slow.push((family, half, whole));
+        }
+
+        for at in 0..MANY {
+            let (sign, limbs) = integer(at);
+            let mut view = [u64::MAX; 4];
+            let tag = crate::NATIVE_INT_BIG_TAG_V1;
+            assert_eq!(resolve(&mut arena, tag, at + 1, &mut view), 0);
+            assert_eq!(view[..2], [sign, limbs.len() as u64], "{family}");
+            // SAFETY: the view names the limbs of an entry that the arena still owns.
+            let stored =
+                unsafe { std::slice::from_raw_parts(view[2] as *const u64, limbs.len()) };
+            assert_eq!(stored, limbs, "{family}");
+            assert_eq!(slot_of(&mut arena, &(sign, limbs)), at + 1, "{family}");
+        }
+        assert_eq!(arena.header.len() as u64, MANY, "{family}");
+    }
+    assert!(
+        slow.is_empty(),
+        "buckets for {} and for {MANY} integers: {slow:?}",
+        MANY / 2
+    );
 }
 
 /// The emitted `binop` division, called directly on exact operand pairs.

@@ -11,6 +11,9 @@ use std::ptr;
 
 pub const NATIVE_INT_SMALL_TAG_V1: u64 = 0;
 pub const NATIVE_INT_BIG_TAG_V1: u64 = 1;
+/// Behind the entry pointers of [`NativeIntArenaV1`]'s table stand this many hash
+/// buckets for each of them. A library and its program search the same table.
+pub const NATIVE_INT_BUCKETS_PER_SLOT_V1: u64 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuntimeIntV1 {
@@ -156,7 +159,7 @@ pub struct NativeIntV1 {
 
 #[repr(C)]
 pub(crate) struct NativeBigEntryV1 {
-    pub(crate) next: *mut NativeBigEntryV1,
+    pub(crate) hash: u64,
     pub(crate) slot: u64,
     pub(crate) sign: u64,
     pub(crate) len: u64,
@@ -166,7 +169,9 @@ pub(crate) struct NativeBigEntryV1 {
 /// C-compatible invocation header shared by every generated execution lane.
 #[repr(C)]
 pub struct NativeIntArenaV1 {
-    pub(crate) head: *mut NativeBigEntryV1,
+    /// `capacity` pointers, the entry of slot `n` at `n - 1`, and then the buckets.
+    /// Generated code allocates and enlarges it.
+    pub(crate) table: *mut *mut NativeBigEntryV1,
     pub(crate) next_slot: u64,
     pub(crate) final_tag: u64,
     pub(crate) final_payload: u64,
@@ -174,12 +179,13 @@ pub struct NativeIntArenaV1 {
     pub(crate) final_len: u64,
     pub(crate) final_limbs: *const u64,
     pub(crate) final_small: u64,
+    pub(crate) capacity: u64,
 }
 
 impl Default for NativeIntArenaV1 {
     fn default() -> Self {
         Self {
-            head: ptr::null_mut(),
+            table: ptr::null_mut(),
             next_slot: 0,
             final_tag: u64::MAX,
             final_payload: 0,
@@ -187,6 +193,7 @@ impl Default for NativeIntArenaV1 {
             final_len: 0,
             final_limbs: ptr::null(),
             final_small: 0,
+            capacity: 0,
         }
     }
 }
@@ -267,13 +274,18 @@ unsafe extern "C" {
 
 impl Drop for NativeIntArenaV1 {
     fn drop(&mut self) {
-        let mut entry = self.head;
-        while !entry.is_null() {
-            let next = unsafe { (*entry).next };
-            unsafe { free(entry.cast()) };
-            entry = next;
+        if self.table.is_null() {
+            return;
         }
-        self.head = ptr::null_mut();
+        // SAFETY: generated code writes the pointer of a slot before it counts the
+        // slot, and nothing else frees an entry or the table.
+        for index in 0..self.len() {
+            unsafe { free((*self.table.add(index)).cast()) };
+        }
+        unsafe { free(self.table.cast()) };
+        self.table = ptr::null_mut();
+        self.next_slot = 0;
+        self.capacity = 0;
     }
 }
 

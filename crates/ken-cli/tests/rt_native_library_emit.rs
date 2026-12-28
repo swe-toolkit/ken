@@ -1,5 +1,6 @@
-//! RT-NATIVE-LIBRARY-EMIT, RT-NATIVE-LIBRARY-SAVED-EXPORTS and
-//! RT-NATIVE-LIBRARY-FUNCTION-ARGUMENT-IN-A-RECURSION: `ken native-build --library`
+//! RT-NATIVE-LIBRARY-EMIT, RT-NATIVE-LIBRARY-SAVED-EXPORTS,
+//! RT-NATIVE-LIBRARY-FUNCTION-ARGUMENT-IN-A-RECURSION and
+//! RT-NATIVE-LARGE-INTEGERS-SEARCHED-ONE-BY-ONE: `ken native-build --library`
 //! makes a static library that another program links and calls, with the files from
 //! which that program's kernel can check each export again.
 //!
@@ -893,6 +894,34 @@ fn a_library_chooses_a_passed_function_at_run_time() {
     for (n, answer) in answers_of_f(export) {
         answer.is_int(&(2 * (n + 3)));
     }
+}
+
+/// The caller gives every large argument a slot of its own, so here two slots hold
+/// one value: a comparison reads the value and not the slot.
+#[test]
+fn equal_integers_in_two_slots_are_equal() {
+    let exports = "pub fn same (a : Int) (b : Int) : Bool = eq_int a b
+pub fn ordered (a : Int) (b : Int) : Bool = leq_int a b
+pub fn follows (a : Int) (b : Int) : Bool = eq_int (add_int a (1 : Int)) b
+";
+    let library = Library::new(exports, &["same", "ordered", "follows"]);
+    let large = number("100000000000000000000000000000");
+    let (l, next) = (carrier(&large), carrier(&(&large + 1)));
+    let (minus, before) = (carrier(&-&large), carrier(&(-&large - 1)));
+    let rows = [
+        (format!("same {l} {l}"), true),
+        (format!("same {l} {next}"), false),
+        (format!("same {l} {minus}"), false),
+        (format!("same {minus} {minus}"), true),
+        (format!("ordered {l} {l}"), true),
+        (format!("ordered {next} {l}"), false),
+        (format!("ordered {before} {minus}"), true),
+        (format!("follows {l} {next}"), true),
+        (format!("follows {before} {minus}"), true),
+        (format!("follows {l} {l}"), false),
+    ];
+    let answers = library.answers(&rows.clone().map(|(call, _)| call));
+    assert_eq!(answers, rows.map(|(_, expected)| truth(expected)));
 }
 
 /// The consumer owns the store, and a full one is a trap that names what is full.

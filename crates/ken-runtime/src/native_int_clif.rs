@@ -3,6 +3,12 @@
 //! This module deliberately contains the only executable arena-layout
 //! knowledge.  The JIT and linked starters own only a zeroed header and its
 //! lifetime; all validation and integer semantics live in the local CLIF graph.
+//!
+//! An integer beyond 64 bits is an entry of the arena, and its slot names it.
+//! Equal integers share an entry, so that a loop which computes the same integer
+//! at every step needs no more memory. No answer depends on that: a comparison
+//! reads the limbs. The hash that finds an equal integer has no key, so for values
+//! chosen to collide a search looks at every earlier integer.
 
 use crate::cranelift_backend::surface::{LoweringCause, define_native_function};
 use cranelift_codegen::ir::{
@@ -13,6 +19,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Linkage, Module};
 
 use crate::cranelift_backend::{backend_module, CraneliftBackendError};
+use crate::NATIVE_INT_BUCKETS_PER_SLOT_V1;
 
 #[cfg(test)]
 thread_local! {
@@ -21,7 +28,7 @@ thread_local! {
     };
 }
 
-pub(crate) const ARENA_HEAD: i32 = 0;
+pub(crate) const ARENA_TABLE: i32 = 0;
 pub(crate) const ARENA_NEXT_SLOT: i32 = 8;
 pub(crate) const ARENA_FINAL_TAG: i32 = 16;
 pub(crate) const ARENA_FINAL_PAYLOAD: i32 = 24;
@@ -29,8 +36,25 @@ pub(crate) const ARENA_FINAL_SIGN: i32 = 32;
 pub(crate) const ARENA_FINAL_LEN: i32 = 40;
 pub(crate) const ARENA_FINAL_LIMBS: i32 = 48;
 pub(crate) const ARENA_FINAL_SMALL: i32 = 56;
+pub(crate) const ARENA_CAPACITY: i32 = 64;
 #[cfg(test)]
-pub(crate) const ARENA_BYTES: usize = 64;
+pub(crate) const ARENA_BYTES: usize = 72;
+
+/// The table is one allocation: `capacity` entry pointers, the entry of slot `n`
+/// at `n - 1`, and then the buckets. A bucket holds a slot or 0, and the slot of an
+/// entry stands in the first bucket that was free from the entry's hash on.
+///
+/// **An entry never moves.** `VIEW_LIMBS`, `ARENA_FINAL_LIMBS` and the `limbs` of a
+/// further intern point into entries, and the table may grow while such a pointer
+/// is held. So the table holds pointers and not the entries.
+const TABLE_BYTES_PER_SLOT: i64 = 8 * (1 + NATIVE_INT_BUCKETS_PER_SLOT_V1 as i64);
+const BUCKETS_SHIFT: i64 = NATIVE_INT_BUCKETS_PER_SLOT_V1.trailing_zeros() as i64;
+/// A power of two, so that a hash is reduced with a mask.
+const FIRST_CAPACITY: i64 = 16;
+const _: () = assert!(
+    NATIVE_INT_BUCKETS_PER_SLOT_V1.is_power_of_two() && (FIRST_CAPACITY as u64).is_power_of_two()
+);
+const HASH_FACTOR: i64 = 0x9E37_79B9_7F4A_7C15_u64 as i64;
 
 /// How an exact `Int` compares with `u64`. `ken_native_int_narrow_local` returns
 /// one of these, and the carried reader in `lowering/effects.rs` makes the same
@@ -39,7 +63,7 @@ pub(crate) const NARROW_FITS: i64 = 0;
 pub(crate) const NARROW_NEGATIVE: i64 = 1;
 pub(crate) const NARROW_TOO_LARGE: i64 = 2;
 
-const ENTRY_NEXT: i32 = 0;
+const ENTRY_HASH: i32 = 0;
 const ENTRY_SLOT: i32 = 8;
 const ENTRY_SIGN: i32 = 16;
 const ENTRY_LEN: i32 = 24;
@@ -77,6 +101,7 @@ struct NativeIntLocalGraph {
     malloc: FuncId,
     free: FuncId,
     resolve: FuncId,
+    grow: FuncId,
     intern: FuncId,
     binop: FuncId,
     compare: FuncId,
@@ -84,11 +109,35 @@ struct NativeIntLocalGraph {
     export: FuncId,
     export_parts: FuncId,
     wrapping_mutation: bool,
+    /// Count every bucket that a search looks at in the word behind the header.
+    #[cfg(test)]
+    counts_buckets: bool,
 }
 
 pub(crate) fn emit_native_int_local_graph<M: Module>(
     module: &mut M,
     wrapping_mutation: bool,
+) -> Result<NativeIntLocalFuncs, CraneliftBackendError> {
+    emit_graph(
+        module,
+        wrapping_mutation,
+        #[cfg(test)]
+        false,
+    )
+}
+
+/// The graph that counts the buckets it looks at, in the word behind the header.
+#[cfg(test)]
+pub(crate) fn emit_native_int_local_graph_that_counts_buckets<M: Module>(
+    module: &mut M,
+) -> Result<NativeIntLocalFuncs, CraneliftBackendError> {
+    emit_graph(module, false, true)
+}
+
+fn emit_graph<M: Module>(
+    module: &mut M,
+    wrapping_mutation: bool,
+    #[cfg(test)] counts_buckets: bool,
 ) -> Result<NativeIntLocalFuncs, CraneliftBackendError> {
     let ptr = module.target_config().pointer_type();
     let mut malloc_sig = module.make_signature();
@@ -104,6 +153,7 @@ pub(crate) fn emit_native_int_local_graph<M: Module>(
         .map_err(|e| backend_module(LoweringCause::Backend, e.to_string()))?;
 
     let resolve = declare(module, "ken_native_int_resolve_local", 4, 1)?;
+    let grow = declare(module, "ken_native_int_grow_local", 1, 1)?;
     let intern = declare(module, "ken_native_int_intern_local", 5, 1)?;
     let binop = declare(module, "ken_native_int_binop_local", 7, 1)?;
     let compare = declare(module, "ken_native_int_compare_local", 6, 1)?;
@@ -114,6 +164,7 @@ pub(crate) fn emit_native_int_local_graph<M: Module>(
         malloc,
         free,
         resolve,
+        grow,
         intern,
         binop,
         compare,
@@ -121,8 +172,11 @@ pub(crate) fn emit_native_int_local_graph<M: Module>(
         export,
         export_parts,
         wrapping_mutation,
+        #[cfg(test)]
+        counts_buckets,
     };
     define_resolve(module, graph)?;
+    define_grow(module, graph)?;
     define_intern(module, graph)?;
     define_compare(module, graph)?;
     define_narrow(module, graph)?;
@@ -257,31 +311,21 @@ fn define_resolve<M: Module>(
             payload,
             0,
         );
-        let valid = b.ins().band(is_big, nonzero);
-        let scan = b.create_block();
-        b.append_block_param(scan, ptr);
-        let head = b.ins().load(ptr, MemFlags::trusted(), arena, ARENA_HEAD);
-        b.ins().brif(valid, scan, &[head.into()], bad, &[]);
-        b.switch_to_block(scan);
-        let node = b.block_params(scan)[0];
-        let absent = b
+        let named = b.ins().band(is_big, nonzero);
+        let used = b
             .ins()
-            .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::Equal, node, 0);
-        let check = b.create_block();
-        b.ins().brif(absent, bad, &[], check, &[]);
-        b.switch_to_block(check);
-        let slot = b
-            .ins()
-            .load(types::I64, MemFlags::trusted(), node, ENTRY_SLOT);
-        let found = b.ins().icmp(
-            cranelift_codegen::ir::condcodes::IntCC::Equal,
-            slot,
+            .load(types::I64, MemFlags::trusted(), arena, ARENA_NEXT_SLOT);
+        let in_use = b.ins().icmp(
+            cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThanOrEqual,
             payload,
+            used,
         );
+        let valid = b.ins().band(named, in_use);
         let hit = b.create_block();
-        let next = b.create_block();
-        b.ins().brif(found, hit, &[], next, &[]);
+        b.ins().brif(valid, hit, &[], bad, &[]);
         b.switch_to_block(hit);
+        let table = b.ins().load(ptr, MemFlags::trusted(), arena, ARENA_TABLE);
+        let node = entry_of_slot(&mut b, ptr, table, payload);
         let sign = b
             .ins()
             .load(types::I64, MemFlags::trusted(), node, ENTRY_SIGN);
@@ -294,9 +338,6 @@ fn define_resolve<M: Module>(
         b.ins().store(MemFlags::trusted(), limbs, out, VIEW_LIMBS);
         let ok = b.ins().iconst(types::I64, 0);
         b.ins().return_(&[ok]);
-        b.switch_to_block(next);
-        let node = b.ins().load(ptr, MemFlags::trusted(), node, ENTRY_NEXT);
-        b.ins().jump(scan, &[node.into()]);
         b.switch_to_block(bad);
         let err = b.ins().iconst(types::I64, -1);
         b.ins().return_(&[err]);
@@ -304,6 +345,139 @@ fn define_resolve<M: Module>(
         b.finalize();
     }
     finish(module, graph.resolve, func)
+}
+
+/// The entry of a slot that is in use.
+fn entry_of_slot(
+    b: &mut FunctionBuilder<'_>,
+    ptr: types::Type,
+    table: cranelift_codegen::ir::Value,
+    slot: cranelift_codegen::ir::Value,
+) -> cranelift_codegen::ir::Value {
+    let offset = b.ins().ishl_imm(slot, 3);
+    let after = b.ins().iadd(table, offset);
+    b.ins().load(ptr, MemFlags::trusted(), after, -8)
+}
+
+/// The address of the bucket at `at`, counted from any start and around the end.
+fn bucket_of(
+    b: &mut FunctionBuilder<'_>,
+    table: cranelift_codegen::ir::Value,
+    capacity: cranelift_codegen::ir::Value,
+    at: cranelift_codegen::ir::Value,
+) -> cranelift_codegen::ir::Value {
+    let buckets = b.ins().ishl_imm(capacity, BUCKETS_SHIFT);
+    let mask = b.ins().iadd_imm(buckets, -1);
+    let at = b.ins().band(at, mask);
+    let at = b.ins().iadd(at, capacity);
+    let offset = b.ins().ishl_imm(at, 3);
+    b.ins().iadd(table, offset)
+}
+
+#[cfg(test)]
+fn count_bucket(
+    b: &mut FunctionBuilder<'_>,
+    arena: cranelift_codegen::ir::Value,
+    graph: NativeIntLocalGraph,
+) {
+    if graph.counts_buckets {
+        let behind = ARENA_BYTES as i32;
+        let count = b.ins().load(types::I64, MemFlags::trusted(), arena, behind);
+        let count = b.ins().iadd_imm(count, 1);
+        b.ins().store(MemFlags::trusted(), count, arena, behind);
+    }
+}
+
+/// `(arena) -> status`: a table of twice the capacity with the same entries. The
+/// slots stay as they are, so every pair that names one stays valid.
+fn define_grow<M: Module>(
+    module: &mut M,
+    graph: NativeIntLocalGraph,
+) -> Result<(), CraneliftBackendError> {
+    use cranelift_codegen::ir::condcodes::IntCC;
+    let ptr = module.target_config().pointer_type();
+    let flags = MemFlags::trusted();
+    let mut func = begin(module, graph.grow, 1);
+    let malloc = module.declare_func_in_func(graph.malloc, &mut func);
+    let free = module.declare_func_in_func(graph.free, &mut func);
+    let mut fctx = FunctionBuilderContext::new();
+    {
+        let mut b = FunctionBuilder::new(&mut func, &mut fctx);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        let arena = b.block_params(entry)[0];
+        let old = b.ins().load(ptr, flags, arena, ARENA_TABLE);
+        let used = b.ins().load(types::I64, flags, arena, ARENA_NEXT_SLOT);
+        let capacity = b.ins().load(types::I64, flags, arena, ARENA_CAPACITY);
+        let first = b.ins().iconst(types::I64, FIRST_CAPACITY);
+        let twice = b.ins().ishl_imm(capacity, 1);
+        let capacity = b.ins().select(capacity, twice, first);
+        let bytes = b.ins().imul_imm(capacity, TABLE_BYTES_PER_SLOT);
+        let call = b.ins().call(malloc, &[bytes]);
+        let table = b.inst_results(call)[0];
+        let zero = b.ins().iconst(types::I64, 0);
+        let bad = b.create_block();
+        let clear = b.create_block();
+        b.append_block_param(clear, types::I64);
+        b.ins().brif(table, clear, &[zero.into()], bad, &[]);
+
+        b.switch_to_block(clear);
+        let i = b.block_params(clear)[0];
+        let buckets = b.ins().ishl_imm(capacity, BUCKETS_SHIFT);
+        let cleared = b.ins().icmp(IntCC::Equal, i, buckets);
+        let clear_one = b.create_block();
+        let next_entry = b.create_block();
+        b.append_block_param(next_entry, types::I64);
+        b.ins()
+            .brif(cleared, next_entry, &[zero.into()], clear_one, &[]);
+        b.switch_to_block(clear_one);
+        let bucket = bucket_of(&mut b, table, capacity, i);
+        b.ins().store(flags, zero, bucket, 0);
+        let i = b.ins().iadd_imm(i, 1);
+        b.ins().jump(clear, &[i.into()]);
+
+        b.switch_to_block(next_entry);
+        let i = b.block_params(next_entry)[0];
+        let moved = b.ins().icmp(IntCC::Equal, i, used);
+        let move_one = b.create_block();
+        let publish = b.create_block();
+        b.ins().brif(moved, publish, &[], move_one, &[]);
+        b.switch_to_block(move_one);
+        let slot = b.ins().iadd_imm(i, 1);
+        let node = entry_of_slot(&mut b, ptr, old, slot);
+        let offset = b.ins().ishl_imm(i, 3);
+        let place = b.ins().iadd(table, offset);
+        b.ins().store(flags, node, place, 0);
+        let hash = b.ins().load(types::I64, flags, node, ENTRY_HASH);
+        let probe = b.create_block();
+        b.append_block_param(probe, types::I64);
+        b.ins().jump(probe, &[hash.into()]);
+        b.switch_to_block(probe);
+        let at = b.block_params(probe)[0];
+        #[cfg(test)]
+        count_bucket(&mut b, arena, graph);
+        let bucket = bucket_of(&mut b, table, capacity, at);
+        let taken = b.ins().load(types::I64, flags, bucket, 0);
+        let onward = b.ins().iadd_imm(at, 1);
+        let found = b.create_block();
+        b.ins().brif(taken, probe, &[onward.into()], found, &[]);
+        b.switch_to_block(found);
+        b.ins().store(flags, slot, bucket, 0);
+        b.ins().jump(next_entry, &[slot.into()]);
+
+        b.switch_to_block(publish);
+        b.ins().store(flags, table, arena, ARENA_TABLE);
+        b.ins().store(flags, capacity, arena, ARENA_CAPACITY);
+        b.ins().call(free, &[old]);
+        b.ins().return_(&[zero]);
+        b.switch_to_block(bad);
+        let err = b.ins().iconst(types::I64, -1);
+        b.ins().return_(&[err]);
+        b.seal_all_blocks();
+        b.finalize();
+    }
+    finish(module, graph.grow, func)
 }
 
 // The remaining definitions are intentionally kept together: their bodies are
@@ -315,7 +489,7 @@ fn define_intern<M: Module>(
     let ptr = module.target_config().pointer_type();
     let mut func = begin(module, graph.intern, 5);
     let malloc = module.declare_func_in_func(graph.malloc, &mut func);
-    let free = module.declare_func_in_func(graph.free, &mut func);
+    let grow = module.declare_func_in_func(graph.grow, &mut func);
     let mut fctx = FunctionBuilderContext::new();
     {
         let mut b = FunctionBuilder::new(&mut func, &mut fctx);
@@ -406,10 +580,8 @@ fn define_intern<M: Module>(
         let fits = b.ins().select(is_neg, negative_fit, positive_fit);
         let small = b.ins().band(one, fits);
         let emit_small = b.create_block();
-        let scan = b.create_block();
-        b.append_block_param(scan, ptr);
-        let head = b.ins().load(ptr, MemFlags::trusted(), arena, ARENA_HEAD);
-        b.ins().brif(small, emit_small, &[], scan, &[head.into()]);
+        let large = b.create_block();
+        b.ins().brif(small, emit_small, &[], large, &[]);
         b.switch_to_block(emit_small);
         let neg_first = b.ins().ineg(first);
         let payload = b.ins().select(is_neg, neg_first, first);
@@ -417,15 +589,92 @@ fn define_intern<M: Module>(
         b.ins().store(MemFlags::trusted(), z, out, 0);
         b.ins().store(MemFlags::trusted(), payload, out, 8);
         b.ins().return_(&[z]);
-        b.switch_to_block(scan);
-        let node = b.block_params(scan)[0];
-        let absent = b
+        // One free slot before the search, so that a bucket is free as well.
+        b.switch_to_block(large);
+        let used = b
             .ins()
-            .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::Equal, node, 0);
+            .load(types::I64, MemFlags::trusted(), arena, ARENA_NEXT_SLOT);
+        let capacity = b
+            .ins()
+            .load(types::I64, MemFlags::trusted(), arena, ARENA_CAPACITY);
+        let full = b.ins().icmp(
+            cranelift_codegen::ir::condcodes::IntCC::Equal,
+            used,
+            capacity,
+        );
+        let enlarge = b.create_block();
+        let hashing = b.create_block();
+        b.append_block_param(hashing, types::I64);
+        b.append_block_param(hashing, types::I64);
+        let first_index = b.ins().iconst(types::I64, 0);
+        let seed = b.ins().ishl_imm(n, 1);
+        let seed = b.ins().bor(seed, normalized_sign);
+        b.ins().brif(
+            full,
+            enlarge,
+            &[],
+            hashing,
+            &[first_index.into(), seed.into()],
+        );
+        b.switch_to_block(enlarge);
+        let call = b.ins().call(grow, &[arena]);
+        let status = b.inst_results(call)[0];
+        b.ins().brif(
+            status,
+            bad,
+            &[],
+            hashing,
+            &[first_index.into(), seed.into()],
+        );
+        b.switch_to_block(hashing);
+        let i = b.block_params(hashing)[0];
+        let hash = b.block_params(hashing)[1];
+        let done = b
+            .ins()
+            .icmp(cranelift_codegen::ir::condcodes::IntCC::Equal, i, n);
+        let mix = b.create_block();
+        let search = b.create_block();
+        b.ins().brif(done, search, &[], mix, &[]);
+        b.switch_to_block(mix);
+        let offset = b.ins().ishl_imm(i, 3);
+        let word = b.ins().iadd(limbs, offset);
+        let word = b.ins().load(types::I64, MemFlags::trusted(), word, 0);
+        let mixed = b.ins().bxor(hash, word);
+        let mixed = b.ins().imul_imm(mixed, HASH_FACTOR);
+        let high = b.ins().ushr_imm(mixed, 32);
+        let mixed = b.ins().bxor(mixed, high);
+        let next = b.ins().iadd_imm(i, 1);
+        b.ins().jump(hashing, &[next.into(), mixed.into()]);
+        b.switch_to_block(search);
+        // One more round: the last limb's high bits must reach the low bits, which
+        // choose the bucket.
+        let hash = b.ins().imul_imm(hash, HASH_FACTOR);
+        let high = b.ins().ushr_imm(hash, 32);
+        let hash = b.ins().bxor(hash, high);
+        let table = b.ins().load(ptr, MemFlags::trusted(), arena, ARENA_TABLE);
+        let capacity = b
+            .ins()
+            .load(types::I64, MemFlags::trusted(), arena, ARENA_CAPACITY);
+        let scan = b.create_block();
+        b.append_block_param(scan, types::I64);
+        b.ins().jump(scan, &[hash.into()]);
+        b.switch_to_block(scan);
+        let at = b.block_params(scan)[0];
+        #[cfg(test)]
+        count_bucket(&mut b, arena, graph);
+        let bucket = bucket_of(&mut b, table, capacity, at);
+        let slot = b.ins().load(types::I64, MemFlags::trusted(), bucket, 0);
         let examine = b.create_block();
         let allocate = b.create_block();
-        b.ins().brif(absent, allocate, &[], examine, &[]);
+        b.ins().brif(slot, examine, &[], allocate, &[]);
         b.switch_to_block(examine);
+        let node = entry_of_slot(&mut b, ptr, table, slot);
+        let ehash = b
+            .ins()
+            .load(types::I64, MemFlags::trusted(), node, ENTRY_HASH);
+        let same_hash = b
+            .ins()
+            .icmp(cranelift_codegen::ir::condcodes::IntCC::Equal, ehash, hash);
         let esign = b
             .ins()
             .load(types::I64, MemFlags::trusted(), node, ENTRY_SIGN);
@@ -441,6 +690,7 @@ fn define_intern<M: Module>(
             .ins()
             .icmp(cranelift_codegen::ir::condcodes::IntCC::Equal, elen, n);
         let maybe = b.ins().band(same_sign, same_len);
+        let maybe = b.ins().band(maybe, same_hash);
         let compare = b.create_block();
         b.append_block_param(compare, types::I64);
         let advance = b.create_block();
@@ -468,16 +718,13 @@ fn define_intern<M: Module>(
         let next = b.ins().iadd_imm(i, 1);
         b.ins().brif(eq, compare, &[next.into()], advance, &[]);
         b.switch_to_block(hit);
-        let slot = b
-            .ins()
-            .load(types::I64, MemFlags::trusted(), node, ENTRY_SLOT);
         let one_tag = b.ins().iconst(types::I64, 1);
         b.ins().store(MemFlags::trusted(), one_tag, out, 0);
         b.ins().store(MemFlags::trusted(), slot, out, 8);
         let z = b.ins().iconst(types::I64, 0);
         b.ins().return_(&[z]);
         b.switch_to_block(advance);
-        let next = b.ins().load(ptr, MemFlags::trusted(), node, ENTRY_NEXT);
+        let next = b.ins().iadd_imm(at, 1);
         b.ins().jump(scan, &[next.into()]);
         b.switch_to_block(allocate);
         let limb_bytes = b.ins().ishl_imm(n, 3);
@@ -490,23 +737,8 @@ fn define_intern<M: Module>(
         let init = b.create_block();
         b.ins().brif(null, bad, &[], init, &[]);
         b.switch_to_block(init);
-        let old_head = b.ins().load(ptr, MemFlags::trusted(), arena, ARENA_HEAD);
-        let old_slot = b
-            .ins()
-            .load(types::I64, MemFlags::trusted(), arena, ARENA_NEXT_SLOT);
-        let max = b
-            .ins()
-            .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::Equal, old_slot, -1);
-        let init_ok = b.create_block();
-        let free_bad = b.create_block();
-        b.ins().brif(max, free_bad, &[], init_ok, &[]);
-        b.switch_to_block(free_bad);
-        b.ins().call(free, &[node]);
-        b.ins().jump(bad, &[]);
-        b.switch_to_block(init_ok);
-        let slot = b.ins().iadd_imm(old_slot, 1);
-        b.ins()
-            .store(MemFlags::trusted(), old_head, node, ENTRY_NEXT);
+        let slot = b.ins().iadd_imm(used, 1);
+        b.ins().store(MemFlags::trusted(), hash, node, ENTRY_HASH);
         b.ins().store(MemFlags::trusted(), slot, node, ENTRY_SLOT);
         b.ins()
             .store(MemFlags::trusted(), normalized_sign, node, ENTRY_SIGN);
@@ -533,7 +765,10 @@ fn define_intern<M: Module>(
         let next_i = b.ins().iadd_imm(i, 1);
         b.ins().jump(copy, &[next_i.into()]);
         b.switch_to_block(copied);
-        b.ins().store(MemFlags::trusted(), node, arena, ARENA_HEAD);
+        let place = b.ins().ishl_imm(used, 3);
+        let place = b.ins().iadd(table, place);
+        b.ins().store(MemFlags::trusted(), node, place, 0);
+        b.ins().store(MemFlags::trusted(), slot, bucket, 0);
         b.ins()
             .store(MemFlags::trusted(), slot, arena, ARENA_NEXT_SLOT);
         let one_tag = b.ins().iconst(types::I64, 1);
@@ -728,11 +963,9 @@ fn define_export_parts<M: Module>(
         let pair = b.ins().stack_addr(ptr, pair_slot, 0);
         let call = b.ins().call(intern, &[p[0], p[1], p[2], p[3], pair]);
         let status = b.inst_results(call)[0];
-        let valid = b.ins().icmp_imm(
-            cranelift_codegen::ir::condcodes::IntCC::Equal,
-            status,
-            0,
-        );
+        let valid = b
+            .ins()
+            .icmp_imm(cranelift_codegen::ir::condcodes::IntCC::Equal, status, 0);
         let emit = b.create_block();
         let fail = b.create_block();
         b.ins().brif(valid, emit, &[], fail, &[]);
@@ -1617,8 +1850,10 @@ fn emit_truncated_divmod(
     let divisor_limb = divisor_limb_or_zero(b, rhs_limbs, rhs_len, index);
     let (_, next_borrow) = subtract_with_borrow(b, shifted, divisor_limb, borrow);
     let next = b.ins().iadd_imm(index, 1);
-    b.ins()
-        .jump(double, &[next.into(), next_carry.into(), next_borrow.into()]);
+    b.ins().jump(
+        double,
+        &[next.into(), next_carry.into(), next_borrow.into()],
+    );
 
     b.switch_to_block(compared);
     let fits = b.ins().icmp_imm(IntCC::Equal, borrow, 0);

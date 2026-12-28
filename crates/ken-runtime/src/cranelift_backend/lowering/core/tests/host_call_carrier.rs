@@ -1636,8 +1636,8 @@ fn rt_scale_b_governed_n3_through_n7_collect_every_d2_metric() {
         "one completed governed object must contain one public root adapter"
     );
     assert_eq!(
-        metrics.native_int_functions, 7,
-        "the closed native-Int graph must contribute all seven definitions"
+        metrics.native_int_functions, 8,
+        "the closed native-Int graph must contribute all eight definitions"
     );
     assert_eq!(
         metrics.boundary_value_functions, 30,

@@ -22,7 +22,8 @@ use crate::boundary_value::{
 };
 use crate::loop_release::{LoopStateV1, LOOP_STATE_BYTES, LOOP_TRIGGERS};
 use crate::native_int::{
-    NativeBigEntryV1, NativeIntArenaV1, NativeIntV1, NATIVE_INT_BIG_TAG_V1, NATIVE_INT_SMALL_TAG_V1,
+    NativeBigEntryV1, NativeIntArenaV1, NativeIntV1, NATIVE_INT_BIG_TAG_V1,
+    NATIVE_INT_BUCKETS_PER_SLOT_V1, NATIVE_INT_SMALL_TAG_V1,
 };
 
 /// Raised by hand when a shared field or helper changes its meaning while every
@@ -87,16 +88,20 @@ pub fn library_abi_facts() -> Vec<(String, u64)> {
     );
     record(
         "native_int_arena",
-        layout!(NativeIntArenaV1: head, next_slot, final_tag, final_payload, final_sign, final_len, final_limbs, final_small),
+        layout!(NativeIntArenaV1: table, next_slot, final_tag, final_payload, final_sign, final_len, final_limbs, final_small, capacity),
         size_of::<NativeIntArenaV1>() as u64,
         align_of::<NativeIntArenaV1>(),
     );
     record(
         "native_big_entry",
-        layout!(NativeBigEntryV1: next, slot, sign, len, limbs),
+        layout!(NativeBigEntryV1: hash, slot, sign, len, limbs),
         size_of::<NativeBigEntryV1>() as u64,
         align_of::<NativeBigEntryV1>(),
     );
+    facts.push((
+        "native_int_table.buckets_per_slot".to_string(),
+        NATIVE_INT_BUCKETS_PER_SLOT_V1,
+    ));
     // A generated loop reserves this record, and the runtime writes all of it.
     facts.push(("loop_state.bytes".to_string(), LOOP_STATE_BYTES as u64));
     facts.push((
