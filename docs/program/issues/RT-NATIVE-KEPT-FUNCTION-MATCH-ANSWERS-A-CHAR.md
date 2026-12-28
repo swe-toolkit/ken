@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-KEPT-FUNCTION-WITH-A-RUN-TIME-MATCH]
-blocks: []
+blocks: [RT-NATIVE-KEPT-FUNCTION-MATCH-ANSWERS-DATA-OVER-A-VALUE]
 github: null
 origin: "Adversary evt_9cwhqzefdwmd, hunt of UNION-31. A regression since 98ecf6384. Steward-framed 2026-12-28."
 ---

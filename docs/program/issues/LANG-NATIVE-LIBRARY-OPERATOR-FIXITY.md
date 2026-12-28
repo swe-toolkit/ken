@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-OPERATOR-FIXITY
 title: "A program that imports an operator from a compiled library groups it as infixl 9 instead of as declared, and answers wrongly without a message. Carry the fixity with the export"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

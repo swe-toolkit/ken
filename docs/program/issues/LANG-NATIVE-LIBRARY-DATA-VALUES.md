@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-DATA-VALUES
 title: "A compiled library refuses an export that takes or gives text, a list or a type of its own. Build and import such exports"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1

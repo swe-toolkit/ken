@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-WRITE-AFTER-A-KEPT-QUOTIENT
 title: "A program that computes a quotient which can fault, writes, and then writes the answer of a nested match on a run-time value is refused natively"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

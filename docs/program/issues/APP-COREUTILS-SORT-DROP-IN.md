@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-SORT-DROP-IN
 title: "The rest of GNU sort 9.7: floating numbers, random order, --debug and --files0-from. With it the sort tool is a drop-in replacement"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T1
