@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-ARGUMENT-EVALUATED-ONCE]
-blocks: []
+blocks: [LANG-NATIVE-LET-CONSTRUCTOR-FIELD-REPEATED]
 github: null
 origin: "Architect evt_2x6hjrgn8ntv6 section 2, a finding beside LANG-NATIVE-LIBRARY-CHECKED-IMPORT. L1b (operator 2026-11-27). Steward-framed 2026-12-28."
 ---
