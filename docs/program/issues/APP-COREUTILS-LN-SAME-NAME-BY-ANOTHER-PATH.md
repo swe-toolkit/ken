@@ -16,8 +16,12 @@ origin: "Adversary evt_61nsz8nw8q42f (hunt of UNION-38). Steward-framed 2026-12-
 
 ## Objective
 
-`ln -sf TARGET NAME` never replaces a file by a link to itself, however TARGET is
-spelled and however many names the file has.
+`ln -sf TARGET NAME` never replaces a file where GNU refuses because TARGET and NAME
+are the same file, however TARGET is spelled and however many names the file has.
+
+Where a path goes through a link, GNU itself makes a link to itself in some cases.
+Those stay as GNU, except an absolute path through a linked directory, which the tool
+cannot look at: it refuses (Steward `evt_2bn721p7eg4aq`).
 
 ## Fixed inputs (GNU 9.7 beside `examples/ln` of UNION-38)
 
