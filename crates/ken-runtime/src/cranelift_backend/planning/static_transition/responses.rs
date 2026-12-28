@@ -4406,11 +4406,13 @@ impl StaticTransitionPlan<'_> {
                     {
                         continue;
                     }
+                    // The stage is this one source Vis. Two steps of one function
+                    // that perform the same operation share the handler's call,
+                    // and each still has a caller of its own.
                     let exclusively_predeclared = matches!(
                         identity.emission_owner(), ContinuationEmissionOwner::Predeclared(_)
                     ) && !phase_a.demands.iter().any(|other|
-                        other.producer_call_origin == demand.producer_call_origin
-                            && other.k_identity.producer_owner() == demand.k_identity.producer_owner()
+                        other.vis_origin == source
                             && self.pre_schema_transport_sources.contains(&other.k_identity)
                             && !matches!(other.k_identity.emission_owner(),
                                 ContinuationEmissionOwner::Predeclared(_))
@@ -4424,8 +4426,7 @@ impl StaticTransitionPlan<'_> {
                     );
                     if exclusively_one_worker {
                         for other in phase_a.demands.iter().filter(|other|
-                            other.producer_call_origin == demand.producer_call_origin
-                                && other.k_identity.producer_owner() == demand.k_identity.producer_owner()
+                            other.vis_origin == source
                                 && other.k_identity.emission_owner() != identity.emission_owner()
                                 && self.pre_schema_transport_sources.contains(&other.k_identity)
                         ) {
@@ -4615,6 +4616,14 @@ impl StaticTransitionPlan<'_> {
                 | ContinuationEmissionOwner::Fusion(_) => owners.1 = true,
             }
         }
+        // A relay promotion is a claim on one source Vis, not on its whole stage.
+        let continuation_emitted = demands.iter()
+            .filter(|demand| transport_sources.contains(&demand.k_identity) && matches!(
+                demand.k_identity.emission_owner(),
+                ContinuationEmissionOwner::Specialization(_) | ContinuationEmissionOwner::Fusion(_)
+            ))
+            .map(|demand| demand.vis_origin)
+            .collect::<BTreeSet<_>>();
         let ordinary_stage_count = transport_producer_owners
             .values()
             .filter(|(predeclared, specialization)| *predeclared && !*specialization)
@@ -4684,7 +4693,9 @@ impl StaticTransitionPlan<'_> {
             let relay_promote = relay_promotions.iter().any(|(source, _, edge)|
                 *source == demand.vis_origin && *edge == demand.k_identity
             );
-            if relay_promote && (!transport_source || !exclusively_predeclared_stage) {
+            if relay_promote
+                && (!transport_source || continuation_emitted.contains(&demand.vis_origin))
+            {
                 return Err(planner_error(format!(
                     "relay promotion at {:?} has no exclusively predeclared transport source",
                     demand.vis_origin,

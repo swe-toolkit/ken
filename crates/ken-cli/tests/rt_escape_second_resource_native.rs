@@ -1009,10 +1009,12 @@ const TWO_BRACKETS_IN_AN_ARM: &str = include_str!("fixtures/two_brackets_in_an_a
 /// Promise class: durable differential. MEASURED: terminal, stdout and full
 /// effect trace of both executors for a match arm with two brackets in a row
 /// and a match on a number after them, at the numbers 0, 1 and 2, and that the
-/// build admits a response at a checked-control Ret. CLAIMED: that admission
-/// performs the second bracket's write before the bracket is closed, and the
-/// issued transport preserves the arm that the number selects. THE GAP: the
-/// admission is counted for the build, not for the write by name.
+/// build admits a response at a checked-control Ret. CLAIMED: the second
+/// bracket's write is performed before the bracket is closed, and the issued
+/// transport preserves the arm that the number selects. THE GAP: the write has
+/// its owner through that admission, and through the promotion of its one
+/// source Vis as a relay if the admission is off. The build is refused only
+/// without both, and no known program needs the admission.
 #[test]
 fn two_brackets_in_an_arm_match_interpreter() {
     in_large_stack_thread("rt-two-brackets-in-an-arm", || {

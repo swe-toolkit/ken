@@ -9,11 +9,12 @@ mod relay;
 /// provenance stage. CLAIMED: W3's instance key admits this program because
 /// the required consumer resolves at the worker boundary's selecting
 /// ComputationalMatch continuation (Plane A); M-PLANEA restores the typed
-/// PlannerInvariant refusal. THE GAP: this fixture's separate provenance
-/// owners cannot exercise the guard for one owner at one call emitted under
-/// both predeclared and specialization owners: at call 386, source 717 has
-/// provenance Pred4/emission Spec0 while source 731 has Pred5/Pred5. That
-/// same-provenance mixed-emission residual is unexercised by this fixture.
+/// PlannerInvariant refusal. THE GAP: this fixture has separate provenance
+/// owners: at call 386, source 717 has provenance Pred4/emission Spec0 while
+/// source 731 has Pred5/Pred5. One owner at one call, emitted under both
+/// predeclared and specialization owners at two different source Vis, is in
+/// `rt_native_arm_bracket_then_more_work`. One source Vis emitted under both
+/// is refused, and no known program reaches that refusal.
 /// The core term is built in Rust because its private representation has no
 /// source route; its equality with the pre-deletion elaboration was measured
 /// once at 15e57bf39 and is not re-checked here.
