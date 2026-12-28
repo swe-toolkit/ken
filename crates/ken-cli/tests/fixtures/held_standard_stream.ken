@@ -8,7 +8,18 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw)
 
-import Capability.System.IO (readAt, spanBytes, writeAt)
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readAt,
+    readRange,
+    spanBytes,
+    writeAt)
 
 import Capability.System.Mapping
   (FileBacked, MappingHandle, MkMappingWindow, mapBytes, mapWrite)
@@ -198,6 +209,70 @@ proc read_at_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console
     (withStandardStream ANone Unit Bytes stream (λfile. reads_through file))
     (λanswer. host_pure ANone Bytes (held_text answer))
 
+const Range : Type = Result (ReadRangeError Bytes ResourceError) (ReadRangeEnd Bytes)
+
+fn range_text (answer : Range) : Bytes =
+  match answer {
+    Ok (ReadRangeComplete octets) ↦ octets;
+    Ok (ReadRangeEof _ _) ↦ t "end";
+    Ok (ReadRangeShort _ _) ↦ t "short";
+    Err (ReadRangeFailed _ _ error) ↦ refusal error;
+    Err (ReadRangeStepFailed error) ↦ refusal error
+  }
+
+proc joined
+      (buffer : BufferHandle) (before : Bytes) (span : BufferSpan)
+    : HostIO ANone (Result ResourceError Bytes)
+    visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Bytes)
+    (Result ResourceError Bytes)
+    (spanBytes ANone buffer span)
+    (λoctets.
+      match octets {
+        Ok bytes ↦
+          host_pure
+            ANone
+            (Result ResourceError Bytes)
+            (Ok ResourceError Bytes (bytes_concat before bytes));
+        Err error ↦ host_pure ANone (Result ResourceError Bytes) (Err ResourceError Bytes error)
+      })
+
+-- The first six octets of the file, through a buffer of four.
+proc ranges (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    Range
+    Body
+    (readRange
+      ANone
+      ResourceError
+      Bytes
+      file
+      buffer
+      (0 : Int)
+      (6 : Int)
+      (t "")
+      (λ_ before span. joined buffer before span))
+    (λanswer. found (range_text answer))
+
+proc ranges_through (file : File) : HostIO ANone Body visits [FS] =
+  host_bind
+    ANone
+    (Result ResourceError Bracket)
+    Body
+    (withBuffer ANone Unit Bytes (4 : Int) (λbuffer. ranges file buffer))
+    (λanswer. found (inner_text answer))
+
+proc range_at_start (stream : ConsoleStream) : HostIO ANone Bytes visits [Console, FS] =
+  host_bind
+    ANone
+    Held
+    Bytes
+    (withStandardStream ANone Unit Bytes stream (λfile. ranges_through file))
+    (λanswer. host_pure ANone Bytes (held_text answer))
+
 proc writes (file : File) (buffer : BufferHandle) : HostIO ANone Body visits [FS] =
   host_bind
     ANone
@@ -360,7 +435,11 @@ proc perform (act : Bytes) (stream : ConsoleStream) : HostIO ANone Bytes visits 
                     False ↦
                       match bytes_deceq_eq act (t "take") {
                         True ↦ take_two;
-                        False ↦ say_more
+                        False ↦
+                          match bytes_deceq_eq act (t "range") {
+                            True ↦ range_at_start stream;
+                            False ↦ say_more
+                          }
                       }
                   }
               }

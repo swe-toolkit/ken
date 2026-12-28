@@ -15,7 +15,7 @@ use std::os::linux::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,7 @@ const LETTERS: &str = "abcdefghijkl";
 const BUILD_DEADLINE: &str = "600s";
 const RUN_DEADLINE: &str = "120s";
 /// The same for a program that a test starts itself.
-const CLOSED_DEADLINE: Duration = Duration::from_secs(120);
+const DEADLINE: Duration = Duration::from_secs(120);
 
 /// A program in both lanes. The native one is built once.
 struct Program {
@@ -189,57 +189,197 @@ fn standard_input_says_what_it_is() {
     }
 }
 
-/// Standard input that is closed at the start. The test starts the program itself,
-/// since a `timeout` that is written in Rust would open the stream first.
+/// `program` in both lanes, each started by the test itself: a `timeout` that is
+/// written in Rust would open a closed stream first.
+fn unbounded(program: &Program) -> [(&'static str, Command); 2] {
+    let mut interpreter = Command::new(KEN);
+    interpreter.arg("run").arg(&program.source).arg("--");
+    let mut lanes = [
+        ("run", interpreter),
+        ("native", Command::new(&program.native)),
+    ];
+    for (_, command) in &mut lanes {
+        command.env_remove("RUST_MIN_STACK");
+    }
+    lanes
+}
+
+/// Closes these streams in the child, just before the program starts.
+fn closing(command: &mut Command, streams: &'static [i32]) {
+    // SAFETY: `close` may be called between fork and exec, and nothing in the child
+    // uses its standard streams before the program does.
+    unsafe {
+        command.pre_exec(move || {
+            for stream in streams {
+                if libc::close(*stream) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
+/// A program that a test started. It does not outlive the test.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Asks again and again, until there is an answer.
+fn in_time<T>(what: &str, mut ask: impl FnMut() -> Option<T>) -> T {
+    let since = Instant::now();
+    loop {
+        if let Some(answer) = ask() {
+            return answer;
+        }
+        assert!(
+            since.elapsed() < DEADLINE,
+            "{what}: no answer in {DEADLINE:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Standard input that is closed at the start.
 ///
 /// Promise class: durable invariant. MEASURED: its description and both kinds of
 /// read, in both lanes. CLAIMED: it is `/dev/null`, and never a file that the
-/// program or its host opened. THE GAP: the start itself is tested in
-/// `rt_native_closed_standard_streams`.
+/// program or its host opened. THE GAP: the next row looks at the other streams.
 #[test]
 fn a_closed_input_is_the_null_device() {
     let null = described("character device", &opened(Path::new("/dev/null")));
-    let Program { source, native, .. } = acting();
-    let mut interpreter = Command::new(KEN);
-    interpreter.arg("run").arg(source).arg("--");
-    for (lane, mut command) in [("run", interpreter), ("native", Command::new(native))] {
+    for (lane, mut command) in unbounded(acting()) {
         command
             .args("describe in read in take in".split(' '))
-            .env_remove("RUST_MIN_STACK")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        // SAFETY: `close` may be called between fork and exec.
-        unsafe {
-            command.pre_exec(|| match libc::close(0) {
-                0 => Ok(()),
-                _ => Err(std::io::Error::last_os_error()),
-            });
-        }
-        let mut child = command.spawn().unwrap();
-        let since = Instant::now();
-        while child.try_wait().unwrap().is_none() {
-            if since.elapsed() > CLOSED_DEADLINE {
-                child.kill().unwrap();
-                panic!("{lane}: no end in {CLOSED_DEADLINE:?}");
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        closing(&mut command, &[0]);
+        let mut running = Running(command.spawn().unwrap());
+        let ended = in_time(lane, || running.0.try_wait().unwrap());
         // The three lines fit into the pipe.
-        let ran = child.wait_with_output().unwrap();
-        assert_eq!(ran.status.code(), Some(0), "{lane}: {ran:?}");
-        let said = String::from_utf8(ran.stderr).unwrap();
+        let mut said = String::new();
+        let mut errors = running.0.stderr.take().unwrap();
+        errors.read_to_string(&mut said).unwrap();
         assert_eq!(said, format!("{null}\nend\nend\n"), "{lane}");
+        assert_eq!(ended.code(), Some(0), "{lane}");
+    }
+}
+
+/// The program that holds its three streams, or, in `ken run`, the process that
+/// `ken` runs it in.
+fn holder(lane: &str, process: u32) -> Option<u32> {
+    if lane == "native" {
+        return Some(process);
+    }
+    let children = format!("/proc/{process}/task/{process}/children");
+    let children = std::fs::read_to_string(children).ok()?;
+    children.split_whitespace().next()?.parse().ok()
+}
+
+/// Each descriptor of the process: its number, what it stands for and its flags.
+fn descriptors(process: u32) -> Option<Vec<(i32, PathBuf, i32)>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(format!("/proc/{process}/fd")).ok()? {
+        let number = entry.ok()?.file_name().into_string().ok()?;
+        // One that is closed in between is left out.
+        let Ok(path) = std::fs::read_link(format!("/proc/{process}/fd/{number}")) else {
+            continue;
+        };
+        let Ok(info) = std::fs::read_to_string(format!("/proc/{process}/fdinfo/{number}")) else {
+            continue;
+        };
+        let flags = info.lines().find_map(|line| line.strip_prefix("flags:"))?;
+        found.push((
+            number.parse().ok()?,
+            path,
+            i32::from_str_radix(flags.trim(), 8).ok()?,
+        ));
+    }
+    found.sort();
+    Some(found)
+}
+
+/// Every stream, open or closed at the start, and the descriptor that holds it.
+///
+/// Promise class: durable invariant. MEASURED: in both lanes, with no stream closed,
+/// with each of the three and with all of them, what the descriptors 0 to 2 of a
+/// program stand for while it holds its three streams, how a replaced one is open,
+/// and the descriptors from 3 on that stand for the same objects. CLAIMED: a closed
+/// stream is `/dev/null`, open for reading and writing, an open one stays what it
+/// was, and each is held through a close-on-exec descriptor of its own. THE GAP: the
+/// objects are seen from outside; the program's own descriptions are in other rows.
+#[test]
+fn each_stream_is_held_through_a_descriptor_of_its_own() {
+    static BUILT: OnceLock<Program> = OnceLock::new();
+    let program = BUILT.get_or_init(|| Program::build("every_standard_stream_held.ken"));
+    let ways: [&'static [i32]; 5] = [&[], &[0], &[1], &[2], &[0, 1, 2]];
+    for (at, closed) in ways.into_iter().enumerate() {
+        for lane_at in 0..2 {
+            let [run, native] = unbounded(program);
+            let (lane, mut command) = [run, native].into_iter().nth(lane_at).unwrap();
+            let what = format!("{lane}, way {at}, closed: {closed:?}");
+            let folder = tempfile::tempdir().unwrap();
+            let own = ["input", "output", "errors"].map(|name| {
+                let path = folder.path().join(name);
+                std::fs::write(&path, LETTERS).unwrap();
+                std::fs::canonicalize(path).unwrap()
+            });
+            let open = |path: &Path| File::options().read(true).append(true).open(path).unwrap();
+            command
+                .stdin(open(&own[0]))
+                .stdout(open(&own[1]))
+                .stderr(open(&own[2]));
+            closing(&mut command, closed);
+            let mut running = Running(command.spawn().unwrap());
+            let expected: Vec<PathBuf> = (0..3)
+                .map(|stream| match closed.contains(&stream) {
+                    true => PathBuf::from("/dev/null"),
+                    false => own[stream as usize].clone(),
+                })
+                .collect();
+            let duplicates = |found: &[(i32, PathBuf, i32)]| -> Vec<(PathBuf, bool)> {
+                let held = found.iter().filter(|(number, path, _)| {
+                    *number > 2 && (path == Path::new("/dev/null") || own.contains(path))
+                });
+                let mut held: Vec<_> = held
+                    .map(|(_, path, flags)| (path.clone(), flags & libc::O_CLOEXEC != 0))
+                    .collect();
+                held.sort();
+                held
+            };
+            let found = in_time(&what, || {
+                assert_eq!(running.0.try_wait().unwrap(), None, "{what}");
+                let found = descriptors(holder(lane, running.0.id())?)?;
+                (duplicates(&found).len() >= 3).then_some(found)
+            });
+            for stream in 0..3 {
+                let (number, path, flags) = &found[stream];
+                assert_eq!(*number, stream as i32, "{what}: {found:?}");
+                assert_eq!(*path, expected[stream], "{what}: {found:?}");
+                let access = flags & libc::O_ACCMODE;
+                assert_eq!(access, libc::O_RDWR, "{what}: {found:?}");
+            }
+            let mut held: Vec<_> = expected.into_iter().map(|path| (path, true)).collect();
+            held.sort();
+            assert_eq!(duplicates(&found), held, "{what}: {found:?}");
+        }
     }
 }
 
 /// AC-3.
 ///
 /// Promise class: durable invariant. MEASURED: in both lanes, ordinary reads before
-/// and after a read at offset 0, each after a bracket has ended, where this test has
-/// read three octets already, and the position that is left. CLAIMED: a read at an
-/// offset does not move the position, counts from the start of the file, and the end
-/// of a bracket does not close the stream. THE GAP: one read at an offset.
+/// and after a read at offset 0 and a read of a range from there, each after a
+/// bracket has ended, where this test has read three octets already, and the position
+/// that is left. CLAIMED: a read at an offset does not move the position, counts from
+/// the start of the file, and the end of a bracket does not close the stream. THE
+/// GAP: one read of each kind.
 #[test]
 fn a_read_at_an_offset_leaves_the_position_alone() {
     let (_folder, path) = letters();
@@ -250,12 +390,11 @@ fn a_read_at_an_offset_leaves_the_position_alone() {
         inputs.push(input);
     }
     let next = std::cell::Cell::new(0);
-    let said = both("take in read in take in describe in take in", || {
+    let said = both("take in read in take in range in take in", || {
         let input = inputs[next.replace(next.get() + 1)].try_clone().unwrap();
         (input, Stdio::null())
     });
-    let file = described("file", &opened(&path));
-    assert_eq!(said, format!("de\nabcdefgh\nfg\n{file}\nhi\n"));
+    assert_eq!(said, "de\nabcdefgh\nfg\nabcdef\nhi\n");
     let left: Vec<u64> = inputs
         .into_iter()
         .map(|mut input| input.stream_position().unwrap())
@@ -300,11 +439,12 @@ fn a_description_tells_one_file_from_two_and_follows_its_size() {
 ///
 /// Promise class: normative compatibility vector. MEASURED: in both lanes, with a
 /// file of its own behind each stream, the description of each beside what the
-/// system tells this test; then a write to held standard input and a read of held
-/// standard output and error, each on a descriptor that itself allows both, and the
-/// files afterwards. CLAIMED: the program holds the stream it chose, with the rights
-/// of that stream, whatever the descriptor allows. THE GAP: `setLength`, `sync` and
-/// a listing ask for rights that are absent here too, and are not called.
+/// system tells this test; then a read and a write of each, on descriptors that
+/// themselves allow both; then the streams used in the ordinary way; and the files
+/// afterwards. CLAIMED: the program holds the stream it chose, with the rights of
+/// that stream, whatever the descriptor allows, and the stream outlives the bracket.
+/// THE GAP: `setLength`, `sync` and a listing ask for rights that are absent here
+/// too, and are not called.
 #[test]
 fn each_held_stream_is_the_chosen_one_with_its_own_rights() {
     const BEGUN: &str = "begun\n";
@@ -318,7 +458,9 @@ fn each_held_stream_is_the_chosen_one_with_its_own_rights() {
         let [is_errors, is_input, is_output] =
             [&errors, &input, &output].map(|path| described("file", &open(path)));
         let ran = command
-            .args("describe err describe in describe out write in read out read err".split(' '))
+            .args("describe err describe in describe out".split(' '))
+            .args("read in write in read out write out read err write err".split(' '))
+            .args("take in say out".split(' '))
             .stdin(open(&input))
             .stdout(open(&output))
             .stderr(open(&errors))
@@ -326,15 +468,17 @@ fn each_held_stream_is_the_chosen_one_with_its_own_rights() {
             .unwrap();
         let text = |path: &Path| std::fs::read_to_string(path).unwrap();
         // READ is 1, WRITE is 2 and METADATA is 32.
-        let refused = "needs right 2, holds 33\nneeds right 1, holds 32\nneeds right 1, holds 32\n";
+        let output_refuses = "needs right 1, holds 32\nneeds right 2, holds 32\n";
+        let transfers =
+            format!("abcdefgh\nneeds right 2, holds 33\n{output_refuses}{output_refuses}");
         assert_eq!(
             text(&errors),
-            format!("{BEGUN}{is_errors}\n{is_input}\n{is_output}\n{refused}"),
+            format!("{BEGUN}{is_errors}\n{is_input}\n{is_output}\n{transfers}ab\nsaid\n"),
             "{lane}"
         );
         assert_eq!(ran.code(), Some(0), "{lane}");
         assert_eq!(text(&input), LETTERS, "{lane}");
-        assert_eq!(text(&output), "text for output\n", "{lane}");
+        assert_eq!(text(&output), "text for output\nmore", "{lane}");
     }
 }
 

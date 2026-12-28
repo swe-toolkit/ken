@@ -65,7 +65,8 @@ fn native() -> &'static Path {
 /// once. Before `main` it writes which program this is and which of the three
 /// streams are closed. Only the first program that has it does so, since a process
 /// that the program starts has it too. It refuses the open that would give the
-/// stream `REFUSED_STREAM` to `/dev/null`, if there is one.
+/// stream `REFUSED_STREAM` to `/dev/null`, if there is one. And it leaves a mark
+/// where the program asks for its working folder.
 fn library() -> &'static Path {
     static BUILT: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
     let (_, library) = BUILT.get_or_init(|| {
@@ -88,6 +89,7 @@ const LIBRARY: &str = r#"#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -111,6 +113,14 @@ static int refuse(int opened) {
   if (!stream || opened != atoi(stream)) return opened;
   close(opened);
   return errno = EACCES, -1;
+}
+char *getcwd(char *buffer, size_t size) {
+  char mark[4096];
+  int length = snprintf(mark, sizeof mark, "%s.folder", getenv("STARTED"));
+  if (length < 0 || length >= (int)sizeof mark) _exit(99);
+  int file = open(mark, O_WRONLY | O_CREAT, 0600);
+  if (file == -1 || close(file)) _exit(99);
+  return ((char *(*)(char *, size_t))dlsym(RTLD_NEXT, "getcwd"))(buffer, size);
 }
 #define REFUSING(name) int name(const char *path, int flags, ...) { \
   int (*next)(const char *, int, ...) = dlsym(RTLD_NEXT, #name); \
@@ -323,8 +333,9 @@ fn the_start_opens_the_closed_streams_and_nothing_else() {
 ///
 /// Promise class: durable invariant. MEASURED: for each of the eight ways and each
 /// stream closed in it, that the program started so, the exit code, the message where
-/// standard error was open, and that nothing else was written. With no stream closed
-/// the program runs as usual under the same library. CLAIMED: no program runs with a
+/// standard error was open, that nothing else was written, and that the program had
+/// not asked for its working folder, which it does before it opens its root. With no
+/// stream closed it runs as usual under the same library. CLAIMED: no program runs with a
 /// closed stream that could not be opened, whether or not an earlier one could. THE
 /// GAP: one cause of failure, a refused open.
 #[test]
@@ -359,6 +370,11 @@ fn a_stream_that_cannot_be_opened_stops_the_start() {
         assert_eq!(
             place.text("work/kept"),
             KEPT,
+            "closed: {closed:?}, refused: {stream}"
+        );
+        assert_eq!(
+            place.path("started.folder").exists(),
+            closed.is_empty(),
             "closed: {closed:?}, refused: {stream}"
         );
     }
