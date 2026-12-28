@@ -1,0 +1,150 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_pure, host_console)
+
+import Capability.System.Buffer (BufferHandle, BufferWindow, MkBufferWindow, freeze)
+
+import Capability.System.IO (readAt)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withBuffer,
+    withResource)
+
+const Body : Type = ResourceBodyResult Bytes Bytes
+
+const Bracket : Type = ResourceBracketResult Bytes Bytes
+
+fn t (text : String) : Bytes = bytes_encode text
+
+proc good (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+  host_pure AFull Body (ResourceBodyOk Bytes Bytes text)
+
+proc bad (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+  host_pure AFull Body (ResourceBodyErr Bytes Bytes text)
+
+proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    Body
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λ_. next)
+
+proc fill
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO AFull Body
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result ResourceError ReadProgress)
+    Body
+    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (5 : Int)))
+    (λprogress.
+      match progress {
+        Err _ ↦ bad (t "read");
+        Ok step ↦
+          match step {
+            ReadProgress.ReadEof ↦ good (t "empty");
+            ReadProgress.ReadSome span count ↦
+              host_bind
+                AFull
+                (Result ResourceError Bytes)
+                Body
+                (freeze AFull buffer span)
+                (λfrozen.
+                  match frozen {
+                    Err _ ↦ bad (t "freeze");
+                    Ok text ↦ good text
+                  })
+          }
+      })
+
+proc of_buffer
+      (outcome : Result ResourceError Bracket)
+    : HostIO AFull Body
+    visits [FS, Console] =
+  match outcome {
+    Ok bracket ↦
+      match bracket {
+        ResourceBracketOk text ↦ good text;
+        ResourceBracketBodyError text ↦ bad text;
+        ResourceBracketReleaseError _ ↦ bad (t "r");
+        ResourceBracketBodyAndReleaseError _ _ ↦ bad (t "br")
+      };
+    Err _ ↦ bad (t "buffer")
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        Body
+        ExitCode
+        (match input {
+          MkProcessInput args _ _ ↦
+            match args {
+              Nil ↦ say (t "none") (good (t "-"));
+              Cons name _ ↦
+                host_bind
+                  AFull
+                  (Result FileError Bracket)
+                  Body
+                  (withResource
+                    AFull
+                    Bytes
+                    Bytes
+                    cap
+                    name
+                    ResourceOpenMode.ResourceRead
+                    (λfile.
+                      host_bind
+                        AFull
+                        (Result ResourceError Bracket)
+                        Body
+                        (withBuffer AFull Bytes Bytes (8 : Int) (λbuffer. fill file buffer))
+                        of_buffer))
+                  (λoutcome.
+                    match outcome {
+                      Err _ ↦ say (t "no file") (bad (t "open"));
+                      Ok bracket ↦
+                        match bracket {
+                          ResourceBracketOk text ↦ say text (good (t "done"));
+                          ResourceBracketBodyError text ↦ say (t "closed ") (bad text);
+                          ResourceBracketReleaseError _ ↦ bad (t "r");
+                          ResourceBracketBodyAndReleaseError _ _ ↦ bad (t "br")
+                        }
+                    })
+            }
+        })
+        (λseen.
+          match seen {
+            ResourceBodyOk text ↦
+              host_bind
+                AFull
+                (Result IOError Unit)
+                ExitCode
+                (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+                (λ_. host_pure AFull ExitCode ExitCode.Success);
+            ResourceBodyErr text ↦
+              host_bind
+                AFull
+                (Result IOError Unit)
+                ExitCode
+                (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout text))
+                (λ_. host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8)))
+          })
+  }
