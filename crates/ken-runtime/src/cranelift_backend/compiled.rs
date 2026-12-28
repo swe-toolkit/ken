@@ -95,6 +95,11 @@ impl<M> CompiledModule<M> {
         }
     }
 
+    /// The root adapter.
+    pub(super) fn entry(&self) -> FuncId {
+        self.func_id
+    }
+
     pub(super) fn trap_catalog(&self) -> &[RuntimeTrap] {
         &self.trap_catalog
     }

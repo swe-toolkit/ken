@@ -166,6 +166,9 @@ fn dispatch() -> i32 {
             check_file(positional.first().map(OsString::as_os_str), report);
             0
         }
+        "native-build" if positional.first().is_some_and(|arg| arg == "--library") => {
+            native_build_library(&positional[1..], report)
+        }
         "native-build" => native_build_file(
             positional.first().map(OsString::as_os_str),
             positional.get(1).map(OsString::as_os_str),
@@ -426,6 +429,84 @@ fn native_build_file(
             1
         }
     }
+}
+
+/// `ken native-build --library <export>... <file.ken> <output-dir>`. There is no
+/// resource profile: the program that links the library owns the store.
+fn native_build_library(args: &[OsString], mut report: Option<resolution_report::ReportFile>) -> i32 {
+    use ken_elaborator::compiler_driver::{
+        self, CompilerDriverError, CompilerSource, ElaboratedNativeProgramV1,
+        NativeProgramBuildError,
+    };
+    use ken_elaborator::modules::SourcePathKind;
+
+    let (exports, path, output_dir) = match args {
+        [] => return library_usage(CliError::NativeBuildMissingFile),
+        [_] => return library_usage(CliError::NativeBuildMissingOutputDir),
+        [_, _] => return library_usage(CliError::NativeBuildMissingExport),
+        [exports @ .., path, output_dir] => (exports, Path::new(path), Path::new(output_dir)),
+    };
+    let exports = exports
+        .iter()
+        .map(|export| export.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let read = ken_elaborator::modules::discover_source_path(path).and_then(|discovered| {
+        std::fs::read_to_string(&discovered.canonical).map(|text| (discovered, text))
+    });
+    let (discovered, text) = match read {
+        Ok(read) => read,
+        Err(error) => {
+            emit_cli_error(CliError::NativeBuildSourceRead(path.to_path_buf(), error));
+            return 1;
+        }
+    };
+    let file = discovered.canonical.file_name().unwrap_or_default().to_string_lossy();
+    let (extension, stem) = match file.strip_suffix(".ken.md") {
+        Some(stem) => ("ken.md", stem),
+        None => ("ken", file.strip_suffix(".ken").unwrap_or(&file)),
+    };
+    let source = CompilerSource::new(format!("src/library.{extension}"), text);
+    let built = match &discovered.kind {
+        SourcePathKind::CatalogUnit(unit) => (|| {
+            let mut env = ken_elaborator::ElabEnv::new()?;
+            env.elaborate_module_from_roots_v1(&[unit.root.clone()], &unit.entry)?;
+            Ok(env)
+        })()
+        .map_err(CompilerDriverError::Elaboration)
+        .map_err(NativeProgramBuildError::Driver)
+        .and_then(|env| ElaboratedNativeProgramV1::from_loaded_unit(env, source, &unit.entry))
+        .map(|library| (unit.entry.as_str(), library)),
+        SourcePathKind::Isolated(root) => {
+            let source = source.with_roots(root.iter().cloned().collect());
+            compiler_driver::elaborate_library_sources(vec![source]).map(|library| (stem, library))
+        }
+    }
+    .and_then(|(name, library)| {
+        compiler_driver::build_native_library(name, library, &exports, output_dir, report.is_some())
+    });
+    match built {
+        Ok(output) => {
+            if let (Some(report), Some(text)) = (&mut report, &output.resolution_report) {
+                report.write(text);
+            }
+            for open in &output.open_obligation_reports {
+                eprintln!("{open}");
+            }
+            println!("{}", output.archive_path.display());
+            println!("{}", output.companion_path.display());
+            0
+        }
+        Err(error) => {
+            emit_coded_error(error.code(), format_args!("ken native-build: {error}"));
+            1
+        }
+    }
+}
+
+fn library_usage(error: CliError) -> i32 {
+    emit_cli_error(error);
+    eprintln!("Usage: ken native-build --library <export>... <file.ken> <output-dir>");
+    1
 }
 
 /// `ken fmt [--check] <paths...>` — the thin CLI over the landed formatter.
@@ -945,6 +1026,8 @@ fn print_help() {
     println!("                without driving IO (for pure-library entries)");
     println!("  native-build <file> <output-dir> <resource-profile.json>");
     println!("                Build the checked Program I main as a native artifact");
+    println!("  native-build --library <export>... <file> <output-dir>");
+    println!("                Build pure functions as a static library for Ken programs");
     println!("  fmt [--check] <paths...>");
     println!("                Canonicalize Ken source, or check without writing");
     println!("  repl          Start the interactive REPL (the Little Prover loop)");

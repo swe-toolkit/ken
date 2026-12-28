@@ -607,7 +607,9 @@ dependencies = [
  "ken-runtime",
  "libc",
  "num-bigint",
+ "object",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 
@@ -683,6 +685,7 @@ dependencies = [
  "ken-diagnostic",
  "ken-host",
  "ken-runtime-support",
+ "object",
  "tempfile",
  "unicode-normalization",
 ]

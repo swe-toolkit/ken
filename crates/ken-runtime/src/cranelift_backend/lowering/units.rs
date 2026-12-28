@@ -10240,9 +10240,9 @@ pub(super) fn define_root_adapter<M: Module>(
     helpers: ArtifactHelpers<'_>,
     bundle: &UnitBundle,
     adapter_id: FuncId,
-    process_mode: bool,
-    project_public_scalar_root: bool,
+    adapter: core::RootAdapter<'_>,
 ) -> Result<(), CraneliftBackendError> {
+    let process_mode = matches!(adapter, core::RootAdapter::Process);
     compiler.open_aggregate_events(adapter_id)?;
     let root = compiler.static_transition_plan.root_emittable_unit()?;
     let root_id = bundle.function(root.function()).ok_or_else(|| {
@@ -10380,6 +10380,14 @@ pub(super) fn define_root_adapter<M: Module>(
 
         let retired = std::mem::replace(&mut compiler.function_local, function_local);
         retired.require_static_closeout()?;
+        let library_result = match adapter {
+            core::RootAdapter::Library(shape) => {
+                let ingress = library_export::load_ingress(&mut builder, pointer_type, ingress);
+                inputs = compiler.library_arguments(&mut builder, ingress.arguments, shape)?;
+                Some((ingress.result, shape.result))
+            }
+            core::RootAdapter::Value { .. } | core::RootAdapter::Process => None,
+        };
         let result = compiler.call_declared_unit(
             &mut builder,
             root_origin,
@@ -10393,10 +10401,15 @@ pub(super) fn define_root_adapter<M: Module>(
                 "the internal root call did not return its result word".to_string(),
             ));
         };
-        let public_result = if project_public_scalar_root {
-            compiler.emit_public_carrier_scalar(&mut builder, result)?
-        } else {
-            result.word
+        let public_result = match (adapter, library_result) {
+            (_, Some((target, scalar))) => {
+                compiler.store_library_result(&mut builder, result, scalar, target)?;
+                builder.ins().iconst(types::I64, 0)
+            }
+            (core::RootAdapter::Value { public_scalar: true }, None) => {
+                compiler.emit_public_carrier_scalar(&mut builder, result)?
+            }
+            _ => result.word,
         };
         builder.ins().return_(&[public_result]);
         builder.seal_all_blocks();
