@@ -2229,6 +2229,51 @@ impl PerformedScrutinee<'_> {
         self.route == RuleTwoRoute::Body || self.plans.performing_split
     }
 
+    /// Rule two for a choice in which an arm opens a bracket. As data, the bind
+    /// hands its next step on without calling it, and the planner finds no owner
+    /// for the answer if two arms perform. The two counts repeat the planner's
+    /// (`selected_pending_calls.rs`): they only keep the route of a program that
+    /// builds as data. The place is needed for a right answer.
+    fn performs_bracket_choice(
+        &self,
+        bind: &checked_core::CheckedCoreMatchView,
+    ) -> Result<bool, ErasureError> {
+        if !self.performs_chosen_steps()
+            || self.plans.in_stored_continuation
+            || self.plans.ends_in_a_release(self.owner, &bind.scrutinee, self.spine)
+        {
+            return Ok(false);
+        }
+        // Binds over the choice belong to the computation that is performed.
+        let mut choice = bind.scrutinee.as_ref();
+        while let CheckedCoreBodyTerm::Match(inner) = choice {
+            if inner.family_symbol != bind.family_symbol {
+                break;
+            }
+            choice = &inner.scrutinee;
+        }
+        let CheckedCoreBodyTerm::Match(view) = choice else { return Ok(false) };
+        Ok(view.branches.len() >= 2 && self.performing_leaves(choice)? >= 2)
+    }
+
+    /// The leaves of a data split that are not a pure answer. An arm that stops
+    /// at a nested pattern counts as one.
+    fn performing_leaves(&self, term: &CheckedCoreBodyTerm) -> Result<usize, ErasureError> {
+        if let CheckedCoreBodyTerm::Match(view) = term {
+            if !match_uses_computational_recursive_hypothesis(view, self.root)? {
+                let mut leaves = 0;
+                for branch in &view.branches {
+                    leaves += match self.branch_body(view, branch)? {
+                        Some(body) => self.performing_leaves(body)?,
+                        None => 1,
+                    };
+                }
+                return Ok(leaves);
+            }
+        }
+        Ok(usize::from(!self.pure_ret(term)))
+    }
+
     fn bracket_node(&self, constructor: &checked_core::CheckedCoreConstructorView) -> bool {
         constructor.checked_node_id.is_some_and(|id| {
             let key = (self.owner.clone(), id);
@@ -2399,9 +2444,10 @@ impl PerformedScrutinee<'_> {
 }
 
 /// Rule two: a computational bind whose scrutinee is a direct-style host
-/// computation (D0 classifier) with a checked Ret case and no planned
-/// bracket node anywhere inside it. Both lowerers consult it; `route`
-/// carries only the host lowerer's owner-recursion-under-split refusal.
+/// computation (D0 classifier) with a checked Ret case. If a planned bracket
+/// node lies inside it, [`PerformedScrutinee::performs_bracket_choice`] decides
+/// instead. Both lowerers consult it; `route` carries only the host lowerer's
+/// owner-recursion-under-split refusal.
 #[allow(clippy::too_many_arguments)]
 fn performed_split_bind_ret(
     view: &checked_core::CheckedCoreMatchView,
@@ -2436,10 +2482,11 @@ fn performed_split_bind_ret(
     let depth = context_depth
         .checked_sub(branch_remap.map_or(0, |remap| remap.host_formal_base))
         .ok_or_else(|| expression_lowering_error(root, "host_answer_member_type", "missing lexical context for HostIO member"))?;
+    if scrutinee.reaches_bracket_node(&view.scrutinee) {
+        return Ok(scrutinee.performs_bracket_choice(view)?.then_some(ret));
+    }
     let mut performed = false;
-    Ok((!scrutinee.reaches_bracket_node(&view.scrutinee)
-        && scrutinee.direct(&view.scrutinee, depth, false, &mut performed)?
-        && performed)
+    Ok((scrutinee.direct(&view.scrutinee, depth, false, &mut performed)? && performed)
         .then_some(ret))
 }
 
@@ -3392,6 +3439,9 @@ struct NativeLoweringPlanCollector {
     /// While the scrutinee of a bind that the body route performs is lowered.
     /// Rule two then takes a choice between plain steps on the host route too.
     performing_split: bool,
+    /// While the continuation of a host operation stored as data is lowered. A
+    /// region performed there runs outside the step that its own steps answer to.
+    in_stored_continuation: bool,
     host_scrutinee_spine: Option<CheckedHostSpineV1>,
     host_answer_family: Option<StableSymbol>,
     /// The host spine while a HostIO root is lowered. Arity-0 HostIO formals
@@ -3617,6 +3667,7 @@ impl NativeLoweringPlanCollector {
             ends_host_continuation: false,
             performed_here: false,
             performing_split: false,
+            in_stored_continuation: false,
             host_scrutinee_spine: None,
             host_answer_family: None,
             host_thunk_spine: None,
@@ -6281,7 +6332,9 @@ fn lower_body_term_with_plans(
                     .as_ref()
                     .is_some_and(|spine| spine.vis == constructor.symbol);
             native_plans.performed_here = native_plans.ends_host_continuation;
-            args.push(lower_body_term_with_plans(
+            let stored = native_plans.in_stored_continuation;
+            native_plans.in_stored_continuation |= native_plans.ends_host_continuation;
+            let lowered = lower_body_term_with_plans(
                 argument,
                 declarations,
                 semantic,
@@ -6292,7 +6345,9 @@ fn lower_body_term_with_plans(
                 &child_path,
                 native_plans,
                 parent_oriented_frame,
-            )?);
+            );
+            native_plans.in_stored_continuation = stored;
+            args.push(lowered?);
         }
         let constructed = RuntimeExpr::Construct {
             constructor: constructor.symbol.to_string(),
