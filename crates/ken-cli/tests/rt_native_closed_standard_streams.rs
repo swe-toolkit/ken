@@ -13,8 +13,12 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs::File;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::sync::OnceLock;
@@ -146,100 +150,134 @@ impl Drop for Running {
     }
 }
 
-/// What a program does on its way to its first effect.
+/// What a program asks for on its way to its first effect.
 #[derive(Clone, Debug, PartialEq)]
 enum Step {
     /// It opens `/dev/null`.
     Null,
     /// It asks for its working folder.
     AsksFolder,
-    /// It has opened its root folder, or a file in it.
+    /// It opens its root folder, or an entry in it.
     Opens(PathBuf),
 }
 
-/// Lets a program that asked to be traced run to its end, and tells what it did.
-/// The system stops it at each system call, so an open is seen whatever function
-/// made it: the C library's `fopen` does not pass through a preloaded `open`.
-///
-/// The steps are those of the program's first thread. `root` is a canonical path.
-fn traced(running: Running, root: &Path) -> (ExitStatus, Vec<Step>) {
-    let process = libc::pid_t::try_from(running.0.id()).unwrap();
-    let null = std::ptr::null_mut::<libc::c_void>();
-    let (mut steps, mut known) = (Vec::new(), BTreeMap::new());
-    let (mut first, since) = (true, Instant::now());
-    loop {
-        let mut status = 0;
-        // SAFETY: the call writes one number.
-        let found = unsafe { libc::waitpid(process, &mut status, libc::WNOHANG) };
-        if found == 0 {
-            assert!(since.elapsed() < RUN_DEADLINE, "no end in {RUN_DEADLINE:?}");
-            std::thread::sleep(Duration::from_micros(50));
-            continue;
-        }
-        assert_eq!(found, process, "{}", std::io::Error::last_os_error());
-        if !libc::WIFSTOPPED(status) {
-            // It is gone, and its number may be another's: nothing is left to end.
-            std::mem::forget(running);
-            return (ExitStatus::from_raw(status), steps);
-        }
-        let mut signal = libc::WSTOPSIG(status);
-        if first {
-            // The stop at the start of the program.
-            let options = libc::PTRACE_O_TRACESYSGOOD | libc::PTRACE_O_EXITKILL;
-            // SAFETY: the process is stopped, and this thread is its tracer.
-            let set = unsafe { libc::ptrace(libc::PTRACE_SETOPTIONS, process, null, options) };
-            assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
-            (first, signal) = (false, 0);
-        } else if signal == libc::SIGTRAP | 0x80 {
-            signal = 0;
-            steps.extend(step(process, root, &mut known));
-        }
-        // SAFETY: as above.
-        let went = unsafe {
-            libc::ptrace(
-                libc::PTRACE_SYSCALL,
-                process,
-                null,
-                libc::c_long::from(signal),
-            )
+/// The system calls that open a file by its name, each with the places of its
+/// folder, if it takes one, and of the name among its operands.
+const OPENS: [(libc::c_long, Option<usize>, usize); 4] = [
+    (libc::SYS_open, None, 0),
+    (libc::SYS_creat, None, 0),
+    (libc::SYS_openat, Some(0), 1),
+    (libc::SYS_openat2, Some(0), 1),
+];
+
+/// Makes each open by this thread, and each question for the working folder, wait
+/// for an answer on the returned descriptor. The same holds for every process that
+/// the thread starts. No tracer is needed: CI runs the tests under one already, and
+/// a process has at most one.
+fn hold_opens() -> OwnedFd {
+    let step = |code: u32, k: u32, jt: u8| libc::sock_filter {
+        code: code as u16,
+        jt,
+        jf: 0,
+        k,
+    };
+    let answer = libc::BPF_RET | libc::BPF_K;
+    let calls = OPENS.map(|(call, ..)| call);
+    let calls = calls.iter().chain([&libc::SYS_getcwd]);
+    let mut filter = vec![step(
+        libc::BPF_LD | libc::BPF_W | libc::BPF_ABS,
+        std::mem::offset_of!(libc::seccomp_data, nr) as u32,
+        0,
+    )];
+    for call in calls {
+        // The next step is for another call, and the one after it for this one.
+        let equal = libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K;
+        let other = libc::sock_filter {
+            jf: 1,
+            ..step(equal, *call as u32, 0)
         };
-        assert_eq!(went, 0, "{}", std::io::Error::last_os_error());
+        filter.extend([other, step(answer, libc::SECCOMP_RET_USER_NOTIF, 0)]);
+    }
+    filter.push(step(answer, libc::SECCOMP_RET_ALLOW, 0));
+    let program = libc::sock_fprog {
+        len: filter.len() as u16,
+        filter: filter.as_mut_ptr(),
+    };
+    let (none, one): (libc::c_ulong, libc::c_ulong) = (0, 1);
+    // SAFETY: the kernel copies the filter, which outlives the call, and gives a
+    // new descriptor, which nothing else owns.
+    unsafe {
+        let set = libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, none, none, none);
+        assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
+        let listener = libc::syscall(
+            libc::SYS_seccomp,
+            libc::SECCOMP_SET_MODE_FILTER,
+            libc::SECCOMP_FILTER_FLAG_NEW_LISTENER,
+            &raw const program,
+        );
+        assert!(listener >= 0, "{}", std::io::Error::last_os_error());
+        OwnedFd::from_raw_fd(listener as i32)
     }
 }
 
-/// What the system call at which the process stopped means for a test. `known` has
-/// the descriptors that were seen before.
-fn step(process: libc::pid_t, root: &Path, known: &mut BTreeMap<i64, PathBuf>) -> Option<Step> {
-    // SAFETY: the structure is plain numbers. The process is stopped at a system
-    // call, this thread is its tracer, and the system writes no more than the size
-    // it is given. It says which of the parts it wrote.
-    let (entered, left) = unsafe {
-        let mut call: libc::ptrace_syscall_info = std::mem::zeroed();
-        let size = std::mem::size_of_val(&call);
-        let written = libc::ptrace(
-            libc::PTRACE_GET_SYSCALL_INFO,
-            process,
-            size,
-            std::ptr::from_mut(&mut call),
-        );
-        assert!(written > 0, "{}", std::io::Error::last_os_error());
-        match call.op {
-            libc::PTRACE_SYSCALL_INFO_ENTRY => (Some(call.u.entry.nr), None),
-            libc::PTRACE_SYSCALL_INFO_EXIT if call.u.exit.is_error == 0 => {
-                (None, Some(call.u.exit.sval))
+/// Lets every held call go on, and tells what they asked for, in their order, once
+/// no process is left that could make one. `root` is a canonical path.
+fn steps(listener: OwnedFd, root: &Path) -> Vec<Step> {
+    let receive = libc::_IOWR::<libc::seccomp_notif>(u32::from(b'!'), 0);
+    let send = libc::_IOWR::<libc::seccomp_notif_resp>(u32::from(b'!'), 1);
+    let mut steps = Vec::new();
+    loop {
+        let mut ready = libc::pollfd {
+            fd: listener.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `ready` is one valid entry.
+        unsafe { libc::poll(&mut ready, 1, -1) };
+        if ready.revents & libc::POLLIN == 0 {
+            if ready.revents == 0 {
+                continue; // interrupted
             }
-            _ => (None, None),
+            return steps;
         }
-    };
-    if entered == Some(libc::SYS_getcwd as u64) {
+        // SAFETY: the kernel requires a zeroed record and fills it.
+        let mut call: libc::seccomp_notif = unsafe { std::mem::zeroed() };
+        if unsafe { libc::ioctl(ready.fd, receive, &mut call) } != 0 {
+            continue; // the caller died first
+        }
+        steps.extend(step(&call, root));
+        let mut response = libc::seccomp_notif_resp {
+            id: call.id,
+            val: 0,
+            error: 0,
+            flags: libc::SECCOMP_USER_NOTIF_FLAG_CONTINUE as u32,
+        };
+        // SAFETY: `response` answers the call just received.
+        unsafe { libc::ioctl(ready.fd, send, &mut response) };
+    }
+}
+
+/// What a held call means for a test. The caller waits, so its memory stays as it is.
+fn step(call: &libc::seccomp_notif, root: &Path) -> Option<Step> {
+    let number = libc::c_long::from(call.data.nr);
+    if number == libc::SYS_getcwd {
         return Some(Step::AsksFolder);
     }
-    // An answer that is the number of an open file, and was not before.
-    let number = left.filter(|answer| (0..1024).contains(answer))?;
-    let path = std::fs::read_link(format!("/proc/{process}/fd/{number}")).ok()?;
-    if known.insert(number, path.clone()).as_ref() == Some(&path) {
-        return None;
-    }
+    let (_, folder, name) = OPENS.into_iter().find(|(open, ..)| *open == number)?;
+    let process = PathBuf::from(format!("/proc/{}", call.pid));
+    let mut octets = [0; libc::PATH_MAX as usize];
+    let read = File::open(process.join("mem"))
+        .and_then(|memory| memory.read_at(&mut octets, call.data.args[name]))
+        .unwrap();
+    let end = octets[..read].iter().position(|octet| *octet == 0).unwrap();
+    let name = Path::new(OsStr::from_bytes(&octets[..end]));
+    let base = match folder.map(|folder| call.data.args[folder] as i32) {
+        None | Some(libc::AT_FDCWD) => process.join("cwd"),
+        Some(folder) => process.join(format!("fd/{folder}")),
+    };
+    // An absolute name replaces the folder. One of no entry stays as it is.
+    let asked = std::fs::read_link(base).unwrap_or_default().join(name);
+    let path = std::fs::canonicalize(&asked).unwrap_or(asked);
     if path == Path::new("/dev/null") {
         return Some(Step::Null);
     }
@@ -425,13 +463,13 @@ fn the_start_opens_the_closed_streams_and_nothing_else() {
 /// Promise class: durable invariant. MEASURED: for each of the eight ways and each
 /// stream closed in it, that the program started so, the exit code, the message where
 /// standard error was open, that nothing else was written, and that among its system
-/// calls none asks for the working folder and none opens the root folder or a file in
-/// it. For each way with nothing refused, that it runs as usual under the same
-/// library, and that it asks for the folder and opens the root after the last closed
-/// stream is `/dev/null`. CLAIMED: no program runs with a closed stream that could not
-/// be opened, whether or not an earlier one could, and nothing is opened before. THE
-/// GAP: one cause of failure, a refused open; an open that fails is not seen, nor one
-/// by another thread.
+/// calls none asks for the working folder and none opens the root folder or an entry
+/// in it, whether or not the open succeeds. For each way with nothing refused,
+/// that it runs as usual under the same library, and that it asks for the folder and
+/// opens the root after the last closed stream is `/dev/null`. CLAIMED: no program
+/// runs with a closed stream that could not be opened, whether or not an earlier one
+/// could, and nothing is opened before. THE GAP: one cause of failure, a refused
+/// open; a folder outside the root that is opened early is not looked for.
 #[test]
 fn a_stream_that_cannot_be_opened_stops_the_start() {
     let refusal = "ken native: standard streams unavailable: Permission denied (os error 13)\n";
@@ -441,6 +479,8 @@ fn a_stream_that_cannot_be_opened_stops_the_start() {
             .chain(refused)
             .map(move |refused| (closed.clone(), refused))
     });
+    // Built before a filter is set, which would hold the opens of the build too.
+    let _ = (native(), library());
     for (closed, refused) in cells {
         let what = format!("closed: {closed:?}, refused: {refused:?}");
         let place = Place::new();
@@ -448,16 +488,18 @@ fn a_stream_that_cannot_be_opened_stops_the_start() {
         if let Some(stream) = refused {
             command.env("REFUSED_STREAM", stream.to_string());
         }
-        // SAFETY: `ptrace` may be called between fork and exec. This thread starts
-        // the program, and so becomes its tracer.
-        unsafe {
-            command.pre_exec(|| match libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) {
-                0 => Ok(()),
-                _ => Err(std::io::Error::last_os_error()),
-            });
-        }
         let root = std::fs::canonicalize(place.path("work")).unwrap();
-        let (ended, steps) = traced(place.start(&closed, command), &root);
+        let (ended, steps) = std::thread::scope(|threads| {
+            let (give, take) = std::sync::mpsc::channel();
+            // The filter stays with this thread and the program it starts.
+            let run = threads.spawn(|| {
+                let give = give;
+                give.send(hold_opens()).unwrap();
+                place.start(&closed, command).ended()
+            });
+            let steps = steps(take.recv().unwrap(), &root);
+            (run.join().unwrap(), steps)
+        });
         place.assert_started(native(), &closed);
         let (output, errors, code) = match refused {
             None => {
