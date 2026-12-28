@@ -714,7 +714,7 @@ unrelated `ElabEnv` does not satisfy them.
      typed by `Cap a` and `Resource k`. Constructor coverage includes bare
      `MkUnit` and `MkFileError`; scoped `Coproduct.InL`/`InR`,
      `Instant.MkInstant`, `ITree.Ret`/`Vis`, all thirteen `IOError.C` cases,
-     all three `CreatePolicy.C` cases, and all twelve current
+     all four `CreatePolicy.C` cases, and all twelve current
      `ResourceError.C` cases; the post-unification `ResourceError.Revoked`
      successor is not a current constructor.
      The `BufferSpan` and `TransferCount` types are reached while their exact
@@ -883,7 +883,7 @@ sentinel beside the current contract.
   | `Coproduct` | `Coproduct.InL`, `Coproduct.InR` |
   | `FileError` | `MkFileError` |
   | `IOError` | `IOError.AlreadyExists`, `IOError.BrokenPipe`, `IOError.CapabilityDenied`, `IOError.Interrupted`, `IOError.InvalidInput`, `IOError.IsDirectory`, `IOError.NotDirectory`, `IOError.NotEmpty`, `IOError.NotFound`, `IOError.Other`, `IOError.PermissionDenied`, `IOError.Revoked`, `IOError.Unsupported` |
-  | `CreatePolicy` | `CreatePolicy.CreateNew`, `CreatePolicy.CreateOrTruncate`, `CreatePolicy.CreateOrKeep` |
+  | `CreatePolicy` | `CreatePolicy.CreateNew`, `CreatePolicy.CreateOrTruncate`, `CreatePolicy.CreateOrKeep`, `CreatePolicy.CreateNewPrivate` |
   | `ResourceError` | `ResourceError.ResourceHostIO`, `ResourceError.Closed`, `ResourceError.MalformedResource`, `ResourceError.RightNotHeld`, `ResourceError.ReleaseFailed`, `ResourceError.ResourceKindMismatch`, `ResourceError.BufferLimit`, `ResourceError.AllocationFailed`, `ResourceError.InvalidOffset`, `ResourceError.InvalidBounds`, `ResourceError.NoProgress`, `ResourceError.MappingLimit` |
   | `BufferSpan` | `PrivateBufferSpan` (private; not source-visible) |
   | `TransferCount` | `PrivateTransferCount` (private; not source-visible) |
@@ -1268,7 +1268,7 @@ sentinel beside the current contract.
   one roots entrypoint does not stand in for another or for rootless loading.
   The `FileError` family's bare `MkFileError` reservation has its separate
   constructor row in the protected-name matrix above.
-- family closure: use the exact 13 `IOError.C`, 3 `CreatePolicy.C`, and 12
+- family closure: use the exact 13 `IOError.C`, 4 `CreatePolicy.C`, and 12
   `ResourceError.C` entries of the constructor table in
   `prelude-floor-reuses-exact-types-and-constructors`. For every one of these
   28 `T.C` entries independently, reuse its accepted expression or pattern arm

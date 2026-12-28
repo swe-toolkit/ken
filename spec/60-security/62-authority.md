@@ -463,6 +463,11 @@ classes:
 The current filesystem shapes below follow the checked exemplar at
 `catalog/packages/Capability/Filesystem/Authority.ken.md`, while staying at
 the source-facing `readFile`/`writeFile` tier fixed by `38 §1.3.1`.
+`CreatePolicy.CreateNewPrivate` requires the same full authority and the
+same write and create rights as `CreatePolicy.CreateNew`, in both
+`writeFile` and `ResourceOpenMode.ResourceWriteCreate`.
+`create_private_directory` requires the same authority and rights as
+`create_directory`. Neither private creation grants additional authority.
 
 ```ken
 -- No ambient authority: a no-cap/no-row fn is inert by its type.

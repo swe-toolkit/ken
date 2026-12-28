@@ -110,7 +110,7 @@ constructor still has the same checked parent and `GlobalId`.
 | `Deadline` (floor) | Yes | The checked deadline constructor resolves only as `Deadline.MkDeadline`, not bare `MkDeadline`. |
 | `ITree` (current floor) | Yes | The whole checked `Ret`/`Vis` family is reachable as `ITree.Ret`/`ITree.Vis`; bare `Ret`/`Vis` are free for source declarations, not reserved or renamed. |
 | `ConsoleStream` (floor) | Yes | The complete checked console-selector family uses only `ConsoleStream.Stdin`, `ConsoleStream.Stdout` and `ConsoleStream.Stderr` in source; bare leaves and generic `Stream` are not reserved. |
-| `CreatePolicy` (floor) | Yes | The three cases use `CreatePolicy.C`, retaining their unchanged native artifact leaves. |
+| `CreatePolicy` (floor) | Yes | All four cases use `CreatePolicy.C`; the original three native artifact leaves are unchanged. |
 | `ProcessInput` (floor) | No | Its `MkProcessInput` constructor is bare and reserved with its type. |
 | `Unit` (current floor) | No | `MkUnit` names its exact checked parent and remains bare and reserved. |
 | `FileError` (floor) | No | `MkFileError` remains bare and reserved with its parent. |
@@ -243,10 +243,11 @@ alone reserves a name.
 | `MkSystemNames`, `MkSystemProcessors`, `MkProcessIdentity` (qualified floor constructors) | Exact response constructor IDs under `SystemNames`, `SystemProcessors`, and `ProcessIdentity`, respectively. |
 | `system_names`, `system_processors`, `process_identity` (package) | `Capability.System.Host` exports the checked operations, not bare floor names (§38 §1.17). |
 | `Deadline` (floor, scoped) | Source constructs the sleep operand (§38 §1.15). Native seat lowering keys the exact checked `Deadline.MkDeadline` and its parent. |
-| `CreatePolicy` (floor, scoped) | Source selects public `WriteFile` creation semantics (`38 §1.3.1`); the native interpreter reads its three exact constructor IDs. Source cases use `CreatePolicy.C`, with no type rename. |
+| `CreatePolicy` (floor, scoped) | Source selects public `WriteFile` creation semantics (`38 §1.3.1`); the native interpreter reads its four exact constructor IDs. Source cases use `CreatePolicy.C`, with no type rename. |
 | `CreateNew` (qualified floor constructor) | Exact-ID native policy reader; source `CreatePolicy.CreateNew`, not bare. The native suffix reader still sees the unchanged `CreatePolicy::CreateNew` artifact leaf. |
 | `CreateOrTruncate` (qualified floor constructor) | Exact-ID native policy reader; source `CreatePolicy.CreateOrTruncate`, not bare; retain its native artifact leaf. |
 | `CreateOrKeep` (qualified floor constructor) | Exact-ID native policy reader; source `CreatePolicy.CreateOrKeep`, not bare; retain its native artifact leaf. |
+| `CreateNewPrivate` (qualified floor constructor) | Exact-ID native policy reader; source `CreatePolicy.CreateNewPrivate`, not bare; native artifact leaf `CreatePolicy::CreateNewPrivate`. |
 | `BufferSpan` (floor, scoped) | `38 §1.7.1–2` requires this exact bounded span across operations; native code mints `PrivateBufferSpan`, fixing its checked parent. |
 | `PrivateBufferSpan` (private floor constructor) | Exact checked `BufferSpan` constructor minted by the host; its parent is admitted without changing constructor privacy or reserving a bare name. |
 | `BufferWindow` (package, not floor) | Source-promised public request descriptor (`38 §1.7.1`); no native ID reader. A same-name source declaration remains legal under the non-B rules. |

@@ -101,7 +101,7 @@ Neither arm is a catch-all (`64 §1`).
 | **`ITree`** | internal provision: effects require source to name the canonical tree family (`36 §2.1`, §2.4) | exact checked pre-source identity is keyed by effect lowering and the host interpreter; `ITree.Ret` and `ITree.Vis` are its complete scoped family. |
 | **`FileError`** | internal provision: public `readFile`/`writeFile` result carrier (`38 §1.3.1`) | native code produces exact `MkFileError`, fixing its parent; the complete constructor family is unscoped. |
 | **`IOError`** | internal provision: public file-error cause family, including `Revoked` (`38 §1.3.1`, §1.8) | native code produces all thirteen exact cause IDs; source uses scoped `IOError.C` paths. |
-| **`CreatePolicy`** | internal provision: public `writeFile` parameter (`38 §1.3.1`) | the interpreter reads the three exact policy constructor IDs; the native backend maps artifact constructor suffixes to tags; source uses scoped `CreatePolicy.C` paths. |
+| **`CreatePolicy`** | internal provision: public `writeFile` parameter (`38 §1.3.1`) | the interpreter reads the four exact policy constructor IDs; the native backend maps artifact constructor suffixes to tags; source uses scoped `CreatePolicy.C` paths. |
 | **`Decimal`** | internal provision: checked transparent compiler-bootstrap type identity required by decimal literals (`30-taxonomy §4`; `35 §2.3`) | canonical checked transparent alias; source-visible by its exact pre-source identity without an import, with no public constructor family. |
 | **`BufferSpan`** | internal provision: public bounded-transfer argument (`38 §1.7.1–2`) | native code mints its exact private constructor ID; the scoped type is source-visible, its constructor is not. |
 | **`TransferCount`** | internal provision: public read/write progress carrier (`38 §1.7.2`) | native code mints its exact private constructor ID; the scoped type is source-visible, its constructor is not. |
@@ -244,7 +244,7 @@ possession.
   type `Top` and is a proof binding, not a type former.
   The constructor set is the exact parent-derived closure, including the exact
   constructor dispositions: `MkFileError` remains bare; all
-  thirteen `IOError` causes, the three `CreatePolicy` cases, and all twelve
+  thirteen `IOError` causes, the four `CreatePolicy` cases, and all twelve
   `ResourceError` cases are scoped; the `BufferSpan` and `TransferCount`
   constructors retain private visibility. The additional scoped families are
   complete at these exact paths: `DirectoryProgress.DirectoryEntries` and
