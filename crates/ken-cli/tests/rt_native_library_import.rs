@@ -1039,43 +1039,46 @@ fn a_library_built_for_something_else_is_refused() {
 }
 
 /// Operators whose grouping an answer shows. `<->` groups to the right, `<%>` as an
-/// operator without a declaration does.
+/// operator without a declaration does, at 9, and `<:>` stands at the other end.
 const OPERATORS: &str = "infixl 6 <+>
 infixl 7 <*>
 infixr 5 <->
 infix 4 <|>
+infixl 0 <:>
 pub fn <+> (a : Int) (b : Int) : Int = add_int a b
 pub fn <*> (a : Int) (b : Int) : Int = mul_int a b
 pub fn <-> (a : Int) (b : Int) : Int = sub_int a b
 pub fn <%> (a : Int) (b : Int) : Int = sub_int a b
 pub fn <|> (a : Int) (b : Int) : Int = sub_int a b
+pub fn <:> (a : Int) (b : Int) : Int = sub_int a b
 ";
-const OPERATOR_NAMES: [&str; 5] = ["<+>", "<*>", "<->", "<%>", "<|>"];
+const OPERATOR_NAMES: [&str; 6] = ["<+>", "<*>", "<->", "<%>", "<|>", "<:>"];
 
 /// LANG-NATIVE-LIBRARY-OPERATOR-FIXITY, AC-1 and AC-2: a program groups the operators
 /// of a library as it does those of the same source (`33 §6`).
 ///
 /// `<+>` and `<*>` come through a module that gives them on. Each part of the sum has
-/// decimal places of its own in the answer: 16, 8, 2 and 1.
+/// decimal places of its own in the answer: 16, 8, 2, 1 and 4.
 #[test]
 fn an_operator_of_a_library_groups_as_it_is_declared() {
-    let program = "import P (<->, <%>, <|>)
+    let program = "import P (<->, <%>, <|>, <:>)
 import Onward (<+>, <*>)
 
-fn sum (a : Int) (b : Int) (c : Int) (d : Int) : Int =
-  add_int (mul_int (1000 : Int) a) (add_int (mul_int (100 : Int) b) (add_int (mul_int (10 : Int) c) d))
+fn place (left : Int) (a : Int) : Int = add_int (mul_int left (10 : Int)) a
+fn sum (a : Int) (b : Int) (c : Int) (d : Int) (e : Int) : Int = place (place (place (place a b) c) d) e
 fn answer (n : Int) : Int = sum
   (n <+> (2 : Int) <*> (3 : Int))
   (n <-> (5 : Int) <-> (3 : Int))
   (n <%> (5 : Int) <%> (3 : Int))
   (n <|> (9 : Int))
+  (n <:> (2 : Int) <*> (3 : Int))
 ";
     let onward = ("Onward", "export P (<+>, <*>)\n");
     both_answer(
         &[("P", OPERATORS, &OPERATOR_NAMES)],
         &[onward],
         program,
-        &[(&["10"], "16821\n")],
+        &[(&["10"], "168214\n")],
     );
 }
 
