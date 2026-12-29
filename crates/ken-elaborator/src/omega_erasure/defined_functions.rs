@@ -1,0 +1,454 @@
+//! Functions that a body makes, uses more than once and that native code compiles once.
+//! Native code cannot keep a function in a `let`, and writing it at each use doubles the
+//! program with every function that uses the one before. The normalizer binds such a
+//! function all the same, and [`define_functions`] then turns each binding into a
+//! definition of its own, which gets what the function reads as arguments:
+//!
+//! ```text
+//! λn. let g = λy. add y n in mul (g 1) (g 2)
+//! ```
+//! becomes `λn. mul (g' n 1) (g' n 2)`, where `g' = λn. λy. add y n`.
+
+use super::kept_functions::{
+    needs_of_function, nodes_written_out, plain, plain_arrows, KEPT_FUNCTION_NODES,
+};
+use super::*;
+use ken_kernel::KernelResult;
+
+/// The functions of the bodies being normalized that are bound, by level. A call of one
+/// can neither fault nor call back into the definition being normalized.
+pub(super) type Defined = std::rc::Rc<RefCell<BTreeSet<usize>>>;
+
+/// The free variables of `t`, in types too.
+fn free_variables(t: &Term, bound: usize, found: &mut BTreeSet<usize>) {
+    match t {
+        Term::Var(i) => {
+            found.extend(i.checked_sub(bound));
+        }
+        Term::Lam(domain, body) | Term::Pi(domain, body) | Term::Sigma(domain, body) => {
+            free_variables(domain, bound, found);
+            free_variables(body, bound + 1, found);
+        }
+        Term::Let { ty, val, body } => {
+            free_variables(ty, bound, found);
+            free_variables(val, bound, found);
+            free_variables(body, bound + 1, found);
+        }
+        // These bind nothing. A new form of term has to say here whether it does.
+        Term::Type(_)
+        | Term::Omega(_)
+        | Term::Const { .. }
+        | Term::IntLit(_)
+        | Term::IndFormer { .. }
+        | Term::Constructor { .. }
+        | Term::Elim { .. }
+        | Term::App(..)
+        | Term::Pair(..)
+        | Term::Proj1(_)
+        | Term::Proj2(_)
+        | Term::Ascript(..)
+        | Term::Eq(..)
+        | Term::Refl(_)
+        | Term::Cast(..)
+        | Term::J(..)
+        | Term::Quot(..)
+        | Term::QuotClass(_)
+        | Term::QuotElim { .. }
+        | Term::Trunc(_)
+        | Term::TruncProj(_)
+        | Term::Absurd(..) => {
+            for child in t.children() {
+                free_variables(child, bound, found);
+            }
+        }
+    }
+}
+
+/// What the function `val` reads, outermost first.
+fn captures(val: &Term) -> Vec<usize> {
+    let mut found = BTreeSet::new();
+    free_variables(val, 0, &mut found);
+    found.into_iter().rev().collect()
+}
+
+/// `val`, which stands under `depth` binders, as a function of its `captures`, whose types
+/// are `types` and closed.
+fn closed_over(val: &Term, depth: usize, captures: &[usize], types: &[Term]) -> Term {
+    // Any variable will do for one that `val` does not read.
+    let to: Vec<_> = (0..depth)
+        .rev()
+        .map(|i| captures.iter().position(|captured| *captured == i))
+        .map(|at| Term::var(at.map_or(0, |at| captures.len() - 1 - at)))
+        .collect();
+    under_lambdas(types.to_vec(), subst_outer(val, depth, &to, 0))
+}
+
+impl StrictHead<'_> {
+    /// Whether the function `val : ty`, which is used more than once, becomes a definition.
+    pub(super) fn defines(&self, ctx: &Scope, val: &Term, ty: &Term) -> bool {
+        let (work, kept) = (self.work, &self.work.kept);
+        let count = leading_lambdas(val);
+        if !self.once
+            || !work.defines
+            || count == 0
+            || plain_arrows(self.checked, ty, &kept.answers, &kept.absent) != Some(count)
+        {
+            return false;
+        }
+        let read = captures(val);
+        let is_plain = |i: &usize| {
+            work.defined.borrow().contains(&(ctx.len() - 1 - i))
+                || ctx.lookup(*i).is_some_and(|ty| {
+                    !has_free_var(ty, 0) && plain(self.checked, &Context::new(), ty, &kept.absent)
+                })
+        };
+        let mut named = BTreeSet::new();
+        named_constants(val, &mut named);
+        if !read.iter().all(is_plain)
+            || !named.is_disjoint(&work.calls.definitions)
+            || work.faults.call_reaches(self.env, ctx.len(), val, count)
+        {
+            return false;
+        }
+        // Measuring normalizes the function. A question that is asked while it is measured
+        // does not measure again: the time would double with each function in a function.
+        if !self.choices {
+            return true;
+        }
+        let mut scope = ctx.clone();
+        let memo = &mut ClassifyMemo::asking(ctx.len());
+        let (env, checked, folds) = (self.env, self.checked, &work.folds);
+        let normal = normalize_in(env, checked, &mut scope, val, folds, work, memo);
+        if nodes_written_out(&normal) < KEPT_FUNCTION_NODES {
+            return false;
+        }
+        let read = captures(&normal);
+        let types: Option<Vec<_>> = read.iter().map(|i| ctx.lookup(*i).cloned()).collect();
+        types.is_some_and(|types| {
+            let closed = closed_over(&normal, ctx.len(), &read, &types);
+            needs_of_function(checked, kept, &closed).total() == 0
+        })
+    }
+
+    /// Reduce `body` with its variable 0 bound to the function `val : ty`, which
+    /// [`Self::defines`] accepts. `written` is `val` before it was reduced.
+    pub(super) fn enter_function(
+        &self,
+        ctx: &mut Scope,
+        mut kept: Vec<Kept>,
+        (written, val, ty): (Term, Term, Term),
+        body: &Term,
+    ) -> (Vec<Kept>, Term) {
+        let (at, before) = (ctx.len(), self.work.reduced_again.get());
+        let function = Kept {
+            ty,
+            val,
+            written,
+            only_once: true,
+            for_arms: false,
+            function: true,
+        };
+        ctx.keep(self.checked, &function);
+        let (more, head) = self.head(ctx, body);
+        // Used once at most, it is written at its use and the body is reduced again: only
+        // that takes the steps which the call then shows. Not if a function further in did
+        // the same, or the time would double with each function in a row.
+        if !self.used_again(&more, &head) && self.work.reduced_again.get() == before {
+            ctx.truncate(at);
+            self.work.reduced_again.set(before + 1);
+            let head = self.reduce(ctx, &mut kept, &subst0(body, &function.val));
+            return (kept, head);
+        }
+        kept.push(function);
+        kept.extend(more);
+        (kept, head)
+    }
+
+    /// `v` with the `functions` that it reads bound inside it, each with its level, the
+    /// outermost first: a choice cannot keep a function. They go under the `λ` that `v`
+    /// is, or into its fields.
+    pub(super) fn with_functions(&self, ctx: &Scope, v: Term, functions: &[(usize, Kept)]) -> Term {
+        let depth = ctx.len();
+        let read = |t: &Term, at: usize| mentions_any(t, depth - 1 - at, 1);
+        if !functions.iter().any(|(at, _)| read(&v, *at)) {
+            return v;
+        }
+        match v {
+            Term::Lam(domain, body) => {
+                Term::lam(*domain, bound_inside(*body, depth + 1, functions))
+            }
+            Term::Pair(a, b) => {
+                let [a, b] = [*a, *b].map(|field| self.with_functions(ctx, field, functions));
+                Term::pair(a, b)
+            }
+            Term::Var(i) => {
+                let at = depth - 1 - i;
+                let (_, function) = functions
+                    .iter()
+                    .find(|(level, _)| *level == at)
+                    .expect("the variable is one of the functions");
+                let mut domains = Vec::new();
+                let mut ty = &function.ty;
+                while let Term::Pi(domain, codomain) = ty {
+                    domains.push((**domain).clone());
+                    ty = codomain;
+                }
+                let count = domains.len();
+                let call = (0..count)
+                    .rev()
+                    .map(Term::var)
+                    .fold(Term::var(i + count), Term::app);
+                under_lambdas(domains, bound_inside(call, depth + count, functions))
+            }
+            v if matches!(application_head(&v), Term::Constructor { .. }) => {
+                let (head, args) = peel_app(&v);
+                args.into_iter()
+                    .map(|a| self.with_functions(ctx, a, functions))
+                    .fold(head, Term::app)
+            }
+            // It is written at each use.
+            v => functions.iter().rev().fold(v, |v, (at, function)| {
+                let i = depth - 1 - at;
+                let val = weaken(&function.val, (depth - at) as i64);
+                replaced(&v, i, &val)
+            }),
+        }
+    }
+}
+
+/// `t` with `u` for its variable `i`, which stays in the scope.
+fn replaced(t: &Term, i: usize, u: &Term) -> Term {
+    subst_var(&shift(t, 1, i + 1), i, u)
+}
+
+/// `body`, which stands under `depth` binders, behind a `let` for each of the `functions`
+/// that it reads.
+fn bound_inside(body: Term, depth: usize, functions: &[(usize, Kept)]) -> Term {
+    functions.iter().rev().fold(body, |body, (at, function)| {
+        let i = depth - 1 - at;
+        if !mentions_any(&body, i, 1) {
+            return body;
+        }
+        Term::Let {
+            ty: Box::new(function.ty.clone()),
+            val: Box::new(weaken(&function.val, (depth - at) as i64)),
+            body: Box::new(replaced(&weaken(&body, 1), i + 1, &Term::var(0))),
+        }
+    })
+}
+
+/// The definitions made from the functions that bodies bind.
+#[derive(Default)]
+struct Definitions {
+    /// Each with the types of its parameters, those of what it reads first.
+    parameters: BTreeMap<GlobalId, Vec<Term>>,
+    made: Vec<Definition>,
+}
+
+/// A definition that `env` holds. The kernel checked `body` with the types of its motives
+/// written out; like every normal form it is stored without them.
+pub(crate) struct Definition {
+    pub(crate) id: GlobalId,
+    pub(crate) ty: Term,
+    pub(crate) body: Term,
+}
+
+/// Whether `body` binds a function, so that [`define_functions`] has something to do.
+pub(crate) fn binds_functions(body: &Term) -> bool {
+    matches!(body, Term::Let { ty, val, .. } if is_function(ty, val))
+        || body.children().into_iter().any(binds_functions)
+}
+
+/// Whether a `let` of `val : ty` binds a function. No other `let` of a normal form does.
+fn is_function(ty: &Term, val: &Term) -> bool {
+    matches!((ty, val), (Term::Pi(..), Term::Lam(..)))
+}
+
+/// `body` with a call of a definition of its own for each function that it binds. The
+/// kernel checks every definition when `env` takes it. After a refusal `env` can hold
+/// definitions that nothing calls.
+pub(crate) fn define_functions(
+    env: &mut GlobalEnv,
+    body: &Term,
+) -> KernelResult<(Term, Vec<Definition>)> {
+    let mut definitions = Definitions::default();
+    let body = definitions.walk(env, &mut Vec::new(), body)?;
+    Ok((body, definitions.made))
+}
+
+impl Definitions {
+    /// `t` stands under binders of the types `scope`, each in the scope of those before it.
+    fn walk(&mut self, env: &mut GlobalEnv, scope: &mut Vec<Term>, t: &Term) -> KernelResult<Term> {
+        Ok(match t {
+            Term::Let { ty, val, body } => {
+                let val = self.walk(env, scope, val)?;
+                if is_function(ty, &val) {
+                    let call = self.define(env, scope, ty, &val)?;
+                    return self.walk(env, scope, &subst0(body, &call));
+                }
+                Term::Let {
+                    ty: ty.clone(),
+                    val: Box::new(val),
+                    body: Box::new(self.under(env, scope, ty, body)?),
+                }
+            }
+            Term::Lam(domain, body) => {
+                Term::lam((**domain).clone(), self.under(env, scope, domain, body)?)
+            }
+            Term::App(..) => self.application(env, scope, t)?,
+            Term::Const { .. } => self.with_all_arguments(t.clone()),
+            Term::Pair(a, b) => Term::pair(self.walk(env, scope, a)?, self.walk(env, scope, b)?),
+            Term::Proj1(x) => Term::proj1(self.walk(env, scope, x)?),
+            Term::Proj2(x) => Term::proj2(self.walk(env, scope, x)?),
+            Term::Ascript(x, ty) => Term::Ascript(Box::new(self.walk(env, scope, x)?), ty.clone()),
+            Term::Elim {
+                fam,
+                level_args,
+                params,
+                motive,
+                methods,
+                indices,
+                scrut,
+            } => {
+                let scrut = self.walk(env, scope, scrut)?;
+                let methods = methods.iter().map(|method| self.walk(env, scope, method));
+                Term::Elim {
+                    fam: *fam,
+                    level_args: level_args.clone(),
+                    params: params.clone(),
+                    motive: motive.clone(),
+                    methods: methods.collect::<KernelResult<_>>()?,
+                    indices: indices.clone(),
+                    scrut: Box::new(scrut),
+                }
+            }
+            Term::Cast(a, b, e, x) => Term::Cast(
+                a.clone(),
+                b.clone(),
+                e.clone(),
+                Box::new(self.walk(env, scope, x)?),
+            ),
+            Term::J(motive, base, equation) => Term::J(
+                motive.clone(),
+                Box::new(self.walk(env, scope, base)?),
+                equation.clone(),
+            ),
+            Term::QuotElim {
+                motive,
+                method,
+                respect,
+                scrut,
+            } => Term::QuotElim {
+                motive: motive.clone(),
+                method: Box::new(self.walk(env, scope, method)?),
+                respect: respect.clone(),
+                scrut: Box::new(self.walk(env, scope, scrut)?),
+            },
+            Term::QuotClass(x) => Term::QuotClass(Box::new(self.walk(env, scope, x)?)),
+            Term::TruncProj(x) => Term::TruncProj(Box::new(self.walk(env, scope, x)?)),
+            // Nothing in these runs, so no function is bound there. A new form of term has
+            // to say here where one can be.
+            Term::Type(_)
+            | Term::Omega(_)
+            | Term::Var(_)
+            | Term::IntLit(_)
+            | Term::IndFormer { .. }
+            | Term::Constructor { .. }
+            | Term::Pi(..)
+            | Term::Sigma(..)
+            | Term::Eq(..)
+            | Term::Refl(_)
+            | Term::Quot(..)
+            | Term::Trunc(_)
+            | Term::Absurd(..) => t.clone(),
+        })
+    }
+
+    fn under(
+        &mut self,
+        env: &mut GlobalEnv,
+        scope: &mut Vec<Term>,
+        domain: &Term,
+        body: &Term,
+    ) -> KernelResult<Term> {
+        scope.push(domain.clone());
+        let body = self.walk(env, scope, body);
+        scope.pop();
+        body
+    }
+
+    fn application(
+        &mut self,
+        env: &mut GlobalEnv,
+        scope: &mut Vec<Term>,
+        t: &Term,
+    ) -> KernelResult<Term> {
+        let (head, args) = peel_app(t);
+        let head = match head {
+            Term::Const { .. } => head,
+            head => self.walk(env, scope, &head)?,
+        };
+        let mut call = head;
+        for a in &args {
+            call = Term::app(call, self.walk(env, scope, a)?);
+        }
+        Ok(self.with_all_arguments(call))
+    }
+
+    /// A call of a definition with too few arguments, as a `λ`: native code takes a
+    /// function only like that.
+    fn with_all_arguments(&self, call: Term) -> Term {
+        let (head, args) = peel_app(&call);
+        let Term::Const { id, .. } = head else {
+            return call;
+        };
+        let Some(missing) = self
+            .parameters
+            .get(&id)
+            .and_then(|types| types.get(args.len()..))
+        else {
+            return call;
+        };
+        let count = missing.len();
+        let whole = weaken(&call, count as i64);
+        let whole = (0..count).rev().map(Term::var).fold(whole, Term::app);
+        under_lambdas(missing.to_vec(), whole)
+    }
+
+    /// Defines the function `val : ty` of `scope` and answers what stands for it there.
+    fn define(
+        &mut self,
+        env: &mut GlobalEnv,
+        scope: &[Term],
+        ty: &Term,
+        val: &Term,
+    ) -> KernelResult<Term> {
+        let read = captures(val);
+        let mut types: Vec<_> = read
+            .iter()
+            .map(|i| scope[scope.len() - 1 - i].clone())
+            .collect();
+        let body = closed_over(val, scope.len(), &read, &types);
+        let whole = types
+            .iter()
+            .rev()
+            .fold(ty.clone(), |ty, read| Term::pi(read.clone(), ty));
+        let hinted = reascribe_motives(env, &mut Context::new(), &body)?;
+        let id = ken_kernel::declare_def(env, Vec::new(), whole.clone(), hinted)?;
+        self.made.push(Definition {
+            id,
+            ty: whole,
+            body,
+        });
+        let mut rest = ty;
+        while let Term::Pi(domain, codomain) = rest {
+            types.push((**domain).clone());
+            rest = codomain;
+        }
+        self.parameters.insert(id, types);
+        Ok(read
+            .into_iter()
+            .map(Term::var)
+            .fold(Term::const_(id, Vec::new()), Term::app))
+    }
+}
