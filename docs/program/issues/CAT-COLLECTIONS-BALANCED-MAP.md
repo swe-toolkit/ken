@@ -1,7 +1,7 @@
 ---
 id: CAT-COLLECTIONS-BALANCED-MAP
 title: "No Ken program can keep a keyed table that is fast: Map's operations are private and its tree is unbalanced, so kv_service searches a list for each key"
-status: ready
+status: active
 owner: foundation
 size: M
 tier: T1

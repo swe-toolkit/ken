@@ -77,6 +77,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-1.** For `P` and `D` at n = 1 to 5, the step from one length to the next
   grows by about the same amount each time, not by a factor. All agree with
   `ken run` on both answers of the branch.
+- **Limits for the form with a bracket** (`evt_3gaxa7cdbreyp`, `evt_1vcsz7cfw1003`):
+  one bracket adds at most 45 KB of object code, of which about 38 KB is one helper
+  for each answer type. The step from the third to the fourth bracket is at most 1.2
+  times the step from the first to the second.
 - **AC-2.** Rows for an arm that writes before it joins, one that fails, and one
   that ends the program early, with the effects of both lanes compared.
 - **AC-3.** Undoing the change makes a size row fail. The row compares steps, not

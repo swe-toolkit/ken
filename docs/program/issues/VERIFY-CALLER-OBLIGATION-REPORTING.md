@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [VERIFY-IMPORT-HIDES-AN-OPEN-OBLIGATION]
 github: null
 origin: "Architect evt_2sb1ehveqk5m0 (from the REFINEMENT review carry evt_53r1rc38nxqgb): the same objective as VERIFY-REUSED-ENV-TRUST-RESIDUE, trust nobody reports, but a different mechanism and seam, so a separate WP on the verify ring. Placed ahead of LANG-ELAB-RECURSIVE-FRAME-BUDGET while REUSED-ENV waits for the operator. Steward-filed per COORDINATION section 2. Measured at origin/main 3ad9a5590."
 ---

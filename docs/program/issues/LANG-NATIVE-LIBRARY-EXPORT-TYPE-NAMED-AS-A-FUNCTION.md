@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-EXPORT-TYPE-NAMED-AS-A-FUNCTION
 title: "A library build refuses an exported function whose declared type is a name for a function type, if it answers a record or a pair"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1

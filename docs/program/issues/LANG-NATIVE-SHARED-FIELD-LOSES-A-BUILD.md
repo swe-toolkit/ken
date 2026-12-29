@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-SHARED-FIELD-LOSES-A-BUILD
 title: "Two kinds of ordinary programs built natively before UNION-46 and do not any more: a record read twice with an unread field that native code cannot compile, and one whose field type names a computed number"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

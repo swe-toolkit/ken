@@ -19,7 +19,7 @@ origin: "Authoring finding of APP-COREUTILS-PRINTF (evt_63gs72hq4qckg). Reduced 
 A pure recursive function builds natively when its own recursive call sits
 under a match inside an argument of another recursive function.
 
-## Fixed inputs (measured on `ab9bf8aa5` with the FUNCTION-PARAMETER-FORWARDED change)
+## Fixed inputs (`ab9bf8aa5` with the FUNCTION-PARAMETER-FORWARDED change)
 
 Programs and `probe.sh` are in `/workspaces/ken/tmp/printf-native-passes/`.
 `passes` is pure and returns a list; `rounds` is what it recurs on.
@@ -39,7 +39,8 @@ Programs and `probe.sh` are in `/workspaces/ken/tmp/printf-native-passes/`.
 - **A second program, 2026-12-29:** `side_io.ken` in
   `/workspaces/ken/tmp/language-chosen/` (`evt_33fvzc4ndkg2b`). `map` gets the
   function `λb. add_int (heavy n) b`, and `heavy` only counts. Refused with
-  `[host_computation_as_data]`. The cause is not known; if it is another one, say so.
+  `[host_computation_as_data]`. The cause is not known; if it is another one, say
+  so.
 - **The likely site:** `runtime_expression_performs_applied`
   (`crates/ken-elaborator/src/erasure.rs`) answers yes for every
   `CheckedComputationalIHInvocation` whose kind is not `OrdinaryApplication`.

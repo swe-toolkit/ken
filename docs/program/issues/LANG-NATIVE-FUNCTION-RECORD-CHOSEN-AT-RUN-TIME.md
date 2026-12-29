@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-FUNCTION-RECORD-CHOSEN-AT-RUN-TIME
 title: "A native build refuses a record that holds a function, when a match on a number chooses the record and a loop uses it"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1
@@ -52,6 +52,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Stop
 
+- A program that builds on main is refused. Two programs are excepted, `cz_sel` and
+  `cz_sel2`: they were made up to find the limit, and one row states their refusal
+  (`evt_73cf8qzex65bk`).
 - The function has to live in memory at run time. That needs a decision of its own.
 
 Checks: 4 fired: the program was built with the compiler of UNION-36 and refused.

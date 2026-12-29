@@ -1,13 +1,13 @@
 ---
 id: APP-COREUTILS-ID
 title: "Add id: say which user a process runs as, and which groups a user has"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T2
 gate: architect
 depends_on: [RT-HOST-ACCOUNT-NAMES]
-blocks: []
+blocks: [APP-COREUTILS-WHOAMI-GROUPS]
 github: null
 origin: "Operator 2026-12-18: coreutils cycle, process slot. Steward measured GNU id 9.7 here, LC_ALL=C, 2026-12-29. Steward-framed 2026-12-29."
 ---
