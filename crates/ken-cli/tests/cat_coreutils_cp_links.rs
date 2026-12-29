@@ -4,7 +4,11 @@
 //!
 //! `fixtures/coreutils_cp/gnu.txt` has a tree of names, the arguments, and what GNU
 //! coreutils 9.7 `cp` gave for them in that tree with `LC_ALL=C`. `replacing.txt` has more
-//! rows in the same tree. No test runs a `cp` program. The tests named `*_as_stated` pin the tool's own answers and say what GNU does.
+//! rows in the same tree. No test runs a `cp` program. The tests named `*_as_stated` pin the
+//! tool's own answers and say what GNU does.
+//!
+//! GNU copies two names of one file in the order in which the file system lists them. Where
+//! that shows, a row has two answers, one for each order, and the tool must give one of them.
 //!
 //! Every row has a new folder and compares all of its entries before and after: which names
 //! are one file, the kind, the mode, the contents or the text of a link, and both times to
@@ -58,11 +62,15 @@ struct Row {
     input: Vec<u8>,
     /// What the folder has besides the tree of the fixture, and which system calls fail.
     given: Vec<String>,
-    /// The lines on stdout and stderr. Their order is that of the inode numbers in a
-    /// folder, so they are sorted.
+    /// One answer, or two if they depend on the order in which a folder is listed.
+    answers: Vec<Answer>,
+}
+
+/// The lines of both streams, the exit code, and what has changed in the folder.
+#[derive(Clone, Debug, Default)]
+struct Answer {
     output: Vec<String>,
     errors: Vec<String>,
-    /// The entries that are new, have changed, or have gone.
     changes: Vec<String>,
     exit: i32,
 }
@@ -77,11 +85,12 @@ impl Row {
             umask: 0o022,
             input: Vec::new(),
             given: Vec::new(),
-            output: Vec::new(),
-            errors: Vec::new(),
-            changes: Vec::new(),
-            exit: 0,
+            answers: vec![Answer::default()],
         }
+    }
+
+    fn answer(&mut self) -> &mut Answer {
+        self.answers.last_mut().expect("an answer")
     }
 
     fn given(mut self, step: &str) -> Row {
@@ -89,26 +98,26 @@ impl Row {
         self
     }
 
-    /// Exit 1, with this line on stderr after the tool's name.
+    /// Exit 1, with this line on stderr.
     fn fails(mut self, line: &str) -> Row {
-        self.errors.push(format!("cp: {line}"));
-        self.exit = 1;
+        self.answer().errors.push(format!("cp: {line}"));
+        self.answer().exit = 1;
         self
     }
 
     fn answers(mut self, input: &str) -> Row {
-        self.input = input.as_bytes().to_vec();
+        self.input = input.into();
         self
     }
 
     fn prints(mut self, line: &str) -> Row {
-        self.output.push(line.to_owned());
+        self.answer().output.push(line.to_owned());
         self
     }
 
-    /// One line of the fixture about an entry.
+    /// A change, as the fixture writes it.
     fn changes(mut self, line: &str) -> Row {
-        self.changes.push(line.to_owned());
+        self.answer().changes.push(line.to_owned());
         self
     }
 }
@@ -177,10 +186,11 @@ fn gnu_rows() -> Vec<Row> {
             ("umask", [bits]) => row.umask = octal(bits),
             ("stdin", _) => row.input = unescaped(text),
             ("given", _) => row.given.push(text.to_owned()),
-            (">", _) => row.output.push(text.to_owned()),
-            ("!", _) => row.errors.push(text.to_owned()),
-            ("made" | "now" | "gone", _) => row.changes.push(line.to_owned()),
-            ("exit", [code]) => row.exit = code.parse().unwrap(),
+            (">", _) => row.answer().output.push(text.to_owned()),
+            ("!", _) => row.answer().errors.push(text.to_owned()),
+            ("made" | "now" | "gone", _) => row.answer().changes.push(line.to_owned()),
+            ("exit", [code]) => row.answer().exit = code.parse().unwrap(),
+            ("or", _) => row.answers.push(Answer::default()),
             _ => panic!("{line}"),
         }
     }
@@ -487,6 +497,36 @@ fn agree(found: &[String], expected: &[String]) -> bool {
     found.len() == expected.len() && found.iter().zip(expected).all(line)
 }
 
+impl Answer {
+    /// Whether a run gave this answer. The order of the lines does not count.
+    fn takes(&self, gave: &Answer) -> bool {
+        let sorted = |lines: &[String]| {
+            let mut lines = lines.to_vec();
+            lines.sort();
+            lines
+        };
+        gave.exit == self.exit
+            && sorted(&gave.output) == sorted(&self.output)
+            && sorted(&gave.errors) == sorted(&self.errors)
+            && agree(&sorted(&gave.changes), &sorted(&self.changes))
+    }
+
+    /// The lines that the other answer does not have.
+    fn without(&self, other: &Answer) -> String {
+        let only = |some: &[String], others: &[String]| {
+            let lines = some.iter().filter(|line| !others.contains(line));
+            let lines = lines.map(|line| format!("\n    {line}"));
+            lines.collect::<String>()
+        };
+        [
+            only(&self.output, &other.output),
+            only(&self.errors, &other.errors),
+            only(&self.changes, &other.changes),
+        ]
+        .concat()
+    }
+}
+
 type Program = (ElabEnv, Vec<ElabResult>);
 
 /// Checks the tool the way `ken run` does.
@@ -758,45 +798,33 @@ fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
     let after = entries(&place.inner);
     drop(held);
     let found = changes(&before, &after, start, end);
-    let mut expected = row.changes.clone();
-    expected.sort();
     let outside_kept = outside() == before_outside;
     open_up(&place.inner);
 
-    let sorted = |lines: &[String]| {
-        let mut lines = lines.to_vec();
-        lines.sort();
-        lines
+    let gave = Answer {
+        output: lines(&seen.output),
+        errors: lines(&seen.errors),
+        changes: found,
+        exit: *seen.exit.as_ref().unwrap_or(&-1),
     };
-    let (output, errors) = (lines(&seen.output), lines(&seen.errors));
-    let texts_right = output == sorted(&row.output) && errors == sorted(&row.errors);
-    if texts_right && agree(&found, &expected) && outside_kept && seen.exit == Ok(row.exit) {
+    if outside_kept && row.answers.iter().any(|answer| answer.takes(&gave)) {
         return None;
     }
     let args: Vec<String> = row.args.iter().map(|arg| escaped(arg)).collect();
-    let only = |some: &[String], others: &[String]| {
-        let lines = some.iter().filter(|line| !others.contains(line));
-        lines
-            .map(|line| format!("\n    {line}"))
-            .collect::<String>()
-    };
-    let (row_output, row_errors) = (sorted(&row.output), sorted(&row.errors));
-    Some(format!(
-        "[{}] {} with {:?}, umask {:o}, given {:?}, outside kept: {outside_kept}\n  gave     exit {:?}{}{}{}\n  expected exit {}{}{}{}",
+    let mut text = format!(
+        "[{}] {} with {:?}, umask {:o}, given {:?}, outside kept: {outside_kept}\n  gave {:?}",
         row.group,
         args.join(" "),
         row.environment,
         row.umask,
         row.given,
         seen.exit,
-        only(&output, &row_output),
-        only(&errors, &row_errors),
-        only(&found, &expected),
-        row.exit,
-        only(&row_output, &output),
-        only(&row_errors, &errors),
-        only(&expected, &found),
-    ))
+    );
+    for answer in &row.answers {
+        text += &format!("\n  not here{}", gave.without(answer));
+        text += &format!("\n  expected exit {}{}", answer.exit, answer.without(&gave));
+    }
+    Some(text)
 }
 
 /// Lets the harness remove every folder below `dir`.
@@ -834,7 +862,8 @@ fn wait_for(child: libc::pid_t, limit: Duration) {
     }
 }
 
-/// AC-1. Promise class: normative compatibility vector. How a link in the way of a file is treated without any of the new options.
+/// AC-1. Promise class: normative compatibility vector. How a link in the way of a file is
+/// treated without any of the new options.
 #[test]
 fn files_match_gnu() {
     check_group("files_match_gnu", "files");
@@ -846,7 +875,8 @@ fn copied_links_match_gnu() {
     check_group("copied_links_match_gnu", "copied links");
 }
 
-/// AC-1. Promise class: normative compatibility vector. `-L` and `-H`, also where a link leads back up.
+/// AC-1. Promise class: normative compatibility vector. `-L` and `-H`, also where a link leads
+/// back up.
 #[test]
 fn followed_links_match_gnu() {
     check_group("followed_links_match_gnu", "followed links");
@@ -876,7 +906,8 @@ fn attributes_match_gnu() {
     check_group("attributes_match_gnu", "attributes");
 }
 
-/// AC-1. Promise class: normative compatibility vector. `-p`, and AC-3 for a folder without write permission.
+/// AC-1. Promise class: normative compatibility vector. `-p`, and AC-3 for a folder without
+/// write permission.
 #[test]
 fn modes_and_times_match_gnu() {
     check_group("modes_and_times_match_gnu", "modes and times");
@@ -888,19 +919,22 @@ fn archives_match_gnu() {
     check_group("archives_match_gnu", "archives");
 }
 
-/// AC-1. Promise class: normative compatibility vector. The order of options, long names, and what is refused.
+/// AC-1. Promise class: normative compatibility vector. The order of options, long names, and
+/// what is refused.
 #[test]
 fn options_match_gnu() {
     check_group("options_match_gnu", "options");
 }
 
-/// AC-1. Promise class: normative compatibility vector. What is said and what is left when a system call fails.
+/// AC-1. Promise class: normative compatibility vector. What is said and what is left when a
+/// system call fails.
 #[test]
 fn faults_match_gnu() {
     check_group("faults_match_gnu", "faults");
 }
 
-/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--remove-destination`, and `-f`.
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--remove-destination`,
+/// and `-f`.
 #[test]
 fn removal_first_matches_gnu() {
     check_group("removal_first_matches_gnu", "removed first");
@@ -918,37 +952,51 @@ fn updates_match_gnu() {
     check_group("updates_match_gnu", "updates");
 }
 
-/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `-b`, `-S`, the two variables, and `cp -bf a a`.
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `-b`, `-S`, the two
+/// variables, and `cp -bf a a`.
 #[test]
 fn backups_match_gnu() {
     check_group("backups_match_gnu", "backups");
 }
 
-/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `-b` and `--remove-destination` when both names lead to one file.
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `-b` and
+/// `--remove-destination` when both names lead to one file.
 #[test]
 fn names_of_backups_match_gnu() {
     check_group("names_of_backups_match_gnu", "two names and a backup");
 }
 
-/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--parents` and `--strip-trailing-slashes`.
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--parents` and
+/// `--strip-trailing-slashes`.
 #[test]
 fn parents_match_gnu() {
     check_group("parents_match_gnu", "parents");
 }
 
-/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--attributes-only`, `--sparse`, `--reflink`, `--debug`, `-x`, `--copy-contents` and `--keep-directory-symlink`.
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--attributes-only`,
+/// `--sparse`, `--reflink`, `--debug`, `-x`, `--copy-contents` and `--keep-directory-symlink`.
 #[test]
 fn contents_match_gnu() {
     check_group("contents_match_gnu", "contents");
 }
 
-/// CP-REPLACING AC-1. Promise class: normative compatibility vector. What excludes what, and short beginnings of names and words.
+/// CP-REPLACING AC-3. Promise class: normative compatibility vector. Pairs of options that
+/// the groups above do not have. With them, each two of the 14 options about a file that is
+/// there stand together in a row.
+#[test]
+fn pairs_of_options_match_gnu() {
+    check_group("pairs_of_options_match_gnu", "pairs of options");
+}
+
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. What excludes what, and
+/// short beginnings of names and words.
 #[test]
 fn words_match_gnu() {
     check_group("words_match_gnu", "words");
 }
 
-/// CP-REPLACING AC-1. Promise class: normative compatibility vector. Random commands with two or more of these options.
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. Random commands with two
+/// or more of these options.
 #[test]
 fn mixed_options_match_gnu() {
     check_group("mixed_options_match_gnu", "mixed");
@@ -963,7 +1011,7 @@ fn an_access_time_is_that_of_the_source() {
     let row = rows
         .iter()
         .find(|row| row.args == [&b"-aL"[..], b"d", b"n"]);
-    let changes = &row.expect("the row").changes;
+    let changes = &row.expect("the row").answers[0].changes;
     let at = changes
         .iter()
         .position(|line| line.starts_with("made dir n/ls "));
@@ -982,6 +1030,53 @@ fn an_access_time_is_that_of_the_source() {
     ] {
         assert!(!takes(other), "{other}");
     }
+}
+
+/// Promise class: durable invariant of the comparison itself. MEASURED: every row with two
+/// answers, against each of them and against both mixtures of their changes. CLAIMED: a run
+/// may copy two names in either order, and a mixture passes only if no source shows that it
+/// was read, as in a file system that keeps no access times. THE GAP: none known.
+#[test]
+fn a_row_takes_each_order_and_no_mixture() {
+    let rows = gnu_rows();
+    let two = |row: &&Row| row.answers.len() > 1;
+    let mut mixtures = 0;
+    for row in rows.iter().filter(two) {
+        let takes = |gave: &Answer| row.answers.iter().any(|answer| answer.takes(gave));
+        let told = |answer: &Answer| Answer {
+            changes: answer.changes.iter().map(|line| one_time(line)).collect(),
+            ..answer.clone()
+        };
+        let [first, second] = &row.answers[..] else {
+            panic!("{row:?}");
+        };
+        let (first, second) = (told(first), told(second));
+        assert!(takes(&first) && takes(&second), "{row:?}");
+        // What is made of one of the two names, and all else from the other answer.
+        let of_one = |line: &&String| {
+            let name = line.split(' ').nth(2).unwrap_or_default();
+            name.ends_with("/x") || name.ends_with("/1")
+        };
+        for (one, other) in [(&first, &second), (&second, &first)] {
+            let mut mixed = one.clone();
+            mixed.changes.retain(|line| !of_one(&line));
+            mixed
+                .changes
+                .extend(other.changes.iter().filter(of_one).cloned());
+            if mixed.takes(one) || mixed.takes(other) {
+                continue;
+            }
+            // An access time that shows the reading, or a link to the other name.
+            let shows = |line: &String| {
+                let common = first.changes.contains(line) && second.changes.contains(line);
+                !common && (line.contains(" now ") || line.starts_with("made same "))
+            };
+            let order_shows = mixed.changes.iter().any(shows);
+            assert!(!takes(&mixed) || !order_shows, "{row:?}: {mixed:?}");
+            mixtures += 1;
+        }
+    }
+    assert!(mixtures > 0);
 }
 
 /// A line of the fixture with the first of two times.
@@ -1220,12 +1315,155 @@ fn each_divergence_in_replacing_is_as_stated() {
             .changes("made dir b 755 now now")
             .changes("made file b/y yy 644 now now")
             .changes("made file b~ bbbbb 755 91.000000002 200.000000000"),
+        // GNU says this of each entry in the folder.
+        row("-a --remove-destination ld/. d").fails("'ld/.' and 'd/.' are the same file"),
+        row("-ab ld/. d").fails("'ld/.' and 'd/.' are the same file"),
         // GNU removes the newer `e/ha` and makes it another name of `e/a`.
         row("-u a ha e")
             .given("file e/a new 644 60.000000000 500.000000000")
             .given("file e/ha neu 644 60.000000000 500.000000000"),
     ];
     check_rows("each_divergence_in_replacing_is_as_stated", &rows);
+}
+
+/// CP-REPLACING AC-2. Promise class: normative compatibility vector, for what the tool itself
+/// says. With `-b` the copy is made before the old file is renamed. MEASURED: commands that
+/// fail with an older backup there, or whose source is a link to one. CLAIMED: after each of
+/// them every old text is there, and the first part has those where GNU loses one. THE GAP:
+/// the last rename may fail, and no row has that.
+#[test]
+fn a_backup_loses_no_text_as_stated() {
+    let older = "file a~ older 644 60.000000000 60.000000000";
+    let to_older = "link l a~ 60.000000000";
+    let kept_a = "made same a~ ha";
+    let row = |args: &str| Row::new("", args).given(older);
+    let denied = "cannot open 'zero' for reading: Permission denied";
+    let elsewhere = "can make relative symbolic links only in current directory";
+    let destroys = "backing up 'a' might destroy source;  'l' not copied";
+    let first_number = |folder: &str, mode: &str| {
+        Row::new("", &format!("--backup=numbered b {folder}/a"))
+            .given(&format!("dir {folder} {mode} 60.000000000 60.000000000"))
+            .given(&format!(
+                "file {folder}/a old 644 60.000000000 60.000000000"
+            ))
+            .given(&format!(
+                "file {folder}/a.~1~ older 644 60.000000000 60.000000000"
+            ))
+    };
+    let rows = [
+        // GNU does not end.
+        first_number("shut", "300").fails("cannot backup 'shut/a': File exists"),
+        Row::new("", "-bf --backup=numbered shut/a shut/a")
+            .given("dir shut 300 60.000000000 60.000000000")
+            .given("file shut/a old 644 60.000000000 60.000000000")
+            .given("file shut/a.~1~ older 644 60.000000000 60.000000000")
+            .fails("cannot backup 'shut/a': File exists"),
+        Row::new("", "-r --backup=numbered d/s shut/a")
+            .given("dir shut 300 60.000000000 60.000000000")
+            .given("file shut/a old 644 60.000000000 60.000000000")
+            .given("file shut/a.~1~ older 644 60.000000000 60.000000000")
+            .fails("cannot backup 'shut/a': File exists"),
+        // As with GNU, if the folder can be listed.
+        first_number("open", "755")
+            .changes("made file open/a bbbbb 755 now now")
+            .changes("made file open/a.~2~ old 644 60.000000000 60.000000000"),
+        // GNU loses the source, or the older backup. `a` has its text now.
+        row("-b l a")
+            .given(to_older)
+            .changes("made file a older 644 now now")
+            .changes(kept_a),
+        row("-bl l a")
+            .given(to_older)
+            .changes("made file a older 644 60.000000000 60.000000000")
+            .changes(kept_a),
+        row("-bs l a").given(to_older).fails(destroys),
+        // The older backup has another name, so its text stays.
+        row("-bs l a")
+            .given(to_older)
+            .given("same more a~")
+            .changes("made link a l now now")
+            .changes(kept_a),
+        // GNU loses the older backup.
+        row("-b zero a").fails(denied),
+        row("-bf zero a").fails(denied),
+        row("-b b a")
+            .given("fault write 28")
+            .fails("error writing 'a': No space left on device"),
+        row("-b -s b e/x")
+            .given("file e/x~ older 644 60.000000000 60.000000000")
+            .fails(&format!("e/x: {elsewhere}")),
+        // GNU gives the old file its name back, and says so.
+        Row::new("", "-bv -s a e/x")
+            .prints("'a' -> 'e/x' (backup: 'e/x~')")
+            .fails(&format!("e/x: {elsewhere}")),
+        // GNU does not print the line of the copy.
+        Row::new("", "-bv a ro_d/q")
+            .prints("'a' -> 'ro_d/q' (backup: 'ro_d/q~')")
+            .fails("cannot backup 'ro_d/q': Permission denied"),
+        Row::new("", "-bv b a")
+            .given("dir a~ 755 60.000000000 60.000000000")
+            .prints("'b' -> 'a' (backup: 'a~')")
+            .fails("cannot backup 'a': Is a directory"),
+        // GNU keeps the old file and not the copy.
+        Row::new("", "-b -p b a")
+            .given("fault utimensat 1")
+            .fails("preserving times for 'a': Operation not permitted")
+            .changes("made file a bbbbb 755 now now")
+            .changes(kept_a),
+    ];
+    check_rows("a_backup_loses_no_text_as_stated", &rows);
+}
+
+/// Promise class: normative compatibility vector, for what the tool itself says. MEASURED:
+/// commands with `-b` whose way to the source, or whose earlier copy, is the file that gets
+/// another name. CLAIMED: the tool copies there, while GNU renames that file first and then
+/// fails. THE GAP: none known.
+#[test]
+fn a_backup_of_the_way_to_the_source_is_as_stated() {
+    let row = |args: &str| {
+        let row = Row::new("", args).given("link lla la 60.000000000");
+        row.given("same hla la")
+    };
+    let mut asked = row("--no-preserve=mode -i -bu d/lx ld")
+        .answers("y\n")
+        .changes("made file d/lx xx 644 now now")
+        .changes("made link d/lx~ x now/60.000000000 60.000000000");
+    let question = "cp: overwrite 'ld/lx'?\\s\\c".to_owned();
+    asked.answer().errors.push(question);
+    let through = |args: &str| {
+        row(args)
+            .prints("'lla' -> 'la' (backup: 'la~')")
+            .changes("made file la aaa 640 now now")
+            .changes("made same la~ hla")
+    };
+    let rows = [
+        through("-bv lla la"),
+        through("-bfv lla la"),
+        through("-uvb lla la"),
+        row("-lvb la la")
+            .prints("'la' -> 'la' (backup: 'la~')")
+            .changes("made same la a")
+            .changes("made same la~ hla"),
+        row("-lvb hla hla")
+            .prints("'hla' -> 'hla' (backup: 'hla~')")
+            .changes("made same hla a")
+            .changes("made same hla~ la"),
+        row("-lvb lla lla")
+            .prints("'lla' -> 'lla' (backup: 'lla~')")
+            .changes("made link lla~ la now/60.000000000 60.000000000")
+            .changes("made same lla a"),
+        asked,
+        // GNU says `File exists`.
+        row("-b b ha")
+            .given("same ha~ ha")
+            .changes("made file ha bbbbb 755 now now"),
+        // GNU finds no `e/a` for the second name.
+        row("-a --backup=t a ha a e")
+            .changes("made file e/a aaa 640 90.000000001 100.123456789")
+            .changes("made same e/ha e/a")
+            .changes("made same e/a.~1~ e/a"),
+    ];
+    check_rows("a_backup_of_the_way_to_the_source_is_as_stated", &rows);
 }
 
 /// CP-REPLACING AC-2. Promise class: durable invariant. A run that is killed in the middle of
@@ -1241,10 +1479,10 @@ fn a_killed_run_leaves_the_old_file() {
         ("--preserve=links b a", "write", "a", &[".cp-*"]),
         ("-P la2 a", "rename", "a", &[".cp-*"]),
         ("-lf b a", "rename", "a", &[".cp-*"]),
-        ("-b b a", "rename", "a", &[]),
-        ("-b b a", "write", "a~", &["a", "a~"]),
-        ("--backup=numbered b a", "write", "a.~1~", &["a", "a.~1~"]),
-        ("-b -P la2 a", "symlink", "a~", &["a~"]),
+        ("-b b a", "rename", "a", &[".cp-*"]),
+        ("-b b a", "write", "a", &[".cp-*"]),
+        ("--backup=numbered b a", "write", "a", &[".cp-*"]),
+        ("-b -P la2 a", "symlink", "a", &[]),
     ];
     let work = || {
         let mut program = Some(checked_tool());

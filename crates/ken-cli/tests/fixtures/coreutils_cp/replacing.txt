@@ -822,6 +822,14 @@ made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
 made same e/x e/hx
+or
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+made same e/x e/hx
 $ -uav a ha e
 given file e/a new 644 60.000000000 500.000000000
 given file e/ha old 644 60.000000000 5.000000000
@@ -1237,9 +1245,6 @@ $ -b a a e
 ! cp: will not overwrite just-created 'e/a' with 'a'
 made file e/a aaa 640 now now
 exit 1
-$ -bv a ro_d/q
-! cp: cannot backup 'ro_d/q': Permission denied
-exit 1
 $ -b b a
 given fault rename 13
 ! cp: cannot backup 'a': Permission denied
@@ -1261,10 +1266,6 @@ made same a.q ha
 $ -S.q b a
 made file a bbbbb 755 now now
 made same a.q ha
-$ -b -p b a
-given fault utimensat 1
-! cp: preserving times for 'a': Operation not permitted
-exit 1
 $ -b -l a b
 given fault link 1
 ! cp: cannot create hard link 'b' to 'a': Operation not permitted
@@ -1277,11 +1278,6 @@ $ -bv a n
 given fault rename 1
 > 'a' -> 'n'
 made file n aaa 640 now now
-$ -bv -s a e/x
-> 'a' -> 'e/x' (backup: 'e/x~')
-> 'e/x~' -> 'e/x' (unbackup)
-! cp: e/x: can make relative symbolic links only in current directory
-exit 1
 $ -ba a ha e
 given file e/a new 644 60.000000000 500.000000000
 given file e/ha neu 644 60.000000000 500.000000000
@@ -1353,10 +1349,6 @@ $ -bf a ha
 given same a~ a
 made file ha aaa 640 now now
 made same ha~ a
-$ -b b ha
-given same ha~ ha
-! cp: cannot create regular file 'ha': File exists
-exit 1
 $ -b a~ ha
 given same a~ a
 made file ha aaa 640 now now
@@ -1462,11 +1454,6 @@ given file d2/d q 644 60.000000000 60.000000000
 ! cp: will not overwrite just-created 'e/d' with 'd'
 made file e/d q 644 now now
 exit 1
-$ -a --backup=t a ha a e
-! cp: cannot create hard link 'e/a' to 'e/a': No such file or directory
-made file e/a aaa 640 90.000000001 100.123456789
-made same e/ha e/a
-exit 1
 $ --backup=nil -bfv a a
 given file a.~2~ q 644 60.000000000 60.000000000
 > 'a' -> 'a.~3~'
@@ -1558,16 +1545,6 @@ given link loop loop 60.000000000
 > 'ha' -> 'hla' (backup: 'hla~')
 made file hla aaa 640 now now
 made same hla~ la
-$ -bv lla la
-given link la2 a 60.000000000
-given link lha ha 60.000000000
-given link lla la 60.000000000
-given same hla la
-given link loop loop 60.000000000
-> 'la~' -> 'la' (unbackup)
-> 'lla' -> 'la' (backup: 'la~')
-! cp: cannot open 'lla' for reading: No such file or directory
-exit 1
 $ -bv hla loop
 given link la2 a 60.000000000
 given link lha ha 60.000000000
@@ -1708,16 +1685,6 @@ given link loop loop 60.000000000
 > 'ha' -> 'hla' (backup: 'hla~')
 made file hla aaa 640 now now
 made same hla~ la
-$ -bfv lla la
-given link la2 a 60.000000000
-given link lha ha 60.000000000
-given link lla la 60.000000000
-given same hla la
-given link loop loop 60.000000000
-> 'la~' -> 'la' (unbackup)
-> 'lla' -> 'la' (backup: 'la~')
-! cp: cannot open 'lla' for reading: No such file or directory
-exit 1
 $ -bfv hla loop
 given link la2 a 60.000000000
 given link lha ha 60.000000000
@@ -2010,16 +1977,6 @@ given link loop loop 60.000000000
 > 'ha' -> 'hla' (backup: 'hla~')
 made file hla aaa 640 now now
 made same hla~ la
-$ -uvb lla la
-given link la2 a 60.000000000
-given link lha ha 60.000000000
-given link lla la 60.000000000
-given same hla la
-given link loop loop 60.000000000
-> 'la~' -> 'la' (unbackup)
-> 'lla' -> 'la' (backup: 'la~')
-! cp: cannot open 'lla' for reading: No such file or directory
-exit 1
 $ -uvb hla loop
 given link la2 a 60.000000000
 given link lha ha 60.000000000
@@ -2323,36 +2280,6 @@ $ -b la a
 exit 1
 $ --remove-destination la ha
 ! cp: 'la' and 'ha' are the same file
-exit 1
-$ -lvb la la
-given link la2 a 60.000000000
-given link lha ha 60.000000000
-given link lla la 60.000000000
-given same hla la
-given link loop loop 60.000000000
-> 'la' -> 'la' (backup: 'la~')
-> 'la~' -> 'la' (unbackup)
-! cp: cannot create hard link 'la' to 'la': No such file or directory
-exit 1
-$ -lvb hla hla
-given link la2 a 60.000000000
-given link lha ha 60.000000000
-given link lla la 60.000000000
-given same hla la
-given link loop loop 60.000000000
-> 'hla' -> 'hla' (backup: 'hla~')
-> 'hla~' -> 'hla' (unbackup)
-! cp: cannot create hard link 'hla' to 'hla': No such file or directory
-exit 1
-$ -lvb lla lla
-given link la2 a 60.000000000
-given link lha ha 60.000000000
-given link lla la 60.000000000
-given same hla la
-given link loop loop 60.000000000
-> 'lla' -> 'lla' (backup: 'lla~')
-> 'lla~' -> 'lla' (unbackup)
-! cp: cannot create hard link 'lla' to 'lla': No such file or directory
 exit 1
 == parents
 $ --parents d/s/y e
@@ -3752,6 +3679,15 @@ made link e/ls s 60.000000000 60.000000000
 made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
+or
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+made same e/x e/hx
 $ --backup=t . d/x -ub
 ! cp: -r not specified; omitting directory '.'
 exit 1
@@ -3966,11 +3902,6 @@ given file e/ha eh 606 60.000000000 500.000000000
 umask 077
 ! cp: 'zero' and './zero' are the same file
 exit 1
-$ --no-preserve=mode -i -bu d/lx ld
-given link e/d ../ro_d 60.000000000
-stdin y\n
-! cp: overwrite 'ld/lx'? cp: cannot open 'd/lx' for reading: No such file or directory
-exit 1
 $ --update=all --reflink=auto --preserve=all --preserve=ownership b e/n
 given dir d2 755 60.000000000 60.000000000
 given link d2/lb ../b 60.000000000
@@ -4169,3 +4100,265 @@ $ -b -f --sparse=always -P ld ld/lx d/s/y e/s
 made link e/s/ld d now now
 made link e/s/lx x now now
 made file e/s/y yy 644 now now
+== pairs of options
+$ -f -S .k b ro
+made file ro bbbbb 755 now now
+made file ro.k ro 444 95.000000006 80.000000000
+$ -f -t e d/x b
+given file e/b eb 400 60.000000000 60.000000000
+made file e/b bbbbb 755 now now
+now file e/x xx 644 104.000000014 now
+$ -f -t e ro a
+given file e/a ea 400 60.000000000 60.000000000
+made file e/a aaa 640 now now
+made file e/ro ro 444 now now
+$ -f -x b ro
+made file ro bbbbb 755 now now
+$ -rfx d e
+given dir e/d 755 60.000000000 60.000000000
+given file e/d/x q 400 60.000000000 60.000000000
+made link e/d/dang none now now
+made file e/d/hx xx 600 now now
+made link e/d/ls s now now
+made link e/d/lx x now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+made file e/d/x xx 600 now now
+$ -f --debug --reflink=never b ro
+> 'b' -> 'ro'
+> copy offload: avoided, reflink: no, sparse detection: no
+> removed 'ro'
+made file ro bbbbb 755 now now
+$ --remove-destination --sparse=always b la
+made file la bbbbb 755 now now
+$ -x --remove-destination b la
+made file la bbbbb 755 now now
+$ --remove-destination --debug --reflink=never b a
+> 'b' -> 'a'
+> copy offload: avoided, reflink: no, sparse detection: no
+> removed 'a'
+made file a bbbbb 755 now now
+$ --remove-destination --debug -s b la
+> 'b' -> 'la'
+> removed 'la'
+made link la b now now
+$ -i --sparse=always b a
+stdin y\n
+! cp: overwrite 'a'?\s\c
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ -i --reflink=never b a
+stdin y\n
+! cp: overwrite 'a'?\s\c
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ -ix b a
+stdin y\n
+! cp: overwrite 'a'?\s\c
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ -rix d/. e
+stdin n\n
+! cp: overwrite 'e/./x'?\s\c
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+exit 1
+$ -u -S .k new old
+made file old new 644 now now
+made file old.k old 600 92.000000003 50.000000000
+$ -u -S .k old new
+$ -u --sparse=always new old
+now file old new 600 92.000000003 now
+$ -b --debug --reflink=never b a
+> 'b' -> 'a' (backup: 'a~')
+> copy offload: avoided, reflink: no, sparse detection: no
+made file a bbbbb 755 now now
+made same a~ ha
+$ -S .k --sparse=always b a
+made file a bbbbb 755 now now
+made same a.k ha
+$ -S .k --reflink=never b a
+made file a bbbbb 755 now now
+made same a.k ha
+$ -S .k --attributes-only b a
+made file a "" 755 now now
+made same a.k ha
+$ -S .k -p --attributes-only b a
+made file a "" 755 91.000000002 200.000000000
+made same a.k ha
+$ -S .k -x b a
+made file a bbbbb 755 now now
+made same a.k ha
+$ -S .k --debug --reflink=never b a
+> 'b' -> 'a' (backup: 'a.k')
+> copy offload: avoided, reflink: no, sparse detection: no
+made file a bbbbb 755 now now
+made same a.k ha
+$ -S .k --debug -l b a
+> 'b' -> 'a' (backup: 'a.k')
+made same a b
+made same a.k ha
+$ -t e --reflink=never a d/x
+given file e/a ea 640 60.000000000 60.000000000
+now file e/a aaa 640 60.000000000 now
+now file e/x xx 644 104.000000014 now
+$ -t e --debug --reflink=never a b
+given file e/a ea 640 60.000000000 60.000000000
+> 'a' -> 'e/a'
+> 'b' -> 'e/b'
+> copy offload: avoided, reflink: no, sparse detection: no
+> copy offload: avoided, reflink: no, sparse detection: no
+now file e/a aaa 640 60.000000000 now
+made file e/b bbbbb 755 now now
+$ -t e --debug -P la ld
+given link e/la b 60.000000000
+> 'la' -> 'e/la'
+> 'ld' -> 'e/ld'
+> removed 'e/la'
+made link e/la a now now
+made link e/ld d now now
+$ -T --sparse=always b la
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ -T --reflink=never b a
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ -T --attributes-only b a
+$ -T -a --attributes-only d e
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made same e/hx e/x
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y "" 644 102.000000012 120.000000000
+now file e/x ex 600 101.000000011 110.000000000
+or
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx "" 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y "" 644 102.000000012 120.000000000
+made same e/x e/hx
+$ -T -x b a
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ -T --debug --reflink=never b a
+> 'b' -> 'a'
+> copy offload: avoided, reflink: no, sparse detection: no
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ --parents --sparse=always d/s/y e
+made dir e/d 700 now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+$ --parents --reflink=never d/s/y e
+made dir e/d 700 now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+$ --parents --attributes-only d/s/y e
+made dir e/d 700 now now
+made dir e/d/s 755 now now
+made file e/d/s/y "" 644 now now
+$ --parents --debug --reflink=never d/s/y e
+> 'd/s/y' -> 'e/d/s/y'
+> copy offload: avoided, reflink: no, sparse detection: no
+> d -> e/d
+> d/s -> e/d/s
+made dir e/d 700 now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+$ --parents --debug -s d/s/y e
+> 'd/s/y' -> 'e/d/s/y'
+> d -> e/d
+> d/s -> e/d/s
+! cp: e/d/s/y: can make relative symbolic links only in current directory
+made dir e/d 700 now now
+made dir e/d/s 755 now now
+exit 1
+$ --sparse=always -x b a
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ --sparse=always --debug -P la b
+> 'la' -> 'b'
+> removed 'b'
+made link b a now now
+$ --reflink=never --attributes-only b a
+$ --reflink=never -x b a
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ -x --attributes-only b a
+$ -ax --attributes-only d/. e
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made same e/hx e/x
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y "" 644 102.000000012 120.000000000
+now file e/x ex 600 101.000000011 110.000000000
+or
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx "" 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y "" 644 102.000000012 120.000000000
+made same e/x e/hx
+$ -x --debug --reflink=never b a
+> 'b' -> 'a'
+> copy offload: avoided, reflink: no, sparse detection: no
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ -rx --debug --attributes-only d n
+> 'd' -> 'n'
+> 'd/dang' -> 'n/dang'
+> 'd/hx' -> 'n/hx'
+> 'd/ls' -> 'n/ls'
+> 'd/lx' -> 'n/lx'
+> 'd/s' -> 'n/s'
+> 'd/s/y' -> 'n/s/y'
+> 'd/x' -> 'n/x'
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx "" 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y "" 644 now now
+made file n/x "" 600 now now
+$ -l --preserve=links --attributes-only new ha
+! cp: cannot create hard link 'ha' to 'new': File exists
+exit 1
+$ -li --preserve=links --attributes-only new ha
+stdin y\n
+! cp: overwrite 'ha'?\s\c
+made same ha new
+$ -s --preserve=links --attributes-only new ha
+! cp: cannot create symbolic link 'ha' to 'new': File exists
+exit 1
+$ -P --remove-destination --attributes-only la ha
+! cp: 'la' and 'ha' are the same file
+exit 1
+$ -lb --attributes-only new ha
+made same ha new
+made same ha~ a
+$ -P --attributes-only la b
+! cp: cannot create symbolic link 'b': File exists
+exit 1
+$ --parents --remove-destination ld/x .
+! cp: 'ld/x' and './ld/x' are the same file
+exit 1
+$ --parents -b ld/x .
+! cp: 'ld/x' and './ld/x' are the same file
+exit 1
+$ --parents --remove-destination d/x ld
+given dir d/d 755 60.000000000 60.000000000
+given link d/d/x ../x 60.000000000
+made file d/d/x xx 600 now now

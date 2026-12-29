@@ -27,7 +27,7 @@ ken run examples/cp/cp.ken.md -- [OPTION]... -t DIRECTORY SOURCE...
 | `-i`, `--interactive` | ask before a file goes |
 | `-n`, `--no-clobber` | leave an existing file alone, without a message |
 | `-u`, `--update[=WHICH]` | which files may go: `older` (without a word), `all`, `none`, or `none-fail` with a message for each |
-| `-b`, `--backup[=HOW]` | rename a file before its name gets a new one |
+| `-b`, `--backup[=HOW]` | rename the file that is there, so that its text stays |
 | `-S`, `--suffix=SUFFIX` | the same, with this suffix in the place of `~` |
 | `-v`, `--verbose` | print a line for each file and directory |
 | `--debug` | the same, and how the contents were copied |
@@ -124,6 +124,8 @@ import Capability.Filesystem.Authority
     set_entry_times,
     set_times,
     withDirectory)
+
+import Capability.Filesystem.Path.Name (base_name, dir_name)
 
 import Capability.Filesystem.Path.Posix (MkPath, path_render)
 
@@ -316,10 +318,13 @@ record Entry {
 -- directory that is, and the directories of the source on the way down.
 data Tree = AsOperand | Below Bytes Bytes Identity (List Identity)
 
+-- What the old file will be called, and whether nothing may have that name.
+data OldName = MkOldName Bytes Bool
+
 -- What is to be copied: where it was found, its name, what it is, the name of the
 -- copy, the name under which that is made, and the backup of what was there.
 record Task {
-  tree : Tree, source : Bytes, entry : Entry, name : Bytes, at : Bytes, aside : Option Bytes
+  tree : Tree, source : Bytes, entry : Entry, name : Bytes, at : Bytes, aside : Option OldName
 }
 ```
 
@@ -979,7 +984,9 @@ const help_text : Bytes =
       b"      --update[=WHICH]        replace these files: older (the default), all,\n"
     (Cons Bytes b"                                none, or none-fail with a message for each\n"
     (Cons Bytes b"  -b                          same as --backup\n"
-    (Cons Bytes b"      --backup[=HOW]          rename a file before its name gets a new one\n"
+    (Cons
+      Bytes
+      b"      --backup[=HOW]          rename the file that is there, so that it stays\n"
     (Cons Bytes b"  -S, --suffix=SUFFIX         put SUFFIX after the name of a backup, not ~\n"
     (Cons Bytes b"  -v, --verbose               print each copy\n"
     (Cons Bytes b"      --debug                 the same, and how the contents were copied\n"
@@ -1707,7 +1714,7 @@ proc repeat_among
                     AFull
                     Bool
                     Repeat
-                    (share_directory cap source (follow cap (directory_of name)))
+                    (share_directory cap source (follow cap (dir_name name)))
                     (λitself.
                       host_pure
                         AFull
@@ -1775,14 +1782,12 @@ proc share_directory
 -- where the link `lx` leads to.
 proc holder (cap : Cap AFull) (path : Bytes) : HostIO AFull (Result IOError Entry) visits [FS] =
   let directory : Bytes =
-    directory_of path
+    dir_name path
   in
     match base_name directory {
       b"." ↦ follow cap directory;
       _ ↦ look cap directory
     }
-
-fn directory_of (path : Bytes) : Bytes = without_final_slashes (parent_of path)
 
 proc cp_operand
       (tools : Tools) (source : Bytes) (entry : Entry) (name : Bytes) (progress : Progress)
@@ -1790,7 +1795,7 @@ proc cp_operand
     visits [FS, Console] =
   let task : Task =
     {tree = AsOperand, source = source, entry = entry, name = name, at = name, aside = None
-    Bytes}
+    OldName}
   in
     cp_entry
       tools
@@ -1912,16 +1917,28 @@ proc cp_onto
                 True ↦
                   host_bind
                     AFull
-                    Bytes
+                    OldName
                     Progress
                     (backup_name tools.cap numbering suffix name)
                     (λbackup.
-                      cp_operand
-                        {tools | manner = backing NoBackup tools.manner}
-                        source
-                        entry
-                        backup
-                        progress)
+                      host_bind
+                        AFull
+                        (Option Bytes)
+                        Progress
+                        (name_taken tools.cap name backup)
+                        (λproblem.
+                          match problem {
+                            Some message ↦ fail message progress;
+                            None ↦
+                              cp_operand
+                                {tools | manner = backing NoBackup tools.manner}
+                                source
+                                entry
+                                (match backup {
+                                  MkOldName chosen _ ↦ chosen
+                                })
+                                progress
+                          }))
               })
       }
   }
@@ -1974,7 +1991,7 @@ proc through_parents
     AFull
     (Result IOError Entry)
     Progress
-    (follow tools.cap (parent_of name))
+    (follow tools.cap (dir_name name))
     (λfound.
       match is_found_directory found {
         True ↦ next progress;
@@ -2501,6 +2518,13 @@ fn new_plan (manner : Manner) (task : Task) (progress : Progress) : Plan =
     None ↦ Create
   }
 
+-- The same if the old file gets another name, which it does only when the copy is there.
+fn beside_plan (manner : Manner) (task : Task) (progress : Progress) : Plan =
+  match earlier_copy manner task progress {
+    Some earlier ↦ Share True earlier;
+    None ↦ Supplant False
+  }
+
 -- What to do about a link that leads nowhere.
 fn nowhere_plan (manner : Manner) (task : Task) (cause : IOError) (progress : Progress) : Plan =
   match is_errno 2 cause {
@@ -2648,7 +2672,7 @@ fn met_plan
             False ↦
               match bool_and (just_written task progress) (bool_not (is_numbered numbering)) {
                 True ↦ Refuse (over_new_file task);
-                False ↦ SetAside numbering suffix (new_plan manner task progress)
+                False ↦ SetAside numbering suffix (beside_plan manner task progress)
               }
           }
       }
@@ -2716,10 +2740,10 @@ fn over_file (manner : Manner) (task : Task) (there : Entry) : Plan =
 
 fn over_link (manner : Manner) (task : Task) (there : Entry) : Plan =
   let
-    copied : Bool = bool_and (is_link task.entry.kind) (bool_not manner.contents.omitted);
+    copied : Bool = is_link task.entry.kind;
     shared : Bool = bool_and manner.kept.links (has_other_names there)
   in
-    match bool_or copied shared {
+    match bool_and (bool_or copied shared) (bool_not manner.contents.omitted) {
       True ↦ Supplant True;
       False ↦
         match bool_or manner.existing.forced (bool_and manner.what.hard (asks manner)) {
@@ -2935,11 +2959,15 @@ proc is_same_entry (tools : Tools) (task : Task) : HostIO AFull Bool visits [FS]
       share_directory
         tools.cap
         task.source
-        (match bool_and tools.into (is_operand task.tree) {
-          True ↦ follow tools.cap (directory_of task.name);
+        (match is_in_directory tools task {
+          True ↦ follow tools.cap (dir_name task.name);
           False ↦ holder tools.cap task.name
         })
   }
+
+-- Whether that is the directory that was named. With `--parents` it is one below it.
+fn is_in_directory (tools : Tools) (task : Task) : Bool =
+  bool_and (bool_and tools.into (bool_not tools.manner.naming.parents)) (is_operand task.tree)
 
 fn is_operand (tree : Tree) : Bool =
   match tree {
@@ -2965,7 +2993,7 @@ proc carry_out
         numbering
         suffix
         progress
-        (λrenamed. replaced_or_back tools renamed progress (carry_out tools renamed next));
+        (λready. carry_out tools ready next progress);
     Create ↦
       match is_copied_file tools.manner task {
         True ↦ transfer tools task Create progress;
@@ -3195,16 +3223,30 @@ fn says_yes (read : Turn Reply Bool) : Bool =
 
 ## Backups
 
-With `-b` the old file is renamed before its name gets a new one, so its contents
-never leave the disk, and its other names keep them. If the copy then fails, the
-old file gets its name back. If the run is killed in between, it is there under
-the name of the backup.
+With `-b` the old file gets another name, so its contents never leave the disk, and
+its other names keep them. **The copy is made first**, [under a spare
+name](#in-the-place-of-a-file). Only when it is whole does the old file get the
+name of the backup, and the copy the name that is free now. So a copy that fails
+changes nothing: the old file has its name, and an older backup is still there. A
+run that is killed between the two renames leaves the old file as the backup.
 
 The name is that of the file with the suffix, or with a number: `a.~3~` after
-`a.~2~`. A backup with a number does not replace another one, but one with the
-suffix does. If the source itself has the name of the backup, nothing is copied.
+`a.~2~`. A backup with the suffix replaces an older one. **A backup with a number
+never does.** The numbers come from a listing of the directory, and it may not be
+open for reading, or another run may have taken the number since. So the tool looks
+at the name just before the rename, and says `File exists` if something is there.
+
+If the source itself has the name of the backup, nothing is copied. The same is
+true if `-s` would make a link to a link that leads to the file with that name:
+the backup would take its place.
+
+A directory in the place of a file is made under its own name, after the file was
+renamed. If it cannot be made, the file gets its name back. An older backup with
+the suffix is gone then. That is also so in the one case in which a file loses it:
+if the last of the two renames fails.
 
 ```ken
+-- Chooses the name of the backup, and renames nothing yet.
 proc set_aside
       (tools : Tools)
       (task : Task)
@@ -3218,29 +3260,17 @@ proc set_aside
     AFull
     Bool
     Progress
-    (is_backup_of tools.cap task numbering suffix)
+    (is_backup_of tools task numbering suffix)
     (λsource_goes.
       match source_goes {
         True ↦ fail (might_destroy task) progress;
         False ↦
           host_bind
             AFull
-            Bytes
+            OldName
             Progress
             (backup_name tools.cap numbering suffix task.name)
-            (λbackup.
-              host_bind
-                AFull
-                (Option Bytes)
-                Progress
-                (told_failure
-                  (λcause. bytes_concat b"cannot backup " (because task.name cause))
-                  (rename_file AFull tools.cap task.name backup))
-                (λproblem.
-                  match problem {
-                    Some message ↦ fail message progress;
-                    None ↦ next ({task | aside = Some Bytes backup} : Task)
-                  }))
+            (λbackup. next ({task | aside = Some OldName backup} : Task))
       })
 
 fn might_destroy (task : Task) : Bytes =
@@ -3248,109 +3278,146 @@ fn might_destroy (task : Task) : Bytes =
     (around b"backing up " (shell_escape_always_bytes task.name) b" might destroy source;  ")
     (bytes_concat (shell_escape_always_bytes task.source) b" not copied")
 
--- Whether the source would be replaced by the backup.
+-- Whether the source would be replaced by the backup: it has that name, or `-s` makes a
+-- link to a link that leads there.
 proc is_backup_of
-      (cap : Cap AFull) (task : Task) (numbering : Numbering) (suffix : Bytes)
+      (tools : Tools) (task : Task) (numbering : Numbering) (suffix : Bytes)
     : HostIO AFull Bool
     visits [FS] =
-  match bool_and
-    (bool_not (is_numbered numbering))
-    (bytes_deceq_eq (base_name task.source) (bytes_concat (base_name task.name) suffix)) {
-    False ↦ host_pure AFull Bool False;
-    True ↦
-      let backup : Bytes =
-        bytes_concat task.name suffix
-      in
-        host_bind
-          AFull
-          (Result IOError Entry)
-          Bool
-          (look cap backup)
-          (λitself.
-            match is_still task.entry.identity itself {
-              True ↦ host_pure AFull Bool True;
+  let backup : Bytes =
+    bytes_concat task.name suffix
+  in
+    match is_numbered numbering {
+      True ↦ host_pure AFull Bool False;
+      False ↦
+        match bytes_deceq_eq (base_name task.source) (base_name backup) {
+          False ↦
+            match bool_or (bool_not tools.manner.what.symbolic) (has_other_names task.entry) {
+              True ↦ host_pure AFull Bool False;
               False ↦
                 host_bind
                   AFull
                   (Result IOError Entry)
                   Bool
-                  (follow cap backup)
-                  (λled. host_pure AFull Bool (is_still task.entry.identity led))
-            })
+                  (look tools.cap backup)
+                  (λitself. host_pure AFull Bool (is_still task.entry.identity itself))
+            };
+          True ↦
+            host_bind
+              AFull
+              (Result IOError Entry)
+              Bool
+              (look tools.cap backup)
+              (λitself.
+                match is_still task.entry.identity itself {
+                  True ↦ host_pure AFull Bool True;
+                  False ↦
+                    host_bind
+                      AFull
+                      (Result IOError Entry)
+                      Bool
+                      (follow tools.cap backup)
+                      (λled. host_pure AFull Bool (is_still task.entry.identity led))
+                })
+        }
+    }
+
+fn cannot_backup (name : Bytes) (cause : IOError) : Bytes =
+  bytes_concat b"cannot backup " (because name cause)
+
+-- Why the old file cannot get that name, if it must be a new one and something has it. The
+-- answer is a message.
+proc name_taken
+      (cap : Cap AFull) (name : Bytes) (backup : OldName)
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  match backup {
+    MkOldName chosen is_new ↦
+      match is_new {
+        False ↦ host_pure AFull (Option Bytes) (None Bytes);
+        True ↦
+          host_bind
+            AFull
+            (Result IOError Entry)
+            (Option Bytes)
+            (look cap chosen)
+            (λfound.
+              host_pure
+                AFull
+                (Option Bytes)
+                (match found {
+                  Err _ ↦ None Bytes;
+                  Ok _ ↦ Some Bytes (cannot_backup name IOError.AlreadyExists)
+                }))
+      }
   }
 
--- Makes the copy, and gives the old file its name back if that fails.
-proc replaced_or_back
-      (tools : Tools)
-      (task : Task)
-      (progress : Progress)
-      (copy : Progress → HostIO AFull Progress)
-    : HostIO AFull Progress
-    visits [FS, Console] =
+-- Gives the old file the name of its backup. The error is a message.
+proc move_aside
+      (tools : Tools) (task : Task) (backup : OldName)
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
   host_bind
     AFull
-    Progress
-    Progress
-    (copy ({progress | failed = False} : Progress))
-    (λdone.
-      match done.failed {
-        False ↦ host_pure AFull Progress ({done | failed = progress.failed} : Progress);
-        True ↦ put_back tools task done
+    (Option Bytes)
+    (Option Bytes)
+    (name_taken tools.cap task.name backup)
+    (λproblem.
+      match problem {
+        Some _ ↦ host_pure AFull (Option Bytes) problem;
+        None ↦
+          match backup {
+            MkOldName chosen _ ↦
+              told_failure
+                (cannot_backup task.name)
+                (rename_file AFull tools.cap task.name chosen)
+          }
       })
 
-proc put_back
-      (tools : Tools) (task : Task) (progress : Progress)
-    : HostIO AFull Progress
-    visits [FS, Console] =
-  match task.aside {
-    None ↦ host_pure AFull Progress progress;
-    Some backup ↦
-      host_bind
-        AFull
-        (Option Bytes)
-        Progress
-        (told_failure
-          (λcause. bytes_concat b"cannot un-backup " (because task.name cause))
-          (rename_file AFull tools.cap backup task.name))
-        (λproblem.
-          match problem {
-            Some message ↦ fail message progress;
-            None ↦
-              announce
-                tools.manner
-                (bytes_concat (arrow_text backup task.name) b" (unbackup)\n")
-                progress
-          })
+-- Gives the old file its name back. The error is a message.
+proc move_back
+      (tools : Tools) (task : Task) (backup : OldName)
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  match backup {
+    MkOldName name _ ↦
+      told_failure
+        (λcause. bytes_concat b"cannot un-backup " (because task.name cause))
+        (rename_file AFull tools.cap name task.name)
   }
 
 proc backup_name
       (cap : Cap AFull) (numbering : Numbering) (suffix : Bytes) (name : Bytes)
-    : HostIO AFull Bytes
+    : HostIO AFull OldName
     visits [FS] =
-  match numbering {
-    Simple ↦ host_pure AFull Bytes (bytes_concat name suffix);
-    Numbered ↦
-      host_bind
-        AFull
-        Int
-        Bytes
-        (last_number cap name)
-        (λlast. host_pure AFull Bytes (numbered_name name (add_int last 1)));
-    AsBefore ↦
-      host_bind
-        AFull
-        Int
-        Bytes
-        (last_number cap name)
-        (λlast.
-          host_pure
-            AFull
-            Bytes
-            (match eq_int last 0 {
-              True ↦ bytes_concat name suffix;
-              False ↦ numbered_name name (add_int last 1)
-            }))
-  }
+  let
+    simple : OldName = MkOldName (bytes_concat name suffix) False;
+    after : Int → OldName = λlast. MkOldName (numbered_name name (add_int last 1)) True
+  in
+    match numbering {
+      Simple ↦ host_pure AFull OldName simple;
+      Numbered ↦
+        host_bind
+          AFull
+          Int
+          OldName
+          (last_number cap name)
+          (λlast. host_pure AFull OldName (after last));
+      AsBefore ↦
+        host_bind
+          AFull
+          Int
+          OldName
+          (last_number cap name)
+          (λlast.
+            host_pure
+              AFull
+              OldName
+              (match eq_int last 0 {
+                True ↦ simple;
+                False ↦ after last
+              }))
+    }
 
 fn numbered_name (name : Bytes) (number : Int) : Bytes =
   bytes_concat name (around b".~" (decimal number) b"~")
@@ -3364,7 +3431,7 @@ proc last_number (cap : Cap AFull) (name : Bytes) : HostIO AFull Int visits [FS]
     AFull
     Names
     Int
-    (names_in cap (parent_of name))
+    (names_in cap (dir_name name))
     (λlisted.
       host_pure
         AFull
@@ -3501,7 +3568,7 @@ proc told_removal
       (manner : Manner) (task : Task) (removed : Bool) (progress : Progress)
     : HostIO AFull Progress
     visits [Console] =
-  match removed {
+  match bool_and removed (bool_not (is_some OldName task.aside)) {
     False ↦ host_pure AFull Progress progress;
     True ↦
       announce manner (around b"removed " (shell_escape_always_bytes task.name) b"\n") progress
@@ -3650,7 +3717,8 @@ Where something else takes the place of a file, it is made under a spare name in
 the same directory and then renamed over the old one. So at no moment is the name
 missing, and if the copy fails, the old file is still there. The spare name is
 `.cp-` and 16 random letters. A run that is killed before the rename leaves the
-old file, and the spare name beside it.
+old file, and the spare name beside it. With `-b` the old file gets [its other
+name](#backups) just before that, so there the name is missing for a moment.
 
 GNU removes the file first with `--remove-destination`, `-f` and
 `--preserve=links`, and for a copied link. If the copy fails then, the old file is
@@ -3683,7 +3751,7 @@ proc through_spare
         })
 
 fn spare_for (tools : Tools) (task : Task) : Bytes =
-  inside (parent_of task.name) tools.site.spare
+  inside (dir_name task.name) tools.site.spare
 
 proc renamed_into_place
       (tools : Tools) (task : Task) (spare : Bytes) (message : IOError → Bytes)
@@ -3693,7 +3761,10 @@ proc renamed_into_place
     AFull
     (Option Bytes)
     (Option Bytes)
-    (told_failure message (rename_file AFull tools.cap spare task.name))
+    (match task.aside {
+      None ↦ take_place tools task spare message;
+      Some backup ↦ after_backup tools task backup (take_place tools task spare message)
+    })
     (λfailure.
       host_bind
         AFull
@@ -3701,6 +3772,53 @@ proc renamed_into_place
         (Option Bytes)
         (without_spare tools spare)
         (λ_. host_pure AFull (Option Bytes) failure))
+
+proc take_place
+      (tools : Tools) (task : Task) (spare : Bytes) (message : IOError → Bytes)
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  told_failure message (rename_file AFull tools.cap spare task.name)
+
+-- Renames the old file, and gives it its name back if the new one does not get there.
+proc after_backup
+      (tools : Tools) (task : Task) (backup : OldName) (place : HostIO AFull (Option Bytes))
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  host_bind
+    AFull
+    (Option Bytes)
+    (Option Bytes)
+    (move_aside tools task backup)
+    (λunmoved.
+      match unmoved {
+        Some _ ↦ host_pure AFull (Option Bytes) unmoved;
+        None ↦
+          host_bind
+            AFull
+            (Option Bytes)
+            (Option Bytes)
+            place
+            (λunplaced.
+              match unplaced {
+                None ↦ host_pure AFull (Option Bytes) unplaced;
+                Some problem ↦
+                  host_bind
+                    AFull
+                    (Option Bytes)
+                    (Option Bytes)
+                    (move_back tools task backup)
+                    (λstuck.
+                      host_pure
+                        AFull
+                        (Option Bytes)
+                        (Some
+                          Bytes
+                          (match stuck {
+                            None ↦ problem;
+                            Some more ↦ around problem b"\ncp: " more
+                          })))
+              })
+      })
 
 proc without_spare (tools : Tools) (spare : Bytes) : HostIO AFull Unit visits [FS] =
   host_bind
@@ -3717,7 +3835,11 @@ proc in_its_place
     visits [FS] =
   let
     spare : Bytes = spare_for tools task;
-    message : IOError → Bytes = cannot_remove task.name
+    message : IOError → Bytes =
+      match task.aside {
+        None ↦ cannot_remove task.name;
+        Some _ ↦ cannot_create task.name
+      }
   in
     host_bind
       AFull
@@ -3731,7 +3853,7 @@ proc in_its_place
           host_pure
             AFull
             Outcome
-            (trouble (not_made_beside task.name (cannot_create task.name) cause))))
+            (trouble (not_made_beside task (cannot_create task.name) cause))))
       (λoutcome.
         match outcome.whole {
           False ↦
@@ -3769,12 +3891,16 @@ proc to_spare_file
     False ↦ to_new_file tools task input unmade
   }
 
--- Who may not make a new name in a directory may not remove the old one either, and GNU
--- says that. EPERM is not among the reasons: a file system without links gives it.
-fn not_made_beside (name : Bytes) (otherwise : IOError → Bytes) (cause : IOError) : Bytes =
+-- Who may not make a new name in a directory may not remove or rename the old one either,
+-- and GNU says that. EPERM is not among the reasons: a file system without links gives it.
+fn not_made_beside (task : Task) (otherwise : IOError → Bytes) (cause : IOError) : Bytes =
   match bool_or (is_errno 13 cause) (is_errno 30 cause) {
-    True ↦ cannot_remove name cause;
-    False ↦ otherwise cause
+    False ↦ otherwise cause;
+    True ↦
+      match task.aside {
+        None ↦ cannot_remove task.name cause;
+        Some _ ↦ cannot_backup task.name cause
+      }
   }
 ```
 
@@ -3824,8 +3950,8 @@ proc supplant
   let
     usual : IOError → Bytes = cannot_link tools.manner task;
     unmade : IOError → Bytes =
-      match told {
-        True ↦ not_made_beside task.name usual;
+      match bool_or told (is_some OldName task.aside) {
+        True ↦ not_made_beside task usual;
         False ↦ usual
       };
     unplaced : IOError → Bytes =
@@ -3956,7 +4082,7 @@ proc is_elsewhere (cap : Cap AFull) (name : Bytes) : HostIO AFull Bool visits [F
     AFull
     (Result IOError Entry)
     Bool
-    (follow cap (parent_of name))
+    (follow cap (dir_name name))
     (λfound.
       match found {
         Err _ ↦ host_pure AFull Bool False;
@@ -4159,7 +4285,11 @@ proc share_copy
     : HostIO AFull Progress
     visits [FS, Console] =
   let
-    message : IOError → Bytes = cannot_share earlier task.name;
+    message : IOError → Bytes =
+      match task.aside {
+        None ↦ cannot_share earlier task.name;
+        Some _ ↦ not_made_beside task (cannot_share earlier task.name)
+      };
     share : Bytes → Bytes → HostIO AFull (Option Bytes) =
       λexisting. λname. told_failure message (create_hard_link AFull tools.cap existing name)
   in
@@ -4358,7 +4488,7 @@ proc not_created
             AFull
             (Result IOError Entry)
             Outcome
-            (follow cap (parent_of name))
+            (follow cap (dir_name name))
             (λfound.
               host_pure
                 AFull
@@ -5017,7 +5147,7 @@ proc cp_directory
           numbering
           suffix
           progress
-          (λrenamed. make_directory tools rounds levels renamed progress))
+          (λready. replace_by_directory tools rounds levels ready progress))
         progress;
     VisitDirectory ↦
       fill
@@ -5165,6 +5295,52 @@ fn cannot_replace (task : Task) : Bytes =
       (shell_escape_always_bytes task.name)
       b" with directory "
       (shell_escape_always_bytes task.source))
+
+-- Renames what is there and makes the directory, or gives the old file its name back.
+proc replace_by_directory
+      (tools : Tools) (rounds : Nat) (levels : Nat) (task : Task) (progress : Progress)
+    : HostIO AFull Progress
+    visits [FS, Console] =
+  match task.aside {
+    None ↦ make_directory tools rounds levels task progress;
+    Some backup ↦
+      host_bind
+        AFull
+        (Option Bytes)
+        Progress
+        (move_aside tools task backup)
+        (λunmoved.
+          match unmoved {
+            Some problem ↦ fail problem progress;
+            None ↦ make_directory tools rounds levels task progress
+          })
+  }
+
+proc put_back
+      (tools : Tools) (task : Task) (progress : Progress)
+    : HostIO AFull Progress
+    visits [FS, Console] =
+  match task.aside {
+    None ↦ host_pure AFull Progress progress;
+    Some backup ↦
+      host_bind
+        AFull
+        (Option Bytes)
+        Progress
+        (move_back tools task backup)
+        (λproblem.
+          match problem {
+            Some message ↦ fail message progress;
+            None ↦
+              match backup {
+                MkOldName name _ ↦
+                  announce
+                    tools.manner
+                    (bytes_concat (arrow_text name task.name) b" (unbackup)\n")
+                    progress
+              }
+          })
+  }
 
 proc make_directory
       (tools : Tools) (rounds : Nat) (levels : Nat) (task : Task) (progress : Progress)
@@ -5474,7 +5650,7 @@ proc cp_children
   }
 
 fn child_task (tree : Tree) (source : Bytes) (entry : Entry) (name : Bytes) : Task =
-  {tree = tree, source = source, entry = entry, name = name, at = name, aside = None Bytes}
+  {tree = tree, source = source, entry = entry, name = name, at = name, aside = None OldName}
 
 -- What an entry of a tree leads to if links are followed there.
 proc behind_link
@@ -5931,17 +6107,6 @@ fn inside (directory : Bytes) (name : Bytes) : Bytes =
 fn without_final_slashes (path : Bytes) : Bytes =
   list_to_bytes (reverse UInt8 (skip_slashes (backwards path)))
 
--- The last component, or nothing for a path of slashes only.
-fn base_name (path : Bytes) : Bytes =
-  list_to_bytes (last_component (skip_slashes (backwards path)) (Nil UInt8))
-
--- The directory of the last component.
-fn parent_of (path : Bytes) : Bytes =
-  match skip_component (skip_slashes (backwards path)) {
-    Nil ↦ b".";
-    Cons slash rest ↦ list_to_bytes (reverse UInt8 rest)
-  }
-
 fn backwards (path : Bytes) : List UInt8 = reverse UInt8 (bytes_to_list path)
 
 fn skip_slashes (octets : List UInt8) : List UInt8 =
@@ -5951,26 +6116,6 @@ fn skip_slashes (octets : List UInt8) : List UInt8 =
       match first {
         47 ↦ skip_slashes rest;
         _ ↦ octets
-      }
-  }
-
-fn skip_component (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons first rest ↦
-      match first {
-        47 ↦ octets;
-        _ ↦ skip_component rest
-      }
-  }
-
-fn last_component (octets : List UInt8) (later : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ later;
-    Cons first rest ↦
-      match first {
-        47 ↦ later;
-        _ ↦ last_component rest (Cons UInt8 first later)
       }
   }
 
@@ -6005,6 +6150,7 @@ fn names_itself (path : Bytes) : Bool =
   match base_name path {
     b"" ↦ True;
     b"." ↦ True;
+    b"/" ↦ True;
     _ ↦ False
   }
 ```
@@ -6016,7 +6162,7 @@ of a `-v` line does not stop the copies. It is reported at the end, with the
 reason only if no message came after the last lost line.
 
 ```ken
--- The line for a copy, with the name that the old file has now.
+-- The line for a copy, with the name that the old file gets.
 fn copy_line (task : Task) : Bytes =
   let line : Bytes =
     arrow_text task.source task.name
@@ -6024,7 +6170,10 @@ fn copy_line (task : Task) : Bytes =
     match task.aside {
       None ↦ bytes_concat line b"\n";
       Some backup ↦
-        bytes_concat line (around b" (backup: " (shell_escape_always_bytes backup) b")\n")
+        match backup {
+          MkOldName name _ ↦
+            bytes_concat line (around b" (backup: " (shell_escape_always_bytes name) b")\n")
+        }
     }
 
 fn arrow_text (source : Bytes) (name : Bytes) : Bytes =
@@ -6228,10 +6377,10 @@ reads or writes only the one that it looked at. What remains:
 - **Whatever has the name at that moment goes**, if a copy takes the place of a
   file or if `-b` renames one. The rename asks nothing. Only if a directory has
   come there does it fail.
-- **A backup** goes under a name that the tool has chosen before. If another run
-  makes a backup with the same number meanwhile, this one replaces it. GNU's
-  rename refuses that and takes the next number. It takes two runs that copy to
-  one name at the same time.
+- **A backup with a number** goes under a name that nothing had a moment before. If
+  another run makes a backup with the same number in that moment, this one replaces
+  it. GNU's rename refuses that and takes the next number. It takes two runs that
+  copy to one name at the same time.
 - **After the answer to `-i`** the file is not looked at again before it goes, but
   if the copy is written into it, it must still be the one that was asked about.
 - **A link** is made only under a free name. If something has taken the name since
@@ -6297,6 +6446,9 @@ it says otherwise:
   copy and not before, and only if it is true. If the old file cannot be removed,
   GNU does not print the line of the copy, and the tool does. The old and the new
   file need room on the disk at the same time.
+- **A path of more than 4,095 octets** works, since the host goes from folder to
+  folder. GNU says `File name too long`. No row has this, since the test may not open
+  such a path.
 - **`--reflink=always`** always fails with `Operation not supported`, since Ken
   has no operation for it. GNU gives the same message on a file system that cannot
   do it, but by then it has emptied or removed the old file. Here that is
@@ -6314,6 +6466,27 @@ it says otherwise:
   where `b` is a file, makes the directory `b`. Here the file is `b~` then. GNU
   makes no backup. It removes the file, so that its text is lost, or it fails with
   `File exists`.
+- **With `-b` the copy comes before the backup.** GNU renames the old file first. If
+  the copy then fails, it gives the file its name back, with a line `(unbackup)`
+  under `-v`. But an older backup with that name is lost by then, and so is the
+  source if it is a link that leads to one. Here both are still there. It also
+  shows in other ways:
+  - `cp -b lla la`, where `lla` leads to `la`, copies the file. GNU renames `la` and
+    then finds no source.
+  - `cp -b b a`, where `a~` is another name of `a`, works. GNU says `File exists`,
+    since a rename between two names of one file does nothing.
+  - `cp -bl l a`, where `l` leads to `a~`, makes `a` a name of the older backup. GNU
+    makes it one of the old `a`, and the older backup is lost.
+  - `cp -bs l a` with such a link is refused with `backing up 'a' might destroy
+    source`. GNU makes the link, and the older backup is lost.
+  - `cp -a --backup=numbered a ha a e`, where `a` and `ha` are one file, gives the
+    third copy a name of its own. GNU renames `e/a` and then does not find it.
+  - If the old file cannot be renamed, GNU does not print the line of the copy, and
+    the tool does. If the source cannot be read either, the message is about that.
+  - If the mode or the times cannot be set, the copy stays, with exit 1, and the old
+    file is the backup. GNU takes the copy away and gives the old file its name back.
+- **A number that is taken.** In a directory that may be searched but not listed, GNU
+  does not end if `a.~1~` is there. The tool says `cannot backup 'd/a': File exists`.
 - **A name that gets too long** with the suffix of a backup is an error, `File
   name too long`, and nothing changes. GNU cuts a name that would have 255 octets
   or more, so that two files can get one backup.
@@ -6323,6 +6496,9 @@ it says otherwise:
   count for it.
 - **Whether a file can be written**, in the question of `-i`: a directory or a
   special file counts as writable if its mode lets anyone write.
+- **A directory that is its own copy through a link.** With `--remove-destination` or
+  `-b`, `cp -r ld/. d`, where `ld` leads to `d`, copies nothing. GNU says of each entry
+  that the two are the same file, and the tool says it once, of the directory.
 - **`-u` and two names of one source.** `cp -u a ha e`, where `a` and `ha` are one
   file and `e/a` and `e/ha` are both newer, leaves both alone. GNU removes the
   newer `e/ha` and makes it a name of `e/a`, without a message. The tool does that
@@ -6371,7 +6547,7 @@ processor time, and 1.8 s of each run is checking the program.
 | a directory of 1,000 files with two names each | `-a` | 33.8 s | 77 MiB |
 | a tree of 100 levels | `-r` | 7.4 s | 83 MiB |
 | 1,000 files onto files of the same names | `--remove-destination` | 26.9 s | 83 MiB |
-| the same | `-b` | 83.5 s | 83 MiB |
+| the same | `-b` | 94.1 s | 86 MiB |
 
 With `-b` the tool reads the whole directory for each file that is there, to see
 whether it has a backup with a number. So the time grows with the square of the
@@ -6402,9 +6578,9 @@ of a buffer. It belongs to the runtime.
 - **Whether a file can be written** can be asked only by opening it. That is no
   way for a directory or a pipe.
 - **A name cannot be given only if it is free.** `rename_file` replaces what is
-  there, so a backup with a number can hit one that another run has just made.
+  there. So a backup with a number looks at the name first, and one that another run
+  makes in the moment between is lost.
 - **Copied code.** The option loop, the long options and the search for the path
   behind a link follow `examples/ln`, the names and the messages `examples/mv`,
   and the bound on the depth and the random name `examples/rm` and `examples/ln`.
-  No catalog package holds an option parser, a walk over a tree, or a way to take
-  a path apart and keep its spelling.
+  No catalog package holds an option parser or a walk over a tree.

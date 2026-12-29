@@ -39,6 +39,9 @@
 + fifo p 644 105.000000015 160.000000000
 + dir ro_d 555 106.000000016 140.000000000
 + file ro_d/q q 644 107.000000017 130.000000000
+# `or` begins a second answer. GNU copies what is in a folder in the order of the inode
+# numbers, and two names of one file, or two links to one folder, in the order in which the
+# file system lists them. Each such row was recorded in both orders.
 == files
 $ a n
 made file n aaa 640 now now
@@ -856,6 +859,12 @@ made dir e/c/1 755 99.000000010 140.000000000
 made file e/c/1/y yy 644 102.000000012 120.000000000
 made dir e/c/2 755 now/99.000000010 140.000000000
 made same e/c/2/y e/c/1/y
+or
+made dir e/c 755 60.000000000 60.000000000
+made dir e/c/1 755 now/99.000000010 140.000000000
+made file e/c/1/y yy 644 102.000000012 120.000000000
+made dir e/c/2 755 99.000000010 140.000000000
+made same e/c/2/y e/c/1/y
 $ -rL c n
 given dir c 755 60.000000000 60.000000000
 given link c/l loop 60.000000000
@@ -1175,6 +1184,13 @@ made link e/ls s now now
 made link e/lx x now now
 made file e/s/y yy 644 now now
 now file e/x xx 644 104.000000014 now
+or
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+made same e/x e/hx
 $ -dv b hla
 given same hla la
 > 'b' -> 'hla'
@@ -2219,6 +2235,15 @@ made link n/lx x 60.000000000 60.000000000
 made dir n/s 755 99.000000010 140.000000000
 made file n/s/y yy 644 102.000000012 120.000000000
 made file n/x xx 644 101.000000011 110.000000000
+or
+made dir n 755 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 644 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made file n/x xx 644 now/101.000000011 110.000000000
 $ -p --no-preserve=ownership su n
 made file n su 4751 96.000000007 90.000000000
 $ -p --no-preserve=all su n
@@ -2293,6 +2318,15 @@ made link n/lx x 60.000000000 60.000000000
 made dir n/s 755 99.000000010 140.000000000
 made file n/s/y yy 644 102.000000012 120.000000000
 made file n/x xx 600 101.000000011 110.000000000
+or
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made file n/x xx 600 now/101.000000011 110.000000000
 $ -p a ha e
 made file e/a aaa 640 90.000000001 100.123456789
 made file e/ha aaa 640 now/90.000000001 100.123456789
@@ -2345,6 +2379,15 @@ made link e/d/lx x 60.000000000 60.000000000
 made dir e/d/s 755 99.000000010 140.000000000
 made file e/d/s/y yy 644 102.000000012 120.000000000
 made file e/d/x xx 600 101.000000011 110.000000000
+or
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made file e/d/x xx 600 now/101.000000011 110.000000000
 $ -rp d/. e
 now dir e 700 97.000000008 140.000000000
 made link e/dang none 60.000000000 60.000000000
@@ -2354,6 +2397,15 @@ made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
 now file e/x xx 600 101.000000011 110.000000000
+or
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+now file e/x xx 600 now/101.000000011 110.000000000
 $ -rp ro_d n
 made dir n 555 106.000000016 140.000000000
 made file n/q q 644 107.000000017 130.000000000
@@ -2383,6 +2435,15 @@ made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
 now file e/x xx 600 101.000000011 110.000000000
+or
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+now file e/x xx 600 now/101.000000011 110.000000000
 $ -pT a n
 made file n aaa 640 90.000000001 100.123456789
 $ -pt e a su
@@ -2582,6 +2643,15 @@ made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
 now file e/x xx 600 101.000000011 110.000000000
+or
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+made same e/x e/hx
 $ -av d e
 > 'd' -> 'e/d'
 > 'd/dang' -> 'e/d/dang'
@@ -2624,6 +2694,15 @@ made link n/lx x 60.000000000 60.000000000
 made dir n/s 755 99.000000010 140.000000000
 made file n/s/y yy 644 102.000000012 120.000000000
 made file n/x xx 600 101.000000011 110.000000000
+or
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made file n/x xx 600 now/101.000000011 110.000000000
 $ -a --no-preserve=all d n
 made dir n 755 now now
 made link n/dang none now now
@@ -2844,6 +2923,15 @@ made file e/lx z 644 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
 now file e/x xx 600 101.000000011 110.000000000
+or
+now dir e 755 60.000000000 60.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made file e/lx z 644 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+made same e/x e/hx
 $ -ar d/. d2/. e
 given dir d2 755 60.000000000 60.000000000
 given dir d2/x 755 60.000000000 60.000000000
@@ -2856,6 +2944,17 @@ made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
 now file e/x xx 600 101.000000011 110.000000000
+exit 1
+or
+! cp: cannot overwrite non-directory 'e/./x' with directory 'd2/./x'
+now dir e 755 60.000000000 60.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+made same e/x e/hx
 exit 1
 $ -ar d/. d2/. e
 given dir d2 755 60.000000000 60.000000000
@@ -2870,6 +2969,17 @@ now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
 now file e/x xx 600 101.000000011 110.000000000
 exit 1
+or
+! cp: cannot overwrite directory 'e/./s' with non-directory 'd2/./s'
+now dir e 755 60.000000000 60.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+made same e/x e/hx
+exit 1
 $ -aT ld n
 made link n d 60.000000000 60.000000000
 $ -aT d e
@@ -2881,6 +2991,15 @@ made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
 now file e/x xx 600 101.000000011 110.000000000
+or
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+made same e/x e/hx
 $ -aT la ld
 made link ld a 60.000000000 60.000000000
 $ -aT e ld
@@ -2941,6 +3060,14 @@ made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
 now file e/x xx 644 101.000000011 110.000000000
+or
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 644 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+made same e/x e/hx
 $ -a --no-preserve=mode su b
 now file b su 755 96.000000007 90.000000000
 $ -a a no/
@@ -3502,6 +3629,24 @@ made link n/lx x 60.000000000 60.000000000
 made dir n/s 755 99.000000010 140.000000000
 made file n/s/y yy 644 102.000000012 120.000000000
 made file n/x xx 600 101.000000011 110.000000000
+exit 1
+or
+> 'd' -> 'n'
+> 'd/dang' -> 'n/dang'
+> 'd/hx' -> 'n/hx'
+> 'd/ls' -> 'n/ls'
+> 'd/lx' -> 'n/lx'
+> 'd/s' -> 'n/s'
+> 'd/s/y' -> 'n/s/y'
+> 'd/x' -> 'n/x'
+! cp: cannot create hard link 'n/x' to 'n/hx': Operation not permitted
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
 exit 1
 $ -r d n
 given fault symlink 1
