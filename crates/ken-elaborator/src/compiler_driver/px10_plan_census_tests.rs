@@ -685,7 +685,11 @@ fn px10_g_erasure_argv_returns_through_host_binder_fields() {
     // link in each (was 1766/1772). RT-FS-CREATE-PRIVATE-ENTRY: +2, the `private`
     // operand of `CreateDirectory` in each (was 1806/1812). RT-FS-SET-TIMES: +24, the
     // arm of `SetTimes` in each (was 1808/1814).
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1832, 1838);
+    // RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND: the plan has the dispatch once now,
+    // since a choice between plain steps is performed where it stands and what
+    // follows it is there once (was 1832/1838). A change of the dispatch counts
+    // once from here on.
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 991, 997);
 }
 
 #[test]

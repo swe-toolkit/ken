@@ -1,0 +1,1157 @@
+//! RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND: a choice between plain steps is
+//! performed where it stands, and so is the bind around it.
+//!
+//! **Source.** `spec/40-runtime/45-native-backend.md` section 4: a native program
+//! ends as `ken run` does, or its build is refused.
+//!
+//! **Promise class.** Durable invariant for every row that runs a program: it
+//! builds, and the two lanes agree. `what_follows_a_choice_is_there_once` is one
+//! for the size of a build: it compares two builds, and states no size.
+//!
+//! **MEASURED:** exit status and both outputs of the two lanes, for words that take
+//! each arm, with standard output normal and full; and the sizes of two objects.
+//! **CLAIMED:** a step runs when the program performs it, as often as it does, and
+//! in that order. What follows a choice of plain values is compiled once and not
+//! once for each arm. **GAP:** a kept write is only looked at here. A program that
+//! performs one that it took out of data is refused.
+
+#![cfg(all(target_os = "linux", target_env = "gnu"))]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
+
+/// `passed` and `failed` answer without a step, and `say` writes one text.
+const PRELUDE: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, withBuffer)
+
+const Said : Type = Result IOError Unit
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Bracket : Type = Result ResourceError (ResourceBracketResult Unit Unit)
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+fn size (text : Bytes) : Int = bytes_length text
+
+proc say (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Said Body (host_console AFull Said (write ConsoleStream.Stdout text)) (λ_. next)
+"#;
+
+/// Exits with 7 if `pick` passed, and with 8 if it failed.
+const MAIN: &str = r#"proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  match input { MkProcessInput words _ _ ↦
+    host_bind AFull Body ExitCode (pick words) (λseen.
+      host_bind AFull Said ExitCode
+        (host_console AFull Said (write ConsoleStream.Stdout b"."))
+        (λ_. host_pure AFull ExitCode (match seen {
+          ResourceBodyOk _ ↦ ExitCode.Failure 7;
+          ResourceBodyErr _ ↦ ExitCode.Failure 8 }))) }
+"#;
+
+struct Program {
+    directory: tempfile::TempDir,
+}
+
+impl Program {
+    /// `definitions` has `pick`, which gets the words of the command line.
+    fn new(definitions: &str) -> Self {
+        // Under the workspace, so the program finds `catalog/packages` above it.
+        let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let program = Self { directory };
+        let text = format!("{PRELUDE}\n{definitions}\n\n{MAIN}");
+        std::fs::write(program.path("program.ken"), text).unwrap();
+        program
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    #[track_caller]
+    fn build(&self) {
+        let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+            .arg("native-build")
+            .args(["program.ken", "artifact"].map(|name| self.path(name)))
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
+            .output()
+            .unwrap();
+        assert!(built.status.success(), "native build: {built:?}");
+    }
+
+    /// `ken run` and the native program, with `words` and this standard output.
+    fn lanes(&self, words: &[&str], stdout: impl Fn() -> Stdio) -> [Output; 2] {
+        let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
+        interpreter
+            .arg("run")
+            .arg(self.path("program.ken"))
+            .arg("--");
+        [interpreter, Command::new(self.path("artifact/ken-starter"))].map(|mut lane| {
+            lane.args(words)
+                .stdin(Stdio::null())
+                .stdout(stdout())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+                .wait_with_output()
+                .unwrap()
+        })
+    }
+
+    /// The program builds. Both lanes write `stdout` and end with `status` for each
+    /// list of words, and agree when standard output is full.
+    #[track_caller]
+    fn ends(&self, rows: &[(&[&str], &str, i32)]) {
+        self.build();
+        for (words, stdout, status) in rows {
+            let [interpreted, native] = self.lanes(words, Stdio::piped);
+            for (lane, run) in [("ken run", &interpreted), ("native", &native)] {
+                assert_eq!(
+                    (
+                        String::from_utf8_lossy(&run.stdout).as_ref(),
+                        run.status.code()
+                    ),
+                    (*stdout, Some(*status)),
+                    "{lane}, {words:?}: {run:?}"
+                );
+            }
+            assert_eq!(interpreted.stderr, native.stderr, "{words:?}");
+            let [interpreted, native] = self.lanes(words, || {
+                let full = std::fs::File::options().write(true).open("/dev/full");
+                Stdio::from(full.unwrap())
+            });
+            assert_eq!(
+                (interpreted.status.code(), interpreted.stderr),
+                (native.status.code(), native.stderr),
+                "{words:?}, standard output full"
+            );
+        }
+    }
+}
+
+/// `look` chooses between two writes, and `pick` chooses on what it answers.
+#[test]
+fn a_choice_on_the_answer_of_a_call_that_chooses() {
+    Program::new(
+        r#"proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ say b"0" passed;
+    Cons _ _ ↦ say text passed
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      host_bind AFull Body Body
+        (look rest b"s")
+        (λseen.
+          match seen {
+            ResourceBodyOk _ ↦ say b"o" passed;
+            ResourceBodyErr _ ↦ say b"t" passed
+          })
+  }"#,
+    )
+    .ends(&[(&[], ".", 7), (&["a"], "0o.", 7), (&["a", "b"], "so.", 7)]);
+}
+
+/// The bind around the choice has a second one around it, which changes the answer.
+#[test]
+fn the_same_beneath_another_bind() {
+    Program::new(
+        r#"proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ say b"0" passed;
+    Cons _ _ ↦ say text passed
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Body Body
+    (match words {
+      Nil ↦ passed;
+      Cons word rest ↦
+        host_bind AFull Body Body
+          (match rest {
+            Nil ↦ say word passed;
+            Cons _ more ↦ look more b"s"
+          })
+          (λseen.
+            match seen {
+              ResourceBodyOk _ ↦ say word passed;
+              ResourceBodyErr _ ↦ say b"t" passed
+            })
+    })
+    (λseen.
+      match seen {
+        ResourceBodyOk _ ↦ failed;
+        ResourceBodyErr _ ↦ failed
+      })"#,
+    )
+    .ends(&[
+        (&[], ".", 8),
+        (&["ab"], "abab.", 8),
+        (&["a", "b"], "0a.", 8),
+        (&["a", "b", "c"], "sa.", 8),
+    ]);
+}
+
+/// As above, and the bind in the inner arm ends in a pure answer.
+#[test]
+fn a_plain_ending_beside_a_choice() {
+    Program::new(
+        r#"proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ say b"0" passed;
+    Cons _ _ ↦ say text passed
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Body Body
+    (match words {
+      Nil ↦ passed;
+      Cons word rest ↦
+        host_bind AFull Body Body
+          (match rest {
+            Nil ↦ say word passed;
+            Cons _ more ↦
+              host_bind AFull Body Body (look more b"s") (λseen. host_pure AFull Body seen)
+          })
+          (λseen.
+            match seen {
+              ResourceBodyOk _ ↦ say word passed;
+              ResourceBodyErr _ ↦ say b"t" passed
+            })
+    })
+    (λseen.
+      match seen {
+        ResourceBodyOk _ ↦ failed;
+        ResourceBodyErr _ ↦ failed
+      })"#,
+    )
+    .ends(&[
+        (&[], ".", 8),
+        (&["ab"], "abab.", 8),
+        (&["a", "b"], "0a.", 8),
+        (&["a", "b", "c"], "sa.", 8),
+    ]);
+}
+
+/// As above, and the other arm opens a bracket.
+#[test]
+fn a_bracket_in_the_arm_beside_it() {
+    Program::new(
+        r#"proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ say b"0" passed;
+    Cons _ _ ↦ say text passed
+  }
+
+proc turns (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ passed;
+    Cons _ more ↦ host_bind AFull Body Body (look left text) (λ_. turns more text)
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Body Body
+    (match words {
+      Nil ↦
+        host_bind AFull Body Body
+          (match words {
+            Nil ↦
+              host_bind AFull Bracket Body
+                (withBuffer AFull Unit Unit (1 : Int) (λ_. say b"i" passed))
+                (λ_. passed);
+            Cons _ _ ↦ host_bind AFull Body Body (turns words b"l") (λ_. passed)
+          })
+          (λ_. say b"m" passed);
+      Cons word rest ↦
+        host_bind AFull Body Body
+          (match rest {
+            Nil ↦ say word passed;
+            Cons _ more ↦
+              host_bind AFull Body Body (look more b"s") (λseen. host_pure AFull Body seen)
+          })
+          (λseen.
+            match seen {
+              ResourceBodyOk _ ↦ say word passed;
+              ResourceBodyErr _ ↦ say b"t" passed
+            })
+    })
+    (λseen.
+      match seen {
+        ResourceBodyOk _ ↦ failed;
+        ResourceBodyErr _ ↦ failed
+      })"#,
+    )
+    .ends(&[
+        (&[], "im.", 8),
+        (&["ab"], "abab.", 8),
+        (&["a", "b"], "0a.", 8),
+        (&["a", "b", "c"], "sa.", 8),
+    ]);
+}
+
+/// `pick` hands a chosen step on. It runs when the callee performs it, and each time.
+#[test]
+fn a_step_that_is_performed_twice() {
+    Program::new(
+        r#"const Act : Type = HostIO AFull Body
+
+proc twice (act : Act) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Body Body (say b"1" passed) (λ_. host_bind AFull Body Body act (λ_. act))
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      twice
+        (host_bind AFull Body Body
+          (match leq_int 2 (size word) {
+            True ↦ say b"L" passed;
+            False ↦ say b"S" failed
+          })
+          (λseen.
+            match seen {
+              ResourceBodyOk _ ↦ say b"o" passed;
+              ResourceBodyErr _ ↦ say b"t" failed
+            }))
+  }"#,
+    )
+    .ends(&[(&[], ".", 7), (&["a"], "1StSt.", 8), (&["ab"], "1LoLo.", 7)]);
+}
+
+#[test]
+fn a_step_that_is_perhaps_never_performed() {
+    Program::new(
+        r#"const Act : Type = HostIO AFull Body
+
+proc perhaps (act : Act) (rest : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match rest {
+    Nil ↦ say b"1" passed;
+    Cons _ _ ↦ act
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      perhaps
+        (host_bind AFull Body Body
+          (match leq_int 2 (size word) {
+            True ↦ say b"L" passed;
+            False ↦ say b"S" failed
+          })
+          (λseen.
+            match seen {
+              ResourceBodyOk _ ↦ say b"o" passed;
+              ResourceBodyErr _ ↦ say b"t" failed
+            }))
+        rest
+  }"#,
+    )
+    .ends(&[
+        (&[], ".", 7),
+        (&["a"], "1.", 7),
+        (&["a", "b"], "St.", 8),
+        (&["abc", "d"], "Lo.", 7),
+    ]);
+}
+
+#[test]
+fn a_step_that_is_performed_in_each_turn() {
+    Program::new(
+        r#"const Act : Type = HostIO AFull Body
+
+proc each (act : Act) (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ say b"z" passed;
+    Cons _ more ↦ host_bind AFull Body Body act (λ_. each act more)
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      each
+        (host_bind AFull Body Body
+          (match leq_int 2 (size word) {
+            True ↦ say b"L" passed;
+            False ↦ say b"S" failed
+          })
+          (λseen.
+            match seen {
+              ResourceBodyOk _ ↦ say b"o" passed;
+              ResourceBodyErr _ ↦ say b"t" failed
+            }))
+        words
+  }"#,
+    )
+    .ends(&[
+        (&[], ".", 7),
+        (&["a"], "Stz.", 7),
+        (&["a", "b", "c"], "StStStz.", 7),
+        (&["abc", "d"], "LoLoz.", 7),
+    ]);
+}
+
+#[test]
+fn one_of_three_constructors() {
+    Program::new(
+        r#"data Color = Red | Green | Blue Int
+
+fn color (word : Bytes) : Color =
+  match leq_int 13 (size word) {
+    True ↦ Red;
+    False ↦
+      match leq_int 4 (size word) {
+        True ↦ Green;
+        False ↦
+          match leq_int 2 (size word) {
+            True ↦ Blue (size word);
+            False ↦ Red
+          }
+      }
+  }
+
+proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ passed;
+    Cons word more ↦
+      match color word {
+        Red ↦
+          host_bind AFull Body Body
+            (match leq_int 3 (size word) {
+              True ↦ say b"r" passed;
+              False ↦ say b"u" passed
+            })
+            (λseen.
+              match seen {
+                ResourceBodyOk _ ↦ walk more;
+                ResourceBodyErr _ ↦ failed
+              });
+        Green ↦
+          host_bind AFull Body Body
+            (match leq_int 3 (size word) {
+              True ↦ say b"g" passed;
+              False ↦ say b"u" passed
+            })
+            (λseen.
+              match seen {
+                ResourceBodyOk _ ↦ walk more;
+                ResourceBodyErr _ ↦ failed
+              });
+        Blue n ↦
+          match leq_int n 3 {
+            True ↦
+              host_bind AFull Body Body
+                (match leq_int 3 (size word) {
+                  True ↦ say b"b" passed;
+                  False ↦ say b"u" passed
+                })
+                (λseen.
+                  match seen {
+                    ResourceBodyOk _ ↦ walk more;
+                    ResourceBodyErr _ ↦ failed
+                  });
+            False ↦ failed
+          }
+      }
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] = walk words"#,
+    )
+    .ends(&[
+        (&[], ".", 7),
+        (&["thirteenchars"], "r.", 7),
+        (&["abcde"], "g.", 7),
+        (&["abc"], "b.", 7),
+        (&["ab"], "u.", 7),
+        (&["abc", "d"], "bu.", 7),
+    ]);
+}
+
+#[test]
+fn a_choice_on_a_choice() {
+    Program::new(
+        r#"data Color = Red | Green | Blue Int
+
+fn color (word : Bytes) : Color =
+  match leq_int 13 (size word) {
+    True ↦ Red;
+    False ↦
+      match leq_int 4 (size word) {
+        True ↦ Green;
+        False ↦
+          match leq_int 2 (size word) {
+            True ↦ Blue (size word);
+            False ↦ Red
+          }
+      }
+  }
+
+fn warm (word : Bytes) : Option Int =
+  match color word {
+    Red ↦ Some Int 1;
+    Green ↦ None Int;
+    Blue n ↦ Some Int n
+  }
+
+proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ passed;
+    Cons word more ↦
+      match warm word {
+        None ↦
+          host_bind AFull Body Body
+            (match leq_int 3 (size word) {
+              True ↦ say b"0" passed;
+              False ↦ say b"u" passed
+            })
+            (λseen.
+              match seen {
+                ResourceBodyOk _ ↦ walk more;
+                ResourceBodyErr _ ↦ failed
+              });
+        Some n ↦
+          match leq_int n 2 {
+            True ↦
+              host_bind AFull Body Body
+                (match leq_int 3 (size word) {
+                  True ↦ say b"1" passed;
+                  False ↦ say b"u" passed
+                })
+                (λseen.
+                  match seen {
+                    ResourceBodyOk _ ↦ walk more;
+                    ResourceBodyErr _ ↦ failed
+                  });
+            False ↦
+              host_bind AFull Body Body
+                (match leq_int 3 (size word) {
+                  True ↦ say b"2" passed;
+                  False ↦ say b"u" passed
+                })
+                (λseen.
+                  match seen {
+                    ResourceBodyOk _ ↦ walk more;
+                    ResourceBodyErr _ ↦ failed
+                  })
+          }
+      }
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] = walk words"#,
+    )
+    .ends(&[
+        (&[], ".", 7),
+        (&["abc"], "2.", 7),
+        (&["abcde"], "0.", 7),
+        (&["ab"], "u.", 7),
+        (&["abc", "d"], "2u.", 7),
+    ]);
+}
+
+/// Exit codes have a lane of their own.
+#[test]
+fn an_exit_code() {
+    Program::new(
+        r#"fn code (word : Bytes) : ExitCode =
+  match leq_int 5 (size word) {
+    True ↦ ExitCode.Failure 3;
+    False ↦
+      match leq_int 3 (size word) {
+        True ↦ ExitCode.Success;
+        False ↦
+          match leq_int 2 (size word) {
+            True ↦ ExitCode.Success;
+            False ↦ ExitCode.Failure 4
+          }
+      }
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      match code word {
+        ExitCode.Success ↦
+          host_bind AFull Body Body
+            (match leq_int 3 (size word) {
+              True ↦ say b"3" passed;
+              False ↦ say b"2" passed
+            })
+            (λ_. passed);
+        ExitCode.Failure _ ↦ say b"f" passed
+      }
+  }"#,
+    )
+    .ends(&[
+        (&["a"], "f.", 7),
+        (&["ab"], "2.", 7),
+        (&["abc"], "3.", 7),
+        (&["abcde"], "f.", 7),
+    ]);
+}
+
+#[test]
+fn a_list() {
+    Program::new(
+        r#"fn texts (rest : List Bytes) (word : Bytes) : List Bytes =
+  match leq_int 5 (size word) {
+    True ↦ rest;
+    False ↦
+      match leq_int 3 (size word) {
+        True ↦ Cons Bytes word rest;
+        False ↦
+          match leq_int 2 (size word) {
+            True ↦ Cons Bytes b"q" rest;
+            False ↦ Nil Bytes
+          }
+      }
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      match texts rest word {
+        Nil ↦ say b"n" passed;
+        Cons first more ↦
+          host_bind AFull Body Body
+            (match leq_int 3 (size first) {
+              True ↦ say first passed;
+              False ↦ say b"s" passed
+            })
+            (λ_.
+              match more {
+                Nil ↦ passed;
+                Cons next _ ↦ say next passed
+              })
+      }
+  }"#,
+    )
+    .ends(&[
+        (&["a"], "n.", 7),
+        (&["ab"], "s.", 7),
+        (&["abc"], "abc.", 7),
+        (&["abc", "d"], "abcd.", 7),
+        (&["abcde"], "n.", 7),
+        (&["abcde", "f"], "s.", 7),
+    ]);
+}
+
+#[test]
+fn a_natural_number() {
+    Program::new(
+        r#"fn count (left : List Bytes) : Nat =
+  match left {
+    Nil ↦ Zero;
+    Cons _ rest ↦ Suc (count rest)
+  }
+
+proc steps (left : Nat) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Zero ↦ passed;
+    Suc rest ↦ say b"s" (steps rest)
+  }
+
+fn turns (words : List Bytes) (rest : List Bytes) (word : Bytes) : Nat =
+  match leq_int 5 (size word) {
+    True ↦ count words;
+    False ↦
+      match leq_int 3 (size word) {
+        True ↦ Suc (count rest);
+        False ↦ Suc (Suc (count rest))
+      }
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      match turns words rest word {
+        Zero ↦ say b"0" passed;
+        Suc n ↦
+          host_bind AFull Body Body
+            (match n {
+              Zero ↦ say b"1" passed;
+              Suc _ ↦ say b"m" passed
+            })
+            (λ_. steps n)
+      }
+  }"#,
+    )
+    .ends(&[
+        (&["a"], "ms.", 7),
+        (&["abc"], "1.", 7),
+        (&["abcde"], "1.", 7),
+        (&["a", "b", "c"], "msss.", 7),
+    ]);
+}
+
+#[test]
+fn the_answer_of_a_write() {
+    Program::new(
+        r#"fn judged (word : Bytes) (said : Said) : Said =
+  match leq_int 5 (size word) {
+    True ↦ said;
+    False ↦
+      match leq_int 3 (size word) {
+        True ↦ Ok IOError Unit MkUnit;
+        False ↦ Err IOError Unit (IOError.Other 3)
+      }
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      host_bind AFull Said Body
+        (host_console AFull Said (write ConsoleStream.Stdout b"w"))
+        (λsaid.
+          match judged word said {
+            Err _ ↦ say b"r" failed;
+            Ok _ ↦
+              host_bind AFull Body Body
+                (match rest {
+                  Nil ↦ say b"1" passed;
+                  Cons _ _ ↦ say b"m" passed
+                })
+                (λ_. passed)
+          })
+  }"#,
+    )
+    .ends(&[
+        (&["a"], "wr.", 8),
+        (&["abc"], "w1.", 7),
+        (&["abcde", "f"], "wm.", 7),
+    ]);
+}
+
+/// A word can hold no function, so a choice of functions is not joined as one.
+#[test]
+fn a_function_for_a_pure_caller() {
+    Program::new(
+        r#"const F : Type = Int → Int
+
+fn chosen (word : Bytes) : Option F =
+  match leq_int 5 (size word) {
+    True ↦ Some F (λx. add_int x (size word));
+    False ↦
+      match leq_int 3 (size word) {
+        True ↦ Some F (λx. add_int x 9);
+        False ↦ None F
+      }
+  }
+
+fn sum (word : Bytes) (left : List Bytes) : Int =
+  match left {
+    Nil ↦ 1;
+    Cons next more ↦
+      match chosen word {
+        None ↦ sum word more;
+        Some f ↦ add_int (f (size next)) (sum word more)
+      }
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      match leq_int (sum word words) 11 {
+        True ↦ say b"l" passed;
+        False ↦ say b"g" passed
+      }
+  }"#,
+    )
+    .ends(&[
+        (&["a"], "l.", 7),
+        (&["abc"], "g.", 7),
+        (&["abcde"], "l.", 7),
+        (&["abc", "d"], "g.", 7),
+    ]);
+}
+
+#[test]
+fn a_function() {
+    Program::new(
+        r#"const F : Type = Int → Int
+
+fn chosen (word : Bytes) : Option F =
+  match leq_int 5 (size word) {
+    True ↦ Some F (λx. add_int x (size word));
+    False ↦
+      match leq_int 3 (size word) {
+        True ↦ Some F (λx. add_int x 9);
+        False ↦ None F
+      }
+  }
+
+proc go (left : List Bytes) (word : Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ passed;
+    Cons _ more ↦
+      match chosen word {
+        None ↦ failed;
+        Some held ↦
+          host_bind AFull Said Body
+            (host_console
+              AFull
+              Said
+              (write
+                ConsoleStream.Stdout
+                (match leq_int (held 1) 7 {
+                  True ↦ b"l";
+                  False ↦ b"g"
+                })))
+            (λ_. go more word)
+      }
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦ go words word
+  }"#,
+    )
+    .ends(&[
+        (&["a"], ".", 8),
+        (&["abc"], "g.", 7),
+        (&["abcde"], "l.", 7),
+        (&["abc", "d"], "gg.", 7),
+    ]);
+}
+
+#[test]
+fn a_named_function() {
+    Program::new(
+        r#"const F : Type = Int → Int
+
+fn one_more (x : Int) : Int = add_int x 1
+
+fn chosen (word : Bytes) : Option F =
+  match leq_int 5 (size word) {
+    True ↦ Some F one_more;
+    False ↦
+      match leq_int 3 (size word) {
+        True ↦ Some F (λx. add_int x 9);
+        False ↦ None F
+      }
+  }
+
+proc go (left : List Bytes) (word : Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ passed;
+    Cons _ more ↦
+      match chosen word {
+        None ↦ failed;
+        Some held ↦
+          host_bind AFull Said Body
+            (host_console
+              AFull
+              Said
+              (write
+                ConsoleStream.Stdout
+                (match leq_int (held 1) 7 {
+                  True ↦ b"l";
+                  False ↦ b"g"
+                })))
+            (λ_. go more word)
+      }
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦ go words word
+  }"#,
+    )
+    .ends(&[
+        (&["a"], ".", 8),
+        (&["abc"], "g.", 7),
+        (&["abcde"], "l.", 7),
+        (&["abc", "d"], "gg.", 7),
+    ]);
+}
+
+#[test]
+fn a_function_deeper_in_the_answer() {
+    Program::new(
+        r#"const F : Type = Int → Int
+
+data Held = MkHeld (Prod F Int)
+
+fn ask (held : Held) : Int =
+  match held {
+    MkHeld pair ↦
+      match pair {
+        MkProd f _ ↦ f 1
+      }
+  }
+
+fn chosen (word : Bytes) : Option Held =
+  match leq_int 5 (size word) {
+    True ↦ Some Held (MkHeld (MkProd F Int (λx. add_int x 1) 2));
+    False ↦
+      match leq_int 3 (size word) {
+        True ↦ Some Held (MkHeld (MkProd F Int (λx. add_int x 9) 2));
+        False ↦ None Held
+      }
+  }
+
+proc go (left : List Bytes) (word : Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {
+    Nil ↦ passed;
+    Cons _ more ↦
+      match chosen word {
+        None ↦ failed;
+        Some held ↦
+          host_bind AFull Said Body
+            (host_console
+              AFull
+              Said
+              (write
+                ConsoleStream.Stdout
+                (match leq_int (ask held) 7 {
+                  True ↦ b"l";
+                  False ↦ b"g"
+                })))
+            (λ_. go more word)
+      }
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦ go words word
+  }"#,
+    )
+    .ends(&[
+        (&["a"], ".", 8),
+        (&["abc"], "g.", 7),
+        (&["abcde"], "l.", 7),
+        (&["abc", "d"], "gg.", 7),
+    ]);
+}
+
+#[test]
+fn a_kept_write_behind_a_name() {
+    Program::new(
+        r#"const Kept : Type = Option (HostIO AFull Said)
+
+fn nat_of (octets : List UInt8) : Nat =
+  match octets {
+    Nil ↦ Zero;
+    Cons _ rest ↦ Suc (nat_of rest)
+  }
+
+proc make (word : Bytes) (left : Nat) : HostIO AFull Kept visits [FS, Console] =
+  match left {
+    Zero ↦
+      let kept : Kept =
+        match eq_int (div_int 8 (size word)) 8 {
+          True ↦
+            Some
+              (HostIO AFull Said)
+              (host_console AFull Said (write ConsoleStream.Stdout b"never"));
+          False ↦ None (HostIO AFull Said)
+        }
+      in
+        host_pure AFull Kept kept;
+    Suc more ↦
+      host_bind AFull Said Kept
+        (host_console AFull Said (write ConsoleStream.Stdout b"c"))
+        (λ_. make word more)
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      host_bind AFull Kept Body
+        (make word (nat_of (bytes_to_list word)))
+        (λheld.
+          match held {
+            None ↦ say b"n" passed;
+            Some _ ↦ say b"s" passed
+          })
+  }"#,
+    )
+    .ends(&[
+        (&["a"], "cs.", 7),
+        (&["ab"], "ccn.", 7),
+        (&["a", "b"], "cs.", 7),
+    ]);
+}
+
+#[test]
+fn a_kept_write_in_one_arm() {
+    Program::new(
+        r#"const Kept : Type = Option (HostIO AFull Said)
+
+fn nat_of (octets : List UInt8) : Nat =
+  match octets {
+    Nil ↦ Zero;
+    Cons _ rest ↦ Suc (nat_of rest)
+  }
+
+proc make (word : Bytes) (left : Nat) : HostIO AFull Kept visits [FS, Console] =
+  match left {
+    Zero ↦
+      let kept : Kept =
+        match eq_int (div_int 8 (size word)) 8 {
+          True ↦
+            Some
+              (HostIO AFull Said)
+              (host_console AFull Said (write ConsoleStream.Stdout b"never"));
+          False ↦ None (HostIO AFull Said)
+        }
+      in
+        host_pure
+          AFull
+          Kept
+          (match leq_int (size word) 2 {
+            True ↦ kept;
+            False ↦ None (HostIO AFull Said)
+          });
+    Suc more ↦
+      host_bind AFull Said Kept
+        (host_console AFull Said (write ConsoleStream.Stdout b"c"))
+        (λ_. make word more)
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      host_bind AFull Kept Body
+        (make word (nat_of (bytes_to_list word)))
+        (λheld.
+          match held {
+            None ↦ say b"n" passed;
+            Some _ ↦ say b"s" passed
+          })
+  }"#,
+    )
+    .ends(&[
+        (&["a"], "cs.", 7),
+        (&["ab"], "ccn.", 7),
+        (&["abc"], "cccn.", 7),
+    ]);
+}
+
+#[test]
+fn a_kept_write_behind_two_names() {
+    Program::new(
+        r#"const Kept : Type = Option (HostIO AFull Said)
+
+fn nat_of (octets : List UInt8) : Nat =
+  match octets {
+    Nil ↦ Zero;
+    Cons _ rest ↦ Suc (nat_of rest)
+  }
+
+proc make (word : Bytes) (left : Nat) : HostIO AFull Kept visits [FS, Console] =
+  match left {
+    Zero ↦
+      let
+        kept : Kept =
+          match eq_int (div_int 8 (size word)) 8 {
+            True ↦
+              Some
+                (HostIO AFull Said)
+                (host_console AFull Said (write ConsoleStream.Stdout b"never"));
+            False ↦ None (HostIO AFull Said)
+          };
+        more : Int = div_int 9 (size word)
+      in
+        host_pure
+          AFull
+          Kept
+          (match leq_int 2 more {
+            True ↦ kept;
+            False ↦ None (HostIO AFull Said)
+          });
+    Suc more ↦
+      host_bind AFull Said Kept
+        (host_console AFull Said (write ConsoleStream.Stdout b"c"))
+        (λ_. make word more)
+  }
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil ↦ passed;
+    Cons word rest ↦
+      host_bind AFull Kept Body
+        (make word (nat_of (bytes_to_list word)))
+        (λheld.
+          match held {
+            None ↦ say b"n" passed;
+            Some _ ↦ say b"s" passed
+          })
+  }"#,
+    )
+    .ends(&[
+        (&["a"], "cs.", 7),
+        (&["ab"], "ccn.", 7),
+        (&["abc"], "cccn.", 7),
+    ]);
+}
+
+/// `hinder` answers `None` in `leaves` places, and all that `walk` does for a word
+/// follows on that answer.
+fn walk_behind(leaves: usize) -> Program {
+    let last = "match leq_int 9 (size word) { True ↦ Some Unit MkUnit; False ↦ None Unit }";
+    let hinder = (0..leaves - 1).fold(last.to_string(), |rest, at| {
+        let least = 13 + at;
+        format!("match leq_int {least} (size word) {{ True ↦ None Unit; False ↦ {rest} }}")
+    });
+    Program::new(&format!(
+        "fn hinder (word : Bytes) : Option Unit = {hinder}
+
+proc look (left : List Bytes) (text : Bytes) : HostIO AFull Body visits [FS, Console] =
+  match left {{ Nil ↦ say b\"0\" passed; Cons _ _ ↦ say text passed }}
+
+proc walk (left : List Bytes) : HostIO AFull Body visits [FS, Console] = match left {{
+  Nil ↦ passed;
+  Cons word more ↦ match hinder word {{
+    Some _ ↦ failed;
+    None ↦ host_bind AFull Body Body (look more word)
+      (λseen. match seen {{ ResourceBodyOk _ ↦ walk more; ResourceBodyErr _ ↦ failed }})
+  }}
+}}
+
+proc pick (words : List Bytes) : HostIO AFull Body visits [FS, Console] = walk words"
+    ))
+}
+
+/// Eight leaves and not one: an object that had all that follows once for each of
+/// them would be more than twice as large.
+#[test]
+fn what_follows_a_choice_is_there_once() {
+    let [one, eight] = [1, 8].map(walk_behind);
+    one.build();
+    eight.ends(&[
+        (&[], ".", 7),
+        (&["thirteenchars", "b"], "thirteenchars0.", 7),
+        (&["0123456789"], ".", 8),
+        (&["a", "b"], "a0.", 7),
+    ]);
+    let [one, eight] = [one, eight].map(|program| {
+        let object = program.path("artifact/ken-entrypoint.o");
+        std::fs::metadata(object).unwrap().len()
+    });
+    assert!(eight < 2 * one, "one leaf: {one}, eight: {eight}");
+}

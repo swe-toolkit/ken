@@ -278,6 +278,105 @@ fn is_source_join(expr: &RuntimeExpr) -> bool {
     )
 }
 
+/// Gives every planned join in a result position of `producer` the word lane.
+fn carry_result_joins(
+    plan: &StaticTransitionPlan<'_>,
+    producer: StaticOriginId,
+    joins: &mut [Option<PlannedJoinResult>],
+) -> Result<(), CraneliftBackendError> {
+    for origin in plan.source_result_origins_in_owner_subtree(producer)? {
+        if let Some(join) = joins.get_mut(origin.0 as usize).and_then(Option::as_mut) {
+            join.representation = JoinResultRepresentation::CarrierWord;
+        }
+    }
+    Ok(())
+}
+
+/// Whether two result leaves of a pure match have the same constructor, so that
+/// one case of the match over it would be lowered twice. Not if a leaf is a host
+/// computation or an exit code, which have lanes of their own, or if it holds a
+/// function, which no word can carry.
+fn repeats_a_constructor(symbols: &crate::NativeProcessSymbols, producer: &RuntimeExpr) -> bool {
+    let mut leaves = Vec::new();
+    if !matches!(producer, RuntimeExpr::Match { .. })
+        || !constructor_leaves(symbols, producer, &mut leaves)
+    {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    leaves.into_iter().any(|constructor| !seen.insert(constructor))
+}
+
+/// Collects the constructors at the result leaves of `expr`. False if a leaf is
+/// anything else, or a constructor that may not be joined as a word.
+fn constructor_leaves<'e>(
+    symbols: &crate::NativeProcessSymbols,
+    expr: &'e RuntimeExpr,
+    leaves: &mut Vec<&'e crate::RuntimeSymbol>,
+) -> bool {
+    match expr {
+        RuntimeExpr::Construct { constructor, args } => {
+            leaves.push(constructor);
+            ![&symbols.itree_ret, &symbols.itree_vis, &symbols.exit_success, &symbols.exit_failure]
+                .contains(&constructor)
+                && !args.iter().any(may_hold_a_function)
+        }
+        RuntimeExpr::Let { body, .. } | RuntimeExpr::CheckedJoinSite { body, .. } => {
+            constructor_leaves(symbols, body, leaves)
+        }
+        RuntimeExpr::If { then_expr, else_expr, .. } => {
+            constructor_leaves(symbols, then_expr, leaves)
+                && constructor_leaves(symbols, else_expr, leaves)
+        }
+        RuntimeExpr::Match { cases, .. } => {
+            cases.iter().all(|case| constructor_leaves(symbols, &case.body, leaves))
+        }
+        RuntimeExpr::Trap(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether the value of `expr` is a function or shows one in a part of it. A
+/// function reached only through a variable, a projection or a call is not seen.
+/// The match is exhaustive, so that a new form of expression is decided here.
+fn may_hold_a_function(expr: &RuntimeExpr) -> bool {
+    match expr {
+        RuntimeExpr::Closure { .. }
+        | RuntimeExpr::LexicalClosure { .. }
+        | RuntimeExpr::DeclarationRef { .. }
+        | RuntimeExpr::ImportedDeclarationRef { .. } => true,
+        RuntimeExpr::Construct { args, .. } => args.iter().any(may_hold_a_function),
+        RuntimeExpr::Record { fields } => {
+            fields.iter().any(|(_, field)| may_hold_a_function(field))
+        }
+        RuntimeExpr::Let { value, body } => {
+            may_hold_a_function(value) || may_hold_a_function(body)
+        }
+        RuntimeExpr::If { then_expr, else_expr, .. } => {
+            may_hold_a_function(then_expr) || may_hold_a_function(else_expr)
+        }
+        RuntimeExpr::Match { cases, .. } => {
+            cases.iter().any(|case| may_hold_a_function(&case.body))
+        }
+        RuntimeExpr::ComputationalMatch { cases, .. } => {
+            cases.iter().any(|case| may_hold_a_function(&case.body))
+        }
+        RuntimeExpr::CheckedBracketFinalizer { body, .. }
+        | RuntimeExpr::CheckedJoinSite { body, .. }
+        | RuntimeExpr::CheckedSubcontinuationFrame { body, .. }
+        | RuntimeExpr::CheckedRecursiveInvocation { body, .. }
+        | RuntimeExpr::CheckedComputationalIHSlots { body, .. }
+        | RuntimeExpr::CheckedComputationalIHInvocation { body, .. } => may_hold_a_function(body),
+        RuntimeExpr::Var(_)
+        | RuntimeExpr::Value(_)
+        | RuntimeExpr::PrimitiveCall { .. }
+        | RuntimeExpr::Project { .. }
+        | RuntimeExpr::Call { .. }
+        | RuntimeExpr::Effect { .. }
+        | RuntimeExpr::Trap(_) => false,
+    }
+}
+
 pub(in crate::cranelift_backend) fn planned_partiality_trap(
     primitive: &crate::RuntimePrimitive,
 ) -> Option<RuntimeTrap> {
@@ -383,8 +482,18 @@ fn summarize_result_phase(
         RuntimeExpr::If { .. } => {
             summarize_child(1, environment, joins)?.join(summarize_child(2, environment, joins)?)
         }
-        RuntimeExpr::Match { cases, .. } => {
-            let scrutinee = summarize_child(0, environment, joins)?;
+        RuntimeExpr::Match { scrutinee: producer, cases, .. } => {
+            let mut scrutinee = summarize_child(0, environment, joins)?;
+            // As plain constructors, each arm of the producer takes the case it
+            // selects with it, and all that follows. As a word, the answer is
+            // joined first, and what follows is lowered once.
+            if functionized_units
+                && scrutinee.phase == ResultPhase::SpecializedOnly
+                && repeats_a_constructor(&plan.process_symbols, producer)
+            {
+                carry_result_joins(plan, child(0)?, joins)?;
+                scrutinee.phase = ResultPhase::CarrierRequired;
+            }
             let mut result = ResultPhaseSummary::TRAP;
             for (index, case) in cases.iter().enumerate() {
                 // A case projection preserves the scrutinee's representation:
@@ -479,26 +588,7 @@ fn summarize_result_phase(
             // let-value joins still carry their own independently summarized
             // representation.
             if functionized_units {
-                for join_origin in
-                    plan.source_result_origins_in_owner_subtree(scrutinee_origin)?
-                {
-                    if joins
-                        .get(join_origin.0 as usize)
-                        .and_then(Option::as_ref)
-                        .is_none()
-                    {
-                        continue;
-                    }
-                    let join = joins
-                        .get_mut(join_origin.0 as usize)
-                        .and_then(Option::as_mut)
-                        .ok_or_else(|| {
-                            planner_error(
-                                "computational result flow names an unplanned source join",
-                            )
-                        })?;
-                    join.representation = JoinResultRepresentation::CarrierWord;
-                }
+                carry_result_joins(plan, scrutinee_origin, joins)?;
             }
             result
         }
