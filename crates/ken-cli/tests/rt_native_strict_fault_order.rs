@@ -9,8 +9,8 @@
 //! **Promise classes.** That both lanes write the same output before the same
 //! kind of end is a durable invariant (`spec/40-runtime/42-evaluation.md` §2,
 //! `45 §4`). Each expected output and status is a normative compatibility
-//! vector from strict evaluation. The three `..._is_refused_not_...` rows are
-//! transition sentinels, and name what retires them.
+//! vector from strict evaluation. The `..._is_refused_not_...` row is a
+//! transition sentinel, and names what retires it.
 //!
 //! **MEASURED:** stdout, and whether each lane faults or completes. **CLAIMED:**
 //! native lowering runs every strict computation that can fault where the
@@ -538,31 +538,31 @@ fn a_function_argument_of_a_recursive_call_faults_before_the_call() {
     }
 }
 
-/// Transition sentinel. The function comes back from an arm that itself
-/// divides, so the arm's work cannot be bound without running the match, and
-/// native lowering cannot hold a chosen function. Before this row's change the
-/// program built and lost the fault. Retired by the change that lowers a stored
-/// function value; the program is then an ordinary row: a fault with empty
-/// output.
+/// The function comes back from an arm that itself divides. The division runs when
+/// the arm is chosen, before the write, whether the function is read or not. With an
+/// empty second argument the other arm is chosen, and a zero divisor does not fault.
 #[test]
-fn a_function_from_an_arm_that_divides_is_refused_not_dropped() {
-    let source = program(
-        Place::Procedure,
-        "fn k (d : Int) (flag : Int) : Int → Int =
+fn a_function_from_an_arm_that_divides_faults_before_the_write() {
+    for (answer, divided, other) in [("5 : Int", 5, 5), ("g (1 : Int)", 4, 1)] {
+        let source = program(
+            Place::Procedure,
+            "fn k (d : Int) (flag : Int) : Int → Int =
   match eq_int flag (0 : Int) {
     True ↦ λx. x;
     False ↦ let q : Int = div_int (6 : Int) d in λx. add_int q x
   }
 ",
-        "let g : Int → Int = k d flag in after (leave (5 : Int))",
-    );
-    let refusal = build(&source)
-        .err()
-        .expect("the program is refused, or its row needs promoting");
-    assert!(
-        refusal.contains("error[N0001]") && refusal.contains("a closure cannot cross the boundary"),
-        "{refusal}"
-    );
+            &format!("let g : Int → Int = k d flag in after (leave ({answer}))"),
+        );
+        assert_rows(
+            &source,
+            &[
+                ("", "z", "", End::Fault),
+                ("ab", "z", "x", End::Exit(divided)),
+                ("", "", "x", End::Exit(other)),
+            ],
+        );
+    }
 }
 
 /// A recursive function that calls `f a` through `call`, then goes on with
