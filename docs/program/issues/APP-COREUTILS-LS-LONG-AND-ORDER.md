@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LS-LONG-AND-ORDER
 title: "ls takes the options that choose, order and describe entries"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2
