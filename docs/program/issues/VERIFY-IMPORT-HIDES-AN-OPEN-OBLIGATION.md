@@ -1,7 +1,7 @@
 ---
 id: VERIFY-IMPORT-HIDES-AN-OPEN-OBLIGATION
 title: "ken check calls a proved claim open, and says nothing of an open claim in an imported module"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1

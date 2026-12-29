@@ -1,7 +1,7 @@
 ---
 id: RT-HOST-ACCOUNT-NAMES
 title: "A Ken program knows the numbers of users and groups and cannot find their names: id, whoami, groups and the default output of stat cannot be written"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

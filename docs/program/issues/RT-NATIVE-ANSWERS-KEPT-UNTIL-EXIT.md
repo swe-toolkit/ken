@@ -43,26 +43,25 @@ without an end.
   4,096 octets at a time and grows by about as much for each read: 32.4 MiB at
   64 KiB of input, 33.0 at 1 MiB, 39.8 at 8 MiB (ergo-implementer
   `evt_4res5c34ynfeq`).
-- `yes` grew by 500 to 4,500 octets for each turn beside its block. What that
-  is, is not known.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** Whether the same walk at a loop's head can
-  also find the answers that are still in use, and how the two crates share
-  that. The rule is stated so that a mistake keeps an answer and never frees one
-  in use. The amended text of the ADR. The implementer first reports how a node
-  refers to an answer, every place that copies such a reference, and any that no
-  node holds.
+- **AC-0, ruled** (`evt_13chwxa4esgxy`): release by age. The head of a loop releases
+  the answers made since that loop began, if the control stack is as deep as at its
+  first head. An answer made before the loop stays. The walk over the nodes takes no
+  part. ADR 0018 section 3 is amended, and the version of the arena becomes 2.
 - **AC-1.** A native row reads blocks of 64 KiB for 50 turns and for 500. The
   peak resident size differs by less than 8 MiB.
 - **AC-2.** Rows in which an answer outlives its turn, each with the same output
   as `ken run`: the first block kept and written last; a slice of a block kept;
   a block stored in a list; a block returned from a resource body.
-- **AC-3.** A mutation that releases at the end of each turn turns every row of
-  AC-2 red. CI is green.
+- **AC-2a.** A block is read, then an inner loop reads and drops at least 40 blocks
+  of 64 KiB, then the first block is written by the activation that read it. The
+  blocks differ from each other.
+- **AC-3.** The mutation that records 0 instead of the count at the first head turns
+  the row of AC-2a red, and that row alone. CI is green.
 
 ## Stop
 

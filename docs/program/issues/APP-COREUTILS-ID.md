@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-ID
 title: "Add id: say which user a process runs as, and which groups a user has"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2
