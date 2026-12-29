@@ -264,6 +264,19 @@ name the public constructors from §1.1.
 - gap: this vector does not cover every status, field order, or malformed
   serialized response.
 
+### stdlib/protocol-http1/json-status-reply-uses-shared-field
+
+- spec: §1.1 and §1.4.
+- promise class: normative compatibility vector.
+- given: a client of `Protocol.Http1.Message` calls
+  `status_reply StatusOk json_fields json_fields_ok "{}"`.
+- expect: the exact bytes are
+  `HTTP/1.1 200 \r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}`.
+- claimed: the public field and proof pass through `status_reply` and produce
+  the specified JSON content type on the wire.
+- why: this pins the named field/proof pair through the shared reply helper,
+  including the rendered bytes rather than only its type-level availability.
+
 ### stdlib/protocol-http1/observer-rejects-unsupported-204
 
 - spec: §1.4.
@@ -296,10 +309,10 @@ name the public constructors from §1.1.
 
 ## Coverage boundary
 
-This seed covers AC-2's required message examples and selected boundaries
-from §§1.2–1.6, including saturated request lengths and observer status
-and reason boundaries. It does not claim complete coverage of every
-field-value rule, malformed `Content-Length` spelling, request-line
-refusal, all response statuses, or every `declared_response_length`
-refusal branch. Those remain oracle coverage gaps. No seed or catalog test
-execution is claimed.
+This seed covers AC-2's required message examples and selected declarations
+and boundaries from §§1.1–1.6, including the shared JSON status-reply
+field/proof, saturated request lengths, and observer status and reason
+boundaries. It does not claim complete coverage of every field-value rule,
+malformed `Content-Length` spelling, request-line refusal, all response
+statuses, or every `declared_response_length` refusal branch. Those remain
+oracle coverage gaps. No seed or catalog test execution is claimed.
