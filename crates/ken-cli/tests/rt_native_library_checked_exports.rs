@@ -417,6 +417,12 @@ pub fn aaa (f : Int → Int) (n : Int) : Int = f n
     refused(&library, &["invalid companion", "companion_hash"]);
 }
 
+/// The stack on which the test below elaborates and saves its function. Measured peak: between
+/// 1,488 KiB, where it overflows, and 1,504 KiB, where it passes (unoptimized test build,
+/// x86_64). 8 MiB is 5.4 times that. Stated, so that the test does not depend on the stack that
+/// the harness or `RUST_MIN_STACK` gives a thread.
+const BY_HAND_STACK: usize = 8 * 1024 * 1024;
+
 /// Section 6, step 4. No source gives a function a level parameter, so both files are made
 /// by hand, from one function of the kernel: only the list of its level parameters differs.
 #[test]
@@ -437,8 +443,7 @@ pub fn zz (a : Type) (n : Int) (_x : a) : Int = n
             env.globals.insert("zz".to_string(), id);
             ken_elaborator::saved_export::write_saved_export(&env, id).unwrap()
         };
-        // The stack that the `ken` tool elaborates on.
-        let thread = std::thread::Builder::new().stack_size(256 * 1024 * 1024);
+        let thread = std::thread::Builder::new().stack_size(BY_HAND_STACK);
         thread.spawn(made).unwrap().join().unwrap()
     };
     let mut library = Library::new("L", text, &["inc", "zz"], &[]);
