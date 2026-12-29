@@ -12,8 +12,10 @@ with the bound saved exports. A consumer builds against the companion and
 links that archive only after validating these inputs. It does not need the
 provider's source or checked-core package. The bound saved exports supply
 declarations and proof terms for kernel re-admission. The archive supplies
-executable code. Linking neither checks a theorem nor makes a native
-realization equivalent to its checked definition.
+executable code for the exports of the first table (§2). The consumer
+compiles those of the second from their re-admitted bodies. Linking
+neither checks a theorem nor makes a native realization equivalent to
+its checked definition.
 
 This chapter is for Ken-to-Ken static linkage on the same bound Linux target
 ABI. The adapter uses the platform calling convention internally; that does
@@ -296,12 +298,12 @@ family, not the consumer's own identity or its local import spelling.
 
 ### 4.1 Admitted types
 
-For the first export table, an export must be a public, closed,
-effect-free function with at least one argument. It has no type
-parameters or proof arguments, even if erasure would remove them. An
-argument or result type may refer to an earlier argument only as an
-index or value parameter of a data family, as in `Vec Int n`. The
-admitted checked shape must also match the erased callable. Consumers
+An export of either table is public and closed. For the first export
+table, it must be an effect-free function with at least one argument.
+It has no type parameters or proof arguments, even if erasure would
+remove them. An argument or result type may refer to an earlier argument
+only as an index or value parameter of a data family, as in `Vec Int n`.
+The admitted checked shape must also match the erased callable. Consumers
 refuse any other shape in the first table at §6 step 4, in the unsupported
 lane of 48 §9, not as unavailable evidence.
 
@@ -567,7 +569,9 @@ specified check, not an earlier malformed header or stale envelope digest.
 | Supply another valid saved export for the same root, leaving the companion unchanged | Step 3: saved-export digest mismatch |
 | Change one archive byte, leaving the companion unchanged | Step 5: archive digest mismatch |
 | Supply an export that reaches a postulate of L, with the request pinning that companion | Step 3: trust refusal |
-| Supply an otherwise well-formed checked export of shape `Float → Int`, with the request pinning that companion | Step 4: unsupported export shape |
+| Supply an otherwise well-formed checked export of shape `Float → Int` in the first export table, with the request pinning that companion | Step 4: unsupported export shape |
+| Exchange two entries of the second export table, with the request pinning that companion | Step 1: invalid companion/profile |
+| List an export of shape `Int → Int` in the second export table instead of the first, with the request pinning that companion | Step 4: unsupported export shape |
 
 For each field-table row below, keep the archive and saved exports fixed.
 Keep the preceding checks valid: recompute `companion_hash` and use that
