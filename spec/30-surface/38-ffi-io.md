@@ -1792,15 +1792,20 @@ directory it leaves; without that permission the answer is `PermissionDenied`,
 as for a last `/.`, before checking whether the step would leave the FS root.
 
 The operand `.` and a followed link that resolves to the FS root name the
-same directory. Once the usual authority and access checks pass, opening it
-for read or listing succeeds, and metadata describes the root directory.
-Reading file bytes from it returns `IsDirectory`. For either spelling,
-`change_mode` and writes to the root directory return `InvalidInput`.
-`set_times` can set the root directory's times once the usual authority
-and access checks pass. The root restriction does not apply to a followed
-link that resolves to an already held directory below the root: `change_mode`
-acts on that directory subject to the ordinary checks, and a write returns
-`IsDirectory`.
+same directory. An empty operand counts as `.`. Once the usual authority
+and access checks pass, opening the root for read or listing succeeds,
+metadata describes it, and `change_mode` and `set_times` act on it. Reading
+file bytes from it returns `IsDirectory`, and writes to it return
+`InvalidInput`. A write through a followed link that resolves to an already
+held directory below the root returns `IsDirectory`.
+
+The root is held from the program's start. An operand that names no entry
+(empty, `.`, `./`, `./.`) looks nothing up. Describing the root, or changing
+its mode or its times, through such an operand therefore requires no
+permission to search it, even where the operand ends in `/.`. If a program
+takes that permission from its own root, an operation that looks up a name
+in the root, also that of a link back to it, answers `PermissionDenied`.
+`change_mode` on `.` can still give the permission back.
 
 `create_directory`, `create_private_directory`, `remove_file`,
 `remove_directory`, `rename_file` (on both operands), `create_symbolic_link`,
@@ -1814,7 +1819,7 @@ alone; and `remove_directory` on one is `NotDirectory`, recursive or not.
 
 `change_entry_mode` acts on the final entry itself under either policy:
 a symlink gives `IOError.Unsupported`, or `NotDirectory` with a trailing `/`
-or `/.`, and the FS root gives `InvalidInput`.
+or `/.`. It accepts the FS root.
 
 `set_times (a : Auth) (cap : Cap a) (path : Bytes) (accessed : FileTime)
 (modified : FileTime) : FS a (Result FileError Unit)` visits `FS` and sets
