@@ -113,11 +113,12 @@ fn a_client_gets_the_laws() {
 
 /// Promise class: durable invariant.
 ///
-/// MEASURED: a client with a public name of the report and with its constructor. CLAIMED: a
-/// tool cannot make a report by hand, and so cannot clear a failure. THE GAP: a tool can
-/// still use `no_report` a second time.
+/// MEASURED: a client with `no_report` and one with the constructor of a report. CLAIMED: a
+/// tool gets a report only from `no_report` and from the steps, which keep a failure of the
+/// report that they are given. THE GAP: a tool can begin again with `no_report`, and then the
+/// failure is lost. Neither the type nor this test prevents that.
 #[test]
-fn a_tool_cannot_make_a_report_by_hand() {
+fn a_report_comes_only_from_no_report_and_the_steps() {
     let client = |name: &str| {
         let mut env = ElabEnv::new().expect("prelude");
         load(&mut env, "Capability.Process.Report");

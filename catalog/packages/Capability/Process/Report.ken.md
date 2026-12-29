@@ -176,8 +176,9 @@ or with a refusal.
 
 ## Laws & proofs
 
-A message or a lost line gives exit code 1, and nothing that follows brings back
-the 0. So a run that ends with 0 has written no message and lost no output.
+A message or a lost line gives exit code 1, and no later message or write brings
+back the 0. This holds for a record that is passed on from step to step. So a run
+that does that and ends with 0 has written no message and lost no output.
 
 ```ken
 pub proof message_fails for report_code
@@ -221,8 +222,11 @@ pub proof nothing_failed for report_code
 
 ## Design notes
 
-**The constructor is private.** A tool cannot make a record by hand or clear one.
-It gets `no_report` at the start, and each step can only add a failure.
+**The constructor is private, and `no_report` is not.** A tool gets a record only from
+`no_report` and from the steps, and each step keeps the failures of the record that
+it is given. But nothing makes a tool pass the record on. One that begins again with
+`no_report` forgets what has failed, and can end with 0 after a message. The type
+does not prevent it, so it is for the tool to do right, and for its tests to show.
 
 **The exit code is 1 for every failure.** Tools with other codes, such as `sort`
 with its 2, need a record of their own.
