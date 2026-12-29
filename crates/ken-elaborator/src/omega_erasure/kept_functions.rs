@@ -1,7 +1,9 @@
 //! Which functions that do not recur native code still compiles once and calls.
 
+use super::kept_choice::mentions_any;
 use super::*;
 use ken_kernel::{BarrierEnv, KernelResult};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// A function whose normal form has this many nodes that run is compiled once
@@ -19,8 +21,9 @@ const GROWN_FUNCTION_NODES: usize = 512;
 const STEPS_PER_NODE: usize = 3;
 const STEPS_PER_NODE_OPEN: usize = 8;
 
-/// The most nodes of arguments that may be looked at to learn what native code
-/// needs for one answer. A family may hold itself at ever larger arguments.
+/// The most nodes of arguments and of arms that may be looked at to learn what native
+/// code needs for one answer. A family may hold others at ever larger arguments, and a
+/// type may call itself with them.
 const ANSWER_ARGUMENT_NODES: usize = 4096;
 
 /// The functions beside the recursive ones that native code compiles once, and
@@ -650,10 +653,7 @@ fn match_answer(
             |around: &mut Around| need_of_type(env, ctx, &answer, around, absent, Asked::Answer);
         let mut need = ask(&mut Around::default());
         if need == Need::Constant {
-            need = ask(&mut Around {
-                left: Some(ANSWER_ARGUMENT_NODES),
-                ..Around::default()
-            });
+            need = ask(&mut Around::with_arguments());
         }
         MatchAnswer::Runs(need)
     }
@@ -843,23 +843,89 @@ pub(super) fn holds_proof(
 enum Asked {
     /// The type of a parameter of a function, or a part of it.
     Parameter,
-    /// What a match answers.
+    /// What a match answers, or an arm of a match in the type of a field.
     Answer,
     /// A field or a parameter of a family in such an answer.
     Inside,
 }
 
-/// The families around a type, whose own fields are being asked about already.
+/// One question, however many types it leads to. Its answer is the greatest need of all
+/// of them, so none is asked about twice: the first time has counted already, or will.
 #[derive(Default)]
 struct Around {
-    /// Each with its arguments and the length of the context that they stand in.
-    families: Vec<(GlobalId, Vec<Term>, usize)>,
+    /// What has been asked about: see [`without_names`].
+    met: HashSet<(Part, Vec<Term>)>,
+    /// With `left` `None`, the families whose fields have been asked about, for any
+    /// arguments.
+    families: BTreeSet<GlobalId>,
+    /// How many families stand around the type, whose fields are being asked about.
+    inside: usize,
     /// `None` asks for any arguments: a parameter stands for itself in a field, and
     /// its argument is asked about as a type. With `Some`, a field is asked about with
     /// the arguments in it, and they are not asked about: a number or a function there
     /// is no type, and native code stores none of them. So many of their nodes may
     /// still be looked at.
     left: Option<usize>,
+    /// How many types were asked about.
+    #[cfg(test)]
+    questions: usize,
+}
+
+/// What a type leads to.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+    /// A family with its arguments.
+    Family(GlobalId),
+    /// A match on a value of this family, with its arms. What it looks at decides
+    /// nothing: every arm is asked about.
+    Match(GlobalId),
+}
+
+enum Met {
+    New,
+    Before,
+    /// It is new, and too much has been looked at.
+    TooLarge,
+}
+
+impl Around {
+    fn with_arguments() -> Self {
+        Self {
+            left: Some(ANSWER_ARGUMENT_NODES),
+            ..Self::default()
+        }
+    }
+
+    /// Meets `part` with these arguments or arms, in a context of `depth` variables.
+    fn meet(&mut self, part: Part, depth: usize, of: &[Term]) -> Met {
+        if !self.met.insert((part, without_names(depth, of))) {
+            return Met::Before;
+        }
+        if let Some(left) = &mut self.left {
+            let nodes = 1 + of.iter().map(node_count).sum::<usize>();
+            if *left < nodes {
+                return Met::TooLarge;
+            }
+            *left -= nodes;
+        }
+        Met::New
+    }
+}
+
+/// `terms`, of a context of `depth` variables, with each variable named by its place
+/// among those they mention, so that they are known again in another scope. No variable
+/// has a value here, so its name decides nothing.
+fn without_names(depth: usize, terms: &[Term]) -> Vec<Term> {
+    let mut mentioned = 0;
+    let places: Vec<_> = (0..depth)
+        .rev()
+        .map(|i| {
+            let place = Term::var(mentioned);
+            mentioned += usize::from(terms.iter().any(|t| mentions_any(t, i, 1)));
+            place
+        })
+        .collect();
+    terms.iter().map(|t| subst_tel(t, &places)).collect()
 }
 
 /// What native code needs to take a value of `ty` from the run. It takes a
@@ -870,6 +936,10 @@ struct Around {
 ///
 /// Erasure leaves nothing of a proof in a field, and of a pair with a proof second
 /// its first component.
+///
+/// The type of a field may be a match on an earlier field, whose value is not known. The
+/// value in it then belongs to any of the arms. Each is asked about like an answer:
+/// native code takes no plain pair in such a field.
 fn need_of_type(
     env: &GlobalEnv,
     ctx: &Context,
@@ -878,12 +948,25 @@ fn need_of_type(
     absent: &[GlobalId],
     asked: Asked,
 ) -> Need {
+    #[cfg(test)]
+    {
+        around.questions += 1;
+    }
     let is_proof = |ctx: &Context, ty: &Term| matches!(is_omega_classified(env, ctx, ty), Ok(true));
     let (head, args) = peel_app(&whnf(env, ctx, ty));
     let id = match head {
         // A parameter of a family around it; its argument is asked about there.
-        Term::Var(_) if around.left.is_none() && args.is_empty() && !around.families.is_empty() => {
+        Term::Var(_) if around.left.is_none() && args.is_empty() && around.inside > 0 => {
             return Need::Nothing
+        }
+        Term::Elim { fam, methods, .. }
+            if around.left.is_some() && args.is_empty() && around.inside > 0 =>
+        {
+            return match around.meet(Part::Match(fam), ctx.len(), &methods) {
+                Met::Before => Need::Nothing,
+                Met::TooLarge => Need::Constant,
+                Met::New => need_of_arms(env, ctx, fam, &methods, around, absent),
+            };
         }
         Term::Const { id, .. } => {
             let primitive = matches!(
@@ -940,20 +1023,15 @@ fn need_of_type(
     };
     let mut need = Need::Nothing;
     let given = &args[..family.params.len().min(args.len())];
-    if let Some(left) = &mut around.left {
-        let same = |(outer, outer_given, depth): &(GlobalId, Vec<Term>, usize)| {
-            let deeper = (ctx.len() - depth) as i64;
-            let mut pairs = outer_given.iter().zip(given);
-            *outer == id && pairs.all(|(a, b)| weaken(a, deeper) == *b)
-        };
-        if around.families.iter().any(same) {
-            return Need::Nothing;
-        }
-        let nodes = 1 + given.iter().map(node_count).sum::<usize>();
-        if given.len() < family.params.len() || *left < nodes {
+    match around.meet(Part::Family(id), ctx.len(), given) {
+        Met::Before => return Need::Nothing,
+        Met::TooLarge => return Need::Constant,
+        Met::New => {}
+    }
+    if around.left.is_some() {
+        if given.len() < family.params.len() {
             return Need::Constant;
         }
-        *left -= nodes;
     } else {
         for (param, arg) in family.params.iter().zip(given) {
             // A number is no type. It is not computed to find that out.
@@ -964,11 +1042,11 @@ fn need_of_type(
                 Need::Constant
             });
         }
-        if need == Need::Constant || around.families.iter().any(|(outer, ..)| *outer == id) {
+        if need == Need::Constant || !around.families.insert(id) {
             return need;
         }
     }
-    around.families.push((id, given.to_vec(), ctx.len()));
+    around.inside += 1;
     'fields: for constructor in &family.constructors {
         let mut ctx = match around.left {
             Some(_) => ctx.clone(),
@@ -989,6 +1067,154 @@ fn need_of_type(
             ctx.push(field);
         }
     }
-    around.families.pop();
+    around.inside -= 1;
     need
+}
+
+/// The greatest need of the `arms` of a match on a value of `family`. What an arm binds is
+/// not known, so a type that it takes from there needs a constant.
+fn need_of_arms(
+    env: &GlobalEnv,
+    ctx: &Context,
+    family: GlobalId,
+    arms: &[Term],
+    around: &mut Around,
+    absent: &[GlobalId],
+) -> Need {
+    let mut need = Need::Nothing;
+    for (arm, (fields, hypotheses)) in arms.iter().zip(method_binders(env, family)) {
+        let mut ctx = ctx.clone();
+        let mut ty = arm;
+        for _ in 0..fields + hypotheses {
+            let Term::Lam(domain, body) = ty else {
+                return Need::Constant;
+            };
+            ctx.push((**domain).clone());
+            ty = body;
+        }
+        need = need.max(need_of_type(env, &ctx, ty, around, absent, Asked::Answer));
+        if need == Need::Constant {
+            break;
+        }
+    }
+    need
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ElabEnv;
+
+    /// What native code needs for a match that answers `Asked`, a constant that names a
+    /// type, by both ways of asking, and how many types each asked about.
+    fn asked(source: &str) -> [(Need, usize); 2] {
+        let mut env = ElabEnv::new().expect("checked prelude");
+        env.elaborate_isolated_file_strict_v1(&[], source)
+            .unwrap_or_else(|error| panic!("{error:?}: {source}"));
+        let ty = Term::const_(env.globals["Asked"], vec![]);
+        let absent = [env.globals["Float"]];
+        [Around::default(), Around::with_arguments()].map(|mut around| {
+            let ctx = Context::new();
+            let need = need_of_type(&env.env, &ctx, &ty, &mut around, &absent, Asked::Answer);
+            (need, around.questions)
+        })
+    }
+
+    /// `levels` families, each with two fields of the one before, over a number that is
+    /// known only when the program runs. `level` writes one from its number and that of
+    /// the one before.
+    fn small_types(levels: usize, level: fn(usize, usize) -> String) -> String {
+        let families: String = (1..=levels).map(|at| level(at, at - 1)).collect();
+        format!(
+            "data D0 (p : Int) : Type where {{ MkD0 : Int → D0 p }}\n{families}\
+             data Holds : Type where {{ MkHolds : (k : Int) → D{levels} k → Holds }}\n\
+             const Asked : Type = Holds\n"
+        )
+    }
+
+    /// Durable invariant (Architect evt_1n2k6c1ayvnv8). MEASURED: the types that one
+    /// question asks about, for three numbers of levels. CLAIMED: a type is asked about once
+    /// in a question, also where the variable in it is another one or stands in another
+    /// place. THE GAP: shapes
+    /// other than these three, and the time that each question takes.
+    #[test]
+    fn each_level_of_small_types_adds_the_same_number_of_questions() {
+        let shapes: [fn(usize, usize) -> String; 3] = [
+            |at, below| {
+                format!(
+                    "data D{at} (p : Int) : Type where {{ MkD{at} :
+  D{below} p → D{below} p → D{at} p }}\n"
+                )
+            },
+            |at, below| {
+                format!(
+                    "data D{at} (p : Int) : Type where {{ MkD{at} :
+  (k : Int) → D{below} k → D{below} k → D{at} p }}\n"
+                )
+            },
+            |at, below| {
+                format!(
+                    "data D{at} (p : Int) : Type where {{
+  MkD{at} : (k : Int) → D{below} k → D{at} p;
+  MkE{at} : (k : Int) → D{below} k → D{at} p }}\n"
+                )
+            },
+        ];
+        for shape in shapes {
+            let [four, eight, twelve] = [4, 8, 12].map(|levels| {
+                let [_, (need, questions)] = asked(&small_types(levels, shape));
+                assert_eq!(need, Need::Nothing, "{levels} levels");
+                questions
+            });
+            assert!(four < eight, "{four}, {eight}");
+            assert_eq!(eight - four, twelve - eight, "{four}, {eight}, {twelve}");
+        }
+    }
+
+    /// The same without a parameter: the first way of asking answers.
+    #[test]
+    fn each_level_without_a_parameter_adds_the_same_number_of_questions() {
+        let [four, eight, twelve] = [4, 8, 12].map(|levels| {
+            let families: String = (1..=levels)
+                .map(|at| format!("data D{at} = MkD{at} D{0} D{0}\n", at - 1))
+                .collect();
+            let source = format!("data D0 = MkD0 Int\n{families}const Asked : Type = D{levels}\n");
+            let [(need, questions), _] = asked(&source);
+            assert_eq!(need, Need::Nothing, "{levels} levels");
+            questions
+        });
+        assert!(four < eight, "{four}, {eight}");
+        assert_eq!(eight - four, twelve - eight, "{four}, {eight}, {twelve}");
+    }
+
+    /// Durable invariant (Architect evt_1n2k6c1ayvnv8). MEASURED: the need of data with a
+    /// field whose type an earlier field decides. CLAIMED: the greatest need of the arms,
+    /// each asked about like an answer. THE GAP: what native code does with each, which the
+    /// rows of `rt_native_kept_function_match_answer` show, but not for a plain pair, which
+    /// native code refuses for every need.
+    #[test]
+    fn a_field_decided_by_another_needs_what_its_arms_do() {
+        let of_arm = |arm: &str| {
+            let [_, (need, _)] = asked(&format!(
+                "data Boxed = MkBoxed ((p : Int) × Int)
+data Step = MkStep (Int → Int)
+fn Sel (b : Bool) : Type = match b {{ True ↦ {arm}; False ↦ Bytes }}
+data Holds : Type where {{ MkHolds : (b : Bool) → Sel b → Holds }}
+const Asked : Type = Holds\n"
+            ));
+            need
+        };
+        for (arm, need) in [
+            ("Int", Need::Nothing),
+            ("List Int", Need::Nothing),
+            ("(x : Int) × Equal Bool True True", Need::Nothing),
+            ("Boxed", Need::PairInside),
+            ("(p : Int) × Int", Need::Constant),
+            ("Float", Need::Constant),
+            ("Int → Int", Need::Constant),
+            ("Step", Need::Constant),
+        ] {
+            assert_eq!(of_arm(arm), need, "{arm}");
+        }
+    }
 }
