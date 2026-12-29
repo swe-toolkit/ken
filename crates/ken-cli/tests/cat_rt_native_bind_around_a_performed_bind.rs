@@ -1,5 +1,8 @@
 //! RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND: a choice between plain steps is
-//! performed where it stands, and so is the bind around it.
+//! performed where it stands, and so is the bind around it. The rows of
+//! `a_bracket_after_a_choice` are those of
+//! RT-NATIVE-BUILDS-LOST-AFTER-A-PERFORMED-CHOICE: programs that this had refused
+//! (Architect `evt_3tharaspqqq1`).
 //!
 //! **Source.** `spec/40-runtime/45-native-backend.md` section 4: a native program
 //! ends as `ken run` does, or its build is refused.
@@ -67,10 +70,13 @@ struct Program {
 impl Program {
     /// `definitions` has `pick`, which gets the words of the command line.
     fn new(definitions: &str) -> Self {
+        Self::whole(&format!("{PRELUDE}\n{definitions}\n\n{MAIN}"))
+    }
+
+    fn whole(text: &str) -> Self {
         // Under the workspace, so the program finds `catalog/packages` above it.
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let program = Self { directory };
-        let text = format!("{PRELUDE}\n{definitions}\n\n{MAIN}");
         std::fs::write(program.path("program.ken"), text).unwrap();
         program
     }
@@ -1154,4 +1160,184 @@ fn what_follows_a_choice_is_there_once() {
         std::fs::metadata(object).unwrap().len()
     });
     assert!(eight < 2 * one, "one leaf: {one}, eight: {eight}");
+}
+
+/// A bracket follows a choice between steps, or stands in an arm of one.
+mod a_bracket_after_a_choice {
+    use super::*;
+
+    const DEFINITIONS: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withBuffer)
+
+const Said : Type = Result IOError Unit
+
+const Body : Type = ResourceBodyResult Int Int
+
+const Closed : Type = Result ResourceError (ResourceBracketResult Int Int)
+
+fn many (words : List Bytes) : Int = match words { Nil ↦ 0; Cons _ rest ↦ add_int 1 (many rest) }
+
+fn code (n : Int) : ExitCode = ExitCode.Failure (int_to_uint8_raw (add_int n 3))
+
+proc say (text : Bytes) : HostIO AFull Said visits [Console] =
+  host_console AFull Said (write ConsoleStream.Stdout text)
+
+proc says (text : Bytes) (n : Int) : HostIO AFull Int visits [Console] =
+  host_bind AFull Said Int (say text) (λ_. host_pure AFull Int n)
+
+proc writes (n : Int) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Said Body (say b"body,") (λ_. host_pure AFull Body (ResourceBodyOk Int Int n))
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  match input { MkProcessInput words _ _ ↦ go (many words) }
+"#;
+
+    /// `go` gets the number of words.
+    #[track_caller]
+    fn ends(go: &str, rows: [(&str, i32); 4]) {
+        let words: [&[&str]; 4] = [&[], &["1"], &["1", "2"], &["1", "2", "3"]];
+        let rows: Vec<_> = std::iter::zip(words, rows)
+            .map(|(words, (stdout, status))| (words, stdout, status))
+            .collect();
+        Program::whole(&format!("{DEFINITIONS}\n{go}")).ends(&rows);
+    }
+
+    /// `choice` answers `k`, then a buffer is opened for `body`.
+    fn then_a_buffer(choice: &str, body: &str) -> String {
+        format!(
+            "proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Int ExitCode ({choice})
+    (λk. host_bind AFull Closed ExitCode (withBuffer AFull Int Int 8 (λ_. {body}))
+      (λ_. host_pure AFull ExitCode (code k)))"
+        )
+    }
+
+    /// Both arms answer `n`, so what follows holds one value under two names.
+    const ANSWERS_N: &str =
+        r#"match leq_int n 1 { True ↦ says b"few," n; False ↦ host_pure AFull Int n }"#;
+
+    #[test]
+    fn both_arms_answer_the_same_variable() {
+        let expected = [
+            ("few,body,", 3),
+            ("few,body,", 4),
+            ("body,", 5),
+            ("body,", 6),
+        ];
+        ends(&then_a_buffer(ANSWERS_N, "writes n"), expected);
+    }
+
+    /// The body uses both names, each in a step of its own.
+    #[test]
+    fn the_body_uses_both_names() {
+        let body = "host_bind AFull Body Body (writes n) (λ_. writes k)";
+        let expected = [
+            ("few,body,body,", 3),
+            ("few,body,body,", 4),
+            ("body,body,", 5),
+            ("body,body,", 6),
+        ];
+        ends(&then_a_buffer(ANSWERS_N, body), expected);
+    }
+
+    /// A text is owned in another way than a number.
+    #[test]
+    fn both_arms_answer_the_same_text() {
+        let go = r#"proc says_text (text : Bytes) (n : Bytes) : HostIO AFull Bytes visits [Console] =
+  host_bind AFull Said Bytes (say text) (λ_. host_pure AFull Bytes n)
+
+proc with_text (m : Int) (n : Bytes) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Bytes ExitCode
+    (match leq_int m 1 { True ↦ says_text b"few," n; False ↦ host_pure AFull Bytes n })
+    (λk. host_bind AFull Closed ExitCode
+      (withBuffer AFull Int Int 8 (λ_. host_bind AFull Said Body (say n) (λ_. writes m)))
+      (λ_. host_bind AFull Said ExitCode (say k)
+        (λ_. host_pure AFull ExitCode (code (add_int (bytes_length k) (bytes_length n))))))
+
+proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  with_text n (bytes_concat b"t" (match leq_int n 0 { True ↦ b"none,"; False ↦ b"some," }))"#;
+        let expected = [
+            ("few,tnone,body,tnone,", 15),
+            ("few,tsome,body,tsome,", 15),
+            ("tsome,body,tsome,", 15),
+            ("tsome,body,tsome,", 15),
+        ];
+        ends(go, expected);
+    }
+
+    /// Control: the arms answer different values, so the answer always had a slot of its
+    /// own.
+    #[test]
+    fn the_arms_answer_different_values() {
+        let choice =
+            r#"match leq_int n 1 { True ↦ says b"few," 1; False ↦ host_pure AFull Int n }"#;
+        let expected = [
+            ("few,body,", 4),
+            ("few,body,", 4),
+            ("body,", 5),
+            ("body,", 6),
+        ];
+        ends(&then_a_buffer(choice, "writes n"), expected);
+    }
+
+    /// The arm for few words is `few`, the other one writes.
+    fn beside_a_write(few: &str) -> String {
+        format!(
+            r#"proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Int ExitCode
+    (match leq_int n 1 {{ True ↦ {few}; False ↦ says b"many," n }})
+    (λk. host_pure AFull ExitCode (code k))"#
+        )
+    }
+
+    const PLAIN: &str =
+        "match eq_int n 0 { True ↦ host_pure AFull Int 1; False ↦ host_pure AFull Int 2 }";
+    const QUIET: &str =
+        "withBuffer AFull Int Int 8 (λ_. host_pure AFull Body (ResourceBodyOk Int Int n))";
+
+    /// The bracket ends a bind that is the scrutinee of another bind.
+    #[test]
+    fn a_bracket_at_the_end_of_an_inner_bind() {
+        let few = format!(
+            "host_bind AFull Closed Int (host_bind AFull Int Closed ({PLAIN}) (λ_. {QUIET}))
+        (λ_. host_pure AFull Int n)"
+        );
+        ends(
+            &beside_a_write(&few),
+            [("", 3), ("", 4), ("many,", 5), ("many,", 6)],
+        );
+    }
+
+    /// The same in a function of its own, with a choice and a body that write.
+    #[test]
+    fn a_function_that_ends_in_a_bracket() {
+        let opens = r#"proc opens (n : Int) : HostIO AFull Closed visits [FS, Console] =
+  host_bind AFull Int Closed
+    (match eq_int n 0 { True ↦ says b"none," 1; False ↦ host_pure AFull Int 2 })
+    (λ_. withBuffer AFull Int Int 8 (λ_. writes n))
+"#;
+        let go = beside_a_write("host_bind AFull Closed Int (opens n) (λ_. host_pure AFull Int n)");
+        let expected = [("none,body,", 3), ("body,", 4), ("many,", 5), ("many,", 6)];
+        ends(&format!("{opens}\n{go}"), expected);
+    }
+
+    /// Control: the same steps, with the binds nested to the right.
+    #[test]
+    fn a_bracket_in_the_middle_of_an_arm() {
+        let few = format!(
+            "host_bind AFull Int Int ({PLAIN})
+        (λ_. host_bind AFull Closed Int ({QUIET}) (λ_. host_pure AFull Int n))"
+        );
+        ends(
+            &beside_a_write(&few),
+            [("", 3), ("", 4), ("many,", 5), ("many,", 6)],
+        );
+    }
 }
