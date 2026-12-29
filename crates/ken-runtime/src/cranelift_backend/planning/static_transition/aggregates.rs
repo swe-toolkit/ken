@@ -4031,6 +4031,12 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
                 ],
             },
         ]));
+    /// The `BufferThaw` success value: the span of what was copied. The host answers
+    /// `Unit`, and the span is that of the request it admitted.
+    const THAWED_SPAN: SynthesizedAggregateNode = N::Fixed {
+        role: R::PrivateBufferSpan,
+        children: &[N::SiteOperand(0), N::native_int(), N::bounded_nat()],
+    };
     const WROTE: SynthesizedAggregateNode = N::Fixed {
         role: R::Wrote,
         children: &[TRANSFER_COUNT],
@@ -4411,8 +4417,10 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::EventCounterAdd => (RESOURCE_SURFACE, NONBLOCKING_UNIT),
         Op::EventCounterTake | Op::MonotonicTimerTake => (RESOURCE_SURFACE, NONBLOCKING_U64),
         Op::MonotonicTimerArm | Op::MonotonicTimerDisarm => (RESOURCE_SURFACE, UNIT),
-        Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessRearm
-        | Op::BufferThaw => (RESOURCE_SURFACE, UNIT),
+        Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessRearm => {
+            (RESOURCE_SURFACE, UNIT)
+        }
+        Op::BufferThaw => (RESOURCE_SURFACE, THAWED_SPAN),
         Op::ReadinessWait => (RESOURCE_SURFACE, READINESS_OUTCOME),
         Op::NetAcceptNonblocking => (RESOURCE_SURFACE, NONBLOCKING_RESOURCE),
         Op::NetReceiveNonblocking => (RESOURCE_SURFACE, NONBLOCKING_READ_PROGRESS),
