@@ -1,0 +1,976 @@
+# What GNU id 9.7 gave with LC_ALL=C. After `$` stands the command line. Before `id` stand
+# what is unlike the usual surroundings:
+#   as=U,E,G,F,...      the process: the real and the effective user, the real and the
+#                       effective group, and its further groups; without it these are
+#                       1000,1000,1000,1000,1000,27,998
+#   broken=u            every look-up of a user fails, and `broken=g` those of groups
+#   stdout=full         standard output refuses every write
+#   POSIXLY_CORRECT=1   this variable is set
+# The accounts are those of `accounts.c`, for GNU as for this test. Below the command line
+# come the output after `out`, the lines on stderr after `!`, and the exit code.
+# Escapes: \n, \t, \0, \s for a space, \\, \xHH; "" is an empty argument.
+== process
+$ id
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker)\n
+exit 0
+$ id -a
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker)\n
+exit 0
+$ id -u
+out 1000\n
+exit 0
+$ id -g
+out 1000\n
+exit 0
+$ id -G
+out 1000 27 998\n
+exit 0
+$ id -un
+out ann\n
+exit 0
+$ id -gn
+out ann\n
+exit 0
+$ id -Gn
+out ann sudo docker\n
+exit 0
+$ id -ur
+out 1000\n
+exit 0
+$ id -gr
+out 1000\n
+exit 0
+$ id -Gr
+out 1000 27 998\n
+exit 0
+$ id -unr
+out ann\n
+exit 0
+$ id -gnr
+out ann\n
+exit 0
+$ id -Gnr
+out ann sudo docker\n
+exit 0
+$ id -zu
+out 1000\0
+exit 0
+$ id -zg
+out 1000\0
+exit 0
+$ id -zG
+out 1000\027\0998\0
+exit 0
+$ id -znu
+out ann\0
+exit 0
+$ id -zGn
+out ann\0sudo\0docker\0
+exit 0
+$ id -zGG
+out 1000\027\0998\0
+exit 0
+$ id -uu
+out 1000\n
+exit 0
+$ id -ruu
+out 1000\n
+exit 0
+$ id -au
+out 1000\n
+exit 0
+$ id -u -z -n -r
+out ann\0
+exit 0
+$ as=1000,0,1000,27,1000,998 id
+out uid=1000(ann) gid=1000(ann) euid=0(root) egid=27(sudo) groups=27(sudo),1000(ann),998(docker)\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -u
+out 0\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -g
+out 27\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -G
+out 1000 27 998\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -ur
+out 1000\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -gr
+out 1000\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -Gr
+out 1000 27 998\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -un
+out root\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -gn
+out sudo\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -Gn
+out ann sudo docker\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -unr
+out ann\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -gnr
+out ann\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id -zG
+out 1000\027\0998\0
+exit 0
+$ as=1000,0,1000,1000,27 id
+out uid=1000(ann) gid=1000(ann) euid=0(root) groups=1000(ann),27(sudo)\n
+exit 0
+$ as=1000,0,1000,1000,27 id -G
+out 1000 27\n
+exit 0
+$ as=1000,1000,1000,27,27 id
+out uid=1000(ann) gid=1000(ann) egid=27(sudo) groups=27(sudo)\n
+exit 0
+$ as=1000,1000,1000,27,27 id -G
+out 1000 27\n
+exit 0
+$ as=1000,1000,1000,27 id
+out uid=1000(ann) gid=1000(ann) egid=27(sudo) groups=27(sudo)\n
+exit 0
+$ as=1000,1000,1000,27 id -G
+out 1000 27\n
+exit 0
+$ as=0,0,0,0 id
+out uid=0(root) gid=0(root) groups=0(root)\n
+exit 0
+$ as=0,0,0,0 id -G
+out 0\n
+exit 0
+$ as=0,0,0,0 id -un
+out root\n
+exit 0
+$ as=0,1000,0,1000 id
+out uid=0(root) gid=0(root) euid=1000(ann) egid=1000(ann) groups=1000(ann)\n
+exit 0
+$ as=1000,1000,1000,1000,27,1000,27,27,998,27,1000 id
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),27(sudo)\n
+exit 0
+$ as=1000,1000,1000,1000,27,1000,27,27,998,27,1000 id -G
+out 1000 27 998 27\n
+exit 0
+$ as=1000,0,1000,27,998,27,998,998,1000,5 id
+out uid=1000(ann) gid=1000(ann) euid=0(root) egid=27(sudo) groups=27(sudo),998(docker),1000(ann),5\n
+exit 0
+$ as=1000,0,1000,27,998,27,998,998,1000,5 id -G
+out 1000 27 998 5\n
+exit 0
+$ as=1,1,5,6,7,5,5,7,7,6,8 id
+out uid=1 gid=5 egid=6 groups=6,7,5,7,8\n
+exit 0
+$ as=1,1,5,6,7,5,5,7,7,6,8 id -G
+out 5 6 7 7 8\n
+exit 0
+$ as=1,1,5,6,7,6,7 id
+out uid=1 gid=5 egid=6 groups=6,7\n
+exit 0
+$ as=1,1,5,6,7,6,7 id -G
+out 5 6 7\n
+exit 0
+== nameless
+$ as=5,5,5,5,5,6 id
+out uid=5 gid=5 groups=5,6\n
+exit 0
+$ as=5,5,5,5,5,6 id -u
+out 5\n
+exit 0
+$ as=5,5,5,5,5,6 id -G
+out 5 6\n
+exit 0
+$ as=4321,4321,5,5,5,6 id -un
+out 4321\n
+! id: cannot find name for user ID 4321
+exit 1
+$ as=5,5,5,5,5,6 id -gn
+out 5\n
+! id: cannot find name for group ID 5
+exit 1
+$ as=5,5,5,5,5,6 id -Gn
+out 5 6\n
+! id: cannot find name for group ID 5
+! id: cannot find name for group ID 6
+exit 1
+$ as=5,5,5,5,27,6,998,7 id -Gn
+out 5 sudo 6 docker 7\n
+! id: cannot find name for group ID 5
+! id: cannot find name for group ID 6
+! id: cannot find name for group ID 7
+exit 1
+$ as=5,5,5,5,27,6,998,7 id -zGn
+out 5\0sudo\06\0docker\07\0
+! id: cannot find name for group ID 5
+! id: cannot find name for group ID 6
+! id: cannot find name for group ID 7
+exit 1
+$ as=5,5,5,5 id -znu
+out 5\0
+! id: cannot find name for user ID 5
+exit 1
+$ as=5,1000,5,1000 id
+out uid=5 gid=5 euid=1000(ann) egid=1000(ann) groups=1000(ann)\n
+exit 0
+$ as=1000,5,1000,5 id
+out uid=1000(ann) gid=1000(ann) euid=5 egid=5 groups=5\n
+exit 0
+$ as=1000,5,1000,5 id -un
+out 5\n
+! id: cannot find name for user ID 5
+exit 1
+$ as=1000,5,1000,5 id -unr
+out ann\n
+exit 0
+$ as=5,1000,5,1000 id -Gn
+out 5 ann\n
+! id: cannot find name for group ID 5
+exit 1
+$ as=6666,6666,6666,6666,6666 id
+out uid=6666 gid=6666 groups=6666\n
+exit 0
+$ as=6666,1000,6666,1000 id
+out uid=6666 gid=6666 euid=1000(ann) egid=1000(ann) groups=1000(ann)\n
+exit 0
+$ as=1000,6666,1000,6666 id
+out uid=1000(ann) gid=1000(ann) euid=6666 egid=6666 groups=6666\n
+exit 0
+$ broken=u id
+out uid=1000 gid=1000(ann) groups=1000(ann),27(sudo),998(docker)\n
+exit 0
+$ broken=g id
+out uid=1000(ann) gid=1000 groups=1000,27,998\n
+exit 0
+$ broken=u id -Gn
+out ann sudo docker\n
+exit 0
+$ broken=u id -u
+out 1000\n
+exit 0
+$ broken=g id -un
+out ann\n
+exit 0
+== users
+$ id root
+out uid=0(root) gid=0(root) groups=0(root)\n
+exit 0
+$ id -u root
+out 0\n
+exit 0
+$ id -un root
+out root\n
+exit 0
+$ id -g root
+out 0\n
+exit 0
+$ id -G root
+out 0\n
+exit 0
+$ id -Gn root
+out root\n
+exit 0
+$ id -ur root
+out 0\n
+exit 0
+$ id -zu root ann
+out 0\01000\0
+exit 0
+$ id -zg root ann
+out 0\01000\0
+exit 0
+$ id -zG root ann
+out 0\0\01000\027\0998\0100\0\0
+exit 0
+$ id -zGn root ann
+out root\0\0ann\0sudo\0docker\0users\0\0
+exit 0
+$ id -zG ann
+out 1000\027\0998\0100\0
+exit 0
+$ id -zGG ann
+out 1000\027\0998\0100\0
+exit 0
+$ id -zGn ann bob
+out ann\0sudo\0docker\0users\0\0users\05555\0sudo\0\0
+! id: cannot find name for group ID 5555
+exit 1
+$ id -G root ann
+out 0\n1000 27 998 100\n
+exit 0
+$ id root ann
+out uid=0(root) gid=0(root) groups=0(root)\nuid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+exit 0
+$ id root nosuch ann
+out uid=0(root) gid=0(root) groups=0(root)\nuid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+! id: 'nosuch': no such user
+exit 1
+$ id nosuch
+! id: 'nosuch': no such user
+exit 1
+$ id -u nosuch
+! id: 'nosuch': no such user
+exit 1
+$ id -G nosuch root
+out 0\n
+! id: 'nosuch': no such user
+exit 1
+$ id -zG ann nosuch
+out 1000\027\0998\0100\0\0
+! id: 'nosuch': no such user
+exit 1
+$ id -zG nosuch ann
+out 1000\027\0998\0100\0\0
+! id: 'nosuch': no such user
+exit 1
+$ id -zG nosuch
+! id: 'nosuch': no such user
+exit 1
+$ id -zu nosuch ann
+out 1000\0
+! id: 'nosuch': no such user
+exit 1
+$ id -u root root
+out 0\n0\n
+exit 0
+$ id ann ann
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\nuid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+exit 0
+$ id root -u
+out 0\n
+exit 0
+$ id -un 0
+out root\n
+exit 0
+$ id -- root
+out uid=0(root) gid=0(root) groups=0(root)\n
+exit 0
+$ id bob
+out uid=1001(bob) gid=100(users) groups=100(users),5555,27(sudo)\n
+exit 0
+$ id -g bob
+out 100\n
+exit 0
+$ id -G bob
+out 100 5555 27\n
+exit 0
+$ id -Gn bob
+out users 5555 sudo\n
+! id: cannot find name for group ID 5555
+exit 1
+$ id -gn cyd
+out 4999\n
+! id: cannot find name for group ID 4999
+exit 1
+$ id -Gn cyd bob ann
+out 4999\nusers 5555 sudo\nann sudo docker users\n
+! id: cannot find name for group ID 4999
+! id: cannot find name for group ID 5555
+exit 1
+$ id -zGn bob
+out users\05555\0sudo\0
+! id: cannot find name for group ID 5555
+exit 1
+$ id cyd
+out uid=1002(cyd) gid=4999 groups=4999\n
+exit 0
+$ id -G cyd
+out 4999\n
+exit 0
+$ id toor
+out uid=0(root) gid=27(sudo) groups=27(sudo),998(docker)\n
+exit 0
+$ id -u toor
+out 0\n
+exit 0
+$ id -un toor
+out root\n
+exit 0
+$ id -g toor
+out 27\n
+exit 0
+$ id -G toor
+out 27 998\n
+exit 0
+$ id twice
+out uid=3005(twice) gid=100(users) groups=100(users),998(docker),100(users),998(docker),998(docker),27(sudo),27(sudo)\n
+exit 0
+$ id -G twice
+out 100 998 998 998 27 27\n
+exit 0
+$ id -Gn twice
+out users docker docker docker sudo sudo\n
+exit 0
+$ id -Gr twice
+out 100 998 998 998 27 27\n
+exit 0
+$ id Eve
+out uid=3003(eve) gid=100(users) groups=100(users)\n
+exit 0
+$ id -un Eve
+out eve\n
+exit 0
+$ id eve
+out uid=3003(eve) gid=100(users) groups=100(users)\n
+exit 0
+$ id last
+out uid=4294967295(last) gid=4294967295(last) groups=4294967295(last)\n
+exit 0
+$ id -u last
+out 4294967295\n
+exit 0
+$ id -G last
+out 4294967295\n
+exit 0
+$ id o'neil\s\xff\n
+out uid=3004(o'neil \xff\n) gid=3004(o'neil \xff\n) groups=3004(o'neil \xff\n)\n
+exit 0
+$ id -un o'neil\s\xff\n
+out o'neil \xff\n\n
+exit 0
+$ id -zGn o'neil\s\xff\n
+out o'neil \xff\n\0
+exit 0
+$ id O'Neil\s\xff\n
+! id: 'O\\'Neil \\377\\n': no such user
+exit 1
+$ id a\\b
+! id: 'a\\\\b': no such user
+exit 1
+$ id many
+out uid=3006(many) gid=100(users) groups=100(users),8999,8998,8997,8996,8995,8994,8993,8992,8991,8990,8989,8988,8987,8986,8985,8984,8983,8982,8981,8980,8979,8978,8977,8976,8975,8974,8973,8972,8971,8970,8969,8968,8967,8966,8965,8964,8963,8962,8961,8960,8959,8958,8957,8956,8955,8954,8953,8952,8951,8950,8949,8948,8947,8946,8945,8944,8943,8942,8941,8940,8939,8938,8937,8936,8935,8934,8933,8932,8931,8930,8929,8928,8927,8926,8925,8924,8923,8922,8921,8920,8919,8918,8917,8916,8915,8914,8913,8912,8911,8910,8909,8908,8907,8906,8905,8904,8903,8902,8901,8900\n
+exit 0
+$ id -G many
+out 100 8999 8998 8997 8996 8995 8994 8993 8992 8991 8990 8989 8988 8987 8986 8985 8984 8983 8982 8981 8980 8979 8978 8977 8976 8975 8974 8973 8972 8971 8970 8969 8968 8967 8966 8965 8964 8963 8962 8961 8960 8959 8958 8957 8956 8955 8954 8953 8952 8951 8950 8949 8948 8947 8946 8945 8944 8943 8942 8941 8940 8939 8938 8937 8936 8935 8934 8933 8932 8931 8930 8929 8928 8927 8926 8925 8924 8923 8922 8921 8920 8919 8918 8917 8916 8915 8914 8913 8912 8911 8910 8909 8908 8907 8906 8905 8904 8903 8902 8901 8900\n
+exit 0
+$ id -zG many many
+out 100\08999\08998\08997\08996\08995\08994\08993\08992\08991\08990\08989\08988\08987\08986\08985\08984\08983\08982\08981\08980\08979\08978\08977\08976\08975\08974\08973\08972\08971\08970\08969\08968\08967\08966\08965\08964\08963\08962\08961\08960\08959\08958\08957\08956\08955\08954\08953\08952\08951\08950\08949\08948\08947\08946\08945\08944\08943\08942\08941\08940\08939\08938\08937\08936\08935\08934\08933\08932\08931\08930\08929\08928\08927\08926\08925\08924\08923\08922\08921\08920\08919\08918\08917\08916\08915\08914\08913\08912\08911\08910\08909\08908\08907\08906\08905\08904\08903\08902\08901\08900\0\0100\08999\08998\08997\08996\08995\08994\08993\08992\08991\08990\08989\08988\08987\08986\08985\08984\08983\08982\08981\08980\08979\08978\08977\08976\08975\08974\08973\08972\08971\08970\08969\08968\08967\08966\08965\08964\08963\08962\08961\08960\08959\08958\08957\08956\08955\08954\08953\08952\08951\08950\08949\08948\08947\08946\08945\08944\08943\08942\08941\08940\08939\08938\08937\08936\08935\08934\08933\08932\08931\08930\08929\08928\08927\08926\08925\08924\08923\08922\08921\08920\08919\08918\08917\08916\08915\08914\08913\08912\08911\08910\08909\08908\08907\08906\08905\08904\08903\08902\08901\08900\0\0
+exit 0
+$ as=5,6,7,8,9 id ann
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+exit 0
+$ as=5,6,7,8,9 id -u ann
+out 1000\n
+exit 0
+$ as=5,6,7,8,9 id -gr ann
+out 1000\n
+exit 0
+$ as=5,6,7,8,9 id -G ann
+out 1000 27 998 100\n
+exit 0
+== numbers
+$ id 0
+out uid=0(root) gid=0(root) groups=0(root)\n
+exit 0
+$ id +0
+out uid=0(root) gid=0(root) groups=0(root)\n
+exit 0
+$ id -u +0
+out 0\n
+exit 0
+$ id -u 0
+out 0\n
+exit 0
+$ id 1000
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+exit 0
+$ id -u 1000
+out 1000\n
+exit 0
+$ id +1000
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+exit 0
+$ id 2007
+out uid=3000(2007) gid=100(users) groups=100(users),998(docker)\n
+exit 0
+$ id +2007
+out uid=2007(dee) gid=100(users) groups=100(users)\n
+exit 0
+$ id \s2007
+out uid=2007(dee) gid=100(users) groups=100(users)\n
+exit 0
+$ id 02007
+out uid=2007(dee) gid=100(users) groups=100(users)\n
+exit 0
+$ id -G 2007 +2007
+out 100 998\n100\n
+exit 0
+$ id 3000
+out uid=3000(2007) gid=100(users) groups=100(users),998(docker)\n
+exit 0
+$ id 3001
+out uid=3001(+2007) gid=100(users) groups=100(users)\n
+exit 0
+$ id 12345
+! id: '12345': no such user
+exit 1
+$ id +12345
+! id: '+12345': no such user
+exit 1
+$ id 007
+! id: '007': no such user
+exit 1
+$ id +007
+! id: '+007': no such user
+exit 1
+$ id \s0
+out uid=0(root) gid=0(root) groups=0(root)\n
+exit 0
+$ id 0\s
+! id: '0 ': no such user
+exit 1
+$ id \t0
+out uid=0(root) gid=0(root) groups=0(root)\n
+exit 0
+$ id \n0
+out uid=0(root) gid=0(root) groups=0(root)\n
+exit 0
+$ id \x0b\x0c\x0d0
+out uid=0(root) gid=0(root) groups=0(root)\n
+exit 0
+$ id \x080
+! id: '\\b0': no such user
+exit 1
+$ id \x0e0
+! id: '\\0160': no such user
+exit 1
+$ id \xa00
+! id: '\\2400': no such user
+exit 1
+$ id \s+0
+out uid=0(root) gid=0(root) groups=0(root)\n
+exit 0
+$ id +\s0
+! id: '+ 0': no such user
+exit 1
+$ id \s\s+1000
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+exit 0
+$ id ++0
+! id: '++0': no such user
+exit 1
+$ id +-0
+! id: '+-0': no such user
+exit 1
+$ id -- -0
+! id: '-0': no such user
+exit 1
+$ id -- -1
+out uid=3002(-1) gid=100(users) groups=100(users)\n
+exit 0
+$ id -u -- -1
+out 3002\n
+exit 0
+$ id -- -5
+! id: '-5': no such user
+exit 1
+$ id -- \s-1
+! id: ' -1': no such user
+exit 1
+$ id -- -99999999999999999999999
+! id: '-99999999999999999999999': no such user
+exit 1
+$ id +
+! id: '+': no such user
+exit 1
+$ id -u +
+! id: '+': no such user
+exit 1
+$ id \s
+! id: ' ': no such user
+exit 1
+$ id -
+! id: '-': no such user
+exit 1
+$ id ann -
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+! id: '-': no such user
+exit 1
+$ id \sann
+! id: ' ann': no such user
+exit 1
+$ id ann\s
+! id: 'ann ': no such user
+exit 1
+$ id ANN
+! id: 'ANN': no such user
+exit 1
+$ id 0x0
+! id: '0x0': no such user
+exit 1
+$ id 1k
+! id: '1k': no such user
+exit 1
+$ id 1000x
+! id: '1000x': no such user
+exit 1
+$ id 1e3
+! id: '1e3': no such user
+exit 1
+$ id 1.0
+! id: '1.0': no such user
+exit 1
+$ id 4294967294
+! id: '4294967294': no such user
+exit 1
+$ id 4294967295
+! id: '4294967295': no such user
+exit 1
+$ id +4294967295
+! id: '+4294967295': no such user
+exit 1
+$ id 4294967296
+! id: '4294967296': no such user
+exit 1
+$ id 4294968296
+! id: '4294968296': no such user
+exit 1
+$ id 99999999999
+! id: '99999999999': no such user
+exit 1
+$ id 18446744073709551615
+! id: '18446744073709551615': no such user
+exit 1
+$ id 18446744073709551616
+! id: '18446744073709551616': no such user: Numerical result out of range
+exit 1
+$ id +18446744073709551616
+! id: '+18446744073709551616': no such user: Numerical result out of range
+exit 1
+$ id 18446744073709552616
+! id: '18446744073709552616': no such user: Numerical result out of range
+exit 1
+$ id \s99999999999999999999999x
+! id: ' 99999999999999999999999x': no such user: Numerical result out of range
+exit 1
+$ id 1844674407370955161x
+! id: '1844674407370955161x': no such user
+exit 1
+$ id ""
+! id: '': no such user: No such file or directory
+exit 1
+$ id -u ""
+! id: '': no such user: No such file or directory
+exit 1
+$ id "" ann
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+! id: '': no such user: No such file or directory
+exit 1
+== options
+$ id -n
+! id: printing only names or real IDs requires -u, -g, or -G
+exit 1
+$ id -r
+! id: printing only names or real IDs requires -u, -g, or -G
+exit 1
+$ id -nr
+! id: printing only names or real IDs requires -u, -g, or -G
+exit 1
+$ id -ug
+! id: cannot print "only" of more than one choice
+exit 1
+$ id -uG
+! id: cannot print "only" of more than one choice
+exit 1
+$ id -gG
+! id: cannot print "only" of more than one choice
+exit 1
+$ id -ugG
+! id: cannot print "only" of more than one choice
+exit 1
+$ id -ugu
+! id: cannot print "only" of more than one choice
+exit 1
+$ id -z
+! id: option --zero not permitted in default format
+exit 1
+$ id -zn
+! id: printing only names or real IDs requires -u, -g, or -G
+exit 1
+$ id -zr
+! id: printing only names or real IDs requires -u, -g, or -G
+exit 1
+$ id -ugn
+! id: cannot print "only" of more than one choice
+exit 1
+$ id -ugz
+! id: cannot print "only" of more than one choice
+exit 1
+$ id -ugnz
+! id: cannot print "only" of more than one choice
+exit 1
+$ id -Z
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id -uZ
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id -nZ
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id -zZ
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id -aZ
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id -ugZ
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id -Zx
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id -Z root
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id -zn root
+! id: printing only names or real IDs requires -u, -g, or -G
+exit 1
+$ id -z root
+! id: option --zero not permitted in default format
+exit 1
+$ id nosuch -z
+! id: option --zero not permitted in default format
+exit 1
+$ id nosuch -n
+! id: printing only names or real IDs requires -u, -g, or -G
+exit 1
+$ id nosuch -ug
+! id: cannot print "only" of more than one choice
+exit 1
+$ id -x
+! id: invalid option -- 'x'
+! Try 'id --help' for more information.
+exit 1
+$ id -ux
+! id: invalid option -- 'x'
+! Try 'id --help' for more information.
+exit 1
+$ id -xZ
+! id: invalid option -- 'x'
+! Try 'id --help' for more information.
+exit 1
+$ id -x --help
+! id: invalid option -- 'x'
+! Try 'id --help' for more information.
+exit 1
+$ id ann -x
+! id: invalid option -- 'x'
+! Try 'id --help' for more information.
+exit 1
+$ id -u=3
+! id: invalid option -- '='
+! Try 'id --help' for more information.
+exit 1
+$ id -\xff
+! id: invalid option -- '\xff'
+! Try 'id --help' for more information.
+exit 1
+$ id -u -
+! id: '-': no such user
+exit 1
+$ id -aaa
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker)\n
+exit 0
+$ id -an
+! id: printing only names or real IDs requires -u, -g, or -G
+exit 1
+$ id -az
+! id: option --zero not permitted in default format
+exit 1
+$ id ann -- -u
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+! id: '-u': no such user
+exit 1
+$ id -u -- ann -g
+out 1000\n
+! id: '-g': no such user
+exit 1
+$ POSIXLY_CORRECT=1 id
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker)\n
+exit 0
+$ POSIXLY_CORRECT=1 id ann -u
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+! id: '-u': no such user
+exit 1
+$ POSIXLY_CORRECT=1 id -u ann -g
+out 1000\n
+! id: '-g': no such user
+exit 1
+$ POSIXLY_CORRECT=1 id -u -- ann -g
+out 1000\n
+! id: '-g': no such user
+exit 1
+$ POSIXLY_CORRECT= id ann -u
+out uid=1000(ann) gid=1000(ann) groups=1000(ann),27(sudo),998(docker),100(users)\n
+! id: '-u': no such user
+exit 1
+== long
+$ id --user
+out 1000\n
+exit 0
+$ id --user --name
+out ann\n
+exit 0
+$ id --groups --name
+out ann sudo docker\n
+exit 0
+$ id --group --real
+out 1000\n
+exit 0
+$ id --group
+out 1000\n
+exit 0
+$ id --groups
+out 1000 27 998\n
+exit 0
+$ id --name --real --user
+out ann\n
+exit 0
+$ id --us
+out 1000\n
+exit 0
+$ id --u
+out 1000\n
+exit 0
+$ id --g
+! id: option '--g' is ambiguous; possibilities: '--group' '--groups'
+! Try 'id --help' for more information.
+exit 1
+$ id --gr
+! id: option '--gr' is ambiguous; possibilities: '--group' '--groups'
+! Try 'id --help' for more information.
+exit 1
+$ id --group=
+! id: option '--group' doesn't allow an argument
+! Try 'id --help' for more information.
+exit 1
+$ id --groups=3
+! id: option '--groups' doesn't allow an argument
+! Try 'id --help' for more information.
+exit 1
+$ id --groupsx
+! id: unrecognized option '--groupsx'
+! Try 'id --help' for more information.
+exit 1
+$ id --n
+! id: printing only names or real IDs requires -u, -g, or -G
+exit 1
+$ id --r --u
+out 1000\n
+exit 0
+$ id --z
+! id: option --zero not permitted in default format
+exit 1
+$ id --zero
+! id: option --zero not permitted in default format
+exit 1
+$ id --user --zero
+out 1000\0
+exit 0
+$ id --context
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id --c
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id --context=x
+! id: option '--context' doesn't allow an argument
+! Try 'id --help' for more information.
+exit 1
+$ id --context -u
+! id: --context (-Z) works only on an SELinux-enabled kernel
+exit 1
+$ id --bogus
+! id: unrecognized option '--bogus'
+! Try 'id --help' for more information.
+exit 1
+$ id --user=3
+! id: option '--user' doesn't allow an argument
+! Try 'id --help' for more information.
+exit 1
+$ id --nam=e
+! id: option '--name' doesn't allow an argument
+! Try 'id --help' for more information.
+exit 1
+$ id --=x
+! id: option '--=x' is ambiguous; possibilities: '--context' '--group' '--groups' '--name' '--real' '--user' '--zero' '--help' '--version'
+! Try 'id --help' for more information.
+exit 1
+$ id --h=x
+! id: option '--help' doesn't allow an argument
+! Try 'id --help' for more information.
+exit 1
+$ id --vers=x
+! id: option '--version' doesn't allow an argument
+! Try 'id --help' for more information.
+exit 1
+$ id ann --user
+out 1000\n
+exit 0
+$ id -- --user
+! id: '--user': no such user
+exit 1
+$ id -a --all
+! id: unrecognized option '--all'
+! Try 'id --help' for more information.
+exit 1
+$ as=1000,0,1000,27,1000,998 id --user --real
+out 1000\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id --group
+out 27\n
+exit 0
+$ as=1000,0,1000,27,1000,998 id --group --real --name
+out ann\n
+exit 0
+== streams
+$ stdout=full id
+! id: write error: No space left on device
+exit 1
+$ stdout=full id -u
+! id: write error: No space left on device
+exit 1
+$ stdout=full id ann bob
+! id: write error: No space left on device
+exit 1
+$ stdout=full id ann nosuch bob
+! id: 'nosuch': no such user
+! id: write error: No space left on device
+exit 1
+$ stdout=full id ann nosuch
+! id: 'nosuch': no such user
+! id: write error
+exit 1
+$ stdout=full id nosuch ann
+! id: 'nosuch': no such user
+! id: write error: No space left on device
+exit 1
+$ stdout=full id nosuch
+! id: 'nosuch': no such user
+exit 1
+$ stdout=full id -Gn bob
+! id: cannot find name for group ID 5555
+! id: write error: No space left on device
+exit 1
+$ stdout=full id -Gn cyd bob ann
+! id: cannot find name for group ID 4999
+! id: cannot find name for group ID 5555
+! id: write error: No space left on device
+exit 1
+$ stdout=full id -Gn cyd ann nosuch
+! id: cannot find name for group ID 4999
+! id: 'nosuch': no such user
+! id: write error
+exit 1
+$ stdout=full id --version
+! id: write error: No space left on device
+exit 1
+$ stdout=full id -x
+! id: invalid option -- 'x'
+! Try 'id --help' for more information.
+exit 1
