@@ -128,8 +128,8 @@ For `companion_hash`, concatenate these fields in order:
 5. The type table: `u64be` of the entry count, then the entries in
    ascending UTF-8 order of public name, and entries of one name in the byte
    order of their symbol encodings. Each entry is `enc(public name)`
-   followed by the canonical saved symbol of a data type, constructor, or
-   non-class type definition.
+   followed by the canonical saved symbol of the declaration it names
+   under §2.3.
 6. The field table, directly after the type table: `u64be` of the entry
    count, then entries in strictly ascending byte order of their canonical
    saved-symbol encodings. Each entry is that symbol encoding, `u64be` of
@@ -148,8 +148,8 @@ For `companion_hash`, concatenate these fields in order:
     uses the empty-map encoding. Values are not interpreted in validation,
     but their canonical bytes participate in the envelope digest.
 
-A declaration entry has the key (saved symbol, kind). The only recognized
-kind is `effects`. Its content, in order, is:
+A declaration entry has the key (saved symbol, kind). The recognized
+kinds are `effects` and `module`. The content of `effects`, in order, is:
 
 1. The declaration's own effect row: a `u64be` label count, then `enc` of
    each label in strictly ascending UTF-8 byte order.
@@ -159,19 +159,24 @@ kind is `effects`. Its content, in order, is:
    and `u64be(0)` or `u64be(1)` for each position in order. Here `1` charges
    that argument's row and `0` does not.
 
-Refuse an unknown kind, invalid encoding, or octets left over in a content
-at §6 step 1. The producer refuses any row it must record that contains a
-row variable. An `effects` entry is mandatory for each declaration in the
-population of §2.3, even with two empty rows. Future extensions add
-recognized kinds rather than another version for each kind. An absent entry
-of such a kind means the declaration has no metadata of that kind; it does
-not make an unknown kind admissible today.
+The content of `module` is `enc(path)`, where `path` is the full dotted
+import path of the declaring file module (§2.3). The companion version
+remains 6: the table can gain kinds without changing its version. A
+reader that does not recognize `module` refuses it at §6 step 1, as it
+does any unknown kind. Invalid encoding or octets left over in the
+content of either kind are also step-1 refusals.
+
+The producer refuses any row it must record that contains a row variable.
+An `effects` entry is mandatory for each declaration in its population
+in §2.3, even with two empty rows. The `module` population is separate.
+Absence of an entry does not supply metadata of that kind.
 
 Each export symbol and each export public name occurs at most once across
 both export tables. Duplicate keys or symbols in the other collections
 are invalid, except that distinct declaration-table kinds can use the same
-symbol. The type table is encoded in public-name order even before checking
-its names and bindings at §6 step 4. Canonical ordering is not evidence
+symbol and distinct public names can point to the same prelude symbol.
+The type table is encoded in public-name order even before checking its
+names and bindings at §6 step 4. Canonical ordering is not evidence
 that a field's value is correct. Verify the supplied envelope fingerprint
 and perform the independent checks in §6.
 
@@ -200,6 +205,17 @@ come from the re-admitted declaration, not from a second description in
 the companion.
 A private type can still cross the boundary without a public name.
 
+The type table also lists each public name the library module exposes
+whose saved symbol belongs to the prelude, including types, constructors,
+and functions. These names need not be reached or requested as exports.
+They point to the consumer's own prelude declarations (§6 step 4). They
+are not exports and have no saved-export files or native names of their
+own. If the request names a passed-on prelude binding such as `readAt` in
+`--library` together with an actual export, the producer accepts the
+request and notes that every program already has the prelude binding.
+A function passed on from another catalog module is still refused as an
+export; the program imports it from that module.
+
 The producer reports every public type name it leaves out, including an
 unreached public data type or a class. It writes one line per omitted
 name and the reason to standard error and returns the omitted names in
@@ -222,6 +238,15 @@ they also have a type- or field-table entry. A declaration that qualifies
 by both routes still has one entry. Producer and consumer derive this same
 set before checking the entries (§6 step 4).
 
+The producer writes a `module` entry for each non-prelude declaration
+reached under the same type-reach rule that a file module declares. The
+path names the declaring module, not a module that merely imports it.
+Generated support families follow their host family's module. An export
+has such an entry only if an export type reaches it as well. This also
+applies to the library's own declarations if the library is itself built
+from a catalog module. An inline module is not a file module; the shape
+of its saved symbol is not evidence of file-module origin.
+
 The consumer publishes the type table's names as for a source import.
 It registers each export's own and carried rows under both the imported
 name and checked identity. For reached declarations it registers carried
@@ -231,14 +256,25 @@ consumer cannot name. Type and constructor names need no fixity.
 Diagnostics use the source names of constructors by re-admitted identity,
 even when a constructor is not exported. Those names do not introduce
 import bindings or change stable symbols or the consumer's package
-identity. The prelude is already available and contributes no entries to
-the type table.
+identity. Names pointing to the prelude keep its existing identity.
 
-A declaration from a catalog module used by a library is the library's
-own declaration. Another library or the consumer using the same catalog
-module does not thereby share its type. Until separately compiled
-libraries may use other libraries, only prelude types are shared by
-independently compiled packages in this way.
+A declaration with a `module` entry can share an existing checked
+identity from the program's corresponding file module or an earlier
+library's `module` entry. Both declarations must have the same saved
+symbols, including constructor symbols, the same canonical declaration
+octets throughout their reached closure, and the same ordered record
+field names and effect metadata where applicable. The consumer checks
+these conditions in §6 steps 3 and 4. It uses the existing identity
+without admitting a second declaration. If the consumer does not yet
+have it, the first library to supply it admits it and makes it available
+for later libraries. When a library passes on a reused type, its public
+binding points to the existing global name; it does not introduce a new
+canonical spelling or register the record or constructors again.
+
+A catalog declaration reached only from an export's body is not shared
+on that account. A library's own source types outside the file-module
+rule, including its inline modules, remain distinct even if the program
+has a type with the same spelling and content.
 
 ## 3. Export identity and native name
 
@@ -321,15 +357,22 @@ stores or compares it, rather than using it as a local table position.
 For a constructor, concatenate:
 
 1. `enc("KenConstructorIdentity")`, `u64be(0)`.
-2. For a prelude family, `enc("prelude")`. For any other family,
+2. For a prelude family, `enc("prelude")`. For a family declared by a
+   file module, `enc("module")`, without a package identity. Otherwise,
    `enc("source")` followed by the declaring package's `package_identity`
    in canonical symbol encoding (§2.2).
 3. The constructor's saved symbol in the canonical encoding of 46 §1.3.
 
+An imported non-prelude family with a `module` entry uses the module
+case. Without one, the consumer uses the source case with the provider's
+`package_identity` from the companion, not its own identity or local
+import spelling. For a catalog family without an entry, no value of
+that family crosses the library boundary.
+
 For a record field, concatenate `enc("KenFieldIdentity")`, `u64be(0)`, and
-`enc(label)`. A pair uses `first` and `second` as its labels. A consumer
-uses the provider's `package_identity` from the companion for an imported
-family, not the consumer's own identity or its local import spelling.
+`enc(label)`. A pair uses `first` and `second` as its labels. The constructor
+rule raises the runtime-support ABI's `LIBRARY_ABI_PROTOCOL` from 1 to 2.
+The callable value forms of §4 and the heap layout are unchanged.
 
 ## 4. Callable shapes and carrier layout
 
@@ -502,13 +545,26 @@ A missing pin, companion, saved export, or archive, and any failed check
 below, refuse before linking. They do not cause source fallback or local
 recompilation of an export in the first table. Compiling an admitted
 second-table export in the consuming program is not a fallback. Apply
-the checks in this order:
+the checks in this order. Run steps 1 and 2 for all supplied libraries
+first to obtain their module paths. Process the remaining steps in the
+order in which the request names the libraries.
+
+Before processing a library at step 3, load every not-yet-loaded file
+module the program reaches through source imports, directly or
+transitively, whose imports do not depend on a library still to be
+processed. Use the ordinary isolated module scope. A module that cannot
+be read is left to the ordinary load to report. If a later source load
+would load a module for which an earlier library already supplied a
+`module` entry, refuse rather than admit two copies. For example, if
+`Some.X` imports library `T` and library `B` was already read, report:
+“Some.X was built into the library B; name the library T, which Some.X
+imports, before B”.
 
 | Step | Check | Refusal class |
 |---|---|---|
 | 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require version 6 and `ken-library-static-v1`. Check the second export table's order and uniqueness across both export tables, the field table's strict symbol order, and the declaration table's keys and content encodings (§2.2). Refuse unknown declaration kinds and trailing octets in entry content. | Invalid companion/profile |
 | 2 | Compare `companion_hash` to the pin | Companion mismatch |
-| 3 | Read every listed export in either table using 46 §1.3 and the digest from the companion, verify its root, and audit the reader's assumption report: an assumption of the consumer's own prelude is reported, any other is refused | Saved-export, root, or trust refusal |
+| 3 | Read every listed export in either table using 46 §1.3 and the digest from the companion, comparing shared declarations as below. Verify its root and audit the reader's assumption report: an assumption of the consumer's own prelude is reported, any other is refused | Saved-export, shared-declaration, root, or trust refusal |
 | 4 | Verify each first-table export's shape from the re-admitted declaration (§4.1), recompute its type strings (§3.1) and compare them, check each second-table declaration as below, and validate the type, field, and declaration tables | Unsupported export shape, shape mismatch, or invalid type, field, or declaration table |
 | 5 | Recompute SHA-256 over the exact archive bytes to be linked and compare to the companion | Archive digest mismatch |
 | 6 | Check target and runtime-support ABI identities and the profile import set, recompute the derived export names, and validate the archive members and their Global and undefined symbol sets | ABI, export binding, or symbol-set refusal |
@@ -527,6 +583,26 @@ At step 3, the expected root of the saved export is the export entry's
 root after re-admission. The consumer uses the checked saved root and its
 closure, not archive bytes or a decoded body view alone.
 
+For sharing at step 3, index the program's already loaded file-module
+identities and the declarations supplied by earlier libraries through
+`module` entries. Include their saved symbols, constructors, generated
+support families, and referenced literals. For a group not yet known in
+this library's reader, reuse the group if each member has a `module`
+entry and an existing declaration from the indicated module with the
+same saved symbol. Otherwise use the normal group-admission rule. The
+existing rule for a group already known to the reader still applies.
+
+For a reused declaration, compare the file's canonical octets with the
+existing declaration encoded using its own names, not names supplied by
+the file. In particular, using the file's constructor names by position
+could hide an exchange of two equally shaped constructors. Check that
+each reference in the reused declaration resolves to the checked identity
+already bound to its saved symbol; an unnamed reference is a disagreement.
+Compare referenced literals by their derived saved symbols, not by their
+local identities. Check groups in dependency order so a differing
+reached declaration is reported by its own name. Reuse does not bypass
+the saved-export digest, closure, or assumption checks.
+
 At step 4, for each entry in the second export table, require a transparent
 re-admitted declaration with no level parameters, a result that is not a
 type, and a checked type that the first-table rules of §4.1 do not admit.
@@ -538,11 +614,15 @@ that states the partition.
 
 Also at step 4, each public name in the type table must occur once and
 differ from every public export name in either export table. Its symbol
-must identify a re-admitted non-prelude data type, constructor of a
-reached data type, or transparent type definition reached under §2.3.
-The producer determines interface visibility and excludes classes; the
-reader recovers neither source visibility nor class registration from the
-saved exports. Checking reachability does not require the provider package.
+must identify a checked non-prelude data type, constructor of a reached
+data type, or transparent type definition reached under §2.3, or identify
+one of the consumer's own prelude declarations under that declaration's
+prelude symbol. Refuse a prelude symbol the consumer does not have or
+whose declaration its prelude withholds from source. Otherwise bind the
+public name to that existing prelude global. For non-prelude names the
+producer determines interface visibility and excludes classes; the reader
+recovers neither from the saved exports. Checking reachability does not
+require the provider package.
 
 Also at step 4, refuse a field-table entry whose symbol is not reached, or
 whose re-admitted declaration does not have a transparent body that is a
@@ -579,6 +659,30 @@ type, including one carried to a call of an export by its argument type,
 need not be found by the body walk. The trust report puts one line per
 library under **Unavailable** (§7.3): “effects that its types carry: as the
 companion states”.
+
+Also at step 4, each `module` entry must name a declaration in the
+non-prelude type reach of §2.3. The path's components must be a proper
+prefix of the saved symbol's components after its package component.
+Every non-prelude declaration reached from a declaration with a `module`
+entry must also have a `module` entry. For each reused declaration compare
+ordered record field names and stated effects (own row, carried row, and
+charged positions) against the record and effect metadata already known
+for its identity. The checked declaration octets do not contain that
+metadata. An absent field-table entry does not agree with known record
+field names.
+
+A disagreement in the reused checked declaration at step 3, or in its
+field names or effects at step 4, names the export and differing
+qualified declaration and says where the existing declaration came from.
+For example: “good: the library was built with another
+Data.Sums.Validation.Validation than this program has”. If the existing
+declaration came from library `A`, say “than the library A has” instead.
+
+If a build with libraries reports `K0004`, add a line for each pair of
+different declarations in the two types that share a last name. Give the
+origin of each, for example: “Token of the library T and Token of this
+program are two types”. Use “of the module Data.X” when the declaration
+comes from that file module.
 
 At step 6, derive the first table's native names from the checked type
 strings and the whole field-table digest. If that table is nonempty, a
@@ -716,10 +820,26 @@ accepted calls with the corresponding single-graph build from source.
 | A list of records, each with a large integer and a text | The list crosses in one boundary word with `word1` zero; the large integer and text are nodes in the caller's activation. |
 | An empty list | Its node has `Nil`'s number and no field. |
 | An instance of a data family with one constructor and no field | It is a node with that constructor's number and no field. |
-| Two libraries each declare a type with the same spelling | The types are distinct and constructor numbering uses their respective package identities. Passing one type where the other is required is a type error. |
+| Two libraries each declare a type with the same spelling in their own source | The types are distinct and constructor numbering uses their respective package identities. Passing one type where the other is required is a type error. |
 | A prelude type | The two sides use the same checked type and constructor identities. Re-admission checks the prelude declaration. |
 | A type has a function field | An otherwise eligible export goes in the second export table. A consumer still refuses such a shape in the first table at step 4. |
 | A `List Bytes` from process input is passed to a library that inspects it | Matching and reading work for the borrowed form as for the copied value. |
+| Library `T` exports `good` on `Validation Int Int` from `Data.Sums.Validation`; program `M` imports that type from the same module | `Valid` and `Invalid` both agree with source; `good (Valid Int Int 7)` gives `7`. |
+| The program reaches `Data.Sums.Validation` only by importing another file module | The result agrees with source as with a direct import. |
+| Linked adapter `A` makes a `Validation` value and linked adapter `B` reads it | Both constructor arms agree with source, with and without the program's own import of the module. |
+| The same two-archive crossing uses `InputChunk` of `Capability.System.IO` | The results agree with source, with and without the program's own import. |
+| The library and program catalogs differ by one constructor of the reached family | Step 3 refuses before link and names the differing declaration. |
+| The two catalogs exchange two equally shaped constructors of the reached family | Step 3 refuses even though the exchanged constructors have the same fields. |
+| The two catalogs exchange two field names of the same reached record without changing its checked declaration octets | Step 4 refuses the field-name disagreement. |
+| The two catalogs differ in a row carried by a reached function field | Step 4 refuses the effect-metadata disagreement. |
+| The two catalogs differ in a function body used only by the export's body, not reached from its type | The build succeeds and each side runs its own version, with distinguishable answers. |
+| Libraries `A` and `B` were built against different declarations of a shared catalog type; the program does not import that module and names `A` first | The second library is refused for the disagreement and the refusal names `A` as the origin of the existing declaration. |
+| `Token` of `T`'s own source and `Token` of the program are used where one type is required | The build reports two types and names their respective origins (§6). |
+| A type in an inline module of `T` has the path and content of a type in a file module the program loads | The types remain different; matching symbols without the `module` kind do not authorize reuse. |
+| Leave out a `module` entry for a declaration reached by another `module` entry; repin the otherwise valid companion | Step 4 refuses the incomplete module reach. |
+| `Some.X` imports library `T` and `B` supplies a `module` entry for a declaration of `Some.X`; name `B` before `T` | Refuse with the advice to name `T` before `B`. That order builds. |
+| The library built from `Capability.System.IO` passes on `readAt`; the program also uses `readAt` as the prelude's own | The build succeeds and reads, using the same checked prelude identity. |
+| The same file-module constructor is compiled into two packages | Its number is identical in both objects, independently of their package identities. |
 
 For the constructor-number control, use a library export that returns the
 second constructor of a three-constructor type. Build that library twice,
