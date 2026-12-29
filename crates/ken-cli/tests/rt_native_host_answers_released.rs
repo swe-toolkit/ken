@@ -568,6 +568,17 @@ impl Built {
         assert_eq!(waited, id, "wait4: {}", std::io::Error::last_os_error());
         assert!(libc::WIFEXITED(status), "{octets} octets: status {status}");
         assert_eq!(libc::WEXITSTATUS(status), 7, "{octets} octets");
+        // The kernel starts a child's peak at that of the memory of the process that
+        // made it, so the number is the program's own only if this process has needed
+        // less. `getrusage` would not do here: it also counts what cargo needed.
+        let own = std::fs::read_to_string("/proc/self/status").unwrap();
+        let own = own.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+        let own = own.and_then(|own| own.trim().strip_suffix(" kB")?.parse().ok());
+        let own: i64 = own.expect("the peak of this process");
+        assert!(
+            own < usage.ru_maxrss,
+            "this process itself used {own} KiB: run the row alone or with --test-threads=1"
+        );
         usize::try_from(usage.ru_maxrss).unwrap() * 1024
     }
 }
