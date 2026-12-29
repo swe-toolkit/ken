@@ -982,7 +982,7 @@ last one:
 ## Authoring findings
 
 - **The tool builds natively, and the build is slow.** `ken native-build` took
-  5 minutes 27 s on a loaded machine, beside another build. The native tool agreed
+  1 minute on a loaded machine, beside another build. The native tool agreed
   with `ken run` in 26 of 26 comparisons: 13 calls, with standard output normal and
   full.
 - **The checking dominates.** A run took 5 s of processor time with an optimized

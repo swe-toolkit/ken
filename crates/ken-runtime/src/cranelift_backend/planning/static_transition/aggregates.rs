@@ -12343,17 +12343,20 @@ fn boundary_bind_continuation_is_authorized(
 /// value returned by the exact emitted owner.
 ///
 /// This is the authorization boundary for `BoundaryClosureEnvironment` records.
-/// It follows result flow through control wrappers and descends only through
-/// value-container fields. A closure merely present in an emitted body is not a
-/// boundary value and receives no record.
+/// It follows result flow through control wrappers, from a variable to the `let`
+/// that binds it, and descends only through value-container fields. A closure
+/// merely present in an emitted body is not a boundary value and receives no
+/// record.
 fn boundary_result_value_contains_closure(
     plan: &StaticTransitionPlan<'_>,
     root: StaticOriginId,
     closure: StaticOriginId,
 ) -> Result<bool, CraneliftBackendError> {
-    let mut pending = vec![root];
+    // With each occurrence, what the binders since the root stand for, the
+    // innermost last: the value of a `let`, or nothing for a field of a match.
+    let mut pending = vec![(root, Vec::<Option<StaticOriginId>>::new())];
     let mut seen = BTreeSet::new();
-    while let Some(origin) = pending.pop() {
+    while let Some((origin, bound)) = pending.pop() {
         if !seen.insert(origin) {
             continue;
         }
@@ -12366,31 +12369,46 @@ fn boundary_result_value_contains_closure(
             | RuntimeExpr::CheckedRecursiveInvocation { .. }
             | RuntimeExpr::CheckedComputationalIHSlots { .. }
             | RuntimeExpr::CheckedComputationalIHInvocation { .. } => {
-                pending.push(child(0)?);
+                pending.push((child(0)?, bound));
             }
-            RuntimeExpr::Let { .. } => pending.push(child(1)?),
+            RuntimeExpr::Let { .. } => {
+                let mut inside = bound;
+                inside.push(Some(child(0)?));
+                pending.push((child(1)?, inside));
+            }
+            RuntimeExpr::Var(index) => {
+                let at = bound.len().checked_sub(1 + *index as usize);
+                if let Some((at, value)) = at.and_then(|at| Some((at, bound[at]?))) {
+                    pending.push((value, bound[..at].to_vec()));
+                }
+            }
             RuntimeExpr::If { .. } => {
-                pending.push(child(1)?);
-                pending.push(child(2)?);
+                pending.push((child(1)?, bound.clone()));
+                pending.push((child(2)?, bound));
             }
             RuntimeExpr::Match { cases, .. } => {
-                for ordinal in 0..cases.len() {
-                    pending.push(child(1 + ordinal)?);
+                for (ordinal, case) in cases.iter().enumerate() {
+                    let mut inside = bound.clone();
+                    inside.resize(bound.len() + case.binders, None);
+                    pending.push((child(1 + ordinal)?, inside));
                 }
             }
             RuntimeExpr::ComputationalMatch { cases, .. } => {
-                for ordinal in 0..cases.len() {
-                    pending.push(child(1 + ordinal)?);
+                for (ordinal, case) in cases.iter().enumerate() {
+                    let binders = case.argument_binders + case.ih_binder_count();
+                    let mut inside = bound.clone();
+                    inside.resize(bound.len() + binders, None);
+                    pending.push((child(1 + ordinal)?, inside));
                 }
             }
             RuntimeExpr::Construct { args, .. } => {
                 for ordinal in 0..args.len() {
-                    pending.push(child(ordinal)?);
+                    pending.push((child(ordinal)?, bound.clone()));
                 }
             }
             RuntimeExpr::Record { fields } => {
                 for ordinal in 0..fields.len() {
-                    pending.push(child(ordinal)?);
+                    pending.push((child(ordinal)?, bound.clone()));
                 }
             }
             RuntimeExpr::LexicalClosure { captures, .. } => {
@@ -12401,11 +12419,10 @@ fn boundary_result_value_contains_closure(
                 // which reads no constructed value's ABI.
                 // The body is code, not a value field. Captures begin at child 1.
                 for ordinal in 0..captures.len() {
-                    pending.push(child(1 + ordinal)?);
+                    pending.push((child(1 + ordinal)?, bound.clone()));
                 }
             }
             RuntimeExpr::Value(_)
-            | RuntimeExpr::Var(_)
             | RuntimeExpr::PrimitiveCall { .. }
             | RuntimeExpr::Project { .. }
             | RuntimeExpr::Closure { .. }

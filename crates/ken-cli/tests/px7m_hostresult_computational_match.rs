@@ -72,21 +72,59 @@ proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
   }
 "#;
 
-fn assert_agreement(
+/// `ERR_PROGRAM` with two arms for `MkFileError`. An arm stops at the choice on
+/// the path, so the bind over it stays data and its producer needs a validated
+/// response owner. In the other programs the choice is performed where it stands.
+/// The arm that runs is the only one with a step after a step.
+const NESTED_PROGRAM: &str = r#"program capabilities FS APartial
+import Capability.Console.Text (flush, print_line, write)
+import Capability.Filesystem.Authority (readFile)
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+proc report (bytes : Bytes) (label : String) : HostIO APartial Unit visits [Console] =
+  host_bind APartial (Result IOError Unit) Unit
+    (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout bytes))
+    (\_. host_bind APartial Unit Unit
+      (host_console APartial Unit (print_line label))
+      (\_. host_bind APartial (Result IOError Unit) Unit
+        (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
+        (\_. host_pure APartial Unit MkUnit)))
+
+proc after_read (read : Result FileError Bytes)
+  : HostIO APartial Unit visits [Console] =
+  match read {
+    Err (MkFileError _ (Some path) _) |-> report path "not-found" ;
+    Err (MkFileError _ None _) |-> host_console APartial Unit (print_line "no-path") ;
+    Ok _ |-> host_pure APartial Unit MkUnit
+  }
+
+proc inner (cap : Cap APartial) : HostIO APartial Unit visits [FS, Console] =
+  host_bind APartial (Result FileError Bytes) Unit
+    (host_fs APartial (Result FileError Bytes)
+      (readFile APartial cap (bytes_encode "missing.bin")))
+    after_read
+
+proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      host_bind APartial Unit ExitCode (inner cap) (\_. host_pure APartial ExitCode ExitCode.Success)
+  }
+"#;
+
+/// The native program does as `ken run` does. Its build takes the route through a
+/// validated response owner, whose Match traps on a Vis.
+fn assert_owner_route(
     source: &str,
     name: &str,
     expected_stdout: &[u8],
     expected_operations: &[ken_runtime::HostOpV1],
 ) {
-    let dir = output_dir(name);
-    let ((output, admissions), match_emissions) =
+    let (((), admissions), match_emissions) =
         ken_runtime::with_selected_pending_match_emissions(|| {
             ken_runtime::with_selected_pending_call_admissions(|| {
-                ken_cli::build_native_program_with_roots(source, ken_cli::SourceFormat::Ken,
-        &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")], name, dir.path(), ken_runtime::boundary_resource_profile::starter_smoke_profile())
+                assert_agreement(source, name, expected_stdout, expected_operations)
             })
         });
-    let output = output.expect("dynamic HostResult producer reaches the linked artifact");
     assert!(admissions.iter().any(|row| matches!(
         row.outcome,
         ken_runtime::SelectedPendingCallOutcomeObservation::ValidatedResponseOwner { .. }
@@ -114,6 +152,18 @@ fn assert_agreement(
          || row.kind == ken_runtime::SelectedPendingMatchEmissionKind::OrdinaryVisBodyLowered
             && row.emission_owner.starts_with("Predeclared("))),
         "the owner and ordinary outcomes must not swap: {match_emissions:#?}");
+}
+
+fn assert_agreement(
+    source: &str,
+    name: &str,
+    expected_stdout: &[u8],
+    expected_operations: &[ken_runtime::HostOpV1],
+) {
+    let dir = output_dir(name);
+    let output = ken_cli::build_native_program_with_roots(source, ken_cli::SourceFormat::Ken,
+        &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")], name, dir.path(), ken_runtime::boundary_resource_profile::starter_smoke_profile());
+    let output = output.expect("dynamic HostResult producer reaches the linked artifact");
     let native = ken_runtime::run_bound_process_effect_observation(
         &output.artifact,
         &ken_runtime::NativeEffectRunOptionsV1 {
@@ -193,11 +243,32 @@ fn dynamic_ok_payload_selects_a_multistep_tree_across_real_executors() {
     );
 }
 
-// This source-only flip changes which outer after_write arm names the observed
-// label; it does not turn the inner Vis into a native owner return. Both
-// executors must report the changed output with the same effect sequence.
+/// Promise class: durable invariant. MEASURED: the answer of the read selects a
+/// tree of three steps through a validated response owner, whose own Match traps on
+/// a Vis while both ordinary copies lower its body; the native run equals the
+/// interpreter's. THE GAP: one of the three arms is run.
+#[test]
+fn a_nested_pattern_selects_a_multistep_tree_through_its_owner() {
+    assert_owner_route(NESTED_PROGRAM, "px7m-nested", b"missing.binnot-found\n", &NESTED_OPERATIONS);
+}
+
+const NESTED_OPERATIONS: [ken_runtime::HostOpV1; 4] = [
+    ken_runtime::HostOpV1::FsReadFile,
+    ken_runtime::HostOpV1::ConsoleWrite,
+    ken_runtime::HostOpV1::ConsoleWrite,
+    ken_runtime::HostOpV1::ConsoleFlush,
+];
+
+// This source-only flip changes which outer arm names the observed label; it
+// does not turn the inner Vis into a native owner return. Both executors must
+// report the changed output with the same effect sequence.
 #[test]
 fn flipped_outer_arm_label_preserves_the_inner_owner_contract() {
+    let flipped = NESTED_PROGRAM
+        .replace("path \"not-found\"", "path \"flipped-path\"")
+        .replace("print_line \"no-path\"", "print_line \"flipped-no-path\"");
+    assert_ne!(flipped, NESTED_PROGRAM);
+    assert_owner_route(&flipped, "px7m-flipped-nested", b"missing.binflipped-path\n", &NESTED_OPERATIONS);
     let flipped = OK_PROGRAM
         .replace("two_step \"unexpected-error\"", "two_step \"flipped-ok\"")
         .replace("two_step \"ok-payload\"", "two_step \"flipped-err\"");
@@ -230,7 +301,7 @@ fn owner_nonmember_c2_ingress_reaches_inner_vis_trap_natively() {
                     ken_runtime::with_static_response_owner_body_mutation(
                         ken_runtime::StaticResponseOwnerBodyMutation::BypassRetValidationAndReturnVis,
                         || ken_cli::build_native_program_with_roots(
-                            OK_PROGRAM, ken_cli::SourceFormat::Ken,
+                            NESTED_PROGRAM, ken_cli::SourceFormat::Ken,
         &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
                             "px7m-owner-vis-bypass", dir.path(),
                             ken_runtime::boundary_resource_profile::starter_smoke_profile(),
@@ -259,14 +330,14 @@ fn owner_nonmember_c2_ingress_reaches_inner_vis_trap_natively() {
 /// Promise class: durable invariant. The injected Vis is a lawful returned
 /// member; bypassing finished-body verification alone must make the owner
 /// drive the next host effect, not confuse an emitted C2 trap with a reached
-/// one. The distinct fourth Flush is absent from the unmutated run.
+/// one. The second Flush is absent from the unmutated run.
 #[cfg(target_os = "linux")]
 #[test]
 fn owner_vis_verifier_bypass_drives_a_returned_member() {
     let run = |label: &str, mutated: bool| {
         let dir = output_dir(label);
         let build = || ken_cli::build_native_program_with_roots(
-            OK_PROGRAM, ken_cli::SourceFormat::Ken,
+            NESTED_PROGRAM, ken_cli::SourceFormat::Ken,
         &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")], "px7m-owner-loop-member",
             dir.path(), ken_runtime::boundary_resource_profile::starter_smoke_profile(),
         );
@@ -289,17 +360,9 @@ fn owner_vis_verifier_bypass_drives_a_returned_member() {
     let injected = run("px7m-member-injected", true);
     let operations = |observation: &ken_runtime::EffectObservation| observation.effect_trace
         .iter().map(|event| event.operation).collect::<Vec<_>>();
-    assert_eq!(operations(&baseline), [
-        ken_runtime::HostOpV1::ConsoleWrite,
-        ken_runtime::HostOpV1::ConsoleWrite,
-        ken_runtime::HostOpV1::ConsoleFlush,
-    ]);
-    assert_eq!(operations(&injected), [
-        ken_runtime::HostOpV1::ConsoleWrite,
-        ken_runtime::HostOpV1::ConsoleWrite,
-        ken_runtime::HostOpV1::ConsoleFlush,
-        ken_runtime::HostOpV1::ConsoleFlush,
-    ], "the injected member must cause a distinct owner-loop dispatch");
+    assert_eq!(operations(&baseline), NESTED_OPERATIONS);
+    let again = [&NESTED_OPERATIONS[..], &[ken_runtime::HostOpV1::ConsoleFlush]].concat();
+    assert_eq!(operations(&injected), again, "the injected member must cause a distinct owner-loop dispatch");
     assert_eq!(injected.stdout, baseline.stdout);
     assert_eq!(injected.exit_status, baseline.exit_status);
 }
@@ -318,7 +381,7 @@ fn owner_nonmember_refuses_at_the_loop_before_c2() {
                 ken_runtime::with_static_response_owner_body_mutation(
                     ken_runtime::StaticResponseOwnerBodyMutation::BypassRetValidationAndReturnVis,
                     || ken_cli::build_native_program_with_roots(
-                        OK_PROGRAM, ken_cli::SourceFormat::Ken,
+                        NESTED_PROGRAM, ken_cli::SourceFormat::Ken,
         &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
                         "px7m-unknown-member-refusal", dir.path(),
                         ken_runtime::boundary_resource_profile::starter_smoke_profile(),
@@ -397,11 +460,17 @@ fn dynamic_err_payload_selects_a_multistep_tree_across_real_executors() {
 // the remaining rows run in the response-owner regression suites.
 #[test]
 fn dynamic_err_pending_route_accounts_joins_in_both_emissions() {
+    // The text of the first step is a choice, so the operation has a join.
+    let source = NESTED_PROGRAM.replace(
+        "report path",
+        "report (match eq_int (bytes_length path) (0 : Int) { True |-> bytes_encode \"empty\" ; False |-> path })",
+    );
+    assert_ne!(source, NESTED_PROGRAM);
     let dir = output_dir("err-admission");
     let scope = ken_runtime::checked_ih_realization_observation_scope();
     let (result, admissions) = ken_runtime::with_selected_pending_call_admissions(|| {
         ken_cli::build_native_program_with_roots(
-            ERR_PROGRAM,
+            &source,
             ken_cli::SourceFormat::Ken,
         &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
             "px7m-err-admission",
@@ -411,7 +480,18 @@ fn dynamic_err_pending_route_accounts_joins_in_both_emissions() {
     });
     let closeouts = scope.finish();
     result.expect("the owner-validated ERR route must emit a native artifact");
-    let validated = admissions.iter().filter_map(|row| match &row.outcome {
+    // A build may start over, with a plan and an emission of its own for each
+    // attempt. The artifact comes from the last one, which begins where the
+    // function that is closed out first is closed out for the last time.
+    let last = admissions.iter().map(|row| row.plan).max();
+    let emitted = |row: &ken_runtime::CheckedIhRealizationObservation| match row {
+        ken_runtime::CheckedIhRealizationObservation::EmissionJoinCloseout { function, .. } => Some(*function),
+        _ => None,
+    };
+    let first = closeouts.iter().find_map(emitted).expect("a function is emitted");
+    let start = closeouts.iter().rposition(|row| emitted(row) == Some(first)).unwrap();
+    let closeouts = &closeouts[start..];
+    let validated = admissions.iter().filter(|row| Some(row.plan) == last).filter_map(|row| match &row.outcome {
         ken_runtime::SelectedPendingCallOutcomeObservation::ValidatedResponseOwner {
             defining_function, candidates, ..
         } => Some((*defining_function, candidates)),
@@ -423,12 +503,6 @@ fn dynamic_err_pending_route_accounts_joins_in_both_emissions() {
         &candidate.callee,
         ken_runtime::SelectedPendingCalleeObservation::StaticResponseOwner(_)
     )), "C3 must not admit an ordinary-specialization-fed leaf: {candidates:#?}");
-    let leaf = candidates.iter().find(|candidate| candidate.arm == 0)
-        .expect("the ERR arm must be one of the selected leaves");
-    let ken_runtime::SelectedPendingCalleeObservation::StaticResponseOwner(owner_id) = &leaf.callee
-    else {
-        panic!("the ERR leaf must have a static response owner: {leaf:?}");
-    };
     let issuer = closeouts.iter().filter_map(|row| match row {
         ken_runtime::CheckedIhRealizationObservation::EmissionJoinCloseout {
             function, required, consumed, ..
@@ -437,23 +511,31 @@ fn dynamic_err_pending_route_accounts_joins_in_both_emissions() {
     }).collect::<Vec<_>>();
     assert_eq!(issuer.len(), 1, "the issuer must close out its own joins: {closeouts:#?}");
     let (issuer_required, issuer_consumed) = issuer[0];
-    let response = closeouts.iter().filter_map(|row| match row {
-        ken_runtime::CheckedIhRealizationObservation::ResponseJoinCloseout {
-            owner, required, consumed, dispositioned
-        } if *owner == *owner_id => Some((required, consumed, dispositioned)),
-        _ => None,
-    }).collect::<Vec<_>>();
-    assert_eq!(response.len(), 1, "the response owner must close out its own joins: {closeouts:#?}");
-    let (response_required, response_consumed, response_dispositioned) = response[0];
-    assert!(!response_consumed.is_empty(), "the ERR operation has relocated join copies");
-    for origin in response_consumed {
-        assert!(response_required.contains(origin) && issuer_required.contains(origin)
-            && issuer_consumed.contains(origin),
-            "join {origin} must be covered and consumed in both emitted copies: {closeouts:#?}");
+    let mut relocated = 0;
+    for candidate in candidates {
+        let ken_runtime::SelectedPendingCalleeObservation::StaticResponseOwner(owner_id) = &candidate.callee
+        else {
+            panic!("each selected leaf must have a static response owner: {candidate:?}");
+        };
+        let response = closeouts.iter().filter_map(|row| match row {
+            ken_runtime::CheckedIhRealizationObservation::ResponseJoinCloseout {
+                owner, required, consumed, dispositioned
+            } if *owner == *owner_id => Some((required, consumed, dispositioned)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(response.len(), 1, "the response owner must close out its own joins: {closeouts:#?}");
+        let (response_required, response_consumed, response_dispositioned) = response[0];
+        relocated += usize::from(!response_consumed.is_empty());
+        for origin in response_consumed {
+            assert!(response_required.contains(origin) && issuer_required.contains(origin)
+                && issuer_consumed.contains(origin),
+                "join {origin} must be covered and consumed in both emitted copies: {closeouts:#?}");
+        }
+        let covered = response_consumed.iter().chain(response_dispositioned.iter())
+            .copied().collect::<std::collections::BTreeSet<_>>();
+        let required = response_required.iter().copied()
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(covered, required, "response closeout must cover its entire source set");
     }
-    let covered = response_consumed.iter().chain(response_dispositioned.iter())
-        .copied().collect::<std::collections::BTreeSet<_>>();
-    let required = response_required.iter().copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(covered, required, "response closeout must cover its entire source set");
+    assert_eq!(relocated, 1, "the operation whose text is a choice has relocated join copies: {closeouts:#?}");
 }

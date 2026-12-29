@@ -1517,6 +1517,9 @@ pub enum SelectedPendingCallOutcomeObservation {
 #[cfg(feature = "px8-ds-test-support")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectedPendingCallAdmissionObservation {
+    /// Which plan of the window issued it, counted from 0. A build that starts
+    /// over makes a plan for each attempt.
+    pub plan: usize,
     pub producer: u32,
     /// The emission owner the admission is issued under, as its `Debug` text.
     pub emission_owner: String,
@@ -1580,7 +1583,7 @@ thread_local! {
         std::cell::RefCell<Option<Vec<SelectedPendingMatchEmissionObservation>>> =
         const { std::cell::RefCell::new(None) };
     static SELECTED_PENDING_CALL_OBSERVATIONS:
-        std::cell::RefCell<Option<Vec<SelectedPendingCallAdmissionObservation>>> =
+        std::cell::RefCell<Option<(usize, Vec<SelectedPendingCallAdmissionObservation>)>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -1588,17 +1591,17 @@ thread_local! {
 pub fn with_selected_pending_call_admissions<T>(
     operation: impl FnOnce() -> T,
 ) -> (T, Vec<SelectedPendingCallAdmissionObservation>) {
-    struct Restore(Option<Vec<SelectedPendingCallAdmissionObservation>>);
+    struct Restore(Option<(usize, Vec<SelectedPendingCallAdmissionObservation>)>);
     impl Drop for Restore {
         fn drop(&mut self) {
             SELECTED_PENDING_CALL_OBSERVATIONS.with(|cell| *cell.borrow_mut() = self.0.take());
         }
     }
     let previous =
-        SELECTED_PENDING_CALL_OBSERVATIONS.with(|cell| cell.borrow_mut().replace(Vec::new()));
+        SELECTED_PENDING_CALL_OBSERVATIONS.with(|cell| cell.borrow_mut().replace((0, Vec::new())));
     let restore = Restore(previous);
     let result = operation();
-    let rows = SELECTED_PENDING_CALL_OBSERVATIONS
+    let (_, rows) = SELECTED_PENDING_CALL_OBSERVATIONS
         .with(|cell| cell.borrow_mut().take())
         .unwrap_or_default();
     drop(restore);
@@ -1647,7 +1650,9 @@ pub(in crate::cranelift_backend) fn record_selected_pending_match_emission(
 pub(super) fn record_selected_pending_call_admissions(plan: &StaticTransitionPlan<'_>) {
     SELECTED_PENDING_CALL_OBSERVATIONS.with(|cell| {
         let mut cell = cell.borrow_mut();
-        let Some(rows) = cell.as_mut() else { return };
+        let Some((plans, rows)) = cell.as_mut() else { return };
+        let number = *plans;
+        *plans += 1;
         rows.extend(plan.selected_pending_calls.iter().map(|((emission_owner, producer), admission)| {
             let outcome = match admission {
                 PendingCallAdmission::NotApplicable => SelectedPendingCallOutcomeObservation::NotApplicable,
@@ -1691,6 +1696,7 @@ pub(super) fn record_selected_pending_call_admissions(plan: &StaticTransitionPla
                 }
             };
             SelectedPendingCallAdmissionObservation {
+                plan: number,
                 producer: producer.observation_ordinal(),
                 emission_owner: format!("{emission_owner:?}"),
                 outcome,

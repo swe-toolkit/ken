@@ -374,8 +374,8 @@ fn hand(ty: &str, answer: &str) -> String {
     )
 }
 
-/// The answer of `hand` is the computation itself. It is refused where the
-/// function is read, before the code that follows.
+/// The answer of `hand` is the computation itself, and the code that follows
+/// returns the variable that holds it.
 #[test]
 fn refused_a_function_that_answers_with_a_computation() {
     let next = format!("λ_. host_bind AFull (HostIO AFull Int) Int (hand {TWO}) (λt. t)");
@@ -388,7 +388,7 @@ fn refused_a_function_that_answers_with_a_computation() {
             IS_FIVE,
         ),
         "one\ntwo\nh\nh\nlast\n",
-        "is a HostIO computation; native code would perform it there and cannot keep it as data",
+        "the continuation returns a variable that may hold a computation",
     );
 }
 

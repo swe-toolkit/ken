@@ -686,7 +686,7 @@ last one:
 ## Authoring findings
 
 - **The tool builds natively, and the build is slow.** `ken native-build` took
-  1 minute 44 s on a loaded machine, and the object file has 7.8 million octets.
+  18 s of processor time, and the object file has 4.7 million octets.
   The native tool was compared with `ken run` for links, a file that is no link,
   missing names, a link to itself, `-f`, `-e`, `-m`, `-n` and `-v`, with standard
   output normal and full. Both gave the same output and exit code.

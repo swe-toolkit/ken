@@ -28,6 +28,42 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
     (\terminal. delayed (selected_body terminal "captured"))
 "#;
 
+/// The program that takes the route. Two arms of the choice share the outer
+/// constructor `MkFileError`, so an arm stops at the inner choice, and the bind
+/// over it stays data. A choice as in `PX7L` is performed where it stands.
+const NESTED: &str = r#"program capabilities FS APartial
+import Capability.Console.Text (flush, print_line)
+import Capability.Filesystem.Authority (readFile)
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+proc selected_body (read : Result FileError Bytes) (message : String)
+  : Unit -> HostIO APartial Unit visits [Console] =
+  \_. match read {
+    Err (MkFileError _ (Some _) _) |-> host_console APartial Unit (print_line message) ;
+    Err (MkFileError _ None _) |-> host_pure APartial Unit MkUnit ;
+    Ok _ |-> host_bind APartial (Result IOError Unit) Unit
+      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure APartial Unit MkUnit)
+  }
+
+proc delayed (body : Unit -> HostIO APartial Unit)
+  : HostIO APartial ExitCode visits [Console] =
+  host_bind APartial Unit ExitCode
+    (body MkUnit)
+    (\_. host_bind APartial (Result IOError Unit) ExitCode
+      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure APartial ExitCode ExitCode.Success))
+
+proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      host_bind APartial (Result FileError Bytes) ExitCode
+        (host_fs APartial (Result FileError Bytes)
+          (readFile APartial cap (bytes_encode "missing.bin")))
+        (\read. delayed (selected_body read "captured"))
+  }
+"#;
+
 /// Promise class: durable invariant. MEASURED: the real selected-pending
 /// source elaborates at the strict entry with checked Console/HostIO imports;
 /// omitting either flush or is_terminal refuses that exact name. CLAIMED:
@@ -99,7 +135,7 @@ fn selected_pending_call_admits_validated_owner_without_a_package() {
     let dir = tempfile::tempdir().unwrap();
     let (outcome, rows) = ken_runtime::with_selected_pending_call_admissions(|| {
         ken_cli::build_native_program_with_roots(
-            PX7L,
+            NESTED,
             ken_cli::SourceFormat::Ken,
             &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
             "rt-pending-admission",
@@ -144,6 +180,18 @@ fn selected_pending_call_admits_validated_owner_without_a_package() {
     }
 }
 
+/// Promise class: durable parity. No such admission is needed where each arm is
+/// a plain step.
+#[test]
+fn a_choice_that_is_performed_where_it_stands_agrees_across_executors() {
+    assert_native_interpreted_route(
+        PX7L, "rt-pending-performed", b"captured\n",
+        &[ken_runtime::HostOpV1::ConsoleIsTerminal,
+          ken_runtime::HostOpV1::ConsoleWrite,
+          ken_runtime::HostOpV1::ConsoleFlush],
+    );
+}
+
 // P2: mutating only the owner-fed emission's answer back to ordinary must
 // expose its undisposed Vis-subtree join. This is an object-emission refusal,
 // not a native result; the positive artifact is built in the test above.
@@ -152,7 +200,7 @@ fn owner_scoped_false_ordinary_answer_restores_join_refusal() {
     let dir = tempfile::tempdir().unwrap();
     let (outcome, applied) = ken_runtime::with_owner_fed_join_forced_ordinary(|| {
         ken_cli::build_native_program_with_roots(
-            PX7L,
+            NESTED,
             ken_cli::SourceFormat::Ken,
             &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
             "rt-pending-false-ordinary",
@@ -176,7 +224,7 @@ fn owner_vis_join_consumption_refuses_before_dead_subtree_disposition() {
     let dir = tempfile::tempdir().unwrap();
     let (outcome, applied) = ken_runtime::with_owner_vis_join_consumed(|| {
         ken_cli::build_native_program_with_roots(
-            PX7L,
+            NESTED,
             ken_cli::SourceFormat::Ken,
             &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
             "rt-pending-vis-consumed",
@@ -199,8 +247,16 @@ fn owner_vis_join_consumption_refuses_before_dead_subtree_disposition() {
 fn checked_double_bind_admits_and_runs_with_native_parity() {
     const ORIGINAL: &str = "  host_bind APartial Unit ExitCode\n    (body MkUnit)\n    (\\_. host_bind APartial (Result IOError Unit) ExitCode\n      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))\n      (\\_. host_pure APartial ExitCode ExitCode.Success))";
     const DOUBLE_BIND: &str = "  let p : HostIO APartial Unit = body MkUnit in\n  host_bind APartial Unit ExitCode\n    p\n    (\\_. host_bind APartial Unit ExitCode\n      p\n      (\\_. host_pure APartial ExitCode ExitCode.Success))";
-    assert_eq!(PX7L.matches(ORIGINAL).count(), 1);
-    let source = PX7L.replacen(ORIGINAL, DOUBLE_BIND, 1);
+    let [performed, source] = [PX7L, NESTED].map(|program| {
+        assert_eq!(program.matches(ORIGINAL).count(), 1);
+        program.replacen(ORIGINAL, DOUBLE_BIND, 1)
+    });
+    assert_native_interpreted_route(
+        &performed, "rt-pending-duplicate-performed", b"captured\ncaptured\n",
+        &[ken_runtime::HostOpV1::ConsoleIsTerminal,
+          ken_runtime::HostOpV1::ConsoleWrite,
+          ken_runtime::HostOpV1::ConsoleWrite],
+    );
     let dir = tempfile::tempdir().unwrap();
     let (outcome, rows) = ken_runtime::with_selected_pending_call_admissions(|| {
         ken_cli::build_native_program_with_roots(
@@ -228,7 +284,13 @@ fn checked_double_bind_admits_and_runs_with_native_parity() {
             (candidate.arm, *owner)
         }).collect::<Vec<_>>()
     }).collect::<Vec<_>>();
-    assert_eq!(owners, vec![vec![(0, 2), (1, 3)], vec![(0, 0), (1, 1)]]);
+    for execution in &owners {
+        assert_eq!(execution.iter().map(|(arm, _)| *arm).collect::<Vec<_>>(), [0, 1],
+            "each execution admits both arms: {owners:?}");
+    }
+    let distinct = owners.iter().flatten().map(|(_, owner)| *owner)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(distinct.len(), 4, "each arm of each execution has an owner of its own: {owners:?}");
     let output = outcome.expect("mutually exclusive token claims must emit a native artifact");
     let native = ken_runtime::run_bound_process_effect_observation(
         &output.artifact,
@@ -345,12 +407,21 @@ fn selected_pending_write_arm_controls_agree_across_executors() {
 // prints must reach native and interpreter with the same effect sequence.
 #[test]
 fn selected_pending_two_print_route_has_native_interpreter_parity() {
-    const OLD_ARM: &str = "False |-> host_console APartial Unit (print_line message)";
-    const TWO_PRINTS: &str = r#"False |-> host_bind APartial Unit Unit
+    const ONE_PRINT: &str = "|-> host_console APartial Unit (print_line message)";
+    const TWO_PRINTS: &str = r#"|-> host_bind APartial Unit Unit
       (host_console APartial Unit (print_line message))
       (\_. host_console APartial Unit (print_line "second"))"#;
-    assert_eq!(PX7L.matches(OLD_ARM).count(), 1);
-    let source = PX7L.replacen(OLD_ARM, TWO_PRINTS, 1);
+    let [performed, source] = [PX7L, NESTED].map(|program| {
+        assert_eq!(program.matches(ONE_PRINT).count(), 1);
+        program.replacen(ONE_PRINT, TWO_PRINTS, 1)
+    });
+    assert_native_interpreted_route(
+        &performed, "rt-pending-two-print-performed", b"captured\nsecond\n",
+        &[ken_runtime::HostOpV1::ConsoleIsTerminal,
+          ken_runtime::HostOpV1::ConsoleWrite,
+          ken_runtime::HostOpV1::ConsoleWrite,
+          ken_runtime::HostOpV1::ConsoleFlush],
+    );
     let dir = tempfile::tempdir().unwrap();
     let (outcome, rows) = ken_runtime::with_selected_pending_call_admissions(|| {
         ken_cli::build_native_program_with_roots(
@@ -373,7 +444,7 @@ fn selected_pending_two_print_route_has_native_interpreter_parity() {
     outcome.expect("the validated selected route must emit an artifact");
     assert_native_interpreted_route(
         &source, "rt-pending-two-print", b"captured\nsecond\n",
-        &[ken_runtime::HostOpV1::ConsoleIsTerminal,
+        &[ken_runtime::HostOpV1::FsReadFile,
           ken_runtime::HostOpV1::ConsoleWrite,
           ken_runtime::HostOpV1::ConsoleWrite,
           ken_runtime::HostOpV1::ConsoleFlush],

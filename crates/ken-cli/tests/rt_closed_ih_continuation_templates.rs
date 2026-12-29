@@ -33,6 +33,10 @@ const LIVE: &str = include_str!("fixtures/px10_live_child.ken");
 /// three. With that package's rule switched off it is there again. A step that
 /// a match chooses inside a bracket is now performed where it stands, so its
 /// match forwards nothing.
+/// MEASURED (RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND): argv/null have one call that
+/// takes a response and no longer two. The one that went belonged to the bind in
+/// `drain_pipe` over `read_pipe`, which chooses between an answer at once and the
+/// read. That bind is performed now.
 // The D0-23/CK-0 preparation of these fixtures passed on a stated 16 MiB
 // thread stack, an upper bound on the observed peak; the default 2 MiB test
 // stack overflowed this same preparation. Provision 16 MiB plus 8 MiB
@@ -102,8 +106,8 @@ fn assert_fixture_census_on_thread(
         .expect("each checked IH slot has a unique method key");
     let templates = set.templates().collect::<Vec<_>>();
     assert_eq!(
-        templates.len(),
-        surviving_ordinals.len(),
+        templates.iter().map(|template| template.key.checked_match_ordinal).collect::<Vec<_>>(),
+        surviving_ordinals,
         "only the measured surviving host-Vis methods remain"
     );
     let expected_declaration = format!("decl:{package}::main");
@@ -153,7 +157,7 @@ fn assert_fixture_census_on_thread(
 
 #[test]
 fn argv_has_surviving_checked_host_vis_ih_templates_before_process_gate() {
-    assert_fixture_census("rt_closedk_argv", ARGV.to_owned(), &[1, 2], &[3, 4, 5, 6], 2);
+    assert_fixture_census("rt_closedk_argv", ARGV.to_owned(), &[1, 2], &[3, 4, 5, 6], 1);
 }
 
 #[test]
@@ -169,7 +173,7 @@ fn null_stdout_has_surviving_checked_host_vis_ih_templates_before_process_gate()
         source.contains("        ChildNull)"),
         "variant must change the child's stdout disposition"
     );
-    assert_fixture_census("rt_closedk_v_null", source, &[1, 2], &[3, 4, 5, 6], 2);
+    assert_fixture_census("rt_closedk_v_null", source, &[1, 2], &[3, 4, 5, 6], 1);
 }
 
 #[test]
