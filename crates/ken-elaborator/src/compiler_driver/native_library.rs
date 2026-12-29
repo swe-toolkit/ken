@@ -15,7 +15,8 @@ use std::path::PathBuf;
 use ken_runtime::LibraryExportShape;
 use sha2::{Digest, Sha256};
 
-use super::library_effects::{described, encode_effects, library_effects, EffectTable};
+use super::library_effects::{described, library_effects, EffectTable, EFFECTS};
+use super::library_modules::{field_names, library_modules, ModuleTable, MODULE};
 use super::library_types::{
     class_in_type, export_type, is_type, is_type_definition, reached_from_types, ExportType,
 };
@@ -67,7 +68,7 @@ pub struct NativeLibraryCompanion {
     pub checked_exports: Vec<CheckedLibraryExport>,
     /// The type table (section 2.3): each public name that a program can use beside the
     /// exports, with the saved symbol of a data type, a constructor or a definition that
-    /// is a type. By name.
+    /// is a type, or of anything that the module passes on from the prelude. By name.
     pub types: Vec<(String, StableSymbol)>,
     /// The field table (section 2.3): the saved symbol of each record that a program can
     /// meet, public or not, and the names of its fields in their order. By the octets of
@@ -76,6 +77,9 @@ pub struct NativeLibraryCompanion {
     /// The declaration table (section 2.2): the effects of each export and of each
     /// declaration that a program can meet in its type. By the octets of the symbol.
     pub effects: Vec<(StableSymbol, DeclaredEffects)>,
+    /// The declaration table (section 2.2): the path of the file module that declares
+    /// each declaration in the type of an export, where one does.
+    pub modules: BTreeMap<StableSymbol, String>,
     pub native_archive_digest: [u8; 32],
     pub runtime_support_abi_identity: String,
     pub target_abi_identity: [u8; 32],
@@ -108,7 +112,7 @@ impl NativeLibraryCompanion {
         }
         encode_types(&self.types, &mut out);
         encode_records(&self.records, &mut out);
-        encode_effects(&self.effects, &mut out);
+        encode_declarations(&self.effects, &self.modules, &mut out);
         out.raw(&self.native_archive_digest);
         out.str(&self.runtime_support_abi_identity);
         out.raw(&self.target_abi_identity);
@@ -147,6 +151,25 @@ fn encode_records(records: &[(StableSymbol, Vec<String>)], out: &mut CanonicalSi
         symbol.encode(out);
         out.seq_len(fields.len());
         fields.iter().for_each(|field| out.str(field));
+    }
+}
+
+/// By the octets of the symbol and then by the kind.
+fn encode_declarations(effects: &EffectTable, modules: &ModuleTable, out: &mut CanonicalSink) {
+    let mut entries = BTreeMap::new();
+    for (symbol, effects) in effects {
+        entries.insert((canonical_symbol_bytes(symbol), EFFECTS), effects.encode());
+    }
+    for (symbol, module) in modules {
+        let mut content = CanonicalSink::new();
+        content.str(module);
+        entries.insert((canonical_symbol_bytes(symbol), MODULE), content.finish());
+    }
+    out.seq_len(entries.len());
+    for ((symbol, kind), content) in entries {
+        out.raw(&symbol);
+        out.str(kind);
+        out.bytes(&content);
     }
 }
 
@@ -227,6 +250,8 @@ pub struct NativeLibraryBuildOutput {
     pub compiled_by_programs: Vec<(String, String)>,
     /// The public types that the type table leaves out, by name.
     pub unnamed_types: Vec<UnnamedType>,
+    /// The names in the request that are the prelude's, which every program has.
+    pub of_prelude: Vec<String>,
     pub open_obligation_reports: Vec<String>,
     /// Present if it was asked for.
     pub resolution_report: Option<String>,
@@ -278,10 +303,11 @@ pub fn build_native_library(
 ) -> Result<NativeLibraryBuildOutput, NativeProgramBuildError> {
     require_native_package_name(package_name)?;
     let names = DeclaredNames::of(&library.env).map_err(unnamed)?;
-    let mut roots = library_roots(&library, &names, exports)?;
+    let (mut roots, of_prelude) = library_roots(&library, &names, exports)?;
     let ProgramNames {
         types,
         records,
+        modules,
         unnamed: unnamed_types,
     } = program_names(&library, &names, &roots).map_err(unnamed)?;
     let effects = stated_effects(&library, &names, &roots)?;
@@ -437,6 +463,7 @@ pub fn build_native_library(
         types,
         records,
         effects,
+        modules,
         native_archive_digest: Sha256::digest(&archive).into(),
         runtime_support_abi_identity: runtime_support_abi_identity(),
         target_abi_identity: ken_runtime::NATIVE_TARGET_ABI_MANIFEST_HASH,
@@ -459,6 +486,7 @@ pub fn build_native_library(
         companion,
         compiled_by_programs,
         unnamed_types,
+        of_prelude,
         open_obligation_reports,
         resolution_report,
     })
@@ -516,11 +544,13 @@ fn unnamed(error: SavedExportError) -> NativeProgramBuildError {
 struct ProgramNames {
     types: Vec<(String, StableSymbol)>,
     records: Vec<(StableSymbol, Vec<String>)>,
+    modules: ModuleTable,
     unnamed: Vec<UnnamedType>,
 }
 
 /// From what the types of the exports reach: the types and constructors that the module
-/// makes public, and the fields of every record. The prelude's are no part of it.
+/// makes public, the fields of every record, and the file modules. Of the prelude, the
+/// names alone that the module passes on.
 fn program_names(
     library: &ElaboratedNativeProgramV1,
     names: &DeclaredNames,
@@ -529,18 +559,19 @@ fn program_names(
     let env = &library.env;
     let mut reached = reached_from_types(env, names, roots.iter().map(|root| root.id))?;
     reached.retain(|symbol, _| !is_of_prelude(symbol));
+    let modules = library_modules(env, &reached);
     let is_class = |id: GlobalId| env.class_env.class_by_id(id).is_some();
     let ids = reached.values().copied().collect::<BTreeSet<_>>();
-    let module = match &library.selection {
-        NativeMainSelection::Isolated => None,
-        NativeMainSelection::LoadedUnit(entry) => Some(entry.as_str()),
-    };
     let (mut types, mut unnamed) = (BTreeMap::new(), BTreeMap::new());
-    for (name, id) in env.module_state.public_ids(module) {
+    for (name, id) in public_ids(library) {
         let symbol = names.symbol(*id)?;
+        if is_of_prelude(symbol) {
+            types.insert(name.clone(), symbol.clone());
+            continue;
+        }
         let family = env.env.constructor(*id).map(|(family, _)| family.id);
         let ty = family.unwrap_or(*id);
-        if is_of_prelude(symbol) || !is_type(env, ty) {
+        if !is_type(env, ty) {
             continue;
         }
         let reason = if is_class(ty) {
@@ -560,15 +591,15 @@ fn program_names(
     }
     let mut records = Vec::new();
     for (symbol, id) in reached {
-        let fields = env.class_env.projection_by_type_id(id);
-        if let Some(fields) = fields.filter(|_| !is_class(id)) {
-            records.push((symbol, fields.field_names.to_vec()));
+        if let Some(fields) = field_names(env, id) {
+            records.push((symbol, fields));
         }
     }
     records.sort_by_cached_key(|(symbol, _)| canonical_symbol_bytes(symbol));
     Ok(ProgramNames {
         types: types.into_iter().collect(),
         records,
+        modules,
         unnamed: unnamed.into_values().collect(),
     })
 }
@@ -589,11 +620,23 @@ fn stated_effects(
     })
 }
 
+/// The public names of the library's module, passed-on ones among them.
+fn public_ids(library: &ElaboratedNativeProgramV1) -> impl Iterator<Item = (&String, &GlobalId)> {
+    library
+        .env
+        .module_state
+        .public_ids(match &library.selection {
+            NativeMainSelection::Isolated => None,
+            NativeMainSelection::LoadedUnit(entry) => Some(entry.as_str()),
+        })
+}
+
+/// The exports, and the requested names that the module passes on from the prelude.
 fn library_roots(
     library: &ElaboratedNativeProgramV1,
     names: &DeclaredNames,
     exports: &[String],
-) -> Result<Vec<LibraryRoot>, NativeProgramBuildError> {
+) -> Result<(Vec<LibraryRoot>, Vec<String>), NativeProgramBuildError> {
     let refuse = |name: &str, reason: String| NativeProgramBuildError::LibraryExport {
         name: name.to_string(),
         reason,
@@ -616,7 +659,9 @@ fn library_roots(
                 .map(|decl| (decl.name().to_string(), decl.is_pub())),
         );
     }
+    let passed_on = public_ids(library).collect::<BTreeMap<_, _>>();
     let mut roots = Vec::<LibraryRoot>::with_capacity(exports.len());
+    let mut of_prelude = Vec::new();
     for name in exports {
         if env
             .boundary_header()
@@ -627,13 +672,28 @@ fn library_roots(
                 "its source is a program, not a library".into(),
             ));
         }
-        if roots.iter().any(|root| root.name == *name) {
+        if roots.iter().any(|root| root.name == *name) || of_prelude.contains(name) {
             return Err(refuse(name, "it is named twice".into()));
         }
         match visible.get(name) {
             Some(true) => {}
             Some(false) => return Err(refuse(name, "it is not declared `pub`".into())),
-            None => return Err(refuse(name, "the source does not declare it".into())),
+            None => {
+                let id = passed_on.get(name).copied().copied();
+                let symbol = id.map(|id| names.symbol(id)).transpose().map_err(unnamed)?;
+                if symbol.is_some_and(is_of_prelude) {
+                    of_prelude.push(name.clone());
+                    continue;
+                }
+                let module = id.and_then(|id| env.module_state.declaring_module(id));
+                let reason = match module {
+                    Some(module) => format!(
+                        "the module {module} declares it, from which a program can import it"
+                    ),
+                    None => "the source does not declare it".to_string(),
+                };
+                return Err(refuse(name, reason));
+            }
         }
         let qualified = match &library.selection {
             NativeMainSelection::Isolated => name.clone(),
@@ -686,7 +746,13 @@ fn library_roots(
             saved,
         });
     }
-    Ok(roots)
+    match of_prelude.first() {
+        Some(name) if roots.is_empty() => Err(refuse(
+            name,
+            "every program has it from the prelude, and no other export is named".into(),
+        )),
+        _ => Ok((roots, of_prelude)),
+    }
 }
 
 fn eta_long(ty: &ExportType, body: &Term) -> Term {

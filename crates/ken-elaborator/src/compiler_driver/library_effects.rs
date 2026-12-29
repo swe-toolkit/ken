@@ -22,8 +22,8 @@ use crate::omega_erasure::is_omega_classified;
 use crate::saved_export::{is_of_prelude, DeclaredNames, SavedExportError};
 use crate::ElabEnv;
 
-/// The only kind of an entry in the declaration table.
-const EFFECTS: &str = "effects";
+/// The kind of an entry in the declaration table that this module reads.
+pub(super) const EFFECTS: &str = "effects";
 
 /// Labels in ascending order.
 type Labels = BTreeSet<String>;
@@ -46,7 +46,7 @@ pub struct DeclaredEffects {
     pub charged: Option<Vec<bool>>,
 }
 
-/// The declaration table, by the octets of the symbols.
+/// The entries of the kind `effects`, by the octets of the symbols.
 pub(super) type EffectTable = Vec<(StableSymbol, DeclaredEffects)>;
 
 fn labels(row: Option<&RowType>) -> Result<Labels, String> {
@@ -81,7 +81,7 @@ impl DeclaredEffects {
         row(&self.carried)
     }
 
-    fn encode(&self) -> Vec<u8> {
+    pub(super) fn encode(&self) -> Vec<u8> {
         let mut out = CanonicalSink::new();
         for labels in [&self.own, &self.carried] {
             out.seq_len(labels.len());
@@ -97,7 +97,7 @@ impl DeclaredEffects {
         out.finish()
     }
 
-    fn read(content: &[u8]) -> Result<Self, String> {
+    pub(super) fn read(content: &[u8]) -> Result<Self, String> {
         let cursor = &mut CanonicalCursor::new(content);
         let flag = |cursor: &mut CanonicalCursor<'_>| match cursor.read_u64()? {
             0 => Ok(false),
@@ -130,25 +130,6 @@ impl DeclaredEffects {
             left => Err(format!("{left} octets follow the content of an entry")),
         }
     }
-}
-
-pub(super) fn encode_effects(table: &EffectTable, out: &mut CanonicalSink) {
-    out.seq_len(table.len());
-    for (symbol, effects) in table {
-        symbol.encode(out);
-        out.str(EFFECTS);
-        out.bytes(&effects.encode());
-    }
-}
-
-/// An entry after its symbol.
-pub(super) fn read_effects(cursor: &mut CanonicalCursor<'_>) -> Result<DeclaredEffects, String> {
-    let kind = cursor.read_str()?;
-    if kind != EFFECTS {
-        return Err(format!("unknown kind {kind:?} in the declaration table"));
-    }
-    let length = cursor.read_len()?;
-    DeclaredEffects::read(cursor.read_exact(length)?)
 }
 
 /// What the declaration table has an entry for: each export, and what of the library the
