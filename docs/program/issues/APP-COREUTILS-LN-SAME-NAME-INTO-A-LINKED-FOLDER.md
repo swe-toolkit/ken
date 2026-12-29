@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LN-SAME-NAME-INTO-A-LINKED-FOLDER
 title: "ln -sf d/x ld, where ld leads to d, replaces a file with two names by a link to itself; GNU refuses it as the same file"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

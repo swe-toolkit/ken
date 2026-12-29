@@ -42,6 +42,12 @@ The library has `pub record Point { x : Int, y : Int }`,
   pairs.
 - Programs:
   `/workspaces/ken/tmp/adversary-scratch/library-does-not-name-its-records/`.
+- **The identity does not see the field names.** Two libraries whose record has its
+  fields in another order, or a field renamed, have one `core_semantic_hash`, one set
+  of native names, one archive and equal type strings. `record_sigma_metadata` and
+  `class_instance_metadata` (`checked_core.rs`) are in the hash, but
+  `emit_package_with_libraries` never fills them. 46 §5.1 asks for them. Programs:
+  `/workspaces/ken/tmp/adversary-scratch/fields-change-places-same-identity/`.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
@@ -52,6 +58,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   the exports.
 - Whether a name of a function type, or one with a parameter, is in this package.
 - What the producer does with a public name that it cannot list: it says so, by name.
+- Whether the two lists of field names are filled for every package, and what that
+  does to saved modules and saved exports.
 - The new version of the companion, and the sentences of 49 §2.3 (the Spec enclave
   writes them; the Steward passes them on).
 
@@ -66,6 +74,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-4.** An error about a constructor that the library does not export names it as
   the build from source does. Today it says `<ctor_g905>`; the names are in
   `PublicType.constructors` of `library_import.rs` (Adversary `evt_3s2n8med35agj`).
+- **AC-5.** The two libraries whose record differs only in the order or the names of
+  its fields get different native names. So does a pair that differs so in a class.
+  The hash's list of changes has a row for it.
 - **Mutation.** The producer lists data types only: the first row of the table turns
   red. CI is green.
 
