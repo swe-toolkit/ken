@@ -2277,6 +2277,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpSetTimes |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpChangeOwner |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2333,6 +2334,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpSetTimes |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpChangeOwner |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2390,6 +2392,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     FileOperation.OpCreateSymbolicLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpCreateHardLink |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpSetTimes |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
+                    FileOperation.OpChangeOwner |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpAppendFile |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpMetadata |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
                     FileOperation.OpReadDirectory |-> host_pure AFull ExitCode (ExitCode.Failure 199) ;
@@ -2522,6 +2525,28 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
           (\_. host_bind AFull (Result FileError Unit) ExitCode
             (host_fs AFull (Result FileError Unit)
               (set_times AFull cap (bytes_encode "missing") FileTime.Unchanged FileTime.Unchanged))
+            (\_. host_pure AFull ExitCode ExitCode.Success)))
+  }
+"#;
+
+    /// Asks for an owner and a group, by the operation `FIRST`, and then for a missing
+    /// name with one number out of range.
+    const CHANGE_OWNER_SOURCE: &str = r#"program capabilities FS AFull
+import Capability.Filesystem.Authority (change_entry_owner, change_owner)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      host_bind AFull (Result FileError Unit) ExitCode
+        (host_fs AFull (Result FileError Unit) (FIRST))
+        (\_. host_bind AFull (Result FileError Unit) ExitCode
+          (host_fs AFull (Result FileError Unit)
+            (change_entry_owner AFull cap (bytes_encode "missing") (None Int) (None Int)))
+          (\_. host_bind AFull (Result FileError Unit) ExitCode
+            (host_fs AFull (Result FileError Unit)
+              (change_owner AFull cap (bytes_encode "missing") (None Int)
+                (Some Int (4294967295 : Int))))
             (\_. host_pure AFull ExitCode ExitCode.Success)))
   }
 "#;
@@ -3587,6 +3612,34 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
                     accessed: Unchanged,
                     modified: Unchanged,
                     entry: false,
+                },
+            ],
+            ..read_link
+        }
+    }
+
+    fn change_owner_scenario(first: &str, effect: ExpectedFsEffect) -> Scenario {
+        let read_link = read_link_scenario();
+        let identity = "rt-fs-change-owner-real-artifact".to_string();
+        Scenario {
+            process_input: RawProcessInput {
+                arguments: Vec::new(),
+                environment: Vec::new(),
+            },
+            entry: CheckedProgramEntry {
+                catalog_roots: fixture_catalog_roots(),
+                identity: identity.clone(),
+                package_name: identity,
+                source: CHANGE_OWNER_SOURCE.replace("FIRST", first),
+            },
+            // The host is not asked for the number out of range.
+            expected_fs: vec![
+                effect,
+                ExpectedFsEffect::ChangeOwner {
+                    path: b"missing".to_vec(),
+                    owner: ken_host::OwnerNumberV1::Unchanged,
+                    group: ken_host::OwnerNumberV1::Unchanged,
+                    entry: true,
                 },
             ],
             ..read_link
@@ -5600,6 +5653,87 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
         let evidence = NativeTestedEvidence::from_run(HostOpV1::FsSetTimes, &run);
         assert_eq!(
             confirm_native_tested_transition(HostOpV1::FsSetTimes, evidence),
+            Ok(HostOpAvailabilityV1::NativeTested)
+        );
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: one program asks for two numbers for a file, for none for a missing name
+    /// and for one out of range, under the interpreter and as a real artifact on twin
+    /// roots. The two traces are equal, with the same answers, and hold the numbers and
+    /// `entry`. A native trace with one other number, with the two exchanged or with the
+    /// other `entry` is refused, and so is a program that asks for that. CLAIMED: native
+    /// `FsChangeOwner` asks as the interpreter does, and a scenario tells both numbers and
+    /// `entry`. THE GAP: whether the system allows the first request depends on the user;
+    /// what the files get is shown by `cat_rt_fs_change_owner`.
+    #[test]
+    fn owners_match_across_real_twin_roots_and_are_told_apart() {
+        use ken_host::OwnerNumberV1::{Number, OutOfRange, Unchanged};
+        const FIRST: &str = "change_owner AFull cap (bytes_encode \"file.bin\") \
+             (Some Int (7 : Int)) (Some Int (8 : Int))";
+        let expected = ExpectedFsEffect::ChangeOwner {
+            path: b"file.bin".to_vec(),
+            owner: Number(7),
+            group: Number(8),
+            entry: false,
+        };
+        let run = run_scenario(&change_owner_scenario(FIRST, expected.clone()))
+            .expect("real change-owner differential");
+        run.compare_exact().expect("equal traces");
+        assert!(run.exact_artifact_executed);
+        assert_eq!(run.interpreter.exit_status, 0);
+        let [first, missing, beyond] = run.interpreter.effect_trace.as_slice() else {
+            panic!("three operations: {:?}", run.interpreter.effect_trace)
+        };
+        let asked = |owner, group, entry| CanonicalRequestV1::FsChangeOwner {
+            path: b"file.bin".to_vec(),
+            owner,
+            group,
+            entry,
+        };
+        assert_eq!(first.request, asked(Number(7), Number(8), false));
+        assert_eq!(
+            beyond.request,
+            CanonicalRequestV1::FsChangeOwner {
+                path: b"missing".to_vec(),
+                owner: Unchanged,
+                group: OutOfRange,
+                entry: false,
+            }
+        );
+        for (event, answer) in [
+            (missing, ken_host::IoErrorIdentityV1::NotFound),
+            (beyond, ken_host::IoErrorIdentityV1::InvalidInput),
+        ] {
+            assert!(matches!(
+                &event.outcome,
+                CanonicalOutcomeV1::Error(SemanticErrorV1::File(error))
+                    if error.operation == HostOpV1::FsChangeOwner
+                        && error.relative_path == b"missing"
+                        && error.cause == FileErrorCauseV1::Io(answer)
+            ));
+        }
+        for wrong in [
+            asked(Number(8), Number(7), false),
+            asked(Number(7), Unchanged, false),
+            asked(Number(7), Number(8), true),
+        ] {
+            let mut native = run.native.clone();
+            native.effect_trace[0].request = wrong;
+            assert!(compare_canonical_exact(&run.interpreter, &native).is_err());
+        }
+        for program in [
+            FIRST.replace("(7 : Int)", "(9 : Int)"),
+            FIRST.replace("(Some Int (8 : Int))", "(None Int)"),
+            FIRST.replace("change_owner", "change_entry_owner"),
+        ] {
+            let wrong = change_owner_scenario(&program, expected.clone());
+            assert!(run_scenario(&wrong).is_err(), "{program}");
+        }
+        let evidence = NativeTestedEvidence::from_run(HostOpV1::FsChangeOwner, &run);
+        assert_eq!(
+            confirm_native_tested_transition(HostOpV1::FsChangeOwner, evidence),
             Ok(HostOpAvailabilityV1::NativeTested)
         );
     }

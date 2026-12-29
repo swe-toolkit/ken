@@ -256,6 +256,18 @@ fn put_request(
             put_file_time(out, *modified);
             put_u8(out, u8::from(*entry));
         }
+        CanonicalRequestV1::FsChangeOwner {
+            path,
+            owner,
+            group,
+            entry,
+        } => {
+            put_u8(out, 91);
+            put_bytes(out, path)?;
+            put_owner_number(out, *owner);
+            put_owner_number(out, *group);
+            put_u8(out, u8::from(*entry));
+        }
         CanonicalRequestV1::FsChangeMode { path, mode, entry } => {
             put_u8(out, 14);
             put_bytes(out, path)?;
@@ -786,6 +798,7 @@ fn fs_operation_tag(operation: FsCapabilityOperationV1) -> u8 {
         FsCapabilityOperationV1::CreateSymbolicLink => 20,
         FsCapabilityOperationV1::CreateHardLink => 21,
         FsCapabilityOperationV1::SetTimes => 22,
+        FsCapabilityOperationV1::ChangeOwner => 23,
     }
 }
 
@@ -1184,6 +1197,12 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
             modified: get_file_time(cursor)?,
             entry: get_bool(cursor)?,
         },
+        91 => CanonicalRequestV1::FsChangeOwner {
+            path: cursor.bytes()?,
+            owner: get_owner_number(cursor)?,
+            group: get_owner_number(cursor)?,
+            entry: get_bool(cursor)?,
+        },
         10 => CanonicalRequestV1::FsCreateDirectory {
             path: cursor.bytes()?,
             private: get_bool(cursor)?,
@@ -1477,6 +1496,35 @@ fn get_file_time(cursor: &mut Cursor<'_>) -> Result<crate::FileTimeV1, EffectTra
             },
         },
         3 => crate::FileTimeV1::OutOfRange,
+        _ => return Err(EffectTraceWireError),
+    })
+}
+
+/// A given number is its four octets, high octet first.
+fn put_owner_number(out: &mut Vec<u8>, number: crate::OwnerNumberV1) {
+    match number {
+        crate::OwnerNumberV1::Unchanged => put_u8(out, 0),
+        crate::OwnerNumberV1::Number(number) => {
+            put_u8(out, 1);
+            out.extend_from_slice(&number.to_be_bytes());
+        }
+        crate::OwnerNumberV1::OutOfRange => put_u8(out, 2),
+    }
+}
+
+fn get_owner_number(
+    cursor: &mut Cursor<'_>,
+) -> Result<crate::OwnerNumberV1, EffectTraceWireError> {
+    Ok(match cursor.u8()? {
+        0 => crate::OwnerNumberV1::Unchanged,
+        1 => {
+            let octets = cursor.take(4)?.try_into().map_err(|_| EffectTraceWireError)?;
+            match u32::from_be_bytes(octets) {
+                u32::MAX => return Err(EffectTraceWireError),
+                number => crate::OwnerNumberV1::Number(number),
+            }
+        }
+        2 => crate::OwnerNumberV1::OutOfRange,
         _ => return Err(EffectTraceWireError),
     })
 }
@@ -1779,6 +1827,7 @@ fn get_fs_operation(
         20 => Ok(FsCapabilityOperationV1::CreateSymbolicLink),
         21 => Ok(FsCapabilityOperationV1::CreateHardLink),
         22 => Ok(FsCapabilityOperationV1::SetTimes),
+        23 => Ok(FsCapabilityOperationV1::ChangeOwner),
         _ => Err(EffectTraceWireError),
     }
 }
@@ -2862,6 +2911,7 @@ mod tests {
             (20, FsCapabilityOperationV1::CreateSymbolicLink),
             (21, FsCapabilityOperationV1::CreateHardLink),
             (22, FsCapabilityOperationV1::SetTimes),
+            (23, FsCapabilityOperationV1::ChangeOwner),
         ] {
             let denial = CapabilityDeniedV1::RightNotHeld { operation, held_rights: 0x0155 };
             let mut encoded = Vec::new();
@@ -2960,6 +3010,53 @@ mod tests {
                 position: 0,
             };
             assert!(get_file_time(&mut cursor).is_err(), "{time:?}");
+        }
+    }
+
+    /// Promise class: normative compatibility vector. MEASURED: a request for the owner
+    /// of an entry has its own wire tag, each of the three kinds of number has its own
+    /// octet, and a given number has four more; each comes back the same, and a fourth
+    /// kind, the number that Linux reads as "leave it" and a missing flag are rejected.
+    /// CLAIMED: an observed request keeps each number in its place at the canonical wire
+    /// boundary. THE GAP: the codec changes no owner.
+    #[test]
+    fn requests_for_an_owner_round_trip() {
+        use crate::OwnerNumberV1::{Number, OutOfRange, Unchanged};
+        for (owner, group, entry, octets) in [
+            (Unchanged, Number(0x0102_0304), false, &[0, 1, 1, 2, 3, 4, 0][..]),
+            (
+                Number(4_294_967_294),
+                Unchanged,
+                true,
+                &[1, 0xff, 0xff, 0xff, 0xfe, 0, 1],
+            ),
+            (OutOfRange, Number(0), false, &[2, 1, 0, 0, 0, 0, 0]),
+        ] {
+            let request = CanonicalRequestV1::FsChangeOwner {
+                path: b"f".to_vec(),
+                owner,
+                group,
+                entry,
+            };
+            let mut encoded = Vec::new();
+            put_request(&mut encoded, &request).unwrap();
+            let start = [91, 1, 0, 0, 0, 0, 0, 0, 0, b'f'];
+            assert_eq!(encoded, [&start[..], octets].concat());
+            let mut cursor = Cursor {
+                bytes: &encoded,
+                position: 0,
+            };
+            assert_eq!(get_request(&mut cursor), Ok(request));
+            assert_eq!(cursor.position, encoded.len());
+            let mut cursor = Cursor {
+                bytes: &encoded[..encoded.len() - 1],
+                position: 0,
+            };
+            assert_eq!(get_request(&mut cursor), Err(EffectTraceWireError));
+        }
+        for bytes in [&[3][..], &[1, 0xff, 0xff, 0xff, 0xff]] {
+            let mut cursor = Cursor { bytes, position: 0 };
+            assert!(get_owner_number(&mut cursor).is_err(), "{bytes:?}");
         }
     }
 

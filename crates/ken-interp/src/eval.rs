@@ -4583,6 +4583,11 @@ pub enum FsTrace {
         accessed: ken_host::FileTimeV1,
         modified: ken_host::FileTimeV1,
     },
+    ChangeOwner {
+        path: Vec<u8>,
+        owner: ken_host::OwnerNumberV1,
+        group: ken_host::OwnerNumberV1,
+    },
 }
 
 /// Observable virtual-FS state used by `CaptureHost`.
@@ -4819,6 +4824,13 @@ pub trait HostHandler {
         accessed: ken_host::FileTimeV1,
         modified: ken_host::FileTimeV1,
     ) -> io::Result<()>;
+    /// Sets the owner and the group of the held entry, also if that is a link.
+    fn fs_change_owner_at(
+        &mut self,
+        handle: &Self::Handle,
+        owner: ken_host::OwnerNumberV1,
+        group: ken_host::OwnerNumberV1,
+    ) -> io::Result<()>;
     /// Classify `leaf` beneath `parent` without opening it for reading or
     /// writing: Ok for a directory (readable or not), NotADirectory for a
     /// non-directory, and NotFound for a missing leaf.
@@ -4888,29 +4900,32 @@ fn resolve_error(cause: ken_host::FileErrorCauseV1) -> ResolveError {
 /// What an operation gets from the grant's root, or from a followed link that
 /// led back to it. Metadata describes the held root itself. A read or a
 /// listing reopens it read-only with `O_DIRECTORY`, as the native lane does,
-/// so it shares no offset with the held handle. A new mode and new times are
-/// set on the held root itself, which a program can therefore open again after
-/// it has closed it.
+/// so it shares no offset with the held handle. A new mode, new times and a new
+/// owner are set on the held root itself, which a program can therefore open
+/// again after it has closed it.
 #[cfg(target_os = "linux")]
 fn root_resolution(
     root: &RootedHandle,
     op: FsOpKind,
 ) -> Result<Resolution<RootedHandle>, ResolveError> {
     match op {
-        FsOpKind::Metadata | FsOpKind::ChangeMode | FsOpKind::SetTimes => {
-            Ok(Resolution::Existing(root.clone()))
-        }
+        FsOpKind::Metadata
+        | FsOpKind::ChangeMode
+        | FsOpKind::SetTimes
+        | FsOpKind::ChangeOwner => Ok(Resolution::Existing(root.clone())),
         FsOpKind::Read | FsOpKind::Enumerate => reopened(root),
         _ => Err(ResolveError::Io(io::ErrorKind::InvalidInput.into())),
     }
 }
 
-/// A mode change never acts on a link that it holds. Times are set on one only
-/// where the operation is for the entry itself.
+/// A mode change never acts on a link that it holds. Times and an owner are set on
+/// one only where the operation is for the entry itself.
 fn refuses_held_link(op: FsOpKind, last: ken_host::LastLinkV1) -> bool {
     match op {
         FsOpKind::ChangeMode => true,
-        FsOpKind::SetTimes => last != ken_host::LastLinkV1::HoldEntry,
+        FsOpKind::SetTimes | FsOpKind::ChangeOwner => {
+            last != ken_host::LastLinkV1::HoldEntry
+        }
         _ => false,
     }
 }
@@ -5298,7 +5313,10 @@ impl HostHandler for PosixHost {
                     is_root: false,
                 } => {
                     return match op {
-                        FsOpKind::Metadata | FsOpKind::ChangeMode | FsOpKind::SetTimes => {
+                        FsOpKind::Metadata
+                        | FsOpKind::ChangeMode
+                        | FsOpKind::SetTimes
+                        | FsOpKind::ChangeOwner => {
                             Ok(Resolution::Existing(directory))
                         }
                         _ if writes_leaf => {
@@ -5356,7 +5374,10 @@ impl HostHandler for PosixHost {
             // held, never opened for reading.
             let holds_leaf = matches!(
                 op,
-                FsOpKind::Metadata | FsOpKind::ChangeMode | FsOpKind::SetTimes
+                FsOpKind::Metadata
+                    | FsOpKind::ChangeMode
+                    | FsOpKind::SetTimes
+                    | FsOpKind::ChangeOwner
             );
             let request = match (holds_leaf, directory_leaf || op == FsOpKind::Enumerate) {
                 (true, true) => HostOpenRequest::MetadataDirectory,
@@ -5673,6 +5694,23 @@ impl HostHandler for PosixHost {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (handle, accessed, modified);
+            Err(host_abi_unsupported())
+        }
+    }
+
+    fn fs_change_owner_at(
+        &mut self,
+        handle: &Self::Handle,
+        owner: ken_host::OwnerNumberV1,
+        group: ken_host::OwnerNumberV1,
+    ) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            Ok(ken_host::change_owner(handle, owner, group)?)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (handle, owner, group);
             Err(host_abi_unsupported())
         }
     }
@@ -6268,6 +6306,7 @@ impl HostHandler for CaptureHost {
                         | FsOpKind::Enumerate
                         | FsOpKind::ChangeMode
                         | FsOpKind::SetTimes
+                        | FsOpKind::ChangeOwner
                 ) =>
             {
                 return Err(ResolveError::Io(io::ErrorKind::InvalidInput.into()));
@@ -6653,6 +6692,24 @@ impl HostHandler for CaptureHost {
         });
         Ok(())
     }
+
+    /// Only the trace tells of the numbers: a virtual entry has none.
+    fn fs_change_owner_at(
+        &mut self,
+        handle: &Self::Handle,
+        owner: ken_host::OwnerNumberV1,
+        group: ken_host::OwnerNumberV1,
+    ) -> io::Result<()> {
+        if !self.fs_nodes.contains_key(handle) {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        self.fs_trace.push(FsTrace::ChangeOwner {
+            path: self.virtual_path(*handle),
+            owner,
+            group,
+        });
+        Ok(())
+    }
 }
 
 fn stream_index(stream: ConsoleStream) -> usize {
@@ -6722,6 +6779,7 @@ pub struct FSIds {
     pub rename_id: GlobalId,
     pub change_mode_id: GlobalId,
     pub set_times_id: GlobalId,
+    pub change_owner_id: GlobalId,
     pub read_link_id: GlobalId,
     pub create_symbolic_link_id: GlobalId,
     pub create_hard_link_id: GlobalId,
@@ -6828,6 +6886,7 @@ pub struct FSIds {
     pub op_create_symbolic_link_id: GlobalId,
     pub op_create_hard_link_id: GlobalId,
     pub op_set_times_id: GlobalId,
+    pub op_change_owner_id: GlobalId,
     /// `FileTime`: unchanged, now, and the given time around an `Instant`.
     pub file_time_ids: [GlobalId; 3],
     pub mk_file_metadata_id: GlobalId,
@@ -6875,6 +6934,7 @@ impl FSIds {
             rename_id: roles.op_fs_rename,
             change_mode_id: roles.op_fs_change_mode,
             set_times_id: roles.op_fs_set_times,
+            change_owner_id: roles.op_fs_change_owner,
             read_link_id: roles.op_fs_read_link,
             create_symbolic_link_id: roles.op_fs_create_symbolic_link,
             create_hard_link_id: roles.op_fs_create_hard_link,
@@ -6983,6 +7043,7 @@ impl FSIds {
             op_create_symbolic_link_id: roles.file_operation_create_symbolic_link,
             op_create_hard_link_id: roles.file_operation_create_hard_link,
             op_set_times_id: roles.file_operation_set_times,
+            op_change_owner_id: roles.file_operation_change_owner,
             file_time_ids: [
                 roles.file_time_unchanged,
                 roles.file_time_now,
@@ -7217,6 +7278,19 @@ fn decode_file_time(value: &EvalVal, fs: &FSIds) -> Option<ken_host::FileTimeV1>
             let nanoseconds = eval_to_bigint(nanoseconds)?.to_i128();
             Some(ken_host::FileTimeV1::at(nanoseconds))
         }
+        _ => None,
+    }
+}
+
+/// Decode an `Option Int`. A number that has no 64-bit form is `Some(None)`, so
+/// the host still sees that one was given. `None` here is another value.
+fn decode_optional_u64(value: &EvalVal, fs: &FSIds) -> Option<Option<Option<u64>>> {
+    let EvalVal::Ctor { id, args } = value else {
+        return None;
+    };
+    match &args[..] {
+        [_type] if *id == fs.none_id => Some(None),
+        [_type, number] if *id == fs.some_id => Some(Some(eval_to_bigint(number)?.to_u64())),
         _ => None,
     }
 }
@@ -7571,6 +7645,7 @@ fn map_denial_v1(error: CapabilityDenied) -> ken_host::CapabilityDeniedV1 {
                     }
                     FsOpKind::CreateHardLink => ken_host::FsCapabilityOperationV1::CreateHardLink,
                     FsOpKind::SetTimes => ken_host::FsCapabilityOperationV1::SetTimes,
+                    FsOpKind::ChangeOwner => ken_host::FsCapabilityOperationV1::ChangeOwner,
                 },
                 held_rights,
             }
@@ -7612,6 +7687,7 @@ fn from_denial_v1(error: &ken_host::CapabilityDeniedV1) -> CapabilityDenied {
                 }
                 ken_host::FsCapabilityOperationV1::CreateHardLink => FsOpKind::CreateHardLink,
                 ken_host::FsCapabilityOperationV1::SetTimes => FsOpKind::SetTimes,
+                ken_host::FsCapabilityOperationV1::ChangeOwner => FsOpKind::ChangeOwner,
             },
             held_rights: *held_rights,
         },
@@ -7954,6 +8030,27 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         };
         self.handler
             .fs_set_times_at(&handle, accessed, modified)
+            .map_err(host_error_v1)
+    }
+
+    fn fs_change_owner(
+        &mut self,
+        grant: &ken_host::CapabilityGrantV1,
+        path: &[u8],
+        owner: ken_host::OwnerNumberV1,
+        group: ken_host::OwnerNumberV1,
+        entry: bool,
+    ) -> Result<(), ken_host::FileErrorCauseV1> {
+        let last = ken_host::LastLinkV1::of_change(entry);
+        let Resolution::Existing(handle) =
+            self.resolve(grant, path, FsOpKind::ChangeOwner, last)?
+        else {
+            return Err(ken_host::FileErrorCauseV1::Io(
+                ken_host::IoErrorIdentityV1::InvalidInput,
+            ));
+        };
+        self.handler
+            .fs_change_owner_at(&handle, owner, group)
             .map_err(host_error_v1)
     }
 
@@ -8482,6 +8579,29 @@ fn fs_dispatch<H: HostHandler>(
                 entry,
             },
             fs.op_set_times_id,
+        )
+    } else if op_id == fs.change_owner_id {
+        let path = bytes_at(2)?;
+        let number = |at: usize| {
+            let given = decode_optional_u64(args.get(at)?, fs)?;
+            Some(ken_host::OwnerNumberV1::of(given))
+        };
+        let (Some(owner), Some(group), Some(entry)) = (
+            number(3),
+            number(4),
+            args.get(5).and_then(|value| decode_bool(value, ids)),
+        ) else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::FsChangeOwner,
+            ken_host::CanonicalRequestV1::FsChangeOwner {
+                path,
+                owner,
+                group,
+                entry,
+            },
+            fs.op_change_owner_id,
         )
     } else if op_id == fs.change_mode_id {
         let path = bytes_at(2)?;
@@ -9193,14 +9313,7 @@ fn fs_dispatch<H: HostHandler>(
             return Some(Err(()));
         };
         let first = deadline_nanoseconds(first, fs.readiness_deadline_ids)?.to_u64();
-        let EvalVal::Ctor { id, args, .. } = period else {
-            return None;
-        };
-        let period = match (*id, args.as_slice()) {
-            (id, [_type]) if id == fs.none_id => None,
-            (id, [_type, payload]) if id == fs.some_id => Some(eval_to_bigint(payload)?.to_u64()),
-            _ => return None,
-        };
+        let period = decode_optional_u64(period, fs)?;
         (
             ken_host::HostOpV1::MonotonicTimerArm,
             ken_host::CanonicalRequestV1::MonotonicTimerArm { first, period },
@@ -11118,6 +11231,7 @@ mod px5b_effect_observation_tests {
             rename_id: id(),
             change_mode_id: id(),
             set_times_id: id(),
+            change_owner_id: id(),
             read_link_id: id(),
             create_symbolic_link_id: id(),
             create_hard_link_id: id(),
@@ -11217,6 +11331,7 @@ mod px5b_effect_observation_tests {
             op_create_symbolic_link_id: id(),
             op_create_hard_link_id: id(),
             op_set_times_id: id(),
+            op_change_owner_id: id(),
             file_time_ids: [id(), id(), id()],
             nil_id: id(),
             cons_id: id(),
@@ -15479,6 +15594,26 @@ mod trailing_slash_directory_leaf_tests {
             for (operation, request) in rows {
                 let outcome = dispatch(operation, ResourceInputsV1::None, request.clone()).outcome;
                 if file_error_cause(&outcome) != invalid {
+                    wrong.push(format!("{request:?}: {outcome:?}"));
+                }
+            }
+        }
+        // The root is held, so an owner can be asked for under each spelling.
+        for path in ROOT_SPELLINGS {
+            for entry in [false, true] {
+                let request = CanonicalRequestV1::FsChangeOwner {
+                    path: path.to_vec(),
+                    owner: ken_host::OwnerNumberV1::Unchanged,
+                    group: ken_host::OwnerNumberV1::Unchanged,
+                    entry,
+                };
+                let outcome = dispatch(
+                    HostOpV1::FsChangeOwner,
+                    ResourceInputsV1::None,
+                    request.clone(),
+                )
+                .outcome;
+                if file_error_cause(&outcome).is_some() {
                     wrong.push(format!("{request:?}: {outcome:?}"));
                 }
             }

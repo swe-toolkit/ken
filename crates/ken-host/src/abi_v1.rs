@@ -302,6 +302,30 @@ struct FsSetTimesRequestV1 {
     entry: u64,
 }
 
+/// Each number has the kind that `optional_u64` reads.
+#[repr(C)]
+struct FsChangeOwnerRequestV1 {
+    capability: u64,
+    path: SliceV1,
+    owner: u64,
+    owner_kind: u64,
+    group: u64,
+    group_kind: u64,
+    entry: u64,
+}
+
+/// An `Option Int` as generated code writes it: kind 0 for `None`, 1 for a number
+/// that has no 64-bit form and 2 for one that has. `None` here is a pair that no
+/// generated code writes.
+fn optional_u64(value: u64, kind: u64) -> Option<Option<Option<u64>>> {
+    match (kind, value) {
+        (0, 0) => Some(None),
+        (1, 0) => Some(Some(None)),
+        (2, value) => Some(Some(Some(value))),
+        _ => None,
+    }
+}
+
 #[repr(C)]
 struct FsChangeModeRequestV1 {
     capability: u64,
@@ -905,14 +929,37 @@ impl ProcessHost {
         }
     }
 
-    /// The leaf-open request for a target that is only described or has its
-    /// mode changed. It never opens the leaf for reading.
+    /// The leaf-open request for a target that is only described or changed as an
+    /// entry. It never opens the leaf for reading.
     fn metadata_request(target: &ScopedLeaf) -> OpenRequest {
         if target.directory_leaf {
             OpenRequest::MetadataDirectory
         } else {
             OpenRequest::Metadata
         }
+    }
+
+    /// The entry that new times or a new owner go to, held and never opened for
+    /// reading: a link itself under `entry`, and otherwise what the policy makes
+    /// of it.
+    fn held_for_a_change(
+        grant: &CapabilityGrantV1,
+        path: &[u8],
+        entry: bool,
+    ) -> Result<RootedHandle, FileErrorCauseV1> {
+        let last = LastLinkV1::of_change(entry);
+        let target = match Self::target(grant, path, last)? {
+            ScopedTarget::Held(held) | ScopedTarget::Root(held) => return Ok(held),
+            ScopedTarget::Leaf(target) => target,
+        };
+        let request = Self::metadata_request(&target);
+        let held = crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
+        // A link that the walk left alone or that appeared after it. The entry
+        // checked is the entry changed.
+        if !entry && crate::metadata(&held).map_err(host_error)?.kind == crate::FileKind::Symlink {
+            return Err(last.held_link_refusal());
+        }
+        Ok(held)
     }
 
     /// A parent-resolving operation (remove, rename) through a directory
@@ -1315,24 +1362,20 @@ impl HostEffectBackendV1 for ProcessHost {
         modified: crate::FileTimeV1,
         entry: bool,
     ) -> Result<(), FileErrorCauseV1> {
-        let last = LastLinkV1::of_change(entry);
-        let held = match Self::target(grant, path, last)? {
-            ScopedTarget::Held(held) | ScopedTarget::Root(held) => held,
-            ScopedTarget::Leaf(target) => {
-                let request = Self::metadata_request(&target);
-                let held =
-                    crate::open_at(&target.parent, &target.leaf, request).map_err(host_error)?;
-                // A link that the walk left alone or that appeared after it. The entry
-                // checked is the entry changed.
-                if !entry
-                    && crate::metadata(&held).map_err(host_error)?.kind == crate::FileKind::Symlink
-                {
-                    return Err(last.held_link_refusal());
-                }
-                held
-            }
-        };
+        let held = Self::held_for_a_change(grant, path, entry)?;
         crate::set_times(&held, accessed, modified).map_err(host_error)
+    }
+
+    fn fs_change_owner(
+        &mut self,
+        grant: &CapabilityGrantV1,
+        path: &[u8],
+        owner: crate::OwnerNumberV1,
+        group: crate::OwnerNumberV1,
+        entry: bool,
+    ) -> Result<(), FileErrorCauseV1> {
+        let held = Self::held_for_a_change(grant, path, entry)?;
+        crate::change_owner(&held, owner, group).map_err(host_error)
     }
 
     fn fs_change_mode(
@@ -2974,6 +3017,36 @@ unsafe fn decode_native_request_v1(
                 },
             )
         }
+        HostOpV1::FsChangeOwner
+            if request_size == std::mem::size_of::<FsChangeOwnerRequestV1>() =>
+        {
+            if !request.cast::<FsChangeOwnerRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*(request.cast::<FsChangeOwnerRequestV1>()) };
+            let (Some(path), Some(owner), Some(group)) = (
+                unsafe { borrowed_slice(&wire.path) },
+                optional_u64(wire.owner, wire.owner_kind),
+                optional_u64(wire.group, wire.group_kind),
+            ) else {
+                return Err(-1);
+            };
+            let entry = match wire.entry {
+                0 => false,
+                1 => true,
+                _ => return Err(-1),
+            };
+            (
+                Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
+                crate::ResourceInputsV1::None,
+                CanonicalRequestV1::FsChangeOwner {
+                    path: path.to_vec(),
+                    owner: crate::OwnerNumberV1::of(owner),
+                    group: crate::OwnerNumberV1::of(group),
+                    entry,
+                },
+            )
+        }
         HostOpV1::FsChangeMode if request_size == std::mem::size_of::<FsChangeModeRequestV1>() => {
             if !request.cast::<FsChangeModeRequestV1>().is_aligned() {
                 return Err(-1);
@@ -3497,11 +3570,8 @@ unsafe fn decode_native_request_v1(
                 0 if wire.first == 0 => None,
                 _ => return Err(-1),
             };
-            let period = match wire.period_kind {
-                0 if wire.period == 0 => None,
-                1 if wire.period == 0 => Some(None),
-                2 => Some(Some(wire.period)),
-                _ => return Err(-1),
+            let Some(period) = optional_u64(wire.period, wire.period_kind) else {
+                return Err(-1);
             };
             let target = crate::ResourceTokenV1::from_erased_identity(wire.timer);
             (None, crate::ResourceInputsV1::Target(target), CanonicalRequestV1::MonotonicTimerArm { first, period })
@@ -4220,6 +4290,7 @@ mod tests {
         size_align!("FsRenameRequestV1", FsRenameRequestV1);
         size_align!("FileTimeWireV1", FileTimeWireV1);
         size_align!("FsSetTimesRequestV1", FsSetTimesRequestV1);
+        size_align!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1);
         size_align!("FsChangeModeRequestV1", FsChangeModeRequestV1);
         size_align!("FsOpenRequestV1", FsOpenRequestV1);
         size_align!("ResourceRequestV1", ResourceRequestV1);
@@ -4308,6 +4379,13 @@ mod tests {
         offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, accessed);
         offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, modified);
         offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, entry);
+        offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, capability);
+        offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, path);
+        offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, owner);
+        offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, owner_kind);
+        offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, group);
+        offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, group_kind);
+        offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, entry);
         offset!("FsChangeModeRequestV1", FsChangeModeRequestV1, capability);
         offset!("FsChangeModeRequestV1", FsChangeModeRequestV1, path);
         offset!("FsChangeModeRequestV1", FsChangeModeRequestV1, mode);
@@ -6441,6 +6519,26 @@ mod tests {
             for (operation, request) in rows {
                 let outcome = dispatch(operation, ResourceInputsV1::None, request.clone()).outcome;
                 if file_error_cause(&outcome) != invalid {
+                    wrong.push(format!("{request:?}: {outcome:?}"));
+                }
+            }
+        }
+        // The root is held, so an owner can be asked for under each spelling.
+        for path in ROOT_SPELLINGS {
+            for entry in [false, true] {
+                let request = CanonicalRequestV1::FsChangeOwner {
+                    path: path.to_vec(),
+                    owner: crate::OwnerNumberV1::Unchanged,
+                    group: crate::OwnerNumberV1::Unchanged,
+                    entry,
+                };
+                let outcome = dispatch(
+                    HostOpV1::FsChangeOwner,
+                    ResourceInputsV1::None,
+                    request.clone(),
+                )
+                .outcome;
+                if file_error_cause(&outcome).is_some() {
                     wrong.push(format!("{request:?}: {outcome:?}"));
                 }
             }
@@ -8583,6 +8681,73 @@ mod tests {
             assert_eq!(decoded(now, words, 1), second, "modified {words:?}");
         }
         assert_eq!(decoded(now, now, 2), None, "a third word for the entry");
+    }
+
+    /// Promise class: normative compatibility vector.
+    ///
+    /// MEASURED: what the decoder makes of a request for an owner: every kind of number in
+    /// each place, both ends of the range and the first number past it, and each pair of
+    /// words that means nothing, and a third word for `entry`. CLAIMED: the two words of a
+    /// number arrive as that number, as one that is out of range, or as no request. THE
+    /// GAP: that the compiler emits these words is shown by `cat_rt_fs_change_owner`.
+    #[test]
+    fn the_words_of_an_owner_are_decoded_and_bounded() {
+        use crate::OwnerNumberV1::{Number, OutOfRange, Unchanged};
+        let path = b"f";
+        let decoded = |owner: [u64; 2], group: [u64; 2], entry: u64| {
+            let request = FsChangeOwnerRequestV1 {
+                capability: 1,
+                path: SliceV1 {
+                    data: path.as_ptr(),
+                    len: path.len(),
+                },
+                owner: owner[0],
+                owner_kind: owner[1],
+                group: group[0],
+                group_kind: group[1],
+                entry,
+            };
+            let size = std::mem::size_of::<FsChangeOwnerRequestV1>();
+            let request = std::ptr::from_ref(&request).cast();
+            // SAFETY: the record and the slice in it live through the call.
+            match unsafe { decode_native_request_v1(HostOpV1::FsChangeOwner, request, size) } {
+                Ok((
+                    _,
+                    _,
+                    CanonicalRequestV1::FsChangeOwner {
+                        path,
+                        owner,
+                        group,
+                        entry,
+                    },
+                )) => {
+                    assert_eq!(path, b"f");
+                    Some((owner, group, entry))
+                }
+                Ok(other) => panic!("another request: {:?}", other.2),
+                Err(status) => {
+                    assert_eq!(status, -1);
+                    None
+                }
+            }
+        };
+        for (words, number) in [
+            ([0, 0], Some(Unchanged)),
+            ([0, 1], Some(OutOfRange)),
+            ([0, 2], Some(Number(0))),
+            ([4_294_967_294, 2], Some(Number(4_294_967_294))),
+            ([4_294_967_295, 2], Some(OutOfRange)),
+            ([u64::MAX, 2], Some(OutOfRange)),
+            ([1, 0], None),
+            ([1, 1], None),
+            ([0, 3], None),
+        ] {
+            let first = number.map(|number| (number, Number(7), false));
+            let second = number.map(|number| (Number(7), number, true));
+            assert_eq!(decoded(words, [7, 2], 0), first, "owner {words:?}");
+            assert_eq!(decoded([7, 2], words, 1), second, "group {words:?}");
+        }
+        assert_eq!(decoded([0, 0], [0, 0], 2), None, "a third word for the entry");
     }
 
     /// Promise class: durable invariant. MEASURED: what the decoder makes of the

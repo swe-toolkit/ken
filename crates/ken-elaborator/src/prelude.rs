@@ -288,6 +288,8 @@ canonical_runtime_roles! {
     file_time_at => "At",
     user_account => "MkUserAccount",
     group_account => "MkGroupAccount",
+    file_operation_change_owner => "OpChangeOwner",
+    op_fs_change_owner => "ChangeOwner",
 }
 
 /// A zeroed placeholder `PreludeEnv` for `ElabEnv` construction. `GlobalId(0)`
@@ -1184,7 +1186,7 @@ fn register_prelude_inductives(elab: &mut ElabEnv) -> Result<(), ElabError> {
     )
     .map_err(|e| ElabError::Internal(format!("prelude IOError failed: {}", e)))?;
     elab.elaborate_decl(
-        "data FileOperation = OpReadFile | OpWriteFile | OpAppendFile | OpMetadata | OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpRename | OpChangeMode | OpReadLink | OpCreateSymbolicLink | OpCreateHardLink | OpSetTimes",
+        "data FileOperation = OpReadFile | OpWriteFile | OpAppendFile | OpMetadata | OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpRename | OpChangeMode | OpReadLink | OpCreateSymbolicLink | OpCreateHardLink | OpSetTimes | OpChangeOwner",
     )
     .map_err(|e| ElabError::Internal(format!("prelude FileOperation failed: {}", e)))?;
     elab.elaborate_decl("data FileError = MkFileError FileOperation (Option Bytes) IOError")
@@ -2603,6 +2605,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     let stream_option_t = Term::indformer(elab.globals["StreamOption"], vec![]);
     let uint16_t = Term::const_(elab.globals["UInt16"], vec![]);
     let file_time_t = Term::indformer(elab.globals["FileTime"], vec![]);
+    let optional_int_t =
+        Term::app(Term::indformer(elab.globals["Option"], vec![]), int_t.clone());
     let socket_target_t = Term::indformer(elab.globals["SocketTarget"], vec![]);
     let mapping_prot_t = elab
         .globals
@@ -2755,7 +2759,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![event_counter_t]),
                 named(vec![]),
                 named(vec![monotonic_timer_t.clone(), Term::indformer(elab.globals["Deadline"], vec![]),
-                    Term::app(Term::indformer(elab.globals["Option"], vec![]), int_t.clone())]),
+                    optional_int_t.clone()]),
                 named(vec![monotonic_timer_t.clone()]),
                 named(vec![monotonic_timer_t]),
                 named(vec![signals_t]),
@@ -2785,9 +2789,18 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 // The user and the group: whether the name is asked for, the number
                 // and the name.
                 named(vec![bool_t.clone(), int_t.clone(), bytes_t.clone()]),
-                named(vec![bool_t, int_t.clone(), bytes_t.clone()]),
+                named(vec![bool_t.clone(), int_t.clone(), bytes_t.clone()]),
                 // The groups of the user with this name.
                 named(vec![bytes_t.clone()]),
+                // `ChangeOwner`: the path, the owner and the group, and whether a
+                // final link is itself the entry.
+                named(vec![
+                    cap_a(),
+                    bytes_t.clone(),
+                    optional_int_t.clone(),
+                    optional_int_t,
+                    bool_t,
+                ]),
             ]
         },
     })
@@ -2882,6 +2895,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateSystemUser",
         "PrivateSystemGroup",
         "PrivateSystemUserGroups",
+        "ChangeOwner",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -3138,7 +3152,8 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            SetTimes cap path accessed modified entry |-> Result FileError Unit; \
            PrivateSystemUser by_name number name |-> Result IOError (Option UserAccount); \
            PrivateSystemGroup by_name number name |-> Result IOError (Option GroupAccount); \
-           PrivateSystemUserGroups name |-> Result IOError (Option (List Int)) \
+           PrivateSystemUserGroups name |-> Result IOError (Option (List Int)); \
+           ChangeOwner cap path owner group entry |-> Result FileError Unit \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3263,6 +3278,19 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude set_entry_times failed: {}", e)))?;
+    elab.elaborate_decl(
+        "proc change_owner (a : Auth) (cap : Cap a) (path : Bytes) (owner : Option Int) (group : Option Int) : FS a (Result FileError Unit) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (ChangeOwner a cap path owner group False) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude change_owner failed: {}", e)))?;
+    // `change_owner` for the entry itself: a final link gets the numbers.
+    elab.elaborate_decl(
+        "proc change_entry_owner (a : Auth) (cap : Cap a) (path : Bytes) (owner : Option Int) (group : Option Int) : FS a (Result FileError Unit) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (ChangeOwner a cap path owner group True) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude change_entry_owner failed: {}", e)))?;
     // `change_mode` for the entry itself: a final link is refused, not followed.
     elab.elaborate_decl(
         "proc change_entry_mode (a : Auth) (cap : Cap a) (path : Bytes) (mode : Int) : FS a (Result FileError Unit) visits [FS] = \

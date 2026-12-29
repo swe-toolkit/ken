@@ -59,7 +59,8 @@ fn operation_text (operation : FileOperation) : String =
     FileOperation.OpReadLink |-> "! OpReadLink ";
     FileOperation.OpCreateSymbolicLink |-> "! OpCreateSymbolicLink ";
     FileOperation.OpCreateHardLink |-> "! OpCreateHardLink ";
-    FileOperation.OpSetTimes |-> "! OpSetTimes "
+    FileOperation.OpSetTimes |-> "! OpSetTimes ";
+    FileOperation.OpChangeOwner |-> "! OpChangeOwner "
   }
 
 fn operand_text (operand : Option Bytes) : Bytes =

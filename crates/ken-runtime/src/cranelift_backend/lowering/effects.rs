@@ -418,6 +418,7 @@ fn runtime_producible_constructors(
         file_operation_create_symbolic_link,
         file_operation_create_hard_link,
         file_operation_set_times,
+        file_operation_change_owner,
         user_account,
         group_account,
         resource_kind_symbols,
@@ -496,6 +497,7 @@ fn runtime_producible_constructors(
         file_operation_create_symbolic_link,
         file_operation_create_hard_link,
         file_operation_set_times,
+        file_operation_change_owner,
         user_account,
         group_account,
     ]
@@ -3702,30 +3704,32 @@ impl<'a> Lowering<'a> {
 
     /// Marshal Option Int without conflating absence, out-of-domain Some,
     /// and in-domain Some (including zero). Only the executor rejects domains.
-    fn lower_timer_period(
+    /// The second word is 0, 1 or 2 for the three.
+    fn lower_optional_u64(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         operand: &LoweringOperand,
+        operation: &'static str,
     ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError> {
         use cranelift_codegen::ir::condcodes::IntCC;
         let zero = builder.ins().iconst(types::I64, 0);
-        let supplied = |builder: &mut FunctionBuilder<'_>, period, valid| {
-            let period = builder.ins().select(valid, period, zero);
+        let supplied = |builder: &mut FunctionBuilder<'_>, number, valid| {
+            let number = builder.ins().select(valid, number, zero);
             let valid = builder.ins().uextend(types::I64, valid);
             let kind = builder.ins().iadd_imm(valid, 1);
-            (period, kind)
+            (number, kind)
         };
         let malformed = || unsupported(LoweringCause::PlannerInvariant,
-            "MonotonicTimerArm", "expected an exact checked Option Int");
+            operation, "expected an exact checked Option Int");
         match operand {
             LoweringOperand::Specialized(Lowered::Constructor { constructor, args, .. }) => {
                 match args.as_slice() {
                     [] if *constructor == self.process_symbols.option_none => Ok((zero, zero)),
                     [payload] if *constructor == self.process_symbols.option_some => {
-                        let (period, valid) = self.narrow_native_int_u64(
-                            builder, payload.specialized_at("timer period payload")?,
+                        let (number, valid) = self.narrow_native_int_u64(
+                            builder, payload.specialized_at("the number of an Option Int")?,
                         )?;
-                        Ok(supplied(builder, period, valid))
+                        Ok(supplied(builder, number, valid))
                     }
                     _ => Err(malformed()),
                 }
@@ -3750,14 +3754,14 @@ impl<'a> Lowering<'a> {
                 Self::require_i64(builder, tag, some as i64);
                 Self::require_i64(builder, arity, 1);
                 let payload = self.emit_carrier_field(builder, *word, 0)?;
-                let (period, valid) = self.narrow_carried_int_u64(builder, payload)?;
-                let (period, kind) = supplied(builder, period, valid);
-                builder.ins().jump(merge, &[period.into(), kind.into()]);
+                let (number, valid) = self.narrow_carried_int_u64(builder, payload)?;
+                let (number, kind) = supplied(builder, number, valid);
+                builder.ins().jump(merge, &[number.into(), kind.into()]);
                 builder.switch_to_block(merge);
                 Ok((builder.block_params(merge)[0], builder.block_params(merge)[1]))
             }
             LoweringOperand::Residual(_) => Err(CraneliftBackendError::ResidualRepresentationRequired {
-                site: "a checked timer period operand",
+                site: "a checked Option Int operand",
             }),
             _ => Err(malformed()),
         }
@@ -5536,7 +5540,9 @@ impl<'a> Lowering<'a> {
                     let zero = builder.ins().iconst(types::I64, 0);
                     let first = builder.ins().select(in_domain, first, zero);
                     let in_domain = builder.ins().uextend(types::I64, in_domain);
-                    let (period, kind) = self.lower_timer_period(builder, seats.operand(EffectSeatSlot::Argument(2))?.1)?;
+                    let (period, kind) = self.lower_optional_u64(
+                        builder, seats.operand(EffectSeatSlot::Argument(2))?.1, "MonotonicTimerArm",
+                    )?;
                     for (index, value) in [(1, first), (2, in_domain), (3, period), (4, kind)] {
                         builder.ins().stack_store(value, request, request_offset(index));
                     }
@@ -5730,6 +5736,7 @@ impl<'a> Lowering<'a> {
             | ken_host::HostOpV1::FsCreateHardLink
             | ken_host::HostOpV1::FsReadLink
             | ken_host::HostOpV1::FsSetTimes
+            | ken_host::HostOpV1::FsChangeOwner
             | ken_host::HostOpV1::FsChangeMode
             | ken_host::HostOpV1::FsOpen
             | ken_host::HostOpV1::FsOpenDirectory
@@ -5866,6 +5873,21 @@ impl<'a> Lowering<'a> {
                     builder
                         .ins()
                         .stack_store(entry, request, request_offset(at));
+                } else if operation == ken_host::HostOpV1::FsChangeOwner {
+                    for (ordinal, at) in [(1, 3), (2, 5)] {
+                        let (_, number) = seats.operand(EffectSeatSlot::Argument(ordinal))?;
+                        let (number, kind) =
+                            self.lower_optional_u64(builder, number, "FsChangeOwner")?;
+                        builder.ins().stack_store(number, request, request_offset(at));
+                        builder.ins().stack_store(kind, request, request_offset(at + 1));
+                    }
+                    let entry = self.wire_bool_seat(
+                        builder,
+                        &seats,
+                        EffectSeatSlot::Argument(3),
+                        "FS change owner has a malformed entry Bool",
+                    )?;
+                    builder.ins().stack_store(entry, request, request_offset(7));
                 } else if operation == ken_host::HostOpV1::FsChangeMode {
                     let (mode, valid_int) =
                         self.narrow_positioned_int_seat(builder, &seats, 1, "change mode")?;
@@ -7002,6 +7024,7 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::FsCreateSymbolicLink
                     | ken_host::HostOpV1::FsCreateHardLink
                     | ken_host::HostOpV1::FsSetTimes
+                    | ken_host::HostOpV1::FsChangeOwner
                     | ken_host::HostOpV1::FsChangeMode
                     | ken_host::HostOpV1::FsOpen
             ) {
@@ -7055,6 +7078,10 @@ impl<'a> Lowering<'a> {
                     ken_host::HostOpV1::FsSetTimes => (
                         SynthesizedFixedConstructorRole::FileOperationSetTimes,
                         self.process_symbols.file_operation_set_times.clone(),
+                    ),
+                    ken_host::HostOpV1::FsChangeOwner => (
+                        SynthesizedFixedConstructorRole::FileOperationChangeOwner,
+                        self.process_symbols.file_operation_change_owner.clone(),
                     ),
                     ken_host::HostOpV1::FsReadLink => (
                         SynthesizedFixedConstructorRole::FileOperationReadLink,

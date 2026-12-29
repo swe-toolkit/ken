@@ -25,7 +25,9 @@ export FS,
   file_metadata,
   read_link,
   set_times,
-  set_entry_times
+  set_entry_times,
+  change_owner,
+  change_entry_owner
 
 proc capability_read
       (a : Auth) (cap : Cap a) (path : Bytes)

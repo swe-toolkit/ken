@@ -104,6 +104,9 @@ impl RightSet {
     pub const CHANGE_MODE: Self = Self(1 << 6);
     /// Process execution is never implied by filesystem AFull.
     pub const EXECUTE: Self = Self(1 << 7);
+    /// Permission to ask for another owner or group. Whether the process may
+    /// give an entry away is the host's decision.
+    pub const CHANGE_OWNER: Self = Self(1 << 8);
     /// Every right but `EXECUTE`.
     pub const ALL: Self = Self::READ
         .union(Self::WRITE)
@@ -111,7 +114,8 @@ impl RightSet {
         .union(Self::DELETE)
         .union(Self::ENUMERATE)
         .union(Self::METADATA)
-        .union(Self::CHANGE_MODE);
+        .union(Self::CHANGE_MODE)
+        .union(Self::CHANGE_OWNER);
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -380,6 +384,8 @@ pub enum FsCapabilityOperation {
     CreateHardLink,
     /// Set the access and the modification time of an entry.
     SetTimes,
+    /// Set the owner and the group of an entry.
+    ChangeOwner,
 }
 
 impl FsCapabilityOperation {
@@ -396,6 +402,7 @@ impl FsCapabilityOperation {
             Self::RemoveFile | Self::RemoveDirectory => RightSet::DELETE,
             Self::RenameSource | Self::RenameDestination => RightSet::WRITE.union(RightSet::DELETE),
             Self::ChangeMode => RightSet::CHANGE_MODE,
+            Self::ChangeOwner => RightSet::CHANGE_OWNER,
             Self::SetLength | Self::Sync | Self::WriteExisting | Self::SetTimes => RightSet::WRITE,
             Self::Spawn => RightSet::EXECUTE,
         }
