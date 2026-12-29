@@ -150,7 +150,11 @@ reached data types, and type definitions that the library module exposes
 publicly (33 §§4.1, 4.3). A type definition is a transparent declaration
 whose checked type ends in a sort after its parameters. The producer
 excludes classes even when they have this form: a library class is not
-registered as a class in the consumer. A `pub data T` without exported
+registered as a class in the consumer. The producer also excludes a type
+that carries an effect row, whether it is a data type, a record or a type
+definition, together with its constructors. The saved export does not
+state the row, and the consumer would take the type's functions for pure.
+A `pub data T` without exported
 constructors contributes `T`; an exported constructor contributes its own
 public name. The rule includes a reached parameterized type definition and
 one naming a whole function type, such as `Op = Int → Int` when an export
@@ -435,9 +439,9 @@ At step 4, each public name in the type table must occur once and differ
 from every export's public name. Its symbol must identify a re-admitted
 non-prelude data type, constructor of a reached data type, or transparent
 type definition reached under §2.3. The producer determines interface
-visibility and excludes classes; the reader does not recover source class
-registrations from the saved exports. Checking reachability does not
-require the provider package.
+visibility and excludes classes and types that carry an effect row; the
+reader recovers neither from the saved exports. Checking reachability
+does not require the provider package.
 
 Also at step 4, refuse a field-table entry whose symbol is not reached, or
 whose re-admitted declaration does not have a transparent body that is a
