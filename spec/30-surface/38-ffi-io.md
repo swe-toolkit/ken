@@ -697,11 +697,12 @@ no range is clamped, and equality at the upper bound is admitted. An
 admitted use of a handle after its bracket has settled returns `Closed`.
 
 On success, the copy replaces the buffer's single live window with exactly
-`[start, start + length)`. Only after host success does checked code mint
-and return a span bound to that acquisition, starting at `start`, with
-byte length and structural `Nat` attempt budget both equal to `length`.
-The budget comes from the input bytes, not a caller-supplied length or an
-integer-to-natural conversion. A prior span outside the new live window
+`[start, start + length)`. The answer is a span bound to that
+acquisition, starting at `start`, with byte length and structural `Nat`
+attempt budget both equal to `length`. As for `readAt`, the span comes with
+the host's answer and only after host success. Its start and length are those
+of the admitted request; no caller and no field of the host's reply
+supplies them. A prior span outside the new live window
 returns `InvalidBounds` when used with that buffer. Refusal changes neither
 the bytes nor the live window and mints no span. This operation exposes no
 backing region.
@@ -709,7 +710,8 @@ backing region.
 The resource/buffer host-op inventory appends `BufferThaw` (`0x040A`). The
 request carries the start and bytes with the buffer in the `Target` role.
 The host rechecks range admission before copying and returns `Unit` on
-success; the checked wrapper, not the host reply, supplies the span. No
+success; each execution lane makes the span from the admitted request. No
+theorem about the span's length follows from the text of `thaw`. No
 existing operation code or wire layout changes. `BufferThaw` is `NativeTested`:
 it executes on the checked interpreter and on the native lane. The native
 request carries the buffer resource in the `Target` role, the start, and the
