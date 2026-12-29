@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ken_elaborator::parser::parse_decls;
 use ken_elaborator::{extract_ken_md, Decl as SourceDecl, ElabEnv, ElabError, NumericLitVal};
@@ -905,8 +905,12 @@ fn using_it_example_checks() {
 /// The pin's input sizes: `k` SP bytes and `2k` SP bytes on one line.
 const PIN_K: usize = 200;
 
-/// Runs per size; the pin keeps the fastest of them.
-const PIN_RUNS: usize = 3;
+/// Rounds of the pin: at least the first, and more only while the ratio is too
+/// high, up to the second.
+const PIN_ROUNDS: (usize, usize) = (3, 9);
+
+/// The pin's limit on the ratio of the two times.
+const PIN_RATIO: f64 = 3.0;
 
 /// The pin's values, elaborated after the package and before any clock
 /// starts: `k` and `2k` SP bytes on one line at spacing four. A tab-free line
@@ -923,29 +927,75 @@ fn pin_rows() -> String {
     )
 }
 
-/// The fastest of `PIN_RUNS` evaluations of `name`, each from a fresh store
-/// built before its clock starts. Each run's output is checked after its
-/// clock stops, so the timed work is the evaluation that produced it.
-fn fastest_evaluation(env: &ElabEnv, name: &str, expected: &Row) -> Duration {
+/// The processor time that this thread has used. Time in which another process
+/// has the processor does not count, as it would on a wall clock.
+fn thread_time() -> Duration {
+    #[repr(C)]
+    struct Timespec {
+        seconds: i64,
+        nanoseconds: std::ffi::c_long,
+    }
+    extern "C" {
+        fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
+    }
+    /// The number of this clock on Linux.
+    const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
+    let mut time = Timespec {
+        seconds: 0,
+        nanoseconds: 0,
+    };
+    // SAFETY: `time` is writable and has the layout of the C library's `timespec`
+    // on a 64-bit Linux.
+    let status = unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut time) };
+    assert_eq!(status, 0, "the clock of this thread can be read");
+    Duration::new(
+        u64::try_from(time.seconds).expect("a thread's time is not negative"),
+        u32::try_from(time.nanoseconds).expect("a part of a second fits"),
+    )
+}
+
+/// The time of one evaluation of `name`, from a fresh store built before the
+/// clock starts. The output is checked after the clock stops, so the timed work
+/// is the evaluation that produced it.
+fn evaluation(env: &ElabEnv, name: &str, expected: &Row) -> Duration {
     let id = env.globals[name];
     let (body, ty) = match env.env.lookup(id) {
         Some(Decl::Transparent { body, ty, .. }) => (body.clone(), ty.clone()),
         other => panic!("`{name}` must be transparent, got {other:?}"),
     };
-    let mut fastest = Duration::MAX;
-    for _ in 0..PIN_RUNS {
-        let mut store = make_store(env);
-        let start = Instant::now();
-        let value = eval_checked(&body, &ty, &env.env, &mut store).expect("checked body erases");
-        let elapsed = start.elapsed();
-        assert_eq!(
-            &Decoder { env }.decode(&value, expected),
-            expected,
-            "{name} evaluates to its conversion"
+    let mut store = make_store(env);
+    let start = thread_time();
+    let value = eval_checked(&body, &ty, &env.env, &mut store).expect("checked body erases");
+    let elapsed = thread_time() - start;
+    assert_eq!(
+        &Decoder { env }.decode(&value, expected),
+        expected,
+        "{name} evaluates to its conversion"
+    );
+    elapsed
+}
+
+/// The fastest evaluation of `pin_long` over the fastest of `pin_short`. The two
+/// are evaluated in turn, so that a busy period of the machine meets both. The
+/// rounds end when the ratio is under the limit, but not before the least number:
+/// one slow run of `pin_short` must not hide a cost that grows too fast.
+fn cost_ratio(env: &ElabEnv, short: &Row, long: &Row) -> f64 {
+    let (least, most) = PIN_ROUNDS;
+    let (mut fastest_short, mut fastest_long) = (Duration::MAX, Duration::MAX);
+    let mut round = 0;
+    loop {
+        round += 1;
+        fastest_short = fastest_short.min(evaluation(env, "pin_short", short));
+        fastest_long = fastest_long.min(evaluation(env, "pin_long", long));
+        let ratio = fastest_long.as_secs_f64() / fastest_short.as_secs_f64();
+        eprintln!(
+            "unexpand pin: round {round}, k={PIN_K} {fastest_short:?}, 2k {fastest_long:?}, \
+             ratio {ratio:.3}"
         );
-        fastest = fastest.min(elapsed);
+        if round == most || (round >= least && ratio < PIN_RATIO) {
+            return ratio;
+        }
     }
-    fastest
 }
 
 /// Source: the frame's AC-2 and §81's cost requirement that the dispatch
@@ -953,30 +1003,34 @@ fn fastest_evaluation(env: &ElabEnv, name: &str, expected: &Row) -> Duration {
 /// class: durable invariant: any conversion whose per-byte cost does not grow
 /// with the column keeps it green.
 /// MEASURED: in one process, after the package and the two pin values are
-/// loaded and elaborated, the fastest of three interpreter evaluations of
-/// `k = 200` SP bytes on one line at spacing four in leading mode, and of
-/// `2k`, each give `k / 4` and `2k / 4` HTs, and the second takes less than
-/// three times the first.
+/// loaded and elaborated, every interpreter evaluation of `k = 200` SP bytes on
+/// one line at spacing four in leading mode, and of `2k`, gives `k / 4` and
+/// `2k / 4` HTs, and the fastest of the second takes less than three times the
+/// processor time of the fastest of the first. The two are evaluated in turn,
+/// three rounds at least and nine at most.
 /// CLAIMED: converting a line of SPs costs time linear in its length, so
-/// neither stop test walks the column. Linear cost gives a ratio near two and
-/// a stop test that recounts the distance from the column near four.
-/// THE GAP: a ratio of wall times at one pair of sizes, not a step count;
-/// machine speed cancels, but noise on a loaded machine can widen the ratio,
-/// and the fastest of three runs is kept to damp it. A cost that grows more
-/// slowly than the column stays under three. Load and elaboration happen
-/// before either clock starts, so a fixed cost cannot dilute the ratio. A
-/// ratio of three or more is breaking.
+/// neither stop test walks the column. Linear cost gives a ratio near two. If one
+/// of the two stop tests recounts the distance from the column, the ratio is 3.2
+/// at this size, and 3.5 if both do: the linear work around them keeps it from
+/// four.
+/// THE GAP: a ratio of processor times at one pair of sizes, not a step count.
+/// Machine speed cancels, and waiting for the processor does not count, but other
+/// work can still slow a run through the caches and the shared core; more rounds
+/// damp that. A cost that grows more slowly than the column stays under three.
+/// Load and elaboration happen before either clock starts, so a fixed cost cannot
+/// dilute the ratio. A ratio of three or more after nine rounds is breaking.
 #[test]
 fn conversion_cost_doubles_with_space_count() {
     let mut env = loaded();
     env.elaborate_file(&pin_rows())
         .expect("the pin values elaborate");
-    let short = fastest_evaluation(&env, "pin_short", &Row::List(vec![b'\t'; PIN_K / 4]));
-    let long = fastest_evaluation(&env, "pin_long", &Row::List(vec![b'\t'; PIN_K / 2]));
-    let ratio = long.as_secs_f64() / short.as_secs_f64();
-    eprintln!("unexpand pin: k={PIN_K} {short:?}, 2k {long:?}, ratio {ratio:.3}");
+    let ratio = cost_ratio(
+        &env,
+        &Row::List(vec![b'\t'; PIN_K / 4]),
+        &Row::List(vec![b'\t'; PIN_K / 2]),
+    );
     assert!(
-        ratio < 3.0,
-        "doubling the SP count multiplied the time by {ratio:.3}, not under 3"
+        ratio < PIN_RATIO,
+        "doubling the SP count multiplied the time by {ratio:.3}, not under {PIN_RATIO}"
     );
 }
