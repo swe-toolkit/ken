@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BUILDS-LOST-AFTER-A-PERFORMED-CHOICE
 title: "Two ordinary programs with a choice and a bracket built natively before UNION-51 and are refused now, one with 'please report this compiler bug'"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1

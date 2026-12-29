@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-CHOSEN-FUNCTIONS-IN-A-CHAIN]
-blocks: []
+blocks: [LANG-NATIVE-NAMES-INSIDE-AN-ARGUMENT]
 github: null
 origin: "Adversary evt_30d26sbdwqfmk (hunt of UNION-54), 2026-12-29. Repeated by the Steward. Steward-framed 2026-12-29. L1b."
 ---
