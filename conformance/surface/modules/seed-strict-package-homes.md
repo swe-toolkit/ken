@@ -737,6 +737,7 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   | `change_entry_mode` | `Capability.Filesystem.Authority` |
   | `change_mode` | `Capability.Filesystem.Authority` |
   | `create_directory` | `Capability.Filesystem.Authority` |
+  | `create_private_directory` | `Capability.Filesystem.Authority` |
   | `file_metadata` | `Capability.Filesystem.Authority` |
   | `read_link` | `Capability.Filesystem.Authority` |
   | `create_symbolic_link` | `Capability.Filesystem.Authority` |

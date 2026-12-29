@@ -37,6 +37,7 @@ fn ruled_h_names_import_at_the_original_checked_ids_only() {
                 "change_mode",
                 "change_entry_mode",
                 "create_directory",
+                "create_private_directory",
                 "withDirectory",
                 "remove_directory",
                 "remove_file",

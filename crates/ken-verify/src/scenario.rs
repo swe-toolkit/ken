@@ -672,6 +672,7 @@ impl CanonicalDifferentialRun {
     pub fn compare_fs_create_directory(
         &self,
         request_path: &[u8],
+        private: bool,
         filesystem_path: &[u8],
         expected_error: Option<ken_host::IoErrorIdentityV1>,
     ) -> Result<(), FsDirectoryDifferentialError> {
@@ -682,6 +683,7 @@ impl CanonicalDifferentialRun {
             &self.native_actions,
             ken_host::CanonicalRequestV1::FsCreateDirectory {
                 path: request_path.to_vec(),
+                private,
             },
             filesystem_path,
             expected_error,
@@ -1684,7 +1686,7 @@ fn validate_fs_mutation_observation(
         });
     };
     let request_path = match request {
-        ken_host::CanonicalRequestV1::FsCreateDirectory { path }
+        ken_host::CanonicalRequestV1::FsCreateDirectory { path, .. }
         | ken_host::CanonicalRequestV1::FsRemoveFile { path }
         | ken_host::CanonicalRequestV1::FsRemoveDirectory { path, .. } => path,
         _ => unreachable!("validated mutation request set"),
@@ -3144,16 +3146,27 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         }]
     }
 
-    fn fs_create_directory_scenario(identity: &str, path: &[u8], nodes: Vec<SeedNode>) -> Scenario {
+    fn fs_create_directory_scenario(
+        identity: &str,
+        path: &[u8],
+        private: bool,
+        nodes: Vec<SeedNode>,
+    ) -> Scenario {
+        let source = if private {
+            FS_CREATE_DIRECTORY_SOURCE.replace("create_directory", "create_private_directory")
+        } else {
+            FS_CREATE_DIRECTORY_SOURCE.to_string()
+        };
         abi_a3_scenario(
             identity,
-            FS_CREATE_DIRECTORY_SOURCE.to_string(),
+            source,
             AUTH_FULL,
             RightSet::ALL,
             path.to_vec(),
             nodes,
             ExpectedFsEffect::CreateDirectory {
                 path: path.to_vec(),
+                private,
             },
         )
     }
@@ -3215,7 +3228,10 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
         let (source, expected_fs, required) = match operation {
             HostOpV1::FsCreateDirectory => (
                 FS_CREATE_DIRECTORY_SOURCE.to_string(),
-                ExpectedFsEffect::CreateDirectory { path: Vec::new() },
+                ExpectedFsEffect::CreateDirectory {
+                    path: Vec::new(),
+                    private: false,
+                },
                 ken_host::FsCapabilityOperationV1::CreateDirectory,
             ),
             HostOpV1::FsRemoveFile => (
@@ -3306,8 +3322,11 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
             }
         };
         let expected_fs = match expected_fs {
-            ExpectedFsEffect::CreateDirectory { .. } => {
-                ExpectedFsEffect::CreateDirectory { path: path.clone() }
+            ExpectedFsEffect::CreateDirectory { private, .. } => {
+                ExpectedFsEffect::CreateDirectory {
+                    path: path.clone(),
+                    private,
+                }
             }
             ExpectedFsEffect::RemoveFile { .. } => {
                 ExpectedFsEffect::RemoveFile { path: path.clone() }
@@ -3891,15 +3910,24 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
     /// parent, not a claim about other path policies or platforms.
     #[test]
     fn fs_create_directory_real_artifact_matches_single_leaf_contract() {
-        let success =
-            fs_create_directory_scenario("abi-a3-create-success", b"created", abi_a3_base_nodes());
+        let success = fs_create_directory_scenario(
+            "abi-a3-create-success",
+            b"created",
+            false,
+            abi_a3_base_nodes(),
+        );
         let run = run_scenario(&success).expect("create success executes");
-        run.compare_fs_create_directory(b"created", b"data/created", None)
+        run.compare_fs_create_directory(b"created", false, b"data/created", None)
             .expect("exact create transition");
         assert_eq!(
             confirm_native_tested_transition(
                 HostOpV1::FsCreateDirectory,
-                NativeTestedEvidence::from_fs_create_directory_run(&run, b"created", b"data/created"),
+                NativeTestedEvidence::from_fs_create_directory_run(
+                    &run,
+                    b"created",
+                    false,
+                    b"data/created",
+                ),
             ),
             Ok(HostOpAvailabilityV1::NativeTested)
         );
@@ -3915,6 +3943,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
                 &wrong_actions,
                 CanonicalRequestV1::FsCreateDirectory {
                     path: b"created".to_vec(),
+                    private: false,
                 },
                 b"data/created",
                 None,
@@ -3935,12 +3964,14 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
         let existing = run_scenario(&fs_create_directory_scenario(
             "abi-a3-create-existing",
             b"existing",
+            false,
             existing_nodes,
         ))
         .expect("create-existing executes");
         existing
             .compare_fs_create_directory(
                 b"existing",
+                false,
                 b"data/existing",
                 Some(IoErrorIdentityV1::AlreadyExists),
             )
@@ -3949,16 +3980,44 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
         let missing = run_scenario(&fs_create_directory_scenario(
             "abi-a3-create-missing-parent",
             b"missing/child",
+            false,
             abi_a3_base_nodes(),
         ))
         .expect("missing-parent create executes");
         missing
             .compare_fs_create_directory(
                 b"missing/child",
+                false,
                 b"data/missing/child",
                 Some(IoErrorIdentityV1::NotFound),
             )
             .expect("missing parents return NotFound without creating anything");
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12). MEASURED: both lanes make one
+    /// directory and report the creation as private; the comparison with a plain creation
+    /// fails, and so does the run of a scenario that expects one. CLAIMED: a private
+    /// creation cannot pass for a plain one, or the reverse. THE GAP: the mode that the
+    /// directory gets is shown by `cat_rt_fs_create_private_entry`.
+    #[test]
+    fn a_private_directory_creation_is_told_from_a_plain_one() {
+        let scenario = |private| {
+            let identity = format!("abi-a3-create-private-{private}");
+            fs_create_directory_scenario(&identity, b"created", private, abi_a3_base_nodes())
+        };
+        for private in [false, true] {
+            let run = run_scenario(&scenario(private)).expect("the creation executes");
+            run.compare_fs_create_directory(b"created", private, b"data/created", None)
+                .expect("the creation as it was asked for");
+            run.compare_fs_create_directory(b"created", !private, b"data/created", None)
+                .expect_err("the other kind of creation");
+
+            let wrong = Scenario {
+                entry: scenario(!private).entry,
+                ..scenario(private)
+            };
+            assert!(run_scenario(&wrong).is_err(), "a program that makes the other kind");
+        }
     }
 
     /// Promise class: durable state-transition and exact failure-classification
@@ -4339,7 +4398,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
         let link = || b"data/link".to_vec();
         for (scenario, error, removed, created) in [
             (
-                fs_create_directory_scenario("symlink-entry-create", b"link", link_out_nodes()),
+                fs_create_directory_scenario("symlink-entry-create", b"link", false, link_out_nodes()),
                 Some(IoErrorIdentityV1::AlreadyExists),
                 None,
                 None,

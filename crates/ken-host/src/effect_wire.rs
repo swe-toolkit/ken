@@ -189,6 +189,7 @@ fn put_request(
                     CreatePolicyV1::CreateNew => 0,
                     CreatePolicyV1::CreateOrTruncate => 1,
                     CreatePolicyV1::CreateOrKeep => 2,
+                    CreatePolicyV1::CreateNewPrivate => 3,
                 },
             );
             put_bytes(out, bytes)?;
@@ -211,9 +212,10 @@ fn put_request(
             put_u8(out, 80);
             put_bytes(out, path)?;
         }
-        CanonicalRequestV1::FsCreateDirectory { path } => {
+        CanonicalRequestV1::FsCreateDirectory { path, private } => {
             put_u8(out, 10);
             put_bytes(out, path)?;
+            put_u8(out, u8::from(*private));
         }
         CanonicalRequestV1::FsRemoveFile { path } => {
             put_u8(out, 11);
@@ -260,6 +262,7 @@ fn put_request(
                     FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate) => 3,
                     FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep) => 4,
                     FsOpenModeV1::WriteExisting => 5,
+                    FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNewPrivate) => 6,
                 },
             );
         }
@@ -1101,6 +1104,7 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
                 0 => CreatePolicyV1::CreateNew,
                 1 => CreatePolicyV1::CreateOrTruncate,
                 2 => CreatePolicyV1::CreateOrKeep,
+                3 => CreatePolicyV1::CreateNewPrivate,
                 _ => return Err(EffectTraceWireError),
             };
             CanonicalRequestV1::FsWriteFile {
@@ -1130,6 +1134,7 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         },
         10 => CanonicalRequestV1::FsCreateDirectory {
             path: cursor.bytes()?,
+            private: get_bool(cursor)?,
         },
         11 => CanonicalRequestV1::FsRemoveFile {
             path: cursor.bytes()?,
@@ -1156,6 +1161,7 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
                 3 => FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrTruncate),
                 4 => FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep),
                 5 => FsOpenModeV1::WriteExisting,
+                6 => FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNewPrivate),
                 _ => return Err(EffectTraceWireError),
             },
         },
@@ -2233,26 +2239,56 @@ mod tests {
     }
 
     /// Promise class: normative compatibility vector (AC-0 retirement).
-    /// MEASURED: trace request tag 10 emits and consumes only the path bytes,
-    /// and both old Bool encodings refuse. CLAIMED: tag 10 has no flag.
+    /// MEASURED: trace request tag 10 emits and consumes the path bytes and one
+    /// octet for the flag, and refuses a third value and a missing flag.
+    /// CLAIMED: a private creation differs from a plain one in every trace.
     /// THE GAP: this isolates the request codec, not raw ABI dispatch.
     #[test]
-    fn fs_create_directory_tag_ten_has_only_a_path() {
-        let expected = [10, 3, 0, 0, 0, 0, 0, 0, 0, b'a', b'/', b'b'];
-        let request = CanonicalRequestV1::FsCreateDirectory {
-            path: b"a/b".to_vec(),
-        };
-        let mut encoded = Vec::new();
-        put_request(&mut encoded, &request).unwrap();
-        assert_eq!(encoded, expected);
+    fn fs_create_directory_tag_ten_has_a_path_and_a_flag() {
+        let encoding = |flag: u8| [10, 3, 0, 0, 0, 0, 0, 0, 0, b'a', b'/', b'b', flag];
+        for private in [false, true] {
+            let expected = encoding(u8::from(private));
+            let request = CanonicalRequestV1::FsCreateDirectory {
+                path: b"a/b".to_vec(),
+                private,
+            };
+            let mut encoded = Vec::new();
+            put_request(&mut encoded, &request).unwrap();
+            assert_eq!(encoded, expected);
 
-        let mut cursor = Cursor { bytes: &expected, position: 0 };
-        assert_eq!(get_request(&mut cursor).unwrap(), request);
-        assert_eq!(cursor.position, expected.len());
-        for old_bool in [0, 1] {
-            let mut old = expected.to_vec();
-            old.insert(1, old_bool);
-            let mut cursor = Cursor { bytes: &old, position: 0 };
+            let mut cursor = Cursor { bytes: &expected, position: 0 };
+            assert_eq!(get_request(&mut cursor).unwrap(), request);
+            assert_eq!(cursor.position, expected.len());
+        }
+        for refused in [&encoding(2)[..], &encoding(0)[..12]] {
+            let mut cursor = Cursor { bytes: refused, position: 0 };
+            assert!(get_request(&mut cursor).is_err(), "{refused:?}");
+        }
+    }
+
+    /// MEASURED: request tag 6 encodes the four create policies as 0 to 3, and
+    /// refuses 4. CLAIMED: the codec neither moves nor merges a policy. THE GAP:
+    /// `FsOpen` has its own table, which its own row covers.
+    #[test]
+    fn fs_write_file_has_a_tag_for_each_create_policy() {
+        for (create_policy, tag) in [
+            (CreatePolicyV1::CreateNew, 0),
+            (CreatePolicyV1::CreateOrTruncate, 1),
+            (CreatePolicyV1::CreateOrKeep, 2),
+            (CreatePolicyV1::CreateNewPrivate, 3),
+        ] {
+            let request = CanonicalRequestV1::FsWriteFile {
+                path: b"f".to_vec(),
+                create_policy,
+                bytes: b"x".to_vec(),
+            };
+            let mut encoded = Vec::new();
+            put_request(&mut encoded, &request).unwrap();
+            assert_eq!(encoded[10], tag, "{create_policy:?}");
+            let mut cursor = Cursor { bytes: &encoded, position: 0 };
+            assert_eq!(get_request(&mut cursor).unwrap(), request);
+            encoded[10] = 4;
+            let mut cursor = Cursor { bytes: &encoded, position: 0 };
             assert!(get_request(&mut cursor).is_err());
         }
     }
@@ -2763,6 +2799,10 @@ mod tests {
             ),
             (FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateOrKeep), 4),
             (FsOpenModeV1::WriteExisting, 5),
+            (
+                FsOpenModeV1::WriteCreate(CreatePolicyV1::CreateNewPrivate),
+                6,
+            ),
         ] {
             let request = CanonicalRequestV1::FsOpen {
                 path: b"f".to_vec(),
@@ -2773,7 +2813,7 @@ mod tests {
             assert_eq!(encoded.last(), Some(&tag), "{mode:?}");
             assert_eq!(encode_roundtrip(&encoded), request);
         }
-        *encoded.last_mut().unwrap() = 6;
+        *encoded.last_mut().unwrap() = 7;
         let mut cursor = Cursor {
             bytes: &encoded,
             position: 0,

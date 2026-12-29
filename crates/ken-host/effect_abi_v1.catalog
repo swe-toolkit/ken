@@ -89,6 +89,7 @@ tag|stream.stderr|2
 tag|create_policy.create_new|0
 tag|create_policy.create_or_truncate|1
 tag|create_policy.create_or_keep|2
+tag|create_policy.create_new_private|3
 tag|seek_origin.start|0
 tag|seek_origin.current|1
 tag|seek_origin.end|2
@@ -121,7 +122,7 @@ operation|FsReadFile|0301|native|FsReadFileRequestV1|2|HostReplyV1|1
 operation|FsWriteFile|0302|native|FsWriteFileRequestV1|4|HostReplyV1|1
 operation|FsAppendFile|0303|native|FsAppendFileRequestV1|3|HostReplyV1|1
 operation|FsMetadata|0304|native|FsPathRequestV1|2|HostReplyV1|1
-operation|FsCreateDirectory|0306|native|FsPathRequestV1|2|HostReplyV1|1
+operation|FsCreateDirectory|0306|native|FsCreateDirectoryRequestV1|3|HostReplyV1|1
 operation|FsRemoveFile|0307|native|FsPathRequestV1|2|HostReplyV1|1
 operation|FsRemoveDirectory|0308|native|FsRecursivePathRequestV1|3|HostReplyV1|1
 operation|FsRename|0309|native|FsRenameRequestV1|3|HostReplyV1|1

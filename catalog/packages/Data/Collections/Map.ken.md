@@ -17917,10 +17917,16 @@ fn walk_repeats_nonterminal
       }
   }
 
-data WalkRepeat (k : Type) (leq : k → k → Bool) (source : k) (vertices : List k) : Type where {
-  MkWalkRepeatHead : SourceRepeatSplit k leq source vertices → WalkRepeat k leq source vertices;
+data WalkRepeat (k : Type) (leq : k → k → Bool) : k → List k → Type where {
+  MkWalkRepeatHead :
+    (source : k)
+    → (vertices : List k)
+    → SourceRepeatSplit k leq source vertices
+    → WalkRepeat k leq source vertices;
   MkWalkRepeatTail :
-    (at : k)
+    (source : k)
+    → (vertices : List k)
+    → (at : k)
     → (next : k)
     → (rest : List k)
     → Equal (List k) vertices (Cons k at (Cons k next rest))
@@ -18082,17 +18088,16 @@ theorem walk_repeat_shortens
     : Equal Bool (relation_walk_bool k (relation_ord_leq k d) r source target vertices) True
       → shorter_walk k (relation_ord_leq k d) r source target vertices =
   match repeat {
-    MkWalkRepeatHead split ↦
-      λvalid.
-        source_repeat_shortens_strict k d r source target vertices (trunc_intro split) valid;
-    MkWalkRepeatTail at next rest equation tail_repeat ↦
+    MkWalkRepeatHead from path split ↦
+      λvalid. source_repeat_shortens_strict k d r from target path (trunc_intro split) valid;
+    MkWalkRepeatTail from path at next rest equation tail_repeat ↦
       walk_repeat_shorten_tail
         k
         d
         r
-        source
+        from
         target
-        vertices
+        path
         at
         next
         rest

@@ -42,6 +42,8 @@ int main(void) {
     printf("AT_SYMLINK_NOFOLLOW=%lld\n", (long long)AT_SYMLINK_NOFOLLOW);
     printf("MODE_FILE_CREATE=%lld\n", (long long)(S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH));
     printf("MODE_DIRECTORY_CREATE=%lld\n", (long long)(S_IRWXU | S_IRWXG | S_IRWXO));
+    printf("MODE_PRIVATE_FILE_CREATE=%lld\n", (long long)(S_IRUSR | S_IWUSR));
+    printf("MODE_PRIVATE_DIRECTORY_CREATE=%lld\n", (long long)S_IRWXU);
     printf("SYS_OPENAT=%lld\n", (long long)SYS_openat);
     printf("SYS_MKDIRAT=%lld\n", (long long)SYS_mkdirat);
     printf("SYS_UNLINKAT=%lld\n", (long long)SYS_unlinkat);

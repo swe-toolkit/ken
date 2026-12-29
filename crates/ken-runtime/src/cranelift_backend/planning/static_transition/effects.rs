@@ -255,6 +255,7 @@ enum EffectSeatConstructorRole {
     CreateNew,
     CreateOrTruncate,
     CreateOrKeep,
+    CreateNewPrivate,
     ResourceRead,
     ResourceMetadata,
     ResourceWriteCreate,
@@ -290,6 +291,7 @@ impl EffectSeatConstructorRole {
             Self::CreateNew => "::CreatePolicy::CreateNew",
             Self::CreateOrTruncate => "::CreatePolicy::CreateOrTruncate",
             Self::CreateOrKeep => "::CreatePolicy::CreateOrKeep",
+            Self::CreateNewPrivate => "::CreatePolicy::CreateNewPrivate",
             Self::ResourceRead => "::ResourceOpenMode::ResourceRead",
             Self::ResourceMetadata => "::ResourceOpenMode::ResourceMetadata",
             Self::ResourceWriteCreate => "::ResourceOpenMode::ResourceWriteCreate",
@@ -816,6 +818,8 @@ fn host_effect_seat_contract(
         (Op::FsRemoveDirectory, 0) => Some(carried_bool),
         // The `entry` flag, a `Bool` as well.
         (Op::FsChangeMode, 2) => Some(carried_bool),
+        // The `private` flag, likewise.
+        (Op::FsCreateDirectory, 1) => Some(carried_bool),
         (Op::FsRemoveDirectory, 1) => Some(bytes),
         (Op::FsWriteFile, 1) | (Op::FsOpen, 1) => Some(tag),
         // RT-EXACTINT-CARRIED-ENTROPY-COUNT: a bracket body reaches the mode
@@ -1394,6 +1398,7 @@ impl<'src> StaticTransitionPlan<'src> {
                 (Role::CreateNew, 0),
                 (Role::CreateOrTruncate, 1),
                 (Role::CreateOrKeep, 2),
+                (Role::CreateNewPrivate, 3),
             ])?,
             (Op::FsOpen, EffectSeatSlot::Argument(1)) => {
                 let mut paths = roots(&[
@@ -1406,6 +1411,7 @@ impl<'src> StaticTransitionPlan<'src> {
                         (Role::CreateNew, 2),
                         (Role::CreateOrTruncate, 3),
                         (Role::CreateOrKeep, 4),
+                        (Role::CreateNewPrivate, 6),
                     ] {
                         if let Some(child_identity) = identity(role)? {
                             paths.push(PositionalChild {

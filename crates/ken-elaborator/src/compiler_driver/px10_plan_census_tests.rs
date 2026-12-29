@@ -321,7 +321,9 @@ fn px10_live_alternative_writer_returns_through_host_binder_fields() {
     // `FsOpenStandardStream` in the same dispatch (was 826/832).
     // RT-FS-MAKE-A-LINK: +20, the arms of the three-operand
     // `CreateSymbolicLink` and `CreateHardLink` (was 834/840).
-    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 854, 860);
+    // RT-FS-CREATE-PRIVATE-ENTRY: +1, the `private` operand of `CreateDirectory` in
+    // the same dispatch (was 854/860).
+    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 855, 861);
 }
 
 /// Transition sentinel for the BC host-route population: three emitted copies
@@ -638,8 +640,9 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
             // RT-HOST-FACTS-OF-THE-SYSTEM: +21, as above (was
             // 1001/1036). RT-CONSOLE-STANDARD-INPUT-METADATA: +8, as above
             // (was 1022/1057). RT-FS-MAKE-A-LINK: +20, as above (was
-            // 1030/1065).
-            &[(ReturnFold, 1050, 12), (ReturnedVisSettlement, 1050, 1085)],
+            // 1030/1065). RT-FS-CREATE-PRIVATE-ENTRY: +1, as above (was
+            // 1050/1085).
+            &[(ReturnFold, 1051, 12), (ReturnedVisSettlement, 1051, 1086)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -675,8 +678,9 @@ fn px10_g_erasure_argv_returns_through_host_binder_fields() {
     // each of the two (was 1708/1714). RT-CONSOLE-STANDARD-INPUT-METADATA:
     // +16, the arm of `FsOpenStandardStream` in each (was 1750/1756).
     // RT-FS-MAKE-A-LINK: +40, the arms of the two operations that make a
-    // link in each (was 1766/1772).
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1806, 1812);
+    // link in each (was 1766/1772). RT-FS-CREATE-PRIVATE-ENTRY: +2, the `private`
+    // operand of `CreateDirectory` in each (was 1806/1812).
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1808, 1814);
 }
 
 #[test]

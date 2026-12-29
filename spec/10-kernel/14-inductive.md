@@ -13,10 +13,11 @@
 > argument that is a *function into* the recursive type, `(b:B) → D` — and
 > generates the eliminator whose induction hypothesis is itself a function
 > (§2.1, §3.1, §7.7, §9.4). It removes the K1-era blanket rejection of Π-bound
-> recursion. Strict positivity (§8) remains the sole structural admission gate;
-> §8.5 extends that gate through checked positive-parameter paths and requires
-> the lifted eliminator machinery of §3.2/§7.8. Current production admits fresh
-> and composed recorded-positive paths, including `Bag Rose` and
+> recursion. The ordinary admission checks still apply (§1); there is no
+> separate ban on Π-bound recursion. §8.5 extends positivity through checked
+> positive-parameter paths and requires the lifted eliminator machinery of
+> §3.2/§7.8. Current production admits fresh and composed recorded-positive
+> paths, including `Bag Rose` and
 > `Bag (Wrap Deep)`, and exposes Type- and Ω-classified nested results to the
 > surface selectors. `KERNEL-NESTED-IND` retains only the independently marked
 > generated-family, method, topology, sort, and dependent-motive residuals; it is
@@ -41,21 +42,30 @@ data D (Δ_p) : (Δ_i) → Type ℓ where
 - Each **constructor** `cₖ : (Δₖ) → D Δ_p t̄ₖ` takes arguments `Δₖ` (which may
   include recursive occurrences of `D`, subject to §2) and targets `D` at the
   *same parameters* `Δ_p` and *some* index instance `t̄ₖ`.
+- Each **recursive occurrence** of `D` in `Δₖ` is `D Δ_p t̄`: the family at
+  its *own* parameters and level parameters, applied to all its indices.
+  This holds wherever it stands: as an argument, as the result of a function,
+  in a pair, or in an argument of another family. Parameters are compared by
+  conversion, each at its declared type. The motive of `elim_D` (§3) speaks
+  of one choice of parameters, so a value at another one has no induction
+  hypothesis. What varies from one occurrence to the next is an index.
 - `ℓ` is the family's universe level; constructor argument types must live at
   `ℓ` or below (predicativity, `12 §2`).
 
 The declaration supplied to `declare_inductive` is the **host declaration**.
 The kernel admits it only if it passes (a) ordinary type-checking of all
 constructor signatures in context `Δ_p`, (b) the **strict-positivity** check
-(§2), and (c) universe-level checks. For every host carrier parameter position
-thereby recorded as strictly positive, it must also generate and ordinarily
-check the two internal source-indexed families of §3.2 and their constructors
-before the host may serve as a positive enclosing path.
+(§2), (c) recursion at the family's own parameters, and (d) universe-level
+checks. For every host carrier parameter position thereby recorded as
+strictly positive, it must also generate and ordinarily check the two
+internal source-indexed families of §3.2 and their constructors before the
+host may serve as a positive enclosing path.
 
 Generated `All` declarations are **terminal support declarations**. They pass
-ordinary formation, positivity, universe, and constructor checks. Their generic
-`Term::Elim { fam, … }` forms are checked by the ordinary eliminator rules; an
-eliminator is not a declaration and receives no `GlobalId`. Support admission
+ordinary formation, positivity, own-parameter recursion, universe, and
+constructor checks. Their generic `Term::Elim { fam, … }` forms are checked
+by the ordinary eliminator rules; an eliminator is not a declaration and
+receives no `GlobalId`. Support admission
 does not trigger another support-generation round and does not register the
 support as an enclosing former for §8.5. Thus a host with `p` checked strictly-
 positive carrier parameters has the fixed first-order support set of exactly
@@ -141,8 +151,9 @@ argument needs an *induction hypothesis that is itself a function* (§3.1) —
 machinery K1 did not build. So K1 took the conservative route: the positivity
 check (§8.2) already *accepts* the W-style shape, but a **separate** admission
 gate rejected every Π-bound recursive argument outright (deferring the
-eliminator to this WP). **K1.5 removes that blanket gate.** Admission of a
-Π-bound recursive occurrence is now exactly:
+eliminator to this WP). **K1.5 removes that blanket gate.** The ordinary
+admission checks (§1) still apply. For positivity and the induction
+hypothesis at a Π-bound recursive occurrence:
 
 1. it is **strictly positive** — `D` is the arrow's target and `D` does **not**
    occur in any domain `B` (the polarity discipline of §8.1 already enforces
@@ -163,7 +174,7 @@ landed fresh, composed, and transparent-head paths. The separately marked
 argument type `(b:B) → D Δ_p t̄` lives at `max(level B, ℓ_D)`; `14 §1`'s rule
 (constructor-argument types sit at the family level `ℓ_D` or below, `12 §2`)
 therefore forces `level B ≤ ℓ_D`. No universe rule is added — the W-style
-argument is admissible iff its domains already fit under the family's level
+argument meets the universe check iff its domains fit under the family's level
 (e.g. `ITree`'s `Op`/`Resp` levels are absorbed into `ℓ_D = max ℓ_R ℓ_op
 ℓ_resp`, `../30-surface/36-effects.md §2.1`).
 
@@ -580,10 +591,11 @@ A conforming kernel MUST:
 
 1. Type-check inductive declarations and **enforce strict positivity** (§2, §8),
    rejecting negative occurrences; **admit strictly-positive W-style (Π-bound)
-   recursive occurrences** (§2.1) — positivity (§8.2) is the sole structural
-   gate, with no separate Π-bound rejection; and admit nested occurrences only
-   through declared strictly-positive parameter paths (§8.5), rejecting unknown
-   and non-positive paths while mutual families remain deferred (§8.6).
+   recursive occurrences** (§2.1) with no separate Π-bound rejection; and
+   admit nested occurrences only through declared strictly-positive parameter
+   paths (§8.5), rejecting unknown and non-positive paths while mutual
+   families remain deferred (§8.6). Reject a declaration in which the family
+   occurs at other parameters than its own (§1).
 2. Generate the constructors and the **dependent** eliminator with induction
    hypotheses for recursive arguments (§3) — including the **Π-abstracted**
    induction hypothesis `(b:B) → M t̄[b] (k b)` for W-style arguments (§3.1)
@@ -979,25 +991,25 @@ flipped polarity, then accepts `D` as the target at `+`) — positivity was neve
 the obstacle. K1 nonetheless **rejected** every Π-bound recursive argument
 through a **separate** admission gate, because its eliminator generation did not
 build the Π-abstracted induction hypothesis (§3.1). **K1.5 retires that separate
-gate**: §8.2 positivity becomes the sole structural admission test for recursive
-occurrences, and the eliminator generator handles the W-style IH and its ι
+gate**: Π-bound recursive occurrences are subject to the ordinary admission
+checks (§1), and the eliminator generator handles the W-style IH and its ι
 (§3.1, §7.7, §9.4).
 
 The Π-bound rule itself is unchanged. The algorithm continues to reject, with
 no gap, every **negative** occurrence (`D` left of an arrow →
-`Pos_D^-(D)` fails, §8.3). The admission test for a Π-bound recursive position
-is exactly: peel the argument's leading Π binders; if the body's head is `D`,
-the argument is a recursive occurrence and §8.2's positivity verdict on the
-whole argument type decides it (positive ⇒ admit, with the Π-abstracted IH;
-negative ⇒ reject). §8.5 separately governs a recursive occurrence contained
-in an application argument; it does not change this Π-bound class.
+`Pos_D^-(D)` fails, §8.3). To identify a Π-bound recursive position, peel the
+argument's leading Π binders. If the body's head is `D`, the argument is a
+recursive occurrence. A negative verdict from §8.2 on the whole argument
+type rejects it; if all §1 checks pass, it is admitted with the Π-abstracted
+IH. §8.5 separately governs a recursive occurrence contained in an
+application argument; it does not change this Π-bound class.
 
 ### 8.5 Nested inductives — structural parameter polarity
 
 A nested occurrence is an occurrence of the family being declared inside an
-argument to another type former. The former's name is irrelevant. Admission is
-decided only by the checked polarity of the parameter path from the enclosing
-former to the occurrence.
+argument to another type former. The former's name is irrelevant. The
+positivity check uses the checked polarity of the parameter path from the
+enclosing former to the occurrence. The other §1 checks still apply.
 
 **Nested-parameter rule (normative).** First collect an application into its
 maximal spine `F a₁ … aₙ`. For that spine at positive polarisation:

@@ -156,6 +156,10 @@ fn registry_inventory(facts: &[(&str, u64)]) -> Result<ProducerInventory, String
             inventory.modes.insert("0o666".to_owned());
         } else if *name == "MODE_DIRECTORY_CREATE" {
             inventory.modes.insert("0o777".to_owned());
+        } else if *name == "MODE_PRIVATE_FILE_CREATE" {
+            inventory.modes.insert("0o600".to_owned());
+        } else if *name == "MODE_PRIVATE_DIRECTORY_CREATE" {
+            inventory.modes.insert("0o700".to_owned());
         } else if let Some(operation) = name.strip_prefix("SYS_") {
             inventory
                 .host_syscalls

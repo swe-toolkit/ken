@@ -70,6 +70,9 @@ claim with no conformance case is a claim no one can rely on
   `§7.8`, `§8.5`, `§9.5`): fresh-carrier structural admission with no name
   allow-list, load-bearing lifted IH and nested ι, separate unknown/
   non-positive/nested-negative controls, and unchanged direct/W-style behavior.
+- `kernel/inductive/seed-own-parameters.md` — a direct recursive occurrence at
+  the family's own parameters is accepted, while an occurrence at another
+  parameter is refused at declaration (`14 §1`, `§6`).
 - `kernel/observational/seed-observational.md` — K2-scoped seed cases (Omega-PI,
   funext, propext, Eq-by-type, cast regularity/computation, J-on-nonrefl,
   quotients, truncation, UIP).
@@ -281,6 +284,10 @@ claim with no conformance case is a claim no one can rely on
   `38 §1.12`: raw symbolic-link text and scope, hard-link alias behavior,
   no-replacement and path-suffix errors, exact create rights, and the two
   HostOp identities.
+- `surface/ffi-io/seed-filesystem-private-entry.md` — RT-FS-CREATE-PRIVATE-ENTRY
+  `38 §1.3.1`/`§1.12`, `62 §1`: private file and directory modes at creation,
+  `AlreadyExists` for occupied and dangling entries, unchanged normal-create
+  controls, and authority/effect parity.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.
