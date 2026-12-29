@@ -57,13 +57,12 @@ pub(crate) fn register_postbytes_buffer(elab: &mut ElabEnv) -> Result<(), ElabEr
     elab.elaborate_decl(
         "proc thaw (a : Auth) (buffer : BufferHandle) (start : Int) (bytes : Bytes) \
            : HostIO a (Result ResourceError BufferSpan) visits [FS] = \
-         private_thaw_admitted a buffer start (bytes_length bytes) \
-           (private_thaw_budget (bytes_to_list bytes)) bytes",
+         private_thaw_admitted a buffer start (bytes_length bytes) bytes",
     )
     .map_err(|e| ElabError::Internal(format!("prelude thaw failed: {e}")))?;
     elab.module_state.hide_prelude_names(
         &mut elab.globals,
-        &["private_thaw_admitted", "private_thaw_budget"],
+        &["private_thaw_admitted"],
     )?;
     Ok(())
 }
@@ -3141,7 +3140,7 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateMonotonicTimerTake timer |-> Result ResourceError (Nonblocking UInt64); \
            PrivateSignalClaimOpen signals |-> Result ResourceError (Resource ResourceKind.SignalClaim); \
            PrivateSignalClaimTake claim |-> Result ResourceError (Nonblocking Signal); \
-           PrivateBufferThaw buffer start bytes |-> Result ResourceError Unit; \
+           PrivateBufferThaw buffer start bytes |-> Result ResourceError BufferSpan; \
            ReadLink cap path |-> Result FileError Bytes; \
            PrivateSystemNames |-> Result IOError SystemNames; \
            PrivateSystemProcessors |-> Result IOError SystemProcessors; \
@@ -3808,7 +3807,6 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateSystemUserGroups",
         "PrivateFsOpenStandardStream",
         "private_with_standard_stream_after_open",
-        "private_thaw_result",
         "private_thaw_refused",
         "private_net_error",
         "private_net_after_acquire",
@@ -4615,21 +4613,6 @@ fn register_post_bracket_io(elab: &mut ElabEnv) -> Result<(), ElabError> {
     .map_err(|e| ElabError::Internal(format!("prelude freeze failed: {e}")))?;
     // The public thaw registers after the safe Bytes views.
     elab.elaborate_decl(
-        "fn private_thaw_budget (octets : List UInt8) : Nat = \
-         match octets { Nil |-> Zero; Cons byte rest |-> Suc (private_thaw_budget rest) }",
-    )
-    .map_err(|e| ElabError::Internal(format!("prelude private_thaw_budget failed: {e}")))?;
-    elab.elaborate_decl(
-        "fn private_thaw_result (buffer : BufferHandle) (start : Int) (budget : Nat) \
-           (response : Result ResourceError Unit) : Result ResourceError BufferSpan = \
-         match response { \
-           Err error |-> Err ResourceError BufferSpan error; \
-           Ok done |-> Ok ResourceError BufferSpan \
-             (PrivateBufferSpan (buffer_handle_resource buffer) start budget) \
-         }",
-    )
-    .map_err(|e| ElabError::Internal(format!("prelude private_thaw_result failed: {e}")))?;
-    elab.elaborate_decl(
         "fn private_thaw_refused (a : Auth) : HostIO a (Result ResourceError BufferSpan) = \
          Ret (Coproduct (FSOp a) AmbientOp) \
            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
@@ -4638,7 +4621,7 @@ fn register_post_bracket_io(elab: &mut ElabEnv) -> Result<(), ElabError> {
     .map_err(|e| ElabError::Internal(format!("prelude private_thaw_refused failed: {e}")))?;
     elab.elaborate_decl(
         "proc private_thaw_admitted (a : Auth) (buffer : BufferHandle) (start : Int) \
-           (length : Int) (budget : Nat) (bytes : Bytes) \
+           (length : Int) (bytes : Bytes) \
            : HostIO a (Result ResourceError BufferSpan) visits [FS] = \
          match leq_int (0 : Int) start { \
            False |-> private_thaw_refused a; \
@@ -4653,8 +4636,7 @@ fn register_post_bracket_io(elab: &mut ElabEnv) -> Result<(), ElabError> {
                    (buffer_handle_resource buffer) start bytes)) \
                  (\\r. Ret (Coproduct (FSOp a) AmbientOp) \
                    (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
-                   (Result ResourceError BufferSpan) \
-                   (private_thaw_result buffer start budget r)) \
+                   (Result ResourceError BufferSpan) r) \
              } \
            } \
          }",

@@ -6238,6 +6238,8 @@ impl<'a> Lowering<'a> {
                 if let Some((invalid, resource_code)) = bytes.refusal {
                     record_narrow_failure(builder, invalid, resource_error_reply_tag, resource_code);
                 }
+                // The span of the answer is made from these two words.
+                positioned_bounds = Some((start, bytes.len));
                 builder.ins().stack_store(target, request, request_offset(0));
                 builder.ins().stack_store(start, request, request_offset(1));
                 builder.ins().stack_store(bytes.pointer, request, request_offset(2));
@@ -6952,10 +6954,10 @@ impl<'a> Lowering<'a> {
             // specialized template for every argument the operation has. That
             // was the removed pre-operation bulk conversion RELOCATED after
             // dispatch: knowing the operation narrowed the diagnostic but did
-            // not authorize reading a seat no synthesized node uses. Only two
-            // site-bound children exist in the measured trees -- the file-error
-            // path's `SiteOperand(0)` and `FsReadAt`'s private-buffer-span
-            // `SiteOperand(2)` -- so an operation with no `SiteOperand` child
+            // not authorize reading a seat no synthesized node uses. The
+            // site-bound children are the paths of file errors and the buffers
+            // of the spans that reads, datagram receives and `BufferThaw`
+            // answer -- so an operation with no `SiteOperand` child
             // must project no template at all. `BufferAllocate`'s carried
             // capacity is the case that made this load-bearing: its own arm
             // consumes the seat, and the dense vector then refused it again on
@@ -7975,6 +7977,41 @@ impl<'a> Lowering<'a> {
                     SynthesizedFixedConstructorRole::Wrote,
                     self.process_symbols.wrote.clone(),
                     vec![SynthesizedArgument::Nested(transferred)],
+                    &seats,
+                )?
+            } else if operation == ken_host::HostOpV1::BufferThaw {
+                // The host answers `Unit` once it has checked the range again and
+                // copied the octets. Start and count are the words of the request,
+                // as spec 38 §1.7.1 asks; a success that they cannot have traps.
+                let (start, length) = positioned_bounds
+                    .expect("a thaw's bounds were narrowed before dispatch");
+                let filled = builder.ins().icmp_imm(
+                    cranelift_codegen::ir::condcodes::IntCC::NotEqual,
+                    length,
+                    0,
+                );
+                Self::require_when(builder, success, filled);
+                let end = builder.ins().iadd(start, length);
+                let no_wrap = builder.ins().icmp(
+                    cranelift_codegen::ir::condcodes::IntCC::UnsignedGreaterThanOrEqual,
+                    end,
+                    start,
+                );
+                Self::require_when(builder, success, no_wrap);
+                let start = self.lower_unsigned_u64_int(builder, start)?;
+                let buffer = self.site_operand_argument(builder, static_origin, 0, &seats)?;
+                self.synthesized_constructor(
+                    static_origin,
+                    &ok_root,
+                    SynthesizedFixedConstructorRole::PrivateBufferSpan,
+                    self.process_symbols.private_buffer_span.clone(),
+                    vec![
+                        buffer,
+                        SynthesizedArgument::Scalar(start),
+                        SynthesizedArgument::Scalar(Lowered::BoundedNat(
+                            BoundedNatV1::mint_after_reply_validation(length),
+                        )),
+                    ],
                     &seats,
                 )?
             } else {
