@@ -185,13 +185,16 @@ const via : Int ensures Equal Bool (leq_int result (9 : Int)) True = ten
 const main : Int = via
 ";
 
-/// The proof of `within` rests on an assumption that somebody wrote down.
+/// The proof of `via` is the one that it hands to `given`, and that one rests on an
+/// assumption that somebody wrote down. `within` takes it from a `let`.
 const RESTS_ON_A_WRITTEN_AXIOM: &str = "\
 fn low (n : Int) : Bool = leq_int n (9 : Int)
 def Small = { n : Int | Equal Bool (low n) True }
 theorem told : (x : Int) → Equal Bool (low x) True = Axiom
+fn given (x : Int) (h : Equal Bool (low x) True) : Small = x
+const via : Int ensures Equal Bool (low result) True = given 12 (told 12)
 fn within (x : Int) : Small = let h : Equal Bool (low x) True = told x in x
-const main : Int = within 3
+const main : Int = via
 ";
 
 /// What the package `claims` says of the one claim that `id` begins.
@@ -263,13 +266,18 @@ fn a_proof_that_rests_on_a_written_axiom_is_a_proof() {
     let results = env
         .elaborate_file_v1(RESTS_ON_A_WRITTEN_AXIOM)
         .expect("an axiom is accepted");
-    let recorded = results.iter().map(|result| result.obligations.len());
-    assert_eq!(recorded.sum::<usize>(), 1, "the claim of `within`");
+    let of = |name: &str| results.iter().find(|result| result.name == name);
+    let via = &of("via").expect("a result").obligations[0];
+    let axioms = &of("told").expect("a result").postulate_ids;
+    let hole = ken_kernel::Term::const_(via.hole_id, vec![]);
+    let assumed = ken_kernel::postulates_reachable(&env.env, &hole);
+    assert!(assumed.iter().eq(axioms), "the proof rests on the axiom");
     assert_eq!(render_open_obligations(&env, &results), [""; 0]);
-    assert!(!env.env.trusted_base().is_empty(), "the axiom is trusted");
     let package = package(RESTS_ON_A_WRITTEN_AXIOM);
-    let status = status_in_package(&package, "within.refinement.");
-    assert_eq!(status, ObligationStatus::Proved);
+    for id in ["given.refinement.", "via.ensures.", "within.refinement."] {
+        let status = status_in_package(&package, id);
+        assert_eq!(status, ObligationStatus::Proved, "{id}");
+    }
     assert!(!package.artifact.semantic.trusted_base_delta.is_empty());
 }
 
