@@ -529,17 +529,17 @@ coverage), per the absurd-nothing-silently-dropped discipline.
 ### stdlib/map/balance-deferred-perf-not-correctness
 - spec: `52 §3`/`§6`/`§7a`
 - given: the unbalanced BST carrier.
-- expect: operations are **O(log n) balanced / O(n) worst-case** on this
-  **unbalanced** tree — stated honestly. Balance is a **perf property, separable
-  from correctness**: the `§5` laws hold over the unbalanced tree, so **no
-  conformance case asserts a complexity bound or balance metadata**. The
-  balancing follow-on (`§7a`) is a **superseding representation** that re-proves
-  the same law set — the signature-level API (`§4`) is stable across it. HAMT is
-  explicitly out of scope (a parked later fast-map).
-- why: pins the correctness/perf split — the correctness corpus is
-  representation-independent, so it does **not** regress when balance lands.
-  Guards against baking a complexity assertion into a black-box behavioral case.
-  (boundary; named deferral.)
+- expect: `Map` remains the unbalanced BST with O(n) worst-case operations;
+  its §5 correctness laws require no balance invariant. The height-balanced
+  `Data.Collections.OrderedTable` is a separate package that supersedes `Map`
+  as the table programs build and query. It does not replace the `Map` carrier
+  used for the set and relation laws (`58`). It has its own public API in §3,
+  not a signature-stability promise across a `Map` representation change. HAMT
+  is explicitly out of scope (a parked later fast-map).
+- why: pins the correctness/perf split and the separate package boundary.
+  The `Map` laws remain about the unbalanced carrier; this row does not treat
+  `OrderedTable` as a replacement representation with a stable `Map` API or
+  impose its balance metadata on `Map`. (boundary; named deferral.)
 
 ### stdlib/map/map-verified-laws-deferred (soundness)
 - spec: `52 §7d` (`map-verified-laws`), `§5.1`/`§5.2`/`§5.3`,
