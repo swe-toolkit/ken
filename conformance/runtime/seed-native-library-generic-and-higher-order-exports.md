@@ -68,20 +68,23 @@ source-level producer program.
   `holds` with `P : Int → Prop`, `drive` over data family `Machine a`
   with a function-valued field, `apply` over record `Ops` with a
   function-valued field, `left` over applied pair `Two a`, `of_float`
-  with a `Float` argument, and infixr `<!>` with a higher-order type. C
+  with a `Float` argument, and `infixr 5 <->` with type
+  `(Int → Int) → Int → Int`. C
   uses each in one `answer` program, constructing `Machine` and `Ops`
   values locally. `limit` is `9`; `known` is the one-element list `[4]`;
   `same` proves reflexivity; `sure` returns its `Int` argument; `wrap` applies
   its type-level function; `holds` returns its argument after the predicate
   proof; `drive` and `apply` call their function fields; `left` projects the
-  first pair field; `of_float` ignores its `Float`; `<!>` applies its first
-  argument. Compare linked and single-graph builds for inputs `5`
-  and `9223372036854775808`.
+  first pair field; `of_float` ignores its `Float`; `<->` applies its first
+  function operand to its second. The right-associative chain
+  `(λx. add_int x (1 : Int)) <-> (λx. mul_int x (2 : Int)) <-> (3 : Int)`
+  returns `7`. Compare linked and single-graph builds for inputs `5` and
+  `9223372036854775808`.
 - expect: each export is in the second table and has no native name. For
-  inputs `5` and `9223372036854775808`, the library build returns the same
-  outputs as the corresponding single-graph source build. The record and
-  data-family values are constructed in C; no value of a second-table
-  export crosses the archive boundary.
+  inputs `5` and `9223372036854775808`, both the library and source builds
+  return `9432675187` for each input. The record and data-family values are
+  constructed in C; no value of a second-table export crosses the archive
+  boundary.
 - why: constants, theorems, proof arguments, type-level functions, and
   higher-order shapes are compiled from re-admitted bodies when the first
   table cannot state their callable shapes. A function field is likewise
