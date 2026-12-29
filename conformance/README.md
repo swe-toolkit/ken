@@ -293,8 +293,13 @@ claim with no conformance case is a claim no one can rely on
 - `surface/ffi-io/seed-filesystem-set-times.md` — RT-FS-SET-TIMES
   `38 §1.12`: independent access and modification times, no-op and host-clock
   behavior, final-link versus entry semantics, roots and path refusals,
-  signed-time bounds, authority and effect gates, Linux owner rules, and the
-  `FsSetTimes` host-operation contract.
+  signed-time bounds, authority and effect gates, Linux timestamp policy, and
+  the `FsSetTimes` host-operation contract.
+- `surface/ffi-io/seed-filesystem-change-owner.md` — RT-FS-CHANGE-OWNER
+  `38 §1.12` and `62 §4.2`: the dedicated authority right, numeric range and
+  precedence, Linux host authorization and error mapping, the both-`None`
+  host call and set-id/ctime effects, final-link/root/suffix behavior, and the
+  `FsChangeOwner` contract.
 - `surface/ffi-io/seed-filesystem-root-mode.md` — RT-FS-CHANGE-MODE-OF-THE-ROOT
   `38 §1.12`: changing the held root's mode through `.`, permission denial for
   name lookups while search is removed, and undoing the lock with cleanup-safe
