@@ -64,7 +64,7 @@ fn a_client_gets_every_law_without_a_premise() {
          import Data.Collections.OrderedTable\n\
            (Ascending, OrderedTable, delete, depth, empty, half, insert, lookup, lookup_deleted,\n\
              lookup_in, lookup_inserted, lookup_listed, lookup_not_deleted, lookup_not_inserted,\n\
-             size, to_list, two_to)\n\
+             size, to_list, two_to, update, updated_is_inserted)\n\
          import Protocol.Encoding.Varint (Octet, Ord_instance_Octet)\n\
          theorem nothing (k : Type) (v : Type) (d : Ord k) (key : k)\n\
              : Equal (Option v) (lookup k v d key (empty k v d)) (None v) =\n\
@@ -77,6 +77,11 @@ fn a_client_gets_every_law_without_a_premise() {
              (apart : Not (Equal k other key)) (t : OrderedTable k v (ord_leq_at k d))\n\
              : Equal (Option v) (lookup k v d other (insert k v d key val t)) (lookup k v d other t) =\n\
            lookup_not_inserted k v d key val other apart t\n\
+         theorem updated (k : Type) (v : Type) (d : Ord k) (key : k) (change : Option v → v)\n\
+             (t : OrderedTable k v (ord_leq_at k d))\n\
+             : Equal (OrderedTable k v (ord_leq_at k d)) (update k v d key change t)\n\
+                 (insert k v d key (change (lookup k v d key t)) t) =\n\
+           updated_is_inserted k v d key change t\n\
          theorem deleted (k : Type) (v : Type) (d : Ord k) (key : k)\n\
              (t : OrderedTable k v (ord_leq_at k d))\n\
              : Equal (Option v) (lookup k v d key (delete k v d key t)) (None v) =\n\

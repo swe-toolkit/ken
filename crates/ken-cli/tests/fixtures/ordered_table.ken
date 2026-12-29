@@ -11,7 +11,7 @@ import Core.Classes.LawfulClasses (Ord, Ord_instance_List, ord_leq_at)
 import Data.Binary.BytesJoin (bytes_join)
 
 import Data.Collections.OrderedTable
-  (OrderedTable, delete, depth, empty, insert, lookup, size, to_list)
+  (OrderedTable, delete, depth, empty, insert, lookup, size, to_list, update)
 
 import Data.Numeric.Nat.Arithmetic (nat_to_int)
 
@@ -25,8 +25,9 @@ const Table : Type = OrderedTable Key Bytes (ord_leq_at Key order)
 
 data State = MkState Table (List Bytes)
 
--- `+key` stores the argument itself under the key, `-key` deletes the key, `?key`
--- asks for it, and `!` asks for the size, the depth and all values in order.
+-- `+key` stores the argument itself under the key, `=key` adds a `=` to the value of
+-- the key or stores the argument if there is none, `-key` deletes the key, `?key` asks
+-- for it, and `!` asks for the size, the depth and all values in order.
 fn step (state : State) (argument : Bytes) : State =
   match state {
     MkState table told ↦
@@ -47,11 +48,22 @@ fn step (state : State) (argument : Bytes) : State =
                         MkState
                           table
                           (Cons Bytes (answer (lookup Key Bytes order key table)) told);
-                      False ↦ MkState table (Cons Bytes (whole table) told)
+                      False ↦
+                        match eq_int (uint8_to_int what) (61 : Int) {
+                          True ↦
+                            MkState (update Key Bytes order key (marked argument) table) told;
+                          False ↦ MkState table (Cons Bytes (whole table) told)
+                        }
                     }
                 }
             }
       }
+  }
+
+fn marked (argument : Bytes) (was : Option Bytes) : Bytes =
+  match was {
+    None ↦ argument;
+    Some value ↦ bytes_concat value (text "=")
   }
 
 fn answer (found : Option Bytes) : Bytes =

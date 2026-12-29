@@ -13,8 +13,9 @@ use std::process::{Command, Output};
 const KEN: &str = env!("CARGO_BIN_EXE_ken");
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":4194304,"words":33554432,"data_bytes":67108864,"native_int_limbs":4194304},"persistent":{"nodes":4194304,"words":33554432,"data_bytes":67108864,"native_int_limbs":4194304}}"#;
 
-/// The arguments of the program: `+key` stores itself under the key, `-key` deletes the key,
-/// `?key` asks for it, and `!` asks for the size, the depth and all values in order.
+/// The arguments of the program: `+key` stores itself under the key, `=key` adds a `=` to
+/// the value of the key or stores itself if there is none, `-key` deletes the key, `?key`
+/// asks for it, and `!` asks for the size, the depth and all values in order.
 struct Script {
     arguments: Vec<Vec<u8>>,
     /// The table as it is after the arguments so far.
@@ -32,6 +33,12 @@ impl Script {
         let argument = [&[what], key].concat();
         match what {
             b'+' => drop(self.table.insert(key.to_vec(), argument.clone())),
+            b'=' => drop(
+                self.table
+                    .entry(key.to_vec())
+                    .and_modify(|value| value.push(b'='))
+                    .or_insert(argument.clone()),
+            ),
             b'-' => drop(self.table.remove(key)),
             b'?' => {
                 let found = self.table.get(key).cloned();
@@ -91,7 +98,8 @@ impl Script {
 
 /// Keys in ascending and in descending order, which turn an unbalanced tree into a list;
 /// removals from one end, from the other and from the middle; then a mixture over few keys,
-/// so that most of its insertions replace and most of its removals find their key. The keys
+/// so that most of its insertions and updates meet a value and most of its removals find
+/// their key. The keys
 /// of the mixture have octets on both sides of 128 and are prefixes of each other.
 fn script() -> Script {
     let mut script = Script {
@@ -143,7 +151,7 @@ fn script() -> Script {
         (state >> 33) as usize % below
     };
     for _ in 0..200 {
-        let what = b"++--?"[next(5)];
+        let what = b"++==--?"[next(7)];
         script.ask(what, pool[next(pool.len())]);
     }
     script.ask(b'!', b"");
