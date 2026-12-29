@@ -311,8 +311,9 @@ impl StrictHead<'_> {
         let Some(family) = self.checked.inductive(id) else {
             return Holds::Data;
         };
-        let given = &args[..family.params.len().min(args.len())];
-        let given = given.iter().map(|arg| self.holds(ctx, arg, asked)).max();
+        let given = type_arguments(family, &args)
+            .map(|arg| self.holds(ctx, arg, asked))
+            .max();
         let mut holds = given.unwrap_or(Holds::Data);
         if asked.contains(&id) {
             return holds;
@@ -485,7 +486,7 @@ impl StrictHead<'_> {
                 expected = *rest;
             }
             for kept in &arm.kept {
-                ctx.bind(self.checked, &kept.ty, &kept.val);
+                ctx.bind(self.checked, &kept.ty, &kept.written);
             }
             let answer = match &arm.rest {
                 Rest::End(at) => families.answer(ends, *at, ends[*at].inner as i64),
