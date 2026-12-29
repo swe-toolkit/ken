@@ -1377,9 +1377,9 @@ impl CapabilityGrantV1 {
     }
 }
 
-pub const RIGHT_READ_V1: u8 = crate::RightSet::READ.bits();
-pub const RIGHT_WRITE_V1: u8 = crate::RightSet::WRITE.union(crate::RightSet::CREATE).bits();
-pub const RIGHT_CHANGE_MODE_V1: u8 = crate::RightSet::CHANGE_MODE.bits();
+pub const RIGHT_READ_V1: u16 = crate::RightSet::READ.bits();
+pub const RIGHT_WRITE_V1: u16 = crate::RightSet::WRITE.union(crate::RightSet::CREATE).bits();
+pub const RIGHT_CHANGE_MODE_V1: u16 = crate::RightSet::CHANGE_MODE.bits();
 
 #[derive(Clone, Debug, Default)]
 pub struct CapabilityTableV1 {
@@ -1566,8 +1566,8 @@ pub enum ResourceErrorV1 {
         actual: ResourceKindV1,
     },
     RightNotHeld {
-        required: u8,
-        held: u8,
+        required: u16,
+        held: u16,
     },
     ReleaseFailed {
         schema_version: u16,
@@ -5974,7 +5974,7 @@ pub fn io_error_identity_v1(error: &io::Error) -> IoErrorIdentityV1 {
 pub enum CapabilityDeniedV1 {
     RightNotHeld {
         operation: FsCapabilityOperationV1,
-        held_rights: u8,
+        held_rights: u16,
     },
     AuthorityInsufficient,
     ScopeEscape,
@@ -7752,7 +7752,7 @@ mod tests {
                 crate::AUTH_FULL,
                 "FS",
                 crate::FsScope::root(
-                    crate::RightSet::from_bits(u8::MAX),
+                    crate::RightSet::ALL.union(crate::RightSet::EXECUTE),
                     crate::FsHandle::Virtual(0),
                     crate::FsIdentity::Virtual(0),
                     crate::SymlinkPolicy::NoFollow,

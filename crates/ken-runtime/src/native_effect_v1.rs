@@ -192,7 +192,7 @@ mod tests {
         }
     }
 
-    fn invocation(rights: u8) -> (KenNativeInvocationV1<MockHost>, CapabilityTokenV1) {
+    fn invocation(rights: u16) -> (KenNativeInvocationV1<MockHost>, CapabilityTokenV1) {
         let bindings = NativeEntrypointBindingsV1 {
             native_entrypoint_plan_hash: 3,
             core_semantic_hash: 1,

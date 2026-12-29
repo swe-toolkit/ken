@@ -9,7 +9,7 @@ use crate::{
     ResourceSettlementOutcomeV1, ResourceTraceIdentityV1, SemanticErrorV1, TerminalExitClass,
 };
 
-const MAGIC: &[u8; 8] = b"KETRACE4";
+const MAGIC: &[u8; 8] = b"KETRACE5";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkedEffectTrace {
@@ -797,7 +797,7 @@ fn put_denial(out: &mut Vec<u8>, denial: &CapabilityDeniedV1) {
         } => {
             put_u8(out, 0);
             put_u8(out, fs_operation_tag(*operation));
-            put_u8(out, *held_rights);
+            put_u16(out, *held_rights);
         }
         CapabilityDeniedV1::AuthorityInsufficient => put_u8(out, 1),
         CapabilityDeniedV1::ScopeEscape => put_u8(out, 2),
@@ -842,8 +842,8 @@ fn put_error(out: &mut Vec<u8>, error: &SemanticErrorV1) -> Result<(), EffectTra
                 ResourceErrorV1::MalformedResource => put_u8(out, 1),
                 ResourceErrorV1::RightNotHeld { required, held } => {
                     put_u8(out, 2);
-                    put_u8(out, *required);
-                    put_u8(out, *held);
+                    put_u16(out, *required);
+                    put_u16(out, *held);
                 }
                 ResourceErrorV1::ReleaseFailed {
                     schema_version,
@@ -1786,7 +1786,7 @@ fn get_denial(cursor: &mut Cursor<'_>) -> Result<CapabilityDeniedV1, EffectTrace
     Ok(match cursor.u8()? {
         0 => CapabilityDeniedV1::RightNotHeld {
             operation: get_fs_operation(cursor)?,
-            held_rights: cursor.u8()?,
+            held_rights: cursor.u16()?,
         },
         1 => CapabilityDeniedV1::AuthorityInsufficient,
         2 => CapabilityDeniedV1::ScopeEscape,
@@ -1815,8 +1815,8 @@ fn get_error(cursor: &mut Cursor<'_>) -> Result<SemanticErrorV1, EffectTraceWire
             0 => ResourceErrorV1::Closed,
             1 => ResourceErrorV1::MalformedResource,
             2 => ResourceErrorV1::RightNotHeld {
-                required: cursor.u8()?,
-                held: cursor.u8()?,
+                required: cursor.u16()?,
+                held: cursor.u16()?,
             },
             3 => ResourceErrorV1::ReleaseFailed {
                 schema_version: cursor.u16()?,
@@ -2863,10 +2863,10 @@ mod tests {
             (21, FsCapabilityOperationV1::CreateHardLink),
             (22, FsCapabilityOperationV1::SetTimes),
         ] {
-            let denial = CapabilityDeniedV1::RightNotHeld { operation, held_rights: 0x55 };
+            let denial = CapabilityDeniedV1::RightNotHeld { operation, held_rights: 0x0155 };
             let mut encoded = Vec::new();
             put_denial(&mut encoded, &denial);
-            assert_eq!(encoded, [0, tag, 0x55]);
+            assert_eq!(encoded, [0, tag, 0x55, 0x01]);
             let mut cursor = Cursor { bytes: &encoded, position: 0 };
             assert_eq!(get_denial(&mut cursor).unwrap(), denial);
             assert_eq!(cursor.position, encoded.len());
@@ -3065,11 +3065,11 @@ mod tests {
 
         let denial = CapabilityDeniedV1::RightNotHeld {
             operation: FsCapabilityOperationV1::Sync,
-            held_rights: 0x55,
+            held_rights: 0x0155,
         };
         let mut encoded = Vec::new();
         put_denial(&mut encoded, &denial);
-        assert_eq!(encoded, [0, 13, 0x55]);
+        assert_eq!(encoded, [0, 13, 0x55, 0x01]);
         let mut cursor = Cursor {
             bytes: &encoded,
             position: 0,
@@ -3096,6 +3096,24 @@ mod tests {
         }
     }
 
+    /// Promise class: normative compatibility vector. MEASURED: both sets of
+    /// rights in a resource denial take two octets, low octet first, and come
+    /// back as they were. CLAIMED: a right above the eighth bit reaches the
+    /// reader of the trace. THE GAP: no resource asks for such a right today.
+    #[test]
+    fn a_resource_denial_holds_two_sets_of_sixteen_rights() {
+        let denial = SemanticErrorV1::Resource(ResourceErrorV1::RightNotHeld {
+            required: 0x0102,
+            held: 0x0304,
+        });
+        let mut encoded = Vec::new();
+        put_error(&mut encoded, &denial).expect("resource denial encodes");
+        assert_eq!(encoded, [3, 2, 0x02, 0x01, 0x04, 0x03]);
+        let mut cursor = Cursor { bytes: &encoded, position: 0 };
+        assert_eq!(get_error(&mut cursor).unwrap(), denial);
+        assert_eq!(cursor.position, encoded.len());
+    }
+
     /// Promise class: normative compatibility vector. MEASURED: the request,
     /// reply and denial decoders reject complete former inheritance/duplication
     /// payloads. CLAIMED: the decoder does not admit a retired operation through
@@ -3117,7 +3135,7 @@ mod tests {
         };
         assert_eq!(get_reply(&mut reply), Err(EffectTraceWireError));
         for tag in [14, 15, 16] {
-            let bytes = [0, tag, 0x55]; // RightNotHeld, former operation, held rights.
+            let bytes = [0, tag, 0x55, 0x01]; // RightNotHeld, former operation, held rights.
             let mut cursor = Cursor {
                 bytes: &bytes,
                 position: 0,
@@ -3854,7 +3872,7 @@ mod tests {
         assert_eq!(decode_linked_effect_trace(&root_open_wire), Ok(root_open));
     }
 
-    /// Promise: normative compatibility vector for the KETRACE4 optional
+    /// Promise: normative compatibility vector for the KETRACE5 optional
     /// region-end suffix; durable invariant for malformed-tag and stale-version
     /// refusal. Distinct fields pin the order of the regions, of live and released,
     /// and of the counts.
@@ -3910,7 +3928,7 @@ mod tests {
         bad_tag[suffix_at] = 2;
         assert_eq!(decode_linked_effect_trace(&bad_tag), Err(EffectTraceWireError));
         let mut stale = encoded_absent;
-        stale[..8].copy_from_slice(b"KETRACE3");
+        stale[..8].copy_from_slice(b"KETRACE4");
         assert_eq!(decode_linked_effect_trace(&stale), Err(EffectTraceWireError));
     }
 
@@ -4032,7 +4050,7 @@ mod tests {
     /// caller's own raw request length without `validate_transfer_request_
     /// bound` correlating the decoded request. `effective_request` is the
     /// last 8 bytes of this single-event trace's `ReadSome` payload,
-    /// immediately before the KETRACE4 region-end tag, so mutating those
+    /// immediately before the KETRACE5 region-end tag, so mutating those
     /// bytes exercises exactly that field.
     #[test]
     fn wire_decoder_rejects_read_some_effective_request_zero_below_count_and_above_raw() {

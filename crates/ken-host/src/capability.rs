@@ -91,7 +91,7 @@ pub const fn authority_flows_to(left: Authority, right: Authority) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RightSet(u8);
+pub struct RightSet(u16);
 
 impl RightSet {
     pub const NONE: Self = Self(0);
@@ -104,7 +104,14 @@ impl RightSet {
     pub const CHANGE_MODE: Self = Self(1 << 6);
     /// Process execution is never implied by filesystem AFull.
     pub const EXECUTE: Self = Self(1 << 7);
-    pub const ALL: Self = Self((1 << 7) - 1);
+    /// Every right but `EXECUTE`.
+    pub const ALL: Self = Self::READ
+        .union(Self::WRITE)
+        .union(Self::CREATE)
+        .union(Self::DELETE)
+        .union(Self::ENUMERATE)
+        .union(Self::METADATA)
+        .union(Self::CHANGE_MODE);
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -118,10 +125,10 @@ impl RightSet {
     pub const fn is_subset_of(self, other: Self) -> bool {
         self.0 & !other.0 == 0
     }
-    pub const fn bits(self) -> u8 {
+    pub const fn bits(self) -> u16 {
         self.0
     }
-    pub const fn from_bits(bits: u8) -> Self {
+    pub const fn from_bits(bits: u16) -> Self {
         Self(bits & Self::ALL.union(Self::EXECUTE).0)
     }
 }
@@ -412,7 +419,7 @@ impl FsCapabilityOperation {
 pub enum CapabilityDenied {
     RightNotHeld {
         op: FsCapabilityOperation,
-        held_rights: u8,
+        held_rights: u16,
     },
     ScopeEscape,
     SymlinkDenied,

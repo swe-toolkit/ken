@@ -2555,12 +2555,12 @@ fn decode_resource_error_reply(
             && payload.resource_kind == 0
             && payload.identity == 0
             && payload.io == 0
-            && payload.required <= u64::from(u8::MAX)
-            && payload.held <= u64::from(u8::MAX) =>
+            && payload.required <= u64::from(u16::MAX)
+            && payload.held <= u64::from(u16::MAX) =>
         {
             Some(crate::ResourceErrorV1::RightNotHeld {
-                required: payload.required as u8,
-                held: payload.held as u8,
+                required: payload.required as u16,
+                held: payload.held as u16,
             })
         }
         3 if payload.schema_version == u64::from(crate::RESOURCE_OBSERVATION_SCHEMA_VERSION_V1)
@@ -5218,6 +5218,20 @@ mod tests {
                 held: 1,
             })
         );
+        // A set of rights has more than eight bits.
+        for (required, held) in [(256, 1), (1, 256), (u16::MAX, u16::MAX)] {
+            assert_eq!(
+                decode_resource_error_reply(
+                    2,
+                    ResourceErrorReplyV1 {
+                        required: u64::from(required),
+                        held: u64::from(held),
+                        ..rights
+                    }
+                ),
+                Some(crate::ResourceErrorV1::RightNotHeld { required, held })
+            );
+        }
         let release = ResourceErrorReplyV1 {
             schema_version: 1,
             resource_kind: 0,
@@ -5403,14 +5417,14 @@ mod tests {
             (
                 2,
                 ResourceErrorReplyV1 {
-                    required: 256,
+                    required: 65_536,
                     ..rights
                 },
             ),
             (
                 2,
                 ResourceErrorReplyV1 {
-                    held: 256,
+                    held: 65_536,
                     ..rights
                 },
             ),
