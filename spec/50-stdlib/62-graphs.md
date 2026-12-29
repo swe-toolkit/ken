@@ -800,7 +800,7 @@ delivery, official conformance, CI, publication, landing, or landed trust.
 
 `Algorithm.Graphs.Dependency` must export the following four public
 Transparent forms, in this order, immediately after
-`graph_reachable_graph_monotone`. Their checked signatures are:
+`graph_reachable_trans`. Their checked signatures are:
 
 ```ken
 pub fn graph_reverse (q : Type) (g : Graph q) : Graph q
