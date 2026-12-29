@@ -125,6 +125,18 @@ import Capability.Filesystem.Authority
     set_times,
     withDirectory)
 
+import Capability.Filesystem.Backup
+  (Backup,
+    MakeBackup,
+    MkOldName,
+    NoBackup,
+    Numbering,
+    OldName,
+    backup_choice,
+    backup_name,
+    is_numbered,
+    name_is_taken)
+
 import Capability.Filesystem.Path.Name (base_name, dir_name)
 
 import Capability.Filesystem.Path.Posix (MkPath, path_render)
@@ -144,11 +156,11 @@ import Capability.Filesystem.Path.Resolve
     steps_of,
     travel)
 
-import Capability.Parsing.Numeric (render_decimal)
-
 import Capability.Process.Environment (environment_value)
 
 import Capability.Process.Exit (host_bind, host_console, host_entropy, host_fs, host_pure)
+
+import Capability.Process.Word (MkWord, Word, by_word)
 
 import Capability.System.Buffer (BufferHandle)
 
@@ -263,12 +275,6 @@ data Consent = Given | Asked | Denied
 -- Which files --update lets go.
 data Update = AnyFile | NoFile | NoFileLoudly | OlderFile
 
--- How the old file is named: with the suffix, with a number, or with a number if there
--- is one with a number already.
-data Numbering = Simple | Numbered | AsBefore
-
-data Backup = NoBackup | MakeBackup Numbering Bytes
-
 -- What to do about a file that is there: -f, --remove-destination, -i and -n, --update
 -- and -b.
 record Existing {
@@ -317,9 +323,6 @@ record Entry {
 -- An operand, or an entry below one: the operand, the name of its copy, which
 -- directory that is, and the directories of the source on the way down.
 data Tree = AsOperand | Below Bytes Bytes Identity (List Identity)
-
--- What the old file will be called, and whether nothing may have that name.
-data OldName = MkOldName Bytes Bool
 
 -- What is to be copied: where it was found, its name, what it is, the name of the
 -- copy, the name under which that is made, and the backup of what was there.
@@ -1060,15 +1063,15 @@ fn keep_context (asked : Bool) (manner : Manner) : Manner =
 fn keep_all (kept : Bool) (manner : Manner) : Manner =
   keep_mode kept (keep_owner kept (keep_times kept (keep_links kept manner)))
 
-fn attributes (kept : Bool) : List Word =
-  Cons Word (MkWord b"mode" (None Bytes) (keep_mode kept))
-  (Cons Word (MkWord b"timestamps" (None Bytes) (keep_times kept))
-  (Cons Word (MkWord b"ownership" (None Bytes) (keep_owner kept))
-  (Cons Word (MkWord b"links" (None Bytes) (keep_links kept))
-  (Cons Word (MkWord b"context" (None Bytes) (keep_context kept))
-  (Cons Word (MkWord b"xattr" (None Bytes) unchanged)
-  (Cons Word (MkWord b"all" (None Bytes) (keep_all kept))
-  (Nil Word)))))))
+fn attributes (kept : Bool) : List (Word Change) =
+  Cons (Word Change) (MkWord Change b"mode" (None Bytes) (keep_mode kept))
+  (Cons (Word Change) (MkWord Change b"timestamps" (None Bytes) (keep_times kept))
+  (Cons (Word Change) (MkWord Change b"ownership" (None Bytes) (keep_owner kept))
+  (Cons (Word Change) (MkWord Change b"links" (None Bytes) (keep_links kept))
+  (Cons (Word Change) (MkWord Change b"context" (None Bytes) (keep_context kept))
+  (Cons (Word Change) (MkWord Change b"xattr" (None Bytes) unchanged)
+  (Cons (Word Change) (MkWord Change b"all" (None Bytes) (keep_all kept))
+  (Nil (Word Change))))))))
 
 fn with_attributes
       (kept : Bool) (option : Bytes) (seen : Settings) (names : Bytes)
@@ -1084,7 +1087,7 @@ fn keep_named
   match names {
     Nil ↦ Ok Ending Manner manner;
     Cons first rest ↦
-      match by_word (attributes kept) option first manner {
+      match changed_by (attributes kept) option first manner {
         Err ending ↦ Err Ending Manner ending;
         Ok changed ↦ keep_named kept option rest changed
       }
@@ -1107,89 +1110,38 @@ fn comma_parts (run : List UInt8) (octets : List UInt8) : List Bytes =
 `--update`, `--backup`, `--sparse`, `--reflink` and the two options above take a
 word from a list. It may be shortened as long as it fits one entry of the list. A
 full word counts even if a longer one starts with it: `none` is not `none-fail`.
+`Capability.Process.Word` finds the entry, and here each stands for a change.
 
 ```ken
--- A word, another one for the same, and what it changes.
-data Word = MkWord Bytes (Option Bytes) (Manner → Manner)
+-- What a word changes.
+const Change : Type = Manner → Manner
 
-fn by_word
-      (words : List Word) (option : Bytes) (given : Bytes) (manner : Manner)
+fn changed_by
+      (words : List (Word Change)) (option : Bytes) (given : Bytes) (manner : Manner)
     : Result Ending Manner =
-  match filter Word (is_word given) words {
-    Cons only _ ↦ Ok Ending Manner (word_change only manner);
-    Nil ↦
-      match filter Word (starts_word given) words {
-        Nil ↦ Err Ending Manner (no_word b"invalid" words option given);
-        Cons only more ↦
-          match more {
-            Nil ↦ Ok Ending Manner (word_change only manner);
-            Cons _ _ ↦ Err Ending Manner (no_word b"ambiguous" words option given)
-          }
-      }
+  match by_word Change b"cp" words option given {
+    Err problem ↦ Err Ending Manner (Refusal problem);
+    Ok change ↦ Ok Ending Manner (change manner)
   }
 
-fn word_change (word : Word) (manner : Manner) : Manner =
-  match word {
-    MkWord _ _ change ↦ change manner
-  }
+const update_words : List (Word Change) =
+  Cons (Word Change) (MkWord Change b"all" (None Bytes) (updating AnyFile))
+  (Cons (Word Change) (MkWord Change b"none" (None Bytes) (updating NoFile))
+  (Cons (Word Change) (MkWord Change b"none-fail" (None Bytes) (updating NoFileLoudly))
+  (Cons (Word Change) (MkWord Change b"older" (None Bytes) (updating OlderFile))
+  (Nil (Word Change)))))
 
-fn is_word (given : Bytes) (word : Word) : Bool = fits (bytes_deceq_eq given) word
+const sparse_words : List (Word Change) =
+  Cons (Word Change) (MkWord Change b"never" (None Bytes) (sparsely False))
+  (Cons (Word Change) (MkWord Change b"auto" (None Bytes) (sparsely True))
+  (Cons (Word Change) (MkWord Change b"always" (None Bytes) (sparsely False))
+  (Nil (Word Change))))
 
-fn starts_word (given : Bytes) (word : Word) : Bool = fits (starts_with given) word
-
-fn fits (test : Bytes → Bool) (word : Word) : Bool =
-  match word {
-    MkWord name other _ ↦
-      match other {
-        None ↦ test name;
-        Some second ↦ bool_or (test name) (test second)
-      }
-  }
-
-fn no_word (fault : Bytes) (words : List Word) (option : Bytes) (given : Bytes) : Ending =
-  Refusal
-    (bytes_join
-      (Cons Bytes fault
-      (Cons Bytes b" argument "
-      (Cons Bytes (quote_operand_bytes given)
-      (Cons Bytes (around b" for '" option b"'\nValid arguments are:\n")
-      (Cons Bytes (word_lines words)
-      (Cons Bytes b"Try 'cp --help' for more information."
-      (Nil Bytes))))))))
-
-fn word_lines (words : List Word) : Bytes =
-  match words {
-    Nil ↦ b"";
-    Cons first rest ↦ bytes_concat (around b"  - '" (word_names first) b"'\n") (word_lines rest)
-  }
-
-fn word_names (word : Word) : Bytes =
-  match word {
-    MkWord name other _ ↦
-      match other {
-        None ↦ name;
-        Some second ↦ around name b"', '" second
-      }
-  }
-
-const update_words : List Word =
-  Cons Word (MkWord b"all" (None Bytes) (updating AnyFile))
-  (Cons Word (MkWord b"none" (None Bytes) (updating NoFile))
-  (Cons Word (MkWord b"none-fail" (None Bytes) (updating NoFileLoudly))
-  (Cons Word (MkWord b"older" (None Bytes) (updating OlderFile))
-  (Nil Word))))
-
-const sparse_words : List Word =
-  Cons Word (MkWord b"never" (None Bytes) (sparsely False))
-  (Cons Word (MkWord b"auto" (None Bytes) (sparsely True))
-  (Cons Word (MkWord b"always" (None Bytes) (sparsely False))
-  (Nil Word)))
-
-const reflink_words : List Word =
-  Cons Word (MkWord b"auto" (None Bytes) (cloning False))
-  (Cons Word (MkWord b"always" (None Bytes) (cloning True))
-  (Cons Word (MkWord b"never" (None Bytes) (cloning False))
-  (Nil Word)))
+const reflink_words : List (Word Change) =
+  Cons (Word Change) (MkWord Change b"auto" (None Bytes) (cloning False))
+  (Cons (Word Change) (MkWord Change b"always" (None Bytes) (cloning True))
+  (Cons (Word Change) (MkWord Change b"never" (None Bytes) (cloning False))
+  (Nil (Word Change))))
 
 fn with_update (seen : Settings) (word : Option Bytes) : Result Ending Settings =
   match word {
@@ -1207,16 +1159,16 @@ fn with_sparse (seen : Settings) (word : Bytes) : Result Ending Settings =
   with_word sparse_words b"--sparse" seen word
 
 fn with_word
-      (words : List Word) (option : Bytes) (seen : Settings) (given : Bytes)
+      (words : List (Word Change)) (option : Bytes) (seen : Settings) (given : Bytes)
     : Result Ending Settings =
-  match by_word words option given seen.manner {
+  match changed_by words option given seen.manner {
     Err ending ↦ Err Ending Settings ending;
     Ok manner ↦ Ok Ending Settings {seen | manner = manner}
   }
 ```
 
 The word for `--backup` can come from the environment, and so can the suffix. So they
-are read last. A suffix that is empty or has a slash is not used.
+are read last.
 
 ```ken
 -- The manner with the backups that were asked for.
@@ -1226,62 +1178,14 @@ fn with_backups
   match saving.wanted {
     False ↦ Ok Ending Manner manner;
     True ↦
-      let suffix : Bytes =
-        usable_suffix
-          (match saving.suffix {
-            Some given ↦ given;
-            None ↦ variable b"SIMPLE_BACKUP_SUFFIX" env
-          })
-      in
-        match given_word saving.control {
-          b"" ↦
-            match variable b"VERSION_CONTROL" env {
-              b"" ↦ Ok Ending Manner (backing (MakeBackup AsBefore suffix) manner);
-              _ ↦
-                by_word
-                  (backup_words suffix)
-                  b"$VERSION_CONTROL"
-                  (variable b"VERSION_CONTROL" env)
-                  manner
-            };
-          _ ↦ by_word (backup_words suffix) b"backup type" (given_word saving.control) manner
-        }
+      match backup_choice b"cp" env saving.control saving.suffix {
+        Err problem ↦ Err Ending Manner (Refusal problem);
+        Ok backup ↦ Ok Ending Manner (backing backup manner)
+      }
   }
-
-fn backup_words (suffix : Bytes) : List Word =
-  Cons Word (MkWord b"none" (Some Bytes b"off") (backing NoBackup))
-  (Cons Word (MkWord b"simple" (Some Bytes b"never") (backing (MakeBackup Simple suffix)))
-  (Cons Word (MkWord b"existing" (Some Bytes b"nil") (backing (MakeBackup AsBefore suffix)))
-  (Cons Word (MkWord b"numbered" (Some Bytes b"t") (backing (MakeBackup Numbered suffix)))
-  (Nil Word))))
 
 fn backing (backup : Backup) (manner : Manner) : Manner =
   with_existing (λexisting. {existing | backup = backup}) manner
-
-fn given_word (given : Option Bytes) : Bytes =
-  match given {
-    None ↦ b"";
-    Some word ↦ word
-  }
-
-fn variable (name : Bytes) (env : List (Prod Bytes Bytes)) : Bytes =
-  given_word (environment_value name env)
-
-fn usable_suffix (suffix : Bytes) : Bytes =
-  match bool_or (is_empty suffix) (has_slash (bytes_to_list suffix)) {
-    True ↦ b"~";
-    False ↦ suffix
-  }
-
-fn has_slash (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons first rest ↦
-      match first {
-        47 ↦ True;
-        _ ↦ has_slash rest
-      }
-  }
 ```
 
 ## Where the sources go
@@ -1919,7 +1823,7 @@ proc cp_onto
                     AFull
                     OldName
                     Progress
-                    (backup_name tools.cap numbering suffix name)
+                    (backup_name AFull tools.cap numbering suffix name)
                     (λbackup.
                       host_bind
                         AFull
@@ -2763,13 +2667,6 @@ fn over_directory_plan (manner : Manner) (task : Task) : Plan =
         })
   }
 
-fn is_numbered (numbering : Numbering) : Bool =
-  match numbering {
-    Simple ↦ False;
-    Numbered ↦ True;
-    AsBefore ↦ False
-  }
-
 -- What to do about a file that may go.
 fn over_plan (manner : Manner) (task : Task) (there : Entry) (progress : Progress) : Plan =
   match earlier_copy manner task progress {
@@ -3294,8 +3191,8 @@ name of the backup, and the copy the name that is free now. So a copy that fails
 changes nothing: the old file has its name, and an older backup is still there. A
 run that is killed between the two renames leaves the old file as the backup.
 
-The name is that of the file with the suffix, or with a number: `a.~3~` after
-`a.~2~`. A backup with the suffix replaces an older one. **A backup with a number
+`Capability.Filesystem.Backup` chooses the name: that of the file with the suffix,
+or with a number, `a.~3~` after `a.~2~`. A backup with the suffix replaces an older one. **A backup with a number
 never does.** The numbers come from a listing of the directory, and it may not be
 open for reading, or another run may have taken the number since. So the tool looks
 at the name just before the rename, and says `File exists` if something is there.
@@ -3333,7 +3230,7 @@ proc set_aside
             AFull
             OldName
             Progress
-            (backup_name tools.cap numbering suffix task.name)
+            (backup_name AFull tools.cap numbering suffix task.name)
             (λbackup. next ({task | aside = Some OldName backup} : Task))
       })
 
@@ -3395,26 +3292,19 @@ proc name_taken
       (cap : Cap AFull) (name : Bytes) (backup : OldName)
     : HostIO AFull (Option Bytes)
     visits [FS] =
-  match backup {
-    MkOldName chosen is_new ↦
-      match is_new {
-        False ↦ host_pure AFull (Option Bytes) (None Bytes);
-        True ↦
-          host_bind
-            AFull
-            (Result IOError Entry)
-            (Option Bytes)
-            (look cap chosen)
-            (λfound.
-              host_pure
-                AFull
-                (Option Bytes)
-                (match found {
-                  Err _ ↦ None Bytes;
-                  Ok _ ↦ Some Bytes (cannot_backup name IOError.AlreadyExists)
-                }))
-      }
-  }
+  host_bind
+    AFull
+    Bool
+    (Option Bytes)
+    (name_is_taken AFull cap backup)
+    (λtaken.
+      host_pure
+        AFull
+        (Option Bytes)
+        (match taken {
+          False ↦ None Bytes;
+          True ↦ Some Bytes (cannot_backup name IOError.AlreadyExists)
+        }))
 
 -- Gives the old file the name of its backup. The error is a message.
 proc move_aside
@@ -3448,118 +3338,6 @@ proc move_back
       told_failure
         (λcause. bytes_concat b"cannot un-backup " (because task.name cause))
         (rename_file AFull tools.cap name task.name)
-  }
-
-proc backup_name
-      (cap : Cap AFull) (numbering : Numbering) (suffix : Bytes) (name : Bytes)
-    : HostIO AFull OldName
-    visits [FS] =
-  let
-    simple : OldName = MkOldName (bytes_concat name suffix) False;
-    after : Int → OldName = λlast. MkOldName (numbered_name name (add_int last 1)) True
-  in
-    match numbering {
-      Simple ↦ host_pure AFull OldName simple;
-      Numbered ↦
-        host_bind
-          AFull
-          Int
-          OldName
-          (last_number cap name)
-          (λlast. host_pure AFull OldName (after last));
-      AsBefore ↦
-        host_bind
-          AFull
-          Int
-          OldName
-          (last_number cap name)
-          (λlast.
-            host_pure
-              AFull
-              OldName
-              (match eq_int last 0 {
-                True ↦ simple;
-                False ↦ after last
-              }))
-    }
-
-fn numbered_name (name : Bytes) (number : Int) : Bytes =
-  bytes_concat name (around b".~" (decimal number) b"~")
-
-fn decimal (number : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal number))
-
--- The highest number of a backup of that name, or 0. A directory that cannot be read
--- counts as one without backups, as with GNU.
-proc last_number (cap : Cap AFull) (name : Bytes) : HostIO AFull Int visits [FS] =
-  host_bind
-    AFull
-    Names
-    Int
-    (names_in cap (dir_name name))
-    (λlisted.
-      host_pure
-        AFull
-        Int
-        (match listed {
-          NamesUnread _ ↦ 0;
-          NamesRead entries ↦ highest (bytes_concat (base_name name) b".~") entries 0
-        }))
-
-fn highest (start : Bytes) (entries : List DirEntry) (found : Int) : Int =
-  match entries {
-    Nil ↦ found;
-    Cons first rest ↦
-      match first {
-        DirEntry.MkDirEntry name _ ↦
-          match starts_with start name {
-            False ↦ highest start rest found;
-            True ↦
-              highest
-                start
-                rest
-                (greater
-                  found
-                  (backup_number (bytes_to_list (without_first (bytes_length start) name))))
-          }
-      }
-  }
-
-fn greater (one : Int) (other : Int) : Int =
-  match leq_int one other {
-    True ↦ other;
-    False ↦ one
-  }
-
--- The number before a last tilde. A number does not start with 0.
-fn backup_number (octets : List UInt8) : Int =
-  match octets {
-    Nil ↦ 0;
-    Cons first _ ↦
-      match first {
-        48 ↦ 0;
-        _ ↦ number_before_tilde octets 0
-      }
-  }
-
-fn number_before_tilde (octets : List UInt8) (before : Int) : Int =
-  match octets {
-    Nil ↦ 0;
-    Cons first rest ↦
-      match first {
-        126 ↦
-          match rest {
-            Nil ↦ before;
-            Cons _ _ ↦ 0
-          };
-        _ ↦
-          let digit : Int =
-            sub_int (uint8_to_int first) 48
-          in
-            match bool_and (leq_int 0 digit) (leq_int digit 9) {
-              False ↦ 0;
-              True ↦ number_before_tilde rest (add_int (mul_int 10 before) digit)
-            }
-      }
   }
 ```
 
@@ -6651,4 +6429,4 @@ of a buffer. It belongs to the runtime.
 - **Copied code.** The option loop, the long options and the search for the path
   behind a link follow `examples/ln`, the names and the messages `examples/mv`,
   and the bound on the depth and the random name `examples/rm` and `examples/ln`.
-  No catalog package holds an option parser or a walk over a tree.
+  No catalog package holds a walk over a tree.

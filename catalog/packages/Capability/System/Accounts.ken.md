@@ -478,4 +478,4 @@ All declarations are transparent checked terms over the operations of
 [`Capability.System.Host`](Host.ken.md). The look-ups visit `System` only, and
 `put_line` visits `Console` too. The package adds no postulate and no primitive,
 so its `trusted_base()` delta is empty. The consumers are `examples/id`,
-`examples/whoami` and `examples/groups`.
+`examples/whoami`, `examples/groups` and `examples/install`.

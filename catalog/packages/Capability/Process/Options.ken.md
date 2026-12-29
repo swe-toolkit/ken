@@ -929,4 +929,4 @@ All declarations are transparent checked terms over `List`, `Bytes` and
 `Result`. The package adds no postulate and no primitive, so its
 `trusted_base()` delta is empty. The types `Split`, `Found` and `LettersRead`,
 `find_long` and what it calls are private. The consumers are `examples/id`,
-`examples/whoami`, `examples/groups` and `examples/ls`.
+`examples/whoami`, `examples/groups`, `examples/ls` and `examples/install`.

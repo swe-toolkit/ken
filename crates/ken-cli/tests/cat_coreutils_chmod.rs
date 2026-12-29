@@ -1776,17 +1776,26 @@ fn subsets(letters: &str) -> Vec<String> {
     all
 }
 
-/// The functions of the tool that read a mode and apply it, without the host.
+/// Reads a mode and applies it with the functions that the tool imports, without the host.
 const READER: &str = r#"
+import Data.Filesystem.ModeChange (all_bits, no_bits)
+
+import Data.Filesystem.ModeText (ModeTriple)
+
+const no_three : ModeTriple = MkModeTriple False False False
+
 fn answers (clauses : List Bytes) : Bytes =
   match clauses {
     Nil ↦ b"";
     Cons clause rest ↦
       bytes_concat
         (match read_mode clause {
-          Invalid ↦ b"invalid";
-          NeedsUmask _ ↦ b"needs the umask";
-          Actions actions ↦ bytes_concat (four_modes False actions) (four_modes True actions)
+          NoMode ↦ b"invalid";
+          ModeActions limited actions ↦
+            match limited {
+              Some _ ↦ b"needs the umask";
+              None ↦ bytes_concat (four_modes False actions) (four_modes True actions)
+            }
         })
         (bytes_concat b"\n" (answers rest))
   }
