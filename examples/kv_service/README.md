@@ -88,6 +88,13 @@ failure also exits with code 2 before listening. The contract assumes the
 same log on restart and a filesystem that honors successful `sync` calls;
 it does not cover external log changes or loss of the log file itself.
 
-The association list compares keys with `Core.Logic.Compare.list_eq`. The
-service keeps the recovered log in memory during startup. Linear lookup and
-replacement and startup replay of the whole log are deliberate limits.
+## The table
+
+The service keeps its entries in a `Data.Collections.OrderedTable`, with the
+keys in the order of their octets. A look-up or a write compares the key with
+one key for each level of the table, and the number of levels grows with the
+logarithm of the number of keys, also when the keys arrive in order.
+
+The service keeps the recovered log in memory during startup, and it replays
+the whole log. Both are deliberate limits: the time of a start grows with the
+length of the log, not only with the number of keys.

@@ -35,6 +35,8 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
+import Core.Classes.LawfulClasses (Ord, Ord_instance_List, ord_leq_at)
+
 import Core.Logic.Compare (list_eq)
 
 import Core.Logic.Conjunction (And)
@@ -44,6 +46,9 @@ import Core.Logic.Transport (cong, trans)
 import Data.Collections.Derived (list_append)
 
 import Data.Collections.List (length)
+
+import Data.Collections.OrderedTable
+  (OrderedTable, empty as empty_table, insert, lookup as table_lookup)
 
 import Data.Filesystem.Metadata (metadata_size)
 
@@ -82,7 +87,8 @@ import Protocol.Encoding.Frame
 import Protocol.Encoding.RecordLog
   (Recovery, Recovered, encode_record, encode_log, recover, recover_torn_tail)
 
-import Protocol.Encoding.Varint (Octet, from_host, octet_eq, octet_value, to_host)
+import Protocol.Encoding.Varint
+  (Octet, Ord_instance_Octet, from_host, octet_eq, octet_value, to_host)
 
 import Protocol.Http1.Message
   (Field,
@@ -239,35 +245,19 @@ fn put_version (version : JsonText) (value : JsonText) : Option Replacement =
     TextObject _ ↦ None Replacement
   }
 
-data Entry = MkEntry Wire Nat JsonText
+data Entry = MkEntry Nat JsonText
 
-const Store : Type = List Entry
+const key_order : Ord Wire = Ord_instance_List Octet Ord_instance_Octet
+
+const Store : Type = OrderedTable Wire Entry (ord_leq_at Wire key_order)
+
+const no_entries : Store = empty_table Wire Entry key_order
 
 fn find_key (key : Wire) (entries : Store) : Option Entry =
-  match entries {
-    Nil ↦ None Entry;
-    Cons entry rest ↦
-      match entry {
-        MkEntry name _ _ ↦
-          match wire_eq name key {
-            True ↦ Some Entry entry;
-            False ↦ find_key key rest
-          }
-      }
-  }
+  table_lookup Wire Entry key_order key entries
 
 fn set_key (key : Wire) (updated : Entry) (entries : Store) : Store =
-  match entries {
-    Nil ↦ Cons Entry updated (Nil Entry);
-    Cons entry rest ↦
-      match entry {
-        MkEntry name _ _ ↦
-          match wire_eq name key {
-            True ↦ Cons Entry updated rest;
-            False ↦ Cons Entry entry (set_key key updated rest)
-          }
-      }
-  }
+  insert Wire Entry key_order key updated entries
 
 -- Every response body is an object with an optional `version` and then an
 -- optional `value`. The encoder writes the present members in that order
@@ -289,18 +279,18 @@ fn error_answer (status : ReplyStatus) : Answer = Respond status (response_body 
 fn get_key (key : Wire) (entries : Store) : Answer =
   match find_key key entries {
     None ↦ error_answer StatusNotFound;
-    Some (MkEntry _ version value) ↦
+    Some (MkEntry version value) ↦
       Respond StatusOk (response_body (Present (natural_value version)) (Present value))
   }
 
 fn current_version (key : Wire) (entries : Store) : Nat =
   match find_key key entries {
     None ↦ Zero;
-    Some (MkEntry _ version _) ↦ version
+    Some (MkEntry version _) ↦ version
   }
 
 fn apply_write (key : Wire) (value : JsonText) (entries : Store) : Store =
-  set_key key (MkEntry key (Suc (current_version key entries)) value) entries
+  set_key key (MkEntry (Suc (current_version key entries)) value) entries
 
 fn put_key (key : Wire) (wire : Wire) (entries : Store) : Answer =
   match read_put wire {
@@ -810,7 +800,7 @@ proc open_reader
         Ok bracket ↦
           match bracket {
             ResourceBracketOk wire ↦
-              match restart wire (Nil Entry) {
+              match restart wire no_entries {
                 None ↦ startup_error;
                 Some recovered ↦
                   start_recovered

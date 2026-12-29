@@ -872,3 +872,98 @@ fn body_over_allowance_answers_413() {
     other.finish();
     run.stop(libc::SIGTERM);
 }
+
+/// The pure part of the service, with a `main` that replays a log of 100
+/// different keys, in ascending order, through the service's own `replay`, and
+/// prints the size and the depth of its store. The names `size` and `depth` of the
+/// table tie the program to the package: with a list as the store it does not
+/// build.
+const ASCENDING_IMPORTS: &str = "
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_console)
+
+import Data.Collections.OrderedTable (depth, size)
+
+import Data.Numeric.Nat.Arithmetic (nat_to_int)
+";
+const ASCENDING_MAIN: &str = "
+fn decimal (n : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal n))
+
+fn ascending (n : Nat) (last : Int) (after : List Wire) : List Wire =
+  match n {
+    Zero ↦ after;
+    Suc before ↦
+      let key = from_host (bytes_to_list (decimal last)) in
+        ascending
+          before
+          (sub_int last (1 : Int))
+          (Cons Wire (encode_write key (TextNumber key)) after)
+  }
+
+fn shape (replayed : Option Store) : Bytes =
+  match replayed {
+    None ↦ bytes_encode \"refused\";
+    Some store ↦
+      bytes_concat
+        (decimal (nat_to_int (size Wire Entry key_order store)))
+        (bytes_concat (bytes_encode \" \") (decimal (nat_to_int (depth Wire Entry key_order store))))
+  }
+
+const logged : List Wire = ascending (add n64 (add n32 n4)) (299 : Int) (Nil Wire)
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      AFull
+      (Result IOError Unit)
+      (write ConsoleStream.Stdout (shape (replay logged no_entries))))
+    (λ_. host_pure AFull ExitCode ExitCode.Success)
+";
+
+/// Durable invariant (CAT-COLLECTIONS-BALANCED-MAP). MEASURED: the size and the
+/// depth of the store after the service's own `replay` of 100 records whose
+/// keys ascend. CLAIMED: a look-up in the store compares a number of keys that
+/// grows with the logarithm of the table, also for keys that arrive in order;
+/// a tree without its balance step has depth 100 here. THE GAP: the depth is
+/// counted and not the comparisons, and a look-up makes one per level. What the
+/// service does with its log and its socket is in the rows above.
+#[test]
+fn a_replay_of_ascending_keys_keeps_the_store_shallow() {
+    let source = fs::read_to_string(example()).unwrap();
+    // Everything before the first `proc`, without the proof about the fields of a
+    // reply and the functions that build one: that proof alone takes almost half
+    // of the time that the service takes to load.
+    let (pure, _) = source
+        .split_once("\nproc ")
+        .expect("the service has a `proc`");
+    let (capabilities, rest) = pure.split_once('\n').unwrap();
+    let items = rest.split("\n\n");
+    let kept = items.filter(|item| !item.contains("json_fields_ok") && !item.contains("reply ("));
+    let rest = kept.collect::<Vec<_>>().join("\n\n");
+    // `ken run` finds the catalog from the program's own ancestors.
+    let work = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let program = work.path().join("ascending.ken");
+    let text = format!("{capabilities}\n{ASCENDING_IMPORTS}{rest}\n{ASCENDING_MAIN}");
+    fs::write(&program, text).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("run")
+        .arg(&program)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let shape = String::from_utf8(output.stdout).unwrap();
+    let (size, depth) = shape.split_once(' ').unwrap_or_else(|| panic!("{shape}"));
+    assert_eq!(size, "100");
+    // The bound that the package proves: 2^(depth / 2) <= size + 1.
+    let depth: u32 = depth.parse().unwrap();
+    assert!((7..=13).contains(&depth), "a depth of {depth} for 100 keys");
+}
