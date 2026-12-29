@@ -1,8 +1,10 @@
 //! RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND: a choice between plain steps is
 //! performed where it stands, and so is the bind around it. The rows of
 //! `a_bracket_after_a_choice` are those of
-//! RT-NATIVE-BUILDS-LOST-AFTER-A-PERFORMED-CHOICE: programs that this had refused
-//! (Architect `evt_3tharaspqqq1`).
+//! RT-NATIVE-BUILDS-LOST-AFTER-A-PERFORMED-CHOICE, and those of
+//! `a_loop_that_reads_twice` of RT-NATIVE-LOOP-THAT-READS-TWICE-LOST-A-BUILD: programs
+//! that this had refused (Architect `evt_3tharaspqqq1`, `evt_7tmesgat2sck1`,
+//! `evt_40zwecjf68n9v`).
 //!
 //! **Source.** `spec/40-runtime/45-native-backend.md` section 4: a native program
 //! ends as `ken run` does, or its build is refused.
@@ -78,7 +80,13 @@ impl Program {
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let program = Self { directory };
         std::fs::write(program.path("program.ken"), text).unwrap();
+        program.reads("");
         program
+    }
+
+    /// Each run of either lane finds `input` on its standard input.
+    fn reads(&self, input: &str) {
+        std::fs::write(self.path("input"), input).unwrap();
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -105,7 +113,7 @@ impl Program {
             .arg("--");
         [interpreter, Command::new(self.path("artifact/ken-starter"))].map(|mut lane| {
             lane.args(words)
-                .stdin(Stdio::null())
+                .stdin(std::fs::File::open(self.path("input")).unwrap())
                 .stdout(stdout())
                 .stderr(Stdio::piped())
                 .spawn()
@@ -1338,6 +1346,207 @@ proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
         ends(
             &beside_a_write(&few),
             [("", 3), ("", 4), ("many,", 5), ("many,", 6)],
+        );
+    }
+}
+
+/// A procedure that calls itself performs two steps in sequence that each hold a match. If
+/// a bind around them or between them is performed, both matches are roots of the procedure,
+/// and one call runs both. Such a bind stays data, with one match above the two.
+mod a_loop_that_reads_twice {
+    use super::*;
+
+    /// `get` reads up to three octets, and `get_or_keep` only if there is a word.
+    const DEFINITIONS: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (read, write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+proc get : HostIO AFull Bytes visits [Console] =
+  host_bind AFull (Result IOError ReadResult) Bytes
+    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin 3))
+    (λanswer. match answer {
+      Err _ ↦ host_pure AFull Bytes b"E";
+      Ok ReadResult.Eof ↦ host_pure AFull Bytes b"F";
+      Ok (ReadResult.Chunk octets) ↦ host_pure AFull Bytes octets
+    })
+
+proc get_or_keep (words : List Bytes) (kept : Bytes) : HostIO AFull Bytes visits [Console] =
+  match words {
+    Nil ↦ host_pure AFull Bytes kept;
+    Cons _ _ ↦ host_bind AFull Bytes Bytes get (λoctets. host_pure AFull Bytes octets)
+  }
+
+proc end (last : Bytes) : HostIO AFull ExitCode visits [Console] =
+  host_bind AFull (Result IOError Unit) ExitCode
+    (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout last))
+    (λ_. host_pure AFull ExitCode (ExitCode.Failure 7))
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [Console] =
+  match input { MkProcessInput words _ _ ↦ go words b"start" }
+"#;
+
+    /// `go` takes the words and what it kept, first `start`. The outputs are those for no,
+    /// one, two and three words.
+    #[track_caller]
+    fn ends(go: &str, outputs: [&str; 4]) {
+        let words: [&[&str]; 4] = [&[], &["1"], &["1", "2"], &["1", "2", "3"]];
+        let rows: Vec<_> = std::iter::zip(words, outputs)
+            .map(|(words, stdout)| (words, stdout, 7))
+            .collect();
+        let program = Program::whole(&format!("{DEFINITIONS}\n{go}"));
+        program.reads("abcdefghijklmnopqrstuvwxyz");
+        program.ends(&rows);
+    }
+
+    /// `go` performs `turn` for each word, which ends in a call of `go`.
+    fn go(turn: &str) -> String {
+        format!(
+            "proc go (words : List Bytes) (last : Bytes) : HostIO AFull ExitCode visits [Console] =
+  match words {{ Nil ↦ end last; Cons _ more ↦ {turn} }}"
+        )
+    }
+
+    #[test]
+    fn a_choice_and_a_match() {
+        let turn = "host_bind AFull Bytes ExitCode (get_or_keep more last)
+    (λa. host_bind AFull Bytes ExitCode get (λb. go more (bytes_concat a b)))";
+        ends(&go(turn), ["start", "startabc", "abcdefghi", "ghijklmno"]);
+    }
+
+    #[test]
+    fn two_choices() {
+        let turn = "host_bind AFull Bytes ExitCode (get_or_keep more last)
+    (λa. host_bind AFull Bytes ExitCode (get_or_keep more last)
+      (λb. go more (bytes_concat a b)))";
+        ends(
+            &go(turn),
+            ["start", "startstart", "abcdefabcdef", "ghijklghijkl"],
+        );
+    }
+
+    #[test]
+    fn three_choices() {
+        let turn = "host_bind AFull Bytes ExitCode (get_or_keep more last)
+    (λa. host_bind AFull Bytes ExitCode (get_or_keep more last)
+      (λb. host_bind AFull Bytes ExitCode (get_or_keep more last)
+        (λc. go more (bytes_concat a (bytes_concat b c)))))";
+        let outputs = [
+            "start",
+            "startstartstart",
+            "abcdefghiabcdefghiabcdefghi",
+            "jklmnopqrjklmnopqrjklmnopqr",
+        ];
+        ends(&go(turn), outputs);
+    }
+
+    /// Each arm has two in sequence, so two binds stay data.
+    #[test]
+    fn two_in_each_of_two_arms() {
+        let turn = r#"match last {
+    b"start" ↦ host_bind AFull Bytes ExitCode (get_or_keep more last)
+      (λa. host_bind AFull Bytes ExitCode get (λb. go more (bytes_concat a b)));
+    _ ↦ host_bind AFull Bytes ExitCode (get_or_keep more b"z")
+      (λa. host_bind AFull Bytes ExitCode get (λb. go more (bytes_concat b a)))
+  }"#;
+        ends(&go(turn), ["start", "startabc", "ghiz", "mnoz"]);
+    }
+
+    /// One arm is `get` itself and holds no match of its own.
+    const OR_GET: &str =
+        "proc or_get (words : List Bytes) (kept : Bytes) : HostIO AFull Bytes visits [Console] =
+  match words { Nil ↦ host_pure AFull Bytes kept; Cons _ _ ↦ get }";
+
+    /// A bind around a bind.
+    const MARKED: &str =
+        r#"host_bind AFull Bytes Bytes get (λv. host_pure AFull Bytes (bytes_concat v b"-"))"#;
+
+    /// Both matches come after the choice.
+    #[test]
+    fn two_after_a_choice() {
+        let turn = format!(
+            "host_bind AFull Bytes ExitCode (or_get more last)
+    (λa. host_bind AFull Bytes ExitCode ({MARKED})
+      (λb. host_bind AFull Bytes ExitCode get
+        (λc. go more (bytes_concat a (bytes_concat b c)))))"
+        );
+        ends(
+            &format!("{OR_GET}\n\n{}", go(&turn)),
+            [
+                "start",
+                "startabc-def",
+                "abcdef-ghijkl-mno",
+                "jklmno-pqrstu-vwx",
+            ],
+        );
+    }
+
+    #[test]
+    fn two_binds_around_binds_after_a_choice() {
+        let turn = format!(
+            "host_bind AFull Bytes ExitCode (or_get more last)
+    (λa. host_bind AFull Bytes ExitCode ({MARKED})
+      (λb. host_bind AFull Bytes ExitCode ({MARKED})
+        (λc. go more (bytes_concat a (bytes_concat b c)))))"
+        );
+        ends(
+            &format!("{OR_GET}\n\n{}", go(&turn)),
+            [
+                "start",
+                "startabc-def-",
+                "abcdef-ghi-jkl-mno-",
+                "jklmno-pqr-stu-vwx-",
+            ],
+        );
+    }
+
+    /// Both matches stand in one arm of the choice.
+    #[test]
+    fn two_in_a_choice() {
+        let turn = format!(
+            "host_bind AFull Bytes ExitCode (match more {{
+      Nil ↦ host_pure AFull Bytes last;
+      Cons _ _ ↦ host_bind AFull Bytes Bytes ({MARKED})
+        (λx. host_bind AFull Bytes Bytes get (λy. host_pure AFull Bytes (bytes_concat x y)))
+    }})
+    (λa. go more (bytes_concat last a))"
+        );
+        ends(
+            &go(&turn),
+            [
+                "start",
+                "startstart",
+                "startabc-defstartabc-def",
+                "startabc-defghi-jklstartabc-defghi-jkl",
+            ],
+        );
+    }
+
+    #[test]
+    fn a_let_before_them() {
+        let turn = r#"let kept : Bytes = bytes_concat last b"-" in
+    host_bind AFull Bytes ExitCode (get_or_keep more kept)
+      (λa. host_bind AFull Bytes ExitCode get (λb. go more (bytes_concat a b)))"#;
+        ends(
+            &go(turn),
+            ["start", "start-abc", "abcdef-ghi", "ghijkl-mno"],
+        );
+    }
+
+    #[test]
+    fn two_procedures_that_call_each_other() {
+        let back = "proc back (words : List Bytes) (last : Bytes) : HostIO AFull ExitCode visits [Console] =
+  match words {
+    Nil ↦ end last;
+    Cons _ more ↦ host_bind AFull Bytes ExitCode get (λa. go more (bytes_concat last a))
+  }";
+        let turn = "host_bind AFull Bytes ExitCode (get_or_keep more last)
+    (λa. host_bind AFull Bytes ExitCode get (λb. back more (bytes_concat a b)))";
+        ends(
+            &format!("{back}\n\n{}", go(turn)),
+            ["start", "startabc", "abcdefghi", "abcdefghijkl"],
         );
     }
 }
