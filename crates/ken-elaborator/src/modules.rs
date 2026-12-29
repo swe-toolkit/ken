@@ -11954,6 +11954,7 @@ mod cat_protocol_encoding_public_export_tests {
                 "decode_within_agrees",
                 "decode_within_refuses",
                 "decode_within_fits",
+                "Ord_instance_Octet",
             ],
         );
         assert_export_tables(
