@@ -461,6 +461,9 @@ fn the_trust_report_keeps_the_lanes_apart() {
         assumed.eq(["decl:prelude::Int", "decl:prelude::add_int"]),
         "{report}"
     );
+    let (_, unavailable) = report.split_once("unavailable\n").unwrap();
+    let believed = "  L: effects that its types carry: as the companion states";
+    assert_eq!(unavailable.lines().filter(|line| *line == believed).count(), 1, "{report}");
     // A program without a library has no such report.
     let single = Folder::new(&[("L", SUCCESSOR)]);
     assert!(single.build(program, &[]).status.success());
@@ -706,7 +709,7 @@ fn answer (n : Int) : Int = n <-> (5 : Int) <-> (3 : Int)
     let (built, its_hash) = (library.companion(), library.hash.clone());
     assert_eq!(built.exports[0].fixity, Some(("infixr".to_string(), 5)));
     let end_of_version = 8 + "KenNativeLibraryCompanion".len() + 8;
-    assert_eq!(built.head[end_of_version - 1], 5);
+    assert_eq!(built.head[end_of_version - 1], 6);
 
     let mut with = |version: u8, fixity: Option<(&str, u64)>, expects_the_old: bool| {
         let mut companion = built.clone();
@@ -731,10 +734,12 @@ fn answer (n : Int) : Int = n <-> (5 : Int) <-> (3 : Int)
         (3, Some(("infixr", 5)), false, "invalid companion"),
         // As every library before the exports without a native name.
         (4, Some(("infixr", 5)), false, "invalid companion"),
-        (5, None, false, "invalid companion"),
-        (5, Some(("infixr", 10)), false, "invalid companion"),
-        (5, Some(("infixx", 5)), false, "invalid companion"),
-        (5, Some(("infixl", 5)), true, "companion mismatch"),
+        // As every library before the declaration table.
+        (5, Some(("infixr", 5)), false, "invalid companion"),
+        (6, None, false, "invalid companion"),
+        (6, Some(("infixr", 10)), false, "invalid companion"),
+        (6, Some(("infixx", 5)), false, "invalid companion"),
+        (6, Some(("infixl", 5)), true, "companion mismatch"),
     ] {
         let (folder, output) = with(version, fixity, expects_the_old);
         let error = String::from_utf8(output.stderr).unwrap();
@@ -744,7 +749,7 @@ fn answer (n : Int) : Int = n <-> (5 : Int) <-> (3 : Int)
     }
 
     for (fixity, answer) in [(("infixr", 5), "8\n"), (("infixl", 5), "2\n")] {
-        let (folder, output) = with(5, Some(fixity), false);
+        let (folder, output) = with(6, Some(fixity), false);
         assert!(output.status.success(), "{output:?}");
         assert_eq!(folder.run(&["10"]).stdout, answer.as_bytes(), "{fixity:?}");
     }

@@ -3135,6 +3135,8 @@ pub(crate) struct LibraryUnit {
     /// What else an import can name.
     pub(crate) types: Vec<PublicType>,
     pub(crate) records: Vec<LibraryRecord>,
+    /// The effects of the exports and of everything that their types reach.
+    pub(crate) effects: Vec<(ken_kernel::GlobalId, crate::compiler_driver::DeclaredEffects)>,
     /// The names of all constructors as in a build from source, for messages.
     pub(crate) constructor_names: Vec<(ken_kernel::GlobalId, String)>,
     /// All declarations of the library, by which a report knows whose they are.
@@ -3153,6 +3155,7 @@ pub(crate) fn install_library_unit(
         exports,
         types,
         records,
+        effects,
         constructor_names,
         results,
     } = unit;
@@ -3170,31 +3173,36 @@ pub(crate) fn install_library_unit(
         .require_module_path_available(module, &owner, &span)?;
     let mut table = HashMap::new();
     let mut ids = HashMap::new();
-    let without_effects = |elab: &mut ElabEnv, canonical: &str, id| {
-        let none = crate::effects::RowType::empty();
-        elab.effect_rows.insert(canonical.to_string(), none.clone());
-        elab.effect_rows_by_id.insert(id, none);
-    };
     for (name, id, fixity) in &exports {
         let canonical = format!("{module}.{name}");
         elab.globals.insert(canonical.clone(), *id);
         elab.fixities.insert(*id, *fixity);
-        without_effects(elab, &canonical, *id);
         table.insert(name.clone(), canonical);
         ids.insert(name.clone(), *id);
     }
     for PublicType { name, id, family } in types {
         let canonical = format!("{module}.{name}");
         elab.globals.insert(canonical.clone(), id);
-        match family {
-            Some((family, constructors)) => {
-                let members = &mut elab.module_state.constructor_members;
-                members.insert(family, constructors);
-            }
-            None => without_effects(elab, &canonical, id),
+        if let Some((family, constructors)) = family {
+            let members = &mut elab.module_state.constructor_members;
+            members.insert(family, constructors);
         }
         table.insert(name.clone(), canonical);
         ids.insert(name, id);
+    }
+    // An import from source fills the same tables, by the name and by the identity.
+    for (id, effects) in effects {
+        for name in ids.iter().filter(|(_, named)| **named == id).map(|(name, _)| name) {
+            let canonical = format!("{module}.{name}");
+            elab.effect_rows.insert(canonical.clone(), effects.own_row());
+            elab.type_carried_rows.insert(canonical.clone(), effects.carried_row());
+            elab.type_charged_args.insert(canonical, effects.charged.clone());
+        }
+        elab.effect_rows_by_id.insert(id, effects.own_row());
+        elab.type_carried_rows_by_id.insert(id, effects.carried_row());
+        if let Some(charged) = effects.charged {
+            elab.type_charged_args_by_id.insert(id, charged);
+        }
     }
     for record in records {
         elab.class_env.register_record(

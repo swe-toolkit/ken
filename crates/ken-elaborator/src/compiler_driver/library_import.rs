@@ -18,6 +18,7 @@ use ken_runtime::LibraryFunctions;
 use sha2::{Digest, Sha256};
 
 use super::constructor_digests::constructor_digest;
+use super::library_effects::{checked_effects, described, read_effects, EffectTable};
 use super::library_types::{
     export_type, is_type, is_type_definition, reached_from_types, ExportType,
 };
@@ -313,6 +314,11 @@ impl ImportedLibraries {
         }
         text += "  none: this build ran nothing\n";
         text += "unavailable\n";
+        for module in self.dependencies.keys() {
+            text += &format!(
+                "  {module}: effects that its types carry: as the companion states\n"
+            );
+        }
         for lane in [
             "lowering pass certificates",
             "Ken-checked validators",
@@ -503,6 +509,12 @@ fn import_library(
         .map_err(|reason| (Check::Shape, reason))?;
     let records = library_records(env, &companion, &module, &reached)
         .map_err(|reason| (Check::Shape, reason))?;
+    let described = described(env, &declared, &roots)
+        .map_err(|error| (Check::Shape, error.to_string()))?;
+    let effects = checked_effects(env, &declared, &roots, described, &companion.effects)
+        .map_err(|(symbol, reason)| {
+            (Check::Shape, format!("declaration table, {symbol}: {reason}"))
+        })?;
 
     let archive =
         std::fs::read(folder.join(format!("lib{module}.a"))).map_err(at(Check::Archive))?;
@@ -557,6 +569,7 @@ fn import_library(
         exports,
         types: public,
         records,
+        effects,
         constructor_names,
         results,
     };
@@ -722,6 +735,8 @@ struct Companion {
     types: Vec<(String, StableSymbol)>,
     /// The field table.
     records: Vec<(StableSymbol, Vec<String>)>,
+    /// The declaration table.
+    effects: EffectTable,
     archive_digest: [u8; 32],
     runtime_support_abi: String,
     target_abi: [u8; 32],
@@ -898,6 +913,10 @@ impl Companion {
             let fields = fields.collect::<Result<Vec<_>, _>>()?;
             Ok((canonical_symbol_bytes(&symbol), (symbol, fields)))
         })?;
+        let effects = read_ascending(cursor, "declarations", |cursor| {
+            let symbol = decode_stable_symbol(cursor)?;
+            Ok((canonical_symbol_bytes(&symbol), (symbol, read_effects(cursor)?)))
+        })?;
         let archive_digest = read_digest(cursor)?;
         let runtime_support_abi = cursor.read_str()?;
         let target_abi = read_digest(cursor)?;
@@ -932,6 +951,7 @@ impl Companion {
             exports,
             types,
             records,
+            effects,
             archive_digest,
             runtime_support_abi,
             target_abi,

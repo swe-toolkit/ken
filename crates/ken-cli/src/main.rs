@@ -1227,7 +1227,7 @@ fn print_help() {
     println!("    --import-library <companion> <companion_hash>, before <file>, for each");
     println!("                library that the program calls");
     println!("  native-build --library <export>... <file> <output-dir>");
-    println!("                Build pure functions as a static library for Ken programs");
+    println!("                Build functions as a static library for Ken programs");
     println!("  fmt [--check] <paths...>");
     println!("                Canonicalize Ken source, or check without writing");
     println!("  repl          Start the interactive REPL (the Little Prover loop)");

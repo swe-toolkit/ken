@@ -67,7 +67,11 @@ import Capability.Process.Exit (host_bind, host_console, host_pure)
 /// `output` or `main` instead.
 pub fn whole_program(program: &str) -> String {
     let own = |name: &str| program.contains(&format!("{name} "));
-    let integers = if own("fn output") || own("proc main") { "" } else { INTEGERS };
+    let integers = if own("fn output") || own("proc main") {
+        ""
+    } else {
+        INTEGERS
+    };
     let main = if own("proc main") { "" } else { MAIN };
     format!("{HEAD}{program}\n{integers}{main}")
 }
@@ -86,6 +90,21 @@ impl Folder {
         ] {
             let text = std::fs::read_to_string(real.join(module)).unwrap();
             folder.write(&format!("catalog/packages/{module}"), &text);
+        }
+        for (module, text) in modules {
+            folder.write(&format!("catalog/packages/{module}.ken"), text);
+        }
+        folder
+    }
+
+    /// With the packages of the real catalog that are more than two modules.
+    pub fn with_catalog(modules: &[(&str, &str)]) -> Self {
+        let folder = Self(tempfile::tempdir().unwrap());
+        let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+        std::fs::create_dir_all(folder.path("catalog/packages")).unwrap();
+        for part in ["Capability", "Core", "Data"] {
+            let link = folder.path("catalog/packages").join(part);
+            std::os::unix::fs::symlink(real.join(part), link).unwrap();
         }
         for (module, text) in modules {
             folder.write(&format!("catalog/packages/{module}.ken"), text);
@@ -154,7 +173,11 @@ pub struct Library {
 impl Library {
     #[track_caller]
     pub fn new(module: &str, text: &str, exports: &[&str], modules: &[(&str, &str)]) -> Self {
-        let folder = Folder::new(modules);
+        Self::in_folder(Folder::new(modules), module, text, exports)
+    }
+
+    #[track_caller]
+    pub fn in_folder(folder: Folder, module: &str, text: &str, exports: &[&str]) -> Self {
         folder.write(&format!("{module}.ken"), text);
         let built = folder
             .ken()
@@ -324,6 +347,8 @@ pub struct Companion {
     pub types: Vec<(String, Vec<u8>)>,
     /// The field table: a record's symbol and the names of its fields.
     pub records: Vec<(Vec<u8>, Vec<String>)>,
+    /// The declaration table.
+    pub declarations: Vec<Declaration>,
     pub archive_digest: Vec<u8>,
     pub runtime_support_abi: String,
     pub target_abi: Vec<u8>,
@@ -347,6 +372,31 @@ pub struct CheckedExport {
     pub symbol: Vec<u8>,
     pub saved_export_digest: Vec<u8>,
     pub fixity: (String, u64),
+}
+
+/// An entry of the declaration table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Declaration {
+    pub symbol: Vec<u8>,
+    pub kind: String,
+    pub content: Vec<u8>,
+}
+
+/// The content of an entry of the kind `effects`: the own row, the carried row and the
+/// charged positions.
+pub fn effects(own: &[&str], carried: &[&str], charged: Option<&[bool]>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for labels in [own, carried] {
+        out.extend((labels.len() as u64).to_be_bytes());
+        labels.iter().for_each(|label| put(&mut out, label));
+    }
+    out.extend(u64::from(charged.is_some()).to_be_bytes());
+    if let Some(charged) = charged {
+        out.extend((charged.len() as u64).to_be_bytes());
+        let flags = charged.iter().map(|charged| u64::from(*charged));
+        flags.for_each(|flag| out.extend(flag.to_be_bytes()));
+    }
+    out
 }
 
 pub struct Reader<'a>(pub &'a [u8]);
@@ -424,6 +474,18 @@ impl Companion {
                     (symbol, fields.collect())
                 })
                 .collect(),
+            declarations: (0..reader.number())
+                .map(|_| {
+                    let (symbol, kind) = (reader.symbol(), reader.text());
+                    let count = reader.number();
+                    let content = reader.raw(count).to_vec();
+                    Declaration {
+                        symbol,
+                        kind,
+                        content,
+                    }
+                })
+                .collect(),
             archive_digest: reader.raw(32).to_vec(),
             runtime_support_abi: reader.text(),
             target_abi: reader.raw(32).to_vec(),
@@ -459,6 +521,13 @@ impl Companion {
             out.extend(symbol);
         }
         out.extend(self.field_table());
+        out.extend((self.declarations.len() as u64).to_be_bytes());
+        for declaration in &self.declarations {
+            out.extend(&declaration.symbol);
+            put(&mut out, &declaration.kind);
+            out.extend((declaration.content.len() as u64).to_be_bytes());
+            out.extend(&declaration.content);
+        }
         out.extend(&self.archive_digest);
         put(&mut out, &self.runtime_support_abi);
         out.extend(&self.target_abi);

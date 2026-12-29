@@ -36,6 +36,7 @@ mod closure_index_tests;
 mod constructor_digests;
 #[cfg(test)]
 mod delegated_tests;
+mod library_effects;
 mod library_import;
 mod library_types;
 #[cfg(test)]
@@ -48,6 +49,7 @@ mod px10_plan_census_tests;
 use bracket_regions::collect_normalized_bracket_regions;
 use constructor_digests::constructor_digests;
 pub use bracket_regions::NormalizedBracketRegion;
+pub use library_effects::DeclaredEffects;
 pub use library_import::{
     import_libraries, ImportedLibraries, LibraryImport, LibraryImportCheck,
 };
