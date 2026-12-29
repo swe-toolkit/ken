@@ -1966,9 +1966,15 @@ fn makes_backup (manner : Manner) : Bool =
 
 With `--parents` the whole path of a SOURCE is put after DIRECTORY. The
 directories on the way that are missing there are made, each like the one in the
-source. One that must be filled may first have more permissions for its owner, as
-[any other](#a-directory). It gets its own mode when the source has been copied,
-and with `-p` its times too, the innermost directory first.
+source. It gets its own mode when the source has been copied, and with `-p` its
+times too, the innermost directory first.
+
+Until then its owner may do everything. Others may do nothing if the owner is to be
+kept, as with `-p`. With `--preserve=mode` alone they get what the source and the
+mask allow, but not writing. `-p --no-preserve=mode` is odd: there they get what the
+source does not allow, and the mask does. If the way goes no further, for instance
+because there is a file on it, each directory stays like that, and its own mode and
+times are not given. That is what GNU leaves too.
 
 If the innermost one is there already, none of them is changed. If it is missing,
 `-p` is for all of them, also for those that were there. GNU does the same.
@@ -2108,7 +2114,7 @@ proc pass_new
                   AFull
                   (Result IOError Entry)
                   Progress
-                  (made_directory tools.cap name (starts_private tools.manner source))
+                  (made_directory tools.cap name (passes_private tools.manner source))
                   (λmade.
                     match made {
                       Err cause ↦
@@ -2117,8 +2123,8 @@ proc pass_new
                           progress;
                       Ok empty ↦
                         let
-                          wanted : Int = last_directory_mode tools.manner source empty;
-                          filling : Int = filling_mode (while_filled tools.manner empty wanted)
+                          wanted : Int = last_passed_mode tools.manner source empty;
+                          filling : Int = passing_mode tools.manner source empty
                         in
                           host_bind
                             AFull
@@ -2144,6 +2150,53 @@ proc pass_new
                     })
             }
         })
+
+-- Whether nobody but the owner gets a permission until the copy is made. If the mode of
+-- the source is not kept, its own must be found by looking at a new directory.
+fn passes_private (manner : Manner) (source : Entry) : Bool =
+  match manner.kept.mode {
+    MaskedMode ↦ starts_private manner source;
+    SameMode ↦ eq_int (mod_int (open_mode manner (entry_mode source)) 64) 0;
+    FreshMode ↦ False
+  }
+
+-- What a directory on the way has until the copy is made, and keeps after an error.
+fn passing_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
+  filling_mode (directory_mode (open_mode manner (entry_mode source)) (entry_mode empty))
+
+-- What it has in the end. Here `--no-preserve=mode` takes the sticky bit away.
+fn last_passed_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
+  match manner.kept.mode {
+    MaskedMode ↦ last_directory_mode manner source empty;
+    SameMode ↦ last_directory_mode manner source empty;
+    FreshMode ↦ directory_mode 511 (entry_mode empty)
+  }
+
+-- The first of the two before the mask. GNU holds back what must wait for the owner or the mode.
+fn open_mode (manner : Manner) (source : Int) : Int =
+  match manner.kept.mode {
+    MaskedMode ↦
+      match manner.kept.owner {
+        True ↦ for_owner source;
+        False ↦ source
+      };
+    SameMode ↦
+      match manner.kept.owner {
+        True ↦ for_owner source;
+        False ↦ sub_int source (writable_by_others source)
+      };
+    FreshMode ↦
+      match manner.kept.owner {
+        True ↦ sub_int 511 (mod_int source 64);
+        False ↦ 511
+      }
+  }
+
+fn for_owner (mode : Int) : Int = mul_int 64 (div_int mode 64)
+
+-- The permissions of the group and of all others to write.
+fn writable_by_others (mode : Int) : Int =
+  add_int (mul_int 16 (mod_int (div_int mode 16) 2)) (mul_int 2 (mod_int (div_int mode 2) 2))
 
 -- As with GNU, one that fails ends it.
 proc finish_passed
@@ -2223,6 +2276,14 @@ fn is_directory (kind : Kind) : Bool =
   match kind {
     Regular ↦ False;
     Directory ↦ True;
+    Link ↦ False;
+    Special ↦ False
+  }
+
+fn is_plain (kind : Kind) : Bool =
+  match kind {
+    Regular ↦ True;
+    Directory ↦ False;
     Link ↦ False;
     Special ↦ False
   }
@@ -2451,7 +2512,9 @@ A link is never written through when something takes its place: neither when a
 link is copied as a link, nor with `-l`, `-s`, `-b` and `--remove-destination`.
 There the entry itself counts, and not what it leads to. A copied link replaces a
 file that is in its way. `-l` and `-s` leave it and say `File exists`, unless one
-of the options above or `-f` says otherwise. With `-l` a yes to `-i` is enough.
+of the options above or `-f` says otherwise. With `-l` a yes to `-i` is enough. If
+links are not followed, both also replace the file when SOURCE is a link, a pipe or a
+socket: `cp -al p x` makes `x` a name of the pipe `p`.
 
 ```ken
 -- What to do: refuse at once or when the source is open, do nothing, leave the file that
@@ -2738,9 +2801,10 @@ fn over_file (manner : Manner) (task : Task) (there : Entry) : Plan =
     Link ↦ Refuse (cannot_stat task.name input_output)
   }
 
+-- Unless links are followed, GNU puts anything but a plain file in the place of a file.
 fn over_link (manner : Manner) (task : Task) (there : Entry) : Plan =
   let
-    copied : Bool = is_link task.entry.kind;
+    copied : Bool = bool_not (bool_or (is_plain task.entry.kind) (follows manner task.tree));
     shared : Bool = bool_and manner.kept.links (has_other_names there)
   in
     match bool_and (bool_or copied shared) (bool_not manner.contents.omitted) {
@@ -5421,7 +5485,8 @@ proc made_directory
           })
   }
 
--- GNU keeps the sticky bit of a directory also with `--no-preserve=mode`.
+-- GNU keeps the sticky bit of a directory also with `--no-preserve=mode`, but not of one
+-- on the way to a copy.
 fn last_directory_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
   last_mode
     manner
@@ -6374,6 +6439,10 @@ reads or writes only the one that it looked at. What remains:
   later. That needs a source that others may read, write or execute, and a copy
   without `--preserve=mode`. Every other copy starts as a private file. GNU creates
   the file with its final mode, so nobody can.
+- **Someone who opened a new directory while it was empty** can list it later, and
+  can put something into it at first if the mask lets others write. That needs the
+  same kind of source and copy. For a directory that `--parents` makes,
+  `--preserve=mode` alone does not prevent it, but `-p` does.
 - **Whatever has the name at that moment goes**, if a copy takes the place of a
   file or if `-b` renames one. The rename asks nothing. Only if a directory has
   come there does it fail.
@@ -6405,7 +6474,8 @@ it says otherwise:
   GNU. `-l` and `-s` link to one as GNU does. Without `-r`, and with
   `--copy-contents`, they are not read, and they are not written to. GNU does
   both, and waits for the other end of a pipe. A file can take the place of one
-  with `-b` and `--remove-destination`. The rows have pipes only.
+  with `-b` and `--remove-destination`. The rows have pipes, and sockets for `-l` and
+  `-s`, since a test may not make a device.
 - **The owner and the group.** Ken has no operation to change them. A copy belongs to
   the user who runs the tool, also with `-p`, `-a` and `--preserve=ownership`, and no
   message says so. For GNU that is the same with another user's file, unless root
@@ -6438,7 +6508,8 @@ it says otherwise:
   `..` and a symbolic link that leads out of that directory fail with
   `Capability denied`. A link that is copied as a link may lead anywhere.
 - **The old file outlives a copy that fails.** With `--remove-destination`, `-f`
-  and `--preserve=links`, and where a link is copied, GNU removes the file first.
+  and `--preserve=links`, and where a link is copied or a pipe is linked to, GNU
+  removes the file first.
   If the copy then fails, the file is lost, or there is a part of the new one.
   Here the old file is still there. So `cp --remove-destination la la`, where `la`
   leads to `a`, gives a copy of `a` with the name `la`, while GNU removes the link
