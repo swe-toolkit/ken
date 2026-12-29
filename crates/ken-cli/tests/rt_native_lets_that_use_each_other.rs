@@ -283,7 +283,7 @@ fn a_function_with_such_names_that_chooses_by_an_argument() {
 }
 
 /// `heavy` counts, in a loop inside a loop. Its body ends in the call of a recursive
-/// function, and `eighty` numbers are added up with it.
+/// function, and 81 numbers are added up with it.
 const HEAVY: &str = "
 fn count (left : Nat) (sum : Int) : Int = match left {
   Zero ↦ sum; Suc less ↦ count less (add_int sum (1 : Int)) }
@@ -308,7 +308,8 @@ const eighty : Nat = twice (twice (twice (twice (Suc (Suc (Suc (Suc (Suc Zero)))
 ";
 
 /// The function that is handed on calls `heavy`, which is compiled once. That is not
-/// taken for a host computation: `heavy` answers a number.
+/// taken for a host computation: `heavy` answers a number. `answer` ends in a call too, or
+/// nothing would ask whether what it hands on performs one.
 #[test]
 fn a_function_that_calls_one_that_ends_in_a_call_is_handed_on() {
     let number = "
@@ -321,16 +322,19 @@ data Handler = MkH (Int → Int)
 fn heavy (n : Int) : Int = let k = big (big (Suc Zero)) in outer (big (Suc Zero)) k n
 
 fn pick (n : Int) : Handler = match leq_int (heavy n) (3 : Int) {
-  True ↦ MkH (λx. add_int x n); False ↦ MkH (λx. x) }
+  True ↦ MkH (λx. x); False ↦ MkH (λx. add_int x n) }
 
 fn run (h : Handler) (x : Int) : Int = match h { MkH f ↦ f x }
 
 fn make (n : Int) : Int → Int = let h : Handler = pick n in λb. run h b";
-    for (heavy, handed_on) in [(number, "(λb. add_int (heavy n) b)"), (choice, "(make n)")] {
+    for (heavy, handed_on, expected) in [
+        (number, "(λb. add_int (heavy n) b)", [71, 76]),
+        (choice, "(make n)", [167, 172]),
+    ] {
         answers(
             &format!("{HEAVY}{heavy}"),
-            &format!("add_int n (sum (map {handed_on} (ones eighty)))"),
-            [86, 91],
+            &format!("sum (map {handed_on} (ones (Suc eighty)))"),
+            expected,
         );
     }
 }
