@@ -270,9 +270,6 @@ name the public constructors from §1.1.
 - promise class: normative compatibility vector.
 - given: a client of `Protocol.Http1.Message` calls
   `status_reply StatusOk json_fields json_fields_ok "{}"`.
-- status: RED-UNTIL(json_fields/json_fields_ok + status_reply); the exports are
-  not on `main`, so this input cannot reach the producer there. Remove the
-  status when the exports land.
 - expect: the exact bytes are
   `HTTP/1.1 200 \r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}`.
 - claimed: the public field and proof pass through `status_reply` and produce
