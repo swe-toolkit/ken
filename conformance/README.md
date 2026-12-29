@@ -288,6 +288,11 @@ claim with no conformance case is a claim no one can rely on
   `38 §1.3.1`/`§1.12`, `62 §1`: private file and directory modes at creation,
   `AlreadyExists` for occupied and dangling entries, unchanged normal-create
   controls, and authority/effect parity.
+- `surface/ffi-io/seed-filesystem-set-times.md` — RT-FS-SET-TIMES
+  `38 §1.12`: independent access and modification times, no-op and host-clock
+  behavior, final-link versus entry semantics, roots and path refusals,
+  signed-time bounds, authority and effect gates, Linux owner rules, and the
+  `FsSetTimes` host-operation contract.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.
@@ -374,6 +379,11 @@ claim with no conformance case is a claim no one can rely on
   (`32 §2–3`, `33 §3.1–3.3`, `13 §4`): lowercase `and` exported as `And` and
   explicitly imported by a consumer; conversion in both directions against
   type-position Σ, plus the relevant-first `Type`-versus-Ω sort discriminator.
+- `surface/taxonomy/minimality.md` — ES1's two-arm surface minimality
+  contract: every primitive-signature identity and internal-provision identity
+  is derived into the exact 62-name floor, with its parent-derived constructor
+  closure and separate Pair companions. This is a target, not a new execution
+  report.
 - `surface/modules/seed-modules.md` — ES3 minimal modules/imports (`33 §3-4`,
   the bounded L4 slice): `module`/`import`/`pub`/abstract-export **elaborate
   away** to the kernel's single flat append-only `Σ` (`11 §4`) — **zero new
@@ -415,14 +425,18 @@ claim with no conformance case is a claim no one can rely on
   are not pinned.
 - `surface/modules/seed-pair-strict-boundary.md` — the compiler-origin floor
   boundary for named `Pair`: a build-gated four-name Strict accept matrix on the
-  existing ids, the exact 32-name floor-identity roster (8 signature and 24
+  existing ids, the exact 62-name floor-identity roster (8 signature and 54
   internal-provision identities, not all types), a separate three-companion
   inventory, collision and same-shape/distinct-id controls, transparent-Sigma
-  β/η, representation-derived nested positivity,
-  and fresh post-realization Strict closure. It preserves class-owned `Ord Nat`
-  and Pair-instance placement plus attached-proof obligations while excluding
-  core `Term::Pair`, runtime `EvalVal::Pair`, and local declarations that merely
-  use the spelling.
+  β/η, representation-derived nested positivity, and fresh post-realization
+  Strict closure. It preserves class-owned `Ord Nat` and Pair-instance
+  placement plus attached-proof obligations while excluding core `Term::Pair`,
+  runtime `EvalVal::Pair`, and local declarations that merely use the spelling.
+- `surface/modules/seed-strict-package-homes.md` — exact checked package-home
+  identity and import pairs, including the two timestamp setter homes; the
+  scoped fourteen-case `FileOperation` family; and operation-idempotence
+  classifications. Its census distinguishes the 96-row Increment 3a baseline
+  from later filesystem and package-home additions.
 - `runtime/seed-runtime.md` and `runtime/values/README.md` — closure-free
   canonical bytes + extensional equality with private storage;
   ordinary-closure opacity, aggregate `DecEq` absence, and transitive
