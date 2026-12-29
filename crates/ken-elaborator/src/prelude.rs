@@ -583,7 +583,8 @@ pub struct PreludeEnv {
     /// `PrivateResolveName` (spec 38 §1.13.3). Kept apart from
     /// `px11_op_ids`, which stays the fourteen Net constructors in code order.
     pub resolve_op_id: GlobalId,
-    /// Spec 38 §1.17, in code order: names, processors, identity.
+    /// Spec 38 §1.17, in code order: names, processors, identity, a user, a group,
+    /// the groups of a user.
     pub system_op_ids: [GlobalId; 6],
     pub px12_op_ids: [GlobalId; 5],
     pub px12_counter_op_ids: [GlobalId; 3],

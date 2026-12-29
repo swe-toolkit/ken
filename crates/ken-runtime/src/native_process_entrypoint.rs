@@ -102,7 +102,7 @@ pub struct NativeProcessSymbols {
     /// The error `bytes_decode` returns.
     pub utf8_invalid: RuntimeSymbol,
     pub file_operation_read_link: RuntimeSymbol,
-    /// The answers of the three `System` operations (spec 38 §1.17).
+    /// The answers of the first three `System` operations (spec 38 §1.17).
     pub system_names: RuntimeSymbol,
     pub system_processors: RuntimeSymbol,
     pub process_identity: RuntimeSymbol,
