@@ -1,0 +1,3512 @@
+# What GNU coreutils 9.7 `cp` gave with LC_ALL=C, TZ=UTC0 and mask 022, each command in a
+# new folder with this tree. A line is one of these:
+#   + LINE        an entry of the tree, as after `given`
+#   == NAME       the rows of a group follow
+#   $ ARGUMENTS   a command. "" is an empty argument, \s a space, \x.. an octet.
+#   umask, env    another mask, or a variable of the environment
+#   given LINE    one more entry, or a system call that fails with this errno
+#   > LINE        on standard output, and ! LINE on standard error, sorted
+#   made LINE     a new entry, and now LINE for one that has changed
+#   gone NAME     an entry that is not there any more
+#   exit CODE     if it is not 0
+# An entry is `file NAME TEXT MODE`, `dir NAME MODE`, `fifo NAME MODE` or `link NAME TEXT`,
+# then its access time and its modification time (one time stands for both after `given
+# link`). `same NAME OTHER` is another name of a file. A time during the run is `now`.
++ file a aaa 640 90.000000001 100.123456789
++ file b bbbbb 755 91.000000002 200.000000000
++ file old old 600 92.000000003 50.000000000
++ file new new 644 93.000000004 300.000000000
++ file zero "" 0 94.000000005 70.000000000
++ file ro ro 444 95.000000006 80.000000000
++ file su su 4751 96.000000007 90.000000000
++ dir d 700 97.000000008 140.000000000
++ dir e 755 98.000000009 140.000000000
++ dir d/s 755 99.000000010 140.000000000
++ file d/x xx 600 101.000000011 110.000000000
++ file d/s/y yy 644 102.000000012 120.000000000
++ same d/hx d/x
++ link d/lx x 60.000000000
++ link d/ls s 60.000000000
++ link d/dang none 60.000000000
++ dir e/s 755 103.000000013 150.000000000
++ file e/x ex 644 104.000000014 400.000000000
++ link la a 60.000000000
++ link ld d 60.000000000
++ link dang none 60.000000000
++ same ha a
++ fifo p 644 105.000000015 160.000000000
++ dir ro_d 555 106.000000016 140.000000000
++ file ro_d/q q 644 107.000000017 130.000000000
+== files
+$ a n
+made file n aaa 640 now now
+$ su n
+made file n su 751 now now
+$ la n
+made file n aaa 640 now now
+$ dang n
+! cp: cannot stat 'dang': No such file or directory
+exit 1
+$ a dang
+! cp: not writing through dangling symlink 'dang'
+exit 1
+$ -f a dang
+! cp: not writing through dangling symlink 'dang'
+exit 1
+$ a la
+! cp: 'a' and 'la' are the same file
+exit 1
+$ b la
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ -f b ro
+made file ro bbbbb 755 now now
+$ b ro
+! cp: cannot create regular file 'ro': Permission denied
+exit 1
+$ -f b zero
+made file zero bbbbb 755 now now
+$ -n b a
+$ -nv b a
+$ -f a a
+! cp: 'a' and 'a' are the same file
+exit 1
+$ a a
+! cp: 'a' and 'a' are the same file
+exit 1
+$ a ha
+! cp: 'a' and 'ha' are the same file
+exit 1
+$ -f a ha
+! cp: 'a' and 'ha' are the same file
+exit 1
+$ la a
+! cp: 'la' and 'a' are the same file
+exit 1
+$ -t e a b
+made file e/a aaa 640 now now
+made file e/b bbbbb 755 now now
+$ -t a b
+! cp: target directory 'a': Not a directory
+exit 1
+$ -t none b
+! cp: target directory 'none': No such file or directory
+exit 1
+$ -T a e
+! cp: cannot overwrite directory 'e' with non-directory 'a'
+exit 1
+$ -T a n
+made file n aaa 640 now now
+$ a/ n
+! cp: cannot stat 'a/': Not a directory
+exit 1
+$ -v a n
+> 'a' -> 'n'
+made file n aaa 640 now now
+$ a b n
+! cp: target 'n': No such file or directory
+exit 1
+$ a b e
+made file e/a aaa 640 now now
+made file e/b bbbbb 755 now now
+$ a a e
+! cp: warning: source file 'a' specified more than once
+made file e/a aaa 640 now now
+$ a d/x e
+made file e/a aaa 640 now now
+now file e/x xx 644 104.000000014 now
+$ d e
+! cp: -r not specified; omitting directory 'd'
+exit 1
+$ d n
+! cp: -r not specified; omitting directory 'd'
+exit 1
+$ a ld
+made file d/a aaa 640 now now
+$ -n a dang
+! cp: not writing through dangling symlink 'dang'
+exit 1
+$ -T b ld
+! cp: cannot overwrite directory 'ld' with non-directory 'b'
+exit 1
+== copied links
+$ -P la b
+made link b a now now
+$ -Pv la b
+> 'la' -> 'b'
+> removed 'b'
+made link b a now now
+$ -P la e
+made link e/la a now now
+$ -P la dang
+made link dang a now now
+$ -P dang la
+made link la none now now
+$ -Pn la b
+$ -Pf la b
+made link b a now now
+$ -Pv la la
+! cp: 'la' and 'la' are the same file
+exit 1
+$ -P la ld
+made link d/la a now now
+$ -rP la b
+made link b a now now
+$ -r la b
+made link b a now now
+$ -rv la b
+> 'la' -> 'b'
+> removed 'b'
+made link b a now now
+$ -r la la
+! cp: 'la' and 'la' are the same file
+exit 1
+$ -r la a
+! cp: 'la' and 'a' are the same file
+exit 1
+$ -P la a
+! cp: 'la' and 'a' are the same file
+exit 1
+$ -P la ha
+! cp: 'la' and 'ha' are the same file
+exit 1
+$ -P a la
+! cp: 'a' and 'la' are the same file
+exit 1
+$ -r ld la
+made link la d now now
+$ -r ld e
+made link e/ld d now now
+$ -r ld/ n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -rP ld/ n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -P ld/ n
+! cp: -r not specified; omitting directory 'ld/'
+exit 1
+$ -P la/ n
+! cp: cannot stat 'la/': Not a directory
+exit 1
+$ -P d/lx n
+made link n x now now
+$ -P d/ls n
+made link n s now now
+$ -Pv d/ls e
+> 'd/ls' -> 'e/ls'
+made link e/ls s now now
+$ -r d/lx la d/x e
+made link e/la a now now
+made link e/lx x now now
+now file e/x xx 644 104.000000014 now
+$ -r d la
+! cp: cannot overwrite non-directory 'la' with directory 'd'
+exit 1
+$ -P b a
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ -r d n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -R d n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -rP d n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -r ld n
+made link n d now now
+$ -P la n
+made link n a now now
+$ -P dang n
+made link n none now now
+$ -rT d e
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+now file e/x xx 644 104.000000014 now
+$ -rT d n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -r d/. e
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+now file e/x xx 644 104.000000014 now
+$ -r d/s e
+made file e/s/y yy 644 now now
+$ -rv d n
+> 'd' -> 'n'
+> 'd/dang' -> 'n/dang'
+> 'd/hx' -> 'n/hx'
+> 'd/ls' -> 'n/ls'
+> 'd/lx' -> 'n/lx'
+> 'd/s' -> 'n/s'
+> 'd/s/y' -> 'n/s/y'
+> 'd/x' -> 'n/x'
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -rf d e
+made dir e/d 700 now now
+made link e/d/dang none now now
+made file e/d/hx xx 600 now now
+made link e/d/ls s now now
+made link e/d/lx x now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+made file e/d/x xx 600 now now
+$ -rn d e
+made dir e/d 700 now now
+made link e/d/dang none now now
+made file e/d/hx xx 600 now now
+made link e/d/ls s now now
+made link e/d/lx x now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+made file e/d/x xx 600 now now
+$ -r ro_d n
+made dir n 555 now now
+made file n/q q 644 now now
+$ -r e/s ld
+$ -r e/. ro_d
+! cp: cannot create directory 'ro_d/./s': Permission denied
+! cp: cannot create regular file 'ro_d/./x': Permission denied
+exit 1
+$ -Pn la dang
+$ -Pn la la
+$ -Pn la a
+$ -P la d/lx e
+given link e/la x 60.000000000
+made link e/la a now now
+made link e/lx x now now
+$ -P la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given link d2/la b 60.000000000
+! cp: will not overwrite just-created 'e/la' with 'd2/la'
+made link e/la a now now
+exit 1
+$ -Pr la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given file d2/la z 644 60.000000000 60.000000000
+! cp: will not copy 'd2/la' through just-created symlink 'e/la'
+made link e/la a now now
+exit 1
+$ -Pr d2/la la e
+given dir d2 755 60.000000000 60.000000000
+given file d2/la z 644 60.000000000 60.000000000
+! cp: will not overwrite just-created 'e/la' with 'la'
+made file e/la z 644 now now
+exit 1
+$ -P la la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given link d2/la b 60.000000000
+! cp: warning: source file 'la' specified more than once
+! cp: will not overwrite just-created 'e/la' with 'd2/la'
+made link e/la a now now
+exit 1
+$ -P la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given same d2/la la
+! cp: will not overwrite just-created 'e/la' with 'd2/la'
+made link e/la a now now
+exit 1
+$ -P la ro_d/n
+! cp: cannot create symbolic link 'ro_d/n': Permission denied
+exit 1
+$ -P la ro_d
+! cp: cannot create symbolic link 'ro_d/la': Permission denied
+exit 1
+$ -Pf la ro_d/q
+! cp: cannot remove 'ro_d/q': Permission denied
+exit 1
+$ -Pv la ro_d/q
+! cp: cannot remove 'ro_d/q': Permission denied
+exit 1
+$ -r u n
+given dir u 0 60.000000000 60.000000000
+! cp: cannot access 'u': Permission denied
+made dir n 0 now now
+exit 1
+$ -r st n
+given dir st 7777 60.000000000 60.000000000
+made dir n 1755 now now
+$ -r st/n n
+given dir st 7777 60.000000000 60.000000000
+! cp: cannot stat 'st/n': No such file or directory
+exit 1
+$ -r la hla e
+given same hla la
+made link e/hla a now now
+made link e/la a now now
+$ -r d/. d2/. e
+given dir d2 755 60.000000000 60.000000000
+given file d2/lx z 644 60.000000000 60.000000000
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+now file e/x z 644 104.000000014 now
+$ -r d/. d2/. e
+given dir d2 755 60.000000000 60.000000000
+given file d2/x z 644 60.000000000 60.000000000
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+now file e/x z 644 104.000000014 now
+$ -r d/. d2/. e
+given dir d2 755 60.000000000 60.000000000
+given link d2/x z 60.000000000
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+made link e/x z now now
+$ -r d/. d2/. e
+given dir d2 755 60.000000000 60.000000000
+given link d2/lx z 60.000000000
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx z now now
+made file e/s/y yy 644 now now
+now file e/x xx 644 104.000000014 now
+$ -r d/. d2/. e
+given dir d2 755 60.000000000 60.000000000
+given dir d2/ls 755 60.000000000 60.000000000
+given file d2/ls/k k 644 60.000000000 60.000000000
+! cp: cannot overwrite non-directory 'e/./ls' with directory 'd2/./ls'
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+now file e/x xx 644 104.000000014 now
+exit 1
+$ -r d/. d2/lx e
+given dir d2 755 60.000000000 60.000000000
+given file d2/lx z 644 60.000000000 60.000000000
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+now file e/x z 644 104.000000014 now
+$ -r d/lx d2/. e
+given dir d2 755 60.000000000 60.000000000
+given file d2/lx z 644 60.000000000 60.000000000
+made link e/lx x now now
+now file e/x z 644 104.000000014 now
+$ -Pr la d2/la .
+given dir d2 755 60.000000000 60.000000000
+given file d2/la z 644 60.000000000 60.000000000
+! cp: 'la' and './la' are the same file
+now file a z 640 90.000000001 now
+now same ha a
+exit 1
+$ -r ld ld/n
+made link d/n d now now
+$ -r ld d
+made link d/ld d now now
+$ -rT d ld
+! cp: 'd' and 'ld' are the same file
+exit 1
+$ -RP la n
+made link n a now now
+$ -PR la n
+made link n a now now
+$ -PT b ld
+! cp: cannot overwrite directory 'ld' with non-directory 'b'
+exit 1
+$ -PT la e
+! cp: cannot overwrite directory 'e' with non-directory 'la'
+exit 1
+$ -P la p
+made link p a now now
+$ -r d/s d e
+! cp: will not create hard link 'e/d/s' to directory 'e/s'
+made dir e/d 700 now now
+made link e/d/dang none now now
+made file e/d/hx xx 600 now now
+made link e/d/ls s now now
+made link e/d/lx x now now
+made file e/d/x xx 600 now now
+made file e/s/y yy 644 now now
+exit 1
+$ -P la .
+! cp: 'la' and './la' are the same file
+exit 1
+$ -P la ./la
+! cp: 'la' and './la' are the same file
+exit 1
+$ -P ld .
+! cp: 'ld' and './ld' are the same file
+exit 1
+$ -P d/lx d/lx
+! cp: 'd/lx' and 'd/lx' are the same file
+exit 1
+$ -P d/lx ld
+! cp: 'd/lx' and 'ld/lx' are the same file
+exit 1
+$ -P d/lx ld/lx
+$ -Pr la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given file d2/la z 644 60.000000000 60.000000000
+given same e/a d2/la
+! cp: 'd2/la' and 'e/la' are the same file
+made link e/la a now now
+exit 1
+$ -Pr la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given file d2/la z 644 60.000000000 60.000000000
+given file e/a z 644 60.000000000 60.000000000
+! cp: will not copy 'd2/la' through just-created symlink 'e/la'
+made link e/la a now now
+exit 1
+$ -Prn la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given file d2/la z 644 60.000000000 60.000000000
+given file e/a z 644 60.000000000 60.000000000
+made link e/la a now now
+$ -Prf la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given file d2/la z 644 60.000000000 60.000000000
+! cp: will not copy 'd2/la' through just-created symlink 'e/la'
+made link e/la a now now
+exit 1
+$ -Pr la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given dir d2/la 755 60.000000000 60.000000000
+! cp: cannot overwrite non-directory 'e/la' with directory 'd2/la'
+made link e/la a now now
+exit 1
+$ -Pr ld d2/ld e
+given dir d2 755 60.000000000 60.000000000
+given dir d2/ld 755 60.000000000 60.000000000
+! cp: cannot overwrite non-directory 'e/ld' with directory 'd2/ld'
+made link e/ld d now now
+exit 1
+$ -P la n/
+! cp: cannot create symbolic link 'n/': No such file or directory
+exit 1
+$ -P la b/
+! cp: cannot stat 'b/': Not a directory
+exit 1
+$ -P la ld/
+made link d/la a now now
+== followed links
+$ -rH ld/ n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -rL ld n
+! cp: cannot stat 'ld/dang': No such file or directory
+made dir n 700 now now
+made file n/hx xx 600 now now
+made dir n/ls 755 now now
+made file n/ls/y yy 644 now now
+made file n/lx xx 600 now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+exit 1
+$ -rL ld e
+! cp: cannot stat 'ld/dang': No such file or directory
+made dir e/ld 700 now now
+made file e/ld/hx xx 600 now now
+made dir e/ld/ls 755 now now
+made file e/ld/ls/y yy 644 now now
+made file e/ld/lx xx 600 now now
+made dir e/ld/s 755 now now
+made file e/ld/s/y yy 644 now now
+made file e/ld/x xx 600 now now
+exit 1
+$ -L la n
+made file n aaa 640 now now
+$ -HP la n
+made link n a now now
+$ -H la n
+made file n aaa 640 now now
+$ -H dang n
+! cp: cannot stat 'dang': No such file or directory
+exit 1
+$ -H ld n
+! cp: -r not specified; omitting directory 'ld'
+exit 1
+$ -Hr dang n
+! cp: cannot stat 'dang': No such file or directory
+exit 1
+$ -PL la n
+made file n aaa 640 now now
+$ -PH la n
+made file n aaa 640 now now
+$ -LP la n
+made link n a now now
+$ -dL la n
+made file n aaa 640 now now
+$ -aL d n
+! cp: cannot stat 'd/dang': No such file or directory
+made dir n 700 97.000000008 140.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made dir n/ls 755 now 140.000000000
+made file n/ls/y yy 644 102.000000012 120.000000000
+made same n/lx n/hx
+made dir n/s 755 99.000000010 140.000000000
+made same n/s/y n/ls/y
+made same n/x n/hx
+exit 1
+$ -La d n
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -aH ld n
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -aL la n
+made file n aaa 640 90.000000001 100.123456789
+$ -Lr --preserve=links d n
+! cp: cannot stat 'd/dang': No such file or directory
+made dir n 700 now now
+made file n/hx xx 600 now now
+made dir n/ls 755 now now
+made file n/ls/y yy 644 now now
+made same n/lx n/hx
+made dir n/s 755 now now
+made same n/s/y n/ls/y
+made same n/x n/hx
+exit 1
+$ -Lr --preserve=links d/x d/lx d/hx e
+made same e/hx e/x
+made same e/lx e/x
+now file e/x xx 644 104.000000014 now
+$ -LR --preserve=links la a ha n
+! cp: target 'n': No such file or directory
+exit 1
+$ -L --preserve=links la a ha e
+made file e/a aaa 640 now now
+made same e/ha e/a
+made same e/la e/a
+$ -L --preserve=links la a ha e/x e
+! cp: 'e/x' and 'e/x' are the same file
+made file e/a aaa 640 now now
+made same e/ha e/a
+made same e/la e/a
+exit 1
+$ -H --preserve=links la a ha e
+made file e/a aaa 640 now now
+made same e/ha e/a
+made same e/la e/a
+$ -rL d n
+! cp: cannot stat 'd/dang': No such file or directory
+made dir n 700 now now
+made file n/hx xx 600 now now
+made dir n/ls 755 now now
+made file n/ls/y yy 644 now now
+made file n/lx xx 600 now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+exit 1
+$ -L -r d n
+! cp: cannot stat 'd/dang': No such file or directory
+made dir n 700 now now
+made file n/hx xx 600 now now
+made dir n/ls 755 now now
+made file n/ls/y yy 644 now now
+made file n/lx xx 600 now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+exit 1
+$ -rH ld n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -L --preserve=links lb b e
+given link lb b 60.000000000
+made file e/b bbbbb 755 now now
+made same e/lb e/b
+$ -L --preserve=links b lb e
+given link lb b 60.000000000
+made file e/b bbbbb 755 now now
+made same e/lb e/b
+$ -H --preserve=links b lb e
+given link lb b 60.000000000
+made file e/b bbbbb 755 now now
+made same e/lb e/b
+$ -aL d2 e
+given dir d2 755 60.000000000 60.000000000
+given link d2/lb ../b 60.000000000
+given link d2/lc ../b 60.000000000
+made dir e/d2 755 60.000000000 60.000000000
+made file e/d2/lb bbbbb 755 91.000000002 200.000000000
+made same e/d2/lc e/d2/lb
+$ -L --preserve=links ld/x d e/s
+! cp: -r not specified; omitting directory 'd'
+made file e/s/x xx 600 now now
+exit 1
+$ -aH lb b e
+given link lb b 60.000000000
+made file e/b bbbbb 755 91.000000002 200.000000000
+made same e/lb e/b
+$ -aH ld d e
+made dir e/d 700 now 140.000000000
+made link e/d/dang none now 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s now 60.000000000
+made link e/d/lx x now 60.000000000
+made dir e/d/s 755 now 140.000000000
+made file e/d/s/y yy 644 now 120.000000000
+made same e/d/x e/d/hx
+made dir e/ld 700 97.000000008 140.000000000
+made link e/ld/dang none 60.000000000 60.000000000
+made same e/ld/hx e/d/hx
+made link e/ld/ls s 60.000000000 60.000000000
+made link e/ld/lx x 60.000000000 60.000000000
+made dir e/ld/s 755 99.000000010 140.000000000
+made file e/ld/s/y yy 644 102.000000012 120.000000000
+made same e/ld/x e/d/hx
+$ -rH d ld e
+made dir e/d 700 now now
+made link e/d/dang none now now
+made file e/d/hx xx 600 now now
+made link e/d/ls s now now
+made link e/d/lx x now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+made file e/d/x xx 600 now now
+made dir e/ld 700 now now
+made link e/ld/dang none now now
+made file e/ld/hx xx 600 now now
+made link e/ld/ls s now now
+made link e/ld/lx x now now
+made dir e/ld/s 755 now now
+made file e/ld/s/y yy 644 now now
+made file e/ld/x xx 600 now now
+$ -rL d ld e
+! cp: cannot stat 'd/dang': No such file or directory
+! cp: cannot stat 'ld/dang': No such file or directory
+made dir e/d 700 now now
+made file e/d/hx xx 600 now now
+made dir e/d/ls 755 now now
+made file e/d/ls/y yy 644 now now
+made file e/d/lx xx 600 now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+made file e/d/x xx 600 now now
+made dir e/ld 700 now now
+made file e/ld/hx xx 600 now now
+made dir e/ld/ls 755 now now
+made file e/ld/ls/y yy 644 now now
+made file e/ld/lx xx 600 now now
+made dir e/ld/s 755 now now
+made file e/ld/s/y yy 644 now now
+made file e/ld/x xx 600 now now
+exit 1
+$ -aL ld d e
+! cp: cannot stat 'd/dang': No such file or directory
+! cp: cannot stat 'ld/dang': No such file or directory
+made dir e/d 700 now 140.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made dir e/d/ls 755 now 140.000000000
+made file e/d/ls/y yy 644 102.000000012 120.000000000
+made same e/d/lx e/d/hx
+made dir e/d/s 755 now 140.000000000
+made same e/d/s/y e/d/ls/y
+made same e/d/x e/d/hx
+made dir e/ld 700 97.000000008 140.000000000
+made same e/ld/hx e/d/hx
+made dir e/ld/ls 755 now 140.000000000
+made same e/ld/ls/y e/d/ls/y
+made same e/ld/lx e/d/hx
+made dir e/ld/s 755 99.000000010 140.000000000
+made same e/ld/s/y e/d/ls/y
+made same e/ld/x e/d/hx
+exit 1
+$ -rL c n
+given dir c 755 60.000000000 60.000000000
+given link c/up . 60.000000000
+given file c/f f 644 60.000000000 60.000000000
+! cp: cannot copy cyclic symbolic link 'c/up'
+made dir n 755 now now
+made file n/f f 644 now now
+exit 1
+$ -rL c n
+given dir c 755 60.000000000 60.000000000
+given link c/up ../c 60.000000000
+given file c/f f 644 60.000000000 60.000000000
+! cp: cannot copy cyclic symbolic link 'c/up'
+made dir n 755 now now
+made file n/f f 644 now now
+exit 1
+$ -rL c e
+given dir c 755 60.000000000 60.000000000
+given dir c/k 755 60.000000000 60.000000000
+given link c/k/up .. 60.000000000
+given file c/f f 644 60.000000000 60.000000000
+! cp: cannot copy cyclic symbolic link 'c/k/up'
+made dir e/c 755 now now
+made file e/c/f f 644 now now
+made dir e/c/k 755 now now
+exit 1
+$ -aL c e
+given dir c 755 60.000000000 60.000000000
+given dir c/k 755 60.000000000 60.000000000
+given link c/k/up .. 60.000000000
+given file c/f f 644 60.000000000 60.000000000
+! cp: cannot copy cyclic symbolic link 'c/k/up'
+made dir e/c 755 60.000000000 60.000000000
+made file e/c/f f 644 60.000000000 60.000000000
+made dir e/c/k 755 60.000000000 60.000000000
+exit 1
+$ -rL c e
+given dir c 755 60.000000000 60.000000000
+given link c/1 ../d/s 60.000000000
+given link c/2 ../d/s 60.000000000
+made dir e/c 755 now now
+made dir e/c/1 755 now now
+made file e/c/1/y yy 644 now now
+made dir e/c/2 755 now now
+made file e/c/2/y yy 644 now now
+$ -aL c e
+given dir c 755 60.000000000 60.000000000
+given link c/1 ../d/s 60.000000000
+given link c/2 ../d/s 60.000000000
+made dir e/c 755 60.000000000 60.000000000
+made dir e/c/1 755 99.000000010 140.000000000
+made file e/c/1/y yy 644 102.000000012 120.000000000
+made dir e/c/2 755 now 140.000000000
+made same e/c/2/y e/c/1/y
+$ -rL c n
+given dir c 755 60.000000000 60.000000000
+given link c/l loop 60.000000000
+given link c/loop loop 60.000000000
+! cp: cannot stat 'c/l': Too many levels of symbolic links
+! cp: cannot stat 'c/loop': Too many levels of symbolic links
+made dir n 755 now now
+exit 1
+$ -rL c n
+given dir c 755 60.000000000 60.000000000
+given link c/z ../zero 60.000000000
+given link c/p ../ro 60.000000000
+! cp: cannot open 'c/z' for reading: Permission denied
+made dir n 755 now now
+made file n/p ro 444 now now
+exit 1
+$ -a -d -L d/x d/lx e
+made same e/lx e/x
+now file e/x xx 600 101.000000011 110.000000000
+$ -r -P -H ld n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ -H -r ld la n
+! cp: target 'n': No such file or directory
+exit 1
+$ -dRH ld n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made same n/x n/hx
+$ -RL la n
+made file n aaa 640 now now
+$ -RdL la n
+made file n aaa 640 now now
+$ -rL c/k e
+given dir c 755 60.000000000 60.000000000
+given dir c/k 755 60.000000000 60.000000000
+given link c/k/up .. 60.000000000
+given file c/f f 644 60.000000000 60.000000000
+! cp: cannot copy cyclic symbolic link 'c/k/up/k'
+made dir e/k 755 now now
+made dir e/k/up 755 now now
+made file e/k/up/f f 644 now now
+exit 1
+$ -rH d/s d e
+! cp: will not create hard link 'e/d/s' to directory 'e/s'
+made dir e/d 700 now now
+made link e/d/dang none now now
+made file e/d/hx xx 600 now now
+made link e/d/ls s now now
+made link e/d/lx x now now
+made file e/d/x xx 600 now now
+made file e/s/y yy 644 now now
+exit 1
+$ -rL d/s d e
+! cp: cannot stat 'd/dang': No such file or directory
+made dir e/d 700 now now
+made file e/d/hx xx 600 now now
+made dir e/d/ls 755 now now
+made file e/d/ls/y yy 644 now now
+made file e/d/lx xx 600 now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+made file e/d/x xx 600 now now
+made file e/s/y yy 644 now now
+exit 1
+$ -rL d d/. e
+! cp: cannot stat 'd/./dang': No such file or directory
+! cp: cannot stat 'd/dang': No such file or directory
+made dir e/d 700 now now
+made file e/d/hx xx 600 now now
+made dir e/d/ls 755 now now
+made file e/d/ls/y yy 644 now now
+made file e/d/lx xx 600 now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+made file e/d/x xx 600 now now
+made file e/hx xx 600 now now
+made dir e/ls 755 now now
+made file e/ls/y yy 644 now now
+made file e/lx xx 600 now now
+made file e/s/y yy 644 now now
+now file e/x xx 644 104.000000014 now
+exit 1
+$ -rH d d/. e
+made dir e/d 700 now now
+made link e/d/dang none now now
+made file e/d/hx xx 600 now now
+made link e/d/ls s now now
+made link e/d/lx x now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+made file e/d/x xx 600 now now
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+now file e/x xx 644 104.000000014 now
+$ -rH ld ld/. e
+made link e/dang none now now
+made file e/hx xx 600 now now
+made dir e/ld 700 now now
+made link e/ld/dang none now now
+made file e/ld/hx xx 600 now now
+made link e/ld/ls s now now
+made link e/ld/lx x now now
+made dir e/ld/s 755 now now
+made file e/ld/s/y yy 644 now now
+made file e/ld/x xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+now file e/x xx 644 104.000000014 now
+$ -rL ld d/. e
+! cp: cannot stat 'd/./dang': No such file or directory
+! cp: cannot stat 'ld/dang': No such file or directory
+made file e/hx xx 600 now now
+made dir e/ld 700 now now
+made file e/ld/hx xx 600 now now
+made dir e/ld/ls 755 now now
+made file e/ld/ls/y yy 644 now now
+made file e/ld/lx xx 600 now now
+made dir e/ld/s 755 now now
+made file e/ld/s/y yy 644 now now
+made file e/ld/x xx 600 now now
+made dir e/ls 755 now now
+made file e/ls/y yy 644 now now
+made file e/lx xx 600 now now
+made file e/s/y yy 644 now now
+now file e/x xx 644 104.000000014 now
+exit 1
+$ -rL d ./d e
+! cp: cannot stat 'd/dang': No such file or directory
+! cp: warning: source directory './d' specified more than once
+made dir e/d 700 now now
+made file e/d/hx xx 600 now now
+made dir e/d/ls 755 now now
+made file e/d/ls/y yy 644 now now
+made file e/d/lx xx 600 now now
+made dir e/d/s 755 now now
+made file e/d/s/y yy 644 now now
+made file e/d/x xx 600 now now
+exit 1
+$ -rL c c/1 e
+given dir c 755 60.000000000 60.000000000
+given dir c/1 755 60.000000000 60.000000000
+given link c/2 1 60.000000000
+made dir e/1 755 now now
+made dir e/c 755 now now
+made dir e/c/1 755 now now
+made dir e/c/2 755 now now
+== names of one file
+$ -d la a
+! cp: 'la' and 'a' are the same file
+exit 1
+$ -dr d n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made same n/x n/hx
+$ -dv d n
+! cp: -r not specified; omitting directory 'd'
+exit 1
+$ -d la a ha e
+made file e/a aaa 640 now now
+made same e/ha e/a
+made link e/la a now now
+$ -d b a
+made file a bbbbb 755 now now
+$ -dv b a
+> 'b' -> 'a'
+> removed 'a'
+made file a bbbbb 755 now now
+$ --preserve=links b a
+made file a bbbbb 755 now now
+$ -dr b a
+made file a bbbbb 755 now now
+$ --preserve=links a ha e
+made file e/a aaa 640 now now
+made same e/ha e/a
+$ -d la n
+made link n a now now
+$ -d a ha e
+made file e/a aaa 640 now now
+made same e/ha e/a
+$ --preserve=links -r d n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made same n/x n/hx
+$ --preserve=links a n
+made file n aaa 640 now now
+$ -d a d2/a e
+given dir d2 755 60.000000000 60.000000000
+given same d2/a a
+! cp: will not overwrite just-created 'e/a' with 'd2/a'
+made file e/a aaa 640 now now
+exit 1
+$ -dv a d2/a e
+given dir d2 755 60.000000000 60.000000000
+given same d2/a a
+> 'a' -> 'e/a'
+! cp: will not overwrite just-created 'e/a' with 'd2/a'
+made file e/a aaa 640 now now
+exit 1
+$ -dfv d/x d/hx e
+given file e/hx old 644 60.000000000 60.000000000
+> 'd/hx' -> 'e/hx'
+> 'd/x' -> 'e/x'
+> removed 'e/hx'
+made same e/hx e/x
+now file e/x xx 644 104.000000014 now
+$ -dnv d/x d/hx e
+given file e/hx old 644 60.000000000 60.000000000
+$ -dv d/x d/hx e
+given dir e/hx 755 60.000000000 60.000000000
+> 'd/x' -> 'e/x'
+! cp: cannot overwrite directory 'e/hx' with non-directory 'd/hx'
+now file e/x xx 644 104.000000014 now
+exit 1
+$ -dv d/x d/hx e
+given link e/hx x 60.000000000
+> 'd/hx' -> 'e/hx'
+> 'd/x' -> 'e/x'
+> removed 'e/hx'
+made same e/hx e/x
+now file e/x xx 644 104.000000014 now
+$ -dv d/x d/hx e
+given link e/hx none 60.000000000
+> 'd/hx' -> 'e/hx'
+> 'd/x' -> 'e/x'
+> removed 'e/hx'
+made same e/hx e/x
+now file e/x xx 644 104.000000014 now
+$ -dv d/x d/hx e
+given same e/hx e/x
+> 'd/hx' -> 'e/hx'
+> 'd/x' -> 'e/x'
+> removed 'e/hx'
+> removed 'e/x'
+made file e/hx xx 600 now now
+made same e/x e/hx
+$ -dv d/x d/hx e
+given same e/hx d/hx
+> 'd/x' -> 'e/x'
+! cp: 'd/hx' and 'e/hx' are the same file
+now file e/x xx 644 104.000000014 now
+exit 1
+$ -dv a ha e
+given same e/ha a
+> 'a' -> 'e/a'
+! cp: 'ha' and 'e/ha' are the same file
+made file e/a aaa 640 now now
+exit 1
+$ -dv a ha e
+given same e/a a
+> 'ha' -> 'e/ha'
+! cp: 'a' and 'e/a' are the same file
+made file e/ha aaa 640 now now
+exit 1
+$ --preserve=links b lb e
+given link lb b 60.000000000
+made file e/b bbbbb 755 now now
+made same e/lb e/b
+$ -d a ro_d/q
+now file ro_d/q aaa 644 107.000000017 now
+$ -dv a ro_d/q
+given same q ro_d/q
+! cp: cannot remove 'ro_d/q': Permission denied
+exit 1
+$ -d su n
+umask 077
+made file n su 700 now now
+$ --preserve=links la n
+made file n aaa 640 now now
+$ -dT b ld
+! cp: cannot overwrite directory 'ld' with non-directory 'b'
+exit 1
+$ -df b d2/c e
+given dir d2 755 60.000000000 60.000000000
+given same d2/c b
+given link e/c loop 60.000000000
+given link e/loop loop 60.000000000
+made file e/b bbbbb 755 now now
+made same e/c e/b
+$ -d zero hz n2
+given same hz zero
+given dir n2 755 60.000000000 60.000000000
+! cp: cannot open 'hz' for reading: Permission denied
+! cp: cannot open 'zero' for reading: Permission denied
+exit 1
+$ -dn a ha e
+given file e/ha z 644 60.000000000 60.000000000
+made file e/a aaa 640 now now
+$ -dn a ha e
+given file e/a z 644 60.000000000 60.000000000
+made file e/ha aaa 640 now now
+$ -r --preserve=links d/. e
+made link e/dang none now now
+made same e/hx e/x
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+now file e/x xx 644 104.000000014 now
+$ -dv b hla
+given same hla la
+> 'b' -> 'hla'
+> removed 'hla'
+made file hla bbbbb 755 now now
+$ -dv b lb2
+given link lb2 new 60.000000000
+given same hlb lb2
+> 'b' -> 'lb2'
+now file new bbbbb 644 93.000000004 now
+$ -dv b loop
+given link loop loop 60.000000000
+given same hloop loop
+! cp: cannot stat 'loop': Too many levels of symbolic links
+exit 1
+$ -dv b dang
+given same hdang dang
+> 'b' -> 'dang'
+! cp: not writing through dangling symlink 'dang'
+exit 1
+== hard links
+$ -l a n
+made same n a
+$ -l a e
+made same e/a a
+$ -lv a b e
+> 'a' -> 'e/a'
+> 'b' -> 'e/b'
+made same e/a a
+made same e/b b
+$ -l a b
+! cp: cannot create hard link 'b' to 'a': File exists
+exit 1
+$ -lv a b
+> 'a' -> 'b'
+! cp: cannot create hard link 'b' to 'a': File exists
+exit 1
+$ -lf a b
+made same b a
+$ -lfv a b
+> 'a' -> 'b'
+made same b a
+$ -ln a b
+$ -l a a
+$ -l a ha
+$ -lf a ha
+$ -lf a a
+$ -lv a ha
+$ -l a la
+! cp: cannot create hard link 'la' to 'a': File exists
+exit 1
+$ -lf a la
+made same la a
+$ -l b la
+! cp: cannot create hard link 'la' to 'b': File exists
+exit 1
+$ -lf b la
+made same la b
+$ -lfv b la
+> 'b' -> 'la'
+made same la b
+$ -l la a
+$ -l la la
+! cp: cannot create hard link 'la' to 'la': File exists
+exit 1
+$ -lf la a
+$ -lP la a
+$ -lP la b
+made same b la
+$ -lPf la b
+made same b la
+$ -lP la la
+$ -l la b
+! cp: cannot create hard link 'b' to 'la': File exists
+exit 1
+$ -l dang n
+! cp: cannot stat 'dang': No such file or directory
+exit 1
+$ -lP dang n
+made same n dang
+$ -l a dang
+! cp: cannot create hard link 'dang' to 'a': File exists
+exit 1
+$ -lf a dang
+made same dang a
+$ -l d n
+! cp: -r not specified; omitting directory 'd'
+exit 1
+$ -l d e
+! cp: -r not specified; omitting directory 'd'
+exit 1
+$ -lr d e
+! cp: cannot stat 'd/dang': No such file or directory
+made dir e/d 700 now now
+made same e/d/hx d/hx
+made dir e/d/ls 755 now now
+made same e/d/ls/y d/s/y
+made same e/d/lx d/hx
+made dir e/d/s 755 now now
+made same e/d/s/y d/s/y
+made same e/d/x d/hx
+exit 1
+$ -lrv d n
+> 'd' -> 'n'
+> 'd/hx' -> 'n/hx'
+> 'd/ls' -> 'n/ls'
+> 'd/ls/y' -> 'n/ls/y'
+> 'd/lx' -> 'n/lx'
+> 'd/s' -> 'n/s'
+> 'd/s/y' -> 'n/s/y'
+> 'd/x' -> 'n/x'
+! cp: cannot stat 'd/dang': No such file or directory
+made dir n 700 now now
+made same n/hx d/hx
+made dir n/ls 755 now now
+made same n/ls/y d/s/y
+made same n/lx d/hx
+made dir n/s 755 now now
+made same n/s/y d/s/y
+made same n/x d/hx
+exit 1
+$ -lrP d n
+made dir n 700 now now
+made same n/dang d/dang
+made same n/hx d/hx
+made same n/ls d/ls
+made same n/lx d/lx
+made dir n/s 755 now now
+made same n/s/y d/s/y
+made same n/x d/hx
+$ -lrPv d n
+> 'd' -> 'n'
+> 'd/dang' -> 'n/dang'
+> 'd/hx' -> 'n/hx'
+> 'd/ls' -> 'n/ls'
+> 'd/lx' -> 'n/lx'
+> 'd/s' -> 'n/s'
+> 'd/s/y' -> 'n/s/y'
+> 'd/x' -> 'n/x'
+made dir n 700 now now
+made same n/dang d/dang
+made same n/hx d/hx
+made same n/ls d/ls
+made same n/lx d/lx
+made dir n/s 755 now now
+made same n/s/y d/s/y
+made same n/x d/hx
+$ -lrH ld n
+made dir n 700 now now
+made same n/dang d/dang
+made same n/hx d/hx
+made same n/ls d/ls
+made same n/lx d/lx
+made dir n/s 755 now now
+made same n/s/y d/s/y
+made same n/x d/hx
+$ -lrH d n
+made dir n 700 now now
+made same n/dang d/dang
+made same n/hx d/hx
+made same n/ls d/ls
+made same n/lx d/lx
+made dir n/s 755 now now
+made same n/s/y d/s/y
+made same n/x d/hx
+$ -lr ld n
+! cp: cannot stat 'ld/dang': No such file or directory
+made dir n 700 now now
+made same n/hx d/hx
+made dir n/ls 755 now now
+made same n/ls/y d/s/y
+made same n/lx d/hx
+made dir n/s 755 now now
+made same n/s/y d/s/y
+made same n/x d/hx
+exit 1
+$ -lrP ld n
+made same n ld
+$ -la d n
+made dir n 700 97.000000008 140.000000000
+made same n/dang d/dang
+made same n/hx d/hx
+made same n/ls d/ls
+made same n/lx d/lx
+made dir n/s 755 99.000000010 140.000000000
+made same n/s/y d/s/y
+made same n/x d/hx
+$ -al d n
+made dir n 700 97.000000008 140.000000000
+made same n/dang d/dang
+made same n/hx d/hx
+made same n/ls d/ls
+made same n/lx d/lx
+made dir n/s 755 99.000000010 140.000000000
+made same n/s/y d/s/y
+made same n/x d/hx
+$ -lp a n
+made same n a
+$ -lr d/. e
+! cp: cannot create hard link 'e/./x' to 'd/./x': File exists
+! cp: cannot stat 'd/./dang': No such file or directory
+made same e/hx d/hx
+made dir e/ls 755 now now
+made same e/ls/y d/s/y
+made same e/lx d/hx
+made same e/s/y d/s/y
+exit 1
+$ -lrf d/. e
+! cp: cannot stat 'd/./dang': No such file or directory
+made same e/hx d/hx
+made dir e/ls 755 now now
+made same e/ls/y d/s/y
+made same e/lx d/hx
+made same e/s/y d/s/y
+made same e/x d/hx
+exit 1
+$ -lr p n
+made same n p
+$ -l p n
+made same n p
+$ -l zero n
+made same n zero
+$ -l no n
+! cp: cannot stat 'no': No such file or directory
+exit 1
+$ -l a no/n
+! cp: cannot create hard link 'no/n' to 'a': No such file or directory
+exit 1
+$ -l a n/
+! cp: cannot create hard link 'n/' to 'a': No such file or directory
+exit 1
+$ -l a b n
+! cp: target 'n': No such file or directory
+exit 1
+$ -lT a e
+! cp: cannot overwrite directory 'e' with non-directory 'a'
+exit 1
+$ -lt e a b
+made same e/a a
+made same e/b b
+$ -l a a e
+! cp: warning: source file 'a' specified more than once
+made same e/a a
+$ -l a ha e
+made same e/a a
+made same e/ha a
+$ -l d/x a e
+! cp: cannot create hard link 'e/x' to 'd/x': File exists
+made same e/a a
+exit 1
+$ -lf d/x a e
+made same e/a a
+made same e/x d/hx
+$ -l ld/x n
+made same n d/hx
+$ -l ld/lx n
+made same n d/hx
+$ -lP ld/lx n
+made same n d/lx
+$ -l d/ls n
+! cp: -r not specified; omitting directory 'd/ls'
+exit 1
+$ -lr d/ls n
+made dir n 755 now now
+made same n/y d/s/y
+$ -l d/. n
+! cp: -r not specified; omitting directory 'd/.'
+exit 1
+$ -l . n
+! cp: -r not specified; omitting directory '.'
+exit 1
+$ -l "" n
+! cp: cannot stat '': No such file or directory
+exit 1
+$ -l a ""
+! cp: cannot overwrite directory '' with non-directory 'a'
+exit 1
+$ -l a/ n
+! cp: cannot stat 'a/': Not a directory
+exit 1
+$ -l la/ n
+! cp: cannot stat 'la/': Not a directory
+exit 1
+$ -lr ro_d n
+made dir n 555 now now
+made same n/q ro_d/q
+$ -lr ro_d e
+made dir e/ro_d 555 now now
+made same e/ro_d/q ro_d/q
+$ -lr p zero ro e
+made same e/p p
+made same e/ro ro
+made same e/zero zero
+$ -lar d e
+made dir e/d 700 97.000000008 140.000000000
+made same e/d/dang d/dang
+made same e/d/hx d/hx
+made same e/d/ls d/ls
+made same e/d/lx d/lx
+made dir e/d/s 755 99.000000010 140.000000000
+made same e/d/s/y d/s/y
+made same e/d/x d/hx
+$ -lan a b
+$ -ll a n
+made same n a
+$ -lL dang n
+! cp: cannot stat 'dang': No such file or directory
+exit 1
+$ -lrL d n
+! cp: cannot stat 'd/dang': No such file or directory
+made dir n 700 now now
+made same n/hx d/hx
+made dir n/ls 755 now now
+made same n/ls/y d/s/y
+made same n/lx d/hx
+made dir n/s 755 now now
+made same n/s/y d/s/y
+made same n/x d/hx
+exit 1
+$ -L -l -r ld n
+! cp: cannot stat 'ld/dang': No such file or directory
+made dir n 700 now now
+made same n/hx d/hx
+made dir n/ls 755 now now
+made same n/ls/y d/s/y
+made same n/lx d/hx
+made dir n/s 755 now now
+made same n/s/y d/s/y
+made same n/x d/hx
+exit 1
+$ -l la n
+made same n a
+$ -lL la n
+made same n a
+$ -lP la n
+made same n la
+$ -lr d n
+! cp: cannot stat 'd/dang': No such file or directory
+made dir n 700 now now
+made same n/hx d/hx
+made dir n/ls 755 now now
+made same n/ls/y d/s/y
+made same n/lx d/hx
+made dir n/s 755 now now
+made same n/s/y d/s/y
+made same n/x d/hx
+exit 1
+$ -vl a n
+> 'a' -> 'n'
+made same n a
+$ -rl d e
+! cp: cannot stat 'd/dang': No such file or directory
+made dir e/d 700 now now
+made same e/d/hx d/hx
+made dir e/d/ls 755 now now
+made same e/d/ls/y d/s/y
+made same e/d/lx d/hx
+made dir e/d/s 755 now now
+made same e/d/s/y d/s/y
+made same e/d/x d/hx
+exit 1
+$ -ln a dang
+$ -ln a a
+$ -l a d2/a e
+given dir d2 755 60.000000000 60.000000000
+given file d2/a z 644 60.000000000 60.000000000
+! cp: will not overwrite just-created 'e/a' with 'd2/a'
+made same e/a a
+exit 1
+$ -lf a d2/a e
+given dir d2 755 60.000000000 60.000000000
+given file d2/a z 644 60.000000000 60.000000000
+! cp: will not overwrite just-created 'e/a' with 'd2/a'
+made same e/a a
+exit 1
+$ -l a d2/a e
+given dir d2 755 60.000000000 60.000000000
+given same d2/a a
+made same e/a a
+$ -l a ro_d/n
+! cp: cannot create hard link 'ro_d/n' to 'a': Permission denied
+exit 1
+$ -l a ro_d
+! cp: cannot create hard link 'ro_d/a' to 'a': Permission denied
+exit 1
+$ -l a ro_d/q
+! cp: cannot create hard link 'ro_d/q' to 'a': File exists
+exit 1
+$ -lf a ro_d/q
+! cp: cannot create hard link 'ro_d/q' to 'a': Permission denied
+exit 1
+$ -lfv a ro_d/q
+> 'a' -> 'ro_d/q'
+! cp: cannot create hard link 'ro_d/q' to 'a': Permission denied
+exit 1
+$ -lrT d d
+$ -lH la n
+made same n a
+$ -lrH la n
+made same n a
+$ -lr la n
+made same n a
+$ -lR -L la n
+made same n a
+$ -ld la n
+made same n la
+$ -la la n
+made same n la
+$ -la ld n
+made same n ld
+$ -lp la n
+made same n a
+$ -lH dang n
+! cp: cannot stat 'dang': No such file or directory
+exit 1
+$ -ld dang n
+made same n dang
+$ -l --preserve=links la n
+made same n a
+$ -lT a ld
+! cp: cannot create hard link 'ld' to 'a': File exists
+exit 1
+$ -lfT a ld
+made same ld a
+$ -lT la ld
+! cp: cannot create hard link 'ld' to 'la': File exists
+exit 1
+$ -lPT la ld
+made same ld la
+$ -lf a p
+made same p a
+$ -l b p
+! cp: cannot create hard link 'p' to 'b': File exists
+exit 1
+$ -lP d/lx ld/lx
+$ -l a .
+$ -l la .
+! cp: cannot create hard link './la' to 'la': File exists
+exit 1
+$ -lP la .
+$ -ld a ha e
+given file e/ha z 644 60.000000000 60.000000000
+! cp: cannot create hard link 'e/ha' to 'ha': File exists
+made same e/a a
+exit 1
+$ -l a b/
+! cp: cannot stat 'b/': Not a directory
+exit 1
+$ -l a dang/
+! cp: cannot create hard link 'dang/' to 'a': File exists
+exit 1
+$ -l a la/
+! cp: cannot stat 'la/': Not a directory
+exit 1
+$ -lrnT d d
+! cp: cannot overwrite non-directory 'd/ls' with directory 'd/ls'
+! cp: cannot stat 'd/dang': No such file or directory
+exit 1
+$ -larT d e
+! cp: cannot create hard link 'e/x' to 'd/x': File exists
+now dir e 700 97.000000008 140.000000000
+made same e/dang d/dang
+made same e/hx d/hx
+made same e/ls d/ls
+made same e/lx d/lx
+now dir e/s 755 99.000000010 140.000000000
+made same e/s/y d/s/y
+exit 1
+$ -larT ro_d e
+now dir e 555 106.000000016 140.000000000
+made same e/q ro_d/q
+$ -lPr la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given file d2/la z 644 60.000000000 60.000000000
+! cp: will not overwrite just-created 'e/la' with 'd2/la'
+made same e/la la
+exit 1
+$ -lPrf la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given file d2/la z 644 60.000000000 60.000000000
+! cp: will not overwrite just-created 'e/la' with 'd2/la'
+made same e/la la
+exit 1
+$ -l --preserve=links a ha e
+made same e/a a
+made same e/ha a
+$ -la d/x d/hx e
+! cp: cannot create hard link 'e/x' to 'd/x': File exists
+made same e/hx d/hx
+exit 1
+$ -ldv b a
+> 'b' -> 'a'
+> removed 'a'
+made same a b
+$ -ldv b la
+> 'b' -> 'la'
+! cp: cannot create hard link 'la' to 'b': File exists
+exit 1
+$ -ldv b hla
+given same hla la
+> 'b' -> 'hla'
+> removed 'hla'
+made same hla b
+$ -ldv b dang
+> 'b' -> 'dang'
+! cp: cannot create hard link 'dang' to 'b': File exists
+exit 1
+$ -ldv b loop
+given link loop loop 60.000000000
+> 'b' -> 'loop'
+! cp: cannot create hard link 'loop' to 'b': File exists
+exit 1
+$ -ldv b new
+> 'b' -> 'new'
+! cp: cannot create hard link 'new' to 'b': File exists
+exit 1
+$ -ldfv b a
+> 'b' -> 'a'
+> removed 'a'
+made same a b
+$ -ldv la a
+$ -ldv ld a
+> 'ld' -> 'a'
+> removed 'a'
+made same a ld
+$ -ldnv b a
+$ -ldTv b e
+! cp: cannot overwrite directory 'e' with non-directory 'b'
+exit 1
+$ -lv --preserve=links la d/x
+> 'la' -> 'd/x'
+> removed 'd/x'
+made same d/x a
+$ -ldv p a
+> 'p' -> 'a'
+> removed 'a'
+made same a p
+$ -rl --no-preserve=all st n
+given dir st 1755 60.000000000 60.000000000
+made dir n 1755 now now
+== symbolic links
+$ -s a n
+made link n a now now
+$ -sv a n
+> 'a' -> 'n'
+made link n a now now
+$ -s a ./n
+made link n a now now
+$ -s a .//n
+made link n a now now
+$ -s a e/n
+! cp: e/n: can make relative symbolic links only in current directory
+exit 1
+$ -s a e
+! cp: e/a: can make relative symbolic links only in current directory
+exit 1
+$ -s a .
+! cp: 'a' and './a' are the same file
+exit 1
+$ -sT a n
+made link n a now now
+$ -st . d/x d/lx
+made link lx d/lx now now
+made link x d/x now now
+$ -s d/x .
+made link x d/x now now
+$ -s d/x ./
+made link x d/x now now
+$ -s d/x n
+made link n d/x now now
+$ -s la n
+made link n la now now
+$ -sP la n
+made link n la now now
+$ -s dang n
+! cp: cannot stat 'dang': No such file or directory
+exit 1
+$ -sP dang n
+made link n dang now now
+$ -s no n
+! cp: cannot stat 'no': No such file or directory
+exit 1
+$ -s a b
+! cp: cannot create symbolic link 'b' to 'a': File exists
+exit 1
+$ -sv a b
+> 'a' -> 'b'
+! cp: cannot create symbolic link 'b' to 'a': File exists
+exit 1
+$ -sf a b
+made link b a now now
+$ -sfv a b
+> 'a' -> 'b'
+made link b a now now
+$ -sn a b
+$ -s a a
+! cp: 'a' and 'a' are the same file
+exit 1
+$ -sf a a
+! cp: 'a' and 'a' are the same file
+exit 1
+$ -s a ha
+! cp: 'a' and 'ha' are the same file
+exit 1
+$ -sf a ha
+! cp: 'a' and 'ha' are the same file
+exit 1
+$ -s a la
+! cp: cannot create symbolic link 'la' to 'a': File exists
+exit 1
+$ -sf a la
+made link la a now now
+$ -s la a
+! cp: 'la' and 'a' are the same file
+exit 1
+$ -sf la a
+! cp: 'la' and 'a' are the same file
+exit 1
+$ -s la la
+! cp: cannot create symbolic link 'la' to 'la': File exists
+exit 1
+$ -sf la la
+made link la la now now
+$ -sf ha la
+made link la ha now now
+$ -s a dang
+! cp: cannot create symbolic link 'dang' to 'a': File exists
+exit 1
+$ -sf a dang
+made link dang a now now
+$ -s d n
+! cp: -r not specified; omitting directory 'd'
+exit 1
+$ -sr d n
+! cp: n/dang: can make relative symbolic links only in current directory
+! cp: n/hx: can make relative symbolic links only in current directory
+! cp: n/ls: can make relative symbolic links only in current directory
+! cp: n/lx: can make relative symbolic links only in current directory
+! cp: n/s/y: can make relative symbolic links only in current directory
+! cp: n/x: can make relative symbolic links only in current directory
+made dir n 700 now now
+made dir n/s 755 now now
+exit 1
+$ -srv d n
+> 'd' -> 'n'
+> 'd/dang' -> 'n/dang'
+> 'd/hx' -> 'n/hx'
+> 'd/ls' -> 'n/ls'
+> 'd/lx' -> 'n/lx'
+> 'd/s' -> 'n/s'
+> 'd/s/y' -> 'n/s/y'
+> 'd/x' -> 'n/x'
+! cp: n/dang: can make relative symbolic links only in current directory
+! cp: n/hx: can make relative symbolic links only in current directory
+! cp: n/ls: can make relative symbolic links only in current directory
+! cp: n/lx: can make relative symbolic links only in current directory
+! cp: n/s/y: can make relative symbolic links only in current directory
+! cp: n/x: can make relative symbolic links only in current directory
+made dir n 700 now now
+made dir n/s 755 now now
+exit 1
+$ -sr d .
+! cp: 'd' and './d' are the same file
+exit 1
+$ -sr d/. .
+! cp: ././s/y: can make relative symbolic links only in current directory
+made link dang d/./dang now now
+made link hx d/./hx now now
+made link ls d/./ls now now
+made link lx d/./lx now now
+made dir s 755 now now
+made link x d/./x now now
+exit 1
+$ -sr d/s .
+! cp: ./s/y: can make relative symbolic links only in current directory
+made dir s 755 now now
+exit 1
+$ -sr d/. n
+! cp: n/dang: can make relative symbolic links only in current directory
+! cp: n/hx: can make relative symbolic links only in current directory
+! cp: n/ls: can make relative symbolic links only in current directory
+! cp: n/lx: can make relative symbolic links only in current directory
+! cp: n/s/y: can make relative symbolic links only in current directory
+! cp: n/x: can make relative symbolic links only in current directory
+made dir n 700 now now
+made dir n/s 755 now now
+exit 1
+$ -sr d e
+! cp: e/d/dang: can make relative symbolic links only in current directory
+! cp: e/d/hx: can make relative symbolic links only in current directory
+! cp: e/d/ls: can make relative symbolic links only in current directory
+! cp: e/d/lx: can make relative symbolic links only in current directory
+! cp: e/d/s/y: can make relative symbolic links only in current directory
+! cp: e/d/x: can make relative symbolic links only in current directory
+made dir e/d 700 now now
+made dir e/d/s 755 now now
+exit 1
+$ -srP d n
+! cp: n/dang: can make relative symbolic links only in current directory
+! cp: n/hx: can make relative symbolic links only in current directory
+! cp: n/ls: can make relative symbolic links only in current directory
+! cp: n/lx: can make relative symbolic links only in current directory
+! cp: n/s/y: can make relative symbolic links only in current directory
+! cp: n/x: can make relative symbolic links only in current directory
+made dir n 700 now now
+made dir n/s 755 now now
+exit 1
+$ -srP ld n
+made link n ld now now
+$ -sr ld n
+made link n ld now now
+$ -sP ld n
+made link n ld now now
+$ -s ld n
+! cp: -r not specified; omitting directory 'ld'
+exit 1
+$ -s p n
+made link n p now now
+$ -sr p n
+made link n p now now
+$ -s zero n
+made link n zero now now
+$ -sp a n
+made link n a 90.000000001 100.123456789
+$ -sa a n
+made link n a 90.000000001 100.123456789
+$ -sa d n
+! cp: n/dang: can make relative symbolic links only in current directory
+! cp: n/hx: can make relative symbolic links only in current directory
+! cp: n/ls: can make relative symbolic links only in current directory
+! cp: n/lx: can make relative symbolic links only in current directory
+! cp: n/s/y: can make relative symbolic links only in current directory
+! cp: n/x: can make relative symbolic links only in current directory
+made dir n 700 97.000000008 140.000000000
+made dir n/s 755 99.000000010 140.000000000
+exit 1
+$ -sd a ha .
+! cp: 'a' and './a' are the same file
+! cp: 'ha' and './ha' are the same file
+exit 1
+$ -s d/x d/hx .
+made link hx d/hx now now
+made link x d/x now now
+$ -s --preserve=links d/x d/hx .
+made same hx d/hx
+made link x d/x now now
+$ -sf a b e
+! cp: e/a: can make relative symbolic links only in current directory
+! cp: e/b: can make relative symbolic links only in current directory
+exit 1
+$ -s a a e
+! cp: e/a: can make relative symbolic links only in current directory
+! cp: warning: source file 'a' specified more than once
+exit 1
+$ -s a/ n
+! cp: cannot stat 'a/': Not a directory
+exit 1
+$ -s a n/
+! cp: cannot create symbolic link 'n/' to 'a': No such file or directory
+exit 1
+$ -s "" n
+! cp: cannot stat '': No such file or directory
+exit 1
+$ -s a no/n
+! cp: cannot create symbolic link 'no/n' to 'a': No such file or directory
+exit 1
+$ -sr ro_d n
+! cp: n/q: can make relative symbolic links only in current directory
+made dir n 555 now now
+exit 1
+$ -sr e/x .
+made link x e/x now now
+$ -s a ro_d/n
+! cp: ro_d/n: can make relative symbolic links only in current directory
+exit 1
+$ -vs a n
+> 'a' -> 'n'
+made link n a now now
+$ -rs d e
+! cp: e/d/dang: can make relative symbolic links only in current directory
+! cp: e/d/hx: can make relative symbolic links only in current directory
+! cp: e/d/ls: can make relative symbolic links only in current directory
+! cp: e/d/lx: can make relative symbolic links only in current directory
+! cp: e/d/s/y: can make relative symbolic links only in current directory
+! cp: e/d/x: can make relative symbolic links only in current directory
+made dir e/d 700 now now
+made dir e/d/s 755 now now
+exit 1
+$ -sn a dang
+$ -sn a no/n
+! cp: cannot create symbolic link 'no/n' to 'a': No such file or directory
+exit 1
+$ -sn a a
+$ -sn d/x e/n
+! cp: e/n: can make relative symbolic links only in current directory
+exit 1
+$ -s b e/x
+! cp: e/x: can make relative symbolic links only in current directory
+exit 1
+$ -sf b e/x
+! cp: e/x: can make relative symbolic links only in current directory
+exit 1
+$ -st . d/x e/x
+! cp: will not overwrite just-created './x' with 'e/x'
+made link x d/x now now
+exit 1
+$ -sft . d/x e/x
+! cp: will not overwrite just-created './x' with 'e/x'
+made link x d/x now now
+exit 1
+$ -s a ro_d
+! cp: ro_d/a: can make relative symbolic links only in current directory
+exit 1
+$ -sf a ro_d/q
+! cp: ro_d/q: can make relative symbolic links only in current directory
+exit 1
+$ -sr la n
+made link n la now now
+$ -sL la n
+made link n la now now
+$ -sL dang n
+! cp: cannot stat 'dang': No such file or directory
+exit 1
+$ -srL dang n
+! cp: cannot stat 'dang': No such file or directory
+exit 1
+$ -srL ld .
+! cp: cannot overwrite non-directory './ld' with directory 'ld'
+exit 1
+$ -sd la n
+made link n la now now
+$ -srd ld n
+made link n ld now now
+$ -sH ld n
+! cp: -r not specified; omitting directory 'ld'
+exit 1
+$ -sT a ld
+! cp: cannot create symbolic link 'ld' to 'a': File exists
+exit 1
+$ -sfT a ld
+made link ld a now now
+$ -sPT la ld
+made link ld la now now
+$ -sT a e
+! cp: cannot overwrite directory 'e' with non-directory 'a'
+exit 1
+$ -sf a p
+made link p a now now
+$ -sP la .
+! cp: 'la' and './la' are the same file
+exit 1
+$ -sd d/x d/hx .
+made link hx d/x now now
+made same x hx
+$ -sa d/x d/hx .
+made link hx d/x 101.000000011 110.000000000
+made same x hx
+$ -sdL d/x d/lx .
+made same lx d/hx
+made link x d/x now now
+$ -sdv d/x d/hx .
+> 'd/hx' -> './hx'
+> 'd/x' -> './x'
+made link hx d/x now now
+made same x hx
+$ -sLf --preserve=links d/x d/lx .
+given file lx z 644 60.000000000 60.000000000
+made same lx d/hx
+made link x d/x now now
+$ -s --preserve=links d/x d/hx .
+given file hx z 644 60.000000000 60.000000000
+made same hx d/hx
+made link x d/x now now
+$ -sH --preserve=links d/x d/hx .
+made same hx d/hx
+made link x d/x now now
+$ -sdv b a
+> 'b' -> 'a'
+> removed 'a'
+made link a b now now
+$ -sdv b la
+> 'b' -> 'la'
+! cp: cannot create symbolic link 'la' to 'b': File exists
+exit 1
+$ -sdv b hla
+given same hla la
+> 'b' -> 'hla'
+> removed 'hla'
+made link hla b now now
+$ -sav b a
+> 'b' -> 'a'
+> removed 'a'
+made link a b 91.000000002 200.000000000
+$ -sdv ld ha
+> 'ld' -> 'ha'
+> removed 'ha'
+made link ha ld now now
+$ -sdv b e/ha
+given same e/ha a
+> 'b' -> 'e/ha'
+> removed 'e/ha'
+! cp: e/ha: can make relative symbolic links only in current directory
+gone e/ha
+exit 1
+== attributes
+$ --preserve=mode a n
+made file n aaa 640 now now
+$ --preserve=timestamps a n
+made file n aaa 640 90.000000001 100.123456789
+$ --preserve=ownership a n
+made file n aaa 640 now now
+$ --preserve=all a n
+made file n aaa 640 90.000000001 100.123456789
+$ --preserve=xattr a n
+made file n aaa 640 now now
+$ --preserve=mode,timestamps a n
+made file n aaa 640 90.000000001 100.123456789
+$ --no-preserve=mode b n
+made file n bbbbb 644 now now
+$ -p --no-preserve=timestamps a n
+made file n aaa 640 now now
+$ --no-preserve=all -p a n
+made file n aaa 640 90.000000001 100.123456789
+$ --preserve=mode b n
+made file n bbbbb 755 now now
+$ --preserve=mode b n
+umask 077
+made file n bbbbb 755 now now
+$ --preserve=mode su n
+made file n su 4751 now now
+$ --preserve=mode b a
+now file a bbbbb 755 90.000000001 now
+now same ha a
+$ --preserve=mode su a
+now file a su 4751 90.000000001 now
+now same ha a
+$ --preserve=timestamps su n
+made file n su 751 96.000000007 90.000000000
+$ --preserve=timestamps b a
+now file a bbbbb 640 91.000000002 200.000000000
+now same ha a
+$ --preserve=ownership su n
+made file n su 751 now now
+$ --preserve=all su n
+made file n su 4751 96.000000007 90.000000000
+$ --preserve=xattr su n
+made file n su 751 now now
+$ --preserve=mode,timestamps su n
+made file n su 4751 96.000000007 90.000000000
+$ --preserve=mode,mode su n
+made file n su 4751 now now
+$ --preserve=m a n
+made file n aaa 640 now now
+$ --preserve=t su n
+made file n su 751 96.000000007 90.000000000
+$ --preserve=o su n
+made file n su 751 now now
+$ --preserve=l a ha e
+made file e/a aaa 640 now now
+made same e/ha e/a
+$ --preserve=a su n
+made file n su 4751 96.000000007 90.000000000
+$ --preserve=x su n
+made file n su 751 now now
+$ --preserve=all,mode a n
+made file n aaa 640 90.000000001 100.123456789
+$ --no-preserve=mode su n
+made file n su 644 now now
+$ --no-preserve=mode b a
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ --no-preserve=mode zero n
+! cp: cannot open 'zero' for reading: Permission denied
+exit 1
+$ --no-preserve=mode ro n
+made file n ro 644 now now
+$ --no-preserve=mode b n
+umask 077
+made file n bbbbb 600 now now
+$ --no-preserve=mode b n
+umask 0
+made file n bbbbb 666 now now
+$ --no-preserve=mode -r d n
+made dir n 755 now now
+made link n/dang none now now
+made file n/hx xx 644 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 644 now now
+$ --no-preserve=mode -r ro_d n
+made dir n 755 now now
+made file n/q q 644 now now
+$ --no-preserve=mode -r ro_d n
+umask 077
+made dir n 700 now now
+made file n/q q 600 now now
+$ --no-preserve=mode -r d n
+umask 0
+made dir n 777 now now
+made link n/dang none now now
+made file n/hx xx 666 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 777 now now
+made file n/s/y yy 666 now now
+made file n/x xx 666 now now
+$ --no-preserve=timestamps -p su n
+made file n su 4751 96.000000007 90.000000000
+$ -p --no-preserve=timestamps su n
+made file n su 4751 now now
+$ -p --no-preserve=mode su n
+made file n su 644 96.000000007 90.000000000
+$ -p --no-preserve=mode su a
+now file a su 640 96.000000007 90.000000000
+now same ha a
+$ -p --no-preserve=mode -r d n
+made dir n 755 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 644 now 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made file n/x xx 644 101.000000011 110.000000000
+$ -p --no-preserve=ownership su n
+made file n su 4751 96.000000007 90.000000000
+$ -p --no-preserve=all su n
+made file n su 644 now now
+$ -p --no-preserve=mode,timestamps b a
+now file a bbbbb 640 90.000000001 now
+now same ha a
+$ --no-preserve=all -p su n
+made file n su 4751 96.000000007 90.000000000
+$ --no-preserve=all b n
+made file n bbbbb 644 now now
+$ --no-preserve=all -r d n
+made dir n 755 now now
+made link n/dang none now now
+made file n/hx xx 644 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 644 now now
+$ --no-preserve=xattr a n
+made file n aaa 640 now now
+$ --no-preserve=context a n
+made file n aaa 640 now now
+$ --no-preserve=mode --preserve=mode su n
+made file n su 4751 now now
+$ --preserve=mode --no-preserve=mode su n
+made file n su 644 now now
+$ --preserve=context --no-preserve=context a n
+made file n aaa 640 now now
+$ --no-preserve=context,mode b n
+made file n bbbbb 644 now now
+$ -r --no-preserve=mode --preserve=timestamps ro_d n
+made dir n 755 106.000000016 140.000000000
+made file n/q q 644 107.000000017 130.000000000
+$ -r --preserve=mode ro_d n
+made dir n 555 now now
+made file n/q q 644 now now
+$ -r --preserve=mode d/. e
+now dir e 700 98.000000009 now
+made link e/dang none now now
+made file e/hx xx 600 now now
+made link e/ls s now now
+made link e/lx x now now
+made file e/s/y yy 644 now now
+now file e/x xx 600 104.000000014 now
+$ -r --preserve=mode st n
+given dir st 2775 60.000000000 60.000000000
+umask 077
+made dir n 2775 now now
+$ -r --no-preserve=mode st n
+given dir st 2775 60.000000000 60.000000000
+made dir n 755 now now
+$ -r --no-preserve=mode st n
+given dir st 1700 60.000000000 60.000000000
+made dir n 1755 now now
+$ -r --no-preserve=mode st n
+given dir st 7777 60.000000000 60.000000000
+umask 077
+made dir n 1700 now now
+== modes and times
+$ -p a n
+made file n aaa 640 90.000000001 100.123456789
+$ -p su n
+made file n su 4751 96.000000007 90.000000000
+$ -rp d n
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 now 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made file n/x xx 600 101.000000011 110.000000000
+$ -p a ha e
+made file e/a aaa 640 90.000000001 100.123456789
+made file e/ha aaa 640 now 100.123456789
+$ -pr la n
+made link n a 60.000000000 60.000000000
+$ -dp la n
+made link n a 60.000000000 60.000000000
+$ -pv a n
+> 'a' -> 'n'
+made file n aaa 640 90.000000001 100.123456789
+$ -p su a
+now file a su 4751 96.000000007 90.000000000
+now same ha a
+$ -p su b
+now file b su 4751 96.000000007 90.000000000
+$ -p ro a
+now file a ro 444 95.000000006 80.000000000
+now same ha a
+$ -p zero a
+! cp: cannot open 'zero' for reading: Permission denied
+exit 1
+$ -p zero n
+! cp: cannot open 'zero' for reading: Permission denied
+exit 1
+$ -p ro zero
+! cp: cannot create regular file 'zero': Permission denied
+exit 1
+$ -fp b ro
+made file ro bbbbb 755 91.000000002 200.000000000
+$ -fp b zero
+made file zero bbbbb 755 91.000000002 200.000000000
+$ -p b la
+now file a bbbbb 755 91.000000002 200.000000000
+now same ha a
+$ -p su la
+now file a su 4751 96.000000007 90.000000000
+now same ha a
+$ -p la n
+made file n aaa 640 90.000000001 100.123456789
+$ -P -p la b
+made link b a 60.000000000 60.000000000
+$ -rp la n
+made link n a 60.000000000 60.000000000
+$ -rp d e
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 now 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made file e/d/x xx 600 101.000000011 110.000000000
+$ -rp d/. e
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 now 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+now file e/x xx 600 101.000000011 110.000000000
+$ -rp ro_d n
+made dir n 555 106.000000016 140.000000000
+made file n/q q 644 107.000000017 130.000000000
+$ -rp ro_d e
+made dir e/ro_d 555 106.000000016 140.000000000
+made file e/ro_d/q q 644 107.000000017 130.000000000
+$ -rp e/. ro_d
+! cp: cannot create directory 'ro_d/./s': Permission denied
+! cp: cannot create regular file 'ro_d/./x': Permission denied
+now dir ro_d 755 98.000000009 140.000000000
+exit 1
+$ -ap e/. ro_d
+! cp: cannot create directory 'ro_d/./s': Permission denied
+! cp: cannot create regular file 'ro_d/./x': Permission denied
+now dir ro_d 755 98.000000009 140.000000000
+exit 1
+$ -pn b a
+$ -p --preserve=links a ha e
+made file e/a aaa 640 90.000000001 100.123456789
+made same e/ha e/a
+$ -rp ld/. e
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 now 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+now file e/x xx 600 101.000000011 110.000000000
+$ -pT a n
+made file n aaa 640 90.000000001 100.123456789
+$ -pt e a su
+made file e/a aaa 640 90.000000001 100.123456789
+made file e/su su 4751 96.000000007 90.000000000
+$ -p a b n
+! cp: target 'n': No such file or directory
+exit 1
+$ -p d n
+! cp: -r not specified; omitting directory 'd'
+exit 1
+$ -p p n
+given gone p
+! cp: cannot stat 'p': No such file or directory
+exit 1
+$ -p a a
+! cp: 'a' and 'a' are the same file
+exit 1
+$ -p a ha
+! cp: 'a' and 'ha' are the same file
+exit 1
+$ -p a a e
+! cp: warning: source file 'a' specified more than once
+made file e/a aaa 640 90.000000001 100.123456789
+$ -p no n
+! cp: cannot stat 'no': No such file or directory
+exit 1
+$ -p a no/n
+! cp: cannot create regular file 'no/n': No such file or directory
+exit 1
+$ -p b lb e
+given link lb b 60.000000000
+made file e/b bbbbb 755 91.000000002 200.000000000
+made file e/lb bbbbb 755 now 200.000000000
+$ -p a ro_d/q
+now file ro_d/q aaa 640 90.000000001 100.123456789
+$ -rp ro_d n
+umask 077
+made dir n 555 106.000000016 140.000000000
+made file n/q q 644 107.000000017 130.000000000
+$ -pdRL a n
+made file n aaa 640 90.000000001 100.123456789
+$ -dpRv a n
+> 'a' -> 'n'
+made file n aaa 640 90.000000001 100.123456789
+$ -ap a n
+made file n aaa 640 90.000000001 100.123456789
+$ -pnrT ro_d e
+now dir e 555 106.000000016 140.000000000
+made file e/q q 644 107.000000017 130.000000000
+== archives
+$ -a la a ha e
+made file e/a aaa 640 90.000000001 100.123456789
+made same e/ha e/a
+made link e/la a 60.000000000 60.000000000
+$ -a a la ha e
+made file e/a aaa 640 90.000000001 100.123456789
+made same e/ha e/a
+made link e/la a 60.000000000 60.000000000
+$ -a d a ha e
+made file e/a aaa 640 90.000000001 100.123456789
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made same e/d/x e/d/hx
+made same e/ha e/a
+$ -a d/x d e
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made same e/d/hx e/x
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made same e/d/x e/x
+now file e/x xx 600 101.000000011 110.000000000
+$ -a d d/x e
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made same e/d/x e/d/hx
+made same e/x e/d/hx
+$ -a d/x d/hx d e
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made same e/d/hx e/x
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made same e/d/x e/x
+made same e/hx e/x
+now file e/x xx 600 101.000000011 110.000000000
+$ -av a ha e
+> 'a' -> 'e/a'
+> 'ha' -> 'e/ha'
+made file e/a aaa 640 90.000000001 100.123456789
+made same e/ha e/a
+$ -av d n
+> 'd' -> 'n'
+> 'd/dang' -> 'n/dang'
+> 'd/hx' -> 'n/hx'
+> 'd/ls' -> 'n/ls'
+> 'd/lx' -> 'n/lx'
+> 'd/s' -> 'n/s'
+> 'd/s/y' -> 'n/s/y'
+> 'd/x' -> 'n/x'
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -av d/x d/hx d/lx e
+> 'd/hx' -> 'e/hx'
+> 'd/lx' -> 'e/lx'
+> 'd/x' -> 'e/x'
+made same e/hx e/x
+made link e/lx x 60.000000000 60.000000000
+now file e/x xx 600 101.000000011 110.000000000
+$ -a d/s/y d/s e
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 now 120.000000000
+made file e/y yy 644 102.000000012 120.000000000
+$ -a b b e
+! cp: warning: source file 'b' specified more than once
+made file e/b bbbbb 755 91.000000002 200.000000000
+$ -a b b n
+! cp: target 'n': No such file or directory
+exit 1
+$ -a la la e
+! cp: warning: source file 'la' specified more than once
+made link e/la a 60.000000000 60.000000000
+$ -a d d e
+! cp: warning: source directory 'd' specified more than once
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made same e/d/x e/d/hx
+$ -a su su e
+! cp: warning: source file 'su' specified more than once
+made file e/su su 4751 96.000000007 90.000000000
+$ -a b a
+made file a bbbbb 755 91.000000002 200.000000000
+$ -a d n
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -a ld n
+made link n d 60.000000000 60.000000000
+$ -a a ha e
+made file e/a aaa 640 90.000000001 100.123456789
+made same e/ha e/a
+$ -a d e
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made same e/d/x e/d/hx
+$ -af d e
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made same e/d/x e/d/hx
+$ -a d/. e
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made same e/hx e/x
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+now file e/x xx 600 101.000000011 110.000000000
+$ -av d e
+> 'd' -> 'e/d'
+> 'd/dang' -> 'e/d/dang'
+> 'd/hx' -> 'e/d/hx'
+> 'd/ls' -> 'e/d/ls'
+> 'd/lx' -> 'e/d/lx'
+> 'd/s' -> 'e/d/s'
+> 'd/s/y' -> 'e/d/s/y'
+> 'd/x' -> 'e/d/x'
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made same e/d/x e/d/hx
+$ -a ro_d n
+made dir n 555 106.000000016 140.000000000
+made file n/q q 644 107.000000017 130.000000000
+$ -a la e
+made link e/la a 60.000000000 60.000000000
+$ -a e/x ld
+made file d/x ex 644 104.000000014 400.000000000
+$ --no-preserve=links -a d n
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -a --no-preserve=links d n
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 now 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made file n/x xx 600 101.000000011 110.000000000
+$ -a --no-preserve=all d n
+made dir n 755 now now
+made link n/dang none now now
+made file n/hx xx 644 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 644 now now
+$ -a --no-preserve=links a ha e
+made file e/a aaa 640 90.000000001 100.123456789
+made file e/ha aaa 640 now 100.123456789
+$ -a --no-preserve=timestamps d n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made same n/x n/hx
+$ -a --no-preserve=mode d n
+made dir n 755 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 644 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -a --no-preserve=mode ro_d n
+made dir n 755 106.000000016 140.000000000
+made file n/q q 644 107.000000017 130.000000000
+$ -a --no-preserve=xattr d n
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -a --no-preserve=context d n
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -a --preserve=all d n
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -a zero n
+! cp: cannot open 'zero' for reading: Permission denied
+exit 1
+$ -a zero ro e
+! cp: cannot open 'zero' for reading: Permission denied
+made file e/ro ro 444 95.000000006 80.000000000
+exit 1
+$ -a e/. d
+now dir d 755 98.000000009 140.000000000
+now dir d/s 755 103.000000013 150.000000000
+made file d/x ex 644 104.000000014 400.000000000
+$ -a d/s e
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+$ -a e d
+made dir d/e 755 98.000000009 140.000000000
+made dir d/e/s 755 103.000000013 150.000000000
+made file d/e/x ex 644 104.000000014 400.000000000
+$ -an d/x d/hx e
+made file e/hx xx 600 101.000000011 110.000000000
+$ -an d e
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made same e/d/x e/d/hx
+$ -av d/x d/hx e
+given file e/hx old 644 60.000000000 60.000000000
+> 'd/hx' -> 'e/hx'
+> 'd/x' -> 'e/x'
+> removed 'e/hx'
+made same e/hx e/x
+now file e/x xx 600 101.000000011 110.000000000
+$ -a d ld/. e
+! cp: will not create hard link 'e/.' to directory 'e/d'
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made dir e/d/s 755 99.000000010 140.000000000
+made file e/d/s/y yy 644 102.000000012 120.000000000
+made same e/d/x e/d/hx
+exit 1
+$ -av a ha ro_d
+> 'a' -> 'ro_d/a'
+> 'ha' -> 'ro_d/ha'
+! cp: cannot create regular file 'ro_d/a': Permission denied
+! cp: cannot create regular file 'ro_d/ha': Permission denied
+exit 1
+$ -a a ro_d/q
+now file ro_d/q aaa 640 90.000000001 100.123456789
+$ -a d ro_d
+! cp: cannot create directory 'ro_d/d': Permission denied
+exit 1
+$ -a la ro_d
+! cp: cannot create symbolic link 'ro_d/la': Permission denied
+exit 1
+$ -a u n
+given dir u 0 60.000000000 60.000000000
+! cp: cannot access 'u': Permission denied
+made dir n 0 60.000000000 60.000000000
+exit 1
+$ -a u n
+given dir u 0 60.000000000 60.000000000
+umask 077
+! cp: cannot access 'u': Permission denied
+made dir n 0 60.000000000 60.000000000
+exit 1
+$ -a u e
+given dir u 0 60.000000000 60.000000000
+! cp: cannot access 'u': Permission denied
+made dir e/u 0 60.000000000 60.000000000
+exit 1
+$ -a u n
+given dir u 100 60.000000000 60.000000000
+! cp: cannot access 'u': Permission denied
+made dir n 100 60.000000000 60.000000000
+exit 1
+$ -a st n
+given dir st 1777 60.000000000 60.000000000
+made dir n 1777 60.000000000 60.000000000
+$ -a st n
+given dir st 7777 60.000000000 60.000000000
+made dir n 7777 60.000000000 60.000000000
+$ -a d n
+umask 077
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -a d n
+umask 0
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made file n/hx xx 600 101.000000011 110.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made same n/x n/hx
+$ -a su b n
+umask 077
+! cp: target 'n': No such file or directory
+exit 1
+$ -at e su b
+umask 077
+made file e/b bbbbb 755 91.000000002 200.000000000
+made file e/su su 4751 96.000000007 90.000000000
+$ -a la hla e
+given same hla la
+made link e/hla a 60.000000000 60.000000000
+made same e/la e/hla
+$ -a la hla n2
+given same hla la
+given dir n2 755 60.000000000 60.000000000
+given link n2/hla zz 60.000000000
+made link n2/hla a 60.000000000 60.000000000
+made same n2/la n2/hla
+$ -a zero hz e
+given same hz zero
+! cp: cannot open 'hz' for reading: Permission denied
+! cp: cannot open 'zero' for reading: Permission denied
+exit 1
+$ -a zero hz e
+given same hz zero
+given file e/zero z 644 60.000000000 60.000000000
+! cp: cannot open 'hz' for reading: Permission denied
+! cp: cannot open 'zero' for reading: Permission denied
+exit 1
+$ -a a ha n2
+given dir n2 755 60.000000000 60.000000000
+given dir n2/a 755 60.000000000 60.000000000
+! cp: cannot overwrite directory 'n2/a' with non-directory 'a'
+made file n2/ha aaa 640 90.000000001 100.123456789
+exit 1
+$ -a a ha n2
+given dir n2 755 60.000000000 60.000000000
+given dir n2/ha 755 60.000000000 60.000000000
+! cp: cannot overwrite directory 'n2/ha' with non-directory 'ha'
+made file n2/a aaa 640 90.000000001 100.123456789
+exit 1
+$ -a d/. d2/. e
+given dir d2 755 60.000000000 60.000000000
+given file d2/lx z 644 60.000000000 60.000000000
+now dir e 755 60.000000000 60.000000000
+made link e/dang none 60.000000000 60.000000000
+made same e/hx e/x
+made link e/ls s 60.000000000 60.000000000
+made file e/lx z 644 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+now file e/x xx 600 101.000000011 110.000000000
+$ -ar d/. d2/. e
+given dir d2 755 60.000000000 60.000000000
+given dir d2/x 755 60.000000000 60.000000000
+! cp: cannot overwrite non-directory 'e/./x' with directory 'd2/./x'
+now dir e 755 60.000000000 60.000000000
+made link e/dang none 60.000000000 60.000000000
+made same e/hx e/x
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+now file e/x xx 600 101.000000011 110.000000000
+exit 1
+$ -ar d/. d2/. e
+given dir d2 755 60.000000000 60.000000000
+given file d2/s z 644 60.000000000 60.000000000
+! cp: cannot overwrite directory 'e/./s' with non-directory 'd2/./s'
+now dir e 755 60.000000000 60.000000000
+made link e/dang none 60.000000000 60.000000000
+made same e/hx e/x
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+now file e/x xx 600 101.000000011 110.000000000
+exit 1
+$ -aT ld n
+made link n d 60.000000000 60.000000000
+$ -aT d e
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made same e/hx e/x
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+now file e/x xx 600 101.000000011 110.000000000
+$ -aT la ld
+made link ld a 60.000000000 60.000000000
+$ -aT e ld
+! cp: cannot overwrite non-directory 'ld' with directory 'e'
+exit 1
+$ -a a n
+env POSIXLY_CORRECT 1
+made file n aaa 640 90.000000001 100.123456789
+$ a -a n
+env POSIXLY_CORRECT 1
+! cp: target 'n': No such file or directory
+exit 1
+$ a n -a
+made file n aaa 640 90.000000001 100.123456789
+$ -a p2 b
+given fifo p2 644 60.000000000 60.000000000
+given gone p2
+! cp: cannot stat 'p2': No such file or directory
+exit 1
+$ -a d/s d e
+! cp: will not create hard link 'e/d/s' to directory 'e/s'
+made dir e/d 700 97.000000008 140.000000000
+made link e/d/dang none 60.000000000 60.000000000
+made file e/d/hx xx 600 101.000000011 110.000000000
+made link e/d/ls s 60.000000000 60.000000000
+made link e/d/lx x 60.000000000 60.000000000
+made same e/d/x e/d/hx
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+exit 1
+$ -a la d2/la e
+given dir d2 755 60.000000000 60.000000000
+given same d2/la b
+! cp: will not copy 'd2/la' through just-created symlink 'e/la'
+made link e/la a now 60.000000000
+exit 1
+$ -a b d2/c e
+given dir d2 755 60.000000000 60.000000000
+given same d2/c b
+given link e/c loop 60.000000000
+given link e/loop loop 60.000000000
+! cp: cannot stat 'e/c': Too many levels of symbolic links
+made file e/b bbbbb 755 91.000000002 200.000000000
+exit 1
+$ -a a ha ro_d
+! cp: cannot create regular file 'ro_d/a': Permission denied
+! cp: cannot create regular file 'ro_d/ha': Permission denied
+exit 1
+$ -a ro_d/q hq e
+given same hq ro_d/q
+made file e/hq q 644 107.000000017 130.000000000
+made same e/q e/hq
+$ -a --no-preserve=mode d/. e
+made link e/dang none 60.000000000 60.000000000
+made same e/hx e/x
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+now file e/x xx 644 101.000000011 110.000000000
+$ -a --no-preserve=mode su b
+now file b su 755 96.000000007 90.000000000
+$ -a a no/
+! cp: cannot create regular file 'no/': Not a directory
+exit 1
+$ -a la no/
+! cp: cannot create symbolic link 'no/': No such file or directory
+exit 1
+$ -anT d e
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+$ -an d/. e
+now dir e 700 97.000000008 140.000000000
+made link e/dang none 60.000000000 60.000000000
+made file e/hx xx 600 101.000000011 110.000000000
+made link e/ls s 60.000000000 60.000000000
+made link e/lx x 60.000000000 60.000000000
+now dir e/s 755 99.000000010 140.000000000
+made file e/s/y yy 644 102.000000012 120.000000000
+$ -adv zero a
+> 'zero' -> 'a'
+> removed 'a'
+! cp: cannot open 'zero' for reading: Permission denied
+gone a
+exit 1
+$ -a --no-preserve=mode st e
+given dir st 1700 60.000000000 60.000000000
+made dir e/st 1755 60.000000000 60.000000000
+$ -a --no-preserve=mode st/. e
+given dir st 1700 60.000000000 60.000000000
+now dir e 755 60.000000000 60.000000000
+== options
+$ --link a n
+made same n a
+$ --link --recursive d/s n
+made dir n 755 now now
+made same n/y d/s/y
+$ -ls a n
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ -sl a n
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ -lls a n
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ -s -l no n
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ -ls
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ -ls a
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ -ls a b n
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ --symbolic-link a n
+made link n a now now
+$ --preserve=context a n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ --preserve=bogus a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: invalid argument 'bogus' for '--preserve'
+exit 1
+$ --preserve a n
+made file n aaa 640 90.000000001 100.123456789
+$ --target-directory=e a
+made file e/a aaa 640 now now
+$ -t e
+! Try 'cp --help' for more information.
+! cp: missing file operand
+exit 1
+$ -T a n b
+! Try 'cp --help' for more information.
+! cp: extra operand 'b'
+exit 1
+$ -t e -T a
+! cp: cannot combine --target-directory (-t) and --no-target-directory (-T)
+exit 1
+$ -Z a n
+made file n aaa 640 now now
+$ --context=x a n
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+made file n aaa 640 now now
+$ a
+! Try 'cp --help' for more information.
+! cp: missing destination file operand after 'a'
+exit 1
+$ -k a b
+! Try 'cp --help' for more information.
+! cp: invalid option -- 'k'
+exit 1
+$ --force a n
+made file n aaa 640 now now
+$ --no-clobber b a
+$ --no-target-directory a n
+made file n aaa 640 now now
+$ --archive a n
+made file n aaa 640 90.000000001 100.123456789
+$ --recursive d n
+made dir n 700 now now
+made link n/dang none now now
+made file n/hx xx 600 now now
+made link n/ls s now now
+made link n/lx x now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+$ --dereference la n
+made file n aaa 640 now now
+$ --no-dereference la n
+made link n a now now
+$ --verbose a n
+> 'a' -> 'n'
+made file n aaa 640 now now
+$ --re a n
+! Try 'cp --help' for more information.
+! cp: option '--re' is ambiguous; possibilities: '--recursive' '--remove-destination' '--reflink'
+exit 1
+$ --preserve=,mode a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: ambiguous argument '' for '--preserve'
+exit 1
+$ --preserve=mode, a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: ambiguous argument '' for '--preserve'
+exit 1
+$ --preserve= a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: ambiguous argument '' for '--preserve'
+exit 1
+$ --preserve=c a n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ --preserve=context,mode a n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ --preserve=mode,bogus a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: invalid argument 'bogus' for '--preserve'
+exit 1
+$ --preserve=bogus,mode a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: invalid argument 'bogus' for '--preserve'
+exit 1
+$ --preserve mode a n
+! cp: target 'n': No such file or directory
+exit 1
+$ --no-preserve=bogus a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: invalid argument 'bogus' for '--no-preserve'
+exit 1
+$ --no-preserve a n
+! Try 'cp --help' for more information.
+! cp: missing destination file operand after 'n'
+exit 1
+$ --no-preserve= a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: ambiguous argument '' for '--no-preserve'
+exit 1
+$ -a --preserve=context a n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ -aZ a n
+made file n aaa 640 90.000000001 100.123456789
+$ --context a n
+made file n aaa 640 now now
+$ --context=x a b e
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+made file e/a aaa 640 now now
+made file e/b bbbbb 755 now now
+$ --context= a n
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+made file n aaa 640 now now
+$ -aZ -p a n
+made file n aaa 640 90.000000001 100.123456789
+$ --preserve=context -Z a n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ -Z --preserve=context a n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ --context=x --preserve=context a n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+exit 1
+$ --context=x -Z a n
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+made file n aaa 640 now now
+$ -a --bogus a n
+! Try 'cp --help' for more information.
+! cp: unrecognized option '--bogus'
+exit 1
+$ -k -ls a n
+! Try 'cp --help' for more information.
+! cp: invalid option -- 'k'
+exit 1
+$ -ls -k a n
+! Try 'cp --help' for more information.
+! cp: invalid option -- 'k'
+exit 1
+$ -ls --bogus a n
+! Try 'cp --help' for more information.
+! cp: unrecognized option '--bogus'
+exit 1
+$ --preserve=context -k a n
+! Try 'cp --help' for more information.
+! cp: invalid option -- 'k'
+exit 1
+$ --preserve=context -ls a n
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ --preserve=context
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ -ls --preserve=context a n
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ --preserve=bogus -k a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: invalid argument 'bogus' for '--preserve'
+exit 1
+$ -k --preserve=bogus a n
+! Try 'cp --help' for more information.
+! cp: invalid option -- 'k'
+exit 1
+$ -t no -ls a
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ -ls -t no a
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ --preserve=context -t no a
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ --preserve=context no n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ -t e -T --preserve=context a
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ -t e -T -ls a
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+exit 1
+$ -T --preserve=context a n b
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ -at e a -t e
+! cp: multiple target directories specified
+exit 1
+$ -t e -t e -ls a
+! cp: multiple target directories specified
+exit 1
+$ -l=x a n
+! Try 'cp --help' for more information.
+! cp: invalid option -- '='
+exit 1
+$ -d=x a n
+! Try 'cp --help' for more information.
+! cp: invalid option -- '='
+exit 1
+$ --no-dereference --dereference la n
+made file n aaa 640 now now
+$ --deref la n
+made file n aaa 640 now now
+$ --no-d la n
+made link n a now now
+$ --arch la n
+made link n a 60.000000000 60.000000000
+$ --rec d/s n
+made dir n 755 now now
+made file n/y yy 644 now now
+$ --sy a n
+made link n a now now
+$ --li a n
+made same n a
+$ --no-p=mode b n
+made file n bbbbb 644 now now
+$ --no-p b n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: invalid argument 'b' for '--no-preserve'
+exit 1
+$ --pr=mode b n
+made file n bbbbb 755 now now
+$ --pres b n
+made file n bbbbb 755 91.000000002 200.000000000
+$ --no a n
+! Try 'cp --help' for more information.
+! cp: option '--no' is ambiguous; possibilities: '--no-clobber' '--no-dereference' '--no-preserve' '--no-target-directory'
+exit 1
+$ --no- a n
+! Try 'cp --help' for more information.
+! cp: option '--no-' is ambiguous; possibilities: '--no-clobber' '--no-dereference' '--no-preserve' '--no-target-directory'
+exit 1
+$ --archive=x a n
+! Try 'cp --help' for more information.
+! cp: option '--archive' doesn't allow an argument
+exit 1
+$ --link=x a n
+! Try 'cp --help' for more information.
+! cp: option '--link' doesn't allow an argument
+exit 1
+$ --preserve=mode
+! Try 'cp --help' for more information.
+! cp: missing file operand
+exit 1
+$ --preserve=mode a
+! Try 'cp --help' for more information.
+! cp: missing destination file operand after 'a'
+exit 1
+$ -a
+! Try 'cp --help' for more information.
+! cp: missing file operand
+exit 1
+$ -a a
+! Try 'cp --help' for more information.
+! cp: missing destination file operand after 'a'
+exit 1
+$ -- -a n
+! cp: cannot stat '-a': No such file or directory
+exit 1
+$ -a -- a n
+made file n aaa 640 90.000000001 100.123456789
+$ --context=x --context=y a n
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+made file n aaa 640 now now
+$ --context=x -k a n
+! Try 'cp --help' for more information.
+! cp: invalid option -- 'k'
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+exit 1
+$ --context=x --preserve=bogus a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: invalid argument 'bogus' for '--preserve'
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+exit 1
+$ --context=x -ls a n
+! Try 'cp --help' for more information.
+! cp: cannot make both hard and symbolic links
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+exit 1
+$ --context=x
+! Try 'cp --help' for more information.
+! cp: missing file operand
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+exit 1
+$ --context=x a a e
+! cp: warning: ignoring --context; it requires an SELinux-enabled kernel
+! cp: warning: source file 'a' specified more than once
+made file e/a aaa 640 now now
+$ --preserve=context,all a n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ --preserve=all --preserve=context a n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ --preserve=context -p a n
+! cp: cannot preserve security context without an SELinux-enabled kernel
+exit 1
+$ --preserve=mode --preserve=bogus a n
+!   - 'all'
+!   - 'context'
+!   - 'links'
+!   - 'mode'
+!   - 'ownership'
+!   - 'timestamps'
+!   - 'xattr'
+! Try 'cp --help' for more information.
+! Valid arguments are:
+! cp: invalid argument 'bogus' for '--preserve'
+exit 1
+== faults
+$ -p a n
+given fault chmod 1
+! cp: preserving permissions for 'n': Operation not permitted
+made file n aaa 600 90.000000001 100.123456789
+exit 1
+$ -p b a
+given fault chmod 1
+! cp: preserving permissions for 'a': Operation not permitted
+now file a bbbbb 640 91.000000002 200.000000000
+now same ha a
+exit 1
+$ -a la n
+given fault utimensat 1
+! cp: preserving times for 'n': Operation not permitted
+made link n a now now
+exit 1
+$ -a ro_d n
+given fault chmod 1
+! cp: preserving permissions for 'n': Operation not permitted
+! cp: preserving permissions for 'n/q': Operation not permitted
+made dir n 700 106.000000016 140.000000000
+made file n/q q 600 107.000000017 130.000000000
+exit 1
+$ -l a n
+given fault link 31
+! cp: cannot create hard link 'n' to 'a': Too many links
+exit 1
+$ -lv a n
+given fault link 1
+> 'a' -> 'n'
+! cp: cannot create hard link 'n' to 'a': Operation not permitted
+exit 1
+$ -lf a b
+given fault link 31
+! cp: cannot create hard link 'b' to 'a': Too many links
+exit 1
+$ -lf a b
+given fault rename 1
+! cp: cannot create hard link 'b' to 'a': Operation not permitted
+exit 1
+$ -sf a b
+given fault rename 1
+! cp: cannot create symbolic link 'b' to 'a': Operation not permitted
+exit 1
+$ -s a n
+given fault symlink 28
+! cp: cannot create symbolic link 'n' to 'a': No space left on device
+exit 1
+$ -sf a b
+given fault symlink 28
+! cp: cannot create symbolic link 'b' to 'a': No space left on device
+exit 1
+$ -P la n
+given fault symlink 28
+! cp: cannot create symbolic link 'n': No space left on device
+exit 1
+$ -Pv la b
+given fault symlink 28
+> 'la' -> 'b'
+> removed 'b'
+! cp: cannot create symbolic link 'b': No space left on device
+gone b
+exit 1
+$ -Pv la b
+given fault remove 16
+! cp: cannot remove 'b': Device or resource busy
+exit 1
+$ -dv b a
+given fault remove 16
+! cp: cannot remove 'a': Device or resource busy
+exit 1
+$ -P la n
+given fault readlink 5
+! cp: cannot read symbolic link 'la': Input/output error
+exit 1
+$ -a a ha e
+given fault link 1
+! cp: cannot create hard link 'e/ha' to 'e/a': Operation not permitted
+made file e/a aaa 640 90.000000001 100.123456789
+exit 1
+$ -av d n
+given fault link 1
+> 'd' -> 'n'
+> 'd/dang' -> 'n/dang'
+> 'd/hx' -> 'n/hx'
+> 'd/ls' -> 'n/ls'
+> 'd/lx' -> 'n/lx'
+> 'd/s' -> 'n/s'
+> 'd/s/y' -> 'n/s/y'
+> 'd/x' -> 'n/x'
+! cp: cannot create hard link 'n/hx' to 'n/x': Operation not permitted
+made dir n 700 97.000000008 140.000000000
+made link n/dang none 60.000000000 60.000000000
+made link n/ls s 60.000000000 60.000000000
+made link n/lx x 60.000000000 60.000000000
+made dir n/s 755 99.000000010 140.000000000
+made file n/s/y yy 644 102.000000012 120.000000000
+made file n/x xx 600 101.000000011 110.000000000
+exit 1
+$ -r d n
+given fault symlink 1
+! cp: cannot create symbolic link 'n/dang': Operation not permitted
+! cp: cannot create symbolic link 'n/ls': Operation not permitted
+! cp: cannot create symbolic link 'n/lx': Operation not permitted
+made dir n 700 now now
+made file n/hx xx 600 now now
+made dir n/s 755 now now
+made file n/s/y yy 644 now now
+made file n/x xx 600 now now
+exit 1
