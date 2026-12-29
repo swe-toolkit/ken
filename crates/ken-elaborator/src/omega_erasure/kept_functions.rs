@@ -206,7 +206,20 @@ fn count_nodes(t: &Term, written_out: bool, named: &mut Vec<usize>) -> usize {
         }
         Term::QuotElim { method, scrut, .. } => count_nodes(method, written_out, named)
             .saturating_add(count_nodes(scrut, written_out, named)),
-        _ => 0,
+        // Nothing in these runs. A new form of term has to say here what it counts.
+        Term::Type(_)
+        | Term::Omega(_)
+        | Term::Const { .. }
+        | Term::IntLit(_)
+        | Term::IndFormer { .. }
+        | Term::Constructor { .. }
+        | Term::Pi(..)
+        | Term::Sigma(..)
+        | Term::Eq(..)
+        | Term::Refl(_)
+        | Term::Quot(..)
+        | Term::Trunc(_)
+        | Term::Absurd(..) => 0,
     };
     inside.saturating_add(1)
 }
