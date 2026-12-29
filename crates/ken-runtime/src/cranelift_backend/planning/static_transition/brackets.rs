@@ -513,6 +513,18 @@ impl BracketSettlementControlView {
         })
     }
 
+    /// Where the regions settle whose acquire `origin` dispatches, each by its
+    /// own row.
+    pub(in crate::cranelift_backend) fn placements_of_acquire_dispatched_at(
+        &self,
+        origin: StaticOriginId,
+    ) -> impl Iterator<Item = ContinuationEmissionOwner> + '_ {
+        self.regions
+            .values()
+            .filter(move |region| region.acquire_dispatch == origin && region.row.is_some())
+            .filter_map(|region| region.k_placement)
+    }
+
     /// The settlement region instance `placement` lowers at `origin` (item 3).
     pub(in crate::cranelift_backend) fn settlement_for(
         &self, origin: StaticOriginId, placement: Option<ContinuationEmissionOwner>,

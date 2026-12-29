@@ -5397,8 +5397,15 @@ impl StaticTransitionPlan<'_> {
         emitter: Option<ContinuationEmissionOwner>,
     ) -> Result<bool, CraneliftBackendError> {
         match (self.k_call_placements.get(identity), emitter) {
-            (Some(KCallPlacement::Transported { destination_unit, .. }), Some(emitter)) =>
-                self.continuation_emission_chain_contains(emitter, *destination_unit),
+            (
+                Some(KCallPlacement::Transported {
+                    destination_unit, ..
+                }),
+                Some(emitter),
+            ) => self.continuation_emission_chain_contains(
+                emitter,
+                ContinuationEmissionOwner::Specialization(*destination_unit),
+            ),
             _ => Ok(false),
         }
     }
@@ -7572,8 +7579,12 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
             {
                 if closure_argument_rooted {
                     geometric_hits += 1;
-                    if !plan.continuation_emission_chain_contains(source.emission_owner(), candidate.id())?
-                        && plan.copied_emitting_worker(source.emission_owner(), candidate.id())?.is_none()
+                    if !plan.continuation_emission_chain_contains(
+                        source.emission_owner(),
+                        ContinuationEmissionOwner::Specialization(candidate.id()),
+                    )? && plan
+                        .copied_emitting_worker(source.emission_owner(), candidate.id())?
+                        .is_none()
                     {
                         continue;
                     }

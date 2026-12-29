@@ -1832,21 +1832,21 @@ impl StaticTransitionPlan<'_> {
         Ok(declared_slot)
     }
 
-    /// Whether generated context `ancestor` is on `owner`'s emission chain:
-    /// `owner` is `Specialization(ancestor)`, or is emitted, directly or through
-    /// generated contexts, from inside it. Planner identity only; no origin.
+    /// Whether `ancestor` is on `owner`'s emission chain: `owner` is `ancestor`,
+    /// or is emitted, directly or through generated contexts, from inside it.
+    /// Planner identity only; no origin.
     pub(in crate::cranelift_backend) fn continuation_emission_chain_contains(
         &self,
         owner: ContinuationEmissionOwner,
-        ancestor: super::continuations::ContinuationSpecializationId,
+        ancestor: ContinuationEmissionOwner,
     ) -> Result<bool, CraneliftBackendError> {
         let mut current = owner;
         for _ in 0..=self.continuation_specializations.len() {
+            if current == ancestor {
+                return Ok(true);
+            }
             match current {
                 ContinuationEmissionOwner::Specialization(id) => {
-                    if id == ancestor {
-                        return Ok(true);
-                    }
                     current = self.continuation_specializations.get(id.0 as usize)
                         .filter(|unit| unit.id == id)
                         .ok_or_else(|| planner_error(

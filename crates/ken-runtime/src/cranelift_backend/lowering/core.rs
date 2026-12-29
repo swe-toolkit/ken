@@ -4184,7 +4184,7 @@ impl<'a> Lowering<'a> {
         join_plan: &JoinPlanToken,
         merge_kind: Option<ScalarMergeKind>,
         join: &'static str,
-        after_join: Option<&[EliminatorFrame<'b>]>,
+        after_join: Option<JoinedSuffix<'_, 'b>>,
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
         let joined = self.finish_planned_join(builder, merge, join_plan, merge_kind, join)?;
         Ok(self.continue_joined_step(joined, after_join))
@@ -4193,11 +4193,11 @@ impl<'a> Lowering<'a> {
     fn continue_joined_step<'b>(
         &mut self,
         joined: LoweringOperand,
-        after_join: Option<&[EliminatorFrame<'b>]>,
+        after_join: Option<JoinedSuffix<'_, 'b>>,
     ) -> ProducerTrampolineStep<'b> {
         match after_join {
             Some(suffix) if joined_value_continues(&joined) => {
-                self.continue_composed_value(RoutedAnswer::direct(joined), suffix)
+                self.continue_composed_value(suffix.answer(joined), suffix.frames)
             }
             _ => ProducerTrampolineStep::ordinary(joined),
         }
@@ -4788,7 +4788,7 @@ impl<'a> Lowering<'a> {
                 )
                 .map(ProducerTrampolineStep::ordinary);
         }
-        let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators);
+        let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators)?;
         let join_plan = self.branch_join_plan_token(static_origin, after_join.is_some())?;
         let then_block = builder.create_block();
         let else_block = builder.create_block();
@@ -4803,7 +4803,7 @@ impl<'a> Lowering<'a> {
         let mut terminal_trap = None;
         for (block, branch) in [(then_block, then_expr), (else_block, else_expr)] {
             builder.switch_to_block(block);
-            let lowered = self.lower_join_arm(builder, branch, producer_env, arm_suffix)?;
+            let lowered = self.lower_join_arm(builder, branch, producer_env, &arm_suffix)?;
             match &lowered {
                 LoweringOperand::Specialized(Lowered::Trap(trap)) => {
                     terminal_trap.get_or_insert_with(|| trap.clone());
@@ -5118,6 +5118,16 @@ impl<'a> Lowering<'a> {
         eliminators: &[EliminatorFrame<'b>],
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
         self.require_bracket_clause_on_stack(eliminators, None)?;
+        if let Some(EliminatorFrame::AfterJoin(frame)) = eliminators.first() {
+            return match scrutinee.role {
+                EliminatorRole::Scrutinee => self
+                    .stop_before_join(builder, frame, scrutinee)
+                    .map(ProducerTrampolineStep::ordinary),
+                EliminatorRole::AnswerAfterComputationalFrame { .. } => {
+                    Err(Self::refused_in_arm("hands over an answer from behind it"))
+                }
+            };
+        }
         // ---- `RT-LEXICAL-R3-FUSION-EMITTER` `D3` — THE ANSWER DISPOSITION,
         // ---- processed BEFORE phase classification and head selection.
         // ---- Architect `evt_43ng4f578mdvv`.
@@ -5194,6 +5204,7 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::PendingLet(_)
             | EliminatorFrame::InvocationReturn(_)
             | EliminatorFrame::Active(_) => {}
+            EliminatorFrame::AfterJoin(_) => return Err(Self::refused_in_arm("enters it")),
         }
         // ⭐ The forwarding arm comes FIRST and stays phase-preserving: an
         // invocation return hands the operand straight back, so a `Carried`
@@ -5215,6 +5226,7 @@ impl<'a> Lowering<'a> {
                     EliminatorFrame::PendingLet(_) => ("PendingLet", None),
                     EliminatorFrame::InvocationReturn(_) => ("InvocationReturn", None),
                     EliminatorFrame::Active(_) => ("Active", None),
+                    EliminatorFrame::AfterJoin(f) => ("AfterJoin", Some(f.static_origin)),
                 })
                 .collect::<Vec<_>>(),
         ));
@@ -5447,6 +5459,7 @@ impl<'a> Lowering<'a> {
                 EliminatorFrame::InvocationReturn(_) => Ok(ProducerTrampolineStep::ordinary(
                     LoweringOperand::Carried(word),
                 )),
+                EliminatorFrame::AfterJoin(_) => Err(Self::refused_in_arm("matches a word in it")),
             }
         };
         let (constructor, synthesized_identity, occurrence, args) = match MatchScrutinee::classify(scrutinee) {
@@ -5474,9 +5487,9 @@ impl<'a> Lowering<'a> {
                 };
                 let remaining = &eliminators[1..];
                 let (arm_suffix, after_join) =
-                    self.join_once_suffix(frame.static_origin, remaining);
+                    self.join_once_suffix(frame.static_origin, remaining)?;
                 let join_plan =
-                    self.consumed_composed_join_plan_token(frame.static_origin, arm_suffix)?;
+                    self.consumed_composed_join_plan_token(frame.static_origin, &arm_suffix)?;
                 let ok_block = builder.create_block();
                 let err_block = builder.create_block();
                 let merge = join_plan
@@ -5497,7 +5510,7 @@ impl<'a> Lowering<'a> {
                     {
                         let case_env = env_with([payload], frame.env);
                         let body = self.case_body_occurrence(frame.parent(), index, &case.body)?;
-                        self.lower_join_arm(builder, body, &case_env, arm_suffix)?
+                        self.lower_join_arm(builder, body, &case_env, &arm_suffix)?
                     } else {
                         LoweringOperand::Specialized(Lowered::Trap(frame.default.clone()))
                     };
@@ -5573,9 +5586,9 @@ impl<'a> Lowering<'a> {
                     .map(ProducerTrampolineStep::ordinary);
                 }
                 let (arm_suffix, after_join) =
-                    self.join_once_suffix(frame.static_origin, remaining);
+                    self.join_once_suffix(frame.static_origin, remaining)?;
                 let join_plan =
-                    self.consumed_composed_join_plan_token(frame.static_origin, arm_suffix)?;
+                    self.consumed_composed_join_plan_token(frame.static_origin, &arm_suffix)?;
                 let true_block = builder.create_block();
                 let false_block = builder.create_block();
                 let merge = join_plan
@@ -5589,7 +5602,7 @@ impl<'a> Lowering<'a> {
                 for (block, (index, case)) in [(true_block, true_case), (false_block, false_case)] {
                     builder.switch_to_block(block);
                     let body = self.case_body_occurrence(frame.parent(), index, &case.body)?;
-                    let lowered = self.lower_join_arm(builder, body, frame.env, arm_suffix)?;
+                    let lowered = self.lower_join_arm(builder, body, frame.env, &arm_suffix)?;
                     if self.seal_source_trap_branch(builder, &lowered)? {
                         continue;
                     }
@@ -6406,6 +6419,9 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::InvocationReturn(_) => {
                 unreachable!("invocation returns are consumed before value composition")
             }
+            EliminatorFrame::AfterJoin(_) => {
+                return Err(Self::refused_in_arm("selects one of its cases"));
+            }
             EliminatorFrame::Active(active) => {
                 return self
                     .resume_active_continuation(
@@ -6943,7 +6959,7 @@ impl<'a> Lowering<'a> {
         };
         // Identity, not consumption: the context returns K's raw result,
         // so the first frame still applies to it.
-        let EliminatorFrame::Computational(first) = first else {
+        let Some(first) = first.bind() else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "StaticResponseDeferred",
                 "a handler-owned drive's first eliminator is not computational",
@@ -7515,6 +7531,12 @@ impl<'a> Lowering<'a> {
                             eliminators,
                         );
                     }
+                    if eliminators
+                        .iter()
+                        .any(|frame| matches!(frame, EliminatorFrame::AfterJoin(_)))
+                    {
+                        return Err(Self::refused_in_arm("drives a response into it"));
+                    }
                     let (returned, route_control) =
                         self.drive_deferred_no_unit_response_call(builder, returned, &row)?;
                     let Some((first, remaining)) = eliminators.split_first() else {
@@ -7941,9 +7963,9 @@ impl<'a> Lowering<'a> {
                     );
                 }
                 // Use local value lanes when the suffix follows the join.
-                let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators);
+                let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators)?;
                 let join_plan =
-                    self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
+                    self.consumed_composed_join_plan_token(static_origin, &arm_suffix)?;
                 let true_block = builder.create_block();
                 let false_block = builder.create_block();
                 let merge = join_plan
@@ -7959,7 +7981,7 @@ impl<'a> Lowering<'a> {
                 {
                     builder.switch_to_block(block);
                     let body = self.case_body_occurrence(parent, index, &producer_case.body)?;
-                    let lowered = self.lower_join_arm(builder, body, producer_env, arm_suffix)?;
+                    let lowered = self.lower_join_arm(builder, body, producer_env, &arm_suffix)?;
                     if self.seal_source_trap_branch(builder, &lowered)? {
                         continue;
                     }
@@ -8003,9 +8025,9 @@ impl<'a> Lowering<'a> {
                 err_constructor,
                 ok_constructor,
             } => {
-                let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators);
+                let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators)?;
                 let join_plan =
-                    self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
+                    self.consumed_composed_join_plan_token(static_origin, &arm_suffix)?;
                 let ok_block = builder.create_block();
                 let err_block = builder.create_block();
                 let merge = join_plan
@@ -8027,7 +8049,7 @@ impl<'a> Lowering<'a> {
                         let case_env = env_with([payload], producer_env);
                         let body =
                             self.case_body_occurrence(parent, index, &producer_case.body)?;
-                        self.lower_join_arm(builder, body, &case_env, arm_suffix)?
+                        self.lower_join_arm(builder, body, &case_env, &arm_suffix)?
                     } else {
                         LoweringOperand::Specialized(Lowered::Trap(producer_default.clone()))
                     };
@@ -8202,12 +8224,12 @@ impl<'a> Lowering<'a> {
                         return Err(Self::bracket_error("a settled bracket K is not its row's K body"));
                     }
                     if let Some(value) = self.transfer_bracket_k(builder, &region, body, &env, producer_env)? {
-                        let value = self.continue_joined_operand(builder, value, Some(eliminators))?;
+                        let value = self.continue_joined_operand(builder, value, Some(JoinedSuffix::direct(eliminators)))?;
                         return Ok(ProducerTrampolineStep::ordinary(value));
                     }
                     if let ResponseKEntry::Worker { worker, boundary_environment } = entry {
                         let value = self.enter_bracket_k_worker(builder, &region, worker, boundary_environment, body, env)?;
-                        let value = self.continue_joined_operand(builder, value, Some(eliminators))?;
+                        let value = self.continue_joined_operand(builder, value, Some(JoinedSuffix::direct(eliminators)))?;
                         return Ok(ProducerTrampolineStep::ordinary(value));
                     }
                     return Ok(ProducerTrampolineStep::Continue(Box::new(
@@ -8280,7 +8302,7 @@ impl<'a> Lowering<'a> {
         let terminal_exit = constructor == &self.process_symbols.exit_success
             || constructor == &self.process_symbols.exit_failure;
         let itree_frame = match eliminator {
-            EliminatorFrame::Computational(frame) => floor_itree_frame_has_case(
+            EliminatorFrame::Computational(frame) | EliminatorFrame::AfterJoin(frame) => floor_itree_frame_has_case(
                 &self.process_symbols,
                 frame.cases.iter().map(|case| &case.constructor),
             ),
@@ -8295,6 +8317,12 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::Active(_) => false,
         };
         if terminal_exit && itree_frame {
+            if eliminators
+                .iter()
+                .any(|frame| matches!(frame, EliminatorFrame::AfterJoin(_)))
+            {
+                return Err(Self::refused_in_arm("ends the program"));
+            }
             return self.lower_producer_terminal_exit(builder, parent, constructor, args, producer_env);
         }
         if matches!(eliminator, EliminatorFrame::InvocationReturn(_)) {
@@ -8308,29 +8336,37 @@ impl<'a> Lowering<'a> {
         // and that case's ruled recursive positions, and re-selecting
         // them later would be a second selection authority.
         let mut selected_computational: Option<(StaticOriginId, usize, Vec<usize>)> = None;
+        // An arm that joins before its bind reads the bind's cases to name the
+        // call of a step. The bind itself runs after the join, where all of its
+        // cases can be taken, so the arm disposes of none.
+        let before_join = matches!(eliminator, EliminatorFrame::AfterJoin(_));
         let (case_body, argument_binder_offset) = match eliminator {
-            EliminatorFrame::Computational(eliminator) => {
-                let (case_index, case) = match eliminator
+            EliminatorFrame::Computational(eliminator) | EliminatorFrame::AfterJoin(eliminator) => {
+                let selected = eliminator
                     .cases
                     .iter()
                     .enumerate()
-                    .find(|(_, case)| case.constructor == *constructor)
-                {
-                    Some(selected) => selected,
-                    None => {
-                        self.disposition_statically_unselected_match_cases(
-                            eliminator.static_origin,
-                            None,
-                        )?;
-                        return Ok(ProducerTrampolineStep::ordinary(
-                            LoweringOperand::Specialized(Lowered::Trap(eliminator.default.clone())),
-                        ));
-                    }
+                    .find(|(_, case)| case.constructor == *constructor);
+                if !before_join {
+                    self.disposition_statically_unselected_match_cases(
+                        eliminator.static_origin,
+                        selected.map(|(case_index, _)| case_index),
+                    )?;
+                }
+                let Some((case_index, case)) = selected else {
+                    return Ok(ProducerTrampolineStep::ordinary(
+                        LoweringOperand::Specialized(Lowered::Trap(eliminator.default.clone())),
+                    ));
                 };
-                self.disposition_statically_unselected_match_cases(
-                    eliminator.static_origin,
-                    Some(case_index),
-                )?;
+                if before_join && case.recursive_positions.is_empty() {
+                    return self.lower_producer_invocation_result(
+                        builder,
+                        parent,
+                        constructor,
+                        args,
+                        producer_env,
+                    );
+                }
                 if case.argument_binders != args.len() {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "ComputationalMatch",
@@ -8417,6 +8453,9 @@ impl<'a> Lowering<'a> {
             bridge.filter(|(field, _)| requires_heterogeneous_deforestation(&args[*field]));
 
         if let Some((field, consumer)) = bridge {
+            if before_join {
+                return Err(Self::refused_in_arm("runs its case around a field"));
+            }
             return self.lower_producer_constructor_bridge(
                 builder, parent, constructor, args, producer_env, eliminators,
                 case_body, field, consumer, selected_computational.as_ref(),
@@ -8458,6 +8497,9 @@ impl<'a> Lowering<'a> {
                     &lowered_args,
                     producer_env,
                 )? {
+                    if before_join {
+                        return Err(Self::refused_in_arm("calls a function that ran it"));
+                    }
                     return Ok(ProducerTrampolineStep::ordinary(realized));
                 }
             }
@@ -8542,6 +8584,11 @@ impl<'a> Lowering<'a> {
             return Ok(self.continue_composed_value(claimed.answer, eliminators));
         }
 
+        if before_join {
+            return Err(Self::refused_in_arm(
+                "hands over a step that nothing performs",
+            ));
+        }
         let produced = if lowered_args.iter().any(|argument| match argument {
             LoweringOperand::Carried(_) => true,
             LoweringOperand::Residual(_) => true,
@@ -9213,6 +9260,7 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::Active(_) => {
                 unreachable!("active continuation cursors do not consume Nat values")
             }
+            EliminatorFrame::AfterJoin(_) => return Err(Self::refused_in_arm("folds a number")),
         };
         let join_origin = match eliminator {
             EliminatorFrame::Computational(frame) => frame.static_origin,
@@ -9222,6 +9270,7 @@ impl<'a> Lowering<'a> {
             | EliminatorFrame::Active(_) => {
                 unreachable!("non-join eliminators returned before bounded-Nat emission")
             }
+            EliminatorFrame::AfterJoin(_) => return Err(Self::refused_in_arm("folds a number")),
         };
         let join_plan = self.consumed_join_plan_token(join_origin)?;
         // An ordinary Nat match selects one arm; only a computational frame
@@ -9434,7 +9483,12 @@ impl<'a> Lowering<'a> {
         remaining: &[EliminatorFrame<'_>],
         join_plan: &JoinPlanToken,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        if let (_, Some(after_join)) = self.join_once_suffix(join_plan.origin, remaining) {
+        if let (arm_suffix, Some(after_join)) =
+            self.join_once_suffix(join_plan.origin, remaining)?
+        {
+            if !arm_suffix.is_empty() {
+                return Err(Self::refused_in_arm("selects by a number"));
+            }
             return self.lower_bounded_nat_selection_then_continue(
                 builder,
                 nat,
@@ -9536,7 +9590,7 @@ impl<'a> Lowering<'a> {
         eliminator: EliminatorFrame<'_>,
         bodies: [SourceOccurrence<'_>; 2],
         join_origin: StaticOriginId,
-        after_join: &[EliminatorFrame<'_>],
+        after_join: JoinedSuffix<'_, '_>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         let local_join = self.consumed_composed_join_plan_token(join_origin, &[])?;
         let joined = self.lower_bounded_nat_selection(
@@ -9601,6 +9655,9 @@ impl<'a> Lowering<'a> {
             }
             EliminatorFrame::Active(_) => {
                 unreachable!("active continuation cursors do not materialize environments")
+            }
+            EliminatorFrame::AfterJoin(_) => {
+                return Err(Self::refused_in_arm("builds its environment"))
             }
         };
         let Some(deferred) = deferred else {
@@ -9875,6 +9932,9 @@ impl<'a> Lowering<'a> {
             }
             EliminatorFrame::Active(_) => {
                 unreachable!("active continuation cursors cannot be deferred constructor frames")
+            }
+            EliminatorFrame::AfterJoin(_) => {
+                return Err(Self::refused_in_arm("defers a constructor to it"))
             }
         }
     }
@@ -10307,11 +10367,15 @@ impl<'a> Lowering<'a> {
         eliminators: &[EliminatorFrame<'_>],
         claim_origin: Option<StaticOriginId>,
     ) -> Result<(), CraneliftBackendError> {
-        let Some(body) = self.bracket_clause_body else { return Ok(()) };
-        let Some(head) = eliminators.iter().find_map(|frame| match frame {
-            EliminatorFrame::Computational(computational) => Some(computational.static_origin),
-            _ => None,
-        }) else { return Ok(()) };
+        let Some(body) = self.bracket_clause_body else {
+            return Ok(());
+        };
+        let Some(head) = eliminators
+            .iter()
+            .find_map(|frame| Some(frame.bind()?.static_origin))
+        else {
+            return Ok(());
+        };
         // An answer inside a return clause's scrutinee must still reach a
         // settlement: the clause itself, the clause of a region nested in that
         // scrutinee (which settles through its own S), or an Active
@@ -10324,12 +10388,16 @@ impl<'a> Lowering<'a> {
         for region in self.bracket_view.clauses_inside_at(body, placement)? {
             let Some(clause) = region.clause_origin() else { continue };
             if region.clause_scrutinee_contains(head)
-                && !eliminators.iter().any(|frame| matches!(frame,
-                    EliminatorFrame::Computational(computational)
-                        if computational.static_origin == clause
-                            || (region.clause_scrutinee_contains(computational.static_origin)
-                                && self.bracket_view.regions_at(placement).any(|nested|
-                                    nested.clause_origin() == Some(computational.static_origin)))))
+                && !eliminators
+                    .iter()
+                    .filter_map(EliminatorFrame::bind)
+                    .any(|bind| {
+                        bind.static_origin == clause
+                            || (region.clause_scrutinee_contains(bind.static_origin)
+                                && self.bracket_view.regions_at(placement).any(|nested| {
+                                    nested.clause_origin() == Some(bind.static_origin)
+                                }))
+                    })
             {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
                     "BracketReturnClause",
@@ -13602,6 +13670,9 @@ impl<'a> Lowering<'a> {
         // anything: the edge's planner-authored consumer continuation, the
         // ACTUAL computational stack head, that head's exact origin, and the
         // target's own selected-body continuation origin.
+        if let Some(EliminatorFrame::AfterJoin(_)) = eliminators.first() {
+            return Err(Self::refused_in_arm("runs it in a composed call"));
+        }
         let Some(EliminatorFrame::Computational(head)) = eliminators.first() else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "StaticContinuationFusion",
@@ -13767,6 +13838,9 @@ impl<'a> Lowering<'a> {
         producer_env: &[LoweringEnvironmentBinding],
         eliminators: &[EliminatorFrame<'_>],
     ) -> Result<RoutedAnswer, CraneliftBackendError> {
+        if let Some(EliminatorFrame::AfterJoin(_)) = eliminators.first() {
+            return Err(Self::refused_in_arm("runs it for a required consumer"));
+        }
         let identity = identity.clone();
         let defining = self.defining_unit.ok_or_else(|| {
             unsupported(LoweringCause::PlannerInvariant,
@@ -13810,7 +13884,7 @@ impl<'a> Lowering<'a> {
         }
         let source = required.source();
         let suffix = &eliminators[1..];
-        let Some(EliminatorFrame::Computational(source_frame)) = suffix.first() else {
+        let Some(source_frame) = suffix.first().and_then(EliminatorFrame::bind) else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "ContinuationSpecialization",
                 "a required-consumer realization has no source-level computational consumer \
@@ -13832,7 +13906,7 @@ impl<'a> Lowering<'a> {
             source.body_origin() != required.body_origin()
                 || source.eliminator_origin() != required.eliminator_origin(),
         );
-        let Some(EliminatorFrame::Computational(required_frame)) = suffix.get(required_index)
+        let Some(required_frame) = suffix.get(required_index).and_then(EliminatorFrame::bind)
         else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "ContinuationSpecialization",

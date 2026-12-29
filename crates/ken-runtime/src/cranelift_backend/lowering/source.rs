@@ -7320,6 +7320,11 @@ impl<'a> Lowering<'a> {
         CraneliftBackendError,
     > {
         for (index, frame) in active.pending.iter().copied().enumerate() {
+            // The arm's answer stops in front of this bind, and the cut would
+            // hand it to the frames behind it.
+            if matches!(frame, EliminatorFrame::AfterJoin(_)) {
+                return Err(Self::refused_in_arm("cuts its frames behind it"));
+            }
             if let Some(site) = self.planned_join_site_for_frame(frame)? {
                 let prefix_end = if matches!(frame, EliminatorFrame::InvocationReturn(_)) {
                     index
