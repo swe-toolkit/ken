@@ -1,8 +1,8 @@
 # Native-library records and type names — seed cases
 
 Format: `../README.md`.
-Spec: Chapters 46 §§3.1, 3.2, 5.1, 7 and 49 §§2–3, 6, 7.2 at
-exact tip `183663abd9b91e0666a283293b59893bb3b4061a`.
+Spec: Chapters 33 §3.3; 36 §§1.1, 1.4; 46 §§3.1, 3.2, 5.1, 7; and
+49 §§2–3, 6, 7.2 at exact tip `51ec9a071ecef28ab05560b9d7dd0c382550819a`.
 
 These are contract expectations. No product tests, native-library build,
 official conformance runner, or CI run was done for this seed.
@@ -13,8 +13,9 @@ official conformance runner, or CI run was done for this seed.
 
 - promise class: durable invariant.
 - spec: §49 §§2.3, 6; §46 §1.3.
-- given: L declares a public record `Point`, a public data family `Shade`
-  with exported constructors, and the transparent type definitions
+- given: L declares a public effect-free record `Point`, a public
+  effect-free data family `Shade` with exported constructors, and the
+  transparent type definitions
   `Pair2 = Int × Int`, `Opt a = Result String a`, `Op = Int → Int`,
   `Take = Point → Int`, and `Step = Int → Int`. L exports values of
   `Point` and `Shade`, `g : Op`, `h : Take`, `pair : Int → Pair2`, and
@@ -36,15 +37,15 @@ official conformance runner, or CI run was done for this seed.
 
 - promise class: durable invariant.
 - spec: §49 §§2.3, 6; §46 §1.3.
-- given: L exports an admitted data family whose constructor contains a
-  `Point`, and an admitted `List Point` value. The consumer matches the
-  family and list, then projects a `Point` field from each reached record.
-  Compare with the same program built from L's source.
+- given: L exports an admitted effect-free data family whose constructor
+  contains a `Point`, and an admitted `List Point` value. The consumer
+  matches the family and list, then projects a `Point` field from each
+  reached record. Compare with the same program built from L's source.
 - expect: the type table names the reached data family, its exported
   constructors, and the reached public `Point`. The field table carries
   `Point`'s field names even when it is reached inside the data family or
-  list. Both paths accept and
-  return the same values as the source build and corresponding `ken run`.
+  list. Both paths accept and return the same values as the source build
+  and corresponding `ken run`.
 - why: record reach is transitive through checked type declarations and
   data-family parameters, not limited to a top-level record export.
 
@@ -109,6 +110,65 @@ official conformance runner, or CI run was done for this seed.
   not reported, and reached names are not reported as omitted.
 - why: public-name omission is reported without changing the build result
   or confusing a reached class with a record available to the consumer.
+
+### runtime/native-library/records-effect-row-types-are-excluded
+
+- promise class: durable invariant.
+- spec: §49 §§2.3, 6; §36 §§1.1, 1.4.
+- given: make three pairs of otherwise identical checked-package fixtures,
+  with matching package identities and stable declaration symbols. In each
+  pair, vary only a function type's latent row between empty and non-empty:
+  an exported constructor field in a data family, a record field, and a
+  transparent type definition naming a function type. Each public name is
+  reached from an exported identity; the data constructor is also public.
+  Keep the record's field names, count, and order fixed.
+- expect: all six provider builds succeed. Each empty-row fixture includes
+  its reached type name; the data
+  family also includes its exported constructor. Each non-empty-row fixture
+  omits its type name, and the data family's constructor is omitted too.
+  The field table still lists the reached record in both fixtures with the
+  same ordered fields. The producer reports one stderr line and one returned
+  omission entry for each omitted public type name, including the data type,
+  record, and type definition, but does not report the constructor separately.
+  Literal reason spelling and line order are not pinned; standard output is
+  unchanged.
+- why: the saved export does not state the row. Publishing these names would
+  lead the consumer to treat the type's functions as pure; field-name
+  registration remains governed by the independent field-table rule.
+
+### runtime/native-library/records-effect-row-import-does-not-become-pure
+
+- promise class: discriminating.
+- spec: §49 §2.3; §33 §3.3; §36 §§1.1, 1.4.
+- given: L has public type definition `Act`, naming
+  `Int →[Console] Int`, and exports an identity function `keepAct : Act → Act`
+  plus the public constructor `MkBox` of `Box`, whose field has that same
+  function type. Compare builds with L's source and with its compiled
+  library: one pure function takes `k : Act` and applies it; another takes
+  `b : Box`, matches `MkBox k`, and applies `k`. Keep an empty-row version
+  of each fixture as a positive control.
+- expect: both effectful source programs refuse by effect escape. The
+  library-consumer programs refuse at name resolution with `UnboundName`;
+  they must not treat the omitted names' functions as pure. Both empty-row
+  controls build from source and from the library with matching behavior.
+- why: the name table must not erase a latent effect that the saved export
+  cannot state. Including the effectful names makes the library-only program
+  falsely build where the source program refuses.
+
+### runtime/native-library/effect-row-type-argument-keeps-wrapper-name
+
+- promise class: durable invariant.
+- spec: §49 §§2.3, 6; §36 §§1.1, 1.4.
+- given: L exports an effect-free generic `Wrap a`, its constructor, and an
+  extractor for `a`. In both the source and library consumer, instantiate
+  `a` as `Int →[Console] Int`; use the extractor and apply the function in
+  a pure `fn`. Also run the same program with `a = Int → Int`.
+- expect: `Wrap` and its constructor remain in the type table. Both builds
+  refuse the effectful pure call by effect escape, but both accept the
+  empty-row control. The library does not treat the effectful type argument
+  as pure.
+- why: the exclusion applies to a declaration that carries a row, not to
+  every type family instantiated with a row-bearing argument.
 
 ## Checked field names and package identity
 
@@ -275,10 +335,14 @@ First-party provenance is the frame
 `docs/program/issues/LANG-NATIVE-LIBRARY-RECORDS-AND-TYPE-NAMES.md` at
 `622b0699e7bf66506087b7a315ece4906371566d`, the complete AC-0 ruling
 `evt_7dbyssz5crmnx`, the class-exclusion refinement `evt_19c8eakqdmpj7`,
-and the exact specification tip above. No external references,
-`local/refs`, or copyleft material were consulted.
+the effect-row ruling `evt_2mqa4dhjyhztv`, and the exact specification tip
+above. No external references, `local/refs`, or copyleft material were
+consulted.
 
-Checks: 6 fired: the field-table contract has eight independent refusal
-rows; the seed retains all eight with their specified step and refusal
-class. The class exclusion is separate: checked package metadata includes
-it while the native-library tables exclude it.
+Checks: 6 fired: the effect-row exclusion cases cover data, record, and
+transparent type-definition declarations plus the data constructor; each
+has a rowless control. AC-2's eight field-table refusal rows remain. 8 fired:
+including `Act` or `Box`/`MkBox` would let the library-only pure-call cases
+pass where source rejects; with the names omitted, the import refuses. 9
+fired: each fixture pair holds package identity and stable symbols fixed and
+varies only the latent row.
