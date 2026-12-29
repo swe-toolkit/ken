@@ -24,6 +24,15 @@
 //! with the state's triggers itself, and calls only when one is reached, so a
 //! turn that allocates nothing costs a few loads.
 //!
+//! **The replies of the host** (RT-NATIVE-ANSWERS-KEPT-UNTIL-EXIT, Architect
+//! evt_13chwxa4esgxy; ADR 0018 section 3). Generated code reads a reply's octets
+//! in place only in the activation that made the call, and copies them into every
+//! node, result or record. So a head releases the replies made since the loop
+//! began by their age alone, and looks at no node for it: every activation that
+//! received one is over. A reply made before the loop began stays, because a
+//! frame outside the loop can still read it. The replies have a trigger of their
+//! own, since a turn that drops its reply makes no node.
+//!
 //! **Condition: the persistent region.** It belongs to the store, and several
 //! activations of one store may exist. Generated code of one store never runs
 //! interleaved, which the allocator already relies on: it raises these counts
@@ -32,7 +41,8 @@
 //! **Stress.** The feature `loop-release-stress` releases at every turn, moves
 //! the survivors above everything made so far, and fills what they leave with
 //! words no reader accepts. A reference that some other place still held then
-//! fails when it is read. No normal build enables it.
+//! fails when it is read. The replies are filled in the same way and stay. No
+//! normal build enables it.
 //!
 //! Under stress nothing is reused, so a long run can also fill a table, and that
 //! ends with the same message as a bad word. To tell them apart, raise the limits
@@ -49,11 +59,15 @@ use crate::boundary_value::{
 };
 #[cfg(feature = "loop-release-stress")]
 use crate::boundary_value::BOUNDARY_ERR_CAPACITY;
+use ken_host::ReplyArenaV1;
 
 const NODE_WORDS: usize = NodeField::ALL.len();
 
 /// The least a count grows before a release is worth its fixed cost.
 const LEAST_GROWTH: u64 = 256;
+
+/// How much more the replies count for before a release is worth its call.
+const REPLY_GROWTH: u64 = 1 << 20;
 
 /// A region's four tables, in the order of [`Counts`].
 const NODES: usize = 0;
@@ -94,21 +108,40 @@ pub struct LoopStateV1 {
     entry: [Counts; 2],
     /// The counts at which the next release runs.
     trigger: [Counts; 2],
+    /// The replies that were there when the loop began, and stay.
+    replies: u64,
+    /// What the replies count for when the next head releases them.
+    reply_trigger: u64,
 }
 
 /// Bytes of the stack slot a loop reserves and clears.
 pub const LOOP_STATE_BYTES: i32 = std::mem::size_of::<LoopStateV1>() as i32;
 
-/// The published count generated code reads from a region's header, and the
-/// offset in the state of the trigger it compares it with. The first flag says
-/// whether the region is the persistent one.
-pub const LOOP_TRIGGERS: [(bool, i32, i32); 8] = {
-    let mut rows = [(false, 0, 0); 8];
+/// The record that holds a count generated code compares with a trigger.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LoopCountOwner {
+    /// The invocation region's published header.
+    Invocation,
+    /// The persistent region's published header.
+    Persistent,
+    /// The replies of the host, `ken_host::ReplyArenaV1`.
+    Replies,
+}
+
+/// Each count generated code reads: its owner, its offset there, and the offset
+/// in the state of the trigger it compares it with.
+pub const LOOP_TRIGGERS: [(LoopCountOwner, i32, i32); 9] = {
+    let replies = std::mem::offset_of!(LoopStateV1, reply_trigger) as i32;
+    let mut rows = [(LoopCountOwner::Replies, ReplyArenaV1::HELD, replies); 9];
     let first = std::mem::offset_of!(LoopStateV1, trigger) as i32;
     let mut row = 0;
     while row < 8 {
         rows[row] = (
-            row / 4 == PERSISTENT,
+            if row / 4 == PERSISTENT {
+                LoopCountOwner::Persistent
+            } else {
+                LoopCountOwner::Invocation
+            },
             COUNT_FIELDS[row % 4].offset(),
             first + 8 * row as i32,
         );
@@ -590,6 +623,28 @@ fn next_trigger(now: [Counts; 2], kept: [Counts; 2], capacity: [Counts; 2]) -> [
     })
 }
 
+/// What the replies count for when the next release of them is worth its call.
+/// Under stress every turn releases.
+fn next_reply_trigger(replies: &ReplyArenaV1) -> u64 {
+    if cfg!(feature = "loop-release-stress") {
+        0
+    } else {
+        replies.held().saturating_add(REPLY_GROWTH)
+    }
+}
+
+/// Release the replies that the loop's finished turns received.
+fn release_replies(state: &mut LoopStateV1, replies: &mut ReplyArenaV1) {
+    #[cfg(not(feature = "loop-release-stress"))]
+    replies.release_above(state.replies);
+    #[cfg(feature = "loop-release-stress")]
+    {
+        replies.poison_above(state.replies);
+        // Each is filled once.
+        state.replies = replies.count();
+    }
+}
+
 fn add(left: [Counts; 2], right: [Counts; 2]) -> [Counts; 2] {
     std::array::from_fn(|region| {
         std::array::from_fn(|table| left[region][table] + right[region][table])
@@ -601,7 +656,7 @@ fn add(left: [Counts; 2], right: [Counts; 2]) -> [Counts; 2] {
 ///
 /// `inputs` are the `count` input words of the next iteration, which this may
 /// rename. Returns 0, or the status of what made the graph unreadable; then
-/// nothing was changed.
+/// neither region was changed.
 ///
 /// # Safety
 /// `services` comes from a live, exclusively used activation. `state` is a
@@ -622,27 +677,45 @@ pub unsafe extern "C" fn ken_activation_v1_loop_head(
     if service.boundary_arena.is_null()
         || service.control_stack.is_null()
         || service.loop_release.is_null()
+        || service.replies.is_null()
         || (inputs.is_null() && count != 0)
     {
         return KEN_ACTIVATION_ERR_NULL;
     }
-    // SAFETY: a published services record names a published arena.
-    let regions = unsafe { Regions::new(service.boundary_arena) };
+    // SAFETY: a published services record names a published arena, and its
+    // owners are exclusively used here.
+    let (regions, depth, replies) = unsafe {
+        (
+            Regions::new(service.boundary_arena),
+            (*service.control_stack.cast::<ControlStackV1>()).depth(),
+            &mut *service.replies,
+        )
+    };
     let now = regions.counts();
     if state.entered == 0 {
-        // SAFETY: the record's opaque owner, exclusively used here.
-        let depth = unsafe { &*service.control_stack.cast::<ControlStackV1>() }.depth();
         *state = LoopStateV1 {
             entered: 1,
             depth,
             entry: now,
             trigger: next_trigger(now, [[0; 4]; 2], regions.capacities()),
+            replies: replies.count(),
+            reply_trigger: next_reply_trigger(replies),
         };
+        return BOUNDARY_OK;
+    }
+    if depth == state.depth {
+        release_replies(state, replies);
+    }
+    state.reply_trigger = next_reply_trigger(replies);
+    // A release walks all that the inputs reach. A head called for the replies
+    // alone must not, or a loop with a long list would walk it again and again.
+    let due =
+        |region: usize| (0..4).any(|table| now[region][table] >= state.trigger[region][table]);
+    if !due(INVOCATION) && !due(PERSISTENT) {
         return BOUNDARY_OK;
     }
     // SAFETY: as above, and `inputs` is the caller's.
     unsafe {
-        let depth = (*service.control_stack.cast::<ControlStackV1>()).depth();
         let owner = &mut *service.loop_release.cast::<LoopReleaseV1>();
         let inputs = if count == 0 {
             &mut []

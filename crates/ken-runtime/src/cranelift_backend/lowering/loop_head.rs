@@ -6,14 +6,17 @@
 //! `self_tail_call` adds to a unit, and the turn of each member in the loop that
 //! `tail_call_cycle` builds. The call comes before the iteration reads an input,
 //! because it may rename the inputs. A turn makes it only when a count of either
-//! region has reached the trigger the last call left in the loop's state.
+//! region, or what the replies of the host count for, has reached the trigger the
+//! last call left in the loop's state.
 
 use super::self_tail_call::UnitFrameLayout;
 use super::{backend_module, LoweringCause};
-use crate::activation_services::{SERVICES_BOUNDARY_ARENA, UNIT_CALL_FRAME_SLOTS};
+use crate::activation_services::{
+    SERVICES_BOUNDARY_ARENA, SERVICES_REPLIES, UNIT_CALL_FRAME_SLOTS,
+};
 use crate::boundary_value::ARENA_PERSISTENT;
 use crate::cranelift_backend::surface::CraneliftBackendError;
-use crate::loop_release::{LOOP_STATE_BYTES, LOOP_TRIGGERS};
+use crate::loop_release::{LoopCountOwner, LOOP_STATE_BYTES, LOOP_TRIGGERS};
 use cranelift_codegen::cursor::{Cursor, FuncCursor};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
@@ -31,6 +34,8 @@ pub(super) struct LoopHead {
     /// The two published region headers, read once: they do not move.
     invocation: Value,
     persistent: Value,
+    /// The replies of the host, which do not move either.
+    replies: Value,
 }
 
 impl LoopHead {
@@ -76,6 +81,9 @@ impl LoopHead {
         // An activation without a persistent region is not published. If one
         // were, this would call the helper too often, and read nothing wrong.
         let persistent = cursor.ins().select(persistent, persistent, invocation);
+        let replies = cursor
+            .ins()
+            .load(pointer, flags, services, SERVICES_REPLIES);
         Ok(Self {
             release,
             state,
@@ -83,6 +91,7 @@ impl LoopHead {
             services,
             invocation,
             persistent,
+            replies,
         })
     }
 
@@ -110,9 +119,13 @@ impl LoopHead {
         let pointer = func.dfg.value_type(self.frame);
         let flags = MemFlags::trusted();
         let mut cursor = FuncCursor::new(func).at_bottom(turn);
-        for (row, (persistent, count, trigger)) in LOOP_TRIGGERS.into_iter().enumerate() {
-            let region = if persistent { self.persistent } else { self.invocation };
-            let count = cursor.ins().load(types::I64, flags, region, count);
+        for (row, (owner, count, trigger)) in LOOP_TRIGGERS.into_iter().enumerate() {
+            let owner = match owner {
+                LoopCountOwner::Invocation => self.invocation,
+                LoopCountOwner::Persistent => self.persistent,
+                LoopCountOwner::Replies => self.replies,
+            };
+            let count = cursor.ins().load(types::I64, flags, owner, count);
             let trigger = cursor.ins().stack_load(types::I64, self.state, trigger);
             let reached =
                 cursor
@@ -176,6 +189,8 @@ pub(super) mod stand_in {
         header[ARENA_PERSISTENT as usize / 8] = header.as_ptr() as i64;
         let mut record = [0_i64; ACTIVATION_SERVICES_BYTES as usize / 8];
         record[SERVICES_BOUNDARY_ARENA as usize / 8] = header.as_ptr() as i64;
+        // Only the word that generated code reads, which stays zero as well.
+        record[SERVICES_REPLIES as usize / 8] = Box::leak(Box::new(0_i64)) as *const i64 as i64;
         Box::leak(Box::new(record)).as_ptr() as i64
     }
 

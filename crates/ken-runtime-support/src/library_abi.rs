@@ -119,6 +119,11 @@ pub fn library_abi_facts() -> Vec<(String, u64)> {
             .enumerate()
             .map(|(row, (_, _, at))| (format!("loop_state.trigger{row}"), *at as u64)),
     );
+    // The one word of the replies that a loop reads itself.
+    facts.push((
+        "reply_arena.held".to_string(),
+        ken_host::ReplyArenaV1::HELD as u64,
+    ));
     facts.push((
         "boundary_tag_bits".to_string(),
         u64::from(BOUNDARY_TAG_BITS),

@@ -2,7 +2,7 @@
 //!
 //! Raw fields are validated here, then converted to the same typed request and
 //! single safe dispatcher used by the interpreter-facing lane. The invocation
-//! owns both the capability table and the append-only reply arena.
+//! owns both the capability table and the reply arena.
 
 #![allow(unsafe_code)]
 
@@ -18,6 +18,9 @@ use crate::{
     HeldTreeV1, IoErrorIdentityV1, LastLinkV1, LeafSuffixV1, OpenRequest, PathComponent,
     ResolvedV1, RootPath, RootedHandle, SymlinkPolicy, dispatch_host_op_v1,
 };
+
+mod reply_arena;
+pub use reply_arena::ReplyArenaV1;
 
 #[cfg(target_os = "linux")]
 unsafe extern "C" {
@@ -166,6 +169,12 @@ pub(crate) struct HostInitResultV1 {
 struct SliceV1 {
     data: *const u8,
     len: usize,
+}
+
+impl SliceV1 {
+    fn of(bytes: &[u8]) -> Self {
+        Self { data: bytes.as_ptr(), len: bytes.len() }
+    }
 }
 
 #[repr(C)]
@@ -725,7 +734,7 @@ struct ProcessContext {
     revocation: RevocationDomain,
     capabilities: CapabilityTableV1,
     resources: crate::ResourceTableV1,
-    response_arena: Vec<Box<[u8]>>,
+    response_arena: ReplyArenaV1,
     /// The host calls so far, for `observation`. Empty if there is none.
     effect_trace: Vec<EffectEvent>,
     observation: Option<std::fs::File>,
@@ -1847,7 +1856,7 @@ fn initialize_process_context_with_lookup(
         revocation,
         capabilities,
         resources: crate::ResourceTableV1::default(),
-        response_arena: Vec::new(),
+        response_arena: ReplyArenaV1::default(),
         effect_trace: Vec::new(),
         observation,
         plan_hash,
@@ -1929,6 +1938,13 @@ pub unsafe extern "C" fn ken_host_invocation_v1_finish(
         }
     }
     0
+}
+
+/// The arena of a context that `ken_host_invocation_v1_init` returned. Computes
+/// an address and reads nothing.
+pub fn ken_host_invocation_v1_replies(context: *mut c_void) -> *mut ReplyArenaV1 {
+    let at = std::mem::offset_of!(ProcessContext, response_arena);
+    context.cast::<u8>().wrapping_add(at).cast()
 }
 
 /// Record the activation's region counts once, after the generated entry
@@ -2170,16 +2186,12 @@ fn socket_address_reply_v1(address: crate::SocketAddressV1, context: &mut Proces
         crate::SocketAddressV1::Inet6 { octets, port } => (1, port, octets.to_vec()),
         crate::SocketAddressV1::Unix { path } => (2, 0, path),
     };
-    context.response_arena.push(bytes.into_boxed_slice());
-    let bytes = context.response_arena.last().expect("address response was appended");
-    (family | (u64::from(port) << 8), SliceV1 { data: bytes.as_ptr(), len: bytes.len() })
+    (family | (u64::from(port) << 8), SliceV1::of(context.response_arena.push(bytes)))
 }
 
 fn set_encoded_reply(reply: &mut HostReplyV1, tag: u64, bytes: Vec<u8>, context: &mut ProcessContext) {
-    context.response_arena.push(bytes.into_boxed_slice());
-    let bytes = context.response_arena.last().expect("reply just stored");
     reply.tag = tag;
-    reply.bytes = SliceV1 { data: bytes.as_ptr(), len: bytes.len() };
+    reply.bytes = SliceV1::of(context.response_arena.push(bytes));
 }
 
 /// 0 for no account, or 1, the numbers in eight octets each, and the name.
@@ -2215,16 +2227,8 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
             | CanonicalReplyV1::Instant(bytes)
             | CanonicalReplyV1::MonotonicInstant(bytes),
         ) => {
-            context.response_arena.push(bytes.into_boxed_slice());
-            let bytes = context
-                .response_arena
-                .last()
-                .expect("response was appended");
             reply.tag = REPLY_BYTES;
-            reply.bytes = SliceV1 {
-                data: bytes.as_ptr(),
-                len: bytes.len(),
-            };
+            reply.bytes = SliceV1::of(context.response_arena.push(bytes));
         }
         CanonicalOutcomeV1::Success(CanonicalReplyV1::ReadEof) => {
             reply.tag = REPLY_UNIT;
@@ -2268,17 +2272,9 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
         }
         CanonicalOutcomeV1::Success(CanonicalReplyV1::DirectoryEntries(entries)) => {
             let encoded = encode_directory_entries_reply_v1(&entries);
-            context.response_arena.push(encoded.into_boxed_slice());
-            let bytes = context
-                .response_arena
-                .last()
-                .expect("directory response was appended");
             reply.tag = REPLY_BYTES;
             reply.detail = crate::DIRECTORY_BATCH_ENTRIES_V1;
-            reply.bytes = SliceV1 {
-                data: bytes.as_ptr(),
-                len: bytes.len(),
-            };
+            reply.bytes = SliceV1::of(context.response_arena.push(encoded));
         }
         CanonicalOutcomeV1::Success(CanonicalReplyV1::DirectoryEnd) => {
             reply.tag = REPLY_BYTES;
@@ -2326,10 +2322,8 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
                     }
                 }
             }
-            context.response_arena.push(bytes.into_boxed_slice());
-            let bytes = context.response_arena.last().expect("reply just stored");
             reply.tag = REPLY_SOCKET_ADDRESSES;
-            reply.bytes = SliceV1 { data: bytes.as_ptr(), len: bytes.len() };
+            reply.bytes = SliceV1::of(context.response_arena.push(bytes));
         }
         CanonicalOutcomeV1::Success(CanonicalReplyV1::Readiness(outcome)) => {
             let events: Vec<crate::ReadinessEventV1> = match outcome {
@@ -2346,10 +2340,8 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
                 bytes.push(interest);
                 bytes.extend_from_slice(&tag.to_le_bytes());
             }
-            context.response_arena.push(bytes.into_boxed_slice());
-            let bytes = context.response_arena.last().expect("reply just stored");
             reply.tag = REPLY_READINESS;
-            reply.bytes = SliceV1 { data: bytes.as_ptr(), len: bytes.len() };
+            reply.bytes = SliceV1::of(context.response_arena.push(bytes));
         }
         // The three facts of spec 38 §1.17 travel as octets, numbers in eight of
         // them, so that the reply record keeps its size. Native code reads the
@@ -4013,7 +4005,7 @@ mod tests {
             },
             capabilities: CapabilityTableV1::default(),
             resources: crate::ResourceTableV1::default(),
-            response_arena: Vec::new(),
+            response_arena: ReplyArenaV1::default(),
             effect_trace: Vec::new(),
             observation: Some(std::fs::File::create("/dev/null").unwrap()),
             plan_hash: 7,
@@ -4101,7 +4093,7 @@ mod tests {
             },
             capabilities: CapabilityTableV1::default(),
             resources: crate::ResourceTableV1::default(),
-            response_arena: Vec::new(),
+            response_arena: ReplyArenaV1::default(),
             effect_trace: Vec::new(),
             observation: Some(observation_file),
             plan_hash: 11, // arbitrary, unasserted
@@ -4170,7 +4162,7 @@ mod tests {
             },
             capabilities: CapabilityTableV1::default(),
             resources: crate::ResourceTableV1::default(),
-            response_arena: Vec::new(),
+            response_arena: ReplyArenaV1::default(),
             effect_trace: Vec::new(),
             observation: Some(observation_file),
             plan_hash: 33,
@@ -4746,7 +4738,7 @@ mod tests {
             ]
         );
         assert_eq!(decode_directory_entries_reply_v1(encoded), Some(entries));
-        assert_eq!(context.response_arena.len(), 1);
+        assert_eq!(context.response_arena.count(), 1);
 
         let mut trailing = encoded.to_vec();
         trailing.push(0);

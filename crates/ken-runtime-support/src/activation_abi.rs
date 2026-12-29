@@ -1225,6 +1225,7 @@ mod tests {
             (&mut issuer as *mut InvocationTicketIssuerV1).cast(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
+            std::ptr::null_mut(),
         );
         action(&services, &mut invocation, &mut persistent);
     }

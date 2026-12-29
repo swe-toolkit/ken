@@ -1,5 +1,5 @@
 schema|1
-lifetime|response_arena|1
+lifetime|response_arena|2
 lifetime|trace_schema|1
 lifetime|filesystem_observation_schema|3
 lifetime|resource_observation_schema|1

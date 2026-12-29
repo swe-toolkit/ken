@@ -40,6 +40,8 @@
 //! `the_record_fields_sit_at_the_offsets_emitted_code_loads` rather than
 //! asserted here.
 
+use ken_host::ReplyArenaV1;
+
 /// Every field of the activation-services record, in layout order.
 ///
 /// ⛔ Closed, with no catch-all: adding a variant is a compile error at
@@ -62,16 +64,20 @@ pub enum ActivationServiceField {
     /// The activation-owned account of what its loops released, with their side
     /// tables. No backing pointer is published.
     LoopRelease,
+    /// The replies of the host whose octets generated code reads in place. A loop
+    /// reads what they count for and releases those that its turns received.
+    Replies,
 }
 
 impl ActivationServiceField {
     /// Every field, in layout order.
-    pub const ALL: [ActivationServiceField; 5] = [
+    pub const ALL: [ActivationServiceField; 6] = [
         ActivationServiceField::NativeIntArena,
         ActivationServiceField::BoundaryArena,
         ActivationServiceField::CallEvents,
         ActivationServiceField::ControlStack,
         ActivationServiceField::LoopRelease,
+        ActivationServiceField::Replies,
     ];
 
     /// This field's byte offset — its position, times the word width.
@@ -91,6 +97,8 @@ pub const SERVICES_BOUNDARY_ARENA: i32 = ActivationServiceField::BoundaryArena.o
 pub const SERVICES_CALL_EVENTS: i32 = ActivationServiceField::CallEvents.offset();
 /// Offset of the opaque activation-owned control stack pointer.
 pub const SERVICES_CONTROL_STACK: i32 = ActivationServiceField::ControlStack.offset();
+/// Offset of the pointer to the replies of the host.
+pub const SERVICES_REPLIES: i32 = ActivationServiceField::Replies.offset();
 
 /// Byte size of the record, **derived** from the field inventory.
 pub const ACTIVATION_SERVICES_BYTES: i32 = (ActivationServiceField::ALL.len() * 8) as i32;
@@ -172,6 +180,9 @@ pub struct GeneratedActivationServicesV1 {
     pub control_stack: *mut std::ffi::c_void,
     /// Opaque pointer to the activation-owned `LoopReleaseV1`.
     pub loop_release: *mut std::ffi::c_void,
+    /// The arena of the bound host context, or an empty one of the activation's
+    /// own. It does not move while generated code runs.
+    pub replies: *mut ReplyArenaV1,
 }
 
 impl Default for GeneratedActivationServicesV1 {
@@ -182,6 +193,7 @@ impl Default for GeneratedActivationServicesV1 {
             call_events: std::ptr::null_mut(),
             control_stack: std::ptr::null_mut(),
             loop_release: std::ptr::null_mut(),
+            replies: std::ptr::null_mut(),
         }
     }
 }
@@ -194,6 +206,7 @@ impl GeneratedActivationServicesV1 {
         call_events: *mut std::ffi::c_void,
         control_stack: *mut std::ffi::c_void,
         loop_release: *mut std::ffi::c_void,
+        replies: *mut ReplyArenaV1,
     ) -> Self {
         Self {
             native_int_arena,
@@ -201,6 +214,7 @@ impl GeneratedActivationServicesV1 {
             call_events,
             control_stack,
             loop_release,
+            replies,
         }
     }
 
@@ -215,6 +229,7 @@ impl GeneratedActivationServicesV1 {
         !self.native_int_arena.is_null() && !self.boundary_arena.is_null()
             && !self.call_events.is_null() && !self.control_stack.is_null()
             && !self.loop_release.is_null()
+            && !self.replies.is_null()
     }
 }
 
@@ -244,12 +259,14 @@ mod tests {
         let calls = std::ptr::addr_of!(record.call_events) as usize;
         let stack = std::ptr::addr_of!(record.control_stack) as usize;
         let release = std::ptr::addr_of!(record.loop_release) as usize;
+        let replies = std::ptr::addr_of!(record.replies) as usize;
 
         assert_eq!(native - base, SERVICES_NATIVE_INT_ARENA as usize);
         assert_eq!(boundary - base, SERVICES_BOUNDARY_ARENA as usize);
         assert_eq!(calls - base, SERVICES_CALL_EVENTS as usize);
         assert_eq!(stack - base, SERVICES_CONTROL_STACK as usize);
         assert_eq!(release - base, ActivationServiceField::LoopRelease.offset() as usize);
+        assert_eq!(replies - base, SERVICES_REPLIES as usize);
         assert_eq!(
             std::mem::size_of::<GeneratedActivationServicesV1>(),
             ACTIVATION_SERVICES_BYTES as usize
@@ -311,14 +328,19 @@ mod tests {
         assert!(!GeneratedActivationServicesV1::default().is_published());
         let opaque = pointer.cast::<std::ffi::c_void>();
         let null = std::ptr::null_mut();
-        let published = |native, arena, events, stack, release| {
-            GeneratedActivationServicesV1::new(native, arena, events, stack, release).is_published()
+        let replies = pointer.cast::<ReplyArenaV1>();
+        let nil = std::ptr::null_mut();
+        let none = std::ptr::null_mut();
+        let published = |native, arena, events, stack, release, replies| {
+            GeneratedActivationServicesV1::new(native, arena, events, stack, release, replies)
+                .is_published()
         };
-        assert!(!published(pointer, null, opaque, opaque, opaque));
-        assert!(!published(null, pointer, opaque, opaque, opaque));
-        assert!(!published(pointer, pointer, null.cast(), opaque, opaque));
-        assert!(!published(pointer, pointer, opaque, null.cast(), opaque));
-        assert!(!published(pointer, pointer, opaque, opaque, null.cast()));
-        assert!(published(pointer, pointer, opaque, opaque, opaque));
+        assert!(!published(pointer, null, opaque, opaque, opaque, replies));
+        assert!(!published(null, pointer, opaque, opaque, opaque, replies));
+        assert!(!published(pointer, pointer, nil, opaque, opaque, replies));
+        assert!(!published(pointer, pointer, opaque, nil, opaque, replies));
+        assert!(!published(pointer, pointer, opaque, opaque, nil, replies));
+        assert!(!published(pointer, pointer, opaque, opaque, opaque, none));
+        assert!(published(pointer, pointer, opaque, opaque, opaque, replies));
     }
 }
