@@ -25,10 +25,11 @@ where a value stores them.
 
 ## 2. Companion profile and identities
 
-`(companion_kind = KenNativeLibraryCompanion, version = 3)` selects the
+`(companion_kind = KenNativeLibraryCompanion, version = 4)` selects the
 static profile `ken-library-static-v1`. This chapter requires only that
-version; a companion of version 0, 1 or 2 is refused at §6 step 1. This is
-neither an extension of `CheckedCorePackage`
+version; a companion of version 0, 1, 2 or 3 is refused at §6 step 1. The
+value protocol, type-shape encoding, and version-0 saved export are
+unchanged. The companion is neither an extension of `CheckedCorePackage`
 ([46](46-checked-core-package.md)) nor an `available` native binding in
 [48](48-executable-artifact-contract.md). Chapter 48 profile 1 still admits
 only `unavailable` or `unsupported` in its executable native binding.
@@ -43,7 +44,8 @@ A companion supplies the following required fields:
 | Provider binding | `package_identity`, `core_semantic_hash` and `artifact_hash` of the provider's package. They name the library. The package itself is not supplied and the consumer does not recompute them; `core_semantic_hash` enters the native names (§3). |
 | `library_abi_profile_id` | Identity of the selected library calling convention and import profile |
 | Export table | One entry per exported checked declaration: stable symbol, admitted shape, derived native name, `saved_export_digest`, and fixity |
-| Type table | Public names of reached types and constructors, bound to their saved symbols (§2.3) |
+| Type table | Public names of reached data types, constructors, and non-class type definitions, bound to their saved symbols (§2.3) |
+| Field table | Ordered field names for reached records, including private records, keyed by saved symbol (§2.3) |
 | `native_archive_digest` | Exact native archive identity, not an object-only, extracted-content, or executable identity |
 | `runtime_support_abi_identity` | Identity covering activation services, `NativeIntV1` and its arena, boundary value forms and borrowed layouts, erasure, and native constructor and field numbering (§§3.2, 4, 5) |
 | `target_abi_identity` | The bound target's 32-byte `TARGET_ABI_MANIFEST_HASH` value |
@@ -70,7 +72,8 @@ make an artifact under an unsupported profile admissible.
 | `saved_export_digest` | SHA-256 | Every octet of the saved-export file (46 §1.3) | From each export entry to the complete file to re-admit |
 | `native_archive_digest` | SHA-256 | All bytes of the archive file, unchanged | From the companion to the archive that the consumer will link |
 | Type-shape digest | SHA-256 | Canonical admitted type and the reached declaration digests (§3.1) | From a `data:` type string to its representation and checked declarations |
-| Native-name digest | SHA-256 | Canonical export-name preimage in §3 | From provider identity, export, and ABI shape to the native symbol |
+| Field-table digest | SHA-256 | The entire encoded field table in §2.2, including its entry count | Binds the record field names and their order in every native name |
+| Native-name digest | SHA-256 | Canonical export-name preimage in §3 | From provider identity, export, ABI shape, and field-table digest to the native symbol |
 | `companion_hash` | SHA-256 | Canonical companion fields below, excluding `companion_hash` | From the envelope to its provider, export, ABI, and archive bindings |
 
 Kind, version, and slot fix the algorithm. There is no per-value algorithm
@@ -111,12 +114,18 @@ For `companion_hash`, concatenate these fields in order:
 4. The type table: `u64be` of the entry count, then the entries in
    ascending UTF-8 order of public name, and entries of one name in the byte
    order of their symbol encodings. Each entry is `enc(public name)`
-   followed by the canonical saved symbol of a data type or constructor.
-5. The 32 raw bytes of `native_archive_digest`, then `enc` of the runtime
+   followed by the canonical saved symbol of a data type, constructor, or
+   non-class type definition.
+5. The field table, directly after the type table: `u64be` of the entry
+   count, then entries in strictly ascending byte order of their canonical
+   saved-symbol encodings. Each entry is that symbol encoding, `u64be` of
+   the field count, then each field name as `enc` in field order. An empty
+   table still encodes its zero entry count.
+6. The 32 raw bytes of `native_archive_digest`, then `enc` of the runtime
    support ABI identity string and the 32 raw bytes of `target_abi_identity`.
-6. The `u64be` import count followed by each symbol name as `enc`, in
+7. The `u64be` import count followed by each symbol name as `enc`, in
    ascending UTF-8 byte order.
-7. The annotations count as `u64be` followed by entries in ascending UTF-8
+8. The annotations count as `u64be` followed by entries in ascending UTF-8
    key byte order, each as `enc(key)` then `blob(value)`. A missing map
    uses the empty-map encoding. Values are not interpreted in validation,
    but their canonical bytes participate in the envelope digest.
@@ -129,14 +138,47 @@ the independent checks in §6.
 
 ### 2.3 Consumer names
 
-The producer lists the non-prelude data types and constructors reached
-from exported shapes that the library module's public interface exposes
-(33 §§4.1, 4.3). A `pub data T` without exported constructors contributes
-`T`; an exported constructor contributes its own public name. The consumer
-publishes these names when importing the module just as it would for a
-source import. A private type can still cross the boundary: the consumer
-can hold its values and pass them back without naming the type. The
-prelude is already available in the consumer and contributes no entries.
+For both tables, start from every constant and family in each export's
+checked type as declared, before unfolding it for shape admission. Follow
+46 §1.3's Reach rule from those roots, not from the export's body. A
+reference inside an index can contribute a root. Producer and consumer
+use the same reach rule. This reach for names does not change the reach
+from families in the type-shape digest (§3.1).
+
+The type table lists the reached non-prelude data types, constructors of
+reached data types, and type definitions that the library module exposes
+publicly (33 §§4.1, 4.3). A type definition is a transparent declaration
+whose checked type ends in a sort after its parameters. The producer
+excludes classes even when they have this form: a library class is not
+registered as a class in the consumer. A `pub data T` without exported
+constructors contributes `T`; an exported constructor contributes its own
+public name. The rule includes a reached parameterized type definition and
+one naming a whole function type, such as `Op = Int → Int` when an export
+is declared at `Op`. The definition and its parameters come from the
+re-admitted declaration, not from a second description in the companion.
+A private type can still cross the boundary without a public name.
+
+The producer reports every public type name it leaves out, including an
+unreached public data type or a class. It writes one line per omitted
+name and the reason to standard error and returns the omitted names in
+its build output. This does not fail the build or change standard output.
+It does not report constructors separately or report unselected functions.
+
+The field table lists each reached record, whether public or private. The
+consumer registers its ordered field names against the re-admitted record
+identity, using the same owner name as a build from source. A private
+record's fields remain accessible by name on its values; the table does
+not publish a name for the type itself. No layout or checked field type
+is supplied by this table; the field types come from the re-admitted
+record body.
+
+The consumer publishes the type table's names as for a source import and
+gives imported type definitions an empty effect row. Type and constructor
+names need no fixity. Diagnostics use the source names of constructors by
+re-admitted identity, even when a constructor is not exported. Those
+names do not introduce import bindings or change stable symbols or the
+consumer's package identity. The prelude is already available and
+contributes no entries to the type table.
 
 A declaration from a catalog module used by a library is the library's
 own declaration. Another library or the consumer using the same catalog
@@ -152,7 +194,7 @@ native name is not an independent export name. Compute it from these
 bytes in order:
 
 1. `enc("KenNativeLibraryExportName")`.
-2. `u64be(1)`, the name scheme version.
+2. `u64be(2)`, the name scheme version.
 3. `enc(library_abi_profile_id)`.
 4. The provider `package_identity` in chapter 46's canonical stable-symbol
    encoding (§2.2). The field is structured; do not encode its display
@@ -165,6 +207,8 @@ bytes in order:
 7. `u64be(n)` for the number of arguments, with `n ≥ 1`.
 8. `enc(t1)` through `enc(tn)` in parameter order.
 9. `enc(r)` for the result type.
+10. The 32 raw octets of the field-table digest (§2.1), with no length
+    prefix. Use the digest of the whole table for every export.
 
 Steps 7–9 use the type strings of §3.1; there is no separate shape string.
 The symbol is the ASCII prefix `ken_lib_v1_` followed by 64 lowercase hex
@@ -354,9 +398,10 @@ profile.
 
 For each library the build request supplies the companion and the expected
 `companion_hash`, obtained independently of the supplied files. It covers
-every other field, including the type table, the archive digest, and the
-saved-export digests. A pin of the provider's identity and meaning alone
-would admit a foreign archive under a companion written for it.
+every other field, including the type and field tables, the archive
+digest, and the saved-export digests. A pin of the provider's identity
+and meaning alone would admit a foreign archive under a companion written
+for it.
 
 A missing pin, companion, saved export, or archive, and any failed check
 below, refuse before linking; they do not cause source fallback or local
@@ -364,10 +409,10 @@ recompilation of the export. Apply the checks in this order:
 
 | Step | Check | Refusal class |
 |---|---|---|
-| 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require version 3 and `ken-library-static-v1`, refusing the older versions | Invalid companion/profile |
+| 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require version 4 and `ken-library-static-v1`, and refuse a field table whose symbols are not strictly ascending as in §2.2 (including duplicates) | Invalid companion/profile |
 | 2 | Compare `companion_hash` to the pin | Companion mismatch |
 | 3 | Read every listed export using 46 §1.3 and the digest from the companion, verify its root, and audit the reader's assumption report: an assumption of the consumer's own prelude is reported, any other is refused | Saved-export, root, or trust refusal |
-| 4 | Verify each export's shape from the re-admitted declaration (§4.1), recompute its type strings (§3.1) and compare them, and validate the type table | Unsupported export shape, shape mismatch, or invalid type table |
+| 4 | Verify each export's shape from the re-admitted declaration (§4.1), recompute its type strings (§3.1) and compare them, and validate the type and field tables | Unsupported export shape, shape mismatch, or invalid type or field table |
 | 5 | Recompute SHA-256 over the exact archive bytes to be linked and compare to the companion | Archive digest mismatch |
 | 6 | Check target and runtime-support ABI identities and the profile import set, recompute the derived export names, and validate the archive members and their Global and undefined symbol sets | ABI, export binding, or symbol-set refusal |
 
@@ -387,10 +432,24 @@ closure, not archive bytes or a decoded body view alone.
 
 At step 4, each public name in the type table must occur once and differ
 from every export's public name. Its symbol must identify a re-admitted
-non-prelude data family or constructor reached from an exported shape.
-The producer's interface determines which such names to publish (§2.3);
-checking reachability does not require the provider package. At step 6,
-use the checked type strings in the native-name derivation.
+non-prelude data type, constructor of a reached data type, or transparent
+type definition reached under §2.3. The producer determines interface
+visibility and excludes classes; the reader does not recover source class
+registrations from the saved exports. Checking reachability does not
+require the provider package.
+
+Also at step 4, refuse a field-table entry whose symbol is not reached, or
+whose re-admitted declaration does not have a transparent body that is a
+chain of dependent pairs (Σ) ending in the prelude's `RecordNil`. Refuse
+if the field count differs from the length of that chain or if a name
+occurs twice in the entry. These checks do not recover the original names,
+their order, or missing entries from checked terms.
+
+At step 6, derive the native names from the checked type strings and the
+whole field-table digest. If a structurally valid change to the table,
+including an omitted entry, leaves the recorded names unchanged, it fails
+the name check. If the recorded names are rederived for the changed table
+but the archive is unchanged, it fails the archive's Global symbol check.
 
 Keep admission provisional until all checks and applicable provenance
 and policy checks under 63 §3 succeed. The link uses the same archive
@@ -437,12 +496,27 @@ specified check, not an earlier malformed header or stale envelope digest.
 
 | Difference from the corresponding valid fixture | Required refusal |
 |---|---|
-| Supply a version-2 archive and companion, with that companion's pin | Step 1: invalid companion/profile |
+| Supply a version-3 archive and companion, with that companion's pin | Step 1: invalid companion/profile |
 | Keep L's true identities and saved exports, but supply another archive and a valid companion with that archive's digest, retaining C's original pin | Step 2: companion mismatch |
 | Supply another valid saved export for the same root, leaving the companion unchanged | Step 3: saved-export digest mismatch |
 | Change one archive byte, leaving the companion unchanged | Step 5: archive digest mismatch |
 | Supply an export that reaches a postulate of L, with the request pinning that companion | Step 3: trust refusal |
 | Supply an otherwise well-formed checked export of shape `Float → Int`, with the request pinning that companion | Step 4: unsupported export shape |
+
+For each field-table row below, keep the archive and saved exports fixed.
+Keep the preceding checks valid: recompute `companion_hash` and use that
+digest as the pin. Change the recorded native names only where stated.
+
+| Difference from the corresponding valid fixture | Required refusal |
+|---|---|
+| Exchange the two field names of `Point` | Step 6: native-name mismatch |
+| Rename the single field of `Meter` | Step 6: native-name mismatch |
+| Omit one record entry | Step 6: native-name mismatch |
+| Exchange the two field names of `Point` and rederive the recorded native names | Step 6: archive Global symbol mismatch |
+| Add one field name to an entry | Step 4: field count mismatch |
+| Use the same name twice in one entry, keeping the field count | Step 4: duplicate field name |
+| Use a saved symbol outside the reach of the exports' declared types | Step 4: unreached field-table symbol |
+| Use a reached symbol with no record body of the required form | Step 4: invalid record body |
 
 A resolvable native symbol is not an acceptance criterion. A conforming
 consumer reports the refusal before invoking the linker.
