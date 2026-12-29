@@ -1,7 +1,7 @@
 ---
 id: APP-KV-SERVICE-STARTS-FROM-A-LONG-LOG
 title: "kv_service cannot be restarted once its log has a thousand records, and it does not build natively"
-status: active
+status: merged
 owner: foundation
 size: M
 tier: T1
@@ -56,8 +56,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   time, with ascending and with shuffled keys. From 1,000 to 4,000 records the work
   grows by a factor of five at most: the octets that the table compares, and no part
   walks the whole log for each record or window. The handoff states the times.
-- **AC-2.** The parts land one by one: the load time of `json_fields_ok` (a quarter of
-  today's at most), the checksum, `recover` without the function that it passes on
+- **AC-2.** The parts land one by one: the load time of `json_fields_ok` (a quarter
+  of today's at most), the checksum, `recover` without the function that it passes on
   (AC-0: `evt_18s9rekn5ajp0`). The ordered table stays the store.
 - **AC-3.** The guarantees and their proofs, without a new `Axiom`. A log whose last
   record is cut off, and one with a wrong checksum, are treated as today.

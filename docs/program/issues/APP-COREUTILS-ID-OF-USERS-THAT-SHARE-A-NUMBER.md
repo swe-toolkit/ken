@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-ID-OF-USERS-THAT-SHARE-A-NUMBER
 title: "The page of id does not say that GNU prints other groups for users that share a number, and the test records Ken's answer as GNU's"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2
