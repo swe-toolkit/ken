@@ -18,9 +18,9 @@ use ken_elaborator::ElabEnv;
 use ken_kernel::Term;
 
 use seal2_support::{
-    assert_confined, boundary_minters, carrier_closure, closed_producers,
-    conservative_deep_producers, enumerate_producer_types, head_only_producers,
-    reaching_roots, result_type_produces, synthetic_facts, ALLOWED_SECTIONS,
+    assert_confined, boundary_minters, boundary_operations, carrier_closure, closed_producers,
+    conservative_deep_producers, enumerate_producer_types, head_only_producers, reaching_roots,
+    result_type_produces, synthetic_facts, Carrier, ALLOWED_SECTIONS,
 };
 
 #[cfg(feature = "catalog-unit-tests")]
@@ -121,6 +121,10 @@ fn closed_oracle_unfolds_a_transparent_alias_in_a_nonhead_position() {
 fn position_closure_holds_under_every_structural_former() {
     let env = seal2_support::landed_surface();
     let bs = carrier_former(&env, "BufferSpan");
+    let carrier = Carrier {
+        family: env.globals["BufferSpan"],
+        operations: &[],
+    };
     let filler = Term::Var(0); // a non-carrier leaf used to occupy sibling slots
     let b = |t: Term| Box::new(t);
 
@@ -145,7 +149,7 @@ fn position_closure_holds_under_every_structural_former() {
     ];
     for (label, ty) in carrier_positions {
         assert!(
-            result_type_produces(&env.env, &ty, env.globals["BufferSpan"]),
+            result_type_produces(&env.env, &ty, carrier),
             "carrier at position `{label}` must be detected"
         );
     }
@@ -156,8 +160,69 @@ fn position_closure_holds_under_every_structural_former() {
         b(Term::App(b(filler.clone()), b(filler))),
     );
     assert!(
-        !result_type_produces(&env.env, &no_carrier, env.globals["BufferSpan"]),
+        !result_type_produces(&env.env, &no_carrier, carrier),
         "a carrier-free result type must not be reported"
+    );
+}
+
+/// Durable invariant. SOURCE: `38 §1.7.1`, a span is the answer of a thaw.
+///
+/// MEASURED: a function whose type names a source operation that answers a
+/// `BufferSpan` is in the closed set, although `thaw` is the only producer without
+/// it. CLAIMED: only the listed operations of the host are exempt, not each answer.
+/// THE GAP: the operation is never performed; the oracle reads types.
+#[test]
+fn an_operation_of_the_source_that_answers_a_span_is_seen() {
+    let mut env = ElabEnv::empty().expect("prelude");
+    assert_eq!(
+        closed_producers(&env, "BufferSpan"),
+        boundary_minters(&env, "BufferSpan"),
+        "the prelude alone"
+    );
+    env.elaborate_file(
+        "data Take = TakeSpan Int\n\
+         fn take_answer (op : Take) : Type = match op { TakeSpan n |-> BufferSpan }\n\
+         fn relay (t : ITree Take take_answer Int) : ITree Take take_answer Int = t",
+    )
+    .expect("an operation that answers a span elaborates");
+    assert!(
+        closed_producers(&env, "BufferSpan").contains("relay"),
+        "a public operation that answers a span must be reported"
+    );
+}
+
+/// Durable invariant. SOURCE: `38 §1.7.1`, only `thaw` performs the operation.
+///
+/// MEASURED: with a name in the source environment for the operation of `thaw`, and
+/// no other change, functions that perform operations are in the closed set; so is a
+/// type with that operation written out. CLAIMED: the exemption holds only while the
+/// operation is hidden. THE GAP: a public function that answered the operation itself
+/// as a value would not be seen, because its type names only the operation's family.
+#[test]
+fn the_operation_of_thaw_is_exempt_only_while_it_is_hidden() {
+    let mut env = ElabEnv::empty().expect("prelude");
+    let operations = boundary_operations(&env, "BufferSpan");
+    let [thaw] = operations[..] else {
+        panic!("one hidden operation answers a span: {operations:?}");
+    };
+    let written_out = Term::App(
+        Box::new(Term::Var(0)),
+        Box::new(Term::Constructor {
+            id: thaw,
+            level_args: Vec::new(),
+        }),
+    );
+    let carrier = Carrier {
+        family: env.globals["BufferSpan"],
+        operations: &operations,
+    };
+    assert!(result_type_produces(&env.env, &written_out, carrier));
+
+    assert!(!closed_producers(&env, "BufferSpan").contains("freeze"));
+    env.globals.insert("NamedThaw".to_string(), thaw);
+    assert!(
+        closed_producers(&env, "BufferSpan").contains("freeze"),
+        "an operation that source can name is not exempt"
     );
 }
 

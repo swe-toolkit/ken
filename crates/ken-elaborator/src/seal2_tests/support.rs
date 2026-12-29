@@ -79,8 +79,8 @@ use ken_elaborator::{
 use ken_kernel::{infer, whnf, Context, Decl, GlobalEnv, GlobalId, Term};
 
 /// The checked transfer-boundary minters of each sealed carrier: prelude
-/// procedures whose result reaches the carrier directly, built only by a
-/// hidden prelude decoder of a checked host response. Allowed inventory:
+/// procedures whose result reaches the carrier directly, as the checked answer
+/// of one of the [`boundary_operations`]. Allowed inventory:
 /// any other producer is a live finding. Minters that wrap the carrier in a
 /// data type (readAt's ReadProgress) are not seen by `occurs` and are not
 /// listed.
@@ -105,6 +105,33 @@ pub fn boundary_minters(env: &ElabEnv, carrier: &str) -> BTreeSet<String> {
         );
     }
     names.iter().map(|name| name.to_string()).collect()
+}
+
+/// A sealed carrier: its family, and the operations of the host whose answer may
+/// hold it without making every function that performs operations a producer.
+#[derive(Clone, Copy)]
+pub struct Carrier<'a> {
+    pub family: GlobalId,
+    pub operations: &'a [GlobalId],
+}
+
+/// The operations that answer a value of `carrier`, by identity. Allowed
+/// inventory. `HostIO a r` names the answers of all operations, but a tree of that
+/// type yields only an `r`; an answer goes to whoever performs the operation.
+/// Source cannot build an operation that it cannot name, so what gives such an
+/// answer away are the prelude's [`boundary_minters`]. An operation that source can
+/// name does not count: anyone could perform it.
+pub fn boundary_operations(env: &ElabEnv, carrier: &str) -> Vec<GlobalId> {
+    let operations = match carrier {
+        "BufferSpan" => vec![env.prelude_env.private_buffer_thaw_id],
+        "TransferCount" => Vec::new(),
+        _ => panic!("`{carrier}` is not a sealed carrier"),
+    };
+    let named: BTreeSet<_> = env.globals.values().collect();
+    operations
+        .into_iter()
+        .filter(|operation| !named.contains(operation))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -276,7 +303,7 @@ pub fn type_of_global(env: &GlobalEnv, name: &str, id: GlobalId) -> Term {
 ///     body is context-independent. Bounded, and it still closes the
 ///     `Option BufferSpanAlias` blind spot the conservative `mentions()` fixture
 ///     leaves open.
-pub fn result_type_produces(env: &GlobalEnv, ty: &Term, carrier: GlobalId) -> bool {
+pub fn result_type_produces(env: &GlobalEnv, ty: &Term, carrier: Carrier<'_>) -> bool {
     let mut ctx = Context::new();
     let mut current = ty.clone();
     let result = loop {
@@ -326,17 +353,18 @@ pub fn result_type_produces(env: &GlobalEnv, ty: &Term, carrier: GlobalId) -> bo
 fn occurs(
     env: &GlobalEnv,
     t: &Term,
-    carrier: GlobalId,
+    carrier: Carrier<'_>,
     scanned: &mut std::collections::HashSet<GlobalId>,
 ) -> bool {
     match t {
-        // Carrier leaves — the inductive former is the carrier; a constructor of
-        // the carrier is also a hit.
-        Term::IndFormer { id, .. } | Term::Constructor { id, .. } => *id == carrier,
+        Term::IndFormer { id, .. } => *id == carrier.family,
+        // With one of the carrier's operations written out, a type can compute to
+        // that operation's answer.
+        Term::Constructor { id, .. } => carrier.operations.contains(id),
         // A const may BE the carrier name, or a transparent alias whose body
         // reaches it — unfold once and descend.
         Term::Const { id, .. } => {
-            if *id == carrier {
+            if *id == carrier.family {
                 return true;
             }
             if let Some((_level_params, body)) = env.transparent_body(*id) {
@@ -385,7 +413,10 @@ fn occurs(
                 || occurs(env, c, carrier, scanned)
                 || occurs(env, d, carrier, scanned)
         }
+        // The arm for one of the carrier's operations is the answer of that
+        // operation. Every other arm is walked.
         Term::Elim {
+            fam,
             params,
             motive,
             methods,
@@ -393,9 +424,18 @@ fn occurs(
             scrut,
             ..
         } => {
+            let constructors = env.inductive(*fam).map_or(&[][..], |ind| &ind.constructors);
+            let answers = |arm: usize| {
+                constructors
+                    .get(arm)
+                    .is_some_and(|c| carrier.operations.contains(&c.id))
+            };
             params.iter().any(|p| occurs(env, p, carrier, scanned))
                 || occurs(env, motive, carrier, scanned)
-                || methods.iter().any(|m| occurs(env, m, carrier, scanned))
+                || methods
+                    .iter()
+                    .enumerate()
+                    .any(|(arm, m)| !answers(arm) && occurs(env, m, carrier, scanned))
                 || indices.iter().any(|i| occurs(env, i, carrier, scanned))
                 || occurs(env, scrut, carrier, scanned)
         }
@@ -422,7 +462,10 @@ fn occurs(
 /// [`result_type_produces`]). One derivation, applied per carrier — adding a
 /// third sealed carrier is a one-line call, no walker copy (AC-1).
 pub fn closed_producers(env: &ElabEnv, carrier_name: &str) -> BTreeSet<String> {
-    let carrier = env.globals[carrier_name];
+    let carrier = Carrier {
+        family: env.globals[carrier_name],
+        operations: &boundary_operations(env, carrier_name),
+    };
     enumerate_producer_types(env)
         .into_iter()
         .filter(|p| result_type_produces(&env.env, &p.ty, carrier))
