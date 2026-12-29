@@ -3,7 +3,8 @@ program capabilities FS ANone, RootExecution Allow
 -- Asks for one account for every two arguments, how it is asked for and by what,
 -- and writes one line for each answer when all of them are there: `user` with the
 -- name and two numbers, `group` with the name and the number, `groups` with the
--- numbers, `none`, or `error` with the error. `zero` before the way puts a zero
+-- numbers, `count` with how many groups there are and the last one, `none`, or
+-- `error` with the error. `zero` before the way puts a zero
 -- octet and an `x` behind the name. `fixed`, as the first argument, asks for what
 -- stands in the program text and for nothing else.
 import Capability.Console.Text (write)
@@ -34,6 +35,7 @@ const Numbers : Type = Result IOError (Option (List Int))
 
 data Answer =
   OfUser (Result IOError (Option UserAccount))
+  | OfCount (Result IOError (Option (List Int)))
   | OfGroup (Result IOError (Option GroupAccount))
   | OfNumbers (Result IOError (Option (List Int)))
 
@@ -86,6 +88,12 @@ fn numbers_text (numbers : List Int) : Bytes =
     Cons number rest ↦ bytes_concat (decimal number) (numbers_text rest)
   }
 
+fn count_text (numbers : List Int) (so_far : Int) (last : Int) : Bytes =
+  match numbers {
+    Nil ↦ bytes_concat (decimal so_far) (decimal last);
+    Cons number rest ↦ count_text rest (add_int so_far (1 : Int)) number
+  }
+
 fn user_text (user : UserAccount) : Bytes =
   bytes_concat
     (bytes_concat (t "user ") (user_name user))
@@ -112,6 +120,15 @@ fn answer_text (answer : Answer) : Bytes =
           match found {
             None ↦ t "none";
             Some group ↦ group_text group
+          }
+      };
+    OfCount given ↦
+      match given {
+        Err error ↦ error_text error;
+        Ok found ↦
+          match found {
+            None ↦ t "none";
+            Some numbers ↦ bytes_concat (t "count") (count_text numbers (0 : Int) (0 : Int))
           }
       };
     OfNumbers given ↦
@@ -179,7 +196,14 @@ proc ask (way : Bytes) (what : Bytes) : HostIO ANone Answer visits [System] =
                     Numbers
                     Answer
                     (user_groups ANone what)
-                    (λgiven. host_pure ANone Answer (OfNumbers given))
+                    (λgiven.
+                      host_pure
+                        ANone
+                        Answer
+                        (match is way "count" {
+                          True ↦ OfCount given;
+                          False ↦ OfNumbers given
+                        }))
               }
           }
       }
