@@ -1,0 +1,915 @@
+# What GNU mktemp 9.7 gave with LC_ALL=C and TMPDIR=t. Each command ran in a new folder with
+# this tree, eight times.
+# Below a command: a variable that is set or unset, the umask if it is not 022, what the
+# folder has besides, and `full` if standard output is /dev/full; the lines on stdout and,
+# after `!`, on stderr; the new entry with its kind, its mode and its name; and the exit
+# code if it is not 0.
+# `#` stands for an octet that was not the same in the eight runs, always a letter or a
+# digit. `\s` is a space, `\n` a line break, and `{x*3}` stands for xxx.
+# `given fault CALL NUMBER`: the system call CALL fails with this error number each time.
++ dir d
++ dir t
++ dir closed
++ file f q
++ link ld d
++ link dang no
++ dir it's
+== forms
+$
+out t/tmp.##########
+made f 600 t/tmp.##########
+$ -d
+out t/tmp.##########
+made d 700 t/tmp.##########
+$ aXXX
+out a###
+made f 600 a###
+$ XXX
+out ###
+made f 600 ###
+$ XXXXXXXX
+out ########
+made f 600 ########
+$ aXXXb
+out a###b
+made f 600 a###b
+$ xXXXx
+out x###x
+made f 600 x###x
+$ aXXXbXXXXc
+out aXXXb####c
+made f 600 aXXXb####c
+$ --suffix=.c aXXXX
+out a####.c
+made f 600 a####.c
+$ --suffix .c aXXXX
+out a####.c
+made f 600 a####.c
+$ --suffix=
+out t/tmp.##########
+made f 600 t/tmp.##########
+$ --suffix=XX
+out t/tmp.##########XX
+made f 600 t/tmp.##########XX
+$ --suffix=.c
+out t/tmp.##########.c
+made f 600 t/tmp.##########.c
+$ --suffix=XXX aXXX
+out a###XXX
+made f 600 a###XXX
+$ --suffix=.a --suffix=.b aXXX
+out a###.b
+made f 600 a###.b
+$ --suffix aXXXX
+out t/tmp.##########aXXXX
+made f 600 t/tmp.##########aXXXX
+$ d/aXXXX
+out d/a####
+made f 600 d/a####
+$ -d d/aXXXX
+out d/a####
+made d 700 d/a####
+$ ./aXXXX
+out ./a####
+made f 600 a####
+$ d//aXXXX
+out d//a####
+made f 600 d/a####
+$ d/./aXXXX
+out d/./a####
+made f 600 d/a####
+$ ld/aXXXX
+out ld/a####
+made f 600 d/a####
+$ -- aXXXX
+out a####
+made f 600 a####
+$ -- -aXXXX
+out -a####
+made f 600 -a####
+$ --
+out t/tmp.##########
+made f 600 t/tmp.##########
+$ n\nlXXXX
+out n
+out l####
+made f 600 n\nl####
+$ a\sb.XXX
+out a b.###
+made f 600 a\sb.###
+$ \xc3\xa9XXX
+out \xc3\xa9###
+made f 600 \xc3\xa9###
+$ it's/XXX
+out it's/###
+made f 600 it's/###
+$ aXXXX\xc3\xa9XXX
+out aXXXX\xc3\xa9###
+made f 600 aXXXX\xc3\xa9###
+$ -u aXXXX
+out a####
+$ -u none/aXXXX
+out none/a####
+$ -ud aXXXX
+out a####
+$ -du aXXXX
+out a####
+$ -u ld/aXXXX
+out ld/a####
+$ -u dang/aXXXX
+out dang/a####
+$ -uq none/aXXX
+out none/a###
+$ -u /nope/aXXXX
+out /nope/a####
+$ -u ../aXXXX
+out ../a####
+$ --suffix=X -u
+out t/tmp.##########X
+$ --dry-run --quiet --directory aXXXX
+out a####
+$ aXXX
+given file aa 1
+given file ab 2
+out a###
+made f 600 a###
+== directories
+$ -p d
+out d/tmp.##########
+made f 600 d/tmp.##########
+$ -p d aXXXX
+out d/a####
+made f 600 d/a####
+$ -pd aXXXX
+out d/a####
+made f 600 d/a####
+$ -dp d
+out d/tmp.##########
+made d 700 d/tmp.##########
+$ -d -p d
+out d/tmp.##########
+made d 700 d/tmp.##########
+$ -p d/ aXXXX
+out d/a####
+made f 600 d/a####
+$ -p d// aXXXX
+out d/a####
+made f 600 d/a####
+$ -p d ./aXXXX
+out d/./a####
+made f 600 d/a####
+$ -p . aXXXX
+out ./a####
+made f 600 a####
+$ -p ld
+out ld/tmp.##########
+made f 600 d/tmp.##########
+$ -d -p ld/
+out ld/tmp.##########
+made d 700 d/tmp.##########
+$ -p it's aXXX
+out it's/a###
+made f 600 it's/a###
+$ --tmpdir=d aXXXX
+out d/a####
+made f 600 d/a####
+$ --tmpdir aXXXX
+out t/a####
+made f 600 t/a####
+$ --tmpdir
+out t/tmp.##########
+made f 600 t/tmp.##########
+$ --tmpdir= aXXXX
+out t/a####
+made f 600 t/a####
+$ -p "" aXXXX
+out t/a####
+made f 600 t/a####
+$ -p t -p d aXXXX
+out d/a####
+made f 600 d/a####
+$ -p d --tmpdir aXXXX
+out t/a####
+made f 600 t/a####
+$ --tmpdir=d --tmpdir aXXXX
+out t/a####
+made f 600 t/a####
+$ --tmpdir -p d aXXXX
+out d/a####
+made f 600 d/a####
+$ -p d aXXXX --tmpdir=t
+out t/a####
+made f 600 t/a####
+$ -p d --suffix=.c aXXX
+out d/a###.c
+made f 600 d/a###.c
+$ -t
+out t/tmp.##########
+made f 600 t/tmp.##########
+$ -t aXXXX
+out t/a####
+made f 600 t/a####
+$ -t -t aXXX
+out t/a###
+made f 600 t/a###
+$ -p d -t
+out t/tmp.##########
+made f 600 t/tmp.##########
+$ -p d -t aXXXX
+out t/a####
+made f 600 t/a####
+$ -t -p none aXXXX
+out t/a####
+made f 600 t/a####
+$ -t --suffix=.c
+out t/tmp.##########.c
+made f 600 t/tmp.##########.c
+$ -p d x/aXXXX
+! mktemp: failed to create file via template 'd/x/aXXXX': No such file or directory
+exit 1
+$ -p d /aXXXX
+! mktemp: invalid template, '/aXXXX'; with --tmpdir, it may not be absolute
+exit 1
+$ -t x/aXXXX
+! mktemp: invalid template, 'x/aXXXX', contains directory separator
+exit 1
+$ -t /aXXXX
+! mktemp: invalid template, '/aXXXX', contains directory separator
+exit 1
+$ -p none
+! mktemp: failed to create file via template 'none/tmp.XXXXXXXXXX': No such file or directory
+exit 1
+$ -p none --suffix=.c
+! mktemp: failed to create file via template 'none/tmp.XXXXXXXXXX.c': No such file or directory
+exit 1
+$ -p f
+! mktemp: failed to create file via template 'f/tmp.XXXXXXXXXX': Not a directory
+exit 1
+$ -p d\s aXXXX
+! mktemp: failed to create file via template 'd /aXXXX': No such file or directory
+exit 1
+$ -p=d aXXXX
+! mktemp: failed to create file via template '=d/aXXXX': No such file or directory
+exit 1
+$ -p d//e/// aXXXX
+! mktemp: failed to create file via template 'd//e/aXXXX': No such file or directory
+exit 1
+$ --tmpdir d
+! mktemp: too few X's in template 'd'
+exit 1
+$ -u -p / aXXXX
+out /a####
+$ -u -p // aXXXX
+out //a####
+$ -u -p /// aXXXX
+out ///a####
+$ -u -p /tmp// aXXXX
+out /tmp/a####
+$ -u
+unset TMPDIR
+out /tmp/tmp.##########
+$ -u
+env TMPDIR ""
+out /tmp/tmp.##########
+$ -u -t aXXXX
+unset TMPDIR
+out /tmp/a####
+$ -u -p "" aXXXX
+env TMPDIR ""
+out /tmp/a####
+$ -p d -t aXXXX
+unset TMPDIR
+out d/a####
+made f 600 d/a####
+$ -p d -t aXXXX
+env TMPDIR ""
+out d/a####
+made f 600 d/a####
+$ -p d aXXXX
+unset TMPDIR
+out d/a####
+made f 600 d/a####
+$ aXXXX
+unset TMPDIR
+out a####
+made f 600 a####
+$
+env TMPDIR none
+! mktemp: failed to create file via template 'none/tmp.XXXXXXXXXX': No such file or directory
+exit 1
+$
+env TMPDIR d/
+out d/tmp.##########
+made f 600 d/tmp.##########
+$ -p t
+env TMPDIR d
+out t/tmp.##########
+made f 600 t/tmp.##########
+$ -t aXXX
+env TMPDIR ld//
+out ld/a###
+made f 600 d/a###
+== refusals
+$ aXX
+! mktemp: too few X's in template 'aXX'
+exit 1
+$ a
+! mktemp: too few X's in template 'a'
+exit 1
+$ a/b
+! mktemp: too few X's in template 'a/b'
+exit 1
+$ ""
+! mktemp: too few X's in template ''
+exit 1
+$ -
+! mktemp: too few X's in template '-'
+exit 1
+$ -p d ""
+! mktemp: too few X's in template ''
+exit 1
+$ aXXXXbX
+! mktemp: too few X's in template 'aXXXXbX'
+exit 1
+$ XX
+! mktemp: too few X's in template 'XX'
+exit 1
+$ ../XX/aXX
+! mktemp: too few X's in template '../XX/aXX'
+exit 1
+$ dXXXX/aXX
+! mktemp: too few X's in template 'dXXXX/aXX'
+exit 1
+$ dXXXX/aX
+! mktemp: too few X's in template 'dXXXX/aX'
+exit 1
+$ Xa/b
+! mktemp: invalid suffix 'a/b', contains directory separator
+exit 1
+$ --suffix=.c aXXXXb
+! mktemp: with --suffix, template 'aXXXXb' must end in X
+exit 1
+$ --suffix=.c a
+! mktemp: with --suffix, template 'a' must end in X
+exit 1
+$ --suffix=.c ""
+! mktemp: with --suffix, template '' must end in X
+exit 1
+$ --suffix= aXXXb
+! mktemp: with --suffix, template 'aXXXb' must end in X
+exit 1
+$ --suffix=x/y aXXXX
+! mktemp: invalid suffix 'x/y', contains directory separator
+exit 1
+$ --suffix=/ aXXXX
+! mktemp: invalid suffix '/', contains directory separator
+exit 1
+$ --suffix=/c aXX
+! mktemp: invalid suffix '/c', contains directory separator
+exit 1
+$ --suffix=/c aXXb
+! mktemp: with --suffix, template 'aXXb' must end in X
+exit 1
+$ --suffix=X aXX
+! mktemp: too few X's in template 'aXX'
+exit 1
+$ --suffix=.c dXXXX/aX
+! mktemp: too few X's in template 'dXXXX/aX'
+exit 1
+$ -t --suffix=/x
+! mktemp: invalid suffix '/x', contains directory separator
+exit 1
+$ aXXXb/c
+! mktemp: invalid suffix 'b/c', contains directory separator
+exit 1
+$ aXXXb/c/d
+! mktemp: invalid suffix 'b/c/d', contains directory separator
+exit 1
+$ dXXXX/a
+! mktemp: invalid suffix '/a', contains directory separator
+exit 1
+$ aXXXX/
+! mktemp: invalid suffix '/', contains directory separator
+exit 1
+$ -d aXXXX/
+! mktemp: invalid suffix '/', contains directory separator
+exit 1
+$ -p d aXXX/b
+! mktemp: invalid suffix '/b', contains directory separator
+exit 1
+$ -t aXX/b
+! mktemp: invalid suffix '/b', contains directory separator
+exit 1
+$ -t x/aXX
+! mktemp: too few X's in template 'x/aXX'
+exit 1
+$ -p d /aXX
+! mktemp: too few X's in template '/aXX'
+exit 1
+$ -dq aXX
+! mktemp: too few X's in template 'aXX'
+exit 1
+$ -q --suffix=/ aXXX
+! mktemp: invalid suffix '/', contains directory separator
+exit 1
+$ -q -t x/aXXX
+! mktemp: invalid template, 'x/aXXX', contains directory separator
+exit 1
+$ n\nl
+! mktemp: too few X's in template 'n\\nl'
+exit 1
+$ it'sXX
+! mktemp: too few X's in template 'it\\'sXX'
+exit 1
+$ -t --suffix=.c x/aXXX
+! mktemp: invalid template, 'x/aXXX.c', contains directory separator
+exit 1
+$ -p d --suffix=.c /aXXX
+! mktemp: invalid template, '/aXXX.c'; with --tmpdir, it may not be absolute
+exit 1
+$ -t --suffix=b/ x/aXXX
+! mktemp: invalid template, 'x/aXXXb/', contains directory separator
+exit 1
+$ none/aXXXX
+! mktemp: failed to create file via template 'none/aXXXX': No such file or directory
+exit 1
+$ f/aXXXX
+! mktemp: failed to create file via template 'f/aXXXX': Not a directory
+exit 1
+$ dang/aXXXX
+! mktemp: failed to create file via template 'dang/aXXXX': No such file or directory
+exit 1
+$ dXXX/aXXXX
+! mktemp: failed to create file via template 'dXXX/aXXXX': No such file or directory
+exit 1
+$ XXXX/XXXX
+! mktemp: failed to create file via template 'XXXX/XXXX': No such file or directory
+exit 1
+$ -d none/aXXXX
+! mktemp: failed to create directory via template 'none/aXXXX': No such file or directory
+exit 1
+$ -q none/aXXXX
+exit 1
+$ -qq none/aXXX
+exit 1
+$ -qd f/aXXX
+exit 1
+$ --suffix=.c none/aXXX
+! mktemp: failed to create file via template 'none/aXXX.c': No such file or directory
+exit 1
+$ -u f/aXXXX
+! mktemp: failed to create file via template 'f/aXXXX': Not a directory
+exit 1
+$ -uq f/aXXX
+exit 1
+$ -ud f/aXXX
+! mktemp: failed to create directory via template 'f/aXXX': Not a directory
+exit 1
+$ no'ne/XXX
+! mktemp: failed to create file via template 'no\\'ne/XXX': No such file or directory
+exit 1
+$ no\s"d"/XXX
+! mktemp: failed to create file via template 'no "d"/XXX': No such file or directory
+exit 1
+$ \xc3\xa9/XXX
+! mktemp: failed to create file via template '\\303\\251/XXX': No such file or directory
+exit 1
+$ {a*252}XXX
+out {a*252}###
+made f 600 {a*252}###
+$ {a*253}XXX
+! mktemp: failed to create file via template 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaXXX': File name too long
+exit 1
+$ -d {a*253}XXX
+! mktemp: failed to create directory via template 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaXXX': File name too long
+exit 1
+$ -u {a*252}XXX
+out {a*252}###
+$ -u {a*253}XXX
+! mktemp: failed to create file via template 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaXXX': File name too long
+exit 1
+$ {a*249}XXXbbb
+out {a*249}###bbb
+made f 600 {a*249}###bbb
+$ {a*250}XXXbbb
+! mktemp: failed to create file via template 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaXXXbbb': File name too long
+exit 1
+$ closed/aXXXX
+given chmod 555 closed
+! mktemp: failed to create file via template 'closed/aXXXX': Permission denied
+exit 1
+$ -d closed/aXXXX
+given chmod 555 closed
+! mktemp: failed to create directory via template 'closed/aXXXX': Permission denied
+exit 1
+$ -q closed/aXXXX
+given chmod 555 closed
+exit 1
+$ -u closed/aXXXX
+given chmod 555 closed
+out closed/a####
+$ -u closed/aXXXX
+given chmod 0 closed
+! mktemp: failed to create file via template 'closed/aXXXX': Permission denied
+exit 1
+$ closed/aXXXX
+given chmod 0 closed
+! mktemp: failed to create file via template 'closed/aXXXX': Permission denied
+exit 1
+== slashes
+$ aXXXb/
+! mktemp: failed to create file via template 'aXXXb/': Is a directory
+exit 1
+$ -d aXXXb/
+out a###b/
+made d 700 a###b
+$ -u aXXXb/
+out a###b/
+$ -q aXXXb/
+exit 1
+$ -d aXXXb//
+out a###b//
+made d 700 a###b
+$ -d aXXXb/c/
+! mktemp: invalid suffix 'b/c/', contains directory separator
+exit 1
+$ -d aXXXb//c
+! mktemp: invalid suffix 'b//c', contains directory separator
+exit 1
+$ -d aXXX//
+! mktemp: invalid suffix '//', contains directory separator
+exit 1
+$ -d aXXXb/.
+! mktemp: invalid suffix 'b/.', contains directory separator
+exit 1
+$ --suffix=b/ aXXX
+! mktemp: failed to create file via template 'aXXXb/': Is a directory
+exit 1
+$ -d --suffix=b/ aXXX
+out a###b/
+made d 700 a###b
+$ -d --suffix=b// aXXX
+out a###b//
+made d 700 a###b
+$ -d --suffix=/b/ aXXX
+! mktemp: invalid suffix '/b/', contains directory separator
+exit 1
+$ -d --suffix=// aXXX
+! mktemp: invalid suffix '//', contains directory separator
+exit 1
+$ -d --suffix=b/. aXXX
+! mktemp: invalid suffix 'b/.', contains directory separator
+exit 1
+$ -d --suffix=b/
+out t/tmp.##########b/
+made d 700 t/tmp.##########b
+$ --suffix aXXX/
+! mktemp: failed to create file via template 't/tmp.XXXXXXXXXXaXXX/': Is a directory
+exit 1
+$ -t aXXXb/
+! mktemp: failed to create file via template 't/aXXXb/': Is a directory
+exit 1
+$ -d -t aXXXb/
+out t/a###b/
+made d 700 t/a###b
+$ -d -t aXXXb//
+out t/a###b//
+made d 700 t/a###b
+$ -t x/aXXXb/
+! mktemp: invalid template, 'x/aXXXb/', contains directory separator
+exit 1
+$ -d -t ./aXXXb/
+! mktemp: invalid template, './aXXXb/', contains directory separator
+exit 1
+$ -d -p d aXXXb/
+out d/a###b/
+made d 700 d/a###b
+$ -d none/aXXXb/
+! mktemp: failed to create directory via template 'none/aXXXb/': No such file or directory
+exit 1
+$ none/aXXXb/
+! mktemp: failed to create file via template 'none/aXXXb/': No such file or directory
+exit 1
+$ f/aXXXb/
+! mktemp: failed to create file via template 'f/aXXXb/': Not a directory
+exit 1
+$ dang/aXXXb/
+! mktemp: failed to create file via template 'dang/aXXXb/': No such file or directory
+exit 1
+$ ld/aXXXb/
+! mktemp: failed to create file via template 'ld/aXXXb/': Is a directory
+exit 1
+$ ./aXXXb/
+! mktemp: failed to create file via template './aXXXb/': Is a directory
+exit 1
+$ d//aXXXb//
+! mktemp: failed to create file via template 'd//aXXXb//': Is a directory
+exit 1
+$ {a*253}XXXb/
+! mktemp: failed to create file via template 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaXXXb/': Is a directory
+exit 1
+$ -u f/aXXXb/
+! mktemp: failed to create file via template 'f/aXXXb/': Not a directory
+exit 1
+$ -d aXXXb/
+full
+! mktemp: write error: No space left on device
+exit 1
+$ closed/aXXXb/
+given chmod 555 closed
+! mktemp: failed to create file via template 'closed/aXXXb/': Is a directory
+exit 1
+$ closed/aXXXb/
+given chmod 0 closed
+! mktemp: failed to create file via template 'closed/aXXXb/': Permission denied
+exit 1
+$ -d closed/aXXXb/
+given chmod 555 closed
+! mktemp: failed to create directory via template 'closed/aXXXb/': Permission denied
+exit 1
+== options
+$ aXXXX bXXXX
+! mktemp: too many templates
+! Try 'mktemp --help' for more information.
+exit 1
+$ a b
+! mktemp: too many templates
+! Try 'mktemp --help' for more information.
+exit 1
+$ -q a b
+! mktemp: too many templates
+! Try 'mktemp --help' for more information.
+exit 1
+$ -- -XXX -d
+! mktemp: too many templates
+! Try 'mktemp --help' for more information.
+exit 1
+$ -x
+! mktemp: invalid option -- 'x'
+! Try 'mktemp --help' for more information.
+exit 1
+$ -h
+! mktemp: invalid option -- 'h'
+! Try 'mktemp --help' for more information.
+exit 1
+$ -dx
+! mktemp: invalid option -- 'x'
+! Try 'mktemp --help' for more information.
+exit 1
+$ -xq
+! mktemp: invalid option -- 'x'
+! Try 'mktemp --help' for more information.
+exit 1
+$ -d- aXXXX
+! mktemp: invalid option -- '-'
+! Try 'mktemp --help' for more information.
+exit 1
+$ -x a b
+! mktemp: invalid option -- 'x'
+! Try 'mktemp --help' for more information.
+exit 1
+$ a b -x
+! mktemp: invalid option -- 'x'
+! Try 'mktemp --help' for more information.
+exit 1
+$ -q -x
+! mktemp: invalid option -- 'x'
+! Try 'mktemp --help' for more information.
+exit 1
+$ -x -V
+! mktemp: invalid option -- 'x'
+! Try 'mktemp --help' for more information.
+exit 1
+$ -\xc3
+! mktemp: invalid option -- '\xc3'
+! Try 'mktemp --help' for more information.
+exit 1
+$ --nope
+! mktemp: unrecognized option '--nope'
+! Try 'mktemp --help' for more information.
+exit 1
+$ --no
+! mktemp: unrecognized option '--no'
+! Try 'mktemp --help' for more information.
+exit 1
+$ ---
+! mktemp: unrecognized option '---'
+! Try 'mktemp --help' for more information.
+exit 1
+$ --it's
+! mktemp: unrecognized option '--it's'
+! Try 'mktemp --help' for more information.
+exit 1
+$ -p
+! mktemp: option requires an argument -- 'p'
+! Try 'mktemp --help' for more information.
+exit 1
+$ -dp
+! mktemp: option requires an argument -- 'p'
+! Try 'mktemp --help' for more information.
+exit 1
+$ --suffix
+! mktemp: option '--suffix' requires an argument
+! Try 'mktemp --help' for more information.
+exit 1
+$ --=x
+! mktemp: option '--=x' is ambiguous; possibilities: '--directory' '--quiet' '--dry-run' '--suffix' '--tmpdir' '--help' '--version'
+! Try 'mktemp --help' for more information.
+exit 1
+$ --d
+! mktemp: option '--d' is ambiguous; possibilities: '--directory' '--dry-run'
+! Try 'mktemp --help' for more information.
+exit 1
+$ --di
+out t/tmp.##########
+made d 700 t/tmp.##########
+$ --dir aXXXX
+out a####
+made d 700 a####
+$ --dr aXXXX
+out a####
+$ --s=.c aXXXX
+out a####.c
+made f 600 a####.c
+$ --s .c aXXXX
+out a####.c
+made f 600 a####.c
+$ --q none/aXXXX
+exit 1
+$ --t=d
+out d/tmp.##########
+made f 600 d/tmp.##########
+$ --t aXXXX
+out t/a####
+made f 600 t/a####
+$ --directory=x
+! mktemp: option '--directory' doesn't allow an argument
+! Try 'mktemp --help' for more information.
+exit 1
+$ --dry-run=1
+! mktemp: option '--dry-run' doesn't allow an argument
+! Try 'mktemp --help' for more information.
+exit 1
+$ --quiet=1
+! mktemp: option '--quiet' doesn't allow an argument
+! Try 'mktemp --help' for more information.
+exit 1
+$ --q=1
+! mktemp: option '--quiet' doesn't allow an argument
+! Try 'mktemp --help' for more information.
+exit 1
+$ --help=x
+! mktemp: option '--help' doesn't allow an argument
+! Try 'mktemp --help' for more information.
+exit 1
+$ --version=x
+! mktemp: option '--version' doesn't allow an argument
+! Try 'mktemp --help' for more information.
+exit 1
+$ --v=
+! mktemp: option '--version' doesn't allow an argument
+! Try 'mktemp --help' for more information.
+exit 1
+$ aXXXX -d
+out a####
+made d 700 a####
+$ aXXXX --suffix=.c
+out a####.c
+made f 600 a####.c
+$ aXXXX -p d
+out d/a####
+made f 600 d/a####
+$ aXXXX -d
+env POSIXLY_CORRECT 1
+! mktemp: too many templates
+! Try 'mktemp --help' for more information.
+exit 1
+$ -d aXXXX
+env POSIXLY_CORRECT 1
+out a####
+made d 700 a####
+$ aXXXX -d
+env POSIXLY_CORRECT ""
+! mktemp: too many templates
+! Try 'mktemp --help' for more information.
+exit 1
+$ -- aXXXX
+env POSIXLY_CORRECT 1
+out a####
+made f 600 a####
+== umask
+$ aXXXX
+umask 0
+out a####
+made f 600 a####
+$ -d aXXXX
+umask 0
+out a####
+made d 700 a####
+$ aXXXX
+umask 77
+out a####
+made f 600 a####
+$ -d aXXXX
+umask 77
+out a####
+made d 700 a####
+$ aXXXX
+umask 277
+out a####
+made f 400 a####
+$ -d aXXXX
+umask 277
+out a####
+made d 500 a####
+$ aXXXX
+umask 377
+out a####
+made f 400 a####
+$ -d aXXXX
+umask 377
+out a####
+made d 400 a####
+$ aXXXX
+umask 400
+out a####
+made f 200 a####
+$ -d aXXXX
+umask 400
+out a####
+made d 300 a####
+$ aXXXX
+umask 777
+out a####
+made f 0 a####
+$ -d aXXXX
+umask 777
+out a####
+made d 0 a####
+== output
+$ aXXXX
+full
+! mktemp: write error: No space left on device
+exit 1
+$ -d aXXXX
+full
+! mktemp: write error: No space left on device
+exit 1
+$
+full
+! mktemp: write error: No space left on device
+exit 1
+$ -d
+full
+! mktemp: write error: No space left on device
+exit 1
+$ -u aXXXX
+full
+! mktemp: write error: No space left on device
+exit 1
+$ -q aXXXX
+full
+exit 1
+$ -qd aXXXX
+full
+exit 1
+$ -q -u aXXXX
+full
+! mktemp: write error: No space left on device
+exit 1
+$ -p d --suffix=.c
+full
+! mktemp: write error: No space left on device
+exit 1
+$ ld/aXXX
+full
+! mktemp: write error: No space left on device
+exit 1
+$ --help
+full
+! mktemp: write error: No space left on device
+exit 1
+$ -q --help
+full
+! mktemp: write error: No space left on device
+exit 1
+$ --version
+full
+! mktemp: write error: No space left on device
+exit 1
+$ -V
+full
+! mktemp: write error: No space left on device
+exit 1
+$ aXXX
+full
+given fault unlinkat 13
+! mktemp: write error: No space left on device
+made f 600 a###
+exit 1
+$ -d aXXX
+full
+given fault unlinkat 13
+! mktemp: write error: No space left on device
+made d 700 a###
+exit 1
