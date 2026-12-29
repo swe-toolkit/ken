@@ -1,0 +1,4812 @@
+# Commands of the second part, and what GNU coreutils 9.7 `ls` gave for them: columns, colours,
+# hyperlinks, `-D`, `-Z` and terminals. The marks are those of `gnu.txt`. More settings may stand
+# before `ls`: `stdout=tty` for a terminal that does not know its size, and `from=` for the
+# folder to start in. In addresses, `HOST` stands for the name of the machine, `DIR` for the
+# tree, and `TOP` for the folder above it.
+@@ one
++ dir . 755 1700000000
++ file name x 755 1700000000
+@@ two
++ dir . 755 1700000000
++ file a x 644 1700000000
++ file bcd x 755 1700000000
+@@ five
++ dir . 755 1700000000
++ file a x 644 1700000000
++ file b x 644 1700000000
++ file c x 644 1700000000
++ file dd x 644 1700000000
++ file e x 644 1700000000
+@@ forty
++ dir . 755 1700000000
++ file ab x 644 1700000000 ino=7 blocks=2
++ file abacus x 644 1700000000 ino=1234 blocks=900
++ file alpha x 755 1700000000 ino=88 blocks=18
++ file b x 644 1700000000 ino=99999 blocks=2
++ dir banana 755 1700000000 ino=3
++ file bee x 644 1700000000 ino=7 blocks=18
++ link cabbage a6 1700000000 ino=1234
++ file cat x 755 1700000000 ino=88 blocks=900
++ file d x 644 1700000000 ino=99999 blocks=18
++ fifo date 644 1700000000 ino=3
++ file dd x 644 1700000000 ino=7 blocks=900
++ file eel x 644 1700000000 ino=1234 blocks=18
++ file elephant x 755 1700000000 ino=88 blocks=2
++ file f x 644 1700000000 ino=99999 blocks=900
++ dir fig 755 1700000000 ino=3
++ file fox x 644 1700000000 ino=7 blocks=2
++ link g a16 1700000000 ino=1234
++ file gnu x 755 1700000000 ino=88 blocks=18
++ file gull x 644 1700000000 ino=99999 blocks=2
++ fifo h 644 1700000000 ino=3
++ file hare x 644 1700000000 ino=7 blocks=18
++ file ibis x 644 1700000000 ino=1234 blocks=2
++ file j x 755 1700000000 ino=88 blocks=900
++ file jay x 644 1700000000 ino=99999 blocks=18
++ dir k 755 1700000000 ino=3
++ file kite x 644 1700000000 ino=7 blocks=900
++ link kiwi a26 1700000000 ino=1234
++ file l x 755 1700000000 ino=88 blocks=2
++ file lark x 644 1700000000 ino=99999 blocks=900
++ fifo lynx 644 1700000000 ino=3
++ file m x 644 1700000000 ino=7 blocks=2
++ file mink x 644 1700000000 ino=1234 blocks=900
++ file newt x 755 1700000000 ino=88 blocks=18
++ file o x 644 1700000000 ino=99999 blocks=2
++ dir owl 755 1700000000 ino=3
++ file p x 644 1700000000 ino=7 blocks=18
++ link pig a36 1700000000 ino=1234
++ file quail x 755 1700000000 ino=88 blocks=900
++ file rat x 644 1700000000 ino=99999 blocks=18
++ fifo zebra 644 1700000000 ino=3
+== columns
+@ one
+$ ls -C -w 1
+| name
+$ ls -x -w 1
+| name
+$ ls -C -w 20
+| name
+$ ls -x -w 20
+| name
+$ ls -C -w 40
+| name
+$ ls -x -w 40
+| name
+$ ls -C -w 80
+| name
+$ ls -x -w 80
+| name
+@ two
+$ ls -C -w 1
+| a
+| bcd
+$ ls -x -w 1
+| a
+| bcd
+$ ls -C -w 20
+| a  bcd
+$ ls -x -w 20
+| a  bcd
+$ ls -C -w 40
+| a  bcd
+$ ls -x -w 40
+| a  bcd
+$ ls -C -w 80
+| a  bcd
+$ ls -x -w 80
+| a  bcd
+@ forty
+$ ls -C -w 1
+| ab
+| abacus
+| alpha
+| b
+| banana
+| bee
+| cabbage
+| cat
+| d
+| date
+| dd
+| eel
+| elephant
+| f
+| fig
+| fox
+| g
+| gnu
+| gull
+| h
+| hare
+| ibis
+| j
+| jay
+| k
+| kite
+| kiwi
+| l
+| lark
+| lynx
+| m
+| mink
+| newt
+| o
+| owl
+| p
+| pig
+| quail
+| rat
+| zebra
+$ ls -x -w 1
+| ab
+| abacus
+| alpha
+| b
+| banana
+| bee
+| cabbage
+| cat
+| d
+| date
+| dd
+| eel
+| elephant
+| f
+| fig
+| fox
+| g
+| gnu
+| gull
+| h
+| hare
+| ibis
+| j
+| jay
+| k
+| kite
+| kiwi
+| l
+| lark
+| lynx
+| m
+| mink
+| newt
+| o
+| owl
+| p
+| pig
+| quail
+| rat
+| zebra
+$ ls -C -w 20
+| ab\t  hare
+| abacus\t  ibis
+| alpha\t  j
+| b\t  jay
+| banana\t  k
+| bee\t  kite
+| cabbage   kiwi
+| cat\t  l
+| d\t  lark
+| date\t  lynx
+| dd\t  m
+| eel\t  mink
+| elephant  newt
+| f\t  o
+| fig\t  owl
+| fox\t  p
+| g\t  pig
+| gnu\t  quail
+| gull\t  rat
+| h\t  zebra
+$ ls -x -w 20
+| ab\t  abacus
+| alpha\t  b
+| banana\t  bee
+| cabbage   cat
+| d\t  date
+| dd\t  eel
+| elephant  f
+| fig\t  fox
+| g\t  gnu
+| gull\t  h
+| hare\t  ibis
+| j\t  jay
+| k\t  kite
+| kiwi\t  l
+| lark\t  lynx
+| m\t  mink
+| newt\t  o
+| owl\t  p
+| pig\t  quail
+| rat\t  zebra
+$ ls -C -w 40
+| ab\t d\t   g\t k     newt
+| abacus\t date\t   gnu\t kite  o
+| alpha\t dd\t   gull  kiwi  owl
+| b\t eel\t   h\t l     p
+| banana\t elephant  hare  lark  pig
+| bee\t f\t   ibis  lynx  quail
+| cabbage  fig\t   j\t m     rat
+| cat\t fox\t   jay\t mink  zebra
+$ ls -x -w 40
+| ab    abacus   alpha\t b     banana
+| bee   cabbage  cat\t d     date
+| dd    eel      elephant  f     fig
+| fox   g        gnu\t gull  h
+| hare  ibis     j\t jay   k
+| kite  kiwi     l\t lark  lynx
+| m     mink     newt\t o     owl
+| p     pig      quail\t rat   zebra
+$ ls -C -w 80
+| ab\tbanana\t d     elephant  g     hare  k\t   lark  newt  pig
+| abacus\tbee\t date  f\t gnu   ibis  kite  lynx  o     quail
+| alpha\tcabbage  dd    fig\t gull  j     kiwi  m\t owl   rat
+| b\tcat\t eel   fox\t h     jay   l\t   mink  p     zebra
+$ ls -x -w 80
+| ab   abacus    alpha  b     banana  bee  cabbage  cat\td  date  dd
+| eel  elephant  f      fig   fox     g\t gnu\t  gull\th  hare  ibis
+| j    jay       k      kite  kiwi    l\t lark\t  lynx\tm  mink  newt
+| o    owl       p      pig   quail   rat  zebra
+@ two
+$ ls -C -w 2
+| a
+| bcd
+$ ls -C -w 3
+| a
+| bcd
+$ ls -C -w 4
+| a  bcd
+$ ls -x -w 4
+| a  bcd
+$ ls -C -w 5
+| a  bcd
+$ ls -C -w 7
+| a  bcd
+$ ls -C -w 8
+| a  bcd
+@ five
+$ ls -C -w 4
+| a  dd
+| b  e
+| c
+$ ls -x -w 4
+| a  b
+| c  dd
+| e
+$ ls -C -w 9
+| a  dd
+| b  e
+| c
+$ ls -x -w 9
+| a  b
+| c  dd
+| e
+$ ls -C -w 10
+| a  dd
+| b  e
+| c
+$ ls -x -w 10
+| a  b  c  dd
+| e
+$ ls -C -w 12
+| a  c   e
+| b  dd
+$ ls -x -w 12
+| a  b  c  dd
+| e
+$ ls -C -w 13
+| a  c   e
+| b  dd
+$ ls -x -w 13
+| a  b  c  dd
+| e
+$ ls -C -w 15
+| a  c   e
+| b  dd
+$ ls -x -w 15
+| a  b  c  dd
+| e
+$ ls -C -w 16
+| a  c   e
+| b  dd
+$ ls -x -w 16
+| a  b  c  dd
+| e
+$ ls -C -w 17
+| a  b  c  dd  e
+$ ls -x -w 17
+| a  b  c  dd  e
+== described columns
+@ forty
+$ ls -Ci -w 1
+|     7 ab
+|  1234 abacus
+|    88 alpha
+| 99999 b
+|     3 banana
+|     7 bee
+|  1234 cabbage
+|    88 cat
+| 99999 d
+|     3 date
+|     7 dd
+|  1234 eel
+|    88 elephant
+| 99999 f
+|     3 fig
+|     7 fox
+|  1234 g
+|    88 gnu
+| 99999 gull
+|     3 h
+|     7 hare
+|  1234 ibis
+|    88 j
+| 99999 jay
+|     3 k
+|     7 kite
+|  1234 kiwi
+|    88 l
+| 99999 lark
+|     3 lynx
+|     7 m
+|  1234 mink
+|    88 newt
+| 99999 o
+|     3 owl
+|     7 p
+|  1234 pig
+|    88 quail
+| 99999 rat
+|     3 zebra
+$ ls -Cs -w 1
+| total 4165
+|   1 ab
+| 450 abacus
+|   9 alpha
+|   1 b
+|   4 banana
+|   9 bee
+|   0 cabbage
+| 450 cat
+|   9 d
+|   0 date
+| 450 dd
+|   9 eel
+|   1 elephant
+| 450 f
+|   4 fig
+|   1 fox
+|   0 g
+|   9 gnu
+|   1 gull
+|   0 h
+|   9 hare
+|   1 ibis
+| 450 j
+|   9 jay
+|   4 k
+| 450 kite
+|   0 kiwi
+|   1 l
+| 450 lark
+|   0 lynx
+|   1 m
+| 450 mink
+|   9 newt
+|   1 o
+|   4 owl
+|   9 p
+|   0 pig
+| 450 quail
+|   9 rat
+|   0 zebra
+$ ls -CF -w 1
+| ab
+| abacus
+| alpha*
+| b
+| banana/
+| bee
+| cabbage@
+| cat*
+| d
+| date|
+| dd
+| eel
+| elephant*
+| f
+| fig/
+| fox
+| g@
+| gnu*
+| gull
+| h|
+| hare
+| ibis
+| j*
+| jay
+| k/
+| kite
+| kiwi@
+| l*
+| lark
+| lynx|
+| m
+| mink
+| newt*
+| o
+| owl/
+| p
+| pig@
+| quail*
+| rat
+| zebra|
+$ ls -CQ -w 1
+| "ab"
+| "abacus"
+| "alpha"
+| "b"
+| "banana"
+| "bee"
+| "cabbage"
+| "cat"
+| "d"
+| "date"
+| "dd"
+| "eel"
+| "elephant"
+| "f"
+| "fig"
+| "fox"
+| "g"
+| "gnu"
+| "gull"
+| "h"
+| "hare"
+| "ibis"
+| "j"
+| "jay"
+| "k"
+| "kite"
+| "kiwi"
+| "l"
+| "lark"
+| "lynx"
+| "m"
+| "mink"
+| "newt"
+| "o"
+| "owl"
+| "p"
+| "pig"
+| "quail"
+| "rat"
+| "zebra"
+$ ls -xi -w 1
+|     7 ab
+|  1234 abacus
+|    88 alpha
+| 99999 b
+|     3 banana
+|     7 bee
+|  1234 cabbage
+|    88 cat
+| 99999 d
+|     3 date
+|     7 dd
+|  1234 eel
+|    88 elephant
+| 99999 f
+|     3 fig
+|     7 fox
+|  1234 g
+|    88 gnu
+| 99999 gull
+|     3 h
+|     7 hare
+|  1234 ibis
+|    88 j
+| 99999 jay
+|     3 k
+|     7 kite
+|  1234 kiwi
+|    88 l
+| 99999 lark
+|     3 lynx
+|     7 m
+|  1234 mink
+|    88 newt
+| 99999 o
+|     3 owl
+|     7 p
+|  1234 pig
+|    88 quail
+| 99999 rat
+|     3 zebra
+$ ls -xs -w 1
+| total 4165
+|   1 ab
+| 450 abacus
+|   9 alpha
+|   1 b
+|   4 banana
+|   9 bee
+|   0 cabbage
+| 450 cat
+|   9 d
+|   0 date
+| 450 dd
+|   9 eel
+|   1 elephant
+| 450 f
+|   4 fig
+|   1 fox
+|   0 g
+|   9 gnu
+|   1 gull
+|   0 h
+|   9 hare
+|   1 ibis
+| 450 j
+|   9 jay
+|   4 k
+| 450 kite
+|   0 kiwi
+|   1 l
+| 450 lark
+|   0 lynx
+|   1 m
+| 450 mink
+|   9 newt
+|   1 o
+|   4 owl
+|   9 p
+|   0 pig
+| 450 quail
+|   9 rat
+|   0 zebra
+$ ls -xF -w 1
+| ab
+| abacus
+| alpha*
+| b
+| banana/
+| bee
+| cabbage@
+| cat*
+| d
+| date|
+| dd
+| eel
+| elephant*
+| f
+| fig/
+| fox
+| g@
+| gnu*
+| gull
+| h|
+| hare
+| ibis
+| j*
+| jay
+| k/
+| kite
+| kiwi@
+| l*
+| lark
+| lynx|
+| m
+| mink
+| newt*
+| o
+| owl/
+| p
+| pig@
+| quail*
+| rat
+| zebra|
+$ ls -xQ -w 1
+| "ab"
+| "abacus"
+| "alpha"
+| "b"
+| "banana"
+| "bee"
+| "cabbage"
+| "cat"
+| "d"
+| "date"
+| "dd"
+| "eel"
+| "elephant"
+| "f"
+| "fig"
+| "fox"
+| "g"
+| "gnu"
+| "gull"
+| "h"
+| "hare"
+| "ibis"
+| "j"
+| "jay"
+| "k"
+| "kite"
+| "kiwi"
+| "l"
+| "lark"
+| "lynx"
+| "m"
+| "mink"
+| "newt"
+| "o"
+| "owl"
+| "p"
+| "pig"
+| "quail"
+| "rat"
+| "zebra"
+$ ls -Ci -w 20
+|     7 ab
+|  1234 abacus
+|    88 alpha
+| 99999 b
+|     3 banana
+|     7 bee
+|  1234 cabbage
+|    88 cat
+| 99999 d
+|     3 date
+|     7 dd
+|  1234 eel
+|    88 elephant
+| 99999 f
+|     3 fig
+|     7 fox
+|  1234 g
+|    88 gnu
+| 99999 gull
+|     3 h
+|     7 hare
+|  1234 ibis
+|    88 j
+| 99999 jay
+|     3 k
+|     7 kite
+|  1234 kiwi
+|    88 l
+| 99999 lark
+|     3 lynx
+|     7 m
+|  1234 mink
+|    88 newt
+| 99999 o
+|     3 owl
+|     7 p
+|  1234 pig
+|    88 quail
+| 99999 rat
+|     3 zebra
+$ ls -Cs -w 20
+| total 4165
+|   1 ab
+| 450 abacus
+|   9 alpha
+|   1 b
+|   4 banana
+|   9 bee
+|   0 cabbage
+| 450 cat
+|   9 d
+|   0 date
+| 450 dd
+|   9 eel
+|   1 elephant
+| 450 f
+|   4 fig
+|   1 fox
+|   0 g
+|   9 gnu
+|   1 gull
+|   0 h
+|   9 hare
+|   1 ibis
+| 450 j
+|   9 jay
+|   4 k
+| 450 kite
+|   0 kiwi
+|   1 l
+| 450 lark
+|   0 lynx
+|   1 m
+| 450 mink
+|   9 newt
+|   1 o
+|   4 owl
+|   9 p
+|   0 pig
+| 450 quail
+|   9 rat
+|   0 zebra
+$ ls -CF -w 20
+| ab\t   hare
+| abacus\t   ibis
+| alpha*\t   j*
+| b\t   jay
+| banana/    k/
+| bee\t   kite
+| cabbage@   kiwi@
+| cat*\t   l*
+| d\t   lark
+| date|\t   lynx|
+| dd\t   m
+| eel\t   mink
+| elephant*  newt*
+| f\t   o
+| fig/\t   owl/
+| fox\t   p
+| g@\t   pig@
+| gnu*\t   quail*
+| gull\t   rat
+| h|\t   zebra|
+$ ls -CQ -w 20
+| "ab"\t    "hare"
+| "abacus"    "ibis"
+| "alpha"     "j"
+| "b"\t    "jay"
+| "banana"    "k"
+| "bee"\t    "kite"
+| "cabbage"   "kiwi"
+| "cat"\t    "l"
+| "d"\t    "lark"
+| "date"\t    "lynx"
+| "dd"\t    "m"
+| "eel"\t    "mink"
+| "elephant"  "newt"
+| "f"\t    "o"
+| "fig"\t    "owl"
+| "fox"\t    "p"
+| "g"\t    "pig"
+| "gnu"\t    "quail"
+| "gull"\t    "rat"
+| "h"\t    "zebra"
+$ ls -xi -w 20
+|     7 ab
+|  1234 abacus
+|    88 alpha
+| 99999 b
+|     3 banana
+|     7 bee
+|  1234 cabbage
+|    88 cat
+| 99999 d
+|     3 date
+|     7 dd
+|  1234 eel
+|    88 elephant
+| 99999 f
+|     3 fig
+|     7 fox
+|  1234 g
+|    88 gnu
+| 99999 gull
+|     3 h
+|     7 hare
+|  1234 ibis
+|    88 j
+| 99999 jay
+|     3 k
+|     7 kite
+|  1234 kiwi
+|    88 l
+| 99999 lark
+|     3 lynx
+|     7 m
+|  1234 mink
+|    88 newt
+| 99999 o
+|     3 owl
+|     7 p
+|  1234 pig
+|    88 quail
+| 99999 rat
+|     3 zebra
+$ ls -xs -w 20
+| total 4165
+|   1 ab
+| 450 abacus
+|   9 alpha
+|   1 b
+|   4 banana
+|   9 bee
+|   0 cabbage
+| 450 cat
+|   9 d
+|   0 date
+| 450 dd
+|   9 eel
+|   1 elephant
+| 450 f
+|   4 fig
+|   1 fox
+|   0 g
+|   9 gnu
+|   1 gull
+|   0 h
+|   9 hare
+|   1 ibis
+| 450 j
+|   9 jay
+|   4 k
+| 450 kite
+|   0 kiwi
+|   1 l
+| 450 lark
+|   0 lynx
+|   1 m
+| 450 mink
+|   9 newt
+|   1 o
+|   4 owl
+|   9 p
+|   0 pig
+| 450 quail
+|   9 rat
+|   0 zebra
+$ ls -xF -w 20
+| ab\t   abacus
+| alpha*\t   b
+| banana/    bee
+| cabbage@   cat*
+| d\t   date|
+| dd\t   eel
+| elephant*  f
+| fig/\t   fox
+| g@\t   gnu*
+| gull\t   h|
+| hare\t   ibis
+| j*\t   jay
+| k/\t   kite
+| kiwi@\t   l*
+| lark\t   lynx|
+| m\t   mink
+| newt*\t   o
+| owl/\t   p
+| pig@\t   quail*
+| rat\t   zebra|
+$ ls -xQ -w 20
+| "ab"
+| "abacus"
+| "alpha"
+| "b"
+| "banana"
+| "bee"
+| "cabbage"
+| "cat"
+| "d"
+| "date"
+| "dd"
+| "eel"
+| "elephant"
+| "f"
+| "fig"
+| "fox"
+| "g"
+| "gnu"
+| "gull"
+| "h"
+| "hare"
+| "ibis"
+| "j"
+| "jay"
+| "k"
+| "kite"
+| "kiwi"
+| "l"
+| "lark"
+| "lynx"
+| "m"
+| "mink"
+| "newt"
+| "o"
+| "owl"
+| "p"
+| "pig"
+| "quail"
+| "rat"
+| "zebra"
+$ ls -Ci -w 40
+|     7 ab\t    3 fig   99999 lark
+|  1234 abacus\t    7 fox       3 lynx
+|    88 alpha\t 1234 g         7 m
+| 99999 b\t\t   88 gnu    1234 mink
+|     3 banana\t99999 gull     88 newt
+|     7 bee\t    3 h     99999 o
+|  1234 cabbage\t    7 hare      3 owl
+|    88 cat\t 1234 ibis      7 p
+| 99999 d\t\t   88 j      1234 pig
+|     3 date\t99999 jay      88 quail
+|     7 dd\t    3 k     99999 rat
+|  1234 eel\t    7 kite      3 zebra
+|    88 elephant\t 1234 kiwi
+| 99999 f\t\t   88 l
+$ ls -Cs -w 40
+| total 4165
+|   1 ab\t        4 fig\t450 lark
+| 450 abacus      1 fox\t  0 lynx
+|   9 alpha       0 g\t  1 m
+|   1 b\t        9 gnu\t450 mink
+|   4 banana      1 gull\t  9 newt
+|   9 bee         0 h\t  1 o
+|   0 cabbage     9 hare\t  4 owl
+| 450 cat         1 ibis\t  9 p
+|   9 d\t      450 j\t  0 pig
+|   0 date        9 jay\t450 quail
+| 450 dd\t        4 k\t  9 rat
+|   9 eel       450 kite\t  0 zebra
+|   1 elephant    0 kiwi
+| 450 f\t        1 l
+$ ls -CF -w 40
+| ab\t  dd\t     hare   m
+| abacus\t  eel\t     ibis   mink
+| alpha*\t  elephant*  j*     newt*
+| b\t  f\t     jay    o
+| banana/   fig/\t     k/     owl/
+| bee\t  fox\t     kite   p
+| cabbage@  g@\t     kiwi@  pig@
+| cat*\t  gnu*\t     l*     quail*
+| d\t  gull\t     lark   rat
+| date|\t  h|\t     lynx|  zebra|
+$ ls -CQ -w 40
+| "ab"\t   "dd"        "hare"  "m"
+| "abacus"   "eel"       "ibis"  "mink"
+| "alpha"    "elephant"  "j"     "newt"
+| "b"\t   "f"\t       "jay"   "o"
+| "banana"   "fig"       "k"     "owl"
+| "bee"\t   "fox"       "kite"  "p"
+| "cabbage"  "g"\t       "kiwi"  "pig"
+| "cat"\t   "gnu"       "l"     "quail"
+| "d"\t   "gull"      "lark"  "rat"
+| "date"\t   "h"\t       "lynx"  "zebra"
+$ ls -xi -w 40
+|     7 ab\t 1234 abacus
+|    88 alpha\t99999 b
+|     3 banana\t    7 bee
+|  1234 cabbage\t   88 cat
+| 99999 d\t\t    3 date
+|     7 dd\t 1234 eel
+|    88 elephant\t99999 f
+|     3 fig\t    7 fox
+|  1234 g\t\t   88 gnu
+| 99999 gull\t    3 h
+|     7 hare\t 1234 ibis
+|    88 j\t\t99999 jay
+|     3 k\t\t    7 kite
+|  1234 kiwi\t   88 l
+| 99999 lark\t    3 lynx
+|     7 m\t\t 1234 mink
+|    88 newt\t99999 o
+|     3 owl\t    7 p
+|  1234 pig\t   88 quail
+| 99999 rat\t    3 zebra
+$ ls -xs -w 40
+| total 4165
+|   1 ab\t      450 abacus    9 alpha
+|   1 b\t        4 banana    9 bee
+|   0 cabbage   450 cat\t    9 d
+|   0 date      450 dd\t    9 eel
+|   1 elephant  450 f\t    4 fig
+|   1 fox         0 g\t    9 gnu
+|   1 gull        0 h\t    9 hare
+|   1 ibis      450 j\t    9 jay
+|   4 k\t      450 kite\t    0 kiwi
+|   1 l\t      450 lark\t    0 lynx
+|   1 m\t      450 mink\t    9 newt
+|   1 o\t        4 owl\t    9 p
+|   0 pig       450 quail     9 rat
+|   0 zebra
+$ ls -xF -w 40
+| ab\t   abacus  alpha*    b
+| banana/    bee\t   cabbage@  cat*
+| d\t   date|   dd\t     eel
+| elephant*  f\t   fig/      fox
+| g@\t   gnu*    gull      h|
+| hare\t   ibis    j*\t     jay
+| k/\t   kite    kiwi@     l*
+| lark\t   lynx|   m\t     mink
+| newt*\t   o\t   owl/      p
+| pig@\t   quail*  rat\t     zebra|
+$ ls -xQ -w 40
+| "ab"\t    "abacus"  "alpha"
+| "b"\t    "banana"  "bee"
+| "cabbage"   "cat"     "d"
+| "date"\t    "dd"      "eel"
+| "elephant"  "f"       "fig"
+| "fox"\t    "g"       "gnu"
+| "gull"\t    "h"       "hare"
+| "ibis"\t    "j"       "jay"
+| "k"\t    "kite"    "kiwi"
+| "l"\t    "lark"    "lynx"
+| "m"\t    "mink"    "newt"
+| "o"\t    "owl"     "p"
+| "pig"\t    "quail"   "rat"
+| "zebra"
+$ ls -Ci -w 80
+|     7 ab          88 cat           3 fig    1234 ibis  99999 lark      7 p
+|  1234 abacus   99999 d\t           7 fox      88 j         3 lynx   1234 pig
+|    88 alpha        3 date       1234 g\t   99999 jay       7 m\t      88 quail
+| 99999 b            7 dd           88 gnu       3 k      1234 mink  99999 rat
+|     3 banana    1234 eel       99999 gull      7 kite     88 newt      3 zebra
+|     7 bee         88 elephant      3 h\t    1234 kiwi  99999 o
+|  1234 cabbage  99999 f\t           7 hare     88 l         3 owl
+$ ls -Cs -w 80
+| total 4165
+|   1 ab\t      0 cabbage    1 elephant    1 gull    4 k\t     1 m       0 pig
+| 450 abacus  450 cat\t 450 f\t         0 h\t 450 kite  450 mink  450 quail
+|   9 alpha     9 d\t   4 fig         9 hare    0 kiwi    9 newt    9 rat
+|   1 b\t      0 date\t   1 fox         1 ibis    1 l\t     1 o       0 zebra
+|   4 banana  450 dd\t   0 g\t       450 j\t 450 lark    4 owl
+|   9 bee       9 eel\t   9 gnu         9 jay\t   0 lynx    9 p
+$ ls -CF -w 80
+| ab\tbanana/   d\t elephant*  g@\t  hare\tk/     lark   newt*  pig@
+| abacus\tbee\t  date|  f\t    gnu*  ibis\tkite   lynx|  o      quail*
+| alpha*\tcabbage@  dd\t fig/\t    gull  j*\tkiwi@  m      owl/   rat
+| b\tcat*\t  eel\t fox\t    h|\t  jay\tl*     mink   p      zebra|
+$ ls -CQ -w 80
+| "ab"\t  "bee"      "dd"\t "fox"\t "hare"  "kite"  "m"\t "p"
+| "abacus"  "cabbage"  "eel"\t "g"\t "ibis"  "kiwi"  "mink"  "pig"
+| "alpha"   "cat"      "elephant"  "gnu"\t "j"\t "l"\t "newt"  "quail"
+| "b"\t  "d"\t     "f"\t "gull"  "jay"\t "lark"  "o"\t "rat"
+| "banana"  "date"     "fig"\t "h"\t "k"\t "lynx"  "owl"\t "zebra"
+$ ls -xi -w 80
+|     7 ab     1234 abacus      88 alpha\t   99999 b         3 banana
+|     7 bee    1234 cabbage     88 cat\t   99999 d         3 date
+|     7 dd     1234 eel\t      88 elephant  99999 f         3 fig
+|     7 fox    1234 g\t      88 gnu\t   99999 gull      3 h
+|     7 hare   1234 ibis\t      88 j\t   99999 jay       3 k
+|     7 kite   1234 kiwi\t      88 l\t   99999 lark      3 lynx
+|     7 m      1234 mink\t      88 newt\t   99999 o         3 owl
+|     7 p      1234 pig\t      88 quail\t   99999 rat       3 zebra
+$ ls -xs -w 80
+| total 4165
+|   1 ab\t      450 abacus    9 alpha    1 b\t  4 banana    9 bee
+|   0 cabbage   450 cat\t    9 d        0 date\t450 dd\t      9 eel
+|   1 elephant  450 f\t    4 fig      1 fox\t  0 g\t      9 gnu
+|   1 gull        0 h\t    9 hare     1 ibis\t450 j\t      9 jay
+|   4 k\t      450 kite\t    0 kiwi     1 l\t450 lark      0 lynx
+|   1 m\t      450 mink\t    9 newt     1 o\t  4 owl       9 p
+|   0 pig       450 quail     9 rat      0 zebra
+$ ls -xF -w 80
+| ab   abacus\talpha*\tb     banana/  bee  cabbage@  cat*   d\t date|\tdd
+| eel  elephant*\tf\tfig/  fox      g@   gnu*      gull   h|  hare\tibis
+| j*   jay\tk/\tkite  kiwi@    l*   lark      lynx|  m\t mink\tnewt*
+| o    owl/\tp\tpig@  quail*   rat  zebra|
+$ ls -xQ -w 80
+| "ab"\t"abacus"  "alpha"  "b"\t  "banana"    "bee"    "cabbage"  "cat"
+| "d"\t"date"\t  "dd"\t   "eel"  "elephant"  "f"      "fig"\t  "fox"
+| "g"\t"gnu"\t  "gull"   "h"\t  "hare"      "ibis"   "j"\t  "jay"
+| "k"\t"kite"\t  "kiwi"   "l"\t  "lark"      "lynx"   "m"\t  "mink"
+| "newt"\t"o"\t  "owl"    "p"\t  "pig"       "quail"  "rat"\t  "zebra"
+$ ls -CisFQ -w 80
+| total 4165
+|     7   1 "ab"\t           3   4 "fig"/   99999 450 "lark"
+|  1234 450 "abacus"         7   1 "fox"\t      3   0 "lynx"|
+|    88   9 "alpha"*      1234   0 "g"@\t      7   1 "m"
+| 99999   1 "b"\t          88   9 "gnu"*    1234 450 "mink"
+|     3   4 "banana"/    99999   1 "gull"      88   9 "newt"*
+|     7   9 "bee"            3   0 "h"|\t  99999   1 "o"
+|  1234   0 "cabbage"@       7   9 "hare"       3   4 "owl"/
+|    88 450 "cat"*        1234   1 "ibis"       7   9 "p"
+| 99999   9 "d"\t          88 450 "j"*\t   1234   0 "pig"@
+|     3   0 "date"|      99999   9 "jay"\t     88 450 "quail"*
+|     7 450 "dd"\t           3   4 "k"/\t  99999   9 "rat"
+|  1234   9 "eel"            7 450 "kite"       3   0 "zebra"|
+|    88   1 "elephant"*   1234   0 "kiwi"@
+| 99999 450 "f"\t          88   1 "l"*
+$ ls -xisF -w 60 --quoting-style=shell-always
+| total 4165
+|     7   1 'ab'\t        1234 450 'abacus'
+|    88   9 'alpha'*     99999   1 'b'
+|     3   4 'banana'/        7   9 'bee'
+|  1234   0 'cabbage'@      88 450 'cat'*
+| 99999   9 'd'\t           3   0 'date'|
+|     7 450 'dd'\t        1234   9 'eel'
+|    88   1 'elephant'*  99999 450 'f'
+|     3   4 'fig'/           7   1 'fox'
+|  1234   0 'g'@\t          88   9 'gnu'*
+| 99999   1 'gull'           3   0 'h'|
+|     7   9 'hare'        1234   1 'ibis'
+|    88 450 'j'*\t       99999   9 'jay'
+|     3   4 'k'/\t           7 450 'kite'
+|  1234   0 'kiwi'@         88   1 'l'*
+| 99999 450 'lark'           3   0 'lynx'|
+|     7   1 'm'\t        1234 450 'mink'
+|    88   9 'newt'*      99999   1 'o'
+|     3   4 'owl'/           7   9 'p'
+|  1234   0 'pig'@          88 450 'quail'*
+| 99999   9 'rat'            3   0 'zebra'|
+$ ls -C -w 100
+| ab\tb\tcabbage  date  elephant  fox  gull  ibis  k\tl     m     o\t pig\tzebra
+| abacus\tbanana\tcat\t dd    f\t g    h     j\t  kite\tlark  mink  owl  quail
+| alpha\tbee\td\t eel   fig\t gnu  hare  jay   kiwi\tlynx  newt  p\t rat
+$ ls -C -w 200
+| ab\talpha  banana  cabbage\td     dd   elephant  fig  g    gull  hare  j\tk     kiwi  lark  m\tnewt  owl  pig\t  rat
+| abacus\tb      bee     cat\tdate  eel  f\t     fox  gnu  h     ibis  jay\tkite  l     lynx  mink\to     p    quail  zebra
+$ ls -C -w 1000
+| ab  abacus  alpha  b  banana  bee  cabbage  cat  d  date  dd  eel  elephant  f\tfig  fox  g  gnu  gull\th  hare  ibis  j  jay  k  kite\tkiwi  l  lark  lynx  m\tmink  newt  o  owl  p  pig  quail  rat\tzebra
+$ ls -x -w 200
+| ab   abacus  alpha  b  banana  bee  cabbage  cat  d  date  dd  eel  elephant  f  fig  fox  g  gnu  gull  h  hare  ibis\tj  jay\tk  kite  kiwi  l  lark\tlynx  m  mink  newt  o\towl  p\tpig  quail
+| rat  zebra
+$ ls -C -w 0
+| ab  abacus  alpha  b  banana  bee  cabbage  cat  d  date  dd  eel  elephant  f  fig  fox  g  gnu  gull  h  hare  ibis  j  jay  k  kite  kiwi  l  lark  lynx  m  mink  newt  o  owl  p  pig  quail  rat  zebra
+$ ls -x -w 0
+| ab  abacus  alpha  b  banana  bee  cabbage  cat  d  date  dd  eel  elephant  f  fig  fox  g  gnu  gull  h  hare  ibis  j  jay  k  kite  kiwi  l  lark  lynx  m  mink  newt  o  owl  p  pig  quail  rat  zebra
+$ ls -Cr -w 60
+| zebra  owl   lynx  k\t h     fig\t date\t  banana
+| rat    o     lark  jay\t gull  f\t d\t  b
+| quail  newt  l\t   j\t gnu   elephant  cat\t  alpha
+| pig    mink  kiwi  ibis  g     eel\t cabbage  abacus
+| p      m     kite  hare  fox   dd\t bee\t  ab
+$ ls -CSr -w 60
+| zebra  quail  m     j\t  fox\t    d\t   abacus   g
+| lynx   p      lark  ibis  f\t    cat    ab\t    owl
+| h      o      l     hare  elephant  bee    cabbage  k
+| date   newt   kite  gull  eel\t    b\t   pig\t    fig
+| rat    mink   jay   gnu   dd\t    alpha  kiwi     banana
+$ ls -C -w 40 a b c nope d e f g
+| b  d  f  g
+! ls: cannot access 'a': No such file or directory
+! ls: cannot access 'c': No such file or directory
+! ls: cannot access 'nope': No such file or directory
+! ls: cannot access 'e': No such file or directory
+exit 2
+$ ls -Cd
+| .
+$ ls -CR -w 30
+| .:
+| ab\t  fig\tlark
+| abacus\t  fox\tlynx
+| alpha\t  g\tm
+| b\t  gnu\tmink
+| banana\t  gull\tnewt
+| bee\t  h\to
+| cabbage   hare\towl
+| cat\t  ibis\tp
+| d\t  j\tpig
+| date\t  jay\tquail
+| dd\t  k\trat
+| eel\t  kite\tzebra
+| elephant  kiwi
+| f\t  l
+|
+| ./banana:
+|
+| ./fig:
+|
+| ./k:
+|
+| ./owl:
+== tabs
+@ forty
+$ ls -C -w 60 -T 0
+| ab      bee      dd        fox   hare  kite  m     p
+| abacus  cabbage  eel       g     ibis  kiwi  mink  pig
+| alpha   cat      elephant  gnu   j     l     newt  quail
+| b       d        f         gull  jay   lark  o     rat
+| banana  date     fig       h     k     lynx  owl   zebra
+$ ls -C -w 60 -T 1
+| ab\t\t\t\t\t bee\t\t\t\t\t dd\t\t\t\t\t\t\t fox\t\t hare\t kite\t m\t\t\t\t p
+| abacus\t cabbage\t eel\t\t\t\t\t\t g\t\t\t\t ibis\t kiwi\t mink\t pig
+| alpha\t\t cat\t\t\t\t\t elephant\t gnu\t\t j\t\t\t\t l\t\t\t\t newt\t quail
+| b\t\t\t\t\t\t d\t\t\t\t\t\t\t f\t\t\t\t\t\t\t\t gull\t jay\t\t lark\t o\t\t\t\t rat
+| banana\t date\t\t\t\t fig\t\t\t\t\t\t h\t\t\t\t k\t\t\t\t lynx\t owl\t\t zebra
+$ ls -C -w 60 -T 2
+| ab\t\t\tbee\t\t\t dd\t\t\t\t fox\t hare  kite  m\t\t p
+| abacus\tcabbage  eel\t\t\t g\t\t ibis  kiwi  mink  pig
+| alpha\t\tcat\t\t\t elephant  gnu\t j\t\t l\t\t newt  quail
+| b\t\t\t\td\t\t\t\t f\t\t\t\t gull  jay\t lark  o\t\t rat
+| banana\tdate\t\t fig\t\t\t h\t\t k\t\t lynx  owl\t zebra
+$ ls -C -w 60 -T 3
+| ab\t\t  bee\t\t  dd\t\t\tfox\thare\tkite\tm\t\tp
+| abacus  cabbage  eel\t\t\tg\t\tibis\tkiwi\tmink\tpig
+| alpha   cat\t\t  elephant\tgnu\tj\t\tl\t\tnewt\tquail
+| b\t\t  d\t\t  f\t\t\tgull\tjay\tlark\to\t\trat
+| banana  date\t  fig\t\t\th\t\tk\t\tlynx\towl\tzebra
+$ ls -C -w 60 -T 4
+| ab\t\tbee\t\t dd\t\t   fox\t hare  kite  m\t   p
+| abacus\tcabbage  eel\t   g\t ibis  kiwi  mink  pig
+| alpha\tcat\t\t elephant  gnu\t j\t   l\t newt  quail
+| b\t\td\t\t f\t\t   gull  jay   lark  o\t   rat
+| banana\tdate\t fig\t   h\t k\t   lynx  owl   zebra
+$ ls -C -w 60 -T 5
+| ab\t   bee\t  dd\t\t  fox   hare  kite\tm\t p
+| abacus  cabbage  eel\t  g\t   ibis  kiwi\tmink  pig
+| alpha   cat\t  elephant  gnu   j     l\tnewt  quail
+| b\t   d\t\t  f\t\t  gull  jay   lark\to\t rat
+| banana  date\t  fig\t  h\t   k     lynx\towl\t zebra
+$ ls -C -w 60 -T 8
+| ab\tbee\t dd\t   fox\t hare  kite  m\t   p
+| abacus\tcabbage  eel\t   g\t ibis  kiwi  mink  pig
+| alpha\tcat\t elephant  gnu\t j     l     newt  quail
+| b\td\t f\t   gull  jay   lark  o\t   rat
+| banana\tdate\t fig\t   h\t k     lynx  owl   zebra
+$ ls -C -w 60 -T 16
+| ab      bee\t dd        fox\t hare  kite  m\t   p
+| abacus  cabbage  eel       g\t ibis  kiwi  mink  pig
+| alpha   cat\t elephant  gnu\t j     l     newt  quail
+| b       d\t f         gull  jay   lark  o\t   rat
+| banana  date\t fig       h\t k     lynx  owl   zebra
+$ ls -C -w 60 -T 100
+| ab      bee      dd        fox   hare  kite  m     p
+| abacus  cabbage  eel       g     ibis  kiwi  mink  pig
+| alpha   cat      elephant  gnu   j     l     newt  quail
+| b       d        f         gull  jay   lark  o     rat
+| banana  date     fig       h     k     lynx  owl   zebra
+$ ls -x -w 60 -T 4
+| ab\t  abacus  alpha  b\t  banana\tbee    cabbage\tcat
+| d\t  date\t  dd\t eel  elephant\tf\t   fig\t\tfox
+| g\t  gnu\t  gull\t h\t  hare\t\tibis   j\t\tjay
+| k\t  kite\t  kiwi\t l\t  lark\t\tlynx   m\t\tmink
+| newt  o\t\t  owl\t p\t  pig\t\tquail  rat\t\tzebra
+$ ls -Cs -w 60 -T 4
+| total 4165
+|   1 ab\t\t   9 d\t\t     0 g\t   4 k\t     9 newt
+| 450 abacus\t   0 date\t     9 gnu\t 450 kite    1 o
+|   9 alpha\t 450 dd\t\t     1 gull    0 kiwi    4 owl
+|   1 b\t\t   9 eel\t     0 h\t   1 l\t     9 p
+|   4 banana\t   1 elephant    9 hare  450 lark    0 pig
+|   9 bee\t\t 450 f\t\t     1 ibis    0 lynx  450 quail
+|   0 cabbage    4 fig\t   450 j\t   1 m\t     9 rat
+| 450 cat\t\t   1 fox\t     9 jay\t 450 mink    0 zebra
+$ TABSIZE=4 ls -C -w 60
+| ab\t\tbee\t\t dd\t\t   fox\t hare  kite  m\t   p
+| abacus\tcabbage  eel\t   g\t ibis  kiwi  mink  pig
+| alpha\tcat\t\t elephant  gnu\t j\t   l\t newt  quail
+| b\t\td\t\t f\t\t   gull  jay   lark  o\t   rat
+| banana\tdate\t fig\t   h\t k\t   lynx  owl   zebra
+$ TABSIZE=0 ls -C -w 60
+| ab      bee      dd        fox   hare  kite  m     p
+| abacus  cabbage  eel       g     ibis  kiwi  mink  pig
+| alpha   cat      elephant  gnu   j     l     newt  quail
+| b       d        f         gull  jay   lark  o     rat
+| banana  date     fig       h     k     lynx  owl   zebra
+$ TABSIZE=4 ls -C -w 60 -T 3
+| ab\t\t  bee\t\t  dd\t\t\tfox\thare\tkite\tm\t\tp
+| abacus  cabbage  eel\t\t\tg\t\tibis\tkiwi\tmink\tpig
+| alpha   cat\t\t  elephant\tgnu\tj\t\tl\t\tnewt\tquail
+| b\t\t  d\t\t  f\t\t\tgull\tjay\tlark\to\t\trat
+| banana  date\t  fig\t\t\th\t\tk\t\tlynx\towl\tzebra
+$ TABSIZE= ls -C -w 60
+| ab\tbee\t dd\t   fox\t hare  kite  m\t   p
+| abacus\tcabbage  eel\t   g\t ibis  kiwi  mink  pig
+| alpha\tcat\t elephant  gnu\t j     l     newt  quail
+| b\td\t f\t   gull  jay   lark  o\t   rat
+| banana\tdate\t fig\t   h\t k     lynx  owl   zebra
+! ls: ignoring invalid tab size in environment variable TABSIZE: ''
+$ TABSIZE=x ls -C -w 60
+| ab\tbee\t dd\t   fox\t hare  kite  m\t   p
+| abacus\tcabbage  eel\t   g\t ibis  kiwi  mink  pig
+| alpha\tcat\t elephant  gnu\t j     l     newt  quail
+| b\td\t f\t   gull  jay   lark  o\t   rat
+| banana\tdate\t fig\t   h\t k     lynx  owl   zebra
+! ls: ignoring invalid tab size in environment variable TABSIZE: 'x'
+$ TABSIZE=x ls -x -w 60
+| ab    abacus  alpha  b\t  banana    bee    cabbage  cat
+| d     date    dd     eel  elephant  f\t   fig\t    fox
+| g     gnu     gull   h\t  hare\t    ibis   j\t    jay
+| k     kite    kiwi   l\t  lark\t    lynx   m\t    mink
+| newt  o       owl    p\t  pig\t    quail  rat\t    zebra
+! ls: ignoring invalid tab size in environment variable TABSIZE: 'x'
+$ TABSIZE=x ls -m -w 60
+| ab, abacus, alpha, b, banana, bee, cabbage, cat, d, date,
+| dd, eel, elephant, f, fig, fox, g, gnu, gull, h, hare, ibis,
+| j, jay, k, kite, kiwi, l, lark, lynx, m, mink, newt, o, owl,
+| p, pig, quail, rat, zebra
+! ls: ignoring invalid tab size in environment variable TABSIZE: 'x'
+$ TABSIZE=x ls -C -w 60 -T 8
+| ab\tbee\t dd\t   fox\t hare  kite  m\t   p
+| abacus\tcabbage  eel\t   g\t ibis  kiwi  mink  pig
+| alpha\tcat\t elephant  gnu\t j     l     newt  quail
+| b\td\t f\t   gull  jay   lark  o\t   rat
+| banana\tdate\t fig\t   h\t k     lynx  owl   zebra
+$ TABSIZE=18446744073709551615 ls -C -w 60
+| ab      bee      dd        fox   hare  kite  m     p
+| abacus  cabbage  eel       g     ibis  kiwi  mink  pig
+| alpha   cat      elephant  gnu   j     l     newt  quail
+| b       d        f         gull  jay   lark  o     rat
+| banana  date     fig       h     k     lynx  owl   zebra
+$ TABSIZE=18446744073709551616 ls -C -w 60
+| ab\tbee\t dd\t   fox\t hare  kite  m\t   p
+| abacus\tcabbage  eel\t   g\t ibis  kiwi  mink  pig
+| alpha\tcat\t elephant  gnu\t j     l     newt  quail
+| b\td\t f\t   gull  jay   lark  o\t   rat
+| banana\tdate\t fig\t   h\t k     lynx  owl   zebra
+! ls: ignoring invalid tab size in environment variable TABSIZE: '18446744073709551616'
+@ five
+$ TABSIZE=x ls
+| a
+| b
+| c
+| dd
+| e
+$ TABSIZE=x ls -l a
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 a
+$ TABSIZE=x ls -D a
+|   -rw-r--r-- 1 ann ann 1 Nov 14  2023 a
+| //DIRED// 38 39
+| //DIRED-OPTIONS// --quoting-style=literal
+$ TABSIZE=\s+010 ls -C -w 13
+| a  c   e
+| b  dd
+$ ls -C -T 9223372036854775807
+| a  b  c  dd  e
+== widths
+@ forty
+$ ls -C
+| ab\tbanana\t d     elephant  g     hare  k\t   lark  newt  pig
+| abacus\tbee\t date  f\t gnu   ibis  kite  lynx  o     quail
+| alpha\tcabbage  dd    fig\t gull  j     kiwi  m\t owl   rat
+| b\tcat\t eel   fox\t h     jay   l\t   mink  p     zebra
+$ ls -x
+| ab   abacus    alpha  b     banana  bee  cabbage  cat\td  date  dd
+| eel  elephant  f      fig   fox     g\t gnu\t  gull\th  hare  ibis
+| j    jay       k      kite  kiwi    l\t lark\t  lynx\tm  mink  newt
+| o    owl       p      pig   quail   rat  zebra
+$ ls -m
+| ab, abacus, alpha, b, banana, bee, cabbage, cat, d, date, dd, eel, elephant, f,
+| fig, fox, g, gnu, gull, h, hare, ibis, j, jay, k, kite, kiwi, l, lark, lynx, m,
+| mink, newt, o, owl, p, pig, quail, rat, zebra
+$ ls -m -w 1
+| ab,
+| abacus,
+| alpha,
+| b,
+| banana,
+| bee,
+| cabbage,
+| cat,
+| d,
+| date,
+| dd,
+| eel,
+| elephant,
+| f,
+| fig,
+| fox,
+| g,
+| gnu,
+| gull,
+| h,
+| hare,
+| ibis,
+| j,
+| jay,
+| k,
+| kite,
+| kiwi,
+| l,
+| lark,
+| lynx,
+| m,
+| mink,
+| newt,
+| o,
+| owl,
+| p,
+| pig,
+| quail,
+| rat,
+| zebra
+$ ls -m -w 20
+| ab, abacus, alpha,
+| b, banana, bee,
+| cabbage, cat, d,
+| date, dd, eel,
+| elephant, f, fig,
+| fox, g, gnu, gull,
+| h, hare, ibis, j,
+| jay, k, kite, kiwi,
+| l, lark, lynx, m,
+| mink, newt, o, owl,
+| p, pig, quail, rat,
+| zebra
+$ ls -m -w 40
+| ab, abacus, alpha, b, banana, bee,
+| cabbage, cat, d, date, dd, eel,
+| elephant, f, fig, fox, g, gnu, gull, h,
+| hare, ibis, j, jay, k, kite, kiwi, l,
+| lark, lynx, m, mink, newt, o, owl, p,
+| pig, quail, rat, zebra
+$ ls -m -w 0
+| ab, abacus, alpha, b, banana, bee, cabbage, cat, d, date, dd, eel, elephant, f, fig, fox, g, gnu, gull, h, hare, ibis, j, jay, k, kite, kiwi, l, lark, lynx, m, mink, newt, o, owl, p, pig, quail, rat, zebra
+$ ls -ms -w 40
+| total 4165
+| 1 ab, 450 abacus, 9 alpha, 1 b,
+| 4 banana, 9 bee, 0 cabbage, 450 cat,
+| 9 d, 0 date, 450 dd, 9 eel, 1 elephant,
+| 450 f, 4 fig, 1 fox, 0 g, 9 gnu, 1 gull,
+| 0 h, 9 hare, 1 ibis, 450 j, 9 jay, 4 k,
+| 450 kite, 0 kiwi, 1 l, 450 lark, 0 lynx,
+| 1 m, 450 mink, 9 newt, 1 o, 4 owl, 9 p,
+| 0 pig, 450 quail, 9 rat, 0 zebra
+$ ls -mi -w 40
+| 7 ab, 1234 abacus, 88 alpha, 99999 b,
+| 3 banana, 7 bee, 1234 cabbage, 88 cat,
+| 99999 d, 3 date, 7 dd, 1234 eel,
+| 88 elephant, 99999 f, 3 fig, 7 fox,
+| 1234 g, 88 gnu, 99999 gull, 3 h, 7 hare,
+| 1234 ibis, 88 j, 99999 jay, 3 k, 7 kite,
+| 1234 kiwi, 88 l, 99999 lark, 3 lynx,
+| 7 m, 1234 mink, 88 newt, 99999 o, 3 owl,
+| 7 p, 1234 pig, 88 quail, 99999 rat,
+| 3 zebra
+$ ls -misF -w 40
+| total 4165
+| 7 1 ab, 1234 450 abacus, 88 9 alpha*,
+| 99999 1 b, 3 4 banana/, 7 9 bee,
+| 1234 0 cabbage@, 88 450 cat*, 99999 9 d,
+| 3 0 date|, 7 450 dd, 1234 9 eel,
+| 88 1 elephant*, 99999 450 f, 3 4 fig/,
+| 7 1 fox, 1234 0 g@, 88 9 gnu*,
+| 99999 1 gull, 3 0 h|, 7 9 hare,
+| 1234 1 ibis, 88 450 j*, 99999 9 jay,
+| 3 4 k/, 7 450 kite, 1234 0 kiwi@,
+| 88 1 l*, 99999 450 lark, 3 0 lynx|,
+| 7 1 m, 1234 450 mink, 88 9 newt*,
+| 99999 1 o, 3 4 owl/, 7 9 p, 1234 0 pig@,
+| 88 450 quail*, 99999 9 rat, 3 0 zebra|
+$ ls -mQ -w 40
+| "ab", "abacus", "alpha", "b", "banana",
+| "bee", "cabbage", "cat", "d", "date",
+| "dd", "eel", "elephant", "f", "fig",
+| "fox", "g", "gnu", "gull", "h", "hare",
+| "ibis", "j", "jay", "k", "kite", "kiwi",
+| "l", "lark", "lynx", "m", "mink",
+| "newt", "o", "owl", "p", "pig", "quail",
+| "rat", "zebra"
+$ ls -mR -w 40
+| .:
+| ab, abacus, alpha, b, banana, bee,
+| cabbage, cat, d, date, dd, eel,
+| elephant, f, fig, fox, g, gnu, gull, h,
+| hare, ibis, j, jay, k, kite, kiwi, l,
+| lark, lynx, m, mink, newt, o, owl, p,
+| pig, quail, rat, zebra
+|
+| ./banana:
+|
+| ./fig:
+|
+| ./k:
+|
+| ./owl:
+$ COLUMNS=40 ls -C
+| ab\t d\t   g\t k     newt
+| abacus\t date\t   gnu\t kite  o
+| alpha\t dd\t   gull  kiwi  owl
+| b\t eel\t   h\t l     p
+| banana\t elephant  hare  lark  pig
+| bee\t f\t   ibis  lynx  quail
+| cabbage  fig\t   j\t m     rat
+| cat\t fox\t   jay\t mink  zebra
+$ COLUMNS=40 ls -x
+| ab    abacus   alpha\t b     banana
+| bee   cabbage  cat\t d     date
+| dd    eel      elephant  f     fig
+| fox   g        gnu\t gull  h
+| hare  ibis     j\t jay   k
+| kite  kiwi     l\t lark  lynx
+| m     mink     newt\t o     owl
+| p     pig      quail\t rat   zebra
+$ COLUMNS=40 ls -m
+| ab, abacus, alpha, b, banana, bee,
+| cabbage, cat, d, date, dd, eel,
+| elephant, f, fig, fox, g, gnu, gull, h,
+| hare, ibis, j, jay, k, kite, kiwi, l,
+| lark, lynx, m, mink, newt, o, owl, p,
+| pig, quail, rat, zebra
+$ COLUMNS=40 ls -C -w 60
+| ab\tbee\t dd\t   fox\t hare  kite  m\t   p
+| abacus\tcabbage  eel\t   g\t ibis  kiwi  mink  pig
+| alpha\tcat\t elephant  gnu\t j     l     newt  quail
+| b\td\t f\t   gull  jay   lark  o\t   rat
+| banana\tdate\t fig\t   h\t k     lynx  owl   zebra
+$ COLUMNS=0 ls -C
+| ab  abacus  alpha  b  banana  bee  cabbage  cat  d  date  dd  eel  elephant  f  fig  fox  g  gnu  gull  h  hare  ibis  j  jay  k  kite  kiwi  l  lark  lynx  m  mink  newt  o  owl  p  pig  quail  rat  zebra
+$ COLUMNS= ls -C
+| ab\tbanana\t d     elephant  g     hare  k\t   lark  newt  pig
+| abacus\tbee\t date  f\t gnu   ibis  kite  lynx  o     quail
+| alpha\tcabbage  dd    fig\t gull  j     kiwi  m\t owl   rat
+| b\tcat\t eel   fox\t h     jay   l\t   mink  p     zebra
+$ COLUMNS=x ls -C
+| ab\tbanana\t d     elephant  g     hare  k\t   lark  newt  pig
+| abacus\tbee\t date  f\t gnu   ibis  kite  lynx  o     quail
+| alpha\tcabbage  dd    fig\t gull  j     kiwi  m\t owl   rat
+| b\tcat\t eel   fox\t h     jay   l\t   mink  p     zebra
+! ls: ignoring invalid width in environment variable COLUMNS: 'x'
+$ COLUMNS=-1 ls -C
+| ab\tbanana\t d     elephant  g     hare  k\t   lark  newt  pig
+| abacus\tbee\t date  f\t gnu   ibis  kite  lynx  o     quail
+| alpha\tcabbage  dd    fig\t gull  j     kiwi  m\t owl   rat
+| b\tcat\t eel   fox\t h     jay   l\t   mink  p     zebra
+! ls: ignoring invalid width in environment variable COLUMNS: '-1'
+$ COLUMNS=12x ls -C
+| ab\tbanana\t d     elephant  g     hare  k\t   lark  newt  pig
+| abacus\tbee\t date  f\t gnu   ibis  kite  lynx  o     quail
+| alpha\tcabbage  dd    fig\t gull  j     kiwi  m\t owl   rat
+| b\tcat\t eel   fox\t h     jay   l\t   mink  p     zebra
+! ls: ignoring invalid width in environment variable COLUMNS: '12x'
+$ COLUMNS=0x28 ls -C
+| ab\t d\t   g\t k     newt
+| abacus\t date\t   gnu\t kite  o
+| alpha\t dd\t   gull  kiwi  owl
+| b\t eel\t   h\t l     p
+| banana\t elephant  hare  lark  pig
+| bee\t f\t   ibis  lynx  quail
+| cabbage  fig\t   j\t m     rat
+| cat\t fox\t   jay\t mink  zebra
+$ COLUMNS=\s+050 ls -C
+| ab\t d\t   g\t k     newt
+| abacus\t date\t   gnu\t kite  o
+| alpha\t dd\t   gull  kiwi  owl
+| b\t eel\t   h\t l     p
+| banana\t elephant  hare  lark  pig
+| bee\t f\t   ibis  lynx  quail
+| cabbage  fig\t   j\t m     rat
+| cat\t fox\t   jay\t mink  zebra
+$ COLUMNS=99999999999999999999 ls -C
+| ab  abacus  alpha  b  banana  bee  cabbage  cat  d  date  dd  eel  elephant  f  fig  fox  g  gnu  gull  h  hare  ibis  j  jay  k  kite  kiwi  l  lark  lynx  m  mink  newt  o  owl  p  pig  quail  rat  zebra
+$ COLUMNS=x ls -C -w 60
+| ab\tbee\t dd\t   fox\t hare  kite  m\t   p
+| abacus\tcabbage  eel\t   g\t ibis  kiwi  mink  pig
+| alpha\tcat\t elephant  gnu\t j     l     newt  quail
+| b\td\t f\t   gull  jay   lark  o\t   rat
+| banana\tdate\t fig\t   h\t k     lynx  owl   zebra
+$ COLUMNS=x TABSIZE=y QUOTING_STYLE=z ls -m -w 0
+| ab, abacus, alpha, b, banana, bee, cabbage, cat, d, date, dd, eel, elephant, f, fig, fox, g, gnu, gull, h, hare, ibis, j, jay, k, kite, kiwi, l, lark, lynx, m, mink, newt, o, owl, p, pig, quail, rat, zebra
+! ls: ignoring invalid tab size in environment variable TABSIZE: 'y'
+! ls: ignoring invalid value of environment variable QUOTING_STYLE: 'z'
+$ COLUMNS=x TABSIZE=y QUOTING_STYLE=z ls -C ab
+| ab
+! ls: ignoring invalid width in environment variable COLUMNS: 'x'
+! ls: ignoring invalid tab size in environment variable TABSIZE: 'y'
+! ls: ignoring invalid value of environment variable QUOTING_STYLE: 'z'
+@ two
+$ COLUMNS=x ls
+| a
+| bcd
+$ COLUMNS=x ls -l a
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 a
+$ ls -m -w 5
+| a,
+| bcd
+$ ls -m -w 6
+| a,
+| bcd
+$ ls -m -w 7
+| a, bcd
+$ ls -m -w 8
+| a, bcd
+$ ls -m a
+| a
+$ ls -w abc -C
+! ls: invalid line width: 'abc'
+exit 2
+$ ls -w -1 -C
+! ls: invalid line width: '-1'
+exit 2
+$ ls -w 08 -C
+! ls: invalid line width: '08'
+exit 2
+$ ls -w 99999999999999999999 -C
+| a  bcd
+$ COLUMNS=x ls -C nope
+! ls: ignoring invalid width in environment variable COLUMNS: 'x'
+! ls: cannot access 'nope': No such file or directory
+exit 2
+$ COLUMNS=x ls -C --sort=foo
+! ls: invalid argument 'foo' for '--sort'
+! Valid arguments are:
+!   - 'none'
+!   - 'size'
+!   - 'time'
+!   - 'version'
+!   - 'extension'
+!   - 'name'
+!   - 'width'
+! Try 'ls --help' for more information.
+exit 1
+== layouts
+$ ls -C1
+| a
+| bcd
+$ ls -1C
+| a  bcd
+$ ls -m1
+| a
+| bcd
+$ ls -1m
+| a, bcd
+$ ls -Cx
+| a  bcd
+$ ls -xm
+| a, bcd
+$ ls -Cl a
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 a
+$ ls -lC a
+| a
+$ ls -l1 a
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 a
+$ ls -1l a
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 a
+$ ls -nC a
+| a
+$ ls -Cg a
+| -rw-r--r-- 1 ann 1 Nov 14  2023 a
+$ ls -lx a
+| a
+$ ls -D1 a
+|   -rw-r--r-- 1 ann ann 1 Nov 14  2023 a
+| //DIRED// 38 39
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -1D a
+|   -rw-r--r-- 1 ann ann 1 Nov 14  2023 a
+| //DIRED// 38 39
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -CD a
+|   -rw-r--r-- 1 ann ann 1 Nov 14  2023 a
+| //DIRED// 38 39
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -DC a
+| a
+$ ls -C --format=single-column
+| a
+| bcd
+$ ls -l --format=single-column a
+| a
+$ ls --format=commas
+| a, bcd
+$ ls --format=c
+| a, bcd
+$ ls --format=across
+| a  bcd
+$ ls --format=horizontal
+| a  bcd
+$ ls --format=hor
+| a  bcd
+$ ls --format=vertical
+| a  bcd
+$ ls --format=vert
+| a  bcd
+$ ls --format=long -1 a
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 a
+$ ls --format=ver a
+! ls: ambiguous argument 'ver' for '--format'
+! Valid arguments are:
+!   - 'verbose', 'long'
+!   - 'commas'
+!   - 'horizontal', 'across'
+!   - 'vertical'
+!   - 'single-column'
+! Try 'ls --help' for more information.
+exit 1
+$ ls --format=v a
+! ls: ambiguous argument 'v' for '--format'
+! Valid arguments are:
+!   - 'verbose', 'long'
+!   - 'commas'
+!   - 'horizontal', 'across'
+!   - 'vertical'
+!   - 'single-column'
+! Try 'ls --help' for more information.
+exit 1
+$ ls --format=s
+| a
+| bcd
+$ ls -C --zero
+| a\0bcd\0\c
+$ ls --zero -C
+| a  bcd\0\c
+$ ls --zero -x -w 4
+| a  bcd\0\c
+$ ls --zero -m
+| a, bcd\0\c
+$ ls --zero -m -w 5
+| a,\0bcd\0\c
+$ ls --zero -CR
+| .:
+| a  bcd\0\c
+$ ls --zero -Cs
+| total 8\04 a  4 bcd\0\c
+$ ls --zero -1
+| a\0bcd\0\c
+$ ls --zero -l
+| total 8\0-rw-r--r-- 1 ann ann 1 Nov 14  2023 a\0-rwxr-xr-x 1 ann ann 1 Nov 14  2023 bcd\0\c
+$ ls -l --zero
+| total 8\0-rw-r--r-- 1 ann ann 1 Nov 14  2023 a\0-rwxr-xr-x 1 ann ann 1 Nov 14  2023 bcd\0\c
+@@ odd
++ dir . 755 1700000000
++ dir w\sx 755 1700000000
++ file w\sx/f x 755 1700000000
++ file a\nb x 644 1700000000
++ file b\sc x 755 1700000000
++ file c\x01 x 644 1700000000
++ file it's x 644 1700000000
++ file p\xffq x 755 1700000000
++ file dd x 644 1700000000
++ link l b\sc 1700000000
++ file \x01 x 644 1700000000
++ file \x02\x02\x02\x02\x02 x 644 1700000000
+== names in columns
+$ ls -C -w 40 --quoting-style=shell
+|  \x01  'a
+| b'    c\x01   "it's"   p\xffq
+|  \x02\x02\x02\x02\x02  'b c'   dd   l      'w x'
+$ ls -x -w 30 --quoting-style=shell
+|  \x01     \x02\x02\x02\x02\x02\t    'a
+| b'    'b c'
+|  c\x01    dd    "it's"   l
+|  p\xffq  'w x'
+$ ls -C -w 40 --quoting-style=shell-escape
+| ''$'\\001'
+| ''$'\\002\\002\\002\\002\\002'
+| 'a'$'\\n''b'
+| 'b c'
+| 'c'$'\\001'
+|  dd
+| "it's"
+|  l
+| 'p'$'\\377''q'
+| 'w x'
+$ ls -x -w 30 --quoting-style=shell-escape
+| ''$'\\001'
+| ''$'\\002\\002\\002\\002\\002'
+| 'a'$'\\n''b'
+| 'b c'
+| 'c'$'\\001'
+|  dd
+| "it's"
+|  l
+| 'p'$'\\377''q'
+| 'w x'
+$ ls -C -w 40 --quoting-style=c-maybe
+| "\\001"\t\t\t dd
+| "\\002\\002\\002\\002\\002"\t it's
+| "a\\nb"\t\t\t l
+|  b c\t\t\t"p\\377q"
+| "c\\001"\t\t\t w x
+$ ls -x -w 30 --quoting-style=c-maybe
+| "\\001"
+| "\\002\\002\\002\\002\\002"
+| "a\\nb"
+|  b c
+| "c\\001"
+|  dd
+|  it's
+|  l
+| "p\\377q"
+|  w x
+$ ls -C -w 40 --quoting-style=shell-always
+| '\x01'  'a
+| b'   'c\x01'\t "it's"  'p\xffq'
+| '\x02\x02\x02\x02\x02'  'b c'  'dd'  'l'\t 'w x'
+$ ls -x -w 30 --quoting-style=shell-always
+| '\x01'    '\x02\x02\x02\x02\x02'     'a
+| b'    'b c'
+| 'c\x01'   'dd'   "it's"  'l'
+| 'p\xffq'  'w x'
+$ ls -C -w 40 --quoting-style=c
+| "\\001"\t\t\t"dd"
+| "\\002\\002\\002\\002\\002"\t"it's"
+| "a\\nb"\t\t\t"l"
+| "b c"\t\t\t"p\\377q"
+| "c\\001"\t\t\t"w x"
+$ ls -x -w 30 --quoting-style=c
+| "\\001"
+| "\\002\\002\\002\\002\\002"
+| "a\\nb"
+| "b c"
+| "c\\001"
+| "dd"
+| "it's"
+| "l"
+| "p\\377q"
+| "w x"
+$ ls -C -w 40 --quoting-style=escape
+| \\001\t\t      c\\001  p\\377q
+| \\002\\002\\002\\002\\002  dd     w\\ x
+| a\\nb\t\t      it's
+| b\\ c\t\t      l
+$ ls -x -w 30 --quoting-style=escape
+| \\001\t\\002\\002\\002\\002\\002
+| a\\nb\tb\\ c
+| c\\001\tdd
+| it's\tl
+| p\\377q\tw\\ x
+$ ls -C -w 40 --quoting-style=literal
+| \x01   \x02\x02\x02\x02\x02   a
+| b  b c  c\x01  dd  it's  l  p\xffq  w x
+$ ls -x -w 30 --quoting-style=literal
+| \x01   \x02\x02\x02\x02\x02    a
+| b   b c  c\x01  dd\tit's
+| l  p\xffq  w x
+$ ls -Cq -w 40
+| ?      a?b  c?\tit's  p?q
+| ?????  b c  dd\tl     w x
+$ ls -C -w 0 --quoting-style=shell
+| \x01  \x02\x02\x02\x02\x02  'a
+| b'  'b c'  c\x01  dd  "it's"  l  p\xffq  'w x'
+$ ls -x -w 0 --quoting-style=shell
+| \x01  \x02\x02\x02\x02\x02  'a
+| b'  'b c'  c\x01  dd  "it's"  l  p\xffq  'w x'
+$ ls -m -w 40 --quoting-style=shell
+| \x01, \x02\x02\x02\x02\x02, 'a
+| b', 'b c', c\x01, dd, "it's", l, p\xffq,
+| 'w x'
+$ ls --quoting-style=shell
+| \x01
+| \x02\x02\x02\x02\x02
+| 'a
+| b'
+| 'b c'
+| c\x01
+| dd
+| "it's"
+| l
+| p\xffq
+| 'w x'
+$ ls -CF -w 40 --quoting-style=shell
+|  \x01  'a
+| b'     c\x01\t"it's"\t p\xffq*
+|  \x02\x02\x02\x02\x02  'b c'*   dd\t l@\t'w x'/
+$ ls -Cis -w 60 --quoting-style=shell
+| total 36
+| 111 4  \x01  104 4 'a
+| b'   106 4  c\x01\t 107 4 "it's"  108 4  p\xffq
+| 112 4  \x02\x02\x02\x02\x02  105 4 'b c'  109 4  dd  110 0  l      102 4 'w x'
+$ ls -C -w 60 --quoting-style=shell dd nope\sx
+|  dd
+! ls: cannot access 'nope x': No such file or directory
+exit 2
+$ ls -C -w 60 --quoting-style=shell dd l
+| dd  l
+$ ls -C --sort=width --quoting-style=shell -w 20
+|  \x01    dd    'w x'
+|  \x02\x02\x02\x02\x02    p\xffq    "it's"
+|  c\x01  'a
+| b'
+|  l  'b c'
+$ ls --sort=width --quoting-style=shell -m
+| \x01, \x02\x02\x02\x02\x02, c\x01, l, dd, p\xffq, 'a
+| b', 'b c', 'w x', "it's"
+$ ls --sort=width --quoting-style=shell
+| \x01
+| \x02\x02\x02\x02\x02
+| c\x01
+| l
+| dd
+| p\xffq
+| 'a
+| b'
+| 'b c'
+| 'w x'
+| "it's"
+$ ls -CR --quoting-style=shell
+| .:
+|  \x01   \x02\x02\x02\x02\x02  'a
+| b'  'b c'   c\x01   dd  "it's"   l\t p\xffq  'w x'
+|
+| './w x':
+| f
+$ ls -C -w 9223372036854775807 --quoting-style=shell
+|  \x01   \x02\x02\x02\x02\x02  'a
+| b'  'b c'   c\x01   dd  "it's"   l\t p\xffq  'w x'
+$ ls -C -w 9223372036854775808 --quoting-style=shell
+| \x01  \x02\x02\x02\x02\x02  'a
+| b'  'b c'  c\x01  dd  "it's"  l  p\xffq  'w x'
+== security contexts
+@ two
+$ ls -Z
+| ? a
+| ? bcd
+$ ls -Z a
+| ? a
+$ ls --context
+| ? a
+| ? bcd
+$ ls --con a
+| ? a
+$ ls --context=x
+! ls: option '--context' doesn't allow an argument
+! Try 'ls --help' for more information.
+exit 2
+$ ls -lZ
+| total 8
+| -rw-r--r-- 1 ann ann ? 1 Nov 14  2023 a
+| -rwxr-xr-x 1 ann ann ? 1 Nov 14  2023 bcd
+$ ls -gZ
+| total 8
+| -rw-r--r-- 1 ann ? 1 Nov 14  2023 a
+| -rwxr-xr-x 1 ann ? 1 Nov 14  2023 bcd
+$ ls -oZ
+| total 8
+| -rw-r--r-- 1 ann ? 1 Nov 14  2023 a
+| -rwxr-xr-x 1 ann ? 1 Nov 14  2023 bcd
+$ ls -nZ
+| total 8
+| -rw-r--r-- 1 1000 1000 ? 1 Nov 14  2023 a
+| -rwxr-xr-x 1 1000 1000 ? 1 Nov 14  2023 bcd
+$ ls -lGZ --author
+| total 8
+| -rw-r--r-- 1 ann ann ? 1 Nov 14  2023 a
+| -rwxr-xr-x 1 ann ann ? 1 Nov 14  2023 bcd
+$ ls -isZ
+| total 8
+| 102 4 ? a
+| 103 4 ? bcd
+$ ls -CZ
+| ? a  ? bcd
+$ ls -mZ
+| ? a, ? bcd
+$ ls -ZR
+| .:
+| ? a
+| ? bcd
+$ ls -Zl nope a
+| -rw-r--r-- 1 ann ann ? 1 Nov 14  2023 a
+! ls: cannot access 'nope': No such file or directory
+exit 2
+$ ls -DZ
+|   total 8
+|   -rw-r--r-- 1 ann ann ? 1 Nov 14  2023 a
+|   -rwxr-xr-x 1 ann ann ? 1 Nov 14  2023 bcd
+| //DIRED// 50 51 92 95
+| //DIRED-OPTIONS// --quoting-style=literal
+@@ w
++ dir . 777 1798545600
++ file B.txt aaa 755 981173100 size=2000
++ file a hello 644 1798452672.123456789 ino=19822524
++ same hard a
++ file a\sb x 644 981173100
++ file c~ x 644 1714953600
++ dir d 755 1735689600
++ dir d/sub 755 1714953600
++ file d/x x 644 1714953600
++ link dang nope 1577836800
++ dir e 1777 1714953600
++ file f1.10 x 644 1714953600
++ file f1.9 x 4755 1714953600
++ link la a 1577836800
++ link ld d 1577836800
++ fifo p 644 1714953600
++ file .h x 644 1714953600
+== frame
+$ COLUMNS= ls -C
+| B.txt  a  a b  c~  d  dang  e  f1.10  f1.9  hard  la  ld  p
+$ COLUMNS= ls -C -w 40
+| B.txt  a b  d\t  e\t f1.9  la  p
+| a      c~   dang  f1.10  hard  ld
+$ COLUMNS= ls -x -w 40
+| B.txt  a     a b  c~  d  dang  e  f1.10
+| f1.9   hard  la   ld  p
+$ COLUMNS= ls -m -w 20
+| B.txt, a, a b, c~,
+| d, dang, e, f1.10,
+| f1.9, hard, la, ld,
+| p
+$ COLUMNS= ls -C -w 0
+| B.txt  a  a b  c~  d  dang  e  f1.10  f1.9  hard  la  ld  p
+$ COLUMNS= ls -C -T 0 -w 40
+| B.txt  a b  d     e      f1.9  la  p
+| a      c~   dang  f1.10  hard  ld
+$ COLUMNS=30 ls -C
+| B.txt  c~    e\t    hard  p
+| a      d     f1.10  la
+| a b    dang  f1.9   ld
+$ COLUMNS=abc ls -C
+| B.txt  a  a b  c~  d  dang  e  f1.10  f1.9  hard  la  ld  p
+! ls: ignoring invalid width in environment variable COLUMNS: 'abc'
+$ COLUMNS= ls -w abc -C
+! ls: invalid line width: 'abc'
+exit 2
+$ TERM=xterm COLUMNS= ls --color=always
+| \x1b[0m\x1b[01;32mB.txt\x1b[0m
+| a
+| a b
+| c~
+| \x1b[01;34md\x1b[0m
+| \x1b[01;36mdang\x1b[0m
+| \x1b[30;42me\x1b[0m
+| f1.10
+| \x1b[37;41mf1.9\x1b[0m
+| hard
+| \x1b[01;36mla\x1b[0m
+| \x1b[01;36mld\x1b[0m
+| \x1b[33mp\x1b[0m
+$ TERM=xterm COLUMNS= ls --color=always -l d ld f1.9
+| -rwsr-xr-x 1 ann ann    1 May  6  2024 \x1b[0m\x1b[37;41mf1.9\x1b[0m
+| lrwxrwxrwx 1 ann ann    1 Jan  1  2020 \x1b[01;36mld\x1b[0m -> d
+|
+| d:
+| total 8
+| drwxr-xr-x 2 ann ann 4096 May  6  2024 \x1b[01;34msub\x1b[0m
+| -rw-r--r-- 1 ann ann    1 May  6  2024 x
+$ TERM=xterm LS_COLORS=di=35 ls --color=always
+| \x1b[0m\x1b[01;32mB.txt\x1b[0m
+| a
+| a b
+| c~
+| \x1b[35md\x1b[0m
+| \x1b[01;36mdang\x1b[0m
+| \x1b[30;42me\x1b[0m
+| f1.10
+| \x1b[37;41mf1.9\x1b[0m
+| hard
+| \x1b[01;36mla\x1b[0m
+| \x1b[01;36mld\x1b[0m
+| \x1b[33mp\x1b[0m
+$ TERM=xterm LS_COLORS=zz=1 ls --color=always d
+| sub
+| x
+! ls: unrecognized prefix: 'zz'
+! ls: unparsable value for LS_COLORS environment variable
+$ ls -D -l d
+|   total 8
+|   drwxr-xr-x 2 ann ann 4096 May  6  2024 sub
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 x
+| //DIRED// 51 54 96 97
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls --hyperlink=always a
+| \x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07
+$ ls -Z a
+| ? a
+$ ls --format=commas
+| B.txt, a, a b, c~, d, dang, e, f1.10, f1.9, hard, la, ld, p
+$ ls --format=foo
+! ls: invalid argument 'foo' for '--format'
+! Valid arguments are:
+!   - 'verbose', 'long'
+!   - 'commas'
+!   - 'horizontal', 'across'
+!   - 'vertical'
+!   - 'single-column'
+! Try 'ls --help' for more information.
+exit 1
+$ ls --color=foo
+! ls: invalid argument 'foo' for '--color'
+! Valid arguments are:
+!   - 'always', 'yes', 'force'
+!   - 'never', 'no', 'none'
+!   - 'auto', 'tty', 'if-tty'
+! Try 'ls --help' for more information.
+exit 1
+== places
+$ ls -D
+|   total 36
+|   -rwxr-xr-x 1 ann ann 2000 Feb  3  2001 B.txt
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 a
+|   -rw-r--r-- 1 ann ann    1 Feb  3  2001 a b
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 c~
+|   drwxr-xr-x 3 ann ann 4096 Jan  1  2025 d
+|   lrwxrwxrwx 1 ann ann    4 Jan  1  2020 dang -> nope
+|   drwxrwxrwt 2 ann ann 4096 May  6  2024 e
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 f1.10
+|   -rwsr-xr-x 1 ann ann    1 May  6  2024 f1.9
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 hard
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 la -> a
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 ld -> d
+|   prw-r--r-- 1 ann ann    0 May  6  2024 p
+| //DIRED// 52 57 99 100 142 145 187 189 231 232 274 278 328 329 371 376 418 422 464 468 510 512 559 561 608 609
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -D d a
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 a
+|
+|   d:
+|   total 8
+|   drwxr-xr-x 2 ann ann 4096 May  6  2024 sub
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 x
+| //DIRED// 41 42 100 103 145 146
+| //SUBDIRED// 46 47
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -lD d a ld
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 a
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 ld -> d
+|
+|   d:
+|   total 8
+|   drwxr-xr-x 2 ann ann 4096 May  6  2024 sub
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 x
+| //DIRED// 41 42 84 86 149 152 194 195
+| //SUBDIRED// 95 96
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -DR
+|   .:
+|   total 36
+|   -rwxr-xr-x 1 ann ann 2000 Feb  3  2001 B.txt
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 a
+|   -rw-r--r-- 1 ann ann    1 Feb  3  2001 a b
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 c~
+|   drwxr-xr-x 3 ann ann 4096 Jan  1  2025 d
+|   lrwxrwxrwx 1 ann ann    4 Jan  1  2020 dang -> nope
+|   drwxrwxrwt 2 ann ann 4096 May  6  2024 e
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 f1.10
+|   -rwsr-xr-x 1 ann ann    1 May  6  2024 f1.9
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 hard
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 la -> a
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 ld -> d
+|   prw-r--r-- 1 ann ann    0 May  6  2024 p
+|
+|   ./d:
+|   total 8
+|   drwxr-xr-x 2 ann ann 4096 May  6  2024 sub
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 x
+|
+|   ./d/sub:
+|   total 0
+|
+|   ./e:
+|   total 0
+| //DIRED// 57 62 104 105 147 150 192 194 236 237 279 283 333 334 376 381 423 427 469 473 515 517 564 566 613 614 674 677 719 720
+| //SUBDIRED// 2 3 618 621 724 731 746 749
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -lDR d e
+|   d:
+|   total 8
+|   drwxr-xr-x 2 ann ann 4096 May  6  2024 sub
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 x
+|
+|   d/sub:
+|   total 0
+|
+|   e:
+|   total 0
+| //DIRED// 56 59 101 102
+| //SUBDIRED// 2 3 106 111 126 127
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -DaR d e
+|   d:
+|   total 16
+|   drwxr-xr-x 3 ann ann 4096 Jan  1  2025 .
+|   drwxrwxrwx 4 ann ann 4096 Dec 29 12:00 ..
+|   drwxr-xr-x 2 ann ann 4096 May  6  2024 sub
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 x
+|
+|   d/sub:
+|   total 8
+|   drwxr-xr-x 2 ann ann 4096 May  6  2024 .
+|   drwxr-xr-x 3 ann ann 4096 Jan  1  2025 ..
+|
+|   e:
+|   total 8
+|   drwxrwxrwt 2 ann ann 4096 May  6  2024 .
+|   drwxrwxrwx 4 ann ann 4096 Dec 29 12:00 ..
+| //DIRED// 57 58 100 102 144 147 189 190 252 253 295 297 355 356 398 400
+| //SUBDIRED// 2 3 194 199 301 302
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -DiF --quoting-style=shell
+|   total 36
+|        102 -rwxr-xr-x 1 ann ann 2000 Feb  3  2001  B.txt*
+|   19822524 -rw-r--r-- 2 ann ann    5 Dec 28 10:11  a
+|        104 -rw-r--r-- 1 ann ann    1 Feb  3  2001 'a b'
+|        105 -rw-r--r-- 1 ann ann    1 May  6  2024  c~
+|        106 drwxr-xr-x 3 ann ann 4096 Jan  1  2025  d/
+|        109 lrwxrwxrwx 1 ann ann    4 Jan  1  2020  dang -> nope
+|        110 drwxrwxrwt 2 ann ann 4096 May  6  2024  e/
+|        111 -rw-r--r-- 1 ann ann    1 May  6  2024  f1.10
+|        112 -rwsr-xr-x 1 ann ann    1 May  6  2024  f1.9*
+|   19822524 -rw-r--r-- 2 ann ann    5 Dec 28 10:11  hard
+|        113 lrwxrwxrwx 1 ann ann    1 Jan  1  2020  la -> a
+|        114 lrwxrwxrwx 1 ann ann    1 Jan  1  2020  ld -> d/
+|        115 prw-r--r-- 1 ann ann    0 May  6  2024  p|
+| //DIRED// 62 67 120 121 172 177 229 231 283 284 337 341 401 402 455 460 512 516 569 573 625 627 684 686 744 745
+| //DIRED-OPTIONS// --quoting-style=shell
+$ ls -DQ
+|   total 36
+|   -rwxr-xr-x 1 ann ann 2000 Feb  3  2001 "B.txt"
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 "a"
+|   -rw-r--r-- 1 ann ann    1 Feb  3  2001 "a b"
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 "c~"
+|   drwxr-xr-x 3 ann ann 4096 Jan  1  2025 "d"
+|   lrwxrwxrwx 1 ann ann    4 Jan  1  2020 "dang" -> "nope"
+|   drwxrwxrwt 2 ann ann 4096 May  6  2024 "e"
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 "f1.10"
+|   -rwsr-xr-x 1 ann ann    1 May  6  2024 "f1.9"
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 "hard"
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 "la" -> "a"
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 "ld" -> "d"
+|   prw-r--r-- 1 ann ann    0 May  6  2024 "p"
+| //DIRED// 52 59 101 104 146 151 193 197 239 242 284 290 342 345 387 394 436 442 484 490 532 536 585 589 638 641
+| //DIRED-OPTIONS// --quoting-style=c
+$ ls -Db
+|   total 36
+|   -rwxr-xr-x 1 ann ann 2000 Feb  3  2001 B.txt
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 a
+|   -rw-r--r-- 1 ann ann    1 Feb  3  2001 a\\ b
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 c~
+|   drwxr-xr-x 3 ann ann 4096 Jan  1  2025 d
+|   lrwxrwxrwx 1 ann ann    4 Jan  1  2020 dang -> nope
+|   drwxrwxrwt 2 ann ann 4096 May  6  2024 e
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 f1.10
+|   -rwsr-xr-x 1 ann ann    1 May  6  2024 f1.9
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 hard
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 la -> a
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 ld -> d
+|   prw-r--r-- 1 ann ann    0 May  6  2024 p
+| //DIRED// 52 57 99 100 142 146 188 190 232 233 275 279 329 330 372 377 419 423 465 469 511 513 560 562 609 610
+| //DIRED-OPTIONS// --quoting-style=escape
+$ ls -DbR
+|   .:
+|   total 36
+|   -rwxr-xr-x 1 ann ann 2000 Feb  3  2001 B.txt
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 a
+|   -rw-r--r-- 1 ann ann    1 Feb  3  2001 a\\ b
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 c~
+|   drwxr-xr-x 3 ann ann 4096 Jan  1  2025 d
+|   lrwxrwxrwx 1 ann ann    4 Jan  1  2020 dang -> nope
+|   drwxrwxrwt 2 ann ann 4096 May  6  2024 e
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 f1.10
+|   -rwsr-xr-x 1 ann ann    1 May  6  2024 f1.9
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 hard
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 la -> a
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 ld -> d
+|   prw-r--r-- 1 ann ann    0 May  6  2024 p
+|
+|   ./d:
+|   total 8
+|   drwxr-xr-x 2 ann ann 4096 May  6  2024 sub
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 x
+|
+|   ./d/sub:
+|   total 0
+|
+|   ./e:
+|   total 0
+| //DIRED// 57 62 104 105 147 151 193 195 237 238 280 284 334 335 377 382 424 428 470 474 516 518 565 567 614 615 675 678 720 721
+| //SUBDIRED// 2 3 619 622 725 732 747 750
+| //DIRED-OPTIONS// --quoting-style=escape
+$ ls -D --quoting-style=locale
+|   total 36
+|   -rwxr-xr-x 1 ann ann 2000 Feb  3  2001 'B.txt'
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 'a'
+|   -rw-r--r-- 1 ann ann    1 Feb  3  2001 'a b'
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 'c~'
+|   drwxr-xr-x 3 ann ann 4096 Jan  1  2025 'd'
+|   lrwxrwxrwx 1 ann ann    4 Jan  1  2020 'dang' -> 'nope'
+|   drwxrwxrwt 2 ann ann 4096 May  6  2024 'e'
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 'f1.10'
+|   -rwsr-xr-x 1 ann ann    1 May  6  2024 'f1.9'
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 'hard'
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 'la' -> 'a'
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 'ld' -> 'd'
+|   prw-r--r-- 1 ann ann    0 May  6  2024 'p'
+| //DIRED// 52 59 101 104 146 151 193 197 239 242 284 290 342 345 387 394 436 442 484 490 532 536 585 589 638 641
+| //DIRED-OPTIONS// --quoting-style=locale
+$ ls -D --quoting-style=clocale a
+|   -rw-r--r-- 2 ann ann 5 Dec 28 10:11 "a"
+| //DIRED// 38 41
+| //DIRED-OPTIONS// --quoting-style=clocale
+$ ls -D --quoting-style=shell-escape-always a
+|   -rw-r--r-- 2 ann ann 5 Dec 28 10:11 'a'
+| //DIRED// 38 41
+| //DIRED-OPTIONS// --quoting-style=shell-escape-always
+$ ls -D --quoting-style=shell-always a
+|   -rw-r--r-- 2 ann ann 5 Dec 28 10:11 'a'
+| //DIRED// 38 41
+| //DIRED-OPTIONS// --quoting-style=shell-always
+$ ls -D --quoting-style=c-maybe a
+|   -rw-r--r-- 2 ann ann 5 Dec 28 10:11 a
+| //DIRED// 38 39
+| //DIRED-OPTIONS// --quoting-style=c-maybe
+$ QUOTING_STYLE=c ls -D a
+|   -rw-r--r-- 2 ann ann 5 Dec 28 10:11 "a"
+| //DIRED// 38 41
+| //DIRED-OPTIONS// --quoting-style=c
+$ ls -D nope
+| //DIRED-OPTIONS// --quoting-style=literal
+! ls: cannot access 'nope': No such file or directory
+exit 2
+$ ls -D nope a
+|   -rw-r--r-- 2 ann ann 5 Dec 28 10:11 a
+| //DIRED// 38 39
+| //DIRED-OPTIONS// --quoting-style=literal
+! ls: cannot access 'nope': No such file or directory
+exit 2
+$ ls -Dd nope
+| //DIRED-OPTIONS// --quoting-style=literal
+! ls: cannot access 'nope': No such file or directory
+exit 2
+$ ls -D --zero a
+! ls: --dired and --zero are incompatible
+exit 2
+$ ls --zero -D a
+! ls: --dired and --zero are incompatible
+exit 2
+$ ls --zero -Dm -w 20
+| B.txt, a, a b, c~,\0d, dang, e, f1.10,\0f1.9, hard, la, ld,\0p\0\c
+$ ls -D --zero --format=single-column d
+| sub\0x\0\c
+$ ls -D --hyperlink=never a
+|   -rw-r--r-- 2 ann ann 5 Dec 28 10:11 a
+| //DIRED// 38 39
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -D --hyperlink=auto a
+|   -rw-r--r-- 2 ann ann 5 Dec 28 10:11 a
+| //DIRED// 38 39
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -D --hyperlink a
+| -rw-r--r-- 2 ann ann 5 Dec 28 10:11 \x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07
+$ ls --hyperlink -D a
+|   -rw-r--r-- 2 ann ann 5 Dec 28 10:11 a
+| //DIRED// 38 39
+| //DIRED-OPTIONS// --quoting-style=literal
+$ TERM=xterm ls -D --color
+|   total 36
+|   -rwxr-xr-x 1 ann ann 2000 Feb  3  2001 \x1b[0m\x1b[01;32mB.txt\x1b[0m
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 a
+|   -rw-r--r-- 1 ann ann    1 Feb  3  2001 a b
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 c~
+|   drwxr-xr-x 3 ann ann 4096 Jan  1  2025 \x1b[01;34md\x1b[0m
+|   lrwxrwxrwx 1 ann ann    4 Jan  1  2020 \x1b[01;36mdang\x1b[0m -> nope
+|   drwxrwxrwt 2 ann ann 4096 May  6  2024 \x1b[30;42me\x1b[0m
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 f1.10
+|   -rwsr-xr-x 1 ann ann    1 May  6  2024 \x1b[37;41mf1.9\x1b[0m
+|   -rw-r--r-- 2 ann ann    5 Dec 28 10:11 hard
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 \x1b[01;36mla\x1b[0m -> a
+|   lrwxrwxrwx 1 ann ann    1 Jan  1  2020 \x1b[01;36mld\x1b[0m -> d
+|   prw-r--r-- 1 ann ann    0 May  6  2024 \x1b[33mp\x1b[0m
+| //DIRED// 52 57 99 100 142 145 187 189 231 232 274 278 328 329 371 376 418 422 464 468 510 512 559 561 608 609
+| //DIRED-OPTIONS// --quoting-style=literal
+$ LS_COLORS=no=3 ls -DF --color d ld a
+| \x1b[0m\x1b[3m  -rw-r--r-- 2 ann ann    5 Dec 28 10:11 a\x1b[0m
+| \x1b[3m  lrwxrwxrwx 1 ann ann    1 Jan  1  2020 \x1b[m\x1b[01;36mld\x1b[0m -> \x1b[m\x1b[01;34md\x1b[0m/
+|
+|   d:
+|   total 8
+| \x1b[3m  drwxr-xr-x 2 ann ann 4096 May  6  2024 \x1b[m\x1b[01;34msub\x1b[0m/
+| \x1b[3m  -rw-r--r-- 1 ann ann    1 May  6  2024 x\x1b[0m
+| //DIRED// 41 42 84 86 150 153 196 197
+| //SUBDIRED// 96 97
+| //DIRED-OPTIONS// --quoting-style=literal
+$ LS_COLORS=lc=<:rc=> ls -D --color d B.txt
+|   -rwxr-xr-x 1 ann ann 2000 Feb  3  2001 <0><01;32>B.txt<0>
+|
+|   d:
+|   total 8
+|   drwxr-xr-x 2 ann ann 4096 May  6  2024 <01;34>sub<0>
+|   -rw-r--r-- 1 ann ann    1 May  6  2024 x
+| <>//DIRED// 41 46 104 107 149 150
+| //SUBDIRED// 50 51
+| //DIRED-OPTIONS// --quoting-style=literal
+$ COLUMNS=x ls -D --zero --color a
+! ls: ignoring invalid width in environment variable COLUMNS: 'x'
+! ls: --dired and --zero are incompatible
+exit 2
+$ COLUMNS=x QUOTING_STYLE=y ls -D --zero --time-style=foo a
+! ls: --dired and --zero are incompatible
+exit 2
+$ QUOTING_STYLE=y ls -l --time-style=foo a
+! ls: ignoring invalid value of environment variable QUOTING_STYLE: 'y'
+! ls: invalid argument 'foo' for 'time style'
+! Valid arguments are:
+!   - [posix-]full-iso
+!   - [posix-]long-iso
+!   - [posix-]iso
+!   - [posix-]locale
+!   - +FORMAT (e.g., +%H:%M) for a 'date'-style format
+! Try 'ls --help' for more information.
+exit 2
+$ COLUMNS=x QUOTING_STYLE=y LS_COLORS=zz ls -l --color --time-style=foo a
+! ls: ignoring invalid width in environment variable COLUMNS: 'x'
+! ls: ignoring invalid value of environment variable QUOTING_STYLE: 'y'
+! ls: invalid argument 'foo' for 'time style'
+! Valid arguments are:
+!   - [posix-]full-iso
+!   - [posix-]long-iso
+!   - [posix-]iso
+!   - [posix-]locale
+!   - +FORMAT (e.g., +%H:%M) for a 'date'-style format
+! Try 'ls --help' for more information.
+exit 2
+$ ls --dir a
+! ls: option '--dir' is ambiguous; possibilities: '--directory' '--dired'
+! Try 'ls --help' for more information.
+exit 2
+$ ls --dire e
+! ls: option '--dire' is ambiguous; possibilities: '--directory' '--dired'
+! Try 'ls --help' for more information.
+exit 2
+$ ls --dired e
+|   total 0
+| //DIRED-OPTIONS// --quoting-style=literal
+@@ empty
++ dir . 755 1700000000
+$ ls -D
+|   total 0
+| //DIRED-OPTIONS// --quoting-style=literal
+$ ls -C
+$ ls -m
+$ ls -x -w 0
+$ ls -Ca
+| .  ..
+$ ls -m --zero -a
+| .\0..\0\c
+$ LS_COLORS=no=3 ls -Cs --color
+| total 0
+@@ col
++ dir . 755 1700000000
++ file a x 644 1700000000
++ file run x 755 1700000000
++ file runo x 641 1700000000
++ file su x 4644 1700000000
++ file sg x 2644 1700000000
++ file susg x 6755 1700000000
++ file sticky x 1755 1700000000
++ same hard a
++ link ha a 1700000000
++ same hl ha
++ dir d 755 1700000000
++ dir dst 1755 1700000000
++ dir dow 757 1700000000
++ dir dtw 1777 1700000000
++ file d/x.tar x 644 1700000000
++ file x.TAR x 644 1700000000
++ file x.tar.gz x 644 1700000000
++ file run.tar x 755 1700000000
++ link la a 1700000000
++ link lrun run 1700000000
++ link ld d 1700000000
++ link lgz x.tar.gz 1700000000
++ link lla la 1700000000
++ link dang nope 1700000000
++ link loop loop 1700000000
++ link lthru a/x 1700000000
++ fifo p 644 1700000000
++ sock s 755 1700000000
++ char tty 620 1700000000 dev=4,64
++ block sda 660 1700000000 dev=8,123
+== usual colours
+$ ls --color
+| a
+| d
+| dang
+| dow
+| dst
+| dtw
+| ha
+| hard
+| hl
+| la
+| ld
+| lgz
+| lla
+| loop
+| lrun
+| lthru
+| p
+| run
+| run.tar
+| runo
+| s
+| sda
+| sg
+| sticky
+| su
+| susg
+| tty
+| x.TAR
+| x.tar.gz
+$ TERM=xterm ls --color
+| a
+| \x1b[0m\x1b[01;34md\x1b[0m
+| \x1b[01;36mdang\x1b[0m
+| \x1b[34;42mdow\x1b[0m
+| \x1b[37;44mdst\x1b[0m
+| \x1b[30;42mdtw\x1b[0m
+| \x1b[01;36mha\x1b[0m
+| hard
+| \x1b[01;36mhl\x1b[0m
+| \x1b[01;36mla\x1b[0m
+| \x1b[01;36mld\x1b[0m
+| \x1b[01;36mlgz\x1b[0m
+| \x1b[01;36mlla\x1b[0m
+| \x1b[01;36mloop\x1b[0m
+| \x1b[01;36mlrun\x1b[0m
+| \x1b[01;36mlthru\x1b[0m
+| \x1b[33mp\x1b[0m
+| \x1b[01;32mrun\x1b[0m
+| \x1b[01;32mrun.tar\x1b[0m
+| \x1b[01;32mruno\x1b[0m
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| \x1b[01;32msticky\x1b[0m
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+| x.TAR
+| x.tar.gz
+$ TERM=xterm ls -l --color
+| total 60
+| -rw-r--r-- 2 ann ann      1 Nov 14  2023 a
+| drwxr-xr-x 2 ann ann   4096 Nov 14  2023 \x1b[0m\x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann      4 Nov 14  2023 \x1b[01;36mdang\x1b[0m -> nope
+| drwxr-xrwx 2 ann ann   4096 Nov 14  2023 \x1b[34;42mdow\x1b[0m
+| drwxr-xr-t 2 ann ann   4096 Nov 14  2023 \x1b[37;44mdst\x1b[0m
+| drwxrwxrwt 2 ann ann   4096 Nov 14  2023 \x1b[30;42mdtw\x1b[0m
+| lrwxrwxrwx 2 ann ann      1 Nov 14  2023 \x1b[01;36mha\x1b[0m -> a
+| -rw-r--r-- 2 ann ann      1 Nov 14  2023 hard
+| lrwxrwxrwx 2 ann ann      1 Nov 14  2023 \x1b[01;36mhl\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann      1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann      1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> d
+| lrwxrwxrwx 1 ann ann      8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann      2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann      4 Nov 14  2023 \x1b[01;36mloop\x1b[0m -> loop
+| lrwxrwxrwx 1 ann ann      3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> run
+| lrwxrwxrwx 1 ann ann      3 Nov 14  2023 \x1b[01;36mlthru\x1b[0m -> a/x
+| prw-r--r-- 1 ann ann      0 Nov 14  2023 \x1b[33mp\x1b[0m
+| -rwxr-xr-x 1 ann ann      1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+| -rwxr-xr-x 1 ann ann      1 Nov 14  2023 \x1b[01;32mrun.tar\x1b[0m
+| -rw-r----x 1 ann ann      1 Nov 14  2023 \x1b[01;32mruno\x1b[0m
+| srwxr-xr-x 1 ann ann      0 Nov 14  2023 \x1b[01;35ms\x1b[0m
+| brw-rw---- 1 ann ann 8, 123 Nov 14  2023 \x1b[01;33msda\x1b[0m
+| -rw-r-Sr-- 1 ann ann      1 Nov 14  2023 \x1b[30;43msg\x1b[0m
+| -rwxr-xr-t 1 ann ann      1 Nov 14  2023 \x1b[01;32msticky\x1b[0m
+| -rwSr--r-- 1 ann ann      1 Nov 14  2023 \x1b[37;41msu\x1b[0m
+| -rwsr-sr-x 1 ann ann      1 Nov 14  2023 \x1b[37;41msusg\x1b[0m
+| crw--w---- 1 ann ann 4,  64 Nov 14  2023 \x1b[01;33mtty\x1b[0m
+| -rw-r--r-- 1 ann ann      1 Nov 14  2023 x.TAR
+| -rw-r--r-- 1 ann ann      1 Nov 14  2023 x.tar.gz
+$ TERM=xterm ls -lF --color
+| total 60
+| -rw-r--r-- 2 ann ann      1 Nov 14  2023 a
+| drwxr-xr-x 2 ann ann   4096 Nov 14  2023 \x1b[0m\x1b[01;34md\x1b[0m/
+| lrwxrwxrwx 1 ann ann      4 Nov 14  2023 \x1b[01;36mdang\x1b[0m -> nope
+| drwxr-xrwx 2 ann ann   4096 Nov 14  2023 \x1b[34;42mdow\x1b[0m/
+| drwxr-xr-t 2 ann ann   4096 Nov 14  2023 \x1b[37;44mdst\x1b[0m/
+| drwxrwxrwt 2 ann ann   4096 Nov 14  2023 \x1b[30;42mdtw\x1b[0m/
+| lrwxrwxrwx 2 ann ann      1 Nov 14  2023 \x1b[01;36mha\x1b[0m -> a
+| -rw-r--r-- 2 ann ann      1 Nov 14  2023 hard
+| lrwxrwxrwx 2 ann ann      1 Nov 14  2023 \x1b[01;36mhl\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann      1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann      1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m/
+| lrwxrwxrwx 1 ann ann      8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann      2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann      4 Nov 14  2023 \x1b[01;36mloop\x1b[0m -> loop
+| lrwxrwxrwx 1 ann ann      3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m*
+| lrwxrwxrwx 1 ann ann      3 Nov 14  2023 \x1b[01;36mlthru\x1b[0m -> a/x
+| prw-r--r-- 1 ann ann      0 Nov 14  2023 \x1b[33mp\x1b[0m|
+| -rwxr-xr-x 1 ann ann      1 Nov 14  2023 \x1b[01;32mrun\x1b[0m*
+| -rwxr-xr-x 1 ann ann      1 Nov 14  2023 \x1b[01;32mrun.tar\x1b[0m*
+| -rw-r----x 1 ann ann      1 Nov 14  2023 \x1b[01;32mruno\x1b[0m*
+| srwxr-xr-x 1 ann ann      0 Nov 14  2023 \x1b[01;35ms\x1b[0m=
+| brw-rw---- 1 ann ann 8, 123 Nov 14  2023 \x1b[01;33msda\x1b[0m
+| -rw-r-Sr-- 1 ann ann      1 Nov 14  2023 \x1b[30;43msg\x1b[0m
+| -rwxr-xr-t 1 ann ann      1 Nov 14  2023 \x1b[01;32msticky\x1b[0m*
+| -rwSr--r-- 1 ann ann      1 Nov 14  2023 \x1b[37;41msu\x1b[0m
+| -rwsr-sr-x 1 ann ann      1 Nov 14  2023 \x1b[37;41msusg\x1b[0m*
+| crw--w---- 1 ann ann 4,  64 Nov 14  2023 \x1b[01;33mtty\x1b[0m
+| -rw-r--r-- 1 ann ann      1 Nov 14  2023 x.TAR
+| -rw-r--r-- 1 ann ann      1 Nov 14  2023 x.tar.gz
+$ TERM=xterm ls -CF --color -w 60
+| a      \x1b[0m\x1b[30;42mdtw\x1b[0m/  \x1b[01;36mld\x1b[0m@    \x1b[01;36mlthru\x1b[0m@    \x1b[01;35ms\x1b[0m=       \x1b[37;41msusg\x1b[0m*
+| \x1b[01;34md\x1b[0m/     \x1b[01;36mha\x1b[0m@   \x1b[01;36mlgz\x1b[0m@   \x1b[33mp\x1b[0m|        \x1b[01;33msda\x1b[0m      \x1b[01;33mtty\x1b[0m
+| \x1b[01;36mdang\x1b[0m@  hard  \x1b[01;36mlla\x1b[0m@   \x1b[01;32mrun\x1b[0m*      \x1b[30;43msg\x1b[0m       x.TAR
+| \x1b[34;42mdow\x1b[0m/   \x1b[01;36mhl\x1b[0m@   \x1b[01;36mloop\x1b[0m@  \x1b[01;32mrun.tar\x1b[0m*  \x1b[01;32msticky\x1b[0m*  x.tar.gz
+| \x1b[37;44mdst\x1b[0m/   \x1b[01;36mla\x1b[0m@   \x1b[01;36mlrun\x1b[0m@  \x1b[01;32mruno\x1b[0m*     \x1b[37;41msu\x1b[0m
+$ TERM=xterm ls -x --color -w 60 -T 4
+| a   \x1b[0m\x1b[01;34md\x1b[0m     \x1b[01;36mdang\x1b[0m     \x1b[34;42mdow\x1b[0m    \x1b[37;44mdst\x1b[0m       \x1b[30;42mdtw\x1b[0m   \x1b[01;36mha\x1b[0m    hard
+| \x1b[01;36mhl\x1b[0m  \x1b[01;36mla\x1b[0m    \x1b[01;36mld\x1b[0m       \x1b[01;36mlgz\x1b[0m    \x1b[01;36mlla\x1b[0m       \x1b[01;36mloop\x1b[0m  \x1b[01;36mlrun\x1b[0m  \x1b[01;36mlthru\x1b[0m
+| \x1b[33mp\x1b[0m   \x1b[01;32mrun\x1b[0m   \x1b[01;32mrun.tar\x1b[0m  \x1b[01;32mruno\x1b[0m   \x1b[01;35ms\x1b[0m         \x1b[01;33msda\x1b[0m   \x1b[30;43msg\x1b[0m    \x1b[01;32msticky\x1b[0m
+| \x1b[37;41msu\x1b[0m  \x1b[37;41msusg\x1b[0m  \x1b[01;33mtty\x1b[0m      x.TAR  x.tar.gz
+$ TERM=xterm ls -mF --color -w 40
+| a, \x1b[0m\x1b[01;34md\x1b[0m/, \x1b[01;36mdang\x1b[0m@, \x1b[34;42mdow\x1b[0m/, \x1b[37;44mdst\x1b[0m/, \x1b[30;42mdtw\x1b[0m/, \x1b[01;36mha\x1b[0m@,
+| hard, \x1b[01;36mhl\x1b[0m@, \x1b[01;36mla\x1b[0m@, \x1b[01;36mld\x1b[0m@, \x1b[01;36mlgz\x1b[0m@, \x1b[01;36mlla\x1b[0m@, \x1b[01;36mloop\x1b[0m@,
+| \x1b[01;36mlrun\x1b[0m@, \x1b[01;36mlthru\x1b[0m@, \x1b[33mp\x1b[0m|, \x1b[01;32mrun\x1b[0m*, \x1b[01;32mrun.tar\x1b[0m*,
+| \x1b[01;32mruno\x1b[0m*, \x1b[01;35ms\x1b[0m=, \x1b[01;33msda\x1b[0m, \x1b[30;43msg\x1b[0m, \x1b[01;32msticky\x1b[0m*, \x1b[37;41msu\x1b[0m, \x1b[37;41msusg\x1b[0m*,
+| \x1b[01;33mtty\x1b[0m, x.TAR, x.tar.gz
+$ TERM=xterm ls -is --color -w 40 -C
+| total 60
+| 102 4 a     125 0 \x1b[0m\x1b[01;36mlthru\x1b[0m
+| 110 4 \x1b[01;34md\x1b[0m     126 0 \x1b[33mp\x1b[0m
+| 123 0 \x1b[01;36mdang\x1b[0m  103 4 \x1b[01;32mrun\x1b[0m
+| 112 4 \x1b[34;42mdow\x1b[0m   117 4 \x1b[01;32mrun.tar\x1b[0m
+| 111 4 \x1b[37;44mdst\x1b[0m   104 4 \x1b[01;32mruno\x1b[0m
+| 113 4 \x1b[30;42mdtw\x1b[0m   127 0 \x1b[01;35ms\x1b[0m
+| 109 0 \x1b[01;36mha\x1b[0m    129 0 \x1b[01;33msda\x1b[0m
+| 102 4 hard  106 4 \x1b[30;43msg\x1b[0m
+| 109 0 \x1b[01;36mhl\x1b[0m    108 4 \x1b[01;32msticky\x1b[0m
+| 118 0 \x1b[01;36mla\x1b[0m    105 4 \x1b[37;41msu\x1b[0m
+| 120 0 \x1b[01;36mld\x1b[0m    107 4 \x1b[37;41msusg\x1b[0m
+| 121 0 \x1b[01;36mlgz\x1b[0m   128 0 \x1b[01;33mtty\x1b[0m
+| 122 0 \x1b[01;36mlla\x1b[0m   115 4 x.TAR
+| 124 0 \x1b[01;36mloop\x1b[0m  116 4 x.tar.gz
+| 119 0 \x1b[01;36mlrun\x1b[0m
+$ TERM=xterm ls --color=always run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ TERM=xterm ls --color=yes run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ TERM=xterm ls --color=force run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ TERM=xterm ls --color=never run
+| run
+$ TERM=xterm ls --color --color=no run
+| run
+$ TERM=xterm ls --color=auto run
+| run
+$ TERM=xterm ls --color --zero run a
+| a\0run\0\c
+$ TERM=xterm ls --zero --color run a
+| a\0\x1b[0m\x1b[01;32mrun\x1b[0m\0\c
+$ TERM=xterm ls --colo run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ ls --colour run
+! ls: unrecognized option '--colour'
+! Try 'ls --help' for more information.
+exit 2
+$ ls --color= run
+! ls: ambiguous argument '' for '--color'
+! Valid arguments are:
+!   - 'always', 'yes', 'force'
+!   - 'never', 'no', 'none'
+!   - 'auto', 'tty', 'if-tty'
+! Try 'ls --help' for more information.
+exit 1
+$ ls --color=a run
+! ls: ambiguous argument 'a' for '--color'
+! Valid arguments are:
+!   - 'always', 'yes', 'force'
+!   - 'never', 'no', 'none'
+!   - 'auto', 'tty', 'if-tty'
+! Try 'ls --help' for more information.
+exit 1
+$ TERM=xterm ls --color -L dang la ld
+| la
+|
+| ld:
+| x.tar
+! ls: cannot access 'dang': No such file or directory
+exit 2
+$ TERM=xterm ls --color -LF d la lrun
+| la
+| \x1b[0m\x1b[01;32mlrun\x1b[0m*
+|
+| d:
+| x.tar
+$ TERM=xterm ls --color -dH la ld lrun
+| la
+| \x1b[0m\x1b[01;34mld\x1b[0m
+| \x1b[01;32mlrun\x1b[0m
+$ TERM=xterm ls --color -R d dtw
+| d:
+| x.tar
+|
+| dtw:
+$ TERM=xterm ls --color --group-directories-first -l dang la ld -d
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[0m\x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[01;36mdang\x1b[0m -> nope
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+$ TERM=dumb ls --color run
+| run
+$ TERM=dumb COLORTERM=x ls --color run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ TERM=dumb COLORTERM= ls --color run
+| run
+$ COLORTERM=1 ls --color run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ TERM= ls --color run
+| run
+$ TERM=.color ls --color run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ TERM=xterm-256color ls --color run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ TERM=myxterm ls --color run
+| run
+$ TERM=con80x25 ls --color run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ TERM=conx25 ls --color run
+| run
+$ TERM=linux-c ls --color run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ TERM=linux-d ls --color run
+| run
+$ TERM=xterm LS_COLORS= ls --color run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+$ TERM=dumb LS_COLORS= ls --color run
+| run
+$ TERM=dumb LS_COLORS=ex=35 ls --color run
+| \x1b[0m\x1b[35mrun\x1b[0m
+$ TERM=dumb LS_COLORS=: ls --color run
+| \x1b[0m\x1b[01;32mrun\x1b[0m
+== colours of links
+$ LS_COLORS=or=31:mi=35 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[31mdang\x1b[0m -> \x1b[35mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[31mloop\x1b[0m -> \x1b[35mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[31mlthru\x1b[0m -> \x1b[35ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=or=31 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[31mdang\x1b[0m -> \x1b[31mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[31mloop\x1b[0m -> \x1b[31mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[31mlthru\x1b[0m -> \x1b[31ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=mi=35 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[01;36mdang\x1b[0m -> \x1b[35mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[01;36mloop\x1b[0m -> \x1b[35mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlthru\x1b[0m -> \x1b[35ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=or=00:mi=35 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[01;36mdang\x1b[0m -> \x1b[35mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[01;36mloop\x1b[0m -> \x1b[35mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlthru\x1b[0m -> \x1b[35ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=or=31:mi=0 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[31mdang\x1b[0m -> \x1b[31mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[31mloop\x1b[0m -> \x1b[31mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[31mlthru\x1b[0m -> \x1b[31ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=or= ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[01;36mdang\x1b[0m -> \x1b[mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> \x1b[ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> \x1b[mx.tar.gz\x1b[0m
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> \x1b[mla\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[01;36mloop\x1b[0m -> \x1b[mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> \x1b[mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlthru\x1b[0m -> \x1b[ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=mi=:or= ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[01;36mdang\x1b[0m -> \x1b[mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> \x1b[ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> \x1b[mx.tar.gz\x1b[0m
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> \x1b[mla\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[01;36mloop\x1b[0m -> \x1b[mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> \x1b[mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlthru\x1b[0m -> \x1b[ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=mi=0:or=0 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[01;36mdang\x1b[0m -> \x1b[0mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> \x1b[0ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[0md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> \x1b[0mx.tar.gz\x1b[0m
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> \x1b[0mla\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[01;36mloop\x1b[0m -> \x1b[0mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> \x1b[0mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlthru\x1b[0m -> \x1b[0ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=ln=target ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 dang -> nope
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 la -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[0m\x1b[01;34mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 lgz -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 lla -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 loop -> loop
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;32mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 lthru -> a/x
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=ln=target:or=31:mi=35 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[31mdang\x1b[0m -> \x1b[35mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 la -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;34mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 lgz -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 lla -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[31mloop\x1b[0m -> \x1b[35mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;32mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[31mlthru\x1b[0m -> \x1b[35ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=ln=target:mi=8:fi=9 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 \x1b[0m\x1b[9ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 dang -> \x1b[8mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[9mla\x1b[0m -> \x1b[9ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;34mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[9mlgz\x1b[0m -> \x1b[9mx.tar.gz\x1b[0m
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[9mlla\x1b[0m -> \x1b[9mla\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 loop -> \x1b[8mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;32mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 lthru -> \x1b[8ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=ln=target:or= ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[mdang\x1b[0m -> \x1b[mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 la -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;34mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 lgz -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 lla -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[mloop\x1b[0m -> \x1b[mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;32mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[mlthru\x1b[0m -> \x1b[ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=ln=0 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[0mdang\x1b[0m -> nope
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[0mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[0mld\x1b[0m -> d
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[0mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[0mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0mloop\x1b[0m -> loop
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[0mlrun\x1b[0m -> run
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[0mlthru\x1b[0m -> a/x
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=ln= ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 a
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[mdang\x1b[0m -> nope
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[mld\x1b[0m -> d
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[mloop\x1b[0m -> loop
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[mlrun\x1b[0m -> run
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[mlthru\x1b[0m -> a/x
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=ln=target:*lgz=33:*.gz=34:*a=44 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 \x1b[0m\x1b[44ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 dang -> nope
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[44mla\x1b[0m -> \x1b[44ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;34mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[33mlgz\x1b[0m -> \x1b[34mx.tar.gz\x1b[0m
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[44mlla\x1b[0m -> \x1b[44mla\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 loop -> loop
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;32mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 lthru -> a/x
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=or=3:*lgz=33:*.gz=34:*a=44:ex=0 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 \x1b[0m\x1b[44ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[3mdang\x1b[0m -> \x1b[3mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> \x1b[44ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> \x1b[34mx.tar.gz\x1b[0m
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> \x1b[44mla\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[3mloop\x1b[0m -> \x1b[3mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> run
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[3mlthru\x1b[0m -> \x1b[3ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 run
+$ LS_COLORS=fi=36 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 \x1b[0m\x1b[36ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[01;36mdang\x1b[0m -> nope
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> d
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[01;36mloop\x1b[0m -> loop
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> run
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlthru\x1b[0m -> a/x
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=no=32 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| \x1b[0m\x1b[32m-rw-r--r-- 2 ann ann 1 Nov 14  2023 a\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[m\x1b[01;36mdang\x1b[0m -> nope\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[m\x1b[01;36mla\x1b[0m -> a\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[m\x1b[01;36mld\x1b[0m -> d\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[m\x1b[01;36mlgz\x1b[0m -> x.tar.gz\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[m\x1b[01;36mlla\x1b[0m -> la\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[m\x1b[01;36mloop\x1b[0m -> loop\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[m\x1b[01;36mlrun\x1b[0m -> run\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[m\x1b[01;36mlthru\x1b[0m -> a/x\x1b[0m
+| \x1b[32m-rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[m\x1b[01;32mrun\x1b[0m
+$ LS_COLORS=no=32:or=31:mi=35 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| \x1b[0m\x1b[32m-rw-r--r-- 2 ann ann 1 Nov 14  2023 a\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[m\x1b[31mdang\x1b[0m -> \x1b[m\x1b[35mnope\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[m\x1b[01;36mla\x1b[0m -> a\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[m\x1b[01;36mld\x1b[0m -> \x1b[m\x1b[01;34md\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[m\x1b[01;36mlgz\x1b[0m -> x.tar.gz\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[m\x1b[01;36mlla\x1b[0m -> la\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[m\x1b[31mloop\x1b[0m -> \x1b[m\x1b[35mloop\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[m\x1b[01;36mlrun\x1b[0m -> \x1b[m\x1b[01;32mrun\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[m\x1b[31mlthru\x1b[0m -> \x1b[m\x1b[35ma/x\x1b[0m
+| \x1b[32m-rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[m\x1b[01;32mrun\x1b[0m
+$ LS_COLORS=mh=3:or=4 ls -l --color -d a dang la ld lrun lgz lla loop lthru run
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 \x1b[0m\x1b[3ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[4mdang\x1b[0m -> \x1b[4mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 8 Nov 14  2023 \x1b[01;36mlgz\x1b[0m -> x.tar.gz
+| lrwxrwxrwx 1 ann ann 2 Nov 14  2023 \x1b[01;36mlla\x1b[0m -> la
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[4mloop\x1b[0m -> \x1b[4mloop\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;36mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[4mlthru\x1b[0m -> \x1b[4ma/x\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mrun\x1b[0m
+$ LS_COLORS=or=31:mi=35 ls --color -d dang la lthru loop
+| \x1b[0m\x1b[31mdang\x1b[0m
+| \x1b[01;36mla\x1b[0m
+| \x1b[31mloop\x1b[0m
+| \x1b[31mlthru\x1b[0m
+$ LS_COLORS=ln=target ls --color
+| a
+| \x1b[0m\x1b[01;34md\x1b[0m
+| dang
+| \x1b[34;42mdow\x1b[0m
+| \x1b[37;44mdst\x1b[0m
+| \x1b[30;42mdtw\x1b[0m
+| ha
+| hard
+| hl
+| la
+| \x1b[01;34mld\x1b[0m
+| lgz
+| lla
+| loop
+| \x1b[01;32mlrun\x1b[0m
+| lthru
+| \x1b[33mp\x1b[0m
+| \x1b[01;32mrun\x1b[0m
+| \x1b[01;32mrun.tar\x1b[0m
+| \x1b[01;32mruno\x1b[0m
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| \x1b[01;32msticky\x1b[0m
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+| x.TAR
+| x.tar.gz
+$ LS_COLORS=ln=target ls --color -F
+| a
+| \x1b[0m\x1b[01;34md\x1b[0m/
+| dang@
+| \x1b[34;42mdow\x1b[0m/
+| \x1b[37;44mdst\x1b[0m/
+| \x1b[30;42mdtw\x1b[0m/
+| ha@
+| hard
+| hl@
+| la@
+| \x1b[01;34mld\x1b[0m@
+| lgz@
+| lla@
+| loop@
+| \x1b[01;32mlrun\x1b[0m@
+| lthru@
+| \x1b[33mp\x1b[0m|
+| \x1b[01;32mrun\x1b[0m*
+| \x1b[01;32mrun.tar\x1b[0m*
+| \x1b[01;32mruno\x1b[0m*
+| \x1b[01;35ms\x1b[0m=
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| \x1b[01;32msticky\x1b[0m*
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m*
+| \x1b[01;33mtty\x1b[0m
+| x.TAR
+| x.tar.gz
+$ LS_COLORS=ln=target:mi=8 ls --color -d dang la
+| dang
+| la
+$ LS_COLORS=ln=target:ln=3 ls --color la
+| \x1b[0m\x1b[3mla\x1b[0m
+$ LS_COLORS=ln=targets ls --color la
+| \x1b[0m\x1b[targetsmla\x1b[0m
+$ LS_COLORS=ln=\\164arget ls --color la
+| la
+$ LS_COLORS=mi=0:or=0 ls --color -lF dang la -d
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[01;36mdang\x1b[0m -> \x1b[0mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+$ LS_COLORS=mi=9 ls --color --group-directories-first -l dang la ld -d
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[0m\x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[01;36mdang\x1b[0m -> \x1b[9mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+$ LS_COLORS=or=9 ls --color -p dang la -d
+| \x1b[0m\x1b[9mdang\x1b[0m
+| \x1b[01;36mla\x1b[0m
+$ LS_COLORS=or=9 ls --color -L dang la
+| la
+! ls: cannot access 'dang': No such file or directory
+exit 2
+$ LS_COLORS=mh=3:or=4 ls -l --color ha hl a
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 \x1b[0m\x1b[3ma\x1b[0m
+| lrwxrwxrwx 2 ann ann 1 Nov 14  2023 \x1b[01;36mha\x1b[0m -> \x1b[3ma\x1b[0m
+| lrwxrwxrwx 2 ann ann 1 Nov 14  2023 \x1b[01;36mhl\x1b[0m -> \x1b[3ma\x1b[0m
+$ LS_COLORS=mh=3:ln=target ls -l --color ha hl a lrun
+| -rw-r--r-- 2 ann ann 1 Nov 14  2023 \x1b[0m\x1b[3ma\x1b[0m
+| lrwxrwxrwx 2 ann ann 1 Nov 14  2023 \x1b[3mha\x1b[0m -> \x1b[3ma\x1b[0m
+| lrwxrwxrwx 2 ann ann 1 Nov 14  2023 \x1b[3mhl\x1b[0m -> \x1b[3ma\x1b[0m
+| lrwxrwxrwx 1 ann ann 3 Nov 14  2023 \x1b[01;32mlrun\x1b[0m -> \x1b[01;32mrun\x1b[0m
+$ ls -lp --group-directories-first -d ld la dang
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 ld -> d/
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 dang -> nope
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 la -> a
+$ ls -lp -d ld la dang
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 dang -> nope
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 la -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 ld -> d
+$ LS_COLORS=mi=1 ls -lp --color -d ld la dang
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[01;36mdang\x1b[0m -> \x1b[1mnope\x1b[0m
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> \x1b[01;34md\x1b[0m/
+$ LS_COLORS=ln=target ls -lp --color -d ld la dang
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 dang -> nope
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 la -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[0m\x1b[01;34mld\x1b[0m -> \x1b[01;34md\x1b[0m/
+$ LS_COLORS=di=1 ls -lp --color -d ld la dang
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b[0m\x1b[01;36mdang\x1b[0m -> nope
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann 1 Nov 14  2023 \x1b[01;36mld\x1b[0m -> d
+== colours by mode
+$ LS_COLORS=fi=36 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| \x1b[0m\x1b[36ma\x1b[0m
+| \x1b[36mhard\x1b[0m
+| \x1b[33mp\x1b[0m
+| \x1b[01;32mrun\x1b[0m
+| \x1b[01;32mrun.tar\x1b[0m
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| \x1b[01;32msticky\x1b[0m
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+$ LS_COLORS=no=32 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| \x1b[0m\x1b[32ma\x1b[0m
+| \x1b[32mhard\x1b[0m
+| \x1b[32m\x1b[m\x1b[33mp\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;32mrun\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;32mrun.tar\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;35ms\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;33msda\x1b[0m
+| \x1b[32m\x1b[m\x1b[30;43msg\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;32msticky\x1b[0m
+| \x1b[32m\x1b[m\x1b[37;41msu\x1b[0m
+| \x1b[32m\x1b[m\x1b[37;41msusg\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;33mtty\x1b[0m
+$ LS_COLORS=no=32:fi=36 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| \x1b[0m\x1b[32m\x1b[m\x1b[36ma\x1b[0m
+| \x1b[32m\x1b[m\x1b[36mhard\x1b[0m
+| \x1b[32m\x1b[m\x1b[33mp\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;32mrun\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;32mrun.tar\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;35ms\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;33msda\x1b[0m
+| \x1b[32m\x1b[m\x1b[30;43msg\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;32msticky\x1b[0m
+| \x1b[32m\x1b[m\x1b[37;41msu\x1b[0m
+| \x1b[32m\x1b[m\x1b[37;41msusg\x1b[0m
+| \x1b[32m\x1b[m\x1b[01;33mtty\x1b[0m
+$ LS_COLORS=no=0 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| a
+| hard
+| \x1b[0m\x1b[33mp\x1b[0m
+| \x1b[01;32mrun\x1b[0m
+| \x1b[01;32mrun.tar\x1b[0m
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| \x1b[01;32msticky\x1b[0m
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+$ LS_COLORS=no=00:fi=00 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| \x1b[0m\x1b[00ma\x1b[0m
+| \x1b[00mhard\x1b[0m
+| \x1b[33mp\x1b[0m
+| \x1b[01;32mrun\x1b[0m
+| \x1b[01;32mrun.tar\x1b[0m
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| \x1b[01;32msticky\x1b[0m
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+$ LS_COLORS=no=000 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| \x1b[0m\x1b[000ma\x1b[0m
+| \x1b[000mhard\x1b[0m
+| \x1b[000m\x1b[m\x1b[33mp\x1b[0m
+| \x1b[000m\x1b[m\x1b[01;32mrun\x1b[0m
+| \x1b[000m\x1b[m\x1b[01;32mrun.tar\x1b[0m
+| \x1b[000m\x1b[m\x1b[01;35ms\x1b[0m
+| \x1b[000m\x1b[m\x1b[01;33msda\x1b[0m
+| \x1b[000m\x1b[m\x1b[30;43msg\x1b[0m
+| \x1b[000m\x1b[m\x1b[01;32msticky\x1b[0m
+| \x1b[000m\x1b[m\x1b[37;41msu\x1b[0m
+| \x1b[000m\x1b[m\x1b[37;41msusg\x1b[0m
+| \x1b[000m\x1b[m\x1b[01;33mtty\x1b[0m
+$ LS_COLORS=ex= ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| a
+| hard
+| \x1b[0m\x1b[33mp\x1b[0m
+| run
+| run.tar
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| sticky
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+$ LS_COLORS=ex=0:*.tar=31 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| a
+| hard
+| \x1b[0m\x1b[33mp\x1b[0m
+| run
+| \x1b[31mrun.tar\x1b[0m
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| sticky
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+$ LS_COLORS=su=:*.tar=31 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| a
+| hard
+| \x1b[0m\x1b[33mp\x1b[0m
+| \x1b[01;32mrun\x1b[0m
+| \x1b[01;32mrun.tar\x1b[0m
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| \x1b[01;32msticky\x1b[0m
+| su
+| \x1b[30;43msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+$ LS_COLORS=su=0:sg=0 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| a
+| hard
+| \x1b[0m\x1b[33mp\x1b[0m
+| \x1b[01;32mrun\x1b[0m
+| \x1b[01;32mrun.tar\x1b[0m
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| sg
+| \x1b[01;32msticky\x1b[0m
+| su
+| \x1b[01;32msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+$ LS_COLORS=mh=31 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| \x1b[0m\x1b[31ma\x1b[0m
+| \x1b[31mhard\x1b[0m
+| \x1b[33mp\x1b[0m
+| \x1b[01;32mrun\x1b[0m
+| \x1b[01;32mrun.tar\x1b[0m
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| \x1b[01;32msticky\x1b[0m
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+$ LS_COLORS=mh=31:ex=0 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| \x1b[0m\x1b[31ma\x1b[0m
+| \x1b[31mhard\x1b[0m
+| \x1b[33mp\x1b[0m
+| run
+| run.tar
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| sticky
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+$ LS_COLORS=fi=:mh=3 ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| \x1b[0m\x1b[3ma\x1b[0m
+| \x1b[3mhard\x1b[0m
+| \x1b[33mp\x1b[0m
+| \x1b[01;32mrun\x1b[0m
+| \x1b[01;32mrun.tar\x1b[0m
+| \x1b[01;35ms\x1b[0m
+| \x1b[01;33msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| \x1b[01;32msticky\x1b[0m
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[01;33mtty\x1b[0m
+$ LS_COLORS=pi=:so=0:bd=:cd= ls --color -d a hard run su susg sg sticky run.tar p s sda tty
+| a
+| hard
+| \x1b[0m\x1b[mp\x1b[0m
+| \x1b[01;32mrun\x1b[0m
+| \x1b[01;32mrun.tar\x1b[0m
+| \x1b[0ms\x1b[0m
+| \x1b[msda\x1b[0m
+| \x1b[30;43msg\x1b[0m
+| \x1b[01;32msticky\x1b[0m
+| \x1b[37;41msu\x1b[0m
+| \x1b[37;41msusg\x1b[0m
+| \x1b[mtty\x1b[0m
+$ LS_COLORS=di=0 ls --color -d d dtw dow dst
+| \x1b[0m\x1b[0md\x1b[0m
+| \x1b[34;42mdow\x1b[0m
+| \x1b[37;44mdst\x1b[0m
+| \x1b[30;42mdtw\x1b[0m
+$ LS_COLORS=di= ls --color -d d dtw dow dst
+| \x1b[0m\x1b[md\x1b[0m
+| \x1b[34;42mdow\x1b[0m
+| \x1b[37;44mdst\x1b[0m
+| \x1b[30;42mdtw\x1b[0m
+$ LS_COLORS=tw=0 ls --color -d d dtw dow dst
+| \x1b[0m\x1b[01;34md\x1b[0m
+| \x1b[34;42mdow\x1b[0m
+| \x1b[37;44mdst\x1b[0m
+| \x1b[34;42mdtw\x1b[0m
+$ LS_COLORS=tw=0:ow=0 ls --color -d d dtw dow dst
+| \x1b[0m\x1b[01;34md\x1b[0m
+| \x1b[01;34mdow\x1b[0m
+| \x1b[37;44mdst\x1b[0m
+| \x1b[37;44mdtw\x1b[0m
+$ LS_COLORS=tw=:st= ls --color -d d dtw dow dst
+| \x1b[0m\x1b[01;34md\x1b[0m
+| \x1b[34;42mdow\x1b[0m
+| \x1b[01;34mdst\x1b[0m
+| \x1b[34;42mdtw\x1b[0m
+$ LS_COLORS=ow=:st=0 ls --color -d d dtw dow dst
+| \x1b[0m\x1b[01;34md\x1b[0m
+| \x1b[01;34mdow\x1b[0m
+| \x1b[01;34mdst\x1b[0m
+| \x1b[30;42mdtw\x1b[0m
+$ LS_COLORS=no=32 ls -l --color a run la d
+| \x1b[0m\x1b[32m-rw-r--r-- 2 ann ann    1 Nov 14  2023 a\x1b[0m
+| \x1b[32mlrwxrwxrwx 1 ann ann    1 Nov 14  2023 \x1b[m\x1b[01;36mla\x1b[0m -> a\x1b[0m
+| \x1b[32m-rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[m\x1b[01;32mrun\x1b[0m
+|
+| d:
+| total 4
+| \x1b[32m-rw-r--r-- 1 ann ann 1 Nov 14  2023 x.tar\x1b[0m
+$ LS_COLORS=no=32 ls -Csi --color -w 60
+| total 60
+| \x1b[0m\x1b[32m102 4 a\x1b[0m     \x1b[32m109 0 \x1b[m\x1b[01;36mhl\x1b[0m     \x1b[32m126 0 \x1b[m\x1b[33mp\x1b[0m        \x1b[32m105 4 \x1b[m\x1b[37;41msu\x1b[0m
+| \x1b[32m110 4 \x1b[m\x1b[01;34md\x1b[0m     \x1b[32m118 0 \x1b[m\x1b[01;36mla\x1b[0m     \x1b[32m103 4 \x1b[m\x1b[01;32mrun\x1b[0m      \x1b[32m107 4 \x1b[m\x1b[37;41msusg\x1b[0m
+| \x1b[32m123 0 \x1b[m\x1b[01;36mdang\x1b[0m  \x1b[32m120 0 \x1b[m\x1b[01;36mld\x1b[0m     \x1b[32m117 4 \x1b[m\x1b[01;32mrun.tar\x1b[0m  \x1b[32m128 0 \x1b[m\x1b[01;33mtty\x1b[0m
+| \x1b[32m112 4 \x1b[m\x1b[34;42mdow\x1b[0m   \x1b[32m121 0 \x1b[m\x1b[01;36mlgz\x1b[0m    \x1b[32m104 4 \x1b[m\x1b[01;32mruno\x1b[0m     \x1b[32m115 4 x.TAR\x1b[0m
+| \x1b[32m111 4 \x1b[m\x1b[37;44mdst\x1b[0m   \x1b[32m122 0 \x1b[m\x1b[01;36mlla\x1b[0m    \x1b[32m127 0 \x1b[m\x1b[01;35ms\x1b[0m        \x1b[32m116 4 x.tar.gz\x1b[0m
+| \x1b[32m113 4 \x1b[m\x1b[30;42mdtw\x1b[0m   \x1b[32m124 0 \x1b[m\x1b[01;36mloop\x1b[0m   \x1b[32m129 0 \x1b[m\x1b[01;33msda\x1b[0m
+| \x1b[32m109 0 \x1b[m\x1b[01;36mha\x1b[0m    \x1b[32m119 0 \x1b[m\x1b[01;36mlrun\x1b[0m   \x1b[32m106 4 \x1b[m\x1b[30;43msg\x1b[0m
+| \x1b[32m102 4 hard\x1b[0m  \x1b[32m125 0 \x1b[m\x1b[01;36mlthru\x1b[0m  \x1b[32m108 4 \x1b[m\x1b[01;32msticky\x1b[0m
+$ LS_COLORS=no=32 ls -mF --color -w 40
+| \x1b[0m\x1b[32ma\x1b[0m, \x1b[32m\x1b[m\x1b[01;34md\x1b[0m/, \x1b[32m\x1b[m\x1b[01;36mdang\x1b[0m@, \x1b[32m\x1b[m\x1b[34;42mdow\x1b[0m/, \x1b[32m\x1b[m\x1b[37;44mdst\x1b[0m/, \x1b[32m\x1b[m\x1b[30;42mdtw\x1b[0m/, \x1b[32m\x1b[m\x1b[01;36mha\x1b[0m@,
+| \x1b[32mhard\x1b[0m, \x1b[32m\x1b[m\x1b[01;36mhl\x1b[0m@, \x1b[32m\x1b[m\x1b[01;36mla\x1b[0m@, \x1b[32m\x1b[m\x1b[01;36mld\x1b[0m@, \x1b[32m\x1b[m\x1b[01;36mlgz\x1b[0m@, \x1b[32m\x1b[m\x1b[01;36mlla\x1b[0m@, \x1b[32m\x1b[m\x1b[01;36mloop\x1b[0m@,
+| \x1b[32m\x1b[m\x1b[01;36mlrun\x1b[0m@, \x1b[32m\x1b[m\x1b[01;36mlthru\x1b[0m@, \x1b[32m\x1b[m\x1b[33mp\x1b[0m|, \x1b[32m\x1b[m\x1b[01;32mrun\x1b[0m*, \x1b[32m\x1b[m\x1b[01;32mrun.tar\x1b[0m*,
+| \x1b[32m\x1b[m\x1b[01;32mruno\x1b[0m*, \x1b[32m\x1b[m\x1b[01;35ms\x1b[0m=, \x1b[32m\x1b[m\x1b[01;33msda\x1b[0m, \x1b[32m\x1b[m\x1b[30;43msg\x1b[0m, \x1b[32m\x1b[m\x1b[01;32msticky\x1b[0m*, \x1b[32m\x1b[m\x1b[37;41msu\x1b[0m, \x1b[32m\x1b[m\x1b[37;41msusg\x1b[0m*,
+| \x1b[32m\x1b[m\x1b[01;33mtty\x1b[0m, \x1b[32mx.TAR\x1b[0m, \x1b[32mx.tar.gz\x1b[0m
+$ LS_COLORS=no=1 ls -CZ --color -w 60 --quoting-style=shell-always
+| \x1b[0m\x1b[1m? 'a'\x1b[0m     \x1b[1m? \x1b[m\x1b[01;36m'ha'\x1b[0m    \x1b[1m? \x1b[m\x1b[01;36m'lla'\x1b[0m    \x1b[1m? \x1b[m\x1b[01;32m'run.tar'\x1b[0m  \x1b[1m? \x1b[m\x1b[37;41m'su'\x1b[0m
+| \x1b[1m? \x1b[m\x1b[01;34m'd'\x1b[0m     \x1b[1m? 'hard'\x1b[0m  \x1b[1m? \x1b[m\x1b[01;36m'loop'\x1b[0m   \x1b[1m? \x1b[m\x1b[01;32m'runo'\x1b[0m     \x1b[1m? \x1b[m\x1b[37;41m'susg'\x1b[0m
+| \x1b[1m? \x1b[m\x1b[01;36m'dang'\x1b[0m  \x1b[1m? \x1b[m\x1b[01;36m'hl'\x1b[0m    \x1b[1m? \x1b[m\x1b[01;36m'lrun'\x1b[0m   \x1b[1m? \x1b[m\x1b[01;35m's'\x1b[0m        \x1b[1m? \x1b[m\x1b[01;33m'tty'\x1b[0m
+| \x1b[1m? \x1b[m\x1b[34;42m'dow'\x1b[0m   \x1b[1m? \x1b[m\x1b[01;36m'la'\x1b[0m    \x1b[1m? \x1b[m\x1b[01;36m'lthru'\x1b[0m  \x1b[1m? \x1b[m\x1b[01;33m'sda'\x1b[0m      \x1b[1m? 'x.TAR'\x1b[0m
+| \x1b[1m? \x1b[m\x1b[37;44m'dst'\x1b[0m   \x1b[1m? \x1b[m\x1b[01;36m'ld'\x1b[0m    \x1b[1m? \x1b[m\x1b[33m'p'\x1b[0m      \x1b[1m? \x1b[m\x1b[30;43m'sg'\x1b[0m       \x1b[1m? 'x.tar.gz'\x1b[0m
+| \x1b[1m? \x1b[m\x1b[30;42m'dtw'\x1b[0m   \x1b[1m? \x1b[m\x1b[01;36m'lgz'\x1b[0m   \x1b[1m? \x1b[m\x1b[01;32m'run'\x1b[0m    \x1b[1m? \x1b[m\x1b[01;32m'sticky'\x1b[0m
+$ LS_COLORS=do=31:ca=32 ls --color -l run
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[0m\x1b[01;32mrun\x1b[0m
+@@ ext
++ dir . 755 1700000000
++ file a.b x 644 1700000000
++ file a.B x 644 1700000000
++ file a.c.b x 644 1700000000
++ file b x 644 1700000000
++ file .b x 644 1700000000
++ file x~ x 755 1700000000
++ file z:b x 644 1700000000
++ file z=b x 644 1700000000
++ file s\sp x 644 1700000000
++ file s\\p x 644 1700000000
++ file e\xe9.\xc9 x 644 1700000000
++ file i.jk x 644 1700000000
++ file i.JK x 644 1700000000
++ file i.Jk x 644 1700000000
+== endings
+$ LS_COLORS=*.b=31 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[31ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[31ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.b=31:*.B=32 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[32ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[31ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.B=32:*.b=31 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[32ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[31ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.b=31:*.B=31 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[31ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[31ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.B=32 ls --color -A
+| \x1b[0m\x1b[32m.b\x1b[0m
+| \x1b[32ma.B\x1b[0m
+| \x1b[32ma.b\x1b[0m
+| \x1b[32ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.b=31:*.c.b=33 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[31ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[33ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.c.b=33:*.b=31 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[31ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[31ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.b=31:*.b=33 ls --color -A
+| \x1b[0m\x1b[33m.b\x1b[0m
+| \x1b[33ma.B\x1b[0m
+| \x1b[33ma.b\x1b[0m
+| \x1b[33ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.b=31:*.B=32:*.b=33 ls --color -A
+| \x1b[0m\x1b[33m.b\x1b[0m
+| \x1b[32ma.B\x1b[0m
+| \x1b[33ma.b\x1b[0m
+| \x1b[33ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.b=31:*.B=32:*.B=31 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[31ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[31ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.B=32:*.B=31:*.b=31 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[31ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[31ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.b=31:*.b=0 ls --color -A
+| \x1b[0m\x1b[0m.b\x1b[0m
+| \x1b[0ma.B\x1b[0m
+| \x1b[0ma.b\x1b[0m
+| \x1b[0ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.b= ls --color -A
+| \x1b[0m\x1b[m.b\x1b[0m
+| \x1b[ma.B\x1b[0m
+| \x1b[ma.b\x1b[0m
+| \x1b[ma.c.b\x1b[0m
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*=31 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[31ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[31ma.c.b\x1b[0m
+| \x1b[31mb\x1b[0m
+| \x1b[31me\xe9.\xc9\x1b[0m
+| \x1b[31mi.JK\x1b[0m
+| \x1b[31mi.Jk\x1b[0m
+| \x1b[31mi.jk\x1b[0m
+| \x1b[31ms p\x1b[0m
+| \x1b[31ms\\p\x1b[0m
+| \x1b[01;32mx~\x1b[0m
+| \x1b[31mz:b\x1b[0m
+| \x1b[31mz=b\x1b[0m
+$ LS_COLORS=**b=31 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[0m\x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*z\\:b=31 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[0m\x1b[01;32mx~\x1b[0m
+| \x1b[31mz:b\x1b[0m
+| z=b
+$ LS_COLORS=*z\\=b=31 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[0m\x1b[01;32mx~\x1b[0m
+| z:b
+| \x1b[31mz=b\x1b[0m
+$ LS_COLORS=*s\\_p=31 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| \x1b[0m\x1b[31ms p\x1b[0m
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*s\\\\p=31 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| \x1b[0m\x1b[31ms\\p\x1b[0m
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*\xc9=31 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| \x1b[0m\x1b[31me\xe9.\xc9\x1b[0m
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*\xe9=31 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[0m\x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*\\142=31 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[31ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[31ma.c.b\x1b[0m
+| \x1b[31mb\x1b[0m
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| \x1b[31mz:b\x1b[0m
+| \x1b[31mz=b\x1b[0m
+$ LS_COLORS=*\\x62=31 ls --color -A
+| \x1b[0m\x1b[31m.b\x1b[0m
+| \x1b[31ma.B\x1b[0m
+| \x1b[31ma.b\x1b[0m
+| \x1b[31ma.c.b\x1b[0m
+| \x1b[31mb\x1b[0m
+| e\xe9.\xc9
+| i.JK
+| i.Jk
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| \x1b[31mz:b\x1b[0m
+| \x1b[31mz=b\x1b[0m
+$ LS_COLORS=*.jk=1:*.JK=2:*.Jk=3 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| \x1b[0m\x1b[2mi.JK\x1b[0m
+| \x1b[3mi.Jk\x1b[0m
+| \x1b[1mi.jk\x1b[0m
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.jk=1:*.JK=2:*.Jk=2 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| \x1b[0m\x1b[2mi.JK\x1b[0m
+| \x1b[2mi.Jk\x1b[0m
+| \x1b[2mi.jk\x1b[0m
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.jk=1:*.JK=2:*.Jk=1 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| \x1b[0m\x1b[2mi.JK\x1b[0m
+| \x1b[1mi.Jk\x1b[0m
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.jk=1:*.JK=1:*.Jk=2 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| \x1b[0m\x1b[1mi.JK\x1b[0m
+| \x1b[2mi.Jk\x1b[0m
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.jk=2:*.JK=1:*.Jk=2 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| \x1b[0m\x1b[1mi.JK\x1b[0m
+| \x1b[2mi.Jk\x1b[0m
+| i.jk
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.jk=1:*.JK=2 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| \x1b[0m\x1b[2mi.JK\x1b[0m
+| i.Jk
+| \x1b[1mi.jk\x1b[0m
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.jk=1:*k=5:*.JK=2 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| \x1b[0m\x1b[2mi.JK\x1b[0m
+| \x1b[5mi.Jk\x1b[0m
+| \x1b[5mi.jk\x1b[0m
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*k=5:*.jk=1:*.JK=2 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| \x1b[0m\x1b[2mi.JK\x1b[0m
+| \x1b[5mi.Jk\x1b[0m
+| \x1b[1mi.jk\x1b[0m
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=*.JK=2:*k=5:*.jk=1 ls --color -A
+| .b
+| a.B
+| a.b
+| a.c.b
+| b
+| e\xe9.\xc9
+| \x1b[0m\x1b[5mi.JK\x1b[0m
+| \x1b[5mi.Jk\x1b[0m
+| \x1b[1mi.jk\x1b[0m
+| s p
+| s\\p
+| \x1b[01;32mx~\x1b[0m
+| z:b
+| z=b
+$ LS_COLORS=fi=2:*b=3 ls --color -A
+| \x1b[0m\x1b[3m.b\x1b[0m
+| \x1b[3ma.B\x1b[0m
+| \x1b[3ma.b\x1b[0m
+| \x1b[3ma.c.b\x1b[0m
+| \x1b[3mb\x1b[0m
+| \x1b[2me\xe9.\xc9\x1b[0m
+| \x1b[2mi.JK\x1b[0m
+| \x1b[2mi.Jk\x1b[0m
+| \x1b[2mi.jk\x1b[0m
+| \x1b[2ms p\x1b[0m
+| \x1b[2ms\\p\x1b[0m
+| \x1b[01;32mx~\x1b[0m
+| \x1b[3mz:b\x1b[0m
+| \x1b[3mz=b\x1b[0m
+== LS_COLORS
+$ LS_COLORS=ex=1\\a\\b\\e\\f\\n\\r\\t\\v\\?\\_\\q\\E\\"\\0z ls --color x~
+| \x1b[0m\x1b[1\x07\x08\x1b\x0c
+| \x0d\t\x0b\x7f qE"\0zmx~\x1b[0m
+$ LS_COLORS=ex=1^A^a^[^?^\\^@^~^z^_ ls --color x~
+| \x1b[0m\x1b[1\x01\x01\x1b\x7f?\x1c\0\x1e\x1a\x1fmx~\x1b[0m
+$ LS_COLORS=ex=1\\1012 ls --color x~
+| \x1b[0m\x1b[1
+| mx~\x1b[0m
+$ LS_COLORS=ex=1\\x412 ls --color x~
+| \x1b[0m\x1b[1\x12mx~\x1b[0m
+$ LS_COLORS=ex=1\\X41 ls --color x~
+| \x1b[0m\x1b[1Amx~\x1b[0m
+$ LS_COLORS=ex=1\\x4g ls --color x~
+| \x1b[0m\x1b[1\x04gmx~\x1b[0m
+$ LS_COLORS=ex=1\\xg ls --color x~
+| \x1b[0m\x1b[1\0gmx~\x1b[0m
+$ LS_COLORS=ex=1\\400 ls --color x~
+| \x1b[0m\x1b[1\0mx~\x1b[0m
+$ LS_COLORS=ex=1\\777 ls --color x~
+| \x1b[0m\x1b[1\xffmx~\x1b[0m
+$ LS_COLORS=ex=1\\8 ls --color x~
+| \x1b[0m\x1b[18mx~\x1b[0m
+$ LS_COLORS=ex=1\\\xc3 ls --color x~
+| \x1b[0m\x1b[1\xc3mx~\x1b[0m
+$ LS_COLORS=ex=1=2 ls --color x~
+| \x1b[0m\x1b[1=2mx~\x1b[0m
+$ LS_COLORS=ex=1\\:2 ls --color x~
+| \x1b[0m\x1b[1:2mx~\x1b[0m
+$ LS_COLORS=ex=31\s ls --color x~
+| \x1b[0m\x1b[31 mx~\x1b[0m
+$ LS_COLORS=::ex=31:: ls --color x~
+| \x1b[0m\x1b[31mx~\x1b[0m
+$ LS_COLORS=ex=^1 ls --color x~
+| x~
+! ls: unrecognized prefix: 'ex'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=ex=^ ls --color x~
+| x~
+! ls: unrecognized prefix: 'ex'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=ex=1^\x7f ls --color x~
+| x~
+! ls: unrecognized prefix: 'ex'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=ex=1^:2 ls --color x~
+| x~
+! ls: unrecognized prefix: 'ex'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=ex=\\ ls --color x~
+| x~
+! ls: unrecognized prefix: 'ex'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=ex ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=e ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=e=1 ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=exx=1 ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=ex:1 ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=* ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=*.b ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=*.b:ex=31 ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=*.b\\=31 ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=*.b=^: ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=*.b=\\ ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=*.b=31:*^ ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS==1 ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=zz ls --color x~
+| x~
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=zz=1 ls --color x~
+| x~
+! ls: unrecognized prefix: 'zz'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=zz=1:yy=2 ls --color x~
+| x~
+! ls: unrecognized prefix: 'zz'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=ex=31:zz=1 ls --color x~
+| x~
+! ls: unrecognized prefix: 'zz'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=zz=\\ ls --color x~
+| x~
+! ls: unrecognized prefix: 'zz'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=z\xff=1 ls --color x~
+| x~
+! ls: unrecognized prefix: 'z\\377'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=z\n=1 ls --color x~
+| x~
+! ls: unrecognized prefix: 'z\\n'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=':=1 ls --color x~
+| x~
+! ls: unrecognized prefix: '\\':'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=EX=31 ls --color x~
+| x~
+! ls: unrecognized prefix: 'EX'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=zz=1 ls x~
+| x~
+$ LS_COLORS=zz=1 ls --color=auto x~
+| x~
+$ LS_COLORS=zz=1 ls -C -T 3 -w 20 --color
+| a.B\t i.JK  x~
+| a.b\t i.Jk  z:b
+| a.c.b  i.jk  z=b
+| b\t\t s p
+| e\xe9.\xc9\t\t s\\p
+! ls: unrecognized prefix: 'zz'
+! ls: unparsable value for LS_COLORS environment variable
+$ LS_COLORS=lc=<:rc=> ls --color x~ b
+| b
+| <0><01;32>x~<0>
+| <>\c
+$ LS_COLORS=lc=<:rc=> ls --color b
+| b
+$ LS_COLORS=lc=<:rc=>:ec=END ls --color -F x~ b
+| b
+| END<01;32>x~END*
+| <>\c
+$ LS_COLORS=ec=END ls --color x~ b
+| b
+| END\x1b[01;32mx~END
+$ LS_COLORS=ec= ls --color x~ b
+| b
+| \x1b[01;32mx~
+$ LS_COLORS=rs=7 ls --color x~ b
+| b
+| \x1b[7m\x1b[01;32mx~\x1b[7m
+$ LS_COLORS=rs= ls --color x~ b
+| b
+| \x1b[m\x1b[01;32mx~\x1b[m
+$ LS_COLORS=lc=<:rc=>:rs=7:no=5 ls --color x~ b
+| <7><5>b<7>
+| <5><><01;32>x~<7>
+| <>\c
+$ LS_COLORS=lc=<:rc=>:no=5 ls --color nope
+! ls: cannot access 'nope': No such file or directory
+exit 2
+$ LS_COLORS=lc= ls --color x~
+| 0m01;32mx~0m
+| m\c
+$ LS_COLORS=rc= ls --color x~
+| \x1b[0\x1b[01;32x~\x1b[0
+| \x1b[\c
+$ LS_COLORS=lc=\\e[:rc=m ls --color x~
+| \x1b[0m\x1b[01;32mx~\x1b[0m
+@@ cl
++ dir . 755 1700000000
++ file aaaaaaaaaaaa x 755 1700000000
++ file b x 755 1700000000
++ file cccccc x 644 1700000000
++ dir d 755 1700000000
++ file ee\see x 755 1700000000
++ link l aaaaaaaaaaaa 1700000000
++ file \x01\x01\x01\x01\x01\x01 x 755 1700000000
+== clearing the line
+$ TERM=xterm ls --color -w 0
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m
+| \x1b[01;32mb\x1b[0m
+| cccccc
+| \x1b[01;34md\x1b[0m
+| \x1b[01;32mee ee\x1b[0m
+| \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 1
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| \x1b[01;32mb\x1b[0m
+| cccccc
+| \x1b[01;34md\x1b[0m
+| \x1b[01;32mee ee\x1b[0m\x1b[K
+| \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 5
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| \x1b[01;32mb\x1b[0m
+| cccccc
+| \x1b[01;34md\x1b[0m
+| \x1b[01;32mee ee\x1b[0m
+| \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 6
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| \x1b[01;32mb\x1b[0m
+| cccccc
+| \x1b[01;34md\x1b[0m
+| \x1b[01;32mee ee\x1b[0m
+| \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 11
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| \x1b[01;32mb\x1b[0m
+| cccccc
+| \x1b[01;34md\x1b[0m
+| \x1b[01;32mee ee\x1b[0m
+| \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 12
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m
+| \x1b[01;32mb\x1b[0m
+| cccccc
+| \x1b[01;34md\x1b[0m
+| \x1b[01;32mee ee\x1b[0m
+| \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 13
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m
+| \x1b[01;32mb\x1b[0m
+| cccccc
+| \x1b[01;34md\x1b[0m
+| \x1b[01;32mee ee\x1b[0m
+| \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 5 -s
+| total 24
+| 4 \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| 4 \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| 4 \x1b[01;32mb\x1b[0m
+| 4 cccccc
+| 4 \x1b[01;34md\x1b[0m
+| 4 \x1b[01;32mee ee\x1b[0m
+| 0 \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 5 --quoting-style=shell
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| \x1b[01;32mb\x1b[0m
+| cccccc
+| \x1b[01;34md\x1b[0m
+| \x1b[01;32m'ee ee'\x1b[0m\x1b[K
+| \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 5 --quoting-style=shell -C
+|  \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+|  \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+|  \x1b[01;32mb\x1b[0m
+|  cccccc
+|  \x1b[01;34md\x1b[0m
+| \x1b[01;32m'ee ee'\x1b[0m\x1b[K
+|  \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 5 --quoting-style=shell -l
+| total 24
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023  \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023  \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023  \x1b[01;32mb\x1b[0m
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023  cccccc
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023  \x1b[01;34md\x1b[0m
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[01;32m'ee ee'\x1b[0m\x1b[K
+| lrwxrwxrwx 1 ann ann   12 Nov 14  2023  \x1b[01;36ml\x1b[0m -> aaaaaaaaaaaa
+$ TERM=xterm ls --color -w 20 -C
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m              \x1b[01;34md\x1b[0m
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m  \x1b[01;32mee ee\x1b[0m
+| \x1b[01;32mb\x1b[0m             \x1b[01;36ml\x1b[0m
+| cccccc
+$ TERM=xterm ls --color -w 5 -m
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K,
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K,
+| \x1b[01;32mb\x1b[0m,
+| cccccc,
+| \x1b[01;34md\x1b[0m,
+| \x1b[01;32mee ee\x1b[0m,
+| \x1b[01;36ml\x1b[0m
+$ TERM=xterm ls --color -w 10 -mF
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m*,
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K*,
+| \x1b[01;32mb\x1b[0m*,
+| cccccc,
+| \x1b[01;34md\x1b[0m/,
+| \x1b[01;32mee ee\x1b[0m*,
+| \x1b[01;36ml\x1b[0m@
+$ TERM=xterm COLUMNS=5 ls --color
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| \x1b[01;32mb\x1b[0m
+| cccccc
+| \x1b[01;34md\x1b[0m
+| \x1b[01;32mee ee\x1b[0m
+| \x1b[01;36ml\x1b[0m
+$ LS_COLORS=no=3 ls --color -w 5
+| \x1b[0m\x1b[3m\x1b[m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| \x1b[3m\x1b[m\x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| \x1b[3m\x1b[m\x1b[01;32mb\x1b[0m
+| \x1b[3mcccccc\x1b[0m\x1b[K
+| \x1b[3m\x1b[m\x1b[01;34md\x1b[0m
+| \x1b[3m\x1b[m\x1b[01;32mee ee\x1b[0m
+| \x1b[3m\x1b[m\x1b[01;36ml\x1b[0m
+$ LS_COLORS=cl=CL:no=3 ls --color -w 5 -F
+| \x1b[0m\x1b[3m\x1b[m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0mCL*
+| \x1b[3m\x1b[m\x1b[01;32maaaaaaaaaaaa\x1b[0mCL*
+| \x1b[3m\x1b[m\x1b[01;32mb\x1b[0m*
+| \x1b[3mcccccc\x1b[0mCL
+| \x1b[3m\x1b[m\x1b[01;34md\x1b[0m/
+| \x1b[3m\x1b[m\x1b[01;32mee ee\x1b[0m*
+| \x1b[3m\x1b[m\x1b[01;36ml\x1b[0m@
+$ LS_COLORS=cl= ls --color -w 5
+| \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m
+| \x1b[01;32maaaaaaaaaaaa\x1b[0m
+| \x1b[01;32mb\x1b[0m
+| cccccc
+| \x1b[01;34md\x1b[0m
+| \x1b[01;32mee ee\x1b[0m
+| \x1b[01;36ml\x1b[0m
+$ LS_COLORS=mi=4:or=3 ls --color -w 5 -l l
+| lrwxrwxrwx 1 ann ann 12 Nov 14  2023 \x1b[0m\x1b[01;36ml\x1b[0m -> \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+$ TERM=xterm ls --color -w 7 -l
+| total 24
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[01;32mb\x1b[0m
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 cccccc
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 \x1b[01;34md\x1b[0m
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[01;32mee ee\x1b[0m\x1b[K
+| lrwxrwxrwx 1 ann ann   12 Nov 14  2023 \x1b[01;36ml\x1b[0m -> aaaaaaaaaaaa
+$ TERM=xterm ls --color -w 7 -gG
+| total 24
+| -rwxr-xr-x 1    1 Nov 14  2023 \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| -rwxr-xr-x 1    1 Nov 14  2023 \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| -rwxr-xr-x 1    1 Nov 14  2023 \x1b[01;32mb\x1b[0m
+| -rw-r--r-- 1    1 Nov 14  2023 cccccc
+| drwxr-xr-x 2 4096 Nov 14  2023 \x1b[01;34md\x1b[0m
+| -rwxr-xr-x 1    1 Nov 14  2023 \x1b[01;32mee ee\x1b[0m\x1b[K
+| lrwxrwxrwx 1   12 Nov 14  2023 \x1b[01;36ml\x1b[0m -> aaaaaaaaaaaa
+$ LS_COLORS=mi=4:no=2 ls --color -w 3 -l
+| total 24
+| \x1b[0m\x1b[2m-rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| \x1b[2m-rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[m\x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| \x1b[2m-rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[m\x1b[01;32mb\x1b[0m
+| \x1b[2m-rw-r--r-- 1 ann ann    1 Nov 14  2023 cccccc\x1b[0m\x1b[K
+| \x1b[2mdrwxr-xr-x 2 ann ann 4096 Nov 14  2023 \x1b[m\x1b[01;34md\x1b[0m
+| \x1b[2m-rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[m\x1b[01;32mee ee\x1b[0m\x1b[K
+| \x1b[2mlrwxrwxrwx 1 ann ann   12 Nov 14  2023 \x1b[m\x1b[01;36ml\x1b[0m -> \x1b[m\x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+$ LS_COLORS=mi=4:no=2 ls --color -w 7 -gG --quoting-style=shell
+| total 24
+| \x1b[0m\x1b[2m-rwxr-xr-x 1    1 Nov 14  2023  \x1b[m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| \x1b[2m-rwxr-xr-x 1    1 Nov 14  2023  \x1b[m\x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| \x1b[2m-rwxr-xr-x 1    1 Nov 14  2023  \x1b[m\x1b[01;32mb\x1b[0m
+| \x1b[2m-rw-r--r-- 1    1 Nov 14  2023  cccccc\x1b[0m\x1b[K
+| \x1b[2mdrwxr-xr-x 2 4096 Nov 14  2023  \x1b[m\x1b[01;34md\x1b[0m
+| \x1b[2m-rwxr-xr-x 1    1 Nov 14  2023 \x1b[m\x1b[01;32m'ee ee'\x1b[0m\x1b[K
+| \x1b[2mlrwxrwxrwx 1   12 Nov 14  2023  \x1b[m\x1b[01;36ml\x1b[0m -> \x1b[m\x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+$ LS_COLORS=mi=4:no=2 ls --color -w 13 -l --quoting-style=shell
+| total 24
+| \x1b[0m\x1b[2m-rwxr-xr-x 1 ann ann    1 Nov 14  2023  \x1b[m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m
+| \x1b[2m-rwxr-xr-x 1 ann ann    1 Nov 14  2023  \x1b[m\x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| \x1b[2m-rwxr-xr-x 1 ann ann    1 Nov 14  2023  \x1b[m\x1b[01;32mb\x1b[0m
+| \x1b[2m-rw-r--r-- 1 ann ann    1 Nov 14  2023  cccccc\x1b[0m
+| \x1b[2mdrwxr-xr-x 2 ann ann 4096 Nov 14  2023  \x1b[m\x1b[01;34md\x1b[0m
+| \x1b[2m-rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[m\x1b[01;32m'ee ee'\x1b[0m
+| \x1b[2mlrwxrwxrwx 1 ann ann   12 Nov 14  2023  \x1b[m\x1b[01;36ml\x1b[0m -> \x1b[m\x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+$ TERM=xterm ls --color -w 7 -gGZ
+| total 24
+| -rwxr-xr-x 1 ?    1 Nov 14  2023 \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| -rwxr-xr-x 1 ?    1 Nov 14  2023 \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| -rwxr-xr-x 1 ?    1 Nov 14  2023 \x1b[01;32mb\x1b[0m
+| -rw-r--r-- 1 ?    1 Nov 14  2023 cccccc
+| drwxr-xr-x 2 ? 4096 Nov 14  2023 \x1b[01;34md\x1b[0m
+| -rwxr-xr-x 1 ?    1 Nov 14  2023 \x1b[01;32mee ee\x1b[0m\x1b[K
+| lrwxrwxrwx 1 ?   12 Nov 14  2023 \x1b[01;36ml\x1b[0m -> aaaaaaaaaaaa
+$ TERM=xterm ls --color -w 20 -lis
+| total 24
+| 108 4 -rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[0m\x1b[01;32m\x01\x01\x01\x01\x01\x01\x1b[0m\x1b[K
+| 102 4 -rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[01;32maaaaaaaaaaaa\x1b[0m\x1b[K
+| 103 4 -rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[01;32mb\x1b[0m
+| 104 4 -rw-r--r-- 1 ann ann    1 Nov 14  2023 cccccc
+| 105 4 drwxr-xr-x 2 ann ann 4096 Nov 14  2023 \x1b[01;34md\x1b[0m
+| 106 4 -rwxr-xr-x 1 ann ann    1 Nov 14  2023 \x1b[01;32mee ee\x1b[0m\x1b[K
+| 107 0 lrwxrwxrwx 1 ann ann   12 Nov 14  2023 \x1b[01;36ml\x1b[0m -> aaaaaaaaaaaa
+@@ shut
++ dir . 755 1700000000
++ dir s 444 1700000000
++ file s/f x 755 1700000000
++ dir s/d 1777 1700000000
++ link s/l f 1700000000
++ fifo s/p 644 1700000000
++ dir g 755 1700000000
++ gone g/x
++ gone g/y
++ file g/z x 755 1700000000
+== colours out of sight
+$ LS_COLORS=ex=5 ls --color s
+| \x1b[0m\x1b[01;34md\x1b[0m
+| f
+| \x1b[01;36ml\x1b[0m
+| \x1b[33mp\x1b[0m
+! ls: cannot access 's/d': Permission denied
+! ls: cannot access 's/f': Permission denied
+exit 1
+$ LS_COLORS=ex=0:su=0:sg=0 ls --color s
+| \x1b[0m\x1b[01;34md\x1b[0m
+| f
+| \x1b[01;36ml\x1b[0m
+| \x1b[33mp\x1b[0m
+! ls: cannot access 's/d': Permission denied
+exit 1
+$ LS_COLORS=tw=0:ow=0:st=0 ls --color s
+| \x1b[0m\x1b[01;34md\x1b[0m
+| f
+| \x1b[01;36ml\x1b[0m
+| \x1b[33mp\x1b[0m
+! ls: cannot access 's/f': Permission denied
+exit 1
+$ LS_COLORS=tw=0:ow=0:st=0:ex=0:su=0:sg=0 ls --color s
+| \x1b[0m\x1b[01;34md\x1b[0m
+| f
+| \x1b[01;36ml\x1b[0m
+| \x1b[33mp\x1b[0m
+$ LS_COLORS=tw=0:ow=0:st=0:ex=0:su=0:sg=0:or=3 ls --color s
+| \x1b[0m\x1b[01;34md\x1b[0m
+| f
+| \x1b[3ml\x1b[0m
+| \x1b[33mp\x1b[0m
+! ls: cannot access 's/l': Permission denied
+exit 1
+$ LS_COLORS=tw=0:ow=0:st=0:ex=0:su=0:sg=0:ln=target ls --color s
+| \x1b[0m\x1b[01;34md\x1b[0m
+| f
+| l
+| \x1b[33mp\x1b[0m
+! ls: cannot access 's/l': Permission denied
+exit 1
+$ LS_COLORS=tw=0:ow=0:st=0:ex=0:su=0:sg=0:mi=3 ls --color s
+| \x1b[0m\x1b[01;34md\x1b[0m
+| f
+| \x1b[01;36ml\x1b[0m
+| \x1b[33mp\x1b[0m
+$ LS_COLORS=tw=0:ow=0:st=0:ex=0:su=0:sg=0:mh=3 ls --color s
+| \x1b[0m\x1b[01;34md\x1b[0m
+| f
+| \x1b[01;36ml\x1b[0m
+| \x1b[33mp\x1b[0m
+$ LS_COLORS=mi=3:or=4:fi=6:*f=7:no=1 ls --color s
+| \x1b[0m\x1b[1m\x1b[m\x1b[01;34md\x1b[0m
+| \x1b[1m\x1b[m\x1b[7mf\x1b[0m
+| \x1b[1m\x1b[m\x1b[4ml\x1b[0m
+| \x1b[1m\x1b[m\x1b[33mp\x1b[0m
+! ls: cannot access 's/l': Permission denied
+! ls: cannot access 's/d': Permission denied
+! ls: cannot access 's/f': Permission denied
+exit 1
+$ LS_COLORS=mi=3:or=4 ls --color -l s
+| total 0
+| d????????? ? ? ? ?            ? \x1b[0m\x1b[01;34md\x1b[0m
+| -????????? ? ? ? ?            ? f
+| l????????? ? ? ? ?            ? \x1b[4ml\x1b[0m
+| p????????? ? ? ? ?            ? \x1b[33mp\x1b[0m
+! ls: cannot access 's/l': Permission denied
+! ls: cannot access 's/d': Permission denied
+! ls: cannot access 's/f': Permission denied
+! ls: cannot access 's/p': Permission denied
+exit 1
+$ LS_COLORS=ln=target:or= ls --color -l s
+| total 0
+| d????????? ? ? ? ?            ? \x1b[0m\x1b[01;34md\x1b[0m
+| -????????? ? ? ? ?            ? f
+| l????????? ? ? ? ?            ? \x1b[ml\x1b[0m
+| p????????? ? ? ? ?            ? \x1b[33mp\x1b[0m
+! ls: cannot access 's/l': Permission denied
+! ls: cannot access 's/d': Permission denied
+! ls: cannot access 's/f': Permission denied
+! ls: cannot access 's/p': Permission denied
+exit 1
+$ TERM=xterm ls --color g
+| x
+| y
+| \x1b[0m\x1b[01;32mz\x1b[0m
+! ls: cannot access 'g/y': No such file or directory
+! ls: cannot access 'g/x': No such file or directory
+exit 1
+$ TERM=xterm ls --color -l g
+| total 4
+| -????????? ? ?   ?   ?            ? x
+| -????????? ? ?   ?   ?            ? y
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[0m\x1b[01;32mz\x1b[0m
+! ls: cannot access 'g/y': No such file or directory
+! ls: cannot access 'g/x': No such file or directory
+exit 1
+$ LS_COLORS=mi=3:or=4:fi=5 ls --color -l g
+| total 4
+| -????????? ? ?   ?   ?            ? \x1b[0m\x1b[5mx\x1b[0m
+| -????????? ? ?   ?   ?            ? \x1b[5my\x1b[0m
+| -rwxr-xr-x 1 ann ann 1 Nov 14  2023 \x1b[01;32mz\x1b[0m
+! ls: cannot access 'g/y': No such file or directory
+! ls: cannot access 'g/x': No such file or directory
+exit 1
+$ TERM=xterm ls --color -L s
+| \x1b[0m\x1b[01;34md\x1b[0m
+| f
+| \x1b[01;36ml\x1b[0m
+| \x1b[33mp\x1b[0m
+! ls: cannot access 's/l': Permission denied
+! ls: cannot access 's/d': Permission denied
+! ls: cannot access 's/f': Permission denied
+exit 1
+$ ls -Z s
+| ? d
+| ? f
+| ? l
+| ? p
+! ls: cannot access 's/l': Permission denied
+! ls: cannot access 's/d': Permission denied
+! ls: cannot access 's/f': Permission denied
+! ls: cannot access 's/p': Permission denied
+exit 1
+$ ls --hyperlink s
+| \x1b]8;;file://HOST/DIR/s/d\x07d\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/s/f\x07f\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/s/l\x07l\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/s/p\x07p\x1b]8;;\x07
+! ls: cannot access 's/l': Permission denied
+! ls: cannot access 's/d': Permission denied
+! ls: cannot access 's/f': Permission denied
+! ls: cannot access 's/p': Permission denied
+exit 1
+@@ lp
++ dir . 755 1700000000
++ dir d 755 1700000000
++ file d/f x 644 1700000000
++ link a b 1700000000
++ link b a 1700000000
++ link c d/../b/x 1700000000
++ link l d/f/ 1700000000
++ link m d/f/../f 1700000000
++ link n nope/../d 1700000000
++ link r a/../d 1700000000
++ link t d/ 1700000000
++ link u d//f 1700000000
++ link v ./ 1700000000
++ link y nope/z/ 1700000000
++ link z d/f/g/ 1700000000
++ dir w\s% 755 1700000000
++ file w\s%/a\n\sb x 644 1700000000
++ file w\s%/x!"#$%&'()*+,-.0:;<=>?@AZ[\\]^_`az{|}~ x 644 1700000000
++ file w\s%/\xc3\xa9\x01\x7f\xff x 644 1700000000
++ link w\s%/k a\n\sb 1700000000
+== hyperlinks
+$ ls --hyperlink
+| \x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/b\x07b\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/a/x\x07c\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07l\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07m\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07n\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07r\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07t\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07u\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR\x07v\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25\x07w %\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/nope/z\x07y\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f/g\x07z\x1b]8;;\x07
+$ ls --hyperlink -l
+| total 8
+| lrwxrwxrwx 1 ann ann    1 Nov 14  2023 \x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/a\x07b\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    1 Nov 14  2023 \x1b]8;;file://HOST/DIR/b\x07b\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/b\x07a\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    8 Nov 14  2023 \x1b]8;;file://HOST/DIR/a/x\x07c\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/a/x\x07d/../b/x\x1b]8;;\x07
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    4 Nov 14  2023 \x1b]8;;file://HOST/DIR/d/f\x07l\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/d/f\x07d/f/\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    8 Nov 14  2023 \x1b]8;;file://HOST/DIR/d/f\x07m\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/d/f\x07d/f/../f\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    9 Nov 14  2023 \x1b]8;;file://HOST/DIR/d\x07n\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/d\x07nope/../d\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    6 Nov 14  2023 \x1b]8;;file://HOST/DIR/d\x07r\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/d\x07a/../d\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    2 Nov 14  2023 \x1b]8;;file://HOST/DIR/d\x07t\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/d\x07d/\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    4 Nov 14  2023 \x1b]8;;file://HOST/DIR/d/f\x07u\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/d/f\x07d//f\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    2 Nov 14  2023 \x1b]8;;file://HOST/DIR\x07v\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR\x07./\x1b]8;;\x07
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 \x1b]8;;file://HOST/DIR/w%20%25\x07w %\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    7 Nov 14  2023 \x1b]8;;file://HOST/DIR/nope/z\x07y\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/nope/z\x07nope/z/\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    6 Nov 14  2023 \x1b]8;;file://HOST/DIR/d/f/g\x07z\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/d/f/g\x07d/f/g/\x1b]8;;\x07
+$ ls --hyperlink=always d/f
+| \x1b]8;;file://HOST/DIR/d/f\x07d/f\x1b]8;;\x07
+$ ls --hyperlink=yes d/f
+| \x1b]8;;file://HOST/DIR/d/f\x07d/f\x1b]8;;\x07
+$ ls --hyperlink=never d/f
+| d/f
+$ ls --hyperlink=auto d/f
+| d/f
+$ ls --hyperlink=x d/f
+! ls: invalid argument 'x' for '--hyperlink'
+! Valid arguments are:
+!   - 'always', 'yes', 'force'
+!   - 'never', 'no', 'none'
+!   - 'auto', 'tty', 'if-tty'
+! Try 'ls --help' for more information.
+exit 1
+$ ls --hype d/f
+| \x1b]8;;file://HOST/DIR/d/f\x07d/f\x1b]8;;\x07
+$ ls --hyperlink --hyperlink=no d/f
+| d/f
+$ ls --hyperlink -d . ./ ./d d/ d/. t/ t/f t .//d d//f u
+| \x1b]8;;file://HOST/DIR\x07.\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR\x07./\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07.//d\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07./d\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07d/\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07d/.\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07d//f\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07t\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07t/\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07t/f\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07u\x1b]8;;\x07
+$ ls --hyperlink -R d t
+| \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07:
+| \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+|
+| \x1b]8;;file://HOST/DIR/d\x07t\x1b]8;;\x07:
+| \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+$ ls --hyperlink -Rl w\s%
+| \x1b]8;;file://HOST/DIR/w%20%25\x07w %\x1b]8;;\x07:
+| total 12
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a
+|  b\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07k\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a
+|  b\x1b]8;;\x07
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 \x1b]8;;file://HOST/DIR/w%20%25/x%21%22%23%24%25%26%27%28%29%2a%2b%2c-.0%3a%3b%3c%3d%3e%3f%40AZ%5b%5c%5d%5e_%60az%7b%7c%7d~\x07x!"#$%&'()*+,-.0:;<=>?@AZ[\\]^_`az{|}~\x1b]8;;\x07
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 \x1b]8;;file://HOST/DIR/w%20%25/%c3%a9%01%7f%ff\x07\xc3\xa9\x01\x7f\xff\x1b]8;;\x07
+$ ls --hyperlink -a
+| \x1b]8;;file://HOST/DIR\x07.\x1b]8;;\x07
+| \x1b]8;;file://HOST/TOP\x07..\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/b\x07b\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/a/x\x07c\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07l\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07m\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07n\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07r\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d\x07t\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07u\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR\x07v\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25\x07w %\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/nope/z\x07y\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f/g\x07z\x1b]8;;\x07
+$ ls --hyperlink -a d
+| \x1b]8;;file://HOST/DIR/d\x07.\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR\x07..\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+$ ls --hyperlink -laL d t
+| \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07:
+| total 12
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 \x1b]8;;file://HOST/DIR/d\x07.\x1b]8;;\x07
+| drwxr-xr-x 4 ann ann 4096 Nov 14  2023 \x1b]8;;file://HOST/DIR\x07..\x1b]8;;\x07
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+|
+| \x1b]8;;file://HOST/DIR/d\x07t\x1b]8;;\x07:
+| total 12
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 \x1b]8;;file://HOST/DIR/d\x07.\x1b]8;;\x07
+| drwxr-xr-x 4 ann ann 4096 Nov 14  2023 \x1b]8;;file://HOST/DIR\x07..\x1b]8;;\x07
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+$ ls --hyperlink t d nope
+| \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07:
+| \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+|
+| \x1b]8;;file://HOST/DIR/d\x07t\x1b]8;;\x07:
+| \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+! ls: cannot access 'nope': No such file or directory
+exit 2
+$ ls --hyperlink -C -w 30
+| \x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/a/x\x07c\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/d/f\x07l\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/d\x07n\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/d\x07t\x1b]8;;\x07  \x1b]8;;file://HOST/DIR\x07v\x1b]8;;\x07    \x1b]8;;file://HOST/DIR/nope/z\x07y\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/b\x07b\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/d/f\x07m\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/d\x07r\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/d/f\x07u\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/w%20%25\x07w %\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/d/f/g\x07z\x1b]8;;\x07
+$ ls --hyperlink -m -w 30
+| \x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/b\x07b\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/a/x\x07c\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/d/f\x07l\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/d/f\x07m\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/d\x07n\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/d\x07r\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/d\x07t\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/d/f\x07u\x1b]8;;\x07,
+| \x1b]8;;file://HOST/DIR\x07v\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/w%20%25\x07w %\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/nope/z\x07y\x1b]8;;\x07, \x1b]8;;file://HOST/DIR/d/f/g\x07z\x1b]8;;\x07
+$ ls --hyperlink -CF -w 40 --quoting-style=shell w\s% d
+| \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07:
+| \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+|
+| \x1b]8;;file://HOST/DIR/w%20%25\x07'w %'\x1b]8;;\x07:
+| '\x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a
+|  b\x1b]8;;\x07'
+|  \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07k\x1b]8;;\x07@
+| '\x1b]8;;file://HOST/DIR/w%20%25/x%21%22%23%24%25%26%27%28%29%2a%2b%2c-.0%3a%3b%3c%3d%3e%3f%40AZ%5b%5c%5d%5e_%60az%7b%7c%7d~\x07x!"#$%&'\\''()*+,-.0:;<=>?@AZ[\\]^_`az{|}~\x1b]8;;\x07'
+|  \x1b]8;;file://HOST/DIR/w%20%25/%c3%a9%01%7f%ff\x07\xc3\xa9\x01\x7f\xff\x1b]8;;\x07
+$ ls --hyperlink -CR --quoting-style=shell w\s%
+| \x1b]8;;file://HOST/DIR/w%20%25\x07'w %'\x1b]8;;\x07:
+| '\x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a
+|  b\x1b]8;;\x07'   \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07k\x1b]8;;\x07  '\x1b]8;;file://HOST/DIR/w%20%25/x%21%22%23%24%25%26%27%28%29%2a%2b%2c-.0%3a%3b%3c%3d%3e%3f%40AZ%5b%5c%5d%5e_%60az%7b%7c%7d~\x07x!"#$%&'\\''()*+,-.0:;<=>?@AZ[\\]^_`az{|}~\x1b]8;;\x07'   \x1b]8;;file://HOST/DIR/w%20%25/%c3%a9%01%7f%ff\x07\xc3\xa9\x01\x7f\xff\x1b]8;;\x07
+$ ls --hyperlink -lR --quoting-style=c-maybe w\s%
+| \x1b]8;;file://HOST/DIR/w%20%25\x07w %\x1b]8;;\x07:
+| total 12
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 "\x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a\\n b\x1b]8;;\x07"
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023  \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07k\x1b]8;;\x07 -> "\x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a\\n b\x1b]8;;\x07"
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 "\x1b]8;;file://HOST/DIR/w%20%25/x%21%22%23%24%25%26%27%28%29%2a%2b%2c-.0%3a%3b%3c%3d%3e%3f%40AZ%5b%5c%5d%5e_%60az%7b%7c%7d~\x07x!\\"#$%&'()*+,-.0:;<=>?@AZ[\\\\]^_`az{|}~\x1b]8;;\x07"
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 "\x1b]8;;file://HOST/DIR/w%20%25/%c3%a9%01%7f%ff\x07\\303\\251\\001\\177\\377\x1b]8;;\x07"
+$ ls --hyperlink -1R --quoting-style=shell w\s%
+| \x1b]8;;file://HOST/DIR/w%20%25\x07'w %'\x1b]8;;\x07:
+| \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07'a
+|  b'\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07k\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25/x%21%22%23%24%25%26%27%28%29%2a%2b%2c-.0%3a%3b%3c%3d%3e%3f%40AZ%5b%5c%5d%5e_%60az%7b%7c%7d~\x07'x!"#$%&'\\''()*+,-.0:;<=>?@AZ[\\]^_`az{|}~'\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25/%c3%a9%01%7f%ff\x07\xc3\xa9\x01\x7f\xff\x1b]8;;\x07
+$ ls --hyperlink -l --quoting-style=shell w\s%/k d
+| lrwxrwxrwx 1 ann ann    4 Nov 14  2023 '\x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07w %/k\x1b]8;;\x07' -> '\x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a
+|  b\x1b]8;;\x07'
+|
+| \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07:
+| total 4
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+$ ls --hyperlink -l --quoting-style=shell w\s%/k d nope\sx
+| lrwxrwxrwx 1 ann ann    4 Nov 14  2023 '\x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07w %/k\x1b]8;;\x07' -> '\x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a
+|  b\x1b]8;;\x07'
+|
+| \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07:
+| total 4
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+! ls: cannot access 'nope x': No such file or directory
+exit 2
+$ ls --hyperlink -l --quoting-style=c-maybe w\s%/k
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07w %/k\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07"a\\n b"\x1b]8;;\x07
+$ ls --hyperlink -Q w\s%
+| \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07"a\\n b"\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07"k"\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25/x%21%22%23%24%25%26%27%28%29%2a%2b%2c-.0%3a%3b%3c%3d%3e%3f%40AZ%5b%5c%5d%5e_%60az%7b%7c%7d~\x07"x!\\"#$%&'()*+,-.0:;<=>?@AZ[\\\\]^_`az{|}~"\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25/%c3%a9%01%7f%ff\x07"\\303\\251\\001\\177\\377"\x1b]8;;\x07
+$ ls --hyperlink -q w\s%
+| \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a? b\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07k\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25/x%21%22%23%24%25%26%27%28%29%2a%2b%2c-.0%3a%3b%3c%3d%3e%3f%40AZ%5b%5c%5d%5e_%60az%7b%7c%7d~\x07x!"#$%&'()*+,-.0:;<=>?@AZ[\\]^_`az{|}~\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/w%20%25/%c3%a9%01%7f%ff\x07?????\x1b]8;;\x07
+$ ls --hyperlink --zero d/f
+| \x1b]8;;file://HOST/DIR/d/f\x07d/f\x1b]8;;\x07\0\c
+$ ls --zero --hyperlink d/f
+| \x1b]8;;file://HOST/DIR/d/f\x07d/f\x1b]8;;\x07\0\c
+$ from=d ls --hyperlink -Ra .
+| \x1b]8;;file://HOST/DIR/d\x07.\x1b]8;;\x07:
+| \x1b]8;;file://HOST/DIR/d\x07.\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR\x07..\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+$ from=t ls --hyperlink
+| \x1b]8;;file://HOST/DIR/d/f\x07f\x1b]8;;\x07
+$ from=w\s% ls --hyperlink -l
+| total 12
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a
+|  b\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann 4 Nov 14  2023 \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07k\x1b]8;;\x07 -> \x1b]8;;file://HOST/DIR/w%20%25/a%0a%20b\x07a
+|  b\x1b]8;;\x07
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 \x1b]8;;file://HOST/DIR/w%20%25/x%21%22%23%24%25%26%27%28%29%2a%2b%2c-.0%3a%3b%3c%3d%3e%3f%40AZ%5b%5c%5d%5e_%60az%7b%7c%7d~\x07x!"#$%&'()*+,-.0:;<=>?@AZ[\\]^_`az{|}~\x1b]8;;\x07
+| -rw-r--r-- 1 ann ann 1 Nov 14  2023 \x1b]8;;file://HOST/DIR/w%20%25/%c3%a9%01%7f%ff\x07\xc3\xa9\x01\x7f\xff\x1b]8;;\x07
+$ TERM=xterm ls --hyperlink --color -lF -d a d u v w\s%
+| lrwxrwxrwx 1 ann ann    1 Nov 14  2023 \x1b[0m\x1b[01;36m\x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07\x1b[0m -> \x1b]8;;file://HOST/DIR/a\x07b\x1b]8;;\x07
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 \x1b[01;34m\x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07\x1b[0m/
+| lrwxrwxrwx 1 ann ann    4 Nov 14  2023 \x1b[01;36m\x1b]8;;file://HOST/DIR/d/f\x07u\x1b]8;;\x07\x1b[0m -> \x1b]8;;file://HOST/DIR/d/f\x07d//f\x1b]8;;\x07
+| lrwxrwxrwx 1 ann ann    2 Nov 14  2023 \x1b[01;36m\x1b]8;;file://HOST/DIR\x07v\x1b]8;;\x07\x1b[0m -> \x1b[01;34m\x1b]8;;file://HOST/DIR\x07./\x1b]8;;\x07\x1b[0m/
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 \x1b[01;34m\x1b]8;;file://HOST/DIR/w%20%25\x07w %\x1b]8;;\x07\x1b[0m/
+$ LS_COLORS=no=3 ls --hyperlink --color -Fsw 2 -d a d u v w\s%
+| \x1b[0m\x1b[3m0 \x1b[m\x1b[01;36m\x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07\x1b[0m@
+| \x1b[3m4 \x1b[m\x1b[01;34m\x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07\x1b[0m/
+| \x1b[3m0 \x1b[m\x1b[01;36m\x1b]8;;file://HOST/DIR/d/f\x07u\x1b]8;;\x07\x1b[0m@
+| \x1b[3m0 \x1b[m\x1b[01;36m\x1b]8;;file://HOST/DIR\x07v\x1b]8;;\x07\x1b[0m@
+| \x1b[3m4 \x1b[m\x1b[01;34m\x1b]8;;file://HOST/DIR/w%20%25\x07w %\x1b]8;;\x07\x1b[0m\x1b[K/
+== terminal
+@ w
+$ stdout=tty ls
+|  B.txt\t a  'a b'   c~\t d   dang   e   f1.10   f1.9   hard   la   ld   p
+$ stdout=tty ls -1
+| B.txt
+| a
+| 'a b'
+| c~
+| d
+| dang
+| e
+| f1.10
+| f1.9
+| hard
+| la
+| ld
+| p
+$ stdout=tty ls -x
+|  B.txt\t a  'a b'   c~\t d   dang   e   f1.10   f1.9   hard   la   ld   p
+$ stdout=tty ls -m
+| B.txt, a, 'a b', c~, d, dang, e, f1.10, f1.9, hard, la, ld, p
+$ stdout=tty ls -l
+| total 36
+| -rwxr-xr-x 1 ann ann 2000 Feb  3  2001  B.txt
+| -rw-r--r-- 2 ann ann    5 Dec 28 10:11  a
+| -rw-r--r-- 1 ann ann    1 Feb  3  2001 'a b'
+| -rw-r--r-- 1 ann ann    1 May  6  2024  c~
+| drwxr-xr-x 3 ann ann 4096 Jan  1  2025  d
+| lrwxrwxrwx 1 ann ann    4 Jan  1  2020  dang -> nope
+| drwxrwxrwt 2 ann ann 4096 May  6  2024  e
+| -rw-r--r-- 1 ann ann    1 May  6  2024  f1.10
+| -rwsr-xr-x 1 ann ann    1 May  6  2024  f1.9
+| -rw-r--r-- 2 ann ann    5 Dec 28 10:11  hard
+| lrwxrwxrwx 1 ann ann    1 Jan  1  2020  la -> a
+| lrwxrwxrwx 1 ann ann    1 Jan  1  2020  ld -> d
+| prw-r--r-- 1 ann ann    0 May  6  2024  p
+$ stdout=tty ls -C -w 40
+|  B.txt\t c~     e       hard   p
+|  a\t d      f1.10   la
+| 'a b'\t dang   f1.9    ld
+$ stdout=tty COLUMNS=40 ls
+|  B.txt\t c~     e       hard   p
+|  a\t d      f1.10   la
+| 'a b'\t dang   f1.9    ld
+$ stdout=tty COLUMNS=20 ls
+|  B.txt\t dang\t la
+|  a\t e\t ld
+| 'a b'\t f1.10\t p
+|  c~\t f1.9
+|  d\t hard
+$ stdout=tty COLUMNS=x TABSIZE=x ls
+|  B.txt\t a  'a b'   c~\t d   dang   e   f1.10   f1.9   hard   la   ld   p
+! ls: ignoring invalid width in environment variable COLUMNS: 'x'
+! ls: ignoring invalid tab size in environment variable TABSIZE: 'x'
+$ stdout=tty COLUMNS=x TABSIZE=x ls -l a
+| -rw-r--r-- 2 ann ann 5 Dec 28 10:11 a
+$ stdout=tty ls -N
+| B.txt  a  a b  c~  d  dang  e  f1.10  f1.9  hard  la  ld  p
+$ stdout=tty ls -Q
+| "B.txt"  "a b"\t"d"\t"e"\t "f1.9"  "la"  "p"
+| "a"\t "c~"\t"dang"\t"f1.10"  "hard"  "ld"
+$ stdout=tty ls -F
+|  B.txt*  'a b'\t d/\t e/\t f1.9*\t la@   p|
+|  a\t  c~\t dang@\t f1.10\t hard\t ld@
+$ stdout=tty ls -R d
+| d:
+| sub  x
+|
+| d/sub:
+$ stdout=tty ls nope\sx a B.txt
+|  B.txt\t a
+! ls: cannot access 'nope x': No such file or directory
+exit 2
+$ stdout=tty ls --zero
+| B.txt\0a\0a b\0c~\0d\0dang\0e\0f1.10\0f1.9\0hard\0la\0ld\0p\0\c
+$ stdout=tty ls -D a
+|   -rw-r--r-- 2 ann ann 5 Dec 28 10:11 a
+| //DIRED// 38 39
+| //DIRED-OPTIONS// --quoting-style=shell-escape
+$ stdout=tty ls -D --hyperlink=auto a
+| -rw-r--r-- 2 ann ann 5 Dec 28 10:11 \x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07
+$ stdout=tty ls --classify=auto
+|  B.txt*  'a b'\t d/\t e/\t f1.9*\t la@   p|
+|  a\t  c~\t dang@\t f1.10\t hard\t ld@
+$ stdout=tty ls --classify=never
+|  B.txt\t a  'a b'   c~\t d   dang   e   f1.10   f1.9   hard   la   ld   p
+$ stdout=tty ls -p --classify=auto
+|  B.txt*  'a b'\t d/\t e/\t f1.9*\t la@   p|
+|  a\t  c~\t dang@\t f1.10\t hard\t ld@
+$ stdout=tty ls --color=auto
+|  B.txt\t a  'a b'   c~\t d   dang   e   f1.10   f1.9   hard   la   ld   p
+$ stdout=tty TERM=xterm ls --color=auto
+|  \x1b[0m\x1b[01;32mB.txt\x1b[0m   a  'a b'   c~   \x1b[01;34md\x1b[0m   \x1b[01;36mdang\x1b[0m   \x1b[30;42me\x1b[0m   f1.10   \x1b[37;41mf1.9\x1b[0m   hard   \x1b[01;36mla\x1b[0m   \x1b[01;36mld\x1b[0m   \x1b[33mp\x1b[0m
+$ stdout=tty TERM=xterm ls --color=tty -l
+| total 36
+| -rwxr-xr-x 1 ann ann 2000 Feb  3  2001  \x1b[0m\x1b[01;32mB.txt\x1b[0m
+| -rw-r--r-- 2 ann ann    5 Dec 28 10:11  a
+| -rw-r--r-- 1 ann ann    1 Feb  3  2001 'a b'
+| -rw-r--r-- 1 ann ann    1 May  6  2024  c~
+| drwxr-xr-x 3 ann ann 4096 Jan  1  2025  \x1b[01;34md\x1b[0m
+| lrwxrwxrwx 1 ann ann    4 Jan  1  2020  \x1b[01;36mdang\x1b[0m -> nope
+| drwxrwxrwt 2 ann ann 4096 May  6  2024  \x1b[30;42me\x1b[0m
+| -rw-r--r-- 1 ann ann    1 May  6  2024  f1.10
+| -rwsr-xr-x 1 ann ann    1 May  6  2024  \x1b[37;41mf1.9\x1b[0m
+| -rw-r--r-- 2 ann ann    5 Dec 28 10:11  hard
+| lrwxrwxrwx 1 ann ann    1 Jan  1  2020  \x1b[01;36mla\x1b[0m -> a
+| lrwxrwxrwx 1 ann ann    1 Jan  1  2020  \x1b[01;36mld\x1b[0m -> d
+| prw-r--r-- 1 ann ann    0 May  6  2024  \x1b[33mp\x1b[0m
+$ stdout=tty TERM=xterm ls --color=if-tty -F -w 40
+|  \x1b[0m\x1b[01;32mB.txt\x1b[0m*   c~      \x1b[30;42me\x1b[0m/      hard   \x1b[33mp\x1b[0m|
+|  a        \x1b[01;34md\x1b[0m/      f1.10   \x1b[01;36mla\x1b[0m@
+| 'a b'     \x1b[01;36mdang\x1b[0m@   \x1b[37;41mf1.9\x1b[0m*   \x1b[01;36mld\x1b[0m@
+$ stdout=tty TERM=xterm ls
+|  B.txt\t a  'a b'   c~\t d   dang   e   f1.10   f1.9   hard   la   ld   p
+$ stdout=tty LS_COLORS=zz=1 ls --color=auto
+|  B.txt\t a  'a b'   c~\t d   dang   e   f1.10   f1.9   hard   la   ld   p
+! ls: unrecognized prefix: 'zz'
+! ls: unparsable value for LS_COLORS environment variable
+$ stdout=tty ls --hyperlink=auto d a
+| \x1b]8;;file://HOST/DIR/a\x07a\x1b]8;;\x07
+|
+| \x1b]8;;file://HOST/DIR/d\x07d\x1b]8;;\x07:
+| \x1b]8;;file://HOST/DIR/d/sub\x07sub\x1b]8;;\x07  \x1b]8;;file://HOST/DIR/d/x\x07x\x1b]8;;\x07
+$ stdout=tty QUOTING_STYLE=literal ls
+| B.txt  a  a b  c~  d  dang  e  f1.10  f1.9  hard  la  ld  p
+$ stdout=tty QUOTING_STYLE=foo ls
+|  B.txt\t a  'a b'   c~\t d   dang   e   f1.10   f1.9   hard   la   ld   p
+! ls: ignoring invalid value of environment variable QUOTING_STYLE: 'foo'
+$ stdout=tty QUOTING_STYLE=shell-always ls
+| 'B.txt'  'a b'\t'd'\t'e'\t 'f1.9'  'la'  'p'
+| 'a'\t 'c~'\t'dang'\t'f1.10'  'hard'  'ld'
+$ ls --classify=auto
+| B.txt
+| a
+| a b
+| c~
+| d
+| dang
+| e
+| f1.10
+| f1.9
+| hard
+| la
+| ld
+| p
+$ stdout=100x30 ls -w 50
+|  B.txt\t'a b'   d      e       f1.9   la   p
+|  a\t c~     dang   f1.10   hard   ld
+@ odd
+$ stdout=tty ls
+| ''$'\\001'\t\t   'a'$'\\n''b'\t'c'$'\\001'  "it's"  'p'$'\\377''q'
+| ''$'\\002\\002\\002\\002\\002'  'b c'\t dd\t     l\t    'w x'
+$ stdout=tty ls -N
+| ?  ?????  a?b  b c  c?\tdd  it's  l  p?q  w x
+$ stdout=tty ls -N --show-control-chars
+| \x01   \x02\x02\x02\x02\x02   a
+| b  b c  c\x01  dd  it's  l  p\xffq  w x
+$ stdout=tty ls --show-control-chars
+| ''$'\\001'\t\t   'a'$'\\n''b'\t'c'$'\\001'  "it's"  'p'$'\\377''q'
+| ''$'\\002\\002\\002\\002\\002'  'b c'\t dd\t     l\t    'w x'
+$ stdout=tty ls -Q
+| "\\001"\t\t\t"a\\nb"\t"c\\001"  "it's"  "p\\377q"
+| "\\002\\002\\002\\002\\002"\t"b c"\t"dd"\t "l"\t "w x"
+$ stdout=tty ls -l
+| total 36
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 ''$'\\001'
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 ''$'\\002\\002\\002\\002\\002'
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 'a'$'\\n''b'
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023 'b c'
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 'c'$'\\001'
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023  dd
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 "it's"
+| lrwxrwxrwx 1 ann ann    3 Nov 14  2023  l -> 'b c'
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023 'p'$'\\377''q'
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 'w x'
+$ stdout=tty ls -1
+| ''$'\\001'
+| ''$'\\002\\002\\002\\002\\002'
+| 'a'$'\\n''b'
+| 'b c'
+| 'c'$'\\001'
+| dd
+| "it's"
+| l
+| 'p'$'\\377''q'
+| 'w x'
+$ stdout=tty ls --quoting-style=shell
+|  ?   ?????  'a?b'  'b c'   c?   dd  "it's"   l\t p?q  'w x'
+$ stdout=tty ls --zero
+| \x01\0\x02\x02\x02\x02\x02\0a
+| b\0b c\0c\x01\0dd\0it's\0l\0p\xffq\0w x\0\c
+$ stdout=tty ls --zero -q
+| ?\0?????\0a?b\0b c\0c?\0dd\0it's\0l\0p?q\0w x\0\c
+$ stdout=tty ls -q --zero
+| \x01\0\x02\x02\x02\x02\x02\0a
+| b\0b c\0c\x01\0dd\0it's\0l\0p\xffq\0w x\0\c
+$ stdout=tty ls --hyperlink -l
+| total 36
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 '\x1b]8;;file://HOST/DIR/%01\x07'$'\\001\x1b]8;;\x07'
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 '\x1b]8;;file://HOST/DIR/%02%02%02%02%02\x07'$'\\002\\002\\002\\002\\002\x1b]8;;\x07'
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 '\x1b]8;;file://HOST/DIR/a%0ab\x07a'$'\\n''b\x1b]8;;\x07'
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023 '\x1b]8;;file://HOST/DIR/b%20c\x07b c\x1b]8;;\x07'
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 '\x1b]8;;file://HOST/DIR/c%01\x07c'$'\\001\x1b]8;;\x07'
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023  \x1b]8;;file://HOST/DIR/dd\x07dd\x1b]8;;\x07
+| -rw-r--r-- 1 ann ann    1 Nov 14  2023 "\x1b]8;;file://HOST/DIR/it%27s\x07it's\x1b]8;;\x07"
+| lrwxrwxrwx 1 ann ann    3 Nov 14  2023  \x1b]8;;file://HOST/DIR/b%20c\x07l\x1b]8;;\x07 -> '\x1b]8;;file://HOST/DIR/b%20c\x07b c\x1b]8;;\x07'
+| -rwxr-xr-x 1 ann ann    1 Nov 14  2023 '\x1b]8;;file://HOST/DIR/p%ffq\x07p'$'\\377''q\x1b]8;;\x07'
+| drwxr-xr-x 2 ann ann 4096 Nov 14  2023 '\x1b]8;;file://HOST/DIR/w%20x\x07w x\x1b]8;;\x07'
+$ stdout=tty QUOTING_STYLE=literal ls
+| ?  ?????  a?b  b c  c?\tdd  it's  l  p?q  w x
+$ stdout=tty ls -R
+| .:
+| ''$'\\001'\t\t   'a'$'\\n''b'\t'c'$'\\001'  "it's"  'p'$'\\377''q'
+| ''$'\\002\\002\\002\\002\\002'  'b c'\t dd\t     l\t    'w x'
+|
+| './w x':
+| f
