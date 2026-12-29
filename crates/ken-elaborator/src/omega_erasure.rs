@@ -504,6 +504,10 @@ pub(crate) struct ClassifyMemo {
     steps: Option<usize>,
     /// Whether this is a measurement.
     measuring: bool,
+    /// Whether the normal form is only asked what it reads (`kept_choice`). A choice
+    /// between functions is then written at each use, so that no such question is
+    /// asked inside another: the time would double with each choice inside a choice.
+    asking: bool,
     /// The innermost [`Self::attempt`] that is running.
     attempt: Option<Attempt>,
 }
@@ -561,6 +565,16 @@ impl ClassifyMemo {
         }
     }
 
+    /// For [`kept_choice`], which asks what a term below `depth` binders reads.
+    fn asking(depth: usize) -> Self {
+        Self {
+            scoped: vec![HashMap::new(); depth + 1],
+            scoped_levels: vec![HashMap::new(); depth + 1],
+            asking: true,
+            ..Self::default()
+        }
+    }
+
     /// Takes one step. Answers `false` if none is left.
     fn step(&mut self) -> bool {
         match &mut self.steps {
@@ -598,6 +612,7 @@ impl ClassifyMemo {
             scoped: vec![HashMap::new(); origin.len() + 1],
             scoped_levels: vec![HashMap::new(); origin.len() + 1],
             measuring: self.measuring,
+            asking: self.asking,
             steps: Some(limit),
             attempt: Some(Attempt {
                 needs: function.needs.clone(),
@@ -865,6 +880,8 @@ pub(crate) struct KeptWork {
     kept: KeptFunctions,
     /// What a choice between functions is kept in.
     choice: Option<ChoiceFamilies>,
+    /// The definitions that stay folded: those that answer a type.
+    folds: BTreeSet<GlobalId>,
 }
 
 impl KeptWork {
@@ -893,6 +910,7 @@ impl KeptWork {
             })
             .collect();
         Self {
+            folds: folds.clone(),
             faults,
             calls,
             callees,
@@ -1625,6 +1643,8 @@ struct StrictHead<'a> {
     work: &'a KeptWork,
     /// [`KeptWork::once`], or off where no binding may stand.
     once: bool,
+    /// Whether a choice between functions is kept as data.
+    choices: bool,
 }
 
 /// A kept binding: its type and value, each scoped under the ones before it.
@@ -3136,11 +3156,13 @@ fn normalize_in(
         memo.in_type = false;
         return normal;
     }
+    let choices = !memo.asking;
     let strict = |once: bool| StrictHead {
         env,
         checked,
         work,
         once,
+        choices,
     };
     let head = |ctx: &mut Scope, once: bool| {
         let depth = ctx.len();

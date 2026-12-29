@@ -1,16 +1,20 @@
-//! LANG-NATIVE-SHARED-FIELD-LOSES-A-BUILD: what the native build keeps in a `let` so that it is computed once takes no build away. A value that nothing reads is
+//! LANG-NATIVE-SHARED-FIELD-LOSES-A-BUILD and
+//! LANG-NATIVE-FUNCTION-RECORD-CHOSEN-AT-RUN-TIME: what the native build keeps in a
+//! `let` so that it is computed once takes no build away. A value that nothing reads is
 //! not compiled, and a number that also stands in a type is not computed by the build.
 //!
 //! **Promise classes.** That the native program answers as `ken run` does is a durable
 //! invariant (`spec/40-runtime/42-evaluation.md` §2), and so is that these programs
 //! build. The limit on processor time is none of the build's promises: it only ends a
-//! build that would otherwise not end.
+//! build that would otherwise not end. The row that expects a refusal is a transition
+//! sentinel and names what retires it.
 //!
 //! **MEASURED:** the exit status in both lanes, for a text of one octet and of six, and
 //! that each build ends within [`SECONDS`] of processor time. **CLAIMED:** a value that
 //! cannot fault and that nothing reads once the program is reduced is not compiled,
 //! wherever it stands; and a computed number in a type costs the build nothing. **GAP:**
-//! whether a value goes unread is asked of the reduced program, not of a run.
+//! a function that is chosen at run time and reads a value only in a case that no call
+//! takes still keeps the value.
 
 #![cfg(target_os = "linux")]
 
@@ -249,4 +253,83 @@ fn a_larger_number_in_a_type_costs_the_build_no_more() {
     let larger = TAGGED.replace(half, &format!("twice ({half})"));
     let named = "let k : Int = many n in let t : Tagged k = tag k in let a : Any = Of k t in mod_int (add_int (get a) (number a)) (200 : Int)";
     answers(&larger, named, [74, 84]);
+}
+
+/// A function that is chosen while the program runs, and a loop that runs it.
+const CHOSEN: &str = "let f : Int → Int = choose n in sum (map (λx. f x) three)";
+
+/// `body` is what the arm for a text of up to three octets answers, after it has named a
+/// number that native code has no form for.
+fn choose(body: &str) -> String {
+    format!(
+        "
+fn choose (n : Int) : Int → Int = match leq_int n (3 : Int) {{
+  True ↦ (let w : Int64 = int_to_int64_raw n in {body}); False ↦ λx. x }}"
+    )
+}
+
+/// The arm's function holds the number in a pair of which it reads the other half, or
+/// gives it to a function that names it in a proof only. The choice does not keep it.
+/// That a choice keeps what is read, computed once, is held by
+/// `rt_native_function_built_once`.
+#[test]
+fn a_choice_between_functions_keeps_nothing_that_goes_unread() {
+    let proof = "
+theorem same (p : Int64) : Equal Int64 p p = Refl
+
+fn with_proof (p : Int64) (x : Int) (e : Equal Int64 p p) : Int = x
+
+data Fine : Type where { MkFine : (x : Int) → Equal Int x x → Fine }
+
+fn few (x : Int) (w : Int64) : Int = x
+
+theorem about (x : Int) (w : Int64) : Equal Int (few x w) (few x w) = Refl
+
+fn fine (g : Fine) : Int = match g { MkFine x _ ↦ x }
+
+fn stuck (x : Int) (w : Int64) : Fine = match leq_int x (2 : Int) {
+  True ↦ MkFine x (about x w); False ↦ MkFine (add_int x (1 : Int)) Refl }";
+    let pair = "let p : (_ : Int) × Int64 = (add_int n n, w) in λx. add_int x (p.1)";
+    let further = "match leq_int n (1 : Int) { True ↦ λx. add_int x ((n, w).1); False ↦ λx. add_int x (2 : Int) }";
+    for (before, body, one) in [
+        ("", pair, 12),
+        ("", further, 9),
+        (proof, "λx. with_proof w (add_int x n) (same w)", 9),
+        (proof, "λx. fine (stuck x w)", 7),
+    ] {
+        answers(&format!("{before}{}", choose(body)), CHOSEN, [one, 6]);
+    }
+}
+
+/// The function reads the number, but the loop drops every answer.
+#[test]
+fn a_choice_between_functions_that_goes_unread_is_not_compiled() {
+    let choose = choose("λx. add_int x (int64_to_int w)");
+    let declarations = format!("fn first_of (a : Int) (b : Int) : Int = a\n{choose}");
+    let dropped = "let f : Int → Int = choose n in sum (map (λx. first_of x (f x)) three)";
+    answers(&declarations, dropped, [6, 6]);
+}
+
+/// Native code has no form for `int_to_int64_raw`: a field that is read is refused, and
+/// so is a number that the chosen function reads in a case that no call takes. The other
+/// rows build for the reason they give, not because there is such a form.
+///
+/// Promise class of this row: transition sentinel. It goes when native code has a form
+/// for that primitive.
+#[test]
+fn a_number_without_a_native_form_is_refused_where_it_is_kept() {
+    let untaken = "
+fn choose (n : Int) : Bool → Int → Int = match leq_int n (3 : Int) {
+  True ↦ (let w : Int64 = int_to_int64_raw n in
+    λb. λx. match b { True ↦ add_int x n; False ↦ int64_to_int w });
+  False ↦ λb. λx. x }";
+    let case = "let f : Bool → Int → Int = choose n in sum (map (λx. f True x) three)";
+    let read = format!("{PAIR} add_int (p.1) (add_int (p.1) (int64_to_int (p.2)))");
+    for (declarations, answer) in [("", read.as_str()), (untaken, case)] {
+        let folder = folder();
+        let built = build(folder.path(), &program(declarations, answer));
+        assert_eq!(built.status.code(), Some(1), "{answer}: {built:?}");
+        let refusal = String::from_utf8_lossy(&built.stderr);
+        assert!(refusal.contains("int_to_int64_raw"), "{answer}: {refusal}");
+    }
 }

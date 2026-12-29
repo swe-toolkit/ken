@@ -63,6 +63,14 @@ struct Match {
     arms: Vec<Arm>,
 }
 
+/// What is found on the way through a choice.
+#[derive(Default)]
+struct Gathered {
+    ends: Vec<End>,
+    /// The bindings of the arms around here that cannot fault: level and value.
+    once: Vec<(usize, Term)>,
+}
+
 struct Arm {
     binders: usize,
     kept: Vec<Kept>,
@@ -250,7 +258,7 @@ impl StrictHead<'_> {
     /// leaves `v` as it is: no function can stand in it, or one of its ends is not
     /// known, or the decision could not be bound either.
     pub(super) fn keep_choice(&self, ctx: &mut Scope, v: &Term, ty: &Term) -> Option<KeptChoice> {
-        let families = self.work.choice.filter(|_| self.once)?;
+        let families = self.work.choice.filter(|_| self.once && self.choices)?;
         if !matches!(v, Term::Elim { .. }) {
             return None;
         }
@@ -259,9 +267,10 @@ impl StrictHead<'_> {
             return None;
         }
         let depth = ctx.len();
-        let mut ends = Vec::new();
-        let gathered = self.gather(ctx, v.clone(), ty, depth, &mut ends);
+        let mut found = Gathered::default();
+        let gathered = self.gather(ctx, v.clone(), ty, depth, &mut found);
         ctx.truncate(depth);
+        let ends = found.ends;
         // A match on a type without constructors ends nowhere.
         let choice = gathered.filter(|_| !ends.is_empty())?;
         let decision_ty = families.decision(&ends);
@@ -341,7 +350,7 @@ impl StrictHead<'_> {
         v: Term,
         ty: &Term,
         outer: usize,
-        ends: &mut Vec<End>,
+        found: &mut Gathered,
     ) -> Option<Match> {
         let Term::Elim {
             fam,
@@ -394,14 +403,19 @@ impl StrictHead<'_> {
                 ctx.push(*domain);
                 body = *inner;
             }
+            let (around, start) = (found.once.len(), ctx.len());
             let (mut kept, v) = self.head(ctx, &body);
             let rest = if matches!(v, Term::Elim { .. }) {
-                Rest::Match(self.gather(ctx, v, ty, outer, ends)?)
+                found.add_once(start, &kept);
+                Rest::Match(self.gather(ctx, v, ty, outer, found)?)
             } else {
                 let here = |ctx: &Scope| weaken(ty, (ctx.len() - outer) as i64);
                 let v = self.settle(ctx, &mut kept, v, Some(here(ctx)), faults);
                 let v = self.share_fields(ctx, &mut kept, v, &here(ctx));
                 let v = self.share_given(ctx, &mut kept, v);
+                found.add_once(start, &kept);
+                let v = self.without_unread(ctx, v, &found.once);
+                let ends = &mut found.ends;
                 if ends.len() == MOST_ENDS
                     || computed(self.env, &v)
                     || faults.evaluation_reaches(self.env, ctx.len(), &v)
@@ -411,6 +425,7 @@ impl StrictHead<'_> {
                 ends.push(self.end(ctx, v, outer)?);
                 Rest::End(ends.len() - 1)
             };
+            found.once.truncate(around);
             ctx.truncate(depth);
             arms.push(Arm {
                 binders,
@@ -426,6 +441,32 @@ impl StrictHead<'_> {
             indices,
             scrut: *scrut,
             arms,
+        })
+    }
+
+    /// `v` with the value of each binding of `once` that it mentions, but does not read
+    /// once it is normalized: `(x, c).1` reads no `c`. The choice need not keep that, and
+    /// native code need not have a form for it.
+    fn without_unread(&self, ctx: &Scope, v: Term, once: &[(usize, Term)]) -> Term {
+        let index = |level: usize| ctx.len() - 1 - level;
+        if !once.iter().any(|(at, _)| mentions_any(&v, index(*at), 1)) {
+            return v;
+        }
+        let mut scope = Scope {
+            types: ctx.types.clone(),
+            run: ctx.run.clone(),
+        };
+        let (env, checked, folds) = (self.env, self.checked, &self.work.folds);
+        let memo = &mut ClassifyMemo::asking(ctx.len());
+        let normal = normalize_in(env, checked, &mut scope, &v, folds, self.work, memo);
+        // From the innermost out: the value of one can mention another.
+        once.iter().rev().fold(v, |v, (at, val)| {
+            let i = index(*at);
+            if reads(checked, &normal, i) {
+                return v;
+            }
+            // The variable stays in the scope.
+            subst_var(&shift(&v, 1, i + 1), i, &weaken(val, i as i64 + 1))
         })
     }
 
@@ -622,6 +663,15 @@ impl StrictHead<'_> {
             ty = shift(&codomain, -1, 0);
         }
         Some(whole)
+    }
+}
+
+impl Gathered {
+    /// Add those of `kept` that cannot fault. The first of them stands at level `start`.
+    fn add_once(&mut self, start: usize, kept: &[Kept]) {
+        let once = kept.iter().enumerate().filter(|(_, kept)| kept.only_once);
+        self.once
+            .extend(once.map(|(i, kept)| (start + i, kept.val.clone())));
     }
 }
 
