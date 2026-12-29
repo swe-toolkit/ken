@@ -572,6 +572,10 @@ fn native_build_library(args: &[OsString], mut report: Option<resolution_report:
             for open in &output.open_obligation_reports {
                 eprintln!("{open}");
             }
+            let module = &output.companion.package_identity.components[0];
+            for ty in &output.unnamed_types {
+                eprintln!("note: a program that imports {module} cannot name {ty}");
+            }
             println!("{}", output.archive_path.display());
             println!("{}", output.companion_path.display());
             for path in &output.saved_export_paths {

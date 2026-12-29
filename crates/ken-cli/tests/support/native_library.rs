@@ -320,6 +320,8 @@ pub struct Companion {
     pub exports: Vec<Export>,
     /// The type table: a public name and a symbol.
     pub types: Vec<(String, Vec<u8>)>,
+    /// The field table: a record's symbol and the names of its fields.
+    pub records: Vec<(Vec<u8>, Vec<String>)>,
     pub archive_digest: Vec<u8>,
     pub runtime_support_abi: String,
     pub target_abi: Vec<u8>,
@@ -399,6 +401,13 @@ impl Companion {
             types: (0..reader.number())
                 .map(|_| (reader.text(), reader.symbol()))
                 .collect(),
+            records: (0..reader.number())
+                .map(|_| {
+                    let symbol = reader.symbol();
+                    let fields = (0..reader.number()).map(|_| reader.text());
+                    (symbol, fields.collect())
+                })
+                .collect(),
             archive_digest: reader.raw(32).to_vec(),
             runtime_support_abi: reader.text(),
             target_abi: reader.raw(32).to_vec(),
@@ -426,6 +435,7 @@ impl Companion {
             put(&mut out, name);
             out.extend(symbol);
         }
+        out.extend(self.field_table());
         out.extend(&self.archive_digest);
         put(&mut out, &self.runtime_support_abi);
         out.extend(&self.target_abi);
@@ -435,6 +445,40 @@ impl Companion {
         let hash = Sha256::digest(&out);
         out.extend(hash);
         out
+    }
+
+    fn field_table(&self) -> Vec<u8> {
+        let mut out = (self.records.len() as u64).to_be_bytes().to_vec();
+        for (symbol, fields) in &self.records {
+            out.extend(symbol);
+            out.extend((fields.len() as u64).to_be_bytes());
+            fields.iter().for_each(|field| put(&mut out, field));
+        }
+        out
+    }
+
+    /// Gives each export the native name that section 3 derives from these fields.
+    pub fn derive_native_names(&mut self) {
+        let mut head = Reader(&self.head);
+        (head.text(), head.number(), head.text(), head.text());
+        let provider = head.symbol();
+        let semantic_hash = head.raw(8).to_vec();
+        head.number();
+        let profile = head.text();
+        let field_table = Sha256::digest(self.field_table());
+        for export in &mut self.exports {
+            let mut out = Vec::new();
+            put(&mut out, "KenNativeLibraryExportName");
+            out.extend(2u64.to_be_bytes());
+            put(&mut out, &profile);
+            out.extend(&provider);
+            out.extend(&semantic_hash);
+            out.extend(&export.symbol);
+            out.extend((export.shape.len() as u64 - 1).to_be_bytes());
+            export.shape.iter().for_each(|ty| put(&mut out, ty));
+            out.extend(field_table);
+            export.native_name = format!("ken_lib_v1_{}", hexadecimal(&Sha256::digest(&out)));
+        }
     }
 }
 

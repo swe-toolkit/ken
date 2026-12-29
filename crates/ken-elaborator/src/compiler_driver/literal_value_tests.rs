@@ -6,7 +6,7 @@
 //! LANG-CHECKED-CORE-HASH-COVERS-TEXT-CONSTANTS.md` AC-1; the Architect's ruling
 //! `evt_2qwzxehqfw0tj`.
 
-use super::native_library::native_name;
+use super::native_library::{native_name, records_digest};
 use super::native_program_example_exclusion::on_native_stack;
 use super::*;
 use ken_kernel::Term;
@@ -16,14 +16,14 @@ use crate::saved_export::{read_saved_export, saved_export_digest, write_saved_ex
 
 const F: &str = "pub fn f (n : Int) : Int = n\n";
 
-fn environment(text: &str) -> (ElabEnv, Vec<ElabResult>) {
+pub(super) fn environment(text: &str) -> (ElabEnv, Vec<ElabResult>) {
     let mut env = ElabEnv::new().expect("prelude");
     let results = env.elaborate_file_v1(text).expect(text);
     (env, results)
 }
 
 /// The package of a module, as a library's identity takes it, or as it is compiled.
-fn emitted(
+pub(super) fn emitted(
     (env, results): &(ElabEnv, Vec<ElabResult>),
     native: bool,
 ) -> Result<CheckedCorePackage, CompilerDriverError> {
@@ -54,7 +54,13 @@ fn identities(text: &str) -> (u64, u64, String) {
     };
     let symbol = StableSymbol::declaration("L", &[], "f");
     let hash = plain.core_semantic_hash;
-    let name = native_name(&plain.header.package_identity, hash, &symbol, &shape);
+    let name = native_name(
+        &plain.header.package_identity,
+        hash,
+        &symbol,
+        &shape,
+        &records_digest(&[]),
+    );
     (hash, native.core_semantic_hash, name)
 }
 

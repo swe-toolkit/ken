@@ -329,6 +329,8 @@ struct Companion {
     exports: Vec<Export>,
     /// The public names of section 2.3 with the components of their saved symbols.
     types: Vec<(String, Vec<String>)>,
+    /// The digest of the table as it is encoded.
+    field_table: Vec<u8>,
     archive_digest: Vec<u8>,
 }
 
@@ -369,7 +371,7 @@ impl Companion {
         let mut reader = Reader(fields);
         assert_eq!(
             (reader.text().as_str(), reader.number()),
-            ("KenNativeLibraryCompanion", 3)
+            ("KenNativeLibraryCompanion", 4)
         );
         reader.text();
         assert_eq!(
@@ -404,6 +406,16 @@ impl Companion {
             })
             .collect::<Vec<_>>();
         assert!(types.windows(2).all(|two| two[0].0 < two[1].0));
+        let before = reader.0;
+        let records = (0..reader.number())
+            .map(|_| {
+                let symbol = reader.symbol("decl");
+                (0..reader.number()).for_each(|_| drop(reader.text()));
+                symbol
+            })
+            .collect::<Vec<_>>();
+        assert!(records.windows(2).all(|two| two[0] < two[1]));
+        let field_table = Sha256::digest(&before[..before.len() - reader.0.len()]);
         let archive_digest = reader.raw(32).to_vec();
         let support = reader.text();
         let digest = support.strip_prefix("ken-runtime-support-abi-v0:").unwrap();
@@ -426,6 +438,7 @@ impl Companion {
             semantic_hash,
             exports,
             types,
+            field_table: field_table.to_vec(),
             archive_digest,
         }
     }
@@ -441,7 +454,7 @@ impl Companion {
             .map(|export| {
                 let mut octets = Vec::new();
                 text(&mut octets, "KenNativeLibraryExportName");
-                octets.extend(1u64.to_be_bytes());
+                octets.extend(2u64.to_be_bytes());
                 text(&mut octets, PROFILE);
                 octets.extend(&self.provider);
                 octets.extend(self.semantic_hash.to_be_bytes());
@@ -451,6 +464,7 @@ impl Companion {
                     .shape
                     .iter()
                     .for_each(|scalar| text(&mut octets, scalar));
+                octets.extend(&self.field_table);
                 let digest = Sha256::digest(octets);
                 format!(
                     "ken_lib_v1_{}",

@@ -40,6 +40,8 @@ mod library_import;
 mod library_types;
 #[cfg(test)]
 mod literal_value_tests;
+#[cfg(test)]
+mod field_name_tests;
 mod native_library;
 #[cfg(test)]
 mod px10_plan_census_tests;
@@ -51,7 +53,7 @@ pub use library_import::{
 };
 pub use native_library::{
     build_native_library, elaborate_library_sources, NativeLibraryBuildOutput,
-    NativeLibraryCompanion, NativeLibraryExport,
+    NativeLibraryCompanion, NativeLibraryExport, UnnamedReason, UnnamedType,
 };
 
 const PRODUCER: &str = "ken-elaborator:compiler-driver:nc10";
@@ -4946,6 +4948,12 @@ fn emit_package_with_libraries(
         canonical_checked_native_trusted_base_v1_bytes(&native_trusted_base),
     );
 
+    // A record and a class are chains of pairs, and the names of their fields stand in no
+    // term. Without this entry two packages that differ in them alone have one hash.
+    if let Some(names) = canonical_checked_field_names_v1_bytes(env, admitted, &symbols) {
+        semantic.metadata.insert(checked_field_names_v1_key(), names);
+    }
+
     add_data_metadata(env, &symbols, example_ids, &mut semantic);
     add_admitted_recursion_metadata(
         &manifest.package_name,
@@ -5708,6 +5716,51 @@ pub fn checked_runtime_symbols_v1_key() -> StableSymbol {
     StableSymbol::new(
         SymbolNamespace::Declaration,
         [CHECKED_RUNTIME_SYMBOLS_V1_KEY.to_string()],
+    )
+}
+
+/// Canonical, versioned bytes for the field names, in their order, of each record and
+/// class among `admitted`. By the names of these, so the order of the declarations is no
+/// part of it. `None` without a record or a class: such a package has no entry.
+fn canonical_checked_field_names_v1_bytes(
+    env: &ElabEnv,
+    admitted: &[GlobalId],
+    symbols: &BTreeMap<GlobalId, StableSymbol>,
+) -> Option<Vec<u8>> {
+    let owners = admitted.iter().filter_map(|id| {
+        let fields = env.class_env.projection_by_type_id(*id)?.field_names;
+        let kind = match env.class_env.class_by_id(*id) {
+            Some(_) => "class",
+            None => "record",
+        };
+        Some((symbols[id].to_string(), (kind, fields)))
+    });
+    let owners = owners.collect::<BTreeMap<_, _>>();
+    if owners.is_empty() {
+        return None;
+    }
+    let mut out = b"CheckedFieldNamesV1\0".to_vec();
+    let text = |out: &mut Vec<u8>, text: &str| {
+        out.extend_from_slice(&(text.len() as u64).to_le_bytes());
+        out.extend_from_slice(text.as_bytes());
+    };
+    out.extend_from_slice(&(owners.len() as u64).to_le_bytes());
+    for (symbol, (kind, fields)) in owners {
+        text(&mut out, &symbol);
+        text(&mut out, kind);
+        out.extend_from_slice(&(fields.len() as u64).to_le_bytes());
+        fields.iter().for_each(|field| text(&mut out, field));
+    }
+    Some(out)
+}
+
+/// The semantic-metadata key that the field names are stored under.
+pub const CHECKED_FIELD_NAMES_V1_KEY: &str = "checked-field-names-v1";
+
+pub fn checked_field_names_v1_key() -> StableSymbol {
+    StableSymbol::new(
+        SymbolNamespace::Declaration,
+        [CHECKED_FIELD_NAMES_V1_KEY.to_string()],
     )
 }
 

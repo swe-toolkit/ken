@@ -424,6 +424,8 @@ fn every_kind_of_declaration_loads_as_from_source() {
         same,
         [
             "boundary",
+            // A module that imports a library is not saved.
+            "constructors of libraries",
             "literate sources",
             "package homes",
             "prelude",
@@ -1139,8 +1141,11 @@ fn a_module_that_imports_a_library_is_not_saved() {
             let ty = Term::pi(int.clone(), int.clone());
             let step = declare_def(&mut elab.env, Vec::new(), ty, Term::lam(int, Term::var(0)));
             let step = step.expect("the identity");
-            let exports = [("step".to_string(), step, crate::ast::Fixity::DEFAULT)];
-            crate::modules::install_library_unit(elab, "Library", &exports, &[], Vec::new())?;
+            let unit = crate::modules::LibraryUnit {
+                exports: vec![("step".to_string(), step, crate::ast::Fixity::DEFAULT)],
+                ..Default::default()
+            };
+            crate::modules::install_library_unit(elab, "Library", unit)?;
             elab.elaborate_isolated_file_strict_v1(&roots, program)
         });
         run.expect("the prelude")
