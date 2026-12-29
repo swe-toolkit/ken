@@ -507,3 +507,134 @@ impl Definitions {
             .fold(Term::const_(id, Vec::new()), Term::app))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Child<'c> = &'c mut dyn FnMut() -> Box<Term>;
+
+    /// Each form of term that has parts, with the number of its parts here.
+    const FORMS: [(usize, fn(Child<'_>) -> Term); 20] = [
+        (2, |t| Term::Lam(t(), t())),
+        (2, |t| Term::Pi(t(), t())),
+        (2, |t| Term::Sigma(t(), t())),
+        (3, |t| Term::Let {
+            ty: t(),
+            val: t(),
+            body: t(),
+        }),
+        (2, |t| Term::App(t(), t())),
+        (2, |t| Term::Pair(t(), t())),
+        (1, |t| Term::Proj1(t())),
+        (1, |t| Term::Proj2(t())),
+        (2, |t| Term::Ascript(t(), t())),
+        (3, |t| Term::Eq(t(), t(), t())),
+        (1, |t| Term::Refl(t())),
+        (4, |t| Term::Cast(t(), t(), t(), t())),
+        (3, |t| Term::J(t(), t(), t())),
+        (3, |t| Term::Quot(t(), t(), t())),
+        (1, |t| Term::QuotClass(t())),
+        (4, |t| Term::QuotElim {
+            motive: t(),
+            method: t(),
+            respect: t(),
+            scrut: t(),
+        }),
+        (1, |t| Term::Trunc(t())),
+        (1, |t| Term::TruncProj(t())),
+        (2, |t| Term::Absurd(t(), t())),
+        (8, |t| Term::Elim {
+            fam: GlobalId(1),
+            level_args: Vec::new(),
+            params: vec![*t(), *t()],
+            motive: t(),
+            methods: vec![*t(), *t()],
+            indices: vec![*t(), *t()],
+            scrut: t(),
+        }),
+    ];
+
+    /// Whether the form has parts, and so stands in [`FORMS`]. A new form has to be added
+    /// here, or this does not compile.
+    fn has_parts(t: &Term) -> bool {
+        match t {
+            Term::Type(_)
+            | Term::Omega(_)
+            | Term::Var(_)
+            | Term::Const { .. }
+            | Term::IntLit(_)
+            | Term::IndFormer { .. }
+            | Term::Constructor { .. } => false,
+            Term::Lam(..)
+            | Term::Pi(..)
+            | Term::Sigma(..)
+            | Term::Let { .. }
+            | Term::App(..)
+            | Term::Pair(..)
+            | Term::Proj1(_)
+            | Term::Proj2(_)
+            | Term::Ascript(..)
+            | Term::Eq(..)
+            | Term::Refl(_)
+            | Term::Cast(..)
+            | Term::J(..)
+            | Term::Quot(..)
+            | Term::QuotClass(_)
+            | Term::QuotElim { .. }
+            | Term::Trunc(_)
+            | Term::TruncProj(_)
+            | Term::Absurd(..)
+            | Term::Elim { .. } => true,
+        }
+    }
+
+    /// Each form with `inner` in each one of its places, and no variable beside it.
+    fn around(inner: &Term) -> Vec<Term> {
+        let mut terms = Vec::new();
+        for (parts, form) in FORMS {
+            for place in 0..parts {
+                let mut next = 0..;
+                terms.push(form(&mut || {
+                    let here = next.next() == Some(place);
+                    let closed = || Term::indformer(GlobalId(3), Vec::new());
+                    Box::new(if here { inner.clone() } else { closed() })
+                }));
+            }
+        }
+        terms
+    }
+
+    /// A variable that is missed among those that a function reads leaves the definition
+    /// open, and one too many gives it an argument that nothing binds.
+    ///
+    /// SOURCE: `spec/10-kernel/11-syntax.md`, which terms bind a variable, as the kernel's
+    /// `shift` has it. MEASURED: the variables that `free_variables` finds are those by
+    /// which `shift` from there and from the next one differ, for a variable in each place
+    /// of each form, alone and in each place of each form again. CLAIMED: it goes under the
+    /// binders that the kernel has, and under no other. THE GAP: three forms in one
+    /// another. Promise class: durable invariant.
+    #[test]
+    fn the_variables_that_a_function_reads_are_those_that_the_kernel_shifts() {
+        let forms = around(&Term::var(0)).into_iter();
+        let with_parts = forms.map(|term| std::mem::discriminant(&term));
+        let with_parts = with_parts.collect::<std::collections::HashSet<_>>();
+        assert_eq!(with_parts.len(), FORMS.len());
+        assert!(around(&Term::var(0)).iter().all(has_parts));
+
+        let mut compared = 0;
+        for variable in 0..4 {
+            let once = around(&Term::var(variable));
+            let twice = once.iter().flat_map(around);
+            for term in once.iter().cloned().chain(twice) {
+                let mut found = BTreeSet::new();
+                free_variables(&term, 0, &mut found);
+                let moves = |i: &usize| shift(&term, 1, *i) != shift(&term, 1, *i + 1);
+                let by_shift = (0..6).filter(moves).collect::<BTreeSet<_>>();
+                assert_eq!(found, by_shift, "{term:?}");
+                compared += usize::from(!found.is_empty());
+            }
+        }
+        assert!(compared > 0, "a variable is free somewhere");
+    }
+}
