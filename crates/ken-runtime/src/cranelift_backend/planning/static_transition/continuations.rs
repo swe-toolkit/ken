@@ -3358,7 +3358,8 @@ enum ProducerLocalKind {
     /// carrier seed, and referent lifetime.
     CallResult,
     /// A Let-bound join whose every result path is admitted: at least one
-    /// producer leaf, or all data that is not one closed source.
+    /// producer leaf, or all data that is not one closed source, or one that the
+    /// scope holds already.
     JoinedProducerResult,
 }
 
@@ -3775,13 +3776,16 @@ fn let_body_environment(
         && match joined_result_paths(plan, bound, env)? {
             Some(true) => true,
             // An admissible all-data join is the same Let-bound runtime value at
-            // the same locator as a mixed join. Mint unless the value already has
-            // one closed source, which is preserved. Arms that return different
-            // variables give several, and none of them is the value.
-            Some(false) => !matches!(
-                &value,
-                ContinuationValueSourceAuthority::Closed(sources) if sources.len() == 1
-            ),
+            // the same locator as a mixed join. It keeps its source if it has
+            // exactly one, except where the scope holds that source already: a
+            // frame has one member for each coordinate, so the second name gets
+            // a slot of its own. Arms that return different variables give
+            // several sources, and none of them is the value.
+            Some(false) => env.contains(&value)
+                || !matches!(
+                    &value,
+                    ContinuationValueSourceAuthority::Closed(sources) if sources.len() == 1
+                ),
             None => false,
         }
     {
@@ -10171,6 +10175,71 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         validate_continuation_source_slot(&plan, source).expect("the exact join source validates");
     }
 
+    /// Durable invariant (Architect `evt_3tharaspqqq1`). MEASURED: the sources in the
+    /// scope of a let-bound match whose arms return one variable. CLAIMED: a scope holds
+    /// a coordinate once: if the variable is in the scope, the bound value has a slot of
+    /// its own, and if it stands only inside the match, its source is kept. THE GAP: how
+    /// a frame reads the two slots, which the rows of
+    /// `cat_rt_native_bind_around_a_performed_bind` show.
+    #[test]
+    fn bracket_let_join_of_one_variable_has_its_own_slot_beside_it() {
+        let [first, second, holder] =
+            ["First", "Second", "Holder"].map(|name| format!("ctor:fixture::Data::{name}"));
+        let construct = |constructor: &String, args| RuntimeExpr::Construct {
+            constructor: constructor.clone(),
+            args,
+        };
+        let of_match = |scrutinee, cases| RuntimeExpr::Match {
+            scrutinee: Box::new(scrutinee),
+            cases,
+            default: trap("one variable join default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+        };
+        let case = |constructor: &String, binders, body| RuntimeMatchCase {
+            constructor: constructor.clone(),
+            binders,
+            body,
+        };
+        let bound = |value| RuntimeExpr::Let {
+            value: Box::new(value),
+            body: Box::new(RuntimeExpr::Var(0)),
+        };
+
+        let choice = of_match(
+            construct(&first, Vec::new()),
+            vec![
+                case(&first, 0, RuntimeExpr::Var(0)),
+                case(&second, 0, RuntimeExpr::Var(0)),
+            ],
+        );
+        let held = of_match(
+            construct(&holder, vec![unit()]),
+            vec![case(&holder, 1, bound(choice))],
+        );
+        let plan = plan_static_transition_graph(&held, &BTreeMap::new()).expect("it plans");
+        let child = |origin, position| plan.semantic.child_origin(origin, position).unwrap();
+        let binding = child(plan.root_occurrence.unwrap(), 1);
+        let body = child(binding, 1);
+        let reached = contsrc_d2_reached_environment(&plan, body);
+        let (source, own, locator) = contsrc_d2_local(&reached[0]);
+        assert_eq!(own.binding_origin, child(binding, 0));
+        assert_eq!((locator.environment_origin, locator.environment_index), (body, 0));
+        validate_continuation_source_slot(&plan, source).expect("the slot validates");
+        let (_, field, _) = contsrc_d2_local(&reached[1]);
+        assert_eq!(field.binding_origin, binding);
+
+        let field_of = bound(of_match(
+            construct(&holder, vec![unit()]),
+            vec![case(&holder, 1, RuntimeExpr::Var(0))],
+        ));
+        let plan = plan_static_transition_graph(&field_of, &BTreeMap::new()).expect("it plans");
+        let child = |origin, position| plan.semantic.child_origin(origin, position).unwrap();
+        let root = plan.root_occurrence.unwrap();
+        let reached = contsrc_d2_reached_environment(&plan, child(root, 1));
+        let (_, kept, _) = contsrc_d2_local(&reached[0]);
+        assert_eq!(kept.binding_origin, child(child(root, 0), 1));
+    }
+
     /// The non-selected case still participates in the authority check: one
     /// inadmissible result path must prevent minting a source for the join.
     #[test]
@@ -11475,8 +11544,9 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
     /// opaque value is a constructor that holds a function; a constructor of
     /// data at the same ordinal is admitted, with all three inputs. So are an
     /// `if` between two variables, a field read of a variable, and an `if` with
-    /// such a read in one arm; their input is the `let` itself. An `if` with the
-    /// same variable in both arms keeps the source of that variable.
+    /// such a read in one arm; their input is the `let` itself. So is that of an
+    /// `if` with the same variable in both arms, since the variable is an input
+    /// too, and no two inputs have one source.
     ///
     /// CLAIMED: D1 refuses open and ambiguous source provenance at the
     /// candidate boundary; it neither invents a descriptor slot nor rejects
@@ -11567,6 +11637,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         };
         for tail in [
             choose(RuntimeExpr::Var(0), RuntimeExpr::Var(1)),
+            choose(RuntimeExpr::Var(0), RuntimeExpr::Var(0)),
             choose(field(RuntimeExpr::Var(0)), RuntimeExpr::Var(1)),
             field(RuntimeExpr::Var(0)),
         ] {
@@ -11581,11 +11652,6 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         }
         // A field of a value that has no source has none either.
         assert!(planned(field(contspec_open_tail())).continuation_specializations.is_empty());
-        let same = inputs(&planned(choose(RuntimeExpr::Var(0), RuntimeExpr::Var(0))));
-        assert_eq!(
-            same[2].coordinate, same[0].coordinate,
-            "a choice of one variable keeps the source of that variable",
-        );
 
         let ambiguous = Box::leak(Box::new(contspec_required_tail_fixture(
             contspec_two_source_tail(),
