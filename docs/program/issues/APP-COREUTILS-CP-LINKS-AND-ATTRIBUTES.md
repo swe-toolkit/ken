@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-LINKS-AND-ATTRIBUTES
 title: "cp for parity, part 1: copy links as links, make links in the place of copies, and keep modes and times (-a, -d, -p, -P, -L, -H, -l, -s, --preserve)"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2

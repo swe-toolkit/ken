@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-READ-RANGE-SPENT-CONTINUATION-ARGUMENT]
-blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
+blocks: [LANG-NATIVE-RECURSIVE-FUNCTION-PASSED-BY-NAME, LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
 origin: "Native build of datagram_probe, a Linux ABI exit program, on f5609ac66 (language-implementer evt_78x9w9pctc4r7). Steward reduction, 2026-12-22. L1b (operator 2026-11-27)."
 ---

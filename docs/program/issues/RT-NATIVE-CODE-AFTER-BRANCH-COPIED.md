@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CODE-AFTER-BRANCH-COPIED
 title: "The code after a bracket whose body performs a step is compiled once for each way the bracket can end, so brackets one after another multiply the size of a native program. Compile it once"
-status: active
+status: merged
 owner: runtime
 size: L
 tier: T1

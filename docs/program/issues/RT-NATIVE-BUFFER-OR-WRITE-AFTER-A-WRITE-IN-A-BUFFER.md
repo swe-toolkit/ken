@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BUFFER-OR-WRITE-AFTER-A-WRITE-IN-A-BUFFER
 title: "A program that writes a line inside a buffer, then opens a second buffer or writes another line, is refused natively: plain Match branches declare different recursive body units"
-status: ready
+status: active
 owner: verify
 size: S
 tier: T1

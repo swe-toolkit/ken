@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [APP-KV-SERVICE-DURABLE]
-blocks: []
+blocks: [APP-KV-SERVICE-STARTS-FROM-A-LONG-LOG]
 github: null
 origin: "docs/program/06-catalog-campaign.md, the roadmap's row 'balanced ordered map'; operator 2026-12-06 (practical catalog). Steward-framed 2026-12-28. L3."
 ---
@@ -37,18 +37,20 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** First a measurement in both lanes: the start of
-  `kv_service` with a log of 1,000, 4,000 and 16,000 different keys. Then the form: a
-  new package or the present one grown and opened, the kind of balance, whether the
-  ordering evidence is a class or a parameter, and which laws of `Map` carry over by
-  a proved relation instead of a second proof.
-- **AC-1.** Laws, proved, without `Axiom`: a look-up after an insert gives the new
-  value at that key and the old answer at every other; the same after a removal; the
-  listing is in order and has each key once; the depth is bounded by the logarithm of
-  the size.
+- **AC-0, ruled** (`evt_7f4dbgn9657ev`): a new package,
+  `Data.Collections.OrderedTable`, balanced by height with a mark at each node. Its
+  type names its comparator and carries the evidence, so no law has a premise on the
+  table. Public: `empty`, `insert`, `lookup`, `delete`, `to_list`, `size`, `depth`.
+- **AC-1.** Seven laws, proved, without `Axiom`: `lookup` after `insert` and after
+  `delete`, at that key and at every other; `to_list` is strictly ascending; `lookup`
+  is the look-up in `to_list`; `2^(half (depth t)) <= size t + 1`.
+- **AC-1a.** A replay of 1,000 records with ascending keys gives a store with `depth`
+  of at most 19.
 - **AC-2.** `kv_service` keeps its table in the package. Its guarantees G1 to G4 and
   its proofs stand, and the page no longer names the walk as a limit.
-- **AC-3.** The measurement of AC-0 again, before and after, in the handoff.
+- **AC-3.** The replay of a log cut at 250, 500 and 1,000 keys, before and after, in
+  the handoff. `kv_service` itself does not reach its start from a log of 1,000
+  records, for other reasons: `APP-KV-SERVICE-STARTS-FROM-A-LONG-LOG`.
 - **AC-4.** Mutations, each red: a rotation that loses a subtree; a removal that
   leaves the key; the balance step left out (the depth law turns red). CI is green.
 
