@@ -18,7 +18,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 const KEN: &str = env!("CARGO_BIN_EXE_ken");
-const PROFILE: &str = include_str!("fixtures/rt_native_result_join_phase/profile.json");
+/// The native program has room for a list of 65,536 groups.
+const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":1048576,"words":8388608,"data_bytes":67108864,"native_int_limbs":1048576},"persistent":{"nodes":1048576,"words":8388608,"data_bytes":67108864,"native_int_limbs":1048576}}"#;
 
 /// The deadlines in seconds. `timeout` ends a run that waits for ever.
 const BUILD_DEADLINE: u64 = 600;
@@ -244,6 +245,10 @@ static const struct account users[] = {
     {"many", "many", 22, 9, 100, 0},
     {"", "", 23, 9, 100, 0},
     {"last", "last", 4294967295u, 4294967295u, 100, 0},
+    {"open", "open", 17, 9, 100, 0},
+    {"new", "new", 30, 100, 100, 0},
+    {"member", "member", 31, 9, 100, 0},
+    {"full", "full", 32, 9, 100, 0},
     {0}};
 static const struct account groups[] = {
     {"wheel", "wheel", 0, 0, 100, 0},
@@ -256,11 +261,16 @@ static const struct account groups[] = {
     {"outside", 0, 14, 0, 100, 0},
     {"other", "other", 15, 0, 100, 0},
     {"last", "last", 4294967295u, 0, 100, 0},
+    {"open", "open", 17, 0, 100, 0},
+    {"new", "new", 30, 0, 100, 0},
+    {"most", "most", 10, 0, 16 << 20, 0},
     {0}};
 
 static char elsewhere[] = "elsewhere";
 
-/* `*found` is null for an account that is not there. */
+/* `new` differs at every call, `outside` has its name in no buffer, that of `open`
+   has no end there, and `other` has another number than the one asked for.
+   `*found` is null for an account that is not there. */
 static int find(const struct account *all, const char *name, unsigned number, char *buffer,
                 size_t length, const struct account **found, char **text) {
   *found = 0;
@@ -270,6 +280,7 @@ static int find(const struct account *all, const char *name, unsigned number, ch
     if (one->room > length) return ERANGE;
     *text = elsewhere;
     if (one->name) *text = strcpy(buffer + one->room - strlen(one->name) - 1, one->name);
+    if (one->number == 17) *text = memset(buffer, 'x', length);
     *found = one;
     return 0;
   }
@@ -285,7 +296,8 @@ static int user(const char *name, unsigned number, struct passwd *record, char *
   if (!found) return status;
   record->pw_name = text;
   record->pw_uid = found->number + (found->number == 15);
-  record->pw_gid = found->group;
+  static unsigned turn;
+  record->pw_gid = found->group + (found->number == 30 ? turn++ : 0);
   *result = record;
   return 0;
 }
@@ -306,6 +318,14 @@ static int group(const char *name, unsigned number, struct group *record, char *
   if (!found) return status;
   record->gr_name = text;
   record->gr_gid = found->number + (found->number == 15);
+  static unsigned turn;
+  if (found->number == 30) {
+    strcpy(buffer, "new0");
+    buffer[3] += turn;
+    record->gr_name = buffer;
+    if (name) record->gr_gid += turn;
+    turn++;
+  }
   *result = record;
   return 0;
 }
@@ -320,10 +340,17 @@ int getgrnam_r(const char *n, struct group *r, char *b, size_t l, struct group *
 /* As the C library: the given group first, and that one alone for a user who is in
    no list, also when the lists cannot be read. */
 int getgrouplist(const char *name, gid_t own, gid_t *list, int *count) {
-  int room = *count, all = !strcmp(name, "ann") ? 100 : !strcmp(name, "many") ? 65537 : 1;
+  static unsigned turn;
+  int room = *count, all = 1;
+  if (!strcmp(name, "ann")) all = 100;
+  if (!strcmp(name, "member")) all = 2;
+  if (!strcmp(name, "full")) all = 65536;
+  if (!strcmp(name, "many")) all = 65537;
   note("l");
   for (int i = 0; i < all && i < room; i++) list[i] = i ? 1100 - i : own;
+  if (all == 2) list[1] = 200 + turn++;
   if (all > 2 && room > 1) list[1] = own;
+  if (all == 65536 && room == all) list[all - 1] = 7;
   *count = all;
   return all > room ? -1 : all;
 }
@@ -382,17 +409,47 @@ fn a_record_arrives_as_the_database_has_it() {
             row("group-name", b"\xfe\xff", b"group \xfe\xff 8"),
             row("user-number", "10", "user most 10 9"),
             row("group-name", "Staff", "group staff 9"),
+            row("group-number", "10", "group most 10"),
         ],
         // The buffer starts at 1 KiB and doubles: four calls for 5,000 octets,
-        // eleven for 1 MiB and thirteen for 3 MiB.
-        &["UGuuuUG", "UUUU", "uuuu", "GGGG", "gggg", &"U".repeat(11), &"g".repeat(13)].concat(),
+        // eleven for 1 MiB, thirteen for 3 MiB and fifteen for 16 MiB.
+        &[
+            "UGuuuUGUUUUuuuuGGGGgggg",
+            &"U".repeat(11),
+            &"g".repeat(13),
+            &"G".repeat(15),
+        ]
+        .concat(),
+    );
+}
+
+/// Durable invariant (spec 38 §1.17). MEASURED: each of the five questions asked
+/// twice in one process, with a database whose answer changes from one call to the
+/// next. CLAIMED: the second answer is the new one, for nothing is kept. THE GAP: what
+/// the C library itself keeps is its own matter.
+#[test]
+fn a_question_asked_again_gets_the_new_answer() {
+    Database::new().answers(
+        &[
+            row("user-number", "30", "user new 30 100"),
+            row("user-number", "30", "user new 30 101"),
+            row("user-name", "new", "user new 30 102"),
+            row("user-name", "new", "user new 30 103"),
+            row("group-number", "30", "group new0 30"),
+            row("group-number", "30", "group new1 30"),
+            row("group-name", "new", "group new2 32"),
+            row("group-name", "new", "group new3 33"),
+            row("groups", "member", "groups 9 200"),
+            row("groups", "member", "groups 9 201"),
+        ],
+        "UUuuGGgguGluGl",
     );
 }
 
 /// Durable invariant (spec 38 §1.17). MEASURED: stated failures of the database for
 /// a user and a group by number and by name, records over the limits, and records
-/// that point outside the buffer or have another number; beside them accounts that
-/// nobody has. CLAIMED: a failure is the system's error and never `None`, and a
+/// that point outside the buffer, have no end there or have another number; beside
+/// them accounts that nobody has. CLAIMED: a failure is the system's error and never `None`, and a
 /// missing account is `None` and never an error. THE GAP: which failures the C
 /// library reports is its own matter (spec 38).
 #[test]
@@ -405,6 +462,8 @@ fn a_failure_is_an_error_and_a_missing_account_is_not() {
             row(by_name, "gone", "error NotFound"),
             row(by_number, "14", "error Unsupported"),
             row(by_name, "outside", "error Unsupported"),
+            row(by_number, "17", "error Unsupported"),
+            row(by_name, "open", "error Unsupported"),
             row(by_number, "15", "error Unsupported"),
             row(by_number, "16", "none"),
             row(by_name, "nobody", "none"),
@@ -414,7 +473,7 @@ fn a_failure_is_an_error_and_a_missing_account_is_not() {
     let mut rows = failures("user-number", "user-name").to_vec();
     rows.extend(failures("group-number", "group-name"));
     // Eleven buffers up to 1 MiB for a user, fifteen up to 16 MiB for a group.
-    let calls = ["UuUuUuUUu", &"U".repeat(11), "GgGgGgGGg", &"G".repeat(15)].concat();
+    let calls = ["UuUuUuUuUUu", &"U".repeat(11), "GgGgGgGgGGg", &"G".repeat(15)].concat();
     Database::new().answers(&rows, &calls);
 }
 
@@ -442,8 +501,8 @@ fn what_no_account_can_have_is_no_account_and_no_question() {
 
 /// Durable invariant (spec 38 §1.17). MEASURED: the groups of a user whom the
 /// database spells in another way than asked and who has a hundred, more than the
-/// first list holds; of one whose own group has no record; of one with more groups
-/// than the limit; of one whose groups cannot be read, where `getgrouplist` calls
+/// first list holds; of one whose own group has no record; of one with as many groups
+/// as the limit and of one with one more; of one whose groups cannot be read, where `getgrouplist` calls
 /// the user's own group alone a success; and of nobody. CLAIMED: a list is whole, in
 /// the order of the system, with the user's own group; and groups that cannot be
 /// read are an error. THE GAP: a source that fails between the two calls is not
@@ -455,11 +514,12 @@ fn the_groups_of_a_user_are_whole_or_an_error() {
         &[
             row("groups", "Ann", groups_line(&ann)),
             row("groups", "cyd", "groups 99"),
+            row("count", "full", "count 65536 7"),
             row("groups", "many", "error Other 34"),
             row("groups", "bob", "error Other 5"),
             row("groups", "gone", "error NotFound"),
             row("groups", "nobody", "none"),
         ],
-        "uGlluGluGlluGuu",
+        "uGlluGluGlluGlluGuu",
     );
 }
