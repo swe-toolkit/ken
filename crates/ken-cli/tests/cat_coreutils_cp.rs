@@ -110,7 +110,7 @@ const LINKS: [(&str, &str); 16] = [
     ("loop", "loop"),
     ("r", "lr"),
     ("../a", "k/l"),
-    ("/dev/null", "away"),
+    ("../else/f", "away"),
     ("../d", "g/d"),
     ("o", "lo"),
     ("y/i", "li"),
@@ -203,7 +203,9 @@ enum Stdout {
 }
 
 /// One run in a folder of its own: its arguments, mask and environment, and what
-/// it must print, return and change.
+/// it must print, return and change. An `@` stands for the path of a second folder of the
+/// test, which holds a file `f` and which no run may change.
+#[derive(Clone)]
 struct Row {
     args: Vec<String>,
     mask: libc::mode_t,
@@ -219,6 +221,17 @@ struct Row {
     stdout: Vec<String>,
     stderr: Vec<String>,
     changes: Vec<String>,
+}
+
+impl Row {
+    fn placed(&self, other: &Path) -> Row {
+        let place = |text: &String| text.replace('@', other.to_str().unwrap());
+        Row {
+            args: self.args.iter().map(place).collect(),
+            stderr: self.stderr.iter().map(place).collect(),
+            ..self.clone()
+        }
+    }
 }
 
 fn sorted<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<String> {
@@ -365,13 +378,19 @@ fn differing_rows(name: &str, rows: &[Row], program: Program) -> Vec<String> {
     let mut longest = Duration::ZERO;
     for row in rows {
         let begun = Instant::now();
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let place = tempfile::tempdir_in("/tmp").unwrap();
+        let (dir, other) = (place.path().join("w"), place.path().join("else"));
         let out = tempfile::tempdir_in("/tmp").unwrap();
-        fill(dir.path());
-        let before = left(dir.path());
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("f"), "E\n").unwrap();
+        let other_before = left(&other);
+        std::fs::create_dir(&dir).unwrap();
+        fill(&dir);
+        let row = &row.placed(&other);
+        let before = left(&dir);
         let lease = row
             .b_is_leased
-            .then(|| open_refusals::lease(&dir.path().join("b")));
+            .then(|| open_refusals::lease(&dir.join("b")));
         let at = |name: &str| out.path().join(name);
         // The child may not be able to create its answer.
         for name in ["code", "error"] {
@@ -400,7 +419,7 @@ fn differing_rows(name: &str, rows: &[Row], program: Program) -> Vec<String> {
         assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
         if child == 0 {
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_row(program, row, dir.path(), streams)
+                run_row(program, row, &dir, streams)
             }));
             let (name, text) = match ran {
                 Ok(Ok(code)) => ("code", code.to_string()),
@@ -439,11 +458,16 @@ fn differing_rows(name: &str, rows: &[Row], program: Program) -> Vec<String> {
         if row.stdout_is == Stdout::Kept {
             compare("stdout", sorted(read("stdout").lines()), &row.stdout);
         }
-        compare("changes", changes(&before, &left(dir.path())), &row.changes);
+        compare("changes", changes(&before, &left(&dir)), &row.changes);
+        compare(
+            "outside",
+            changes(&other_before, &left(&other)),
+            &Vec::new(),
+        );
         if !wrong.is_empty() {
             failures.push(format!("{args:?} {:o}\n  {}", row.mask, wrong.join("\n  ")));
         }
-        open_up(dir.path());
+        open_up(&dir);
     }
     eprintln!(
         "{name}: {} rows: {:?}, the longest {longest:?} (watchdog {ROW:?})",
@@ -2315,8 +2339,8 @@ fn each_divergence_is_as_stated() {
         of("-r c c/in/n", &[&inside("c", "c/in/n")], &[]),
         of("-r y g/c/up/n", &[&inside("y", "g/c/up/n")], &[]),
         // GNU follows them.
-        of("/dev/null n", &[&denied("/dev/null")], &[]),
-        of("a /n", &["cannot stat '/n': Capability denied"], &[]),
+        of("@/f n", &[&denied("@/f")], &[]),
+        of("a @/n", &[&denied("@/n")], &[]),
         of("d/../a n", &[&denied("d/../a")], &[]),
         of("away n", &[&denied("away")], &[]),
         of("a away", &[&denied("away")], &[]),
