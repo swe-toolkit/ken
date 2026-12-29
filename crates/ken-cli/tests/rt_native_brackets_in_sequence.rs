@@ -1,15 +1,18 @@
 //! RT-NATIVE-BRACKETS-IN-SEQUENCE-GROWTH: native lowering compiles the code
 //! after a resource bracket once, for both results of its acquire.
+//! RT-NATIVE-CODE-AFTER-BRANCH-COPIED: also when the bracket's body performs a
+//! step, so that the bracket settles in another function.
 //!
 //! **MEASURED:** object sizes of programs that differ only in how many brackets
 //! they open one after another; exit status, stdout and stderr of both lanes;
-//! and, for one program, both ordered host-effect traces. **CLAIMED:** each
+//! and, for some programs, both ordered host-effect traces. **CLAIMED:** each
 //! further bracket costs about what the last one did, and a bracket's outcome
-//! still selects what runs after it, after its release. **GAP:** brackets whose
-//! body branches at run time still copy the code after them, and each step
-//! still grows by the transfer of one more captured value (about 48 KB). The
-//! unit row `a_region_without_a_row_does_not_join_at_its_acquire` pins the
-//! condition that no program here reaches.
+//! still selects what runs after it, once and after its release. **GAP:** where
+//! no body performs a step, each further bracket still costs a little more than
+//! the last, for the transfer of one more captured value. Two conditions that no
+//! program here reaches are pinned by unit rows:
+//! `a_region_without_a_row_does_not_join_at_its_acquire` and
+//! `an_arm_stops_before_its_bind_and_proves_a_direct_answer`.
 //!
 //! **Promise class:** durable invariants. Each output and exit status is a
 //! normative compatibility vector, read off the program.
@@ -113,6 +116,50 @@ proc branches (_input : ProcessInput) : HostIO AFull Body visits [FS, Console] =
     (host_console AFull Bool (is_terminal ConsoleStream.Stdin))
     (λterminal. match terminal { True ↦ says; False ↦ gives (10 : Int) })
 
+proc asks : HostIO AFull Bool visits [FS, Console] =
+  host_console AFull Bool (is_terminal ConsoleStream.Stdin)
+
+proc steps : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Bool Body asks (λ_. gives (10 : Int))
+
+proc steps_twice : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Unit Body (say "first\n") (λ_. says)
+
+proc picks : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Bool Body asks
+    (λterminal. match terminal { True ↦ steps_twice; False ↦ counts three })
+
+proc fails_late : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Bool Body asks
+    (λterminal.
+      match terminal {
+        True ↦ fails;
+        False ↦ host_bind AFull Unit Body (say "late\n") (λ_. fails)
+      })
+
+proc opens : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Out Body (withBuffer AFull Int Int (8 : Int) (λ_. picks))
+    (λinner. host_bind AFull Unit Body (say (word inner)) (λ_. gives (num inner)))
+
+proc answers_bool : HostIO AFull Bool visits [FS, Console] =
+  host_bind AFull Out Bool (withBuffer AFull Int Int (8 : Int) (λ_. picks))
+    (λoutcome. host_pure AFull Bool (eq_int (num outcome) (10 : Int)))
+
+proc answers_exit : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Out ExitCode (withBuffer AFull Int Int (8 : Int) (λ_. picks))
+    (λoutcome. host_pure AFull ExitCode (code (num outcome)))
+
+proc answers_unit : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull Out Unit (withBuffer AFull Int Int (8 : Int) (λ_. picks)) (λoutcome. say (word outcome))
+
+proc rounds_with_steps (turns : Nat) (total : Int) : HostIO AFull Int visits [FS, Console] =
+  match turns {
+    Zero ↦ host_pure AFull Int total;
+    Suc rest ↦
+      host_bind AFull Out Int (withBuffer AFull Int Int (8 : Int) (λ_. picks))
+        (λoutcome. rounds_with_steps rest (add_int total (num outcome)))
+  }
+
 proc rounds (turns : Nat) (total : Int) : HostIO AFull Int visits [FS, Console] =
   match turns {
     Zero ↦ host_pure AFull Int total;
@@ -146,16 +193,11 @@ fn end_with(value: &str) -> String {
     then("Unit", "ExitCode", "(say \"end\\n\")", "_", &exit)
 }
 
-/// `count` brackets one after another whose outcomes nothing reads.
-fn dropped(count: usize) -> String {
+/// `count` brackets around `body`, one after another, whose outcomes nothing
+/// reads.
+fn dropped(count: usize, body: &str) -> String {
     let main = (0..count).fold(end_with("(7 : Int)"), |rest, _| {
-        then(
-            "Out",
-            "ExitCode",
-            &buffer("8", "gives (1 : Int)"),
-            "_",
-            &rest,
-        )
+        then("Out", "ExitCode", &buffer("8", body), "_", &rest)
     });
     program(&main)
 }
@@ -293,6 +335,37 @@ impl Built {
         assert_eq!(interpreter, expected, "interpreter");
         assert_eq!(native, expected, "native");
     }
+
+    /// The same with a terminal as standard input.
+    fn assert_ends_on_a_terminal(&self, status: i32, stdout: &str) {
+        let expected = (Some(status), stdout.to_owned(), String::new());
+        let (_master, terminal) = terminal();
+        let ends = self.ends(|command, _| {
+            command.stdin(terminal.try_clone().unwrap());
+        });
+        assert_eq!(ends, [expected.clone(), expected], "interpreter, native");
+    }
+}
+
+/// Both ends of a new pseudo-terminal; the first keeps the second alive.
+fn terminal() -> (std::fs::File, std::fs::File) {
+    use std::os::fd::FromRawFd;
+    let (mut master, mut slave) = (-1, -1);
+    // SAFETY: `openpty` writes both descriptors, which nothing else owns.
+    unsafe {
+        let status = libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        assert_eq!(status, 0, "openpty: {}", std::io::Error::last_os_error());
+        (
+            std::fs::File::from_raw_fd(master),
+            std::fs::File::from_raw_fd(slave),
+        )
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -307,7 +380,7 @@ enum Lane {
 #[test]
 fn each_bracket_costs_about_what_the_last_one_did() {
     let [two, three, four] = [2, 3, 4].map(|count| {
-        let built = build(&dropped(count));
+        let built = build(&dropped(count, "gives (1 : Int)"));
         built.assert_ends(7, "end\n");
         built.object_bytes()
     });
@@ -316,6 +389,32 @@ fn each_bracket_costs_about_what_the_last_one_did() {
         4 * last < 5 * before,
         "the step to four brackets is {last} bytes and the step to three is {before}"
     );
+}
+
+/// The step to the fourth bracket is at most 1.2 times the step to the second.
+/// With a copy of the rest of the program in each arm of the acquire, it is more
+/// than twice as long.
+fn assert_even_steps(body: &str) {
+    let sizes = [1, 2, 3, 4].map(|count| {
+        let built = build(&dropped(count, body));
+        if count == 4 {
+            built.assert_ends(7, "end\n");
+        }
+        built.object_bytes()
+    });
+    let (first, last) = (sizes[1] - sizes[0], sizes[3] - sizes[2]);
+    assert!(5 * last <= 6 * first, "the objects have {sizes:?} bytes");
+}
+
+/// The bracket settles in the function that goes on from the step.
+#[test]
+fn a_step_in_each_body_costs_about_the_same_each_time() {
+    assert_even_steps("steps");
+}
+
+#[test]
+fn a_branch_in_each_body_costs_about_the_same_each_time() {
+    assert_even_steps("branches input");
 }
 
 /// AC-1, where each body reads the outcome before it.
@@ -354,6 +453,166 @@ fn bodies_that_branch_and_loop_keep_their_place() {
         .assert_ends(10, "body\nok\nok\nturn\nturn\nturn\nok\nend\n");
 }
 
+/// Two brackets around `body` one after another, each outcome written after it.
+fn assert_twice(body: &str, status: i32, once: &str, on_a_terminal: &str) {
+    let last = then(
+        "Unit",
+        "ExitCode",
+        "(say (word o2))",
+        "_",
+        &end_with("(num o2)"),
+    );
+    let last = then("Out", "ExitCode", &buffer("8", body), "o2", &last);
+    let first = then("Unit", "ExitCode", "(say (word o1))", "_", &last);
+    let built = build(&program(&then(
+        "Out",
+        "ExitCode",
+        &buffer("8", body),
+        "o1",
+        &first,
+    )));
+    built.assert_ends(status, &format!("{once}{once}end\n"));
+    built.assert_ends_on_a_terminal(status, &format!("{on_a_terminal}{on_a_terminal}end\n"));
+}
+
+/// AC-2. What follows a bracket runs once, whichever way its body went.
+#[test]
+fn a_body_with_steps_keeps_its_place() {
+    assert_twice("steps", 10, "ok\n", "ok\n");
+    assert_twice("steps_twice", 10, "first\nbody\nok\n", "first\nbody\nok\n");
+    assert_twice("picks", 10, "turn\nturn\nturn\nok\n", "first\nbody\nok\n");
+}
+
+#[test]
+fn a_body_that_fails_late_or_opens_a_bracket_keeps_its_place() {
+    assert_twice("fails_late", 12, "late\nbody error\n", "body error\n");
+    assert_twice(
+        "opens",
+        10,
+        "turn\nturn\nturn\nok\nok\n",
+        "first\nbody\nok\nok\n",
+    );
+}
+
+/// AC-2. The body with steps is not entered if its acquire fails.
+#[test]
+fn a_failed_acquire_of_a_body_with_steps_runs_what_follows_once() {
+    for middle in [
+        ("Out", buffer("0", "picks"), "word"),
+        file("absent.txt", "picks"),
+    ] {
+        build(&reported("steps", middle, "says"))
+            .assert_ends(10, "ok\nacquire failed\nbody\nok\nend\n");
+    }
+}
+
+/// AC-2. A bracket with steps inside another one, in a function that answers
+/// something else, and on each turn of a recursion.
+#[test]
+fn a_body_with_steps_keeps_its_place_elsewhere() {
+    let turns = "turn\nturn\nturn\n";
+    let inside = then(
+        "Out",
+        "Body",
+        &buffer("8", "picks"),
+        "o2",
+        "(gives (add_int (num o1) (num o2)))",
+    );
+    let inside = then("Out", "Body", &buffer("8", "picks"), "o1", &inside);
+    let outer = then(
+        "Out",
+        "ExitCode",
+        &buffer("8", &inside),
+        "o0",
+        &end_with("(num o0)"),
+    );
+    let built = build(&program(&outer));
+    built.assert_ends(20, &format!("{turns}{turns}end\n"));
+    built.assert_ends_on_a_terminal(20, "first\nbody\nfirst\nbody\nend\n");
+
+    let total = then(
+        "Int",
+        "ExitCode",
+        "(rounds_with_steps three (0 : Int))",
+        "total",
+        &end_with("total"),
+    );
+    build(&program(&total)).assert_ends(30, &format!("{turns}{turns}{turns}end\n"));
+}
+
+#[test]
+fn a_body_with_steps_keeps_its_place_in_a_function() {
+    let last = then(
+        "ExitCode",
+        "ExitCode",
+        "answers_exit",
+        "status",
+        &then(
+            "Unit",
+            "ExitCode",
+            "(say \"end\\n\")",
+            "_",
+            "(host_pure AFull ExitCode status)",
+        ),
+    );
+    let chosen = format!(
+        "match right {{ True ↦ {last}; False ↦ {} }}",
+        end_with("(1 : Int)")
+    );
+    let main = then(
+        "Unit",
+        "ExitCode",
+        "answers_unit",
+        "_",
+        &then("Bool", "ExitCode", "answers_bool", "right", &chosen),
+    );
+    let turns = "turn\nturn\nturn\n";
+    let built = build(&program(&main));
+    built.assert_ends(10, &format!("{turns}ok\n{turns}{turns}end\n"));
+    built.assert_ends_on_a_terminal(10, "first\nbody\nok\nfirst\nbody\nfirst\nbody\nend\n");
+}
+
+/// AC-2. A program that ends after the first body with steps that did not
+/// succeed: its acquire failed, or the body did. What stands behind is not run.
+#[test]
+fn a_program_stops_after_a_body_with_steps() {
+    let turns = "turn\nturn\nturn\n";
+    let steps = "first\nbody\n";
+    for (size, body, status, stdout, on_a_terminal) in [
+        (
+            "8",
+            "picks",
+            9,
+            format!("{turns}body\nend\n"),
+            "first\nbody\nbody\nend\n",
+        ),
+        ("0", "picks", 3, String::new(), ""),
+        ("8", "fails_late", 12, "late\n".to_owned(), ""),
+    ] {
+        let last = end_with("(9 : Int)");
+        let main = [("8", "picks"), (size, body), ("8", "says")]
+            .iter()
+            .enumerate()
+            .rev()
+            .fold(last, |rest, (index, (size, body))| {
+                let choose = format!(
+                    "match eq_int (num o{index}) (10 : Int) {{ True ↦ {rest}; \
+                     False ↦ host_pure AFull ExitCode (code (num o{index})) }}"
+                );
+                then(
+                    "Out",
+                    "ExitCode",
+                    &buffer(size, body),
+                    &format!("o{index}"),
+                    &choose,
+                )
+            });
+        let built = build(&program(&main));
+        built.assert_ends(status, &format!("{turns}{stdout}"));
+        built.assert_ends_on_a_terminal(status, &format!("{steps}{on_a_terminal}"));
+    }
+}
+
 /// AC-2. No program can make a release fail by itself, so `fail_close.c` makes
 /// the close of `held.txt` report EIO. The run without it is the control.
 #[test]
@@ -362,6 +621,8 @@ fn a_failed_release_is_reported_and_the_last_bracket_runs() {
     for (body, released, failed) in [
         ("gives (1 : Int)", "ok", "release error"),
         ("fails", "body error", "both"),
+        ("steps", "ok", "release error"),
+        ("fails_late", "late\nbody error", "late\nboth"),
     ] {
         let built = build(&reported(
             "gives (1 : Int)",
@@ -461,18 +722,19 @@ fn brackets_in_other_places_keep_their_outcomes() {
     }
 }
 
-/// AC-2. Equal output does not show when a buffer was released, so this row
-/// compares both ordered host-effect traces and pins the order in them.
-#[test]
-fn each_release_runs_before_what_follows_its_bracket() {
+/// What the native program asks of its host, in order: the text of a write, or
+/// a name for the request. The interpreter asks the same, with the same answers.
+fn native_requests(source: &str, files: &[&str]) -> Vec<String> {
     use ken_runtime::CanonicalRequestV1 as Request;
     use std::os::unix::ffi::OsStrExt;
 
-    let source = reported("says", ("Out", buffer("8", "fails"), "word"), "says");
     let directory = tempfile::tempdir().unwrap();
+    for file in files {
+        std::fs::write(directory.path().join(file), "held\n").unwrap();
+    }
     let catalog = [Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
     let interpreted = ken_cli::run_program_effect_observation(
-        &source,
+        source,
         ken_cli::SourceFormat::Ken,
         &catalog,
         &[],
@@ -482,7 +744,7 @@ fn each_release_runs_before_what_follows_its_bracket() {
     )
     .expect("the interpreter runs the program");
     let output = ken_cli::build_native_program_with_roots(
-        &source,
+        source,
         ken_cli::SourceFormat::Ken,
         &catalog,
         "brackets-in-sequence",
@@ -503,7 +765,7 @@ fn each_release_runs_before_what_follows_its_bracket() {
     assert_eq!(native.effect_trace, interpreted.effect_trace);
     assert_eq!(native.exit_status, interpreted.exit_status);
 
-    let order = native
+    native
         .effect_trace
         .iter()
         .map(|event| match &event.request {
@@ -513,9 +775,16 @@ fn each_release_runs_before_what_follows_its_bracket() {
             Request::ResourceRelease => "release".to_owned(),
             _ => "acquire".to_owned(),
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// AC-2. Equal output does not show when a buffer was released, so this row
+/// compares both ordered host-effect traces and pins the order in them.
+#[test]
+fn each_release_runs_before_what_follows_its_bracket() {
+    let source = reported("says", ("Out", buffer("8", "fails"), "word"), "says");
     assert_eq!(
-        order,
+        native_requests(&source, &[]),
         [
             "acquire",
             "body",
@@ -531,4 +800,31 @@ fn each_release_runs_before_what_follows_its_bracket() {
             "end",
         ]
     );
+}
+
+/// AC-2, for a file whose bracket settles in another function. Two brackets, since
+/// a third needs more than the 64 nodes that this profile has.
+#[test]
+fn a_file_is_closed_after_the_steps_of_its_body_and_before_what_follows() {
+    let (kind, bracket, word) = file("held.txt", "steps_twice");
+    let last = then(
+        "Unit",
+        "ExitCode",
+        "(say (word o2))",
+        "_",
+        &end_with("(num o2)"),
+    );
+    let last = then("Out", "ExitCode", &buffer("8", "steps_twice"), "o2", &last);
+    let first = then(
+        "Unit",
+        "ExitCode",
+        &format!("(say ({word} o1))"),
+        "_",
+        &last,
+    );
+    let source = program(&then(kind, "ExitCode", &bracket, "o1", &first));
+    let each = ["acquire", "first", "body", "release", "ok"];
+    let mut expected = [each; 2].concat();
+    expected.push("end");
+    assert_eq!(native_requests(&source, &["held.txt"]), expected);
 }

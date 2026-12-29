@@ -113,7 +113,7 @@ fn prefix_probe_discards_earlier_argument_obligation() {
         for obligation in &mut canonical.obligations {
             obligation.span = Span::zero();
         }
-        let reports = render_open_obligations(&[canonical]);
+        let reports = render_open_obligations(&env, &[canonical]);
         let core = match env.env.lookup(result.def_id) {
             Some(Decl::Transparent { body, .. }) => body.clone(),
             other => panic!("probe_user not a checked definition: {other:?}"),

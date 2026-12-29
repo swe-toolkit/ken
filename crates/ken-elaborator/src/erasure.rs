@@ -2231,24 +2231,17 @@ impl PerformedScrutinee<'_> {
         )
     }
 
-    /// Whether a choice between plain host operations is performed in direct
-    /// style by itself, without a performing call in one of its arms. Other
-    /// host routes keep their selected-pending rows.
-    fn performs_chosen_steps(&self) -> bool {
-        self.route == RuleTwoRoute::Body || self.plans.performing_split
-    }
-
     /// Rule two for a choice in which an arm opens a bracket. As data, the bind
     /// hands its next step on without calling it, and the planner finds no owner
     /// for the answer if two arms perform. The two counts repeat the planner's
-    /// (`selected_pending_calls.rs`): they only keep the route of a program that
-    /// builds as data. The place is needed for a right answer.
+    /// (`selected_pending_calls.rs`): they keep the route of a program that builds
+    /// as data, such as one with an arm that stops at a nested pattern. The place
+    /// is needed for a right answer.
     fn performs_bracket_choice(
         &self,
         bind: &checked_core::CheckedCoreMatchView,
     ) -> Result<bool, ErasureError> {
-        if !self.performs_chosen_steps()
-            || self.plans.in_stored_continuation
+        if self.plans.in_stored_continuation
             || self.plans.ends_in_a_release(self.owner, &bind.scrutinee, self.spine)
         {
             return Ok(false);
@@ -2397,14 +2390,13 @@ impl PerformedScrutinee<'_> {
     }
 
     /// D0 classification. `performed` is set by a performing-member call leaf
-    /// on an accepted path, and by a static Vis arm of a data split where
-    /// [`Self::performs_chosen_steps`] holds; elsewhere such an arm is not a
-    /// witness. An arm is read through its `let`s.
-    /// A bind's Ret arm may have a [`Self::plain_ending`] too, and is never a
-    /// witness by it. But not within a bind that the body route performs: that one
-    /// stands in something that stays data, a bind's scrutinee or the continuation
-    /// of a stored operation. Performing more of it leaves a closure there that no
-    /// call can reach, or a step outside its bracket.
+    /// on an accepted path, and by a static Vis arm of a data split. An arm is
+    /// read through its `let`s.
+    /// On the host route a bind's Ret arm may have a [`Self::plain_ending`] too,
+    /// and is never a witness by it. That route lowers only what is performed. The
+    /// body route decides whether a bind is performed at all, and must not take one
+    /// by such an ending: the host route may then refuse a bind inside it, whose
+    /// calls would run where they are built.
     /// `depth` counts the binders between the owner's formals and `term`.
     /// `under_split` is true beneath an arm of a non-computational Match.
     fn direct(
@@ -2430,7 +2422,7 @@ impl PerformedScrutinee<'_> {
                     if !self.direct(&view.scrutinee, depth, under_split, performed)? {
                         return Ok(false);
                     }
-                    let ends_plainly = !self.performs_chosen_steps()
+                    let ends_plainly = self.route == RuleTwoRoute::Host
                         && self.plain_ending(arm) != PlainEnding::Neither;
                     Ok(ends_plainly
                         || self.direct(arm, inside(&view.branches[ret]), under_split, performed)?)
@@ -2445,8 +2437,7 @@ impl PerformedScrutinee<'_> {
                         // rule two lowers the whole split once and joins the
                         // following frame after it, so no arm copies it.
                         let ending = self.plain_ending(arm);
-                        *performed |=
-                            ending == PlainEnding::Operation && self.performs_chosen_steps();
+                        *performed |= ending == PlainEnding::Operation;
                         if ending == PlainEnding::Neither
                             && !self.direct(arm, inside(branch), true, performed)?
                         {
@@ -3245,13 +3236,15 @@ pub(crate) struct CheckedHostSpineV1 {
     /// The error `bytes_decode` returns.
     pub utf8_invalid: StableSymbol,
     pub file_operation_read_link: StableSymbol,
-    /// The answers of the three `System` operations (spec 38 §1.17).
+    /// The answers of the first three `System` operations (spec 38 §1.17).
     pub system_names: StableSymbol,
     pub system_processors: StableSymbol,
     pub process_identity: StableSymbol,
     pub file_operation_create_symbolic_link: StableSymbol,
     pub file_operation_create_hard_link: StableSymbol,
     pub file_operation_set_times: StableSymbol,
+    pub user_account: StableSymbol,
+    pub group_account: StableSymbol,
     pub resource_kind_symbols: [StableSymbol; ken_host::RESOURCE_KIND_COUNT_V1],
     /// Checked constructor for the parent write end of child stdin. Both take
     /// constructors share ProcessTakePipe but have different source arities.
@@ -3470,9 +3463,6 @@ struct NativeLoweringPlanCollector {
     /// Anywhere else a bind is a value that the program may keep, drop or use
     /// twice.
     performed_here: bool,
-    /// While the scrutinee of a bind that the body route performs is lowered.
-    /// Rule two then takes a choice between plain steps on the host route too.
-    performing_split: bool,
     /// While the continuation of a host operation stored as data is lowered. A
     /// region performed there runs outside the step that its own steps answer to.
     in_stored_continuation: bool,
@@ -3700,7 +3690,6 @@ impl NativeLoweringPlanCollector {
             performed_members: None,
             ends_host_continuation: false,
             performed_here: false,
-            performing_split: false,
             in_stored_continuation: false,
             host_scrutinee_spine: None,
             host_answer_family: None,
@@ -6610,13 +6599,11 @@ fn lower_body_term_with_plans(
             };
             let direct = if let Some((spine, ret)) = rule_two {
                 native_plans.retire_performed_bind_match(&owner, view)?;
-                let saved = std::mem::replace(&mut native_plans.performing_split, true);
                 let value = lower_checked_host_computation(
                     &view.scrutinee, declarations, semantic, stack, root, context_depth,
                     spine, branch_remap, &direct_path, Some(native_plans), parent_oriented_frame,
-                );
-                native_plans.performing_split = saved;
-                Some((value?, ret))
+                )?;
+                Some((value, ret))
             } else {
                 rule_one
             };
@@ -7810,11 +7797,13 @@ fn lower_checked_host_computation(
             }
         }
     }
-    Err(expression_lowering_error(
-        root,
-        "unrecognized_checked_host_computation",
-        "normalized HostIO body is neither identity-checked Ret nor Vis",
-    ))
+    let what = if matches!(term, CheckedCoreBodyTerm::Variable { .. }) {
+        "the continuation returns a variable that may hold a computation; native code cannot \
+         list the steps in it"
+    } else {
+        "normalized HostIO body is neither identity-checked Ret nor Vis"
+    };
+    Err(expression_lowering_error(root, "unrecognized_checked_host_computation", what))
 }
 
 /// The Ret branch of an outer bind that must run inside its scrutinee's Ret
@@ -14384,6 +14373,8 @@ mod px7l_tests {
                 &family("FileOperation"),
                 "SetTimes",
             ),
+            user_account: StableSymbol::constructor(&family("UserAccount"), "MkUserAccount"),
+            group_account: StableSymbol::constructor(&family("GroupAccount"), "MkGroupAccount"),
             process_take_pipe_write_constructor: StableSymbol::constructor(
                 &family("FSOp"),
                 "PrivateProcessTakePipeWrite",
@@ -15599,6 +15590,8 @@ mod d1b_role_b_decoder_alignment {
             file_operation_create_symbolic_link: sentinel("file_operation_create_symbolic_link"),
             file_operation_create_hard_link: sentinel("file_operation_create_hard_link"),
             file_operation_set_times: sentinel("file_operation_set_times"),
+            user_account: sentinel("user_account"),
+            group_account: sentinel("group_account"),
             process_take_pipe_write_constructor: sentinel("take_stdin"),
             io_errors: (0..13)
                 .map(|i| sentinel(&format!("io_error_{i}")))
@@ -15766,6 +15759,8 @@ mod d1b_role_b_decoder_alignment {
                 spine.file_operation_set_times.as_str(),
                 "file_operation_set_times",
             ),
+            (spine.user_account.as_str(), "user_account"),
+            (spine.group_account.as_str(), "group_account"),
         ];
         for (decoded_symbol, field) in pairs {
             assert_eq!(

@@ -102,13 +102,15 @@ pub struct NativeProcessSymbols {
     /// The error `bytes_decode` returns.
     pub utf8_invalid: RuntimeSymbol,
     pub file_operation_read_link: RuntimeSymbol,
-    /// The answers of the three `System` operations (spec 38 §1.17).
+    /// The answers of the first three `System` operations (spec 38 §1.17).
     pub system_names: RuntimeSymbol,
     pub system_processors: RuntimeSymbol,
     pub process_identity: RuntimeSymbol,
     pub file_operation_create_symbolic_link: RuntimeSymbol,
     pub file_operation_create_hard_link: RuntimeSymbol,
     pub file_operation_set_times: RuntimeSymbol,
+    pub user_account: RuntimeSymbol,
+    pub group_account: RuntimeSymbol,
 }
 
 impl NativeProcessSymbols {
@@ -248,6 +250,8 @@ impl NativeProcessSymbols {
             file_operation_create_hard_link: "ctor:prelude::FileOperation::OpCreateHardLink"
                 .to_string(),
             file_operation_set_times: "ctor:prelude::FileOperation::OpSetTimes".to_string(),
+            user_account: "ctor:prelude::UserAccount::MkUserAccount".to_string(),
+            group_account: "ctor:prelude::GroupAccount::MkGroupAccount".to_string(),
         }
     }
 }

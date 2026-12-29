@@ -5596,6 +5596,108 @@ fn ac_c7_computational_match_edge(scrutinee: &str, inner: &str) -> (i64, u64, u6
     (observed, inner_identity, sentinel_identity)
 }
 
+/// Runs an arm that joins before its bind, whose answer is the carried word of
+/// `scrutinee`. The bind has a case for `Left` and one for `Right`. Returns what
+/// the arm left the function with: the constructor tag of the answer it hands to
+/// the join, or a trap status; and the tag of `scrutinee`.
+fn answer_before_join(scrutinee: &str, route: SourceComputationalAnswerRoute) -> (i64, u64) {
+    let case = |constructor: &str| crate::RuntimeComputationalMatchCase {
+        constructor: format!("ctor:fixture::C1::{constructor}"),
+        argument_binders: 1,
+        recursive_positions: Vec::new(),
+        lifted_host_positions: Vec::new(),
+        body: ac_c7_ctor("Sentinel"),
+    };
+    let fixture = RuntimeExpr::Let {
+        value: Box::new(ac_c7_wrap(scrutinee, "Inner")),
+        body: Box::new(RuntimeExpr::ComputationalMatch {
+            scrutinee: Box::new(RuntimeExpr::Var(0)),
+            cases: vec![case("Left"), case("Right")],
+            default: ac_c7_trap(),
+        }),
+    };
+    let RuntimeExpr::Let { body: bind, .. } = &fixture else {
+        unreachable!("the fixture is a `Let`")
+    };
+    let RuntimeExpr::ComputationalMatch { cases, default, .. } = bind.as_ref() else {
+        unreachable!("the fixture's body is a `ComputationalMatch`")
+    };
+    let (plan, root) = planned_root_occurrence(&fixture);
+    let scrutinee_origin = plan
+        .child_static_origin(root, 0)
+        .expect("a `Let`'s value is child 0");
+    let bind_origin = plan
+        .child_static_origin(root, 1)
+        .expect("a `Let`'s body is child 1");
+    let tag = plan
+        .constructor_symbol_identity(scrutinee_origin)
+        .expect("a planned `Construct` has a constructor identity")
+        .tag_abi_word()
+        .expect("an identity packs into the ABI word");
+    let lowered = ac_c7_lowered_wrap(&plan, scrutinee_origin, scrutinee, "Inner");
+    let seed_env =
+        NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
+    let (_module, code) = ac_c7_compile_edge(&seed_env, plan, move |compiler, builder| {
+        let word = compiler.transfer_into_carrier(builder, scrutinee_origin, &lowered)?;
+        let after_join = EliminatorFrame::AfterJoin(ComputationalEliminatorFrame {
+            cases,
+            default,
+            env: &[],
+            static_origin: bind_origin,
+            body_owner: compiler.test_body_owner(bind_origin),
+            retained_scrutinee_index: None,
+            deferred_constructor_case: None,
+            provenance: RecursorFrameProvenance(0),
+            checked_frame_id: None,
+            checked_invocation_id: None,
+            checked_invocation_source: None,
+            checked_invocation_depth: 0,
+            answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
+        });
+        let answer = RoutedAnswer::forward(
+            LoweringOperand::Carried(word),
+            route,
+            EliminatorRole::Scrutinee,
+        );
+        let handed =
+            compiler.lower_computational_match_value_composed(builder, answer, &[after_join])?;
+        let LoweringOperand::Carried(handed) = handed else {
+            panic!("an arm hands its own word to the join");
+        };
+        compiler.emit_carrier_tag(builder, handed)
+    });
+    let mut store = crate::boundary_value::BoundaryValueStore::new();
+    let (_arena, base) = ac_c7_bind_arena(&mut store);
+    (ac_c7_run(code, base), tag)
+}
+
+/// Promise class: durable invariant. MEASURED: what a compiled arm in front of an
+/// `AfterJoin` bind returns, for a word of a case and one of no case, on each
+/// route. CLAIMED: the arm stops in front of the bind, whose cases would answer
+/// `Sentinel`; and a direct word of no case ends in the bind's default there,
+/// since the join goes on by the checked route, which would send it to `Ret`.
+/// THE GAP: the arm is one frame made by the test, not a branch of a program.
+#[test]
+fn an_arm_stops_before_its_bind_and_proves_a_direct_answer() {
+    use SourceComputationalAnswerRoute::{CheckedSelectedRecursor, DirectScrutinee};
+    for route in [DirectScrutinee, CheckedSelectedRecursor] {
+        for constructor in ["Left", "Right"] {
+            let (left, tag) = answer_before_join(constructor, route);
+            assert_eq!(
+                left as u64, tag,
+                "{constructor} on {route:?} goes to the join unchanged"
+            );
+        }
+    }
+    let (left, tag) = answer_before_join("Other", CheckedSelectedRecursor);
+    assert_eq!(left as u64, tag, "a checked answer may be of no case");
+    let (left, _) = answer_before_join("Other", DirectScrutinee);
+    assert_eq!(
+        left, AC_C7_TRAP_STATUS,
+        "a direct word of no case ends in the bind's default"
+    );
+}
+
 fn ret_vis_fixture_symbols() -> crate::NativeProcessSymbols {
     let mut symbols = crate::NativeProcessSymbols::legacy_prelude();
     symbols.itree_ret = "ctor:fixture::ITree::Ret".to_string();

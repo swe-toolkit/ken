@@ -133,8 +133,8 @@ macro_rules! rows {
 }
 
 rows! {
-    refused a_step_in_an_arm_beside_a_bracket: "arm_bracket.ken", [("", 12), ("s\n", 5)];
-    refused a_step_then_a_bracket_in_one_arm: "arm_step_then_bracket.ken", [("s\n", 16), ("s\n", 5)];
+    agrees a_step_in_an_arm_beside_a_bracket: "arm_bracket.ken", [("", 12), ("s\n", 5)];
+    agrees a_step_then_a_bracket_in_one_arm: "arm_step_then_bracket.ken", [("s\n", 16), ("s\n", 5)];
     refused a_step_under_a_pair_pattern: "pair_pattern.ken", [("s\n", 16), ("s\n", 15)];
     refused a_step_after_a_closed_inner_bracket: "formal_after_inner_bracket.ken", [("p\ns\n", 6), ("p\ns\n", 5)];
     refused a_step_kept_and_never_run: "formal_kept_unrun.ken", [("", 41), ("", 41)];

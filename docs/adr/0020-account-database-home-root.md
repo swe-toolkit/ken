@@ -78,6 +78,27 @@ libc, NSS configuration, modules, and account-database answer are delegated
 host policy. The boundary is runtime-trusted and discriminator-tested, never a
 Ken or kernel proof. It adds no postulate, primitive, or affine/linear claim.
 
+## Amendment, 2026-12-29: programs ask for accounts
+
+`account_db_v1` also answers the look-ups of spec 38 §1.17. It stays the only
+module that calls the account database. Beside `getpwuid_r` it binds
+`getpwnam_r`, `getgrgid_r`, `getgrnam_r` and `getgrouplist`, with the rules above
+for the buffer, the returned pointers and the copied octets. The cap is 1 MiB for
+a user's record and 16 MiB for a group's, because the library puts every member
+of a group into the buffer.
+
+`getgrouplist` cannot report a failure. The module therefore looks up the user's
+own group first and reports the failure of that look-up.
+
+**Trust.** Until now, only a program with a `~/` root made the system look up an
+account, once, before `main`. Now any program with `System` in its row can do so
+at any time. That can load the modules that the system's configuration names into
+the process, and they can read files, ask a server and take any time. The library
+reports a source that is configured but missing as "no record".
+
+**Authority.** An answer never selects a root and grants nothing. The rejection
+of a username lookup below is about choosing a root, and stands.
+
 ## Rejected alternatives
 
 - `$HOME`, CLI, environment, or `ProcessInput` authority injection.

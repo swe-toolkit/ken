@@ -1,0 +1,312 @@
+program capabilities FS ANone, RootExecution Allow
+
+-- Asks for one account for every two arguments, how it is asked for and by what,
+-- and writes one line for each answer when all of them are there: `user` with the
+-- name and two numbers, `group` with the name and the number, `groups` with the
+-- numbers, `count` with how many groups there are and the last one, `none`, or
+-- `error` with the error. `zero` before the way puts a zero
+-- octet and an `x` behind the name. `fixed`, as the first argument, asks for what
+-- stands in the program text and for nothing else.
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Host
+  (group_by_name,
+    group_by_number,
+    group_name,
+    group_number,
+    user_by_name,
+    user_by_number,
+    user_group,
+    user_groups,
+    user_name,
+    user_number)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+const Users : Type = Result IOError (Option UserAccount)
+
+const Groups : Type = Result IOError (Option GroupAccount)
+
+const Numbers : Type = Result IOError (Option (List Int))
+
+data Answer =
+  OfUser (Result IOError (Option UserAccount))
+  | OfCount (Result IOError (Option (List Int)))
+  | OfGroup (Result IOError (Option GroupAccount))
+  | OfNumbers (Result IOError (Option (List Int)))
+
+fn t (text : String) : Bytes = bytes_encode text
+
+fn is (word : Bytes) (name : String) : Bool = bytes_deceq_eq word (t name)
+
+fn digits (octets : List UInt8) (so_far : Int) : Int =
+  match octets {
+    Nil ↦ so_far;
+    Cons octet rest ↦
+      digits
+        rest
+        (add_int (mul_int so_far (10 : Int)) (sub_int (uint8_to_int octet) (48 : Int)))
+  }
+
+fn number (word : Bytes) : Int =
+  match bytes_to_list word {
+    Nil ↦ (0 : Int);
+    Cons first rest ↦
+      match eq_int (uint8_to_int first) (45 : Int) {
+        True ↦ sub_int (0 : Int) (digits rest (0 : Int));
+        False ↦ digits (Cons UInt8 first rest) (0 : Int)
+      }
+  }
+
+fn decimal (number : Int) : Bytes =
+  bytes_concat (t " ") (bytes_encode (list_char_to_string (render_decimal number)))
+
+fn error_text (error : IOError) : Bytes =
+  match error {
+    IOError.NotFound ↦ t "error NotFound";
+    IOError.Unsupported ↦ t "error Unsupported";
+    IOError.Other number ↦ bytes_concat (t "error Other") (decimal number);
+    IOError.InvalidInput ↦ t "error InvalidInput";
+    IOError.PermissionDenied ↦ t "error PermissionDenied";
+    IOError.CapabilityDenied ↦ t "error of another kind";
+    IOError.BrokenPipe ↦ t "error of another kind";
+    IOError.Interrupted ↦ t "error of another kind";
+    IOError.AlreadyExists ↦ t "error of another kind";
+    IOError.IsDirectory ↦ t "error IsDirectory";
+    IOError.NotDirectory ↦ t "error of another kind";
+    IOError.NotEmpty ↦ t "error of another kind";
+    IOError.Revoked ↦ t "error of another kind"
+  }
+
+fn numbers_text (numbers : List Int) : Bytes =
+  match numbers {
+    Nil ↦ t "";
+    Cons number rest ↦ bytes_concat (decimal number) (numbers_text rest)
+  }
+
+fn count_text (numbers : List Int) (so_far : Int) (last : Int) : Bytes =
+  match numbers {
+    Nil ↦ bytes_concat (decimal so_far) (decimal last);
+    Cons number rest ↦ count_text rest (add_int so_far (1 : Int)) number
+  }
+
+fn user_text (user : UserAccount) : Bytes =
+  bytes_concat
+    (bytes_concat (t "user ") (user_name user))
+    (bytes_concat (decimal (user_number user)) (decimal (user_group user)))
+
+fn group_text (group : GroupAccount) : Bytes =
+  bytes_concat (bytes_concat (t "group ") (group_name group)) (decimal (group_number group))
+
+fn answer_text (answer : Answer) : Bytes =
+  match answer {
+    OfUser given ↦
+      match given {
+        Err error ↦ error_text error;
+        Ok found ↦
+          match found {
+            None ↦ t "none";
+            Some user ↦ user_text user
+          }
+      };
+    OfGroup given ↦
+      match given {
+        Err error ↦ error_text error;
+        Ok found ↦
+          match found {
+            None ↦ t "none";
+            Some group ↦ group_text group
+          }
+      };
+    OfCount given ↦
+      match given {
+        Err error ↦ error_text error;
+        Ok found ↦
+          match found {
+            None ↦ t "none";
+            Some numbers ↦ bytes_concat (t "count") (count_text numbers (0 : Int) (0 : Int))
+          }
+      };
+    OfNumbers given ↦
+      match given {
+        Err error ↦ error_text error;
+        Ok found ↦
+          match found {
+            None ↦ t "none";
+            Some numbers ↦ bytes_concat (t "groups") (numbers_text numbers)
+          }
+      }
+  }
+
+-- The last answer comes first.
+fn report (answers : List Answer) (after : Bytes) : Bytes =
+  match answers {
+    Nil ↦ after;
+    Cons answer rest ↦
+      report rest (bytes_concat (answer_text answer) (bytes_concat (t "\n") after))
+  }
+
+proc user_numbered (asked : Int) : HostIO ANone Answer visits [System] =
+  host_bind
+    ANone
+    Users
+    Answer
+    (user_by_number ANone asked)
+    (λgiven. host_pure ANone Answer (OfUser given))
+
+proc group_numbered (asked : Int) : HostIO ANone Answer visits [System] =
+  host_bind
+    ANone
+    Groups
+    Answer
+    (group_by_number ANone asked)
+    (λgiven. host_pure ANone Answer (OfGroup given))
+
+proc ask (way : Bytes) (what : Bytes) : HostIO ANone Answer visits [System] =
+  match is way "user-number" {
+    True ↦ user_numbered (number what);
+    False ↦
+      match is way "group-number" {
+        True ↦ group_numbered (number what);
+        False ↦
+          match is way "user-name" {
+            True ↦
+              host_bind
+                ANone
+                Users
+                Answer
+                (user_by_name ANone what)
+                (λgiven. host_pure ANone Answer (OfUser given));
+            False ↦
+              match is way "group-name" {
+                True ↦
+                  host_bind
+                    ANone
+                    Groups
+                    Answer
+                    (group_by_name ANone what)
+                    (λgiven. host_pure ANone Answer (OfGroup given));
+                False ↦
+                  host_bind
+                    ANone
+                    Numbers
+                    Answer
+                    (user_groups ANone what)
+                    (λgiven.
+                      host_pure
+                        ANone
+                        Answer
+                        (match is way "count" {
+                          True ↦ OfCount given;
+                          False ↦ OfNumbers given
+                        }))
+              }
+          }
+      }
+  }
+
+proc written (text : Bytes) : HostIO ANone ExitCode visits [Console] =
+  host_bind
+    ANone
+    (Result IOError Unit)
+    ExitCode
+    (host_console ANone (Result IOError Unit) (write ConsoleStream.Stdout text))
+    (λgiven.
+      match given {
+        Err _ ↦ host_pure ANone ExitCode (ExitCode.Failure (2 : UInt8));
+        Ok _ ↦ host_pure ANone ExitCode ExitCode.Success
+      })
+
+fn with (answer : Answer) (answers : List Answer) : List Answer = Cons Answer answer answers
+
+-- What stands in the text here is known when the program is built.
+proc fixed : HostIO ANone ExitCode visits [System, Console] =
+  host_bind
+    ANone
+    Users
+    ExitCode
+    (user_by_number ANone (sub_int (0 : Int) (1 : Int)))
+    (λnegative.
+      host_bind
+        ANone
+        Users
+        ExitCode
+        (user_by_number ANone (4294967296 : Int))
+        (λlong.
+          host_bind
+            ANone
+            Groups
+            ExitCode
+            (group_by_number ANone (18446744073709551616 : Int))
+            (λlonger.
+              host_bind
+                ANone
+                Users
+                ExitCode
+                (user_by_name ANone b"root")
+                (λnamed.
+                  host_bind
+                    ANone
+                    Groups
+                    ExitCode
+                    (group_by_number ANone (0 : Int))
+                    (λnumbered.
+                      written
+                        (report
+                          (with
+                            (OfGroup numbered)
+                            (with
+                              (OfUser named)
+                              (with
+                                (OfGroup longer)
+                                (with (OfUser long) (with (OfUser negative) (Nil Answer))))))
+                          (t "")))))))
+
+fn behind (zero : Bool) (name : Bytes) : Bytes =
+  match zero {
+    True ↦ bytes_concat name b"\x00x";
+    False ↦ name
+  }
+
+proc steps
+      (arguments : List Bytes) (zero : Bool) (answers : List Answer)
+    : HostIO ANone ExitCode
+    visits [System, Console] =
+  match arguments {
+    Nil ↦ written (report answers (t ""));
+    Cons way rest ↦
+      match is way "zero" {
+        True ↦ steps rest True answers;
+        False ↦
+          match rest {
+            Nil ↦ host_pure ANone ExitCode (ExitCode.Failure (3 : UInt8));
+            Cons what rest ↦
+              host_bind
+                ANone
+                Answer
+                ExitCode
+                (ask way (behind zero what))
+                (λanswer. steps rest False (with answer answers))
+          }
+      }
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps ANone)
+    : HostIO ANone ExitCode
+    visits [System, Console] =
+  match input {
+    MkProcessInput argv _ _ ↦
+      match argv {
+        Nil ↦ host_pure ANone ExitCode ExitCode.Success;
+        Cons first rest ↦
+          match is first "fixed" {
+            True ↦ fixed;
+            False ↦ steps (Cons Bytes first rest) False (Nil Answer)
+          }
+      }
+  }

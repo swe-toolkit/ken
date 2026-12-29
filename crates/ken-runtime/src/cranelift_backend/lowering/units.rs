@@ -4560,7 +4560,7 @@ pub(super) fn lower_continuation_selected_case_body(
 /// until its form is stated here.
 ///
 /// An infallible operation answers a bare value: a Bool, or the constructor of
-/// one fixed role, checked by identity and never by name. Six operations
+/// one fixed role, checked by identity and never by name. Nine operations
 /// decode their answer from octets at run time and answer a carried word, which the
 /// emitter allocates as a `HostResult`. Every other operation answers a
 /// specialized `HostResult`. A dead arm's trap and a deferred placeholder are
@@ -4590,7 +4590,8 @@ pub(super) fn static_response_shape_matches(
         Op::ClockWallNow => fixed(Role::MkInstant, 1)?,
         Op::ClockMonotonicNow => fixed(Role::MkMonotonicInstant, 1)?,
         Op::ReadinessWait | Op::ResolveName | Op::FsReadDirectoryBatch
-        | Op::SystemNames | Op::SystemProcessors | Op::SystemIdentity => {
+        | Op::SystemNames | Op::SystemProcessors | Op::SystemIdentity
+        | Op::SystemUser | Op::SystemGroup | Op::SystemUserGroups => {
             matches!(response, LoweringOperand::Carried(_))
         }
         Op::ConsoleRead

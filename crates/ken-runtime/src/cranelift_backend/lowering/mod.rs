@@ -12464,7 +12464,8 @@ fn active_recursor_frame<'a>(
         EliminatorFrame::Computational(_)
         | EliminatorFrame::Ordinary(_)
         | EliminatorFrame::PendingLet(_)
-        | EliminatorFrame::InvocationReturn(_) => None,
+        | EliminatorFrame::InvocationReturn(_)
+        | EliminatorFrame::AfterJoin(_) => None,
     })
 }
 /// The computational frame a value handed to `suffix` meets first, if that is
@@ -12480,7 +12481,8 @@ fn first_computational_consumer<'s, 'f>(
             EliminatorFrame::Active(active) => suffix = active.pending,
             EliminatorFrame::Ordinary(_)
             | EliminatorFrame::PendingLet(_)
-            | EliminatorFrame::InvocationReturn(_) => return None,
+            | EliminatorFrame::InvocationReturn(_)
+            | EliminatorFrame::AfterJoin(_) => return None,
         }
     }
 }
@@ -12520,6 +12522,51 @@ enum EliminatorFrame<'a> {
     PendingLet(PendingLetContinuationFrame<'a>),
     InvocationReturn(InvocationReturnBoundaryId),
     Active(ActiveContinuationFrame<'a>),
+    /// A bind that runs after the arms of a branch have joined. An arm reads its
+    /// cases, so that a step can name the call that performs it, and stops in
+    /// front of it (`stop_before_join`). Nothing in the arm may run it: it would
+    /// run again after the join.
+    AfterJoin(ComputationalEliminatorFrame<'a>),
+}
+
+impl<'a> EliminatorFrame<'a> {
+    /// The bind this frame stands for, whether it runs here or after a join. For
+    /// readers that compare identities, never for one that runs the frame.
+    fn bind(&self) -> Option<&ComputationalEliminatorFrame<'a>> {
+        match self {
+            Self::Computational(frame) | Self::AfterJoin(frame) => Some(frame),
+            Self::Ordinary(_)
+            | Self::PendingLet(_)
+            | Self::InvocationReturn(_)
+            | Self::Active(_) => None,
+        }
+    }
+}
+
+/// The frames that run once after the arms of a branch have joined.
+#[derive(Clone, Copy)]
+struct JoinedSuffix<'s, 'f> {
+    frames: &'s [EliminatorFrame<'f>],
+    /// Whether the arms stopped in front of the head (`stop_before_join`). Each
+    /// answer has then proved its route, so the joined one enters as checked.
+    arms_stopped: bool,
+}
+
+impl<'s, 'f> JoinedSuffix<'s, 'f> {
+    fn direct(frames: &'s [EliminatorFrame<'f>]) -> Self {
+        Self {
+            frames,
+            arms_stopped: false,
+        }
+    }
+
+    fn answer(&self, joined: LoweringOperand) -> RoutedAnswer {
+        if self.arms_stopped {
+            RoutedAnswer::checked(joined)
+        } else {
+            RoutedAnswer::direct(joined)
+        }
+    }
 }
 
 /// The identity-bearing slice used by carried recursion to test its return
@@ -12554,7 +12601,9 @@ fn pending_frame_keys(
 
 fn pending_frame_key(frame: EliminatorFrame<'_>) -> Result<PendingFrameKey, CraneliftBackendError> {
     match frame {
-        EliminatorFrame::Computational(f) => Ok(PendingFrameKey::Computational(f.static_origin)),
+        EliminatorFrame::Computational(f) | EliminatorFrame::AfterJoin(f) => {
+            Ok(PendingFrameKey::Computational(f.static_origin))
+        }
         EliminatorFrame::Ordinary(f) => Ok(PendingFrameKey::Ordinary(f.static_origin)),
         EliminatorFrame::PendingLet(f) => Ok(PendingFrameKey::PendingLet(f.call_origin)),
         EliminatorFrame::InvocationReturn(id) => Ok(PendingFrameKey::InvocationReturn(id)),
@@ -13290,12 +13339,13 @@ impl RoutedAnswer {
 
     /// An exact producer **raises** it.
     ///
-    /// ⛔ There are exactly two callers of this and there must not be a third
-    /// without a ruling: the exact selecting recursor-layer path, and the
+    /// ⛔ There are exactly three callers of this and there must not be a fourth
+    /// without a ruling: the exact selecting recursor-layer path, the
     /// result of an actually claimed and emitted continuation-specialization
-    /// call. A static-worker call, a raw unit call, an ordinary expression
-    /// result, or a merely matching continuation origin is **not** an exact
-    /// producer.
+    /// call, or the join in front of an `AfterJoin` bind, whose direct arms have
+    /// each proved that their constructor is in one of its cases. A static-worker
+    /// call, a raw unit call, an ordinary expression result, or a merely matching
+    /// continuation origin is **not** an exact producer.
     fn checked(value: LoweringOperand) -> Self {
         Self {
             value,
@@ -15595,7 +15645,7 @@ impl<'a> Lowering<'a> {
         frame: EliminatorFrame<'_>,
     ) -> Result<Option<crate::NativeJoinPlanSiteV1>, CraneliftBackendError> {
         let fingerprint = match frame {
-            EliminatorFrame::Computational(frame) => {
+            EliminatorFrame::Computational(frame) | EliminatorFrame::AfterJoin(frame) => {
                 crate::compiler_private_computational_match_frame_fingerprint(
                     frame.cases,
                     frame.default,
@@ -15650,7 +15700,9 @@ impl<'a> Lowering<'a> {
                     keyed
                 }
             }
-            EliminatorFrame::Computational(_) | EliminatorFrame::Ordinary(_) => {
+            EliminatorFrame::Computational(_)
+            | EliminatorFrame::AfterJoin(_)
+            | EliminatorFrame::Ordinary(_) => {
                 let Some(site_id) = self.active_join_site else {
                     return Ok(None);
                 };

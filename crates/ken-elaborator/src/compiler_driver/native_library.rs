@@ -314,7 +314,7 @@ pub fn build_native_library(
     let obligations = PackageObligations::of(&declarations, &examples);
     let mut results = declarations;
     results.extend(examples);
-    let open_obligation_reports = crate::render_open_obligations(&results);
+    let open_obligation_reports = crate::render_open_obligations_of_run(&env, &results);
     let manifest = CompilerManifest::new(package_name, Vec::new());
     let emit = |native: Option<Vec<u8>>| {
         emit_package_from_env(

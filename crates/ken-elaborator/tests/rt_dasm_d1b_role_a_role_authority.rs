@@ -83,9 +83,9 @@ use ken_elaborator::{ElabEnv, ElabError};
 const PACKAGE: &str = "d1b_role_a_shadow_pkg";
 const SHADOW_DIRECTORY_PROGRESS: &str =
     "data ShadowDirectoryProgress = DirectoryEntries | DirectoryEnd";
-/// The answers of the three `System` operations (spec 38 §1.17), scoped too.
-const SHADOW_SYSTEM_FACTS: &str =
-    "data ShadowSystemFacts = MkSystemNames | MkSystemProcessors | MkProcessIdentity";
+/// The answers of the `System` operations (spec 38 §1.17), scoped too.
+const SHADOW_SYSTEM_FACTS: &str = "data ShadowSystemFacts = MkSystemNames | \
+     MkSystemProcessors | MkProcessIdentity | MkUserAccount | MkGroupAccount";
 
 /// A package that declares colliding names across every class of role the two
 /// producers resolve: the six former entry-plan roles, the ITree/coproduct
@@ -137,6 +137,8 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowSystemFacts", "MkSystemNames"),
     ("ShadowSystemFacts", "MkSystemProcessors"),
     ("ShadowSystemFacts", "MkProcessIdentity"),
+    ("ShadowSystemFacts", "MkUserAccount"),
+    ("ShadowSystemFacts", "MkGroupAccount"),
     ("ShadowPlan", "MkProd"),
     ("ShadowPlan", "MkProcessInput"),
     ("ShadowPlan", "MkProgramCaps"),
@@ -363,9 +365,9 @@ fn d1b_role_a_directory_roles_keep_their_prelude_ids_under_shadowing() {
     }
 }
 
-/// Promise class: durable invariant. As above, for the answers of the three
-/// `System` operations: each has a floor family of its own, and one package
-/// type can take all three bare leaves without moving a captured identity.
+/// Promise class: durable invariant. As above, for the answers of the `System`
+/// operations: each has a floor family of its own, and one package type can take
+/// all their bare leaves without moving a captured identity.
 #[test]
 fn d1b_role_a_system_roles_keep_their_prelude_ids_under_shadowing() {
     let mut env = ElabEnv::new().expect("base environment");
@@ -373,6 +375,8 @@ fn d1b_role_a_system_roles_keep_their_prelude_ids_under_shadowing() {
         ("SystemNames", "MkSystemNames"),
         ("SystemProcessors", "MkSystemProcessors"),
         ("ProcessIdentity", "MkProcessIdentity"),
+        ("UserAccount", "MkUserAccount"),
+        ("GroupAccount", "MkGroupAccount"),
     ]
     .map(|(family, leaf)| {
         assert!(PRELUDE_FLOOR_NAMES.contains(&family));
@@ -385,7 +389,13 @@ fn d1b_role_a_system_roles_keep_their_prelude_ids_under_shadowing() {
         .elaborate_decl(SHADOW_SYSTEM_FACTS)
         .expect("the scoped prelude constructors leave these bare names available");
     let roles = &env.prelude_env.runtime_roles;
-    let captured = [roles.system_names, roles.system_processors, roles.process_identity];
+    let captured = [
+        roles.system_names,
+        roles.system_processors,
+        roles.process_identity,
+        roles.user_account,
+        roles.group_account,
+    ];
     for ((leaf, expected), captured) in before.into_iter().zip(captured) {
         let shadow = env.globals[leaf];
         assert_eq!(env.env.constructor(shadow).unwrap().0.id, shadow_parent);

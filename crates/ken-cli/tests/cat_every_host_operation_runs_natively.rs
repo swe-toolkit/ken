@@ -75,6 +75,7 @@ programs! {
     Timer => monotonic_timer_operations,
     SignalClaim => signal_claim_operations,
     System => facts_of_the_system,
+    Accounts => account_look_ups,
 }
 
 /// The program whose native run performs `operation`. There is no `_` arm, so
@@ -161,6 +162,9 @@ fn performed_by(operation: HostOpV1) -> Program {
         HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity => {
             Program::System
         }
+        HostOpV1::SystemUser | HostOpV1::SystemGroup | HostOpV1::SystemUserGroups => {
+            Program::Accounts
+        }
     }
 }
 
@@ -222,6 +226,10 @@ fn case(program: Program) -> Case {
         Program::Timer => alone("every_host_operation/timer.ken"),
         Program::SignalClaim => alone("every_host_operation/signal.ken"),
         Program::System => alone("every_host_operation/system.ken"),
+        Program::Accounts => Case {
+            arguments: &["user-number", "0", "group-name", "root", "groups", "root"],
+            ..alone("system_accounts.ken")
+        },
     }
 }
 

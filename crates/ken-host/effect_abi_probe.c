@@ -77,6 +77,8 @@ struct NetDatagramReceiveFromRequestV1 { uint64_t socket; uint64_t buffer; uint6
 struct NetStreamOptionSetRequestV1 { uint64_t stream; uint64_t option; uint64_t enabled; };
 struct NetStreamOptionGetRequestV1 { uint64_t stream; uint64_t option; };
 struct ResolveNameRequestV1 { uint64_t capability; struct SliceV1 name; uint64_t port; };
+struct AccountRequestV1 { uint64_t by_name; uint64_t number; struct SliceV1 name; };
+struct AccountNameRequestV1 { struct SliceV1 name; };
 struct ReadinessRegisterRequestV1 { uint64_t set; uint64_t member; uint64_t member_kind; uint64_t interest; uint64_t mode; uint64_t tag; };
 struct ReadinessDeregisterRequestV1 { uint64_t set; uint64_t tag; };
 struct ReadinessWaitRequestV1 { uint64_t set; uint64_t deadline; uint64_t deadline_in_domain; };
@@ -144,6 +146,9 @@ int main(void) {
     printf("REPLY_SYSTEM_NAMES=%d\n", 17);
     printf("REPLY_SYSTEM_PROCESSORS=%d\n", 18);
     printf("REPLY_PROCESS_IDENTITY=%d\n", 19);
+    printf("REPLY_USER_ACCOUNT=%d\n", 20);
+    printf("REPLY_GROUP_ACCOUNT=%d\n", 21);
+    printf("REPLY_USER_GROUPS=%d\n", 22);
     printf("SIGNAL_HANGUP=%d\n", 0);
     printf("SIGNAL_INTERRUPT=%d\n", 1);
     printf("SIGNAL_USER1=%d\n", 2);
@@ -206,6 +211,8 @@ int main(void) {
     FACT_SIZE(NetStreamOptionSetRequestV1); FACT_ALIGN(NetStreamOptionSetRequestV1); FACT_OFFSET(NetStreamOptionSetRequestV1, stream); FACT_OFFSET(NetStreamOptionSetRequestV1, option); FACT_OFFSET(NetStreamOptionSetRequestV1, enabled);
     FACT_SIZE(NetStreamOptionGetRequestV1); FACT_ALIGN(NetStreamOptionGetRequestV1); FACT_OFFSET(NetStreamOptionGetRequestV1, stream); FACT_OFFSET(NetStreamOptionGetRequestV1, option);
     FACT_SIZE(ResolveNameRequestV1); FACT_ALIGN(ResolveNameRequestV1); FACT_OFFSET(ResolveNameRequestV1, capability); FACT_OFFSET(ResolveNameRequestV1, name); FACT_OFFSET(ResolveNameRequestV1, port);
+    FACT_SIZE(AccountRequestV1); FACT_ALIGN(AccountRequestV1); FACT_OFFSET(AccountRequestV1, by_name); FACT_OFFSET(AccountRequestV1, number); FACT_OFFSET(AccountRequestV1, name);
+    FACT_SIZE(AccountNameRequestV1); FACT_ALIGN(AccountNameRequestV1); FACT_OFFSET(AccountNameRequestV1, name);
     FACT_SIZE(ReadinessRegisterRequestV1); FACT_ALIGN(ReadinessRegisterRequestV1); FACT_OFFSET(ReadinessRegisterRequestV1, set); FACT_OFFSET(ReadinessRegisterRequestV1, member); FACT_OFFSET(ReadinessRegisterRequestV1, member_kind); FACT_OFFSET(ReadinessRegisterRequestV1, interest); FACT_OFFSET(ReadinessRegisterRequestV1, mode); FACT_OFFSET(ReadinessRegisterRequestV1, tag);
     FACT_SIZE(ReadinessDeregisterRequestV1); FACT_ALIGN(ReadinessDeregisterRequestV1); FACT_OFFSET(ReadinessDeregisterRequestV1, set); FACT_OFFSET(ReadinessDeregisterRequestV1, tag);
     FACT_SIZE(ReadinessWaitRequestV1); FACT_ALIGN(ReadinessWaitRequestV1); FACT_OFFSET(ReadinessWaitRequestV1, set); FACT_OFFSET(ReadinessWaitRequestV1, deadline); FACT_OFFSET(ReadinessWaitRequestV1, deadline_in_domain);

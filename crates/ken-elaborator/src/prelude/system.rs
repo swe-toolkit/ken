@@ -15,6 +15,8 @@ pub(super) fn register_types(elab: &mut ElabEnv) -> Result<(), ElabError> {
         "data SystemNames = MkSystemNames Bytes Bytes Bytes Bytes Bytes",
         "data SystemProcessors = MkSystemProcessors Int Int",
         "data ProcessIdentity = MkProcessIdentity Int Int Int Int (List Int)",
+        "data UserAccount = MkUserAccount Bytes Int Int",
+        "data GroupAccount = MkGroupAccount Bytes Int",
     ] {
         checked(elab, declaration)?;
     }
@@ -22,20 +24,52 @@ pub(super) fn register_types(elab: &mut ElabEnv) -> Result<(), ElabError> {
 }
 
 pub(super) fn register_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
-    for (name, answer, operation) in [
-        ("system_names", "SystemNames", "PrivateSystemNames"),
-        ("system_processors", "SystemProcessors", "PrivateSystemProcessors"),
-        ("process_identity", "ProcessIdentity", "PrivateSystemIdentity"),
+    // An account is asked for by its number or by its name, in one operation for
+    // users and one for groups. The operand that is not used is 0 or empty.
+    for (name, operand, answer, operation) in [
+        ("system_names", "", "SystemNames", "PrivateSystemNames a"),
+        ("system_processors", "", "SystemProcessors", "PrivateSystemProcessors a"),
+        ("process_identity", "", "ProcessIdentity", "PrivateSystemIdentity a"),
+        (
+            "user_by_number",
+            "(number : Int)",
+            "(Option UserAccount)",
+            r#"PrivateSystemUser a False number b"""#,
+        ),
+        (
+            "user_by_name",
+            "(name : Bytes)",
+            "(Option UserAccount)",
+            "PrivateSystemUser a True (0 : Int) name",
+        ),
+        (
+            "group_by_number",
+            "(number : Int)",
+            "(Option GroupAccount)",
+            r#"PrivateSystemGroup a False number b"""#,
+        ),
+        (
+            "group_by_name",
+            "(name : Bytes)",
+            "(Option GroupAccount)",
+            "PrivateSystemGroup a True (0 : Int) name",
+        ),
+        (
+            "user_groups",
+            "(name : Bytes)",
+            "(Option (List Int))",
+            "PrivateSystemUserGroups a name",
+        ),
     ] {
         checked(
             elab,
             &format!(
                 r#"
-        proc {name} (a : Auth) : HostIO a (Result IOError {answer}) visits [System] =
+        proc {name} (a : Auth) {operand} : HostIO a (Result IOError {answer}) visits [System] =
           Vis (Coproduct (FSOp a) AmbientOp)
             (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
             (Result IOError {answer})
-            (InL (FSOp a) AmbientOp ({operation} a))
+            (InL (FSOp a) AmbientOp ({operation}))
             (\response. Ret (Coproduct (FSOp a) AmbientOp)
               (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
               (Result IOError {answer}) response)

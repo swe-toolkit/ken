@@ -350,8 +350,18 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
     // home. A later deliberate home expansion must update this inventory.
     expected_added.insert(("Capability.Net.Resolve".to_string(), "resolve_name".to_string()));
     // Transition sentinel: RT-HOST-FACTS-OF-THE-SYSTEM adds the checked home of
-    // the `System` operations. A later home expansion must update this inventory.
-    for name in ["system_names", "system_processors", "process_identity"] {
+    // the `System` operations, and RT-HOST-ACCOUNT-NAMES the account look-ups. A
+    // later home expansion must update this inventory.
+    for name in [
+        "system_names",
+        "system_processors",
+        "process_identity",
+        "user_by_number",
+        "user_by_name",
+        "group_by_number",
+        "group_by_name",
+        "user_groups",
+    ] {
         expected_added.insert(("Capability.System.Host".to_string(), name.to_string()));
     }
     // Transition sentinel: RT-CONSOLE-STANDARD-INPUT-METADATA adds the bracket over

@@ -359,24 +359,24 @@ These four admissions allocate no new checked identity and add no
 checked `host_bind` and related wrappers without admitting their
 `FSOp`, `AmbientOp`, `fs_resp` or `ambient_resp` internals.
 
-Thus the closed **floor-identity roster** has sixty-two names: the exact
+Thus the closed **floor-identity roster** has sixty-four names: the exact
 checked identities source may name without an import, not a type
 roster. **`{Auth, Bool, Bottom, BufferSpan, Char, ChildExit,
 ConsoleOp, ConsoleStream, Coproduct, CreatePolicy, Deadline, Decimal,
 DirEntry, DirectoryHandle, DirectoryProgress, Equal, ExitCode, FileError, FileKind,
-FileMetadata, FileOperation, FileTime, HostIO,
+FileMetadata, FileOperation, FileTime, GroupAccount, HostIO,
 IOError, ITree, Instant, List, MappingProt, MonotonicInstant, Nat, Nonblocking,
 Option, Pair, ProcessIdentity, ProcessInput, Prod, ProgramCaps, Prop,
 Proved, ReadProgress,
 ReadResult, ResourceError, ResourceKind, ResourceOpenMode, Result,
 SocketAddress, StateOp, SystemNames, SystemProcessors, Top, TransferCount,
-Unit, Utf8Error, WriteProgress,
+Unit, UserAccount, Utf8Error, WriteProgress,
 console_resp, eqChar, itree_bind, resp_coproduct, resp_state,
 run_state, state_get, state_put}`**. The prior forty-seven identities,
 `ConsoleOp`, `console_resp`, `itree_bind` and `resp_coproduct` are
 re-checked; floor admission alone adds no postulate or `trusted_base()`
 entry. Their qualified constructors and the Pair companions are
-separate from this 62-name count. These identities are not all types:
+separate from this 64-name count. These identities are not all types:
 `Top` and `Bottom` are proposition constants, `Proved` is a proof
 binding, `HostIO` a type-level function, and `console_resp`, `eqChar`,
 `itree_bind`, `resp_coproduct`, `resp_state`, `run_state`, `state_get`
@@ -427,9 +427,10 @@ their exact checked constructor IDs, whereas bare `InL`, `InR` and
 `MkInstant` do not enter B. `MonotonicInstant` and `Deadline` likewise
 admit only `MonotonicInstant.MkMonotonicInstant` and `Deadline.MkDeadline`
 at their exact checked IDs; bare `MkMonotonicInstant` and `MkDeadline`
-do not enter B. The three host-fact types likewise expose only
-`SystemNames.MkSystemNames`, `SystemProcessors.MkSystemProcessors`, and
-`ProcessIdentity.MkProcessIdentity` (§38 §1.17), not the bare leaves.
+do not enter B. The five host-fact types likewise expose only
+`SystemNames.MkSystemNames`, `SystemProcessors.MkSystemProcessors`,
+`ProcessIdentity.MkProcessIdentity`, `UserAccount.MkUserAccount` and
+`GroupAccount.MkGroupAccount` (§38 §1.17), not the bare leaves.
 `ITree` is scoped as a complete family:
 `ITree.Ret` and `ITree.Vis` retain their exact constructor IDs, while
 bare `Ret` and `Vis` do not enter B and may be bound by source.
@@ -566,7 +567,11 @@ answers. They brought the floor to sixty-one. The native operand reader
 selects `FileTime`'s exact constructors, and source independently needs the
 type to supply time operands (§38 §1.12). Only `FileTime.Unchanged`,
 `FileTime.Now`, and `FileTime.At` resolve; their bare leaves are not
-reserved. `FileTime` brings the floor to the sixty-two identities above.
+reserved. `FileTime` brought the floor to sixty-two identities.
+`UserAccount` and `GroupAccount` meet the same two-witness rule as the
+other host-fact types (§38 §1.17): host replies select the exact checked
+constructors and source needs the types to name and inspect the answers.
+They bring the floor to sixty-four identities.
 Until D0 proves both witness clauses for another candidate, that candidate
 has no new ambient availability.
 `BufferWindow`, `ResourceBodyResult`, `ResourceBracketResult`, the `FS`
@@ -672,6 +677,11 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `system_names` | H | Import from `Capability.System.Host` (§38 §1.17). |
 | `system_processors` | H | Import from `Capability.System.Host` (§38 §1.17). |
 | `process_identity` | H | Import from `Capability.System.Host` (§38 §1.17). |
+| `user_by_number` | H | Import from `Capability.System.Host` (§38 §1.17). |
+| `user_by_name` | H | Import from `Capability.System.Host` (§38 §1.17). |
+| `group_by_number` | H | Import from `Capability.System.Host` (§38 §1.17). |
+| `group_by_name` | H | Import from `Capability.System.Host` (§38 §1.17). |
+| `user_groups` | H | Import from `Capability.System.Host` (§38 §1.17). |
 | `read` | H | `Capability.Console.Text` with `write`. |
 | `wall_now` | H | `Capability.Time.WallClock` with clock helpers. |
 | `writeAll` | H | `Capability.System.IO` with positioned transfer operations. |
@@ -840,6 +850,8 @@ RT-CLOCK-OP-NATIVE-PROMOTION adds `MonotonicInstant` and `Deadline`
 H operation rows in `Capability.System.Host`; the historical H counts
 above do not include them. `FileTime` (§38 §1.12) then brings the floor to
 sixty-two; the two filesystem wrappers are separate H rows.
+Account look-ups (§38 §1.17) add `UserAccount` and `GroupAccount`, bringing
+the floor to sixty-four, and five separate H rows in `Capability.System.Host`.
 The prior forty were delivered before Increment 3a; `ReadResult`,
 `FileMetadata`, `FileKind`, `DirEntry`, `FileOperation`, `StateOp` and
 `ConsoleOp` require complete scoped constructor families and source-path

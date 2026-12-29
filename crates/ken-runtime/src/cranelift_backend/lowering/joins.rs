@@ -785,15 +785,16 @@ impl<'a> Lowering<'a> {
         composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
             let static_origin = parent.static_origin;
-            let (arm_suffix, after_join) = self.join_once_suffix(static_origin, composed_suffix.unwrap_or(&[]));
+            let (arm_suffix, after_join) =
+                self.join_once_suffix(static_origin, composed_suffix.unwrap_or(&[]))?;
             // Only a continuing suffix takes the extra frame; an empty or
             // non-ordinary suffix lowers in this frame, as before.
             if let Some(after_join) = after_join {
                 return self.lower_carried_match_then_continue(
-                    builder, scrutinee, cases, borrowed_lane, default, parent, env, after_join,
+                    builder, scrutinee, cases, borrowed_lane, default, parent, env, &arm_suffix, after_join,
                 );
             }
-            let composed_suffix = (!arm_suffix.is_empty()).then_some(arm_suffix);
+            let composed_suffix = (!arm_suffix.is_empty()).then_some(&*arm_suffix);
             let exact_nat_family = cases.len() == 2
                 && cases.iter().any(|case| {
                     case.constructor == self.process_symbols.nat_zero && case.binders == 0
@@ -1713,13 +1714,13 @@ impl<'a> Lowering<'a> {
         &self,
         cases: &[crate::RuntimeMatchCase],
         suffix: &'s [EliminatorFrame<'f>],
-    ) -> (&'s [EliminatorFrame<'f>], Option<&'s [EliminatorFrame<'f>]>) {
+    ) -> (&'s [EliminatorFrame<'f>], Option<JoinedSuffix<'s, 'f>>) {
         let lifted_host = super::first_computational_consumer(suffix).is_some_and(|frame| {
             self.is_lifted_host_target(frame.checked_frame_id)
                 || frame.cases.iter().any(|case| !case.lifted_host_positions.is_empty())
         });
         if cases.len() > 1 && lifted_host {
-            (&[], Some(suffix))
+            (&[], Some(JoinedSuffix::direct(suffix)))
         } else {
             (suffix, None)
         }
@@ -1738,13 +1739,25 @@ impl<'a> Lowering<'a> {
         env: &[LoweringEnvironmentBinding],
         eliminators: &[EliminatorFrame<'_>],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let (arm_suffix, after_join) = match self.join_once_suffix(parent.static_origin, eliminators) {
-            (arm_suffix, None) => self.borrowed_arm_suffix(cases, arm_suffix),
-            joined_once => joined_once,
-        };
-        let join_plan = self.consumed_composed_join_plan_token(parent.static_origin, arm_suffix)?;
+        let (arm_suffix, after_join) =
+            match self.join_once_suffix(parent.static_origin, eliminators)? {
+                (_, None) => {
+                    let (arm_suffix, after_join) = self.borrowed_arm_suffix(cases, eliminators);
+                    (std::borrow::Cow::Borrowed(arm_suffix), after_join)
+                }
+                joined_once => joined_once,
+            };
+        let join_plan =
+            self.consumed_composed_join_plan_token(parent.static_origin, &arm_suffix)?;
         let joined = self.lower_borrowed_match(
-            builder, pointer, cases, default, parent, env, &join_plan, arm_suffix,
+            builder,
+            pointer,
+            cases,
+            default,
+            parent,
+            env,
+            &join_plan,
+            &arm_suffix,
         )?;
         self.continue_joined_operand(builder, joined, after_join)
     }
@@ -1773,13 +1786,15 @@ impl<'a> Lowering<'a> {
         mode: OptionSelectionMode<'_, '_>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         let static_origin = parent.static_origin;
+        let arms;
         let (mode, after_join) = match mode {
             OptionSelectionMode::OrdinaryJoin => (mode, None),
             OptionSelectionMode::ComposedContinuation { eliminators } => {
-                let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators);
+                let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators)?;
+                arms = arm_suffix;
                 (
                     OptionSelectionMode::ComposedContinuation {
-                        eliminators: arm_suffix,
+                        eliminators: &arms,
                     },
                     after_join,
                 )
@@ -2013,8 +2028,12 @@ impl<'a> Lowering<'a> {
             composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
             let static_origin = parent.static_origin;
-            let (arm_suffix, after_join) = self.join_once_suffix(static_origin, composed_suffix.unwrap_or(&[]));
+            let (arm_suffix, after_join) =
+                self.join_once_suffix(static_origin, composed_suffix.unwrap_or(&[]))?;
             if let Some(after_join) = after_join {
+                if !arm_suffix.is_empty() {
+                    return Err(Self::refused_in_arm("selects by a number"));
+                }
                 return self.lower_bounded_nat_match_with_plan_then_continue(
                     builder, nat, structural, cases, _default, parent, env, after_join,
                 );
@@ -2066,7 +2085,7 @@ impl<'a> Lowering<'a> {
                 let mut arm_env = env_with(arm_env, &[]);
                 arm_env.extend_from_slice(env);
                 let body = self.case_body_occurrence(parent, index, &case.body)?;
-                let lowered = self.lower_join_arm(builder, body, &arm_env, arm_suffix)?;
+                let lowered = self.lower_join_arm(builder, body, &arm_env, &arm_suffix)?;
                 match &lowered {
                     LoweringOperand::Specialized(Lowered::Trap(trap)) => {
                         terminal_trap.get_or_insert_with(|| trap.clone());
@@ -2132,12 +2151,12 @@ impl<'a> Lowering<'a> {
             };
             let (arm_suffix, after_join, join_plan) = match continuation {
                 DynamicConstructorContinuation::Producer { eliminators, .. } => {
-                    let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators);
-                    let join_plan = self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
+                    let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators)?;
+                    let join_plan = self.consumed_composed_join_plan_token(static_origin, &arm_suffix)?;
                     (arm_suffix, after_join, join_plan)
                 }
                 DynamicConstructorContinuation::Ordinary { .. } => {
-                    (&[][..], None, self.consumed_join_plan_token(static_origin)?)
+                    (std::borrow::Cow::Borrowed(&[][..]), None, self.consumed_join_plan_token(static_origin)?)
                 }
             };
             let merge = join_plan.has_continuing_predecessor.then(|| {
@@ -2197,7 +2216,7 @@ impl<'a> Lowering<'a> {
                         self.lower_expr(builder, body, &arm_env)?
                     }
                     DynamicConstructorContinuation::Producer { .. } => {
-                        self.lower_join_arm(builder, body, &arm_env, arm_suffix)?
+                        self.lower_join_arm(builder, body, &arm_env, &arm_suffix)?
                     }
                 };
                 if self.seal_source_trap_branch(builder, &lowered)? {
@@ -2592,7 +2611,7 @@ impl<'a> Lowering<'a> {
         join_plan: &JoinPlanToken,
         merge_kind: Option<ScalarMergeKind>,
         join: &'static str,
-        after_join: Option<&[EliminatorFrame<'_>]>,
+        after_join: Option<JoinedSuffix<'_, '_>>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         let joined = self.finish_planned_join(builder, merge, join_plan, merge_kind, join)?;
         self.continue_joined_operand(builder, joined, after_join)
@@ -2609,10 +2628,20 @@ impl<'a> Lowering<'a> {
         default: &RuntimeTrap,
         static_origin_at: SourceParent,
         env: &[LoweringEnvironmentBinding],
-        after_join: &[EliminatorFrame<'_>],
+        arm_suffix: &[EliminatorFrame<'_>],
+        after_join: JoinedSuffix<'_, '_>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let joined =
-            self.lower_carried_match(builder, scrutinee, cases, borrowed_lane, default, static_origin_at, env, None)?;
+        let arm_suffix = (!arm_suffix.is_empty()).then_some(arm_suffix);
+        let joined = self.lower_carried_match(
+            builder,
+            scrutinee,
+            cases,
+            borrowed_lane,
+            default,
+            static_origin_at,
+            env,
+            arm_suffix,
+        )?;
         self.continue_joined_operand(builder, joined, Some(after_join))
     }
 
@@ -2627,7 +2656,7 @@ impl<'a> Lowering<'a> {
         default: &RuntimeTrap,
         static_origin_at: SourceParent,
         env: &[LoweringEnvironmentBinding],
-        after_join: &[EliminatorFrame<'_>],
+        after_join: JoinedSuffix<'_, '_>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         let static_origin = static_origin_at.static_origin;
         let local_join = self.consumed_composed_join_plan_token(static_origin, &[])?;
@@ -2649,17 +2678,92 @@ impl<'a> Lowering<'a> {
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         joined: LoweringOperand,
-        after_join: Option<&[EliminatorFrame<'_>]>,
+        after_join: Option<JoinedSuffix<'_, '_>>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         match after_join {
             Some(suffix) if joined_value_continues(&joined) => self
                 .lower_computational_match_value_composed(
                     builder,
-                    RoutedAnswer::direct(joined),
-                    suffix,
+                    suffix.answer(joined),
+                    suffix.frames,
                 ),
             _ => Ok(joined),
         }
+    }
+
+    /// The answer of an arm at an `AfterJoin` bind, on its way to the join.
+    ///
+    /// The bind takes the joined answer on the checked route, which sends a word
+    /// of no case to the `Ret` case. So a direct answer proves here that its
+    /// constructor is in one of the bind's cases, where both routes do the same.
+    /// One that is in none takes the bind's default, as it would without the join.
+    #[inline(never)]
+    pub(super) fn stop_before_join(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        frame: &ComputationalEliminatorFrame<'_>,
+        answer: RoutedAnswer,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let checked = answer.route == SourceComputationalAnswerRoute::CheckedSelectedRecursor;
+        let word = match &answer.value {
+            LoweringOperand::Specialized(Lowered::Trap(_)) => return Ok(answer.value),
+            LoweringOperand::Specialized(Lowered::Constructor { constructor, .. }) => {
+                if frame
+                    .cases
+                    .iter()
+                    .any(|case| case.constructor == *constructor)
+                {
+                    return Ok(answer.value);
+                }
+                if checked {
+                    return Err(Self::refused_in_arm(
+                        "hands over a checked constructor of no case",
+                    ));
+                }
+                return Ok(LoweringOperand::Specialized(Lowered::Trap(
+                    frame.default.clone(),
+                )));
+            }
+            LoweringOperand::Carried(_) if checked => return Ok(answer.value),
+            LoweringOperand::Carried(word) => *word,
+            LoweringOperand::Specialized(_) | LoweringOperand::Residual(_) => {
+                return Err(Self::refused_in_arm(
+                    "hands over a value that is not a constructor",
+                ));
+            }
+        };
+        let tag = self.emit_carrier_tag(builder, word)?;
+        let known = builder.create_block();
+        for index in 0..frame.cases.len() {
+            let identity = self
+                .static_transition_plan
+                .case_constructor_identity(frame.static_origin, index)?
+                .tag_abi_word()?;
+            let identity = Self::carrier_identity_immediate(builder, identity);
+            let next = builder.create_block();
+            let hit = builder.ins().icmp(
+                cranelift_codegen::ir::condcodes::IntCC::Equal,
+                tag,
+                identity,
+            );
+            builder.ins().brif(hit, known, &[], next, &[]);
+            builder.switch_to_block(next);
+        }
+        let missed = LoweringOperand::Specialized(Lowered::Trap(frame.default.clone()));
+        if !self.seal_source_trap_branch(builder, &missed)? {
+            return Err(Self::refused_in_arm("could not close its default"));
+        }
+        builder.switch_to_block(known);
+        Ok(answer.value)
+    }
+
+    /// An arm met its `AfterJoin` bind where only stopping in front of it is
+    /// right. Going on would run the bind twice, or not at all.
+    pub(super) fn refused_in_arm(what: &'static str) -> CraneliftBackendError {
+        backend_module(
+            LoweringCause::PlannerInvariant,
+            format!("an arm that joins before its bind {what}"),
+        )
     }
 
     pub(super) fn consumed_composed_join_plan_token(
@@ -2677,11 +2781,10 @@ impl<'a> Lowering<'a> {
                 .static_transition_plan
                 .process_composed_join_plan_token(local.origin);
         }
-        let result_origin = suffix.iter().rev().find_map(|frame| match frame {
+        let result_origin = frames_run_here(suffix).iter().rev().find_map(|frame| match frame {
             EliminatorFrame::Computational(frame) => Some(frame.static_origin),
             EliminatorFrame::Ordinary(frame) => Some(frame.static_origin),
-            EliminatorFrame::Active(active) => active
-                .pending
+            EliminatorFrame::Active(active) => frames_run_here(active.pending)
                 .iter()
                 .rev()
                 .find_map(|pending| match pending {
@@ -2689,10 +2792,13 @@ impl<'a> Lowering<'a> {
                     EliminatorFrame::Ordinary(frame) => Some(frame.static_origin),
                     EliminatorFrame::PendingLet(_)
                     | EliminatorFrame::InvocationReturn(_)
-                    | EliminatorFrame::Active(_) => None,
+                    | EliminatorFrame::Active(_)
+                    | EliminatorFrame::AfterJoin(_) => None,
                 })
                 .or_else(|| active.selected_scope.map(|scope| scope.frame.static_origin)),
-            EliminatorFrame::PendingLet(_) | EliminatorFrame::InvocationReturn(_) => None,
+            EliminatorFrame::PendingLet(_)
+            | EliminatorFrame::InvocationReturn(_)
+            | EliminatorFrame::AfterJoin(_) => None,
         });
         match result_origin {
             Some(result_origin) => self
@@ -2716,9 +2822,14 @@ impl<'a> Lowering<'a> {
     ///
     /// The suffix may follow the join under an ordinary eliminator, and under
     /// a computational one at a bracket's acquire dispatch: there one arm
-    /// returns the failure and the other settles the bracket in place, so both
-    /// hand over a finished result. Other heads keep the per-arm form, because
-    /// their continuation is specialized per producer alternative.
+    /// returns the failure and the other settles the bracket, so both hand over
+    /// a finished result. Other heads keep the per-arm form, because their
+    /// continuation is specialized per producer alternative.
+    ///
+    /// A bracket whose body performs a step settles in the function that goes on
+    /// from the step, and the call of that function is chosen by the head. So the
+    /// arms then keep the head as an `AfterJoin` bind: they read it and stop in
+    /// front of it, and it runs once, from the joined value.
     ///
     /// A forced join is lowered once before any head. An earlier attempt had
     /// its arms go on into a recursion over the branch's value, and one of them
@@ -2727,39 +2838,82 @@ impl<'a> Lowering<'a> {
     ///
     /// The lane is read from the same token the branch's own join consumes.
     /// A lookup error answers per-arm here and is raised by that consumption.
+    #[allow(clippy::type_complexity)]
     pub(super) fn join_once_suffix<'s, 'f>(
         &self,
         origin: StaticOriginId,
         suffix: &'s [EliminatorFrame<'f>],
-    ) -> (&'s [EliminatorFrame<'f>], Option<&'s [EliminatorFrame<'f>]>) {
+    ) -> Result<
+        (
+            std::borrow::Cow<'s, [EliminatorFrame<'f>]>,
+            Option<JoinedSuffix<'s, 'f>>,
+        ),
+        CraneliftBackendError,
+    > {
+        use std::borrow::Cow;
         let Some(head) = suffix.first() else {
-            return (suffix, None);
+            return Ok((Cow::Borrowed(suffix), None));
         };
-        let joins_before = self.forced_carrier_joins.contains(&origin)
-            || match head {
-                EliminatorFrame::Ordinary(_) => true,
-                EliminatorFrame::Computational(_) => self
-                    .checked_placement_owner(self.emitting_function_owner)
-                    .is_ok_and(|placement| {
-                        self.bracket_view.settles_acquire_dispatched_at(origin, placement)
-                    }),
-                _ => false,
-            };
-        if joins_before
-            && self
-                .consumed_composed_join_plan_token(origin, &[])
-                .is_ok_and(|local| {
-                    local.representation == JoinResultRepresentation::CarrierWord
-                })
-        {
-            return (&[], Some(suffix));
+        let on_words = || {
+            self.consumed_composed_join_plan_token(origin, &[])
+                .is_ok_and(|local| local.representation == JoinResultRepresentation::CarrierWord)
+        };
+        let joins_before = match head {
+            // An arm of an arm: it stops in front of the same bind.
+            EliminatorFrame::AfterJoin(_) => return Ok((Cow::Borrowed(suffix), None)),
+            EliminatorFrame::Computational(bind) => {
+                let here = self.checked_placement_owner(self.emitting_function_owner)?;
+                let settles_here = self
+                    .bracket_view
+                    .settles_acquire_dispatched_at(origin, here);
+                if !settles_here && self.settles_further_in(origin, here)? && on_words() {
+                    let mut arms = suffix.to_vec();
+                    arms[0] = EliminatorFrame::AfterJoin(*bind);
+                    let after_join = JoinedSuffix {
+                        frames: suffix,
+                        arms_stopped: true,
+                    };
+                    return Ok((Cow::Owned(arms), Some(after_join)));
+                }
+                settles_here
+            }
+            EliminatorFrame::Ordinary(_) => true,
+            EliminatorFrame::PendingLet(_)
+            | EliminatorFrame::InvocationReturn(_)
+            | EliminatorFrame::Active(_) => false,
+        };
+        if (joins_before || self.forced_carrier_joins.contains(&origin)) && on_words() {
+            return Ok((Cow::Borrowed(&[]), Some(JoinedSuffix::direct(suffix))));
         }
         let mut branches = self.arms_with_suffix.borrow_mut();
         if branches.last() != Some(&origin) {
             branches.push(origin);
         }
         drop(branches);
-        (suffix, None)
+        Ok((Cow::Borrowed(suffix), None))
+    }
+
+    /// Whether `origin` dispatches the acquire of a region that settles in a
+    /// function emitted from inside `here`, the one lowered now.
+    fn settles_further_in(
+        &self,
+        origin: StaticOriginId,
+        here: Option<super::ContinuationEmissionOwner>,
+    ) -> Result<bool, CraneliftBackendError> {
+        let Some(here) = here else { return Ok(false) };
+        for placement in self
+            .bracket_view
+            .placements_of_acquire_dispatched_at(origin)
+        {
+            if placement != here
+                && self
+                    .static_transition_plan
+                    .continuation_emission_chain_contains(placement, here)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The refusal of a recursion whose recursive field holds a constructor.
@@ -2789,6 +2943,22 @@ impl<'a> Lowering<'a> {
             if *constructor == self.process_symbols.exit_success
                 || *constructor == self.process_symbols.exit_failure)
     }
+}
+
+/// The frames of `suffix` that run before an `AfterJoin` bind.
+fn frames_run_here<'s, 'f>(suffix: &'s [EliminatorFrame<'f>]) -> &'s [EliminatorFrame<'f>] {
+    let is_after = |frame: &EliminatorFrame<'_>| matches!(frame, EliminatorFrame::AfterJoin(_));
+    for (index, frame) in suffix.iter().enumerate() {
+        match frame {
+            EliminatorFrame::AfterJoin(_) => return &suffix[..index],
+            // The cursor's own frames hold the bind: nothing behind it runs.
+            EliminatorFrame::Active(active) if active.pending.iter().any(is_after) => {
+                return &suffix[..=index];
+            }
+            _ => {}
+        }
+    }
+    suffix
 }
 
 pub(super) fn joined_value_continues(joined: &LoweringOperand) -> bool {

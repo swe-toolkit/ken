@@ -12,16 +12,18 @@
 //! both the old and new `GlobalId` remain in the global env (kernel does not
 //! retract). The `:list` command shows all names in entry order.
 
+use std::collections::HashSet;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use ken_elaborator::{
     extract::v2_extract,
+    open_obligations_of_run,
     prover::{attempt_obligation, Countermodel, Verdict},
-    render_open_obligations, ElabEnv, ElabError,
+    ElabEnv, ElabError, ElabResult,
 };
 use ken_interp::eval::{eval_checked, EvalStore, EvalVal};
-use ken_kernel::Term;
+use ken_kernel::{GlobalId, Term};
 
 // ── Session ───────────────────────────────────────────────────────────────────
 
@@ -32,6 +34,9 @@ struct Session {
     check_seq: usize,
     /// Names registered in this session, in order (for `:list`).
     names: Vec<String>,
+    /// The holes of the open obligations that this session has printed. An import
+    /// stays loaded, and its lines are not repeated at every later declaration.
+    reported: HashSet<GlobalId>,
 }
 
 impl Session {
@@ -56,7 +61,18 @@ impl Session {
             store,
             check_seq: 0,
             names: Vec::new(),
+            reported: HashSet::new(),
         })
+    }
+
+    /// Print the open obligations of `results` and of the loaded modules, each one
+    /// once in a session.
+    fn report_open_obligations(&mut self, results: &[ElabResult]) {
+        for (hole, line) in open_obligations_of_run(&self.env, results) {
+            if self.reported.insert(hole) {
+                println!("{line}");
+            }
+        }
     }
 }
 
@@ -190,6 +206,7 @@ fn do_def(session: &mut Session, src: &str) {
             // A checked import changes the session's scope, not its list of
             // definitions. Do not present the module path as a new binding.
             println!("  imported: {}", src.trim());
+            session.report_open_obligations(&results);
         }
         Ok(results) => {
             // Extract the declared name (second whitespace token after the keyword).
@@ -201,9 +218,7 @@ fn do_def(session: &mut Session, src: &str) {
                 .to_owned();
             println!("  defined: {}", name);
             session.names.push(name);
-            for report in render_open_obligations(&results) {
-                println!("{report}");
-            }
+            session.report_open_obligations(&results);
         }
         Err(e) => println!("  error: {}", e),
     }

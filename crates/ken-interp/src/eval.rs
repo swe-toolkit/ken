@@ -4705,6 +4705,27 @@ pub trait HostHandler {
         Err(ken_host::IoErrorIdentityV1::Unsupported)
     }
 
+    fn user_account(
+        &mut self,
+        _account: &ken_host::AccountV1,
+    ) -> Result<Option<ken_host::UserAccountV1>, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
+    fn group_account(
+        &mut self,
+        _account: &ken_host::AccountV1,
+    ) -> Result<Option<ken_host::GroupAccountV1>, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
+    fn user_groups(
+        &mut self,
+        _name: &std::ffi::CStr,
+    ) -> Result<Option<Vec<u32>>, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
     /// Observation hook for an exact pre-operation capability denial.
     fn fs_denied(&mut self, _denial: CapabilityDenied) {}
 
@@ -5202,6 +5223,27 @@ impl HostHandler for PosixHost {
         &mut self,
     ) -> Result<ken_host::ProcessIdentityV1, ken_host::IoErrorIdentityV1> {
         ken_host::process_identity_v1()
+    }
+
+    fn user_account(
+        &mut self,
+        account: &ken_host::AccountV1,
+    ) -> Result<Option<ken_host::UserAccountV1>, ken_host::IoErrorIdentityV1> {
+        ken_host::user_account_v1(account)
+    }
+
+    fn group_account(
+        &mut self,
+        account: &ken_host::AccountV1,
+    ) -> Result<Option<ken_host::GroupAccountV1>, ken_host::IoErrorIdentityV1> {
+        ken_host::group_account_v1(account)
+    }
+
+    fn user_groups(
+        &mut self,
+        name: &std::ffi::CStr,
+    ) -> Result<Option<Vec<u32>>, ken_host::IoErrorIdentityV1> {
+        ken_host::user_groups_v1(name)
     }
 
     fn clock_sleep_until(&mut self, deadline: BigInt) {
@@ -6705,10 +6747,12 @@ pub struct FSIds {
     pub px11_option_ids: [GlobalId; 2],
     /// `PrivateResolveName` (spec 38 §1.13.3), apart from the Net fourteen.
     pub resolve_op_id: GlobalId,
-    /// Spec 38 §1.17, in code order: names, processors, identity.
-    pub system_op_ids: [GlobalId; 3],
-    /// The constructors of their three answers, in the same order.
-    pub system_answer_ids: [GlobalId; 3],
+    /// Spec 38 §1.17, in code order: names, processors, identity, a user, a group,
+    /// the groups of a user.
+    pub system_op_ids: [GlobalId; 6],
+    /// The constructors of their answers: names, processors, identity, a user
+    /// account, a group account. A list of groups has none of its own.
+    pub system_answer_ids: [GlobalId; 5],
     pub px12_op_ids: [GlobalId; 5],
     pub px12_counter_op_ids: [GlobalId; 3],
     pub px12_timer_op_ids: [GlobalId; 4],
@@ -6858,6 +6902,8 @@ impl FSIds {
                 roles.system_names,
                 roles.system_processors,
                 roles.process_identity,
+                roles.user_account,
+                roles.group_account,
             ],
             px12_op_ids: prelude.px12_op_ids,
             px12_counter_op_ids: prelude.px12_counter_op_ids,
@@ -7656,6 +7702,27 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         self.handler.process_identity()
     }
 
+    fn user_account(
+        &mut self,
+        account: &ken_host::AccountV1,
+    ) -> Result<Option<ken_host::UserAccountV1>, ken_host::IoErrorIdentityV1> {
+        self.handler.user_account(account)
+    }
+
+    fn group_account(
+        &mut self,
+        account: &ken_host::AccountV1,
+    ) -> Result<Option<ken_host::GroupAccountV1>, ken_host::IoErrorIdentityV1> {
+        self.handler.group_account(account)
+    }
+
+    fn user_groups(
+        &mut self,
+        name: &std::ffi::CStr,
+    ) -> Result<Option<Vec<u32>>, ken_host::IoErrorIdentityV1> {
+        self.handler.user_groups(name)
+    }
+
     fn fs_read_file(
         &mut self,
         grant: &ken_host::CapabilityGrantV1,
@@ -8184,6 +8251,40 @@ fn nullary_id(value: &EvalVal) -> Option<GlobalId> {
         EvalVal::Ctor { id, args, .. } if args.is_empty() => Some(*id),
         _ => None,
     }
+}
+
+/// The numbers of groups as a `List Int`, in their order.
+fn group_list_value(groups: &[u32], int: &EvalVal, fs: &FSIds, store: &mut EvalStore) -> EvalVal {
+    groups.iter().rev().fold(
+        make_ctor(fs.nil_id, vec![int.clone()], store),
+        |tail, &group| {
+            let group = EvalVal::Int(i64::from(group));
+            make_ctor(fs.cons_id, vec![int.clone(), group, tail], store)
+        },
+    )
+}
+
+/// `None`, or `Some` of the account that `constructor` makes of a name and its
+/// numbers.
+fn optional_account_value(
+    account: Option<(Vec<u8>, Vec<EvalVal>)>,
+    constructor: GlobalId,
+    fs: &FSIds,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Result<EvalVal, ()> {
+    let (family, index) = globals.constructor(constructor).ok_or(())?;
+    let family = checked_codomain(&family.constructors.get(index).ok_or(())?.type_);
+    let family = checked_type_value(family, globals, store);
+    Ok(match account {
+        Some((name, numbers)) => {
+            let mut fields = vec![EvalVal::Bytes(name)];
+            fields.extend(numbers);
+            let account = make_ctor(constructor, fields, store);
+            make_ctor(fs.some_id, vec![family, account], store)
+        }
+        None => make_ctor(fs.none_id, vec![family], store),
+    })
 }
 
 fn decode_readiness_kind(value: &EvalVal, fs: &FSIds) -> Option<ken_host::ResourceKindV1> {
@@ -8954,15 +9055,31 @@ fn fs_dispatch<H: HostHandler>(
         };
         (operation, request, fs.op_metadata_id)
     } else if let Some(index) = fs.system_op_ids.iter().position(|&id| id == op_id) {
-        let [_auth] = args else {
-            return Some(Err(()));
+        use ken_host::{CanonicalRequestV1 as Request, HostOpV1 as Op};
+        let (operation, request) = match (index, args) {
+            (0, [_auth]) => (Op::SystemNames, Request::SystemNames),
+            (1, [_auth]) => (Op::SystemProcessors, Request::SystemProcessors),
+            (2, [_auth]) => (Op::SystemIdentity, Request::SystemIdentity),
+            (3 | 4, [_auth, by_name, number, EvalVal::Bytes(name)]) => {
+                let account = if decode_bool(by_name, ids)? {
+                    ken_host::AccountKeyV1::Name(name.clone())
+                } else {
+                    // No account has the greatest number, so it stands for every
+                    // number that does not fit.
+                    let number = eval_to_bigint(number)?.to_u64().unwrap_or(u64::MAX);
+                    ken_host::AccountKeyV1::Number(number)
+                };
+                if index == 3 {
+                    (Op::SystemUser, Request::SystemUser { account })
+                } else {
+                    (Op::SystemGroup, Request::SystemGroup { account })
+                }
+            }
+            (5, [_auth, EvalVal::Bytes(name)]) => {
+                (Op::SystemUserGroups, Request::SystemUserGroups { name: name.clone() })
+            }
+            _ => return Some(Err(())),
         };
-        let (operation, request) = [
-            (ken_host::HostOpV1::SystemNames, ken_host::CanonicalRequestV1::SystemNames),
-            (ken_host::HostOpV1::SystemProcessors, ken_host::CanonicalRequestV1::SystemProcessors),
-            (ken_host::HostOpV1::SystemIdentity, ken_host::CanonicalRequestV1::SystemIdentity),
-        ][index]
-            .clone();
         (operation, request, fs.op_metadata_id)
     } else if op_id == fs.px12_op_ids[0] {
         let [_auth] = args else {
@@ -9204,6 +9321,9 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::SystemNames
             | ken_host::HostOpV1::SystemProcessors
             | ken_host::HostOpV1::SystemIdentity
+            | ken_host::HostOpV1::SystemUser
+            | ken_host::HostOpV1::SystemGroup
+            | ken_host::HostOpV1::SystemUserGroups
             | ken_host::HostOpV1::ResourceRelease
     ) {
         None
@@ -9779,10 +9899,7 @@ fn reify_host_reply_v1(
                 return Err(());
             };
             let int = checked_type_value(int, globals, store);
-            let groups = identity.groups.iter().rev().fold(
-                make_ctor(fs.nil_id, vec![int.clone()], store),
-                |tail, &group| make_ctor(fs.cons_id, vec![int.clone(), number(group), tail], store),
-            );
+            let groups = group_list_value(&identity.groups, &int, fs, store);
             let mut fields = [
                 identity.real_user,
                 identity.effective_user,
@@ -9793,6 +9910,43 @@ fn reify_host_reply_v1(
             .to_vec();
             fields.push(groups);
             make_ctor(fs.system_answer_ids[2], fields, store)
+        }
+        Outcome::Success(Reply::UserAccount(account)) => {
+            let constructor = fs.system_answer_ids[3];
+            let account = account.map(|account| {
+                let numbers = [account.user, account.group];
+                (account.name, numbers.map(|number| EvalVal::Int(i64::from(number))).to_vec())
+            });
+            optional_account_value(account, constructor, fs, globals, store)?
+        }
+        Outcome::Success(Reply::GroupAccount(account)) => {
+            let constructor = fs.system_answer_ids[4];
+            let account = account
+                .map(|account| (account.name, vec![EvalVal::Int(i64::from(account.group))]));
+            optional_account_value(account, constructor, fs, globals, store)?
+        }
+        Outcome::Success(Reply::UserGroups(groups)) => {
+            // `ProcessIdentity` has the same list; its first field is an `Int`
+            // and its last one a `List Int`.
+            let (family, index) = globals.constructor(fs.system_answer_ids[2]).ok_or(())?;
+            let mut rest = &family.constructors.get(index).ok_or(())?.type_;
+            let mut fields = Vec::new();
+            while let Term::Pi(field, codomain) = rest {
+                fields.push(&**field);
+                rest = codomain;
+            }
+            let [int, .., list] = fields[..] else {
+                return Err(());
+            };
+            let int = checked_type_value(int, globals, store);
+            let list = checked_type_value(list, globals, store);
+            match groups {
+                Some(groups) => {
+                    let groups = group_list_value(&groups, &int, fs, store);
+                    make_ctor(fs.some_id, vec![list, groups], store)
+                }
+                None => make_ctor(fs.none_id, vec![list], store),
+            }
         }
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::ResourceSettlement(
             _,
@@ -9893,6 +10047,9 @@ fn reify_host_reply_v1(
                 Request::SystemNames
                     | Request::SystemProcessors
                     | Request::SystemIdentity
+                    | Request::SystemUser { .. }
+                    | Request::SystemGroup { .. }
+                    | Request::SystemUserGroups { .. }
                     | Request::FsOpenStandardStream { .. }
             ) =>
         {

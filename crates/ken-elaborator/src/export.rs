@@ -664,7 +664,10 @@ pub(crate) const fn host_operation_family_v1(
         ken_host::HostOpV1::ResolveName => HostOpFamilyV1::Resolve,
         ken_host::HostOpV1::SystemNames
         | ken_host::HostOpV1::SystemProcessors
-        | ken_host::HostOpV1::SystemIdentity => HostOpFamilyV1::System,
+        | ken_host::HostOpV1::SystemIdentity
+        | ken_host::HostOpV1::SystemUser
+        | ken_host::HostOpV1::SystemGroup
+        | ken_host::HostOpV1::SystemUserGroups => HostOpFamilyV1::System,
         ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::ReadinessRegister
         | ken_host::HostOpV1::ReadinessDeregister | ken_host::HostOpV1::ReadinessWait | ken_host::HostOpV1::ReadinessRearm
         | ken_host::HostOpV1::EventCounterOpen | ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake
@@ -794,6 +797,9 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::SystemNames => "SystemNames",
         ken_host::HostOpV1::SystemProcessors => "SystemProcessors",
         ken_host::HostOpV1::SystemIdentity => "SystemIdentity",
+        ken_host::HostOpV1::SystemUser => "SystemUser",
+        ken_host::HostOpV1::SystemGroup => "SystemGroup",
+        ken_host::HostOpV1::SystemUserGroups => "SystemUserGroups",
         ken_host::HostOpV1::ReadinessOpen => "ReadinessOpen",
         ken_host::HostOpV1::ReadinessRegister => "ReadinessRegister",
         ken_host::HostOpV1::ReadinessDeregister => "ReadinessDeregister",

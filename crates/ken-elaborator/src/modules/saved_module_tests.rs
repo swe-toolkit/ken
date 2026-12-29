@@ -968,6 +968,36 @@ fn a_run_that_could_miss_something_is_repeated_with_everything() {
     assert_eq!(ask("Rare.refl_nat"), [Way::Needed, Way::Whole]);
 }
 
+/// SOURCE: the ruling `evt_5hpgt44c0jr19`, point 2; `33 §3.2.2`. MEASURED: the open
+/// claims that a run with saved modules names, and the ones of a run from source.
+/// The program needs neither `settled`, whose claim the kernel has a proof of, nor
+/// `unsettled`, whose claim is open, so the second run leaves both out. CLAIMED: a
+/// report is the same with saved modules, without a run that loads everything. THE
+/// GAP: claims about one number each. Promise class: durable invariant.
+#[test]
+fn a_run_with_saved_modules_names_the_same_open_claims() {
+    let claims = "pub fn used (x : Int) : Int = x
+pub fn settled (x : Int) : Char = (32 : Int)
+pub fn unsettled (x : Int) : Char = (55296 : Int)
+";
+    let root = Root::new(&[("Claims", claims)]);
+    let program = "import Claims (used)\nfn own (x : Int) : Int = used x\n";
+    let named = |run: &SavedRun| {
+        let results = run.results.as_ref().expect("it is accepted");
+        crate::render_open_obligations_of_run(&run.elab, results)
+    };
+    let source = check_saved(root.0.path(), program, &Files::new());
+    let expected = named(&source);
+    assert_eq!(expected.len(), 1, "{expected:?}");
+    assert!(expected[0].starts_with("unknown Claims.unsettled.refinement."));
+
+    let run = check_saved(root.0.path(), program, &saved(&source.elab).files);
+    assert_eq!(named(&run), expected);
+    assert!(!run.elab.env.asked_for_left_out(), "also not by the report");
+    assert_eq!(run.ways, [Way::Needed]);
+    assert!(assert_agrees(&run, &source.elab) >= 2, "both functions");
+}
+
 /// SOURCE: the ruling `evt_5grgxa0m0t45a`, section 3. The files here have the
 /// right key and digest, as only the user's own compiler can write them. The
 /// program names both declarations, so the kernel sees them. It would not see one

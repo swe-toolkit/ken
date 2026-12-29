@@ -704,7 +704,7 @@ fn a_chosen_host_computation_that_can_fault_is_refused_not_reordered() {
         .expect("the program is refused, or its row needs promoting");
     assert!(
         refusal.contains("error[E0079]")
-            && refusal.contains("normalized HostIO body is neither identity-checked Ret nor Vis"),
+            && refusal.contains("the continuation returns a variable that may hold a computation"),
         "{refusal}"
     );
 }

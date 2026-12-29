@@ -436,34 +436,61 @@ fn every_question_reads_the_system_again() {
     assert_eq!(stated, expected, "{}", stated.escape_ascii());
 }
 
-/// Durable invariant. MEASURED: three functions that ask, each with the label and
-/// without it. CLAIMED: a function cannot ask the system without showing `System`
-/// in its row.
+/// Durable invariant (spec 38 §1.17). MEASURED: for each of the eight operations, a
+/// function that asks, with the label, without it, and without the import. CLAIMED: a
+/// function cannot ask the system without showing `System` in its row, and the
+/// operation comes only by its import, as the one that the compiler has. THE GAP: none
+/// known.
 #[test]
 fn a_function_that_asks_shows_the_label() {
+    const ZERO: &str = "(0 : Int)";
+    const NAME: &str = "b\"root\"";
     let asks = [
-        ("system_names", "SystemNames"),
-        ("system_processors", "SystemProcessors"),
-        ("process_identity", "ProcessIdentity"),
+        ("system_names", "", "SystemNames"),
+        ("system_processors", "", "SystemProcessors"),
+        ("process_identity", "", "ProcessIdentity"),
+        ("user_by_number", ZERO, "(Option UserAccount)"),
+        ("user_by_name", NAME, "(Option UserAccount)"),
+        ("group_by_number", ZERO, "(Option GroupAccount)"),
+        ("group_by_name", NAME, "(Option GroupAccount)"),
+        ("user_groups", NAME, "(Option (List Int))"),
     ];
-    for (operation, answer) in asks {
-        let check = |row: &str| {
-            let mut env = ElabEnv::new().unwrap();
-            env.set_catalog_roots_v1(&[
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")
-            ])
-            .unwrap();
-            let source = format!(
-                "import Capability.System.Host ({operation})\n\
-                 proc asks : HostIO ANone (Result IOError {answer}) visits [{row}] =\n  \
-                 {operation} ANone\n"
-            );
-            env.elaborate_file(&source).map(|_| ()).map_err(|error| format!("{error:?}"))
-        };
-        assert_eq!(check("System"), Ok(()), "{operation} with the label");
-        let refused = check("").expect_err("a hidden question is refused");
+    let function = |(operation, operand, answer): (&str, &str, &str), row: &str| {
+        format!(
+            "proc asks_{operation} : HostIO ANone (Result IOError {answer}) visits [{row}] =\n  \
+             {operation} ANone {operand}\n\n"
+        )
+    };
+    let check = |imported: &str, functions: &str| {
+        let mut env = ElabEnv::new().unwrap();
+        env.set_catalog_roots_v1(&[
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")
+        ])
+        .unwrap();
+        let own = asks.map(|(operation, ..)| env.globals[operation]);
+        let checked = env.elaborate_file(&format!("{imported}{functions}"));
+        checked.map(|_| (env, own)).map_err(|error| format!("{error:?}"))
+    };
+    let all = asks.map(|(operation, ..)| operation).join(", ");
+    let shown = asks.map(|ask| function(ask, "System")).concat();
+    let (env, own) = check(&format!("import Capability.System.Host ({all})\n\n"), &shown)
+        .unwrap_or_else(|error| panic!("with the label: {error}"));
+    for ((operation, ..), own) in asks.into_iter().zip(own) {
+        let asking = env.globals[format!("asks_{operation}").as_str()];
+        let (_, body) = env.env.transparent_body(asking).expect("a checked body");
+        assert!(format!("{body:?}").contains(&format!("{own:?}")), "another {operation}");
+    }
+    for ask in asks {
+        let operation = ask.0;
+        let import = format!("import Capability.System.Host ({operation})\n\n");
+        let refused = check(&import, &function(ask, "")).err().expect("a hidden question");
         assert!(
             refused.contains("EffectEscapes") && refused.contains("System"),
+            "{operation}: {refused}"
+        );
+        let refused = check("", &function(ask, "System")).err().expect("no import");
+        assert!(
+            refused.contains("UnboundName") && refused.contains(operation),
             "{operation}: {refused}"
         );
     }

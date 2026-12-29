@@ -8,7 +8,9 @@
 //! - every declaration whose name stands in a text that this run checks, outside
 //!   comments,
 //! - every class, record and instance, and the standard operators,
-//! - every assumption, so that the kernel's own list of them is complete.
+//! - every assumption, so that the kernel's own list of them is complete,
+//! - the hole of every recorded obligation, so that a report can ask whether it is
+//!   proved.
 //!
 //! The names are only compared as they are spelled. This need not be exact: the
 //! environment notes a question about a declaration that was left out, and then
@@ -219,6 +221,8 @@ pub(in crate::modules) fn needed(
                 }
             }
         }
+        let obligations = file.results.iter().flat_map(|result| &result.obligations);
+        pending.extend(obligations.map(|obligation| obligation.hole_id));
         pending.extend(file.named_fields.iter().map(|fields| fields.type_id));
         pending.extend(file.instances.iter().map(|info| info.instance_id));
     }

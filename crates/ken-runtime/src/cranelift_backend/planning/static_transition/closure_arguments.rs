@@ -312,6 +312,8 @@ pub(super) fn record_static_formal_run(observation: StaticFormalRunObservation) 
 #[cfg(feature = "px8-ds-test-support")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClosureArgumentResponseRowObservation {
+    /// Which plan of the window installed it, counted from 0.
+    pub plan: usize,
     /// `responses.static_response_continuations` or `responses.bracket_rows`.
     pub family: &'static str,
     /// The row's identity: its continuation id, or its bracket region ordinal.
@@ -331,7 +333,8 @@ pub struct ClosureArgumentResponseRowObservation {
 
 #[cfg(feature = "px8-ds-test-support")]
 thread_local! {
-    static RESPONSE_ROWS: std::cell::RefCell<Option<Vec<ClosureArgumentResponseRowObservation>>> =
+    static RESPONSE_ROWS:
+        std::cell::RefCell<Option<(usize, Vec<ClosureArgumentResponseRowObservation>)>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -343,10 +346,10 @@ pub fn with_closure_argument_response_row_observations<T>(
 ) -> (T, Vec<ClosureArgumentResponseRowObservation>) {
     RESPONSE_ROWS.with(|slot| {
         assert!(slot.borrow().is_none(), "response row windows cannot nest");
-        *slot.borrow_mut() = Some(Vec::new());
+        *slot.borrow_mut() = Some((0, Vec::new()));
     });
     let result = operation();
-    let rows = RESPONSE_ROWS.with(|slot| slot.borrow_mut().take().expect("response row window"));
+    let (_, rows) = RESPONSE_ROWS.with(|slot| slot.borrow_mut().take().expect("response row window"));
     (result, rows)
 }
 
@@ -1829,21 +1832,21 @@ impl StaticTransitionPlan<'_> {
         Ok(declared_slot)
     }
 
-    /// Whether generated context `ancestor` is on `owner`'s emission chain:
-    /// `owner` is `Specialization(ancestor)`, or is emitted, directly or through
-    /// generated contexts, from inside it. Planner identity only; no origin.
+    /// Whether `ancestor` is on `owner`'s emission chain: `owner` is `ancestor`,
+    /// or is emitted, directly or through generated contexts, from inside it.
+    /// Planner identity only; no origin.
     pub(in crate::cranelift_backend) fn continuation_emission_chain_contains(
         &self,
         owner: ContinuationEmissionOwner,
-        ancestor: super::continuations::ContinuationSpecializationId,
+        ancestor: ContinuationEmissionOwner,
     ) -> Result<bool, CraneliftBackendError> {
         let mut current = owner;
         for _ in 0..=self.continuation_specializations.len() {
+            if current == ancestor {
+                return Ok(true);
+            }
             match current {
                 ContinuationEmissionOwner::Specialization(id) => {
-                    if id == ancestor {
-                        return Ok(true);
-                    }
                     current = self.continuation_specializations.get(id.0 as usize)
                         .filter(|unit| unit.id == id)
                         .ok_or_else(|| planner_error(
@@ -2018,9 +2021,10 @@ impl StaticTransitionPlan<'_> {
 
     #[cfg(feature = "px8-ds-test-support")]
     pub(super) fn record_response_rows(&self) -> Result<(), CraneliftBackendError> {
-        if RESPONSE_ROWS.with(|slot| slot.borrow().is_none()) {
+        let Some(plan) = RESPONSE_ROWS.with(|slot| slot.borrow().as_ref().map(|(plans, _)| *plans))
+        else {
             return Ok(());
-        }
+        };
         let excluded = &self.closure_arguments.static_declarations;
         let mut rows = Vec::new();
         let records = self.static_response_continuations.iter()
@@ -2035,6 +2039,7 @@ impl StaticTransitionPlan<'_> {
                 _ => (None, None),
             };
             rows.push(ClosureArgumentResponseRowObservation {
+                plan,
                 family: family.name(),
                 id,
                 root_specialization,
@@ -2047,7 +2052,8 @@ impl StaticTransitionPlan<'_> {
             });
         }
         RESPONSE_ROWS.with(|slot| {
-            if let Some(observed) = slot.borrow_mut().as_mut() {
+            if let Some((plans, observed)) = slot.borrow_mut().as_mut() {
+                *plans += 1;
                 observed.extend(rows);
             }
         });

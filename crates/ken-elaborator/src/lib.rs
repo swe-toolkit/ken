@@ -101,8 +101,8 @@ pub use export::{
     WardResourceLifetimeMonitor,
 };
 pub use extract::{
-    render_open_obligations, v2_extract, ExtractionResult, ObligationId, ObligationTriple,
-    ProvKind, Provenance,
+    open_obligations_of_run, render_open_obligations, render_open_obligations_of_run, v2_extract,
+    ExtractionResult, ObligationId, ObligationTriple, ProvKind, Provenance,
 };
 pub use foreign::{
     trusted_base_delta, FfiRuntimeCheck, ForeignBinding, ForeignEnv, MarshalKind, MarshalSig,

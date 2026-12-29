@@ -1,7 +1,8 @@
 # Strict catalog package homes — seed cases
 
 Format: `../../README.md`.
-Spec: `30-taxonomy §4`; `33 §3.3`; `35 §5`; `36 §4.2`; `38 §1.12`.
+Spec: `30-taxonomy §4`; `33 §3.3`; `35 §5`; `36 §4.2`; `38 §1.12`,
+`§1.17`.
 Attached-proof selection also uses `33 §8.2`.
 
 These cases are authored but unexecuted. No Ken check or official
@@ -808,16 +809,20 @@ the range case.
 
 - promise class: durable provider-edge invariant.
 - spec: `30-taxonomy §4`; `33 §3.3`; `38 §1.17`.
-- given: Load Strict roots containing `Capability.System.Host`. For each
-  `name` in `system_names`, `system_processors`, and `process_identity`,
-  use a separate client with `import Capability.System.Host (name)` and
-  `export name`. Compare to a client omitting only that selective import
-  and retaining the provider in its loaded roots.
-- expect: The explicit import accepts and resolves `name` to its exact
-  checked provider identity. The omission rejects with `UnboundName`
-  naming that operation. No operation is admitted to the bare floor.
-  The three qualified answer constructors are floor paths, not operation
-  exports; their controls are in `../taxonomy/minimality.md`.
+- given: in a fresh pre-source environment, record the `GlobalId` of each
+  `system_names`, `system_processors`, `process_identity`, `user_by_number`,
+  `user_by_name`, `group_by_number`, `group_by_name`, and `user_groups` before
+  loading catalog source. Load Strict roots containing
+  `Capability.System.Host`. For each name, use a separate client with
+  `import Capability.System.Host (name)` and `export name`. Pair it with a
+  client omitting only that selective import and retaining the provider.
+- measured: each import's resolved `GlobalId`, its comparison with the
+  pre-source snapshot, and the exact omission result.
+- expect: all eight explicit imports accept and resolve `name` to the
+  snapshotted provider identity. Each omission rejects with `UnboundName`
+  naming that operation. No operation is admitted to the bare floor. The
+  five qualified answer constructors are floor paths, not operation exports;
+  their controls are in `../taxonomy/minimality.md`.
 - why: ambient host admission does not imply ambient source naming.
 
 ### surface/modules/abi-s2-directory-stream-operations-require-imports

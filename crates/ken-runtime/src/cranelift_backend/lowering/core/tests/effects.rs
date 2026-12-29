@@ -6208,9 +6208,11 @@ fn ac1_a_specialized_constructor_scrutinee_still_selects_and_delivers() {
 /// **CLAIMED:** the original `D5` pair, ABI-A2's carried append/rename seats,
 /// ABI-S6's Mapping write payload, PX10 B2's Open Arg0 (F argv/null/live and
 /// R-NODES) and Push Arg2/3 (native smoke, operation-pair and F rows),
-/// BufferThaw Arg2 (carried thaw payload), and ResolveName Arg0 (a name from a
-/// program argument, `ken-cli`'s `rt_native_resolve_name_carried_name`) are
-/// activated, and no others.
+/// BufferThaw Arg2 (carried thaw payload), ResolveName Arg0 (a name from a
+/// program argument, `ken-cli`'s `rt_native_resolve_name_carried_name`), and
+/// SystemUser Arg2, SystemGroup Arg2 and SystemUserGroups Arg0 (names from
+/// program arguments, `ken-cli`'s `cat_system_accounts`) are activated, and no
+/// others.
 /// **THE GAP this closes:** a forbidden list only reddens on a seat someone
 /// thought to name. This scans the authoritative population and asserts the
 /// whole partition, so a new byte-span seat, or a later flip of one nobody
@@ -6286,6 +6288,9 @@ fn ac_4_byte_span_seats_are_activated_exactly_where_evidence_proved_them() {
                 EffectSeatSlot::Argument(2),
             ),
             (ken_host::HostOpV1::BufferThaw, EffectSeatSlot::Argument(2)),
+            (ken_host::HostOpV1::SystemUser, EffectSeatSlot::Argument(2)),
+            (ken_host::HostOpV1::SystemGroup, EffectSeatSlot::Argument(2)),
+            (ken_host::HostOpV1::SystemUserGroups, EffectSeatSlot::Argument(0)),
         ],
         "the EITHER_PHASE byte-span inventory is not the evidence-backed set"
     );

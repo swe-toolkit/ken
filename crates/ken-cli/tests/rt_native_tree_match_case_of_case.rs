@@ -43,11 +43,55 @@ proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
   }
 "#;
 
-// The shared ExitCode bind from the checked R2 fixture at 4f101bba0. Unlike
-// SOURCE, its two effectful arms return through one continuation; the D1
-// producer-local route must be taken rather than the ordinary Match emitter.
+// A bind over a choice that stays data: one arm has a nested pattern, so the
+// choice is not performed where it stands. Its arms return through one
+// continuation, and the D1 producer-local route must be taken rather than the
+// ordinary Match emitter.
 #[cfg(target_os = "linux")]
 const SHARED_BIND_SOURCE: &str = r#"program capabilities FS APartial
+import Capability.Console.Text (print_line)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+proc decide (byte : UInt8) (rest : List Bytes) : HostIO APartial ExitCode visits [Console] =
+  host_bind APartial ExitCode ExitCode
+    (match (match eq_int (uint8_to_int byte) 1 {
+      True |-> ExitCode.Success;
+      False |-> ExitCode.Failure 7
+    }) {
+      ExitCode.Success |-> host_bind APartial Unit ExitCode
+        (host_console APartial Unit (print_line "accepted"))
+        (\_. host_pure APartial ExitCode ExitCode.Success);
+      ExitCode.Failure code |-> match rest {
+        Cons _ (Cons _ _) |-> host_bind APartial Unit ExitCode
+          (host_console APartial Unit (print_line "rejected, and more"))
+          (\_. host_pure APartial ExitCode (ExitCode.Failure code));
+        Cons _ Nil |-> host_bind APartial Unit ExitCode
+          (host_console APartial Unit (print_line "rejected"))
+          (\_. host_pure APartial ExitCode (ExitCode.Failure code));
+        Nil |-> host_pure APartial ExitCode (ExitCode.Failure code)
+      }
+    })
+    (\code. host_pure APartial ExitCode code)
+
+proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode visits [Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd |-> match arguments {
+      Nil |-> host_pure APartial ExitCode (ExitCode.Failure 90);
+      Cons _argv0 rest |-> match rest {
+        Nil |-> host_pure APartial ExitCode (ExitCode.Failure 91);
+        Cons argument _more |-> match bytes_at argument 0 {
+          None |-> host_pure APartial ExitCode (ExitCode.Failure 92);
+          Some byte |-> decide byte rest
+        }
+      }
+    }
+  }
+"#;
+
+// The same bind over a choice between plain steps, which is performed where it
+// stands since RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND.
+#[cfg(target_os = "linux")]
+const PLAIN_STEPS_SOURCE: &str = r#"program capabilities FS APartial
 import Capability.Console.Text (print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 proc decide (byte : UInt8) : HostIO APartial ExitCode visits [Console] =
@@ -433,6 +477,55 @@ fn shared_bind_exit_code_arm_matches_interpreter(byte: u8, stdout: &[u8], exit: 
         native_ops, interp_ops,
         "the effects must agree for byte {byte}"
     );
+}
+
+// Spec: 42 §3.3 and §6; 45 §4. Promise class: durable invariant. MEASURED: the
+// native program and the interpreter agree on output, exit and effects for both
+// arms. CLAIMED: a choice between plain steps under a bind runs its one arm once,
+// then what follows. THE GAP: two bytes, one shape.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_choice_between_plain_steps_matches_interpreter() {
+    let dir = tempfile::tempdir().unwrap();
+    let artifact = ken_cli::build_native_program_with_roots(
+        PLAIN_STEPS_SOURCE,
+        ken_cli::SourceFormat::Ken,
+        &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
+        "rt-tree-exit-plain-steps",
+        dir.path(),
+        ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+    )
+    .expect("the choice between plain steps emits a native artifact");
+    for (byte, stdout, exit) in [
+        (1_u8, b"accepted\n".as_slice(), 0),
+        (2_u8, b"rejected\n".as_slice(), 7),
+    ] {
+        let mut host = ken_interp::PosixHost::new_at(dir.path());
+        let interpreted = ken_cli::run_program_effect_observation(
+            PLAIN_STEPS_SOURCE,
+            ken_cli::SourceFormat::Ken,
+            &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
+            &[b"ken".to_vec(), vec![byte]],
+            &[],
+            dir.path().as_os_str().as_encoded_bytes(),
+            &mut host,
+        )
+        .expect("the same checked source runs in the interpreter");
+        assert_eq!(interpreted.stdout, stdout, "interpreter byte {byte}");
+        assert_eq!(interpreted.exit_status, exit, "interpreter byte {byte}");
+        assert_eq!(interpreted.effect_trace.len(), 1, "writes of byte {byte}");
+        let native = ken_runtime::run_bound_process_effect_observation(
+            &artifact.artifact,
+            &ken_runtime::NativeEffectRunOptionsV1 {
+                arguments: vec!["ken".into(), std::ffi::OsString::from_vec(vec![byte])],
+                environment: Vec::new(),
+                cwd: dir.path().to_owned(),
+                plan_hash: artifact.plan_transport_hash,
+            },
+        )
+        .expect("the native artifact runs on this byte");
+        assert_eq!(native, interpreted, "byte {byte}");
+    }
 }
 
 // Promise class: durable invariant. MEASURED: D1 hits and native/interpreter

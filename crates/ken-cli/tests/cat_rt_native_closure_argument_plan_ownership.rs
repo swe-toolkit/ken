@@ -182,6 +182,9 @@ struct Observed {
     template_only_overrides: Vec<TemplateOnlyOverrideObservation>,
     /// Every selected pending-call admission the planner issued.
     admissions: Vec<SelectedPendingCallAdmissionObservation>,
+    /// How often the build was attempted. It starts over when lowering refuses
+    /// a join, and each attempt makes its own plan.
+    attempts: usize,
     /// Per compilation, every capturing worker lowering could define: live
     /// (with its first emitting caller and instruction kind) or dead.
     worker_definitions: Vec<Vec<CapturingWorkerDefinitionObservation>>,
@@ -282,7 +285,10 @@ fn build_source_observed(
                 };
                 let cycles = || ken_runtime::with_tail_call_cycle_observations(definitions);
                 let dispatches = || ken_runtime::with_labelled_dispatch_observations(cycles);
-                let (observed, frame_slots) = ken_runtime::with_frame_slot_observations(dispatches);
+                let ((observed, frame_slots), attempts) =
+                    ken_runtime::with_scalar_join_feedback_attempts(|| {
+                        ken_runtime::with_frame_slot_observations(dispatches)
+                    });
                 let (observed, labelled_dispatches) = observed;
                 let (((observed, template_only_overrides), worker_definitions), tail_call_cycles) =
                     observed;
@@ -310,6 +316,7 @@ fn build_source_observed(
                     environment_refusals,
                     template_only_overrides,
                     admissions,
+                    attempts: attempts.iter().map(|build| build.attempts).sum(),
                     worker_definitions,
                     tail_call_cycles,
                     labelled_dispatches,
@@ -486,8 +493,8 @@ fn assert_builds_to_close(label: &str, observed: &Observed) {
     );
 }
 
-/// Every pending-call admission the build issued, grouped by producer, split
-/// into producers admitted under closure-argument owners and the rest.
+/// Every pending-call admission the build issued, plan by plan: the producers
+/// admitted under closure-argument owners, with their copies.
 ///
 /// Durable invariant (Architect evt_1pjp65wb03zc4, AC-1). MEASURED: the
 /// planner's issued admissions, keyed by (emission owner, producer).
@@ -496,13 +503,33 @@ fn assert_builds_to_close(label: &str, observed: &Observed) {
 /// `Predeclared` owner: the replaced declaration's unit never executes. Every
 /// other producer keeps exactly one admission, under its one raw owner. THE
 /// GAP: which outcome each copy reaches is the caller's assertion.
-fn assert_admitted_per_specialization(
-    label: &str,
-    observed: &Observed,
-) -> std::collections::BTreeMap<u32, Vec<(u32, SelectedPendingCallOutcomeObservation)>> {
+///
+/// Each attempt of the build has one plan, and each plan is judged alone.
+fn assert_admitted_per_specialization(label: &str, observed: &Observed) -> Vec<CopiesByProducer> {
     eprintln!("{label}: {} pending-call admissions: {:?}", observed.admissions.len(), observed.admissions);
-    let mut by_producer = std::collections::BTreeMap::<u32, Vec<&SelectedPendingCallAdmissionObservation>>::new();
+    let mut plans = std::collections::BTreeMap::<usize, Vec<&SelectedPendingCallAdmissionObservation>>::new();
     for admission in &observed.admissions {
+        plans.entry(admission.plan).or_default().push(admission);
+    }
+    assert!(
+        plans.keys().copied().eq(0..observed.attempts),
+        "{label}: {} attempts, and admissions in the plans {:?}",
+        observed.attempts,
+        plans.keys()
+    );
+    plans.values().map(|admissions| admitted_in_one_plan(label, admissions)).collect()
+}
+
+/// For each producer that closure-argument copies lower, the outcome under each.
+type CopiesByProducer =
+    std::collections::BTreeMap<u32, Vec<(u32, SelectedPendingCallOutcomeObservation)>>;
+
+fn admitted_in_one_plan(
+    label: &str,
+    admissions: &[&SelectedPendingCallAdmissionObservation],
+) -> CopiesByProducer {
+    let mut by_producer = std::collections::BTreeMap::<u32, Vec<&SelectedPendingCallAdmissionObservation>>::new();
+    for &admission in admissions {
         by_producer.entry(admission.producer).or_default().push(admission);
     }
     let mut copied = std::collections::BTreeMap::new();
@@ -538,32 +565,35 @@ fn assert_admitted_per_specialization(
 /// its own unit and context (without its own context, a copy is refused
 /// `MissingDeclaredMembers` instead).
 fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
-    let rooted = observed
-        .rows
-        .iter()
-        .filter_map(|row| row.root_specialization)
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut compared = 0;
-    for (producer, copies) in assert_admitted_per_specialization(label, observed) {
-        let ids = copies.iter().map(|(id, _)| *id).collect::<std::collections::BTreeSet<_>>();
-        // A library function that takes a closure has copies of its own.
-        if ids.is_disjoint(&rooted) {
-            continue;
-        }
-        compared += 1;
-        assert_eq!(
-            ids, rooted,
-            "{label}: producer {producer} is admitted once per specialization its response rows are issued for"
-        );
-        for (id, outcome) in &copies {
+    for (plan, admitted) in assert_admitted_per_specialization(label, observed).iter().enumerate() {
+        let rooted = observed
+            .rows
+            .iter()
+            .filter(|row| row.plan == plan)
+            .filter_map(|row| row.root_specialization)
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut compared = 0;
+        for (producer, copies) in admitted {
+            let ids = copies.iter().map(|(id, _)| *id).collect::<std::collections::BTreeSet<_>>();
+            // A library function that takes a closure has copies of its own.
+            if ids.is_disjoint(&rooted) {
+                continue;
+            }
+            compared += 1;
             assert_eq!(
-                *outcome,
-                SelectedPendingCallOutcomeObservation::NotApplicable,
-                "{label}: producer {producer} under ClosureArgument({id})"
+                ids, rooted,
+                "{label}, plan {plan}: producer {producer} is admitted once per specialization its response rows are issued for"
             );
+            for (id, outcome) in copies {
+                assert_eq!(
+                    *outcome,
+                    SelectedPendingCallOutcomeObservation::NotApplicable,
+                    "{label}, plan {plan}: producer {producer} under ClosureArgument({id})"
+                );
+            }
         }
+        assert!(compared > 0, "{label}, plan {plan}: no producer is admitted for an issued specialization");
     }
-    assert!(compared > 0, "{label}: no producer is admitted for an issued specialization");
 }
 
 // line_service refuses nowhere now: it builds to close. The name is the one
@@ -850,8 +880,47 @@ proc main
 /// specializations replace. `delayed` recurses, so it is not inlined, and
 /// takes the static closure `done`, called with two different closures. Its
 /// recursive arm binds the result of `selected_body`, whose source Match
-/// constructs that result in both arms with differing bodies: the shape a
-/// selected pending call validates by its response owner.
+/// constructs that result in both arms with differing bodies. Two arms share the
+/// constructor `MkFileError`, so one stops at the inner choice and the bind stays
+/// data: the shape a selected pending call validates by its response owner.
+const TWO_SPECIALIZATION_NESTED_PENDING: &str = r#"program capabilities FS APartial
+import Capability.Console.Text (flush, print_line)
+import Capability.Filesystem.Authority (readFile)
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+proc selected_body (read : Result FileError Bytes) (message : String)
+  : Unit -> HostIO APartial Unit visits [Console] =
+  \_. match read {
+    Err (MkFileError _ (Some _) _) |-> host_console APartial Unit (print_line message) ;
+    Err (MkFileError _ None _) |-> host_pure APartial Unit MkUnit ;
+    Ok _ |-> host_bind APartial (Result IOError Unit) Unit
+      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure APartial Unit MkUnit)
+  }
+
+proc delayed (actions : List Unit) (read : Result FileError Bytes) (done : Unit -> HostIO APartial ExitCode)
+  : HostIO APartial ExitCode visits [Console] =
+  match actions {
+    Nil |-> done MkUnit ;
+    Cons _ rest |-> host_bind APartial Unit ExitCode
+      (selected_body read "captured" MkUnit)
+      (\_. delayed rest read done)
+  }
+
+proc main (_input : ProcessInput) (caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      host_bind APartial (Result FileError Bytes) ExitCode
+        (host_fs APartial (Result FileError Bytes)
+          (readFile APartial cap (bytes_encode "missing.bin")))
+        (\read. match read {
+          Err _ |-> delayed (Cons Unit MkUnit (Nil Unit)) read (\_. host_pure APartial ExitCode ExitCode.Success) ;
+          Ok _ |-> delayed (Cons Unit MkUnit (Nil Unit)) read (\_. host_pure APartial ExitCode (ExitCode.Failure (1 : UInt8)))
+        })
+  }
+"#;
+
+/// The same without a nested pattern. The choice is performed where it stands.
 const TWO_SPECIALIZATION_SELECTED_PENDING: &str = r#"program capabilities FS APartial
 import Capability.Console.Text (flush, is_terminal, print_line)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
@@ -884,7 +953,7 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 "#;
 
 // Durable invariant (Architect evt_107hv7m9hgg21 AC-1, evt_1pjp65wb03zc4).
-// MEASURED: the pending-call admissions issued for TWO_SPECIALIZATION_SELECTED_PENDING,
+// MEASURED: the pending-call admissions issued for TWO_SPECIALIZATION_NESTED_PENDING,
 // the closure-argument families recorded, that the native build succeeds, and
 // the artifact's exit status, stdout and stderr against the interpreter's run
 // of the same source (CAPACITY AC-1d, Steward evt_6a4qwn2ta0epj). CLAIMED: the
@@ -901,13 +970,15 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 // GAP: the row does not observe bracket settlement multi-id entries. "0
 // multi-id settlements" is not claimed here: it transfers to
 // RT-NATIVE-BRACKET-SETTLEMENT-WORKER-ROUTE (Steward evt_4pcj1qrcyhqwd). The
-// interpreter's console
-// streams are non-terminal, as the artifact's piped streams are, so both take
-// the same arm of `main`; the other arm is not run.
+// file is missing in both lanes, so both take the same arm of `main`; the other
+// arm is not run. The program without a nested pattern is compared with the
+// interpreter only: its console streams are non-terminal in both lanes.
 #[test]
 fn selected_pending_call_is_validated_once_per_closure_argument_specialization() {
     let label = "two-specialization selected pending";
-    let run = build_and_run_source(label, TWO_SPECIALIZATION_SELECTED_PENDING);
+    let performed = build_and_run_source(label, TWO_SPECIALIZATION_SELECTED_PENDING);
+    assert_native_matches_interpreter(label, &performed);
+    let run = build_and_run_source(label, TWO_SPECIALIZATION_NESTED_PENDING);
     assert_native_matches_interpreter(label, &run);
     let observed = &run.observed;
     assert!(
@@ -915,53 +986,54 @@ fn selected_pending_call_is_validated_once_per_closure_argument_specialization()
         "{label}: a closure-argument owner family refused: {:?}",
         observed.families
     );
-    let copied = assert_admitted_per_specialization(label, &observed);
-    let [(producer, copies)] = copied.iter().collect::<Vec<_>>()[..] else {
-        panic!("{label}: expected one copied producer: {copied:?}")
-    };
-    assert_eq!(copies.len(), 2, "{label}: producer {producer}: one admission per closure: {copies:?}");
-    let mut routes = std::collections::BTreeSet::new();
-    let mut leaves = std::collections::BTreeSet::new();
-    let mut response_owners = Vec::new();
-    for (id, outcome) in copies {
-        let SelectedPendingCallOutcomeObservation::ValidatedResponseOwner {
-            candidates,
-            defining_function,
-            visited,
-            traversed_families,
-            gates,
-            gate_binder_pairs,
-        } = outcome
-        else {
-            panic!("{label}: producer {producer} under ClosureArgument({id}) is not owner-validated: {outcome:?}")
+    for copied in assert_admitted_per_specialization(label, observed) {
+        let [(producer, copies)] = copied.iter().collect::<Vec<_>>()[..] else {
+            panic!("{label}: expected one copied producer: {copied:?}")
         };
-        routes.insert(format!("{defining_function:?} {visited:?} {traversed_families:?} {gates:?} {gate_binder_pairs:?}"));
-        leaves.insert(candidates.iter().map(|candidate| (candidate.arm, candidate.body)).collect::<Vec<_>>());
-        response_owners.push(
-            candidates
-                .iter()
-                .map(|candidate| match candidate.callee {
-                    ken_runtime::SelectedPendingCalleeObservation::StaticResponseOwner(owner) => owner,
-                    ken_runtime::SelectedPendingCalleeObservation::OrdinarySpecialization(_) => {
-                        panic!("{label}: a leaf under ClosureArgument({id}) is not validated by a response owner: {candidates:?}")
-                    }
-                })
-                .collect::<std::collections::BTreeSet<_>>(),
-        );
-        assert_eq!(
-            candidates.iter().map(|candidate| candidate.arm).collect::<Vec<_>>(),
-            vec![0, 1],
-            "{label}: both source arms are admitted under ClosureArgument({id})"
-        );
-    }
-    assert_eq!(routes.len(), 1, "{label}: the copies agree on the owner-free route: {routes:?}");
-    assert_eq!(leaves.len(), 1, "{label}: the copies admit the same source leaves: {leaves:?}");
-    for (index, owners) in response_owners.iter().enumerate() {
-        for other in &response_owners[index + 1..] {
-            assert!(
-                owners.is_disjoint(other),
-                "{label}: two copies are validated by one response owner: {response_owners:?}"
+        assert_eq!(copies.len(), 2, "{label}: producer {producer}: one admission per closure: {copies:?}");
+        let mut routes = std::collections::BTreeSet::new();
+        let mut leaves = std::collections::BTreeSet::new();
+        let mut response_owners = Vec::new();
+        for (id, outcome) in copies {
+            let SelectedPendingCallOutcomeObservation::ValidatedResponseOwner {
+                candidates,
+                defining_function,
+                visited,
+                traversed_families,
+                gates,
+                gate_binder_pairs,
+            } = outcome
+            else {
+                panic!("{label}: producer {producer} under ClosureArgument({id}) is not owner-validated: {outcome:?}")
+            };
+            routes.insert(format!("{defining_function:?} {visited:?} {traversed_families:?} {gates:?} {gate_binder_pairs:?}"));
+            leaves.insert(candidates.iter().map(|candidate| (candidate.arm, candidate.body)).collect::<Vec<_>>());
+            response_owners.push(
+                candidates
+                    .iter()
+                    .map(|candidate| match candidate.callee {
+                        ken_runtime::SelectedPendingCalleeObservation::StaticResponseOwner(owner) => owner,
+                        ken_runtime::SelectedPendingCalleeObservation::OrdinarySpecialization(_) => {
+                            panic!("{label}: a leaf under ClosureArgument({id}) is not validated by a response owner: {candidates:?}")
+                        }
+                    })
+                    .collect::<std::collections::BTreeSet<_>>(),
             );
+            assert_eq!(
+                candidates.iter().map(|candidate| candidate.arm).collect::<Vec<_>>(),
+                vec![0, 1],
+                "{label}: both source arms are admitted under ClosureArgument({id})"
+            );
+        }
+        assert_eq!(routes.len(), 1, "{label}: the copies agree on the owner-free route: {routes:?}");
+        assert_eq!(leaves.len(), 1, "{label}: the copies admit the same source leaves: {leaves:?}");
+        for (index, owners) in response_owners.iter().enumerate() {
+            for other in &response_owners[index + 1..] {
+                assert!(
+                    owners.is_disjoint(other),
+                    "{label}: two copies are validated by one response owner: {response_owners:?}"
+                );
+            }
         }
     }
 }
@@ -1000,18 +1072,20 @@ fn build_and_run_source_with(example: &str, source: &str, arguments: &[Vec<u8>])
         std::thread::Builder::new()
             .stack_size(256 * 1024 * 1024)
             .spawn_scoped(scope, || {
-                let (((built, families), admissions), self_tail_calls) =
-                    ken_runtime::with_self_tail_call_observations(|| {
-                        ken_runtime::with_selected_pending_call_admissions(|| {
-                            ken_runtime::with_closure_argument_owner_refusal_families(|| {
-                                ken_cli::build_native_program_with_roots(
-                                    source,
-                                    ken_cli::SourceFormat::Ken,
-                                    &roots,
-                                    "native-program",
-                                    artifacts.path(),
-                                    profile(),
-                                )
+                let ((((built, families), admissions), self_tail_calls), attempts) =
+                    ken_runtime::with_scalar_join_feedback_attempts(|| {
+                        ken_runtime::with_self_tail_call_observations(|| {
+                            ken_runtime::with_selected_pending_call_admissions(|| {
+                                ken_runtime::with_closure_argument_owner_refusal_families(|| {
+                                    ken_cli::build_native_program_with_roots(
+                                        source,
+                                        ken_cli::SourceFormat::Ken,
+                                        &roots,
+                                        "native-program",
+                                        artifacts.path(),
+                                        profile(),
+                                    )
+                                })
                             })
                         })
                     });
@@ -1063,6 +1137,7 @@ fn build_and_run_source_with(example: &str, source: &str, arguments: &[Vec<u8>])
                         environment_refusals: Vec::new(),
                         template_only_overrides: Vec::new(),
                         admissions,
+                        attempts: attempts.iter().map(|build| build.attempts).sum(),
                         worker_definitions: Vec::new(),
                         tail_call_cycles: Vec::new(),
                         labelled_dispatches: Vec::new(),

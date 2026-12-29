@@ -102,15 +102,15 @@ The loader proceeds as follows:
    Bottom, BufferSpan, Char, ChildExit, ConsoleOp, ConsoleStream,
    Coproduct, CreatePolicy, Deadline, Decimal, DirEntry, DirectoryHandle,
    DirectoryProgress, Equal, ExitCode, FileError, FileKind, FileMetadata,
-   FileOperation, FileTime, HostIO, IOError, ITree,
+   FileOperation, FileTime, GroupAccount, HostIO, IOError, ITree,
    Instant, List, MappingProt, MonotonicInstant, Nat, Nonblocking,
    Option, Pair, ProcessIdentity, ProcessInput, Prod,
    ProgramCaps, Prop, Proved, ReadProgress, ReadResult, ResourceError,
    ResourceKind, ResourceOpenMode, Result, SocketAddress, StateOp,
    SystemNames, SystemProcessors, Top, TransferCount,
-   Unit, Utf8Error, WriteProgress, console_resp, eqChar, itree_bind,
+   Unit, UserAccount, Utf8Error, WriteProgress, console_resp, eqChar, itree_bind,
    resp_coproduct, resp_state, run_state, state_get, state_put}`
-   (`30-taxonomy §4`; `33 §3.3`). These sixty-two checked identities
+   (`30-taxonomy §4`; `33 §3.3`). These sixty-four checked identities
    are ambiently nameable in source; not all are types. `Top`
    and `Bottom` are proposition constants, `Proved` is a proof binding,
    `HostIO` is a type-level function, and `console_resp`, `eqChar`,
@@ -144,8 +144,9 @@ The loader proceeds as follows:
    `MonotonicInstant.MkMonotonicInstant` and `Deadline.MkDeadline` likewise
    resolve only at their exact qualified paths (§38 §1.15). The host-fact
    constructors likewise resolve as `SystemNames.MkSystemNames`,
-   `SystemProcessors.MkSystemProcessors`, and
-   `ProcessIdentity.MkProcessIdentity` (§38 §1.17).
+   `SystemProcessors.MkSystemProcessors`,
+   `ProcessIdentity.MkProcessIdentity`, `UserAccount.MkUserAccount` and
+   `GroupAccount.MkGroupAccount` (§38 §1.17).
    `ConsoleStream`'s entire checked family is scoped:
    `ConsoleStream.Stdin`, `ConsoleStream.Stdout`, and
    `ConsoleStream.Stderr` resolve to its three exact constructor IDs;
@@ -153,7 +154,7 @@ The loader proceeds as follows:
    spelling do not enter B. `ConsoleOp` is scoped as four exact paths:
    `ConsoleOp.Read`, `ConsoleOp.Write`, `ConsoleOp.Flush`, and
    `ConsoleOp.IsTerminal`; their bare cases do not enter B. Scoped
-   constructors do not increase the sixty-two-name count. `DirectoryHandle`
+   constructors do not increase the sixty-four-name count. `DirectoryHandle`
    keeps its constructor private under either spelling; the cases of
    `DirectoryProgress` resolve only as `DirectoryProgress.DirectoryEntries`
    and `DirectoryProgress.DirectoryEnd` (§38 §1.14). `IOError`'s
@@ -214,7 +215,7 @@ The loader proceeds as follows:
    program, with an identical `trusted_base()` delta.
 
 Installing a floor member or Pair companion is a resolution operation over
-declarations that already exist. The loader reuses all sixty-two exact
+declarations that already exist. The loader reuses all sixty-four exact
 checked prelude-floor identities, including `Top` and `Bottom` as
 proposition constants, `Proved`'s proof-term identity, the registered
 `eqChar` comparator ID, the three prior State-operation IDs, and the

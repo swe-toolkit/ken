@@ -4315,6 +4315,34 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         ],
     };
 
+    const OPTIONAL_USER: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::OptionNone),
+            N::Fixed {
+                role: R::OptionSome,
+                children: &[N::Fixed {
+                    role: R::UserAccount,
+                    children: &[REPLY_TEXT, N::native_int(), N::native_int()],
+                }],
+            },
+        ]));
+    const OPTIONAL_GROUP: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::OptionNone),
+            N::Fixed {
+                role: R::OptionSome,
+                children: &[N::Fixed {
+                    role: R::GroupAccount,
+                    children: &[REPLY_TEXT, N::native_int()],
+                }],
+            },
+        ]));
+    const OPTIONAL_GROUP_LIST: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::OptionNone),
+            N::Fixed { role: R::OptionSome, children: &[GROUP_LIST] },
+        ]));
+
     let (error, ok) = match operation {
         // Returns a `Bool` before any synthesized producer runs, so neither arm
         // exists. Not a gap: the early return is above the synthesis entirely.
@@ -4328,6 +4356,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::SystemNames => (IO_ERRORS, SYSTEM_NAMES),
         Op::SystemProcessors => (IO_ERRORS, SYSTEM_PROCESSORS),
         Op::SystemIdentity => (IO_ERRORS, PROCESS_IDENTITY),
+        Op::SystemUser => (IO_ERRORS, OPTIONAL_USER),
+        Op::SystemGroup => (IO_ERRORS, OPTIONAL_GROUP),
+        Op::SystemUserGroups => (IO_ERRORS, OPTIONAL_GROUP_LIST),
         Op::FsReadFile => (READ_FILE_ERROR, N::Absent),
         Op::FsOpen => (READ_FILE_ERROR, N::Absent),
         // ⚠ The `ok` arm here is the emitter's `else` branch, which is `Unit`.
@@ -5366,8 +5397,15 @@ impl StaticTransitionPlan<'_> {
         emitter: Option<ContinuationEmissionOwner>,
     ) -> Result<bool, CraneliftBackendError> {
         match (self.k_call_placements.get(identity), emitter) {
-            (Some(KCallPlacement::Transported { destination_unit, .. }), Some(emitter)) =>
-                self.continuation_emission_chain_contains(emitter, *destination_unit),
+            (
+                Some(KCallPlacement::Transported {
+                    destination_unit, ..
+                }),
+                Some(emitter),
+            ) => self.continuation_emission_chain_contains(
+                emitter,
+                ContinuationEmissionOwner::Specialization(*destination_unit),
+            ),
             _ => Ok(false),
         }
     }
@@ -7541,8 +7579,12 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
             {
                 if closure_argument_rooted {
                     geometric_hits += 1;
-                    if !plan.continuation_emission_chain_contains(source.emission_owner(), candidate.id())?
-                        && plan.copied_emitting_worker(source.emission_owner(), candidate.id())?.is_none()
+                    if !plan.continuation_emission_chain_contains(
+                        source.emission_owner(),
+                        ContinuationEmissionOwner::Specialization(candidate.id()),
+                    )? && plan
+                        .copied_emitting_worker(source.emission_owner(), candidate.id())?
+                        .is_none()
                     {
                         continue;
                     }
@@ -12343,17 +12385,20 @@ fn boundary_bind_continuation_is_authorized(
 /// value returned by the exact emitted owner.
 ///
 /// This is the authorization boundary for `BoundaryClosureEnvironment` records.
-/// It follows result flow through control wrappers and descends only through
-/// value-container fields. A closure merely present in an emitted body is not a
-/// boundary value and receives no record.
+/// It follows result flow through control wrappers, from a variable to the `let`
+/// that binds it, and descends only through value-container fields. A closure
+/// merely present in an emitted body is not a boundary value and receives no
+/// record.
 fn boundary_result_value_contains_closure(
     plan: &StaticTransitionPlan<'_>,
     root: StaticOriginId,
     closure: StaticOriginId,
 ) -> Result<bool, CraneliftBackendError> {
-    let mut pending = vec![root];
+    // With each occurrence, what the binders since the root stand for, the
+    // innermost last: the value of a `let`, or nothing for a field of a match.
+    let mut pending = vec![(root, Vec::<Option<StaticOriginId>>::new())];
     let mut seen = BTreeSet::new();
-    while let Some(origin) = pending.pop() {
+    while let Some((origin, bound)) = pending.pop() {
         if !seen.insert(origin) {
             continue;
         }
@@ -12366,31 +12411,46 @@ fn boundary_result_value_contains_closure(
             | RuntimeExpr::CheckedRecursiveInvocation { .. }
             | RuntimeExpr::CheckedComputationalIHSlots { .. }
             | RuntimeExpr::CheckedComputationalIHInvocation { .. } => {
-                pending.push(child(0)?);
+                pending.push((child(0)?, bound));
             }
-            RuntimeExpr::Let { .. } => pending.push(child(1)?),
+            RuntimeExpr::Let { .. } => {
+                let mut inside = bound;
+                inside.push(Some(child(0)?));
+                pending.push((child(1)?, inside));
+            }
+            RuntimeExpr::Var(index) => {
+                let at = bound.len().checked_sub(1 + *index as usize);
+                if let Some((at, value)) = at.and_then(|at| Some((at, bound[at]?))) {
+                    pending.push((value, bound[..at].to_vec()));
+                }
+            }
             RuntimeExpr::If { .. } => {
-                pending.push(child(1)?);
-                pending.push(child(2)?);
+                pending.push((child(1)?, bound.clone()));
+                pending.push((child(2)?, bound));
             }
             RuntimeExpr::Match { cases, .. } => {
-                for ordinal in 0..cases.len() {
-                    pending.push(child(1 + ordinal)?);
+                for (ordinal, case) in cases.iter().enumerate() {
+                    let mut inside = bound.clone();
+                    inside.resize(bound.len() + case.binders, None);
+                    pending.push((child(1 + ordinal)?, inside));
                 }
             }
             RuntimeExpr::ComputationalMatch { cases, .. } => {
-                for ordinal in 0..cases.len() {
-                    pending.push(child(1 + ordinal)?);
+                for (ordinal, case) in cases.iter().enumerate() {
+                    let binders = case.argument_binders + case.ih_binder_count();
+                    let mut inside = bound.clone();
+                    inside.resize(bound.len() + binders, None);
+                    pending.push((child(1 + ordinal)?, inside));
                 }
             }
             RuntimeExpr::Construct { args, .. } => {
                 for ordinal in 0..args.len() {
-                    pending.push(child(ordinal)?);
+                    pending.push((child(ordinal)?, bound.clone()));
                 }
             }
             RuntimeExpr::Record { fields } => {
                 for ordinal in 0..fields.len() {
-                    pending.push(child(ordinal)?);
+                    pending.push((child(ordinal)?, bound.clone()));
                 }
             }
             RuntimeExpr::LexicalClosure { captures, .. } => {
@@ -12401,11 +12461,10 @@ fn boundary_result_value_contains_closure(
                 // which reads no constructed value's ABI.
                 // The body is code, not a value field. Captures begin at child 1.
                 for ordinal in 0..captures.len() {
-                    pending.push(child(1 + ordinal)?);
+                    pending.push((child(1 + ordinal)?, bound.clone()));
                 }
             }
             RuntimeExpr::Value(_)
-            | RuntimeExpr::Var(_)
             | RuntimeExpr::PrimitiveCall { .. }
             | RuntimeExpr::Project { .. }
             | RuntimeExpr::Closure { .. }
