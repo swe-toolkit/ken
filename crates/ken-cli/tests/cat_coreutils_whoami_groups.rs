@@ -112,6 +112,8 @@ fn each_divergence_of_groups_is_as_stated() {
     let rows = [
         row("groups --version").prints("groups (Ken examples)"),
         row("groups ann --ver -x").prints("groups (Ken examples)"),
+        // GNU prints `toor : sudo root docker`, for `root` has the same number.
+        row("groups toor").prints("toor : sudo docker"),
         // GNU writes `bob : users `, then the message, then `5555 sudo`.
         merged,
         // GNU is ended by SIGPIPE.

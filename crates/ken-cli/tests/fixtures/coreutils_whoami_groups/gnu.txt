@@ -205,9 +205,6 @@ exit 0
 $ groups root
 out root : root\n
 exit 0
-$ groups toor
-out toor : sudo docker\n
-exit 0
 $ groups bob
 out bob : users 5555 sudo\n
 ! groups: cannot find name for group ID 5555
