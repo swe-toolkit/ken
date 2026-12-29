@@ -654,8 +654,10 @@ fn a_list_of_100_elements_that_compute_is_not_bound() {
 
 /// A value with more than 64 fields that compute is prepared as if the program
 /// wrote it at its use, and one with 64 is not. Promise class of this row:
-/// transition sentinel. The number bounds the cost of a build, and another number
-/// changes this row and no answer.
+/// transition sentinel. The number is `MOST_SHARED_FIELDS`, a budget that bounds
+/// the cost of a build; no answer depends on it. The row goes when that budget goes,
+/// that is, when a function no longer captures each shared field on its own. If only
+/// the number changes, the row takes the new one.
 #[test]
 fn a_value_shares_64_fields_and_not_65() {
     for (fields, bound) in [(64, true), (65, false)] {
