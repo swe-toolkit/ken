@@ -464,11 +464,15 @@ claim with no conformance case is a claim no one can rely on
   values in `core_semantic_hash`, module and native-name propagation, term
   controls, and earlier-v0 inspection.
 - `runtime/seed-native-library-contract.md` — Chapter 49's separate-object
-  import, pinned refusals, trust lanes, and operator fixity under companion v3.
-- `runtime/seed-native-library-data-values.md` — Chapter 49's companion v3:
+  import, pinned refusals, trust lanes, and operator fixity under companion v4.
+- `runtime/seed-native-library-data-values.md` — Chapter 49's companion v4:
   data-value and erasure cases, applied-pair shape refusal, stable constructor
-  identity, canonical type/table inputs, native-name scheme 1, and version
+  identity, canonical type/table inputs, native-name scheme 2, and version
   refusal.
+- `runtime/seed-native-library-records-and-type-names.md` — Chapter 46's
+  checked field-name metadata and Chapter 49's declared-type name reach,
+  private-record projection, class exclusion, field-table validation, and
+  field-bound native names.
 - `runtime/evaluation/seed-j-endpoint-comparison.md` — `J` with stuck
   primitive and match endpoints: matching and differing operands, branches,
   and captures under a dependent motive, plus a regular-motive control

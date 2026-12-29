@@ -2,7 +2,7 @@
 
 Format: `../README.md`.
 Spec: Chapter 46 §§1.3, 3.1, 3.2, and 7 at exact tip
-`4d2139d0e93420c2917d75a255f52554dde436e`.
+`183663abd9b91e0666a283293b59893bb3b4061a`.
 The companion consumer uses Chapter 49 §§2, 3, and 6 at the same tip.
 
 These are contract expectations. CV ran no tests or official conformance
@@ -41,12 +41,13 @@ runner for this seed; no CI, publication, or landing is claimed.
 
 - promise class: normative compatibility vector.
 - spec: §46 §§3.1, 3.2; §49 §§2, 3, 6.
-- given: construct two well-formed version-3 library companions with the
+- given: construct two well-formed version-4 library companions with the
   same provider package identity and export symbol. Their checked packages
-  differ only in the value of the `String` constant, `"one"` or `"three"`.
-  Independently derive each package's canonical semantic preimage and
-  `core_semantic_hash`, then derive each export name from the full §49
-  scheme-1 preimage.
+  differ only in the value of the `String` constant, `"one"` or `"three"`,
+  and contain no records or classes. Independently derive each package's
+  canonical semantic preimage and `core_semantic_hash`, then derive each
+  export name from the full §49 scheme-2 preimage, including the digest of
+  the encoded empty field table after the result type.
 - expect: each recorded export name is `ken_lib_v1_` plus the lowercase
   SHA-256 digest of its independently derived name preimage; that preimage
   contains the corresponding provider `core_semantic_hash`. The test does
