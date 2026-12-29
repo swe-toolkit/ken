@@ -1197,6 +1197,17 @@ fn made (n : Int) : C Int = C_instance_Int\npub fn f (a : Type) (n : Int) : C In
         &["f"],
         "it has effects",
     );
+    // The row of a member of a group.
+    refused(
+        "pub proc f (n : Nat) (tree : ITree ConsoleOp console_resp Unit)
+    : ITree ConsoleOp console_resp Unit visits [Console] =
+  match n { Zero ↦ tree; Suc less ↦ g less tree }
+proc g (n : Nat) (tree : ITree ConsoleOp console_resp Unit)
+    : ITree ConsoleOp console_resp Unit visits [Console] =
+  match n { Zero ↦ tree; Suc less ↦ f less tree }",
+        &["f"],
+        "it has effects",
+    );
     // Under the workspace, so that the program finds the catalog.
     let program = source_in(
         tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap(),

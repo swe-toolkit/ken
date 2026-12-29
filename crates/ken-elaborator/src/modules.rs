@@ -5095,17 +5095,6 @@ fn join_mutual_carried_rows(elab: &mut ElabEnv, members: &[(String, ken_kernel::
     }
 }
 
-fn register_declared_effect_row(
-    elab: &mut ElabEnv,
-    rdecl: &crate::resolve::RDecl,
-) -> Result<(), ElabError> {
-    if let Some(row) = crate::elab::surface_declared_row_type(rdecl)? {
-        elab.module_state.note_effect_row(&rdecl.name);
-        elab.effect_rows.insert(rdecl.name.clone(), row);
-    }
-    Ok(())
-}
-
 fn elaborate_checked(
     elab: &mut ElabEnv,
     rdecl: &crate::resolve::RDecl,
@@ -7063,14 +7052,16 @@ fn expand_scope_frame<'d>(
                             ),
                         )?;
                         let mut footprinted = Vec::new();
-                        for ((&index, rdecl), result) in scc.iter().zip(members.iter()).zip(results)
+                        for ((&index, rdecl), mut result) in
+                            scc.iter().zip(members.iter()).zip(results)
                         {
+                            // An importer asks for the row by the identity.
+                            result.effect_row_type = crate::elab::surface_declared_row_type(rdecl)?;
                             register_obligation_holes(elab, &result);
                             register_effect_row(elab, rdecl, &result);
                             if crate::elab::registers_body_footprint(rdecl) {
                                 footprinted.push((result.name.clone(), result.def_id));
                             }
-                            register_declared_effect_row(elab, rdecl)?;
                             record_checked_local(
                                 scope,
                                 canonical_leaf(&rdecl.name),
