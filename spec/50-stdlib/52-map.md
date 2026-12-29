@@ -172,13 +172,14 @@ metadata now would burden every proof to thread a field that buys nothing this
 WP, and would guess the follow-on's scheme (AVL vs red-black vs weight-balanced)
 wrong.
 
-**The balancing follow-on is a superseding representation, not an extension.**
-It introduces whatever metadata its scheme needs and **re-proves the same small
-law set** under the new rep. That bounded re-proof is the honest, explicit price
-of the correctness-now / perf-later split (flagged in §7, not hidden). The
-**surface API (§4) is representation-independent at the signature level**, so it
-is stable across the rep change — only the bodies and the invariant's balance
-conjunct change.
+**The balanced table is its own package.** `Data.Collections.OrderedTable` has
+the operations of §4 and `delete` over a height-balanced tree. Its laws state
+that a look-up follows inserts and deletes, that the listing is strictly
+ascending and agrees with the look-up, and that the depth is bounded by the
+logarithm of the size. It supersedes this carrier as the table that programs
+build and query. This carrier stays as the one on which the set and relation
+laws (`58`) are proved. Its operations are private, so a program has one keyed
+table to import.
 
 Package home: the `collections` package (`catalog/packages/Data/Collections/`, alongside the
 landed `List`/`Nat` floor); exact file path is Foundation's to fix.
@@ -454,9 +455,7 @@ Confirmed by Architect (structure/scope) + spec-leader + Steward.
 **Deferred to a tracked follow-on** (each a *named* follow-on, never a silent
 gap — AC3):
 
-- **(a) balance / rotations / O(log n) worst-case** — perf, separable; a
-  **superseding representation** with a bounded re-proof of this same law set
-  (§3). Explicitly the honest price of correctness-now/perf-later.
+- (a) **balance**: delivered by `Data.Collections.OrderedTable` (§3).
 - **(b) `delete`** — the **operation and its correctness proof, together** (not
   op-in/proof-out, which would muddy the proved-not-tested identity). Nothing on
   `letter-frequency`'s critical path needs it.
