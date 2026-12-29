@@ -56,6 +56,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   (`def To (a : Type) = Int → a`) are rows.
 - **AC-2.** The declaration keeps its type as written: no hash, native name or type
   string of a library that builds today changes.
+- **AC-3.** In `rt_native_library_names`, the program's own record `M` lists its
+  fields in another order than the library's, so that a reading by position fails.
 - **Mutation.** Without the unfolding all rows of AC-1 are refused. CI is green.
 
 ## Stop

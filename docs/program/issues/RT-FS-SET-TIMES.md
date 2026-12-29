@@ -1,13 +1,13 @@
 ---
 id: RT-FS-SET-TIMES
 title: "A Ken program can read the times of a file and cannot set them: touch cannot be written, and no copy can keep its times"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1
 gate: architect
 depends_on: [RT-FS-CREATE-PRIVATE-ENTRY]
-blocks: [APP-COREUTILS-TOUCH]
+blocks: [APP-COREUTILS-CP-LINKS-AND-ATTRIBUTES, APP-COREUTILS-TOUCH, RT-HOST-ACCOUNT-NAMES]
 github: null
 origin: "Operator 2026-12-18: coreutils cycle, filesystem slot. touch is the most used tool of that slot that no host operation can serve. Steward-framed 2026-12-28. L3."
 ---
