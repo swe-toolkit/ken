@@ -31,9 +31,11 @@ these two out of the rest. A number that comes twice in the rest, but is neither
 of the two, stays there twice.
 
 ```ken
-import Core.Classes.LawfulClasses (bool_or)
+import Core.Classes.LawfulClasses (DecEq_instance_Int, bool_or)
 
 import Core.Logic.Transport (cong, trans)
+
+import Data.Collections.Derived (contains)
 
 pub fn process_groups (effective : Int) (groups : List Int) : List Int =
   Cons Int effective (shortened effective effective groups)
@@ -70,14 +72,6 @@ fn without (number : Int) (groups : List Int) : List Int =
         False ↦ Cons Int group (without number rest)
       }
   }
-
--- Whether the number is in the list.
-
-pub fn is_in (number : Int) (groups : List Int) : Bool =
-  match groups {
-    Nil ↦ False;
-    Cons group rest ↦ bool_or (eq_int number group) (is_in number rest)
-  }
 ```
 
 ## Using it
@@ -106,19 +100,19 @@ reads the result to learn what a process may do can rely on that.
 pub proof are_all for process_groups
       (number : Int) (effective : Int) (groups : List Int)
     : Equal Bool
-        (is_in number (process_groups effective groups))
-        (is_in number (Cons Int effective groups)) =
+        (contains Int DecEq_instance_Int number (process_groups effective groups))
+        (contains Int DecEq_instance_Int number (Cons Int effective groups)) =
   once_is_enough
     (eq_int number effective)
-    (is_in number (shortened effective effective groups))
-    (is_in number groups)
+    (contains Int DecEq_instance_Int number (shortened effective effective groups))
+    (contains Int DecEq_instance_Int number groups)
     (shortened_keeps number effective effective groups)
 
 pub proof are_all for own_groups_first
       (number : Int) (real : Int) (effective : Int) (groups : List Int)
     : Equal Bool
-        (is_in number (own_groups_first real effective groups))
-        (is_in number (Cons Int real (Cons Int effective groups))) =
+        (contains Int DecEq_instance_Int number (own_groups_first real effective groups))
+        (contains Int DecEq_instance_Int number (Cons Int real (Cons Int effective groups))) =
   after_own_are_all number real effective groups (eq_int effective real) Refl
 ```
 
@@ -153,7 +147,9 @@ theorem shortened_keeps
 
 -- Whether the number is one of the two or in the list.
 fn with_two (number : Int) (first : Int) (last : Int) (groups : List Int) : Bool =
-  bool_or (eq_int number first) (bool_or (eq_int number last) (is_in number groups))
+  bool_or
+    (eq_int number first)
+    (bool_or (eq_int number last) (contains Int DecEq_instance_Int number groups))
 
 fn shorten_once
       (is_first : Bool) (is_last : Bool) (group : Int) (skipped : List Int) (taken : List Int)
@@ -191,8 +187,8 @@ theorem shortened_step
           (eq_int number first)
           (eq_int number last)
           (eq_int number group)
-          (is_in number skipped)
-          (is_in number rest)
+          (contains Int DecEq_instance_Int number skipped)
+          (contains Int DecEq_instance_Int number rest)
           (cong Int Bool group first (eq_int number) (int_eq_sound group first same))
           skip;
     False ↦
@@ -203,8 +199,8 @@ theorem shortened_step
               (eq_int number first)
               (eq_int number last)
               (eq_int number group)
-              (is_in number skipped)
-              (is_in number rest)
+              (contains Int DecEq_instance_Int number skipped)
+              (contains Int DecEq_instance_Int number rest)
               (cong Int Bool group last (eq_int number) (int_eq_sound group last same))
               skip;
         False ↦
@@ -212,8 +208,8 @@ theorem shortened_step
             another
               (eq_int number first)
               (eq_int number last)
-              (bool_or (eq_int number group) (is_in number taken))
-              (bool_or (eq_int number group) (is_in number rest))
+              (bool_or (eq_int number group) (contains Int DecEq_instance_Int number taken))
+              (bool_or (eq_int number group) (contains Int DecEq_instance_Int number rest))
               take
       }
   }
@@ -221,8 +217,8 @@ theorem shortened_step
 theorem without_keeps
       (number : Int) (left_out : Int) (groups : List Int)
     : Equal Bool
-        (is_in number (Cons Int left_out (without left_out groups)))
-        (is_in number (Cons Int left_out groups)) =
+        (contains Int DecEq_instance_Int number (Cons Int left_out (without left_out groups)))
+        (contains Int DecEq_instance_Int number (Cons Int left_out groups)) =
   match groups {
     Nil ↦ Refl;
     Cons group rest ↦
@@ -251,34 +247,38 @@ theorem without_step
       (kept : List Int)
       (so_far : Equal
         Bool
-        (is_in number (Cons Int left_out kept))
-        (is_in number (Cons Int left_out rest)))
+        (contains Int DecEq_instance_Int number (Cons Int left_out kept))
+        (contains Int DecEq_instance_Int number (Cons Int left_out rest)))
       (decision : Bool)
     : Equal Bool (eq_int group left_out) decision
       → Equal Bool
-        (is_in number (Cons Int left_out (leave_out decision group kept)))
-        (is_in number (Cons Int left_out (Cons Int group rest))) =
+        (contains
+          Int
+          DecEq_instance_Int
+          number
+          (Cons Int left_out (leave_out decision group kept)))
+        (contains Int DecEq_instance_Int number (Cons Int left_out (Cons Int group rest))) =
   match decision {
     True ↦
       λsame.
         trans
           Bool
-          (is_in number (Cons Int left_out kept))
-          (is_in number (Cons Int left_out rest))
-          (is_in number (Cons Int left_out (Cons Int group rest)))
+          (contains Int DecEq_instance_Int number (Cons Int left_out kept))
+          (contains Int DecEq_instance_Int number (Cons Int left_out rest))
+          (contains Int DecEq_instance_Int number (Cons Int left_out (Cons Int group rest)))
           so_far
           (repeated_first
             (eq_int number left_out)
             (eq_int number group)
-            (is_in number rest)
+            (contains Int DecEq_instance_Int number rest)
             (cong Int Bool group left_out (eq_int number) (int_eq_sound group left_out same)));
     False ↦
       λ_.
         another
           (eq_int number left_out)
           (eq_int number group)
-          (is_in number kept)
-          (is_in number rest)
+          (contains Int DecEq_instance_Int number kept)
+          (contains Int DecEq_instance_Int number rest)
           so_far
   }
 
@@ -286,30 +286,30 @@ theorem after_own_are_all
       (number : Int) (real : Int) (effective : Int) (groups : List Int) (decision : Bool)
     : Equal Bool (eq_int effective real) decision
       → Equal Bool
-        (is_in number (after_own decision real effective groups))
-        (is_in number (Cons Int real (Cons Int effective groups))) =
+        (contains Int DecEq_instance_Int number (after_own decision real effective groups))
+        (contains Int DecEq_instance_Int number (Cons Int real (Cons Int effective groups))) =
   match decision {
     True ↦
       λsame.
         trans
           Bool
-          (is_in number (Cons Int real (without real groups)))
-          (is_in number (Cons Int real groups))
-          (is_in number (Cons Int real (Cons Int effective groups)))
+          (contains Int DecEq_instance_Int number (Cons Int real (without real groups)))
+          (contains Int DecEq_instance_Int number (Cons Int real groups))
+          (contains Int DecEq_instance_Int number (Cons Int real (Cons Int effective groups)))
           (without_keeps number real groups)
           (repeated_first
             (eq_int number real)
             (eq_int number effective)
-            (is_in number groups)
+            (contains Int DecEq_instance_Int number groups)
             (cong Int Bool effective real (eq_int number) (int_eq_sound effective real same)));
     False ↦
       λ_.
         both_kept
           (eq_int number real)
           (eq_int number effective)
-          (is_in number (without real (without effective groups)))
-          (is_in number (without effective groups))
-          (is_in number groups)
+          (contains Int DecEq_instance_Int number (without real (without effective groups)))
+          (contains Int DecEq_instance_Int number (without effective groups))
+          (contains Int DecEq_instance_Int number groups)
           (without_keeps number real (without effective groups))
           (without_keeps number effective groups)
   }
@@ -419,5 +419,5 @@ which numbers are there, since that is what decides about rights.
 All declarations are transparent checked terms over `Int`, `Bool` and `List`. The
 package adds no postulate and no primitive, so its `trusted_base()` delta is
 empty. The laws rest on `int_eq_sound` of the prelude. `process_groups`,
-`own_groups_first`, `is_in` and the two laws `are_all` are public. The consumers
+`own_groups_first` and the two laws `are_all` are public. The consumers
 are `examples/id` and `examples/groups`.

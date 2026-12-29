@@ -118,13 +118,14 @@ import Capability.System.Resource
 
 import Capability.Time.Monotonic (monotonic_now)
 
-import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
+import Core.Classes.LawfulClasses
+  (DecEq_instance_UInt8, bool_and, bool_not, bool_or, bytes_deceq_eq)
 
 import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (list_append, list_concat, map)
+import Data.Collections.Derived (contains, list_append, list_concat, map)
 
 import Data.Filesystem.Metadata
   (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind, metadata_size)
@@ -571,7 +572,10 @@ fn place_operand (place : Place) (value : Bytes) : Outcome =
             (None Bytes)
             (Cons
               Setting
-              (PlaceIs place count (has_octet 66 (bytes_to_list value)))
+              (PlaceIs
+                place
+                count
+                (contains UInt8 DecEq_instance_UInt8 66 (bytes_to_list value)))
               (Nil Setting));
         NoNumber ↦ bad_number warnings value b"";
         TooLarge ↦ bad_number warnings value too_large
@@ -763,7 +767,7 @@ fn power_of (before : Nat) (letter : UInt8) (units : List Bytes) : Option Nat =
   match units {
     Nil ↦ None Nat;
     Cons unit larger ↦
-      match has_octet letter (bytes_to_list unit) {
+      match contains UInt8 DecEq_instance_UInt8 letter (bytes_to_list unit) {
         True ↦ Some Nat (Suc before);
         False ↦ power_of (Suc before) letter larger
       }
@@ -781,16 +785,6 @@ const unit_letters : List Bytes =
   (Cons Bytes b"R"
   (Cons Bytes b"Q"
   (Nil Bytes))))))))))
-
-fn has_octet (octet : UInt8) (text : List UInt8) : Bool =
-  match text {
-    Nil ↦ False;
-    Cons first rest ↦
-      match is_same first octet {
-        True ↦ True;
-        False ↦ has_octet octet rest
-      }
-  }
 ```
 
 ## What is refused

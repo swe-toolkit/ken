@@ -112,11 +112,11 @@ import Capability.System.Resource
     resourceMetadata,
     withResource)
 
-import Core.Classes.LawfulClasses (bool_and, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (DecEq_instance_Bytes, bool_and, bytes_deceq_eq)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (filter, map, reverse)
+import Data.Collections.Derived (contains, filter, map, reverse)
 
 import Data.Filesystem.Metadata
   (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind, metadata_links)
@@ -1029,17 +1029,7 @@ fn is_just_made (spot : Spot) (progress : Progress) : Bool =
     Given _ ↦ False;
     Within _ name ↦
       match progress {
-        MkProgress _ names _ ↦ is_member name names
-      }
-  }
-
-fn is_member (name : Bytes) (names : List Bytes) : Bool =
-  match names {
-    Nil ↦ False;
-    Cons first rest ↦
-      match bytes_deceq_eq first name {
-        True ↦ True;
-        False ↦ is_member name rest
+        MkProgress _ names _ ↦ contains Bytes DecEq_instance_Bytes name names
       }
   }
 ```

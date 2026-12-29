@@ -90,13 +90,13 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (bytes_deceq_eq)
+import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bytes_deceq_eq)
 
 import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (filter, list_append, reverse)
+import Data.Collections.Derived (contains, filter, list_append, reverse)
 
 import Data.Collections.List (reverse_onto)
 
@@ -631,20 +631,10 @@ fn scaled (number : Int) (base : Int) (letter : UInt8) (units : List Bytes) : Op
       let product : Int =
         mul_int number base
       in
-        match has_octet letter (bytes_to_list unit) {
+        match contains UInt8 DecEq_instance_UInt8 letter (bytes_to_list unit) {
           True ↦ Some Int product;
           False ↦ scaled product base letter larger
         }
-  }
-
-fn has_octet (octet : UInt8) (text : List UInt8) : Bool =
-  match text {
-    Nil ↦ False;
-    Cons first rest ↦
-      match is_same first octet {
-        True ↦ True;
-        False ↦ has_octet octet rest
-      }
   }
 
 fn is_same (a : UInt8) (b : UInt8) : Bool = eq_int (uint8_to_int a) (uint8_to_int b)

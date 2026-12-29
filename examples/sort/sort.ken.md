@@ -138,7 +138,8 @@ import Capability.System.Resource
     withResource)
 
 import Core.Classes.LawfulClasses
-  (Ord,
+  (DecEq_instance_UInt8,
+    Ord,
     Ord_instance_Int,
     Ord_instance_List,
     bool_and,
@@ -152,7 +153,7 @@ import Core.Logic.Transport (cong)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (eq_from_ord, filter, list_append, map, reverse, sort)
+import Data.Collections.Derived (contains, eq_from_ord, filter, list_append, map, reverse, sort)
 
 import Data.Filesystem.Metadata (metadata_kind)
 
@@ -527,17 +528,10 @@ fn only_digits (octets : List UInt8) : Bool =
     Cons first rest ↦ bool_and (is_digit first) (only_digits rest)
   }
 
-fn has (octet : UInt8) (letters : Bytes) : Bool = contains octet (bytes_to_list letters)
+fn has (octet : UInt8) (letters : Bytes) : Bool = has_octet octet (bytes_to_list letters)
 
-fn contains (octet : UInt8) (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons first rest ↦
-      match uint8_deceq_eq octet first {
-        True ↦ True;
-        False ↦ contains octet rest
-      }
-  }
+fn has_octet (octet : UInt8) (octets : List UInt8) : Bool =
+  contains UInt8 DecEq_instance_UInt8 octet octets
 
 fn read_letters (seen : Settings) (letters : List UInt8) : Step =
   match letters {
@@ -580,7 +574,7 @@ fn with_letter (seen : Settings) (letter : UInt8) : Result Ending Settings =
       let all : List UInt8 =
         Cons UInt8 letter letters
       in
-        match bool_and (contains 99 all) (contains 67 all) {
+        match bool_and (has_octet 99 all) (has_octet 67 all) {
           True ↦ Err Ending Settings (incompatible b"cC");
           False ↦ Ok Ending Settings (MkSettings all keys separator choices operands)
         }
@@ -1450,10 +1444,10 @@ fn beside_debug (letters : List UInt8) (choices : Choices) : Option Bytes =
   }
 
 fn checking_letter (letters : List UInt8) : Option Bytes =
-  match contains 99 letters {
+  match has_octet 99 letters {
     True ↦ Some Bytes b"c";
     False ↦
-      match contains 67 letters {
+      match has_octet 67 letters {
         True ↦ Some Bytes b"C";
         False ↦ None Bytes
       }
@@ -1477,8 +1471,8 @@ fn job_of (settings : Settings) (keys : List Lettered) (random : Int) : Result E
                 (map Lettered Bool in_reverse keys)
                 (last_comparison letters keys))
               debug
-              (contains 117 letters)
-              (contains 122 letters)
+              (has_octet 117 letters)
+              (has_octet 122 letters)
               output
               (match operands {
                 Nil ↦ Cons Bytes b"-" (Nil Bytes);
@@ -1495,7 +1489,7 @@ fn work_of
       Ok
         Ending
         Work
-        (match contains 109 letters {
+        (match has_octet 109 letters {
           True ↦ Merging;
           False ↦ Sorting
         });
@@ -1515,7 +1509,7 @@ fn work_of
         None ↦
           match output {
             Some _ ↦ Err Ending Work (incompatible (bytes_concat letter b"o"));
-            None ↦ Ok Ending Work (Checking (contains 67 letters))
+            None ↦ Ok Ending Work (Checking (has_octet 67 letters))
           }
       }
   }
@@ -1532,9 +1526,9 @@ fn second_of (operands : List Bytes) : Option Bytes =
   }
 
 fn last_comparison (letters : List UInt8) (keys : List Lettered) : Option Bool =
-  match bool_and (bool_or (contains 115 letters) (contains 117 letters)) (any_key keys) {
+  match bool_and (bool_or (has_octet 115 letters) (has_octet 117 letters)) (any_key keys) {
     True ↦ None Bool;
-    False ↦ Some Bool (contains 114 letters)
+    False ↦ Some Bool (has_octet 114 letters)
   }
 
 fn any_key (keys : List Lettered) : Bool =
@@ -1628,7 +1622,7 @@ fn clash (letters : List UInt8) : Option Bytes =
 
 -- `i` has no effect beside `d`, and no message names it.
 fn effective (letters : List UInt8) : List UInt8 =
-  match contains 100 letters {
+  match has_octet 100 letters {
     True ↦ without 105 letters;
     False ↦ letters
   }
@@ -1644,11 +1638,11 @@ fn at_most_one (count : Int) : Int =
 
 -- Those of `wanted` that are among the letters.
 fn held_of (wanted : Bytes) (letters : List UInt8) : Bytes =
-  list_to_bytes (filter UInt8 (λletter. contains letter letters) (bytes_to_list wanted))
+  list_to_bytes (filter UInt8 (λletter. has_octet letter letters) (bytes_to_list wanted))
 
 fn in_reverse (lettered : Lettered) : Bool =
   match lettered {
-    MkLettered _ letters _ ↦ contains 114 letters
+    MkLettered _ letters _ ↦ has_octet 114 letters
   }
 
 fn rule_of (lettered : Lettered) : KeyRule =
@@ -1656,23 +1650,23 @@ fn rule_of (lettered : Lettered) : KeyRule =
     MkLettered (MkKey _ (MkEdge start start_letters) end) letters _ ↦
       MkKeyRule
         start
-        (contains 98 start_letters)
+        (has_octet 98 start_letters)
         (match end {
           None ↦ None Limit;
           Some (MkEdge place letters_there) ↦
-            Some Limit (MkLimit place (contains 98 letters_there))
+            Some Limit (MkLimit place (has_octet 98 letters_there))
         })
         (reading_of letters)
   }
 
 fn reading_of (letters : List UInt8) : Reading =
   let
-    fold : Bool = contains 102 letters;
+    fold : Bool = has_octet 102 letters;
     kept : Kept =
-      (match contains 100 letters {
+      (match has_octet 100 letters {
         True ↦ Dictionary;
         False ↦
-          match contains 105 letters {
+          match has_octet 105 letters {
             True ↦ Printing;
             False ↦ AllOctets
           }
@@ -1685,7 +1679,7 @@ fn reading_of (letters : List UInt8) : Reading =
       b"n" ↦ AsNumber False;
       b"R" ↦ AsRandom kept fold;
       _ ↦
-        match contains 86 letters {
+        match has_octet 86 letters {
           True ↦ AsVersion kept fold;
           False ↦ AsText kept fold
         }
@@ -2574,7 +2568,7 @@ fn number_from (value : Int) (octets : List UInt8) : Int =
 
 fn is_random (key : Lettered) : Bool =
   match key {
-    MkLettered _ letters _ ↦ contains 82 letters
+    MkLettered _ letters _ ↦ has_octet 82 letters
   }
 
 fn some_key (holds : Lettered → Bool) (keys : List Lettered) : Bool =
@@ -2967,7 +2961,7 @@ fn number_warnings
 
 fn has_letter (letter : UInt8) (key : Lettered) : Bool =
   match key {
-    MkLettered _ letters _ ↦ contains letter letters
+    MkLettered _ letters _ ↦ has_octet letter letters
   }
 
 fn unused_warnings
@@ -2976,7 +2970,7 @@ fn unused_warnings
   let
     unused : List UInt8 =
       filter UInt8 (λletter. bool_not (some_key (takes_letter letter) keys)) letters;
-    only_last : Bool = bool_and (contains 114 unused) (is_some Bool last);
+    only_last : Bool = bool_and (has_octet 114 unused) (is_some Bool last);
     ignored : Bytes =
       held_of
         ordering_letters
@@ -3005,10 +2999,10 @@ fn takes_letter (letter : UInt8) (key : Lettered) : Bool =
         True ↦ True;
         False ↦
           bool_and
-            (contains letter (effective letters))
+            (has_octet letter (effective letters))
             (bool_or
               (bool_not (uint8_deceq_eq letter 98))
-              (bool_and (contains 98 start_letters) (contains 98 (end_letters end))))
+              (bool_and (has_octet 98 start_letters) (has_octet 98 (end_letters end))))
       }
   }
 

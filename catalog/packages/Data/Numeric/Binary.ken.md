@@ -37,7 +37,7 @@ once if the next quotient bit is set.
 ```ken
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_r)
+import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_r, two_to)
 
 import Core.Classes.LawfulClasses (leq_nat, IsTrue)
 
@@ -1046,15 +1046,11 @@ pub proof value for bin_leq
       }
   }
 
-fn two_pow (count : Nat) : Nat =
-  match count {
-    Zero ↦ Suc Zero;
-    Suc rest ↦ double_nat (two_pow rest)
-  }
-
 fn in_width_interval (count_minus_one : Nat) (n : Nat) : Omega =
-  (lo : IsTrue (leq_nat (two_pow count_minus_one) n))
-    × IsTrue (lt_nat n (double_nat (two_pow count_minus_one)))
+  within_double (two_to count_minus_one) n
+
+fn within_double (start : Nat) (n : Nat) : Omega =
+  (lo : IsTrue (leq_nat start n)) × IsTrue (lt_nat n (double_nat start))
 
 fn width_facts (width : Nat) (n : Nat) : Omega =
   match width {
@@ -1065,9 +1061,16 @@ fn width_facts (width : Nat) (n : Nat) : Omega =
 theorem shift_width
       (low : Bool) (depth : Nat) (n : Nat) (fits : in_width_interval depth n)
     : in_width_interval (Suc depth) (bit_value low n) =
-  let
-    start : Nat = two_pow depth;
-    end : Nat = double_nat start
+  J
+    (λstart _. within_double start (bit_value low n))
+    (shift_double low (two_to depth) n fits)
+    (double_eq_add (two_to depth))
+
+theorem shift_double
+      (low : Bool) (start : Nat) (n : Nat) (fits : within_double start n)
+    : within_double (double_nat start) (bit_value low n) =
+  let end : Nat =
+    double_nat start
   in
     match low {
       False ↦

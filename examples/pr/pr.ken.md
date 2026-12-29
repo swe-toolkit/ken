@@ -112,11 +112,11 @@ import Capability.System.Resource
 
 import Capability.Time.WallClock (wall_now)
 
-import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
+import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bool_and, bool_not, bool_or)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (reverse)
+import Data.Collections.Derived (contains, reverse)
 
 import Data.Filesystem.Metadata (metadata_modified)
 
@@ -1934,17 +1934,8 @@ fn in_ticks (before : Bytes) (text : Bytes) : Bytes =
 
 fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 
-fn is_member (octet : UInt8) (set : Bytes) : Bool = is_among octet (bytes_to_list set)
-
-fn is_among (octet : UInt8) (set : List UInt8) : Bool =
-  match set {
-    Nil ↦ False;
-    Cons first more ↦
-      match eq_int (uint8_to_int octet) (uint8_to_int first) {
-        True ↦ True;
-        False ↦ is_among octet more
-      }
-  }
+fn is_member (octet : UInt8) (set : Bytes) : Bool =
+  contains UInt8 DecEq_instance_UInt8 octet (bytes_to_list set)
 
 fn is_digit (octet : UInt8) : Bool =
   bool_and (leq_int 48 (uint8_to_int octet)) (leq_int (uint8_to_int octet) 57)

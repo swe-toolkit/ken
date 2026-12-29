@@ -61,10 +61,11 @@ fn a_client_gets_every_law_without_a_premise() {
     env.elaborate_file(
         "import Core.Classes.LawfulClasses (IsTrue, Ord, Ord_instance_List, leq_nat, ord_leq_at)\n\
          import Core.Logic.Not (Not)\n\
+         import Data.Numeric.Nat.Arithmetic (half, two_to)\n\
          import Data.Collections.OrderedTable\n\
-           (Ascending, OrderedTable, delete, depth, empty, half, insert, lookup, lookup_deleted,\n\
+           (Ascending, OrderedTable, delete, depth, empty, insert, lookup, lookup_deleted,\n\
              lookup_in, lookup_inserted, lookup_listed, lookup_not_deleted, lookup_not_inserted,\n\
-             size, to_list, two_to, update, updated_is_inserted)\n\
+             size, to_list, update, updated_is_inserted)\n\
          import Protocol.Encoding.Varint (Octet, Ord_instance_Octet)\n\
          theorem nothing (k : Type) (v : Type) (d : Ord k) (key : k)\n\
              : Equal (Option v) (lookup k v d key (empty k v d)) (None v) =\n\

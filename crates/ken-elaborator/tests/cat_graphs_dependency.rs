@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use ken_elaborator::{ElabEnv, ElabError};
 use ken_interp::eval::{eval_checked, EvalStore, EvalVal};
-use ken_kernel::Decl;
+use ken_kernel::{Decl, GlobalId, Term};
 
 const GRAPH: &str = "Algorithm.Graphs.Dependency";
 
@@ -18,8 +18,17 @@ fn root() -> PathBuf {
         .join("catalog/packages")
 }
 
-/// Promise class: durable invariant. MEASURED: all 23 §1 declarations and
-/// eight exported constructors load from real roots under their owner IDs;
+fn mentions(term: &Term, target: GlobalId) -> bool {
+    matches!(term, Term::Const { id, .. } if *id == target)
+        || term
+            .children()
+            .into_iter()
+            .any(|child| mentions(child, target))
+}
+
+/// Promise class: durable invariant. MEASURED: 22 of the §1 declarations and
+/// eight exported constructors load from real roots under their owner IDs,
+/// and `contains` is that of `Data.Collections.Derived`;
 /// seven distinct checked law clients inhabit the public signatures; private
 /// graph-search helpers cannot be imported; and the exact trusted GlobalId
 /// set agrees with its preloaded provider closure. CLAIMED: clients can use
@@ -60,7 +69,6 @@ fn public_surface_generic_laws_and_zero_trust_delta() {
         "graph_find_walk",
         "graph_reachable_complete",
         "graph_find_walk_some",
-        "contains",
         "before",
         "no_duplicates",
         "all_vertices",
@@ -153,9 +161,21 @@ fn public_surface_generic_laws_and_zero_trust_delta() {
            theorem client_contains_complete
              (q : Type) (d : DecEq q) (x : q) (xs : List q) :
              list_elem q x xs → Equal Bool (contains q d x xs) True =
-             contains_complete q d x xs"#,
+             contains_complete q d x xs
+           fn client_contains
+             (q : Type) (d : DecEq q) (x : q) (xs : List q) : Bool =
+             contains q d x xs"#,
     )
     .expect("all 23 selectively imported public names and seven §1 laws must elaborate");
+    // `contains` belongs to the lists. The graph package passes it on.
+    let (_, client) = env
+        .env
+        .transparent_body(env.globals["client_contains"])
+        .expect("a client of contains is transparent");
+    assert!(
+        mentions(&client, env.globals["Data.Collections.Derived.contains"]),
+        "the graph package passes on the membership test of the lists"
+    );
     for private in [
         "graph_dfa",
         "graph_find_word",

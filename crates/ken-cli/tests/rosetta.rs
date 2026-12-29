@@ -332,7 +332,7 @@ fn collections_prelude() -> String {
     // cannot also import the package's same-spelled declarations by module.
     for import in [
         "import Core.Function.Combinators (comp, idf)",
-        "import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_or, bool_leq, bool_false_of_not_true, leq_nat, leqChar)",
+        "import Core.Classes.LawfulClasses (DecEq, IsTrue, bool_and, bool_or, bool_leq, bool_false_of_not_true, leq_nat, leqChar)",
         "import Core.Logic.Compare (list_compare, list_eq)",
         "import Core.Logic.Conjunction (And, and_intro, and_fst, and_snd)",
         "import Core.Logic.Or (Or, Inl, Inr)",
@@ -407,8 +407,8 @@ fn rosetta_program_source(slug: &str, ken_src_path: &Path) -> String {
         );
     }
     // Each runnable Rosetta file owns its Console/Process imports. The
-    // flattened provider still needs leqChar before its declarations.
-    let other_imports = "import Core.Classes.LawfulClasses (leqChar)\n";
+    // flattened provider still needs DecEq and leqChar before its declarations.
+    let other_imports = "import Core.Classes.LawfulClasses (DecEq, leqChar)\n";
     format!(
         "program capabilities FS APartial\n\
          import Core.Logic.Conjunction (And, and_intro, and_fst, and_snd)\n\

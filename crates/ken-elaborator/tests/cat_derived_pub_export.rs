@@ -100,6 +100,7 @@ fn derived_exports_all_authorized_operation_identities() {
         ("reverse_onto", "cat_derived_pub_reverse_onto"),
         ("concat_map", "cat_derived_pub_concat_map"),
         ("eq_from_ord", "cat_derived_pub_eq_from_ord"),
+        ("contains", "cat_derived_pub_contains"),
         ("count", "cat_derived_pub_count"),
         ("Perm", "cat_derived_pub_perm"),
         ("insert", "cat_derived_pub_insert"),
@@ -130,7 +131,8 @@ fn derived_exports_all_authorized_operation_identities() {
     );
     env.elaborate_file(
         "import Data.Collections.Derived \
-           (map, filter, is_sorted as catalog_is_sorted, list_append, list_concat, list_all, nth, take, length, foldl, reverse, reverse_onto, concat_map, eq_from_ord, count, Perm, insert, sort, bytes_nat_length)\n\
+           (map, filter, is_sorted as catalog_is_sorted, list_append, list_concat, list_all, nth, take, length, foldl, reverse, reverse_onto, concat_map, contains, eq_from_ord, count, Perm, insert, sort, bytes_nat_length)\n\
+         import Core.Classes.LawfulClasses (DecEq)\n\
          import Core.Function.Combinators (comp, idf)\n\
          fn cat_derived_pub_map (xs : List Bool) : List Bool = \
            map Bool Bool (\\x. x) xs\n\
@@ -171,6 +173,8 @@ fn derived_exports_all_authorized_operation_identities() {
          fn cat_derived_pub_eq (x : Bool) (y : Bool) : Bool = True\n\
          fn cat_derived_pub_eq_from_ord (x : Bool) (y : Bool) : Bool = \
            eq_from_ord Bool cat_derived_pub_leq x y\n\
+         fn cat_derived_pub_contains (d : DecEq Bool) (xs : List Bool) : Bool = \
+           contains Bool d True xs\n\
          fn cat_derived_pub_count (x : Bool) (xs : List Bool) : Nat = \
            count Bool cat_derived_pub_eq x xs\n\
          fn cat_derived_pub_perm (xs : List Bool) (ys : List Bool) : Prop = \
@@ -434,6 +438,7 @@ fn derived_loader_publishes_exactly_its_authorized_export_surface() {
         BTreeSet::from([
             "bytes_nat_length".to_owned(),
             "concat_map".to_owned(),
+            "contains".to_owned(),
             "count".to_owned(),
             "count_cons".to_owned(),
             "count_left_first".to_owned(),

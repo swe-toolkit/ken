@@ -74,21 +74,23 @@ fn a_client_gets_the_laws() {
            (Report, failure, report_code, report_message, report_write)\n\
          import Capability.System.Accounts\n\
            (Piece, Style, numbers_of, separated, user_or_problem)\n\
-         import Capability.System.Groups (is_in, own_groups_first, process_groups)\n\
+         import Capability.System.Groups (own_groups_first, process_groups)\n\
+         import Core.Classes.LawfulClasses (DecEq_instance_Int)\n\
+         import Data.Collections.Derived (contains)\n\
          theorem printed (n : Int) (r : Int) (e : Int) (gs : List Int) (b : Bytes) (s : Style)\n\
              : Equal Bool\n\
-                 (is_in n (numbers_of (separated b s (own_groups_first r e gs))))\n\
-                 (is_in n (Cons Int r (Cons Int e gs))) =\n\
+                 (contains Int DecEq_instance_Int n (numbers_of (separated b s (own_groups_first r e gs))))\n\
+                 (contains Int DecEq_instance_Int n (Cons Int r (Cons Int e gs))) =\n\
            trans Bool\n\
-             (is_in n (numbers_of (separated b s (own_groups_first r e gs))))\n\
-             (is_in n (own_groups_first r e gs))\n\
-             (is_in n (Cons Int r (Cons Int e gs)))\n\
+             (contains Int DecEq_instance_Int n (numbers_of (separated b s (own_groups_first r e gs))))\n\
+             (contains Int DecEq_instance_Int n (own_groups_first r e gs))\n\
+             (contains Int DecEq_instance_Int n (Cons Int r (Cons Int e gs)))\n\
              (cong (List Int) Bool (numbers_of (separated b s (own_groups_first r e gs)))\n\
-               (own_groups_first r e gs) (is_in n)\n\
+               (own_groups_first r e gs) (contains Int DecEq_instance_Int n)\n\
                (separated::keeps_numbers b s (own_groups_first r e gs)))\n\
              (own_groups_first::are_all n r e gs)\n\
          theorem of_the_process (n : Int) (e : Int) (gs : List Int)\n\
-             : Equal Bool (is_in n (process_groups e gs)) (is_in n (Cons Int e gs)) =\n\
+             : Equal Bool (contains Int DecEq_instance_Int n (process_groups e gs)) (contains Int DecEq_instance_Int n (Cons Int e gs)) =\n\
            process_groups::are_all n e gs\n\
          theorem missing (o : Bytes) (a : Result IOError (Option UserAccount))\n\
              (none : Equal (Result Bytes (Option UserAccount)) (user_or_problem o a)\n\

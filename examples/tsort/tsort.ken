@@ -49,12 +49,19 @@ import Capability.System.Resource
     withResource)
 
 import Core.Classes.LawfulClasses
-  (DecEq, DecEq_instance_Fin, bool_not, bytes_deceq_eq, bytes_ord_leq)
+  (DecEq,
+    DecEq_instance_Bytes,
+    DecEq_instance_Fin,
+    DecEq_instance_Int,
+    bool_not,
+    bytes_deceq_eq,
+    bytes_ord_leq)
 
 import Core.Logic.Transport (cong)
 
 import Data.Collections.Derived
   (concat_map,
+    contains,
     filter,
     list_elem,
     list_elem_concat_map,
@@ -201,19 +208,9 @@ fn distinct (words : List Bytes) (seen : List Bytes) : List Bytes =
   match words {
     Nil ↦ reverse Bytes seen;
     Cons word rest ↦
-      match has_name word seen {
+      match contains Bytes DecEq_instance_Bytes word seen {
         True ↦ distinct rest seen;
         False ↦ distinct rest (Cons Bytes word seen)
-      }
-  }
-
-fn has_name (word : Bytes) (names : List Bytes) : Bool =
-  match names {
-    Nil ↦ False;
-    Cons name rest ↦
-      match bytes_deceq_eq word name {
-        True ↦ True;
-        False ↦ has_name word rest
       }
   }
 
@@ -457,7 +454,7 @@ fn chase
             Some found ↦
               match found {
                 MkFound v rest ↦
-                  match has_int v chain {
+                  match contains Int DecEq_instance_Int v chain {
                     True ↦ Some (List Int) (closed v chain start);
                     False ↦ chase more succs pending rest (Cons Int v chain) start
                   }
@@ -478,7 +475,7 @@ fn scan (current : Int) (succs : List (List Int)) (candidates : List Int) : Opti
   match candidates {
     Nil ↦ None Found;
     Cons v rest ↦
-      match has_int current (at (List Int) (Nil Int) v succs) {
+      match contains Int DecEq_instance_Int current (at (List Int) (Nil Int) v succs) {
         True ↦ Some Found (MkFound v rest);
         False ↦ scan current succs rest
       }
@@ -1304,16 +1301,6 @@ fn count_int (a : Type) (xs : List a) (seen : Int) : Int =
   match xs {
     Nil ↦ seen;
     Cons _ rest ↦ count_int a rest (add_int seen (1 : Int))
-  }
-
-fn has_int (v : Int) (xs : List Int) : Bool =
-  match xs {
-    Nil ↦ False;
-    Cons x rest ↦
-      match eq_int x v {
-        True ↦ True;
-        False ↦ has_int v rest
-      }
   }
 
 fn all_true (xs : List Bool) : Bool =
