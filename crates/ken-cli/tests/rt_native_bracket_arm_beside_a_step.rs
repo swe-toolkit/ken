@@ -6,20 +6,26 @@
 //! "UnsupportedRouteEdge", depending only on where the program made the choice.
 //! There it is now performed where it stands (Architect `evt_7ywbvdve241v9`).
 //!
-//! Promise class: durable invariant, but for one row. The interpreter is the
+//! After a step that is stored as data the choice stays data, and each arm goes on
+//! with a body of its own. The build was refused with "different recursive body
+//! units" if two unrelated counts happened to be equal in both arms. The label of
+//! the issued slot now tells the arms apart (Architect `evt_41exxt409ct58`). These
+//! are the rows under `after_a_stored_step`.
+//!
+//! Promise class: durable invariant. The interpreter is the
 //! oracle for a native program (`spec/40-runtime/45-native-backend.md` section 4).
 //! MEASURED, in each row that calls `assert_same`: the program first gives its
 //! stated output under `ken run`; the native program then gives the same stdout,
 //! stderr and exit status for no, one and two operands, with standard output
-//! normal and full. Two of these programs are also compared by their ordered
+//! normal and full. Three of these programs are also compared by their ordered
 //! effects. CLAIMED: of a choice, exactly the chosen arm is performed, once; the
 //! other opens nothing; and a resource is released before the program goes on.
-//! THE GAP: the resource is a buffer and the step a write to the console.
-//! `a_choice_after_a_stored_step_stays_data` and the programs under `controls`
-//! were built before too.
-//!
-//! The one row is `a_pipe_closed_beside_a_buffer_is_still_refused`, a transition
-//! sentinel. It says there what it measures and what retires it.
+//! THE GAP: the resource is a buffer and the step a write to the console; one
+//! program closes a pipe instead. `a_choice_after_a_stored_step_stays_data`, the
+//! first row under `after_a_stored_step` and the programs under `controls` were
+//! built before too. The other rows there were refused only because of the equal
+//! counts, so a change to what a closure captures can leave them green without
+//! testing the slot.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -232,16 +238,6 @@ fn assert_same(source: &str, expected: [(&str, i32); 3]) {
     }
 }
 
-/// The build of a program is refused with `reason` and leaves no file.
-#[track_caller]
-fn assert_refused(built: &Built, reason: &str) {
-    let said = String::from_utf8_lossy(&built.output.stderr);
-    assert_eq!(built.output.status.code(), Some(1), "{said}");
-    assert!(said.contains(reason), "{said}");
-    let left = std::fs::read_dir(built.folder.path().join("artifact")).unwrap();
-    assert_eq!(left.count(), 0);
-}
-
 fn called_in_a_buffer() -> String {
     in_a_buffer("", "picked args")
 }
@@ -440,37 +436,186 @@ fn only_the_chosen_arm_opens_its_buffer() {
     assert_effects("rt-beside-twice-step", &source, &["a"], &[ConsoleWrite; 3]);
 }
 
-/// The limit of the rule: here a step that is stored as data comes before the
-/// choice, so the choice stays data, and the build is refused for another cause.
-///
-/// Promise class: transition sentinel. MEASURED: the native build refuses the
-/// program with the stated text, though `ken run` runs it to its end.
-/// With a pure answer in place of the close it is built, and both lanes end as
-/// `ken run` does with the close. CLAIMED: the choice between a buffer and the
-/// close is what native code refuses, and the program is a valid one. It stands
-/// here because its choice has the form that this file is about.
-///
-/// It is retired when a native build takes the program, whichever package does
-/// that: the row then becomes an ordinary comparison of both lanes. A refusal with
-/// another text is a change to look at, not a reason to retire it.
-#[test]
-fn a_pipe_closed_beside_a_buffer_is_still_refused() {
-    let ends = (Some(0), String::new(), String::new());
-    let refused = Built::new(PIPE_CLOSE);
-    assert_refused(
-        &refused,
-        "plain Match branches declare different recursive body units",
-    );
-    assert_eq!(refused.interpret(&[], false), ends);
+mod after_a_stored_step {
+    use super::*;
 
-    let (before, after) = PIPE_CLOSE
-        .split_once("False ↦ close_pipe_read AFull pipe")
-        .unwrap();
-    let pure = "False ↦ host_pure AFull (Result ResourceError Unit) (Ok ResourceError Unit MkUnit)";
-    let control = Built::new(&format!("{before}{pure}{after}"));
-    assert_eq!(control.interpret(&[], false), ends);
-    let native = Command::new(control.executable());
-    assert_eq!(control.run(native, &[], false), ends);
+    const LAST: &str = r#"
+fn last (args : List Bytes) : Bytes =
+  match args { Nil ↦ t ""; Cons a rest ↦ match rest { Nil ↦ a; Cons b _ ↦ b } }
+"#;
+
+    /// Chooses by the length of the last operand: 0, 1 and 2 for no, one and two.
+    fn by_length(length: u8, then: &str, otherwise: &str) -> String {
+        format!(
+            "match eq_int (bytes_length (last args)) ({length} : Int)
+              {{ True ↦ {then}; False ↦ {otherwise} }}"
+        )
+    }
+
+    fn opened() -> String {
+        buffer(r#"say (t "i") passed"#)
+    }
+
+    fn other_buffer() -> String {
+        buffer(r#"say (t "j") passed"#)
+    }
+
+    const STEPPED: &str = r#"wrote (t "s")"#;
+
+    /// In a buffer: writes `1`, performs `choice`, then writes `3`.
+    fn between_writes(choice: &str) -> String {
+        let rest = after(choice, r#"say (t "3") passed"#);
+        in_a_buffer(LAST, &format!(r#"say (t "1") ({rest})"#))
+    }
+
+    /// The choice is in the body of the second buffer, not beside it.
+    #[test]
+    fn a_choice_in_the_buffer_that_follows() {
+        let write =
+            |text| format!("host_console AFull Said (write ConsoleStream.Stdout (t \"{text}\"))");
+        let choice = by_length(1, &write("a"), &write("b"));
+        let inner = buffer(&format!(
+            r#"host_bind AFull Said Body ({choice}) (λ_. say (t "i") passed)"#
+        ));
+        let expected = [("1bi3k", PASSED), ("1ai3k", PASSED), ("1bi3k", PASSED)];
+        assert_same(&between_writes(&inner), expected);
+    }
+
+    #[test]
+    fn a_buffer_or_a_write() {
+        let source = between_writes(&by_length(1, &opened(), STEPPED));
+        assert_same(
+            &source,
+            [("1s3k", PASSED), ("1i3k", PASSED), ("1s3k", PASSED)],
+        );
+        // The second buffer is released before the program goes on.
+        let chosen = [
+            BufferAllocate,
+            ConsoleWrite,
+            BufferAllocate,
+            ConsoleWrite,
+            ResourceRelease,
+            ConsoleWrite,
+            ResourceRelease,
+            ConsoleWrite,
+        ];
+        assert_effects("rt-beside-stored", &source, &["a"], &chosen);
+        let stepped = [
+            BufferAllocate,
+            ConsoleWrite,
+            ConsoleWrite,
+            ConsoleWrite,
+            ResourceRelease,
+            ConsoleWrite,
+        ];
+        assert_effects("rt-beside-stored-step", &source, &[], &stepped);
+    }
+
+    /// The program looks at the answer of the first write.
+    #[test]
+    fn a_buffer_or_a_write_after_a_checked_write() {
+        let rest = after(&by_length(1, &opened(), STEPPED), r#"say (t "3") passed"#);
+        let source = in_a_buffer(LAST, &format!(r#"checked (t "1") ({rest})"#));
+        assert_same(
+            &source,
+            [("1s3k", FAILED), ("1i3k", FAILED), ("1s3k", FAILED)],
+        );
+    }
+
+    #[test]
+    fn a_write_or_a_buffer() {
+        let source = between_writes(&by_length(1, STEPPED, &opened()));
+        assert_same(
+            &source,
+            [("1i3k", PASSED), ("1s3k", PASSED), ("1i3k", PASSED)],
+        );
+    }
+
+    #[test]
+    fn one_of_two_buffers() {
+        let source = between_writes(&by_length(1, &opened(), &other_buffer()));
+        assert_same(
+            &source,
+            [("1j3k", PASSED), ("1i3k", PASSED), ("1j3k", PASSED)],
+        );
+    }
+
+    /// The choice in the second arm declares two bodies itself.
+    #[test]
+    fn one_of_three_arms() {
+        let nested = by_length(2, STEPPED, &other_buffer());
+        let source = between_writes(&by_length(1, &opened(), &nested));
+        assert_same(
+            &source,
+            [("1j3k", PASSED), ("1i3k", PASSED), ("1s3k", PASSED)],
+        );
+    }
+
+    /// Both arms write a value made before the choice, each in its own way.
+    #[test]
+    fn each_arm_gets_its_own_captured_values() {
+        let choice = format!(
+            "match eq_int (bytes_length more) (2 : Int)
+              {{ True ↦ {}; False ↦ wrote (bytes_concat more more) }}",
+            buffer("say more passed")
+        );
+        let body = format!(
+            r#"say (last args) (let more : Bytes = bytes_concat (last args) (t "!") in {})"#,
+            after(&choice, "say more passed")
+        );
+        let expected = [
+            ("!!!k", PASSED),
+            ("aa!a!k", PASSED),
+            ("bcbc!bc!bc!k", PASSED),
+        ];
+        assert_same(&in_a_buffer(LAST, &body), expected);
+    }
+
+    /// The body of the second buffer makes such a choice again.
+    #[test]
+    fn a_choice_in_the_buffer_of_an_arm() {
+        let deep = buffer(r#"say (t "d") passed"#);
+        let inner = after(&by_length(1, &deep, STEPPED), "passed");
+        let outer = buffer(&format!(r#"say (t "i") ({inner})"#));
+        let source = between_writes(&by_length(1, &outer, STEPPED));
+        assert_same(
+            &source,
+            [("1s3k", PASSED), ("1id3k", PASSED), ("1s3k", PASSED)],
+        );
+    }
+
+    /// What follows reads the answer of the chosen arm, not only its output.
+    #[test]
+    fn a_second_buffer_whose_body_fails() {
+        let choice = by_length(1, &buffer(r#"say (t "i") failed"#), STEPPED);
+        let body = format!(
+            r#"say (t "1") (host_bind AFull Bracket Body ({choice})
+              (λended. match ended {{
+                Ok (ResourceBracketOk _) ↦ say (t "O") passed;
+                Ok _ ↦ say (t "B") passed;
+                Err _ ↦ failed
+              }}))"#
+        );
+        let expected = [("1sOk", PASSED), ("1iBk", PASSED), ("1sOk", PASSED)];
+        assert_same(&in_a_buffer(LAST, &body), expected);
+    }
+
+    /// A child's pipe is read, then closed, in one arm beside a buffer. The program
+    /// chooses by the length of its working directory; the second one turns the
+    /// limit so that the arm with the buffer runs.
+    #[test]
+    fn a_pipe_closed_beside_a_buffer() {
+        let limit = "leq_int source (0 : Int)";
+        assert_eq!(PIPE_CLOSE.matches(limit).count(), 1);
+        let with_the_buffer = PIPE_CLOSE.replace(limit, "leq_int source (100000 : Int)");
+        for source in [PIPE_CLOSE, &with_the_buffer] {
+            let built = Built::new(source);
+            let interpreted = built.interpret(&[], false);
+            assert_eq!(interpreted, (Some(0), String::new(), String::new()));
+            let native = Command::new(built.executable());
+            assert_eq!(built.run(native, &[], false), interpreted);
+        }
+    }
 }
 
 /// The same choice where it was built before.

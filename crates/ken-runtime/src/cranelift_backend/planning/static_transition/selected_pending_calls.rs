@@ -16,7 +16,7 @@ use super::{
     ResolvedContinuationCallee, ResponseDisposition, RuntimeExpr, StaticOriginId,
     StaticTransitionPlan,
 };
-use crate::cranelift_backend::lowering::core::agreeing_recursive_body_unit;
+use crate::cranelift_backend::lowering::core::{declared_bodies as distinct_bodies, DeclaredBodies};
 use crate::cranelift_backend::surface::LoweringCause;
 use crate::{CheckedComputationalIHInvocationKind, OrientedSubcontinuationPlanV1};
 
@@ -423,9 +423,9 @@ fn plan_selected_pending_calls(
                 by_producer.insert((emission_owner, producer), PendingCallAdmission::NotApplicable);
                 continue;
             }
-            // The existing L2 disagreement predicate remains the authority. Its
-            // error identifies the *population*, not an error to propagate from
-            // this read-only preflight. L2 still runs, unchanged, at lowering.
+            // Only arms that declare different bodies need a pending owner. The
+            // lowering asks the same function and tells such arms apart by the
+            // labels of their issued slot.
             if let Some(admission) = agreed_unit_nonpackage(declared_bodies) {
                 by_producer.insert((emission_owner, producer), admission);
                 continue;
@@ -819,9 +819,10 @@ fn pending_source_leaves<'a>(
 fn agreed_unit_nonpackage(
     declared_bodies: impl IntoIterator<Item = StaticOriginId>,
 ) -> Option<PendingCallAdmission> {
-    agreeing_recursive_body_unit(declared_bodies)
-        .is_ok()
-        .then_some(PendingCallAdmission::NotApplicable)
+    match distinct_bodies(declared_bodies) {
+        DeclaredBodies::None | DeclaredBodies::One(_) => Some(PendingCallAdmission::NotApplicable),
+        DeclaredBodies::Several(_) => None,
+    }
 }
 
 fn marked_pending_read(
