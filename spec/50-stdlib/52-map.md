@@ -182,8 +182,11 @@ carrier stays as the one on which the set and relation laws (`58`) are
 proved. Its operations are private, so a program has one keyed table to
 import.
 
-In one tree walk, `update` changes the value at a key by passing `change`
-the current value as `Some`, or `None` if the key is absent. Its law is:
+`update` changes the value at a key by passing `change` the current value
+as `Some`, or `None` if the key is absent. The package does this in one
+tree walk. That is a statement about cost and not part of the behavioral
+contract: an implementation that looks the key up and then inserts it
+conforms too. The law of `update` is:
 
 ```ken
 pub theorem updated_is_inserted

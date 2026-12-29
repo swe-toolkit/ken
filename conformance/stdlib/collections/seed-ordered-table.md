@@ -22,5 +22,3 @@ no execution is claimed.
   is `[(1,4), (2,8)]`; the key-3 result is `[(1,4), (2,7), (3,5)]`.
 - why: the present and absent keys require different `Option` inputs, and
   their outputs pin both callback branches and the public equality law.
-- gap: this output case does not measure the one-tree-walk implementation
-  property.
