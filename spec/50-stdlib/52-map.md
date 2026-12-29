@@ -172,14 +172,15 @@ metadata now would burden every proof to thread a field that buys nothing this
 WP, and would guess the follow-on's scheme (AVL vs red-black vs weight-balanced)
 wrong.
 
-**The balanced table is its own package.** `Data.Collections.OrderedTable` has
-the operations of §4 and `delete` over a height-balanced tree. Its laws state
-that a look-up follows inserts and deletes, that the listing is strictly
-ascending and agrees with the look-up, and that the depth is bounded by the
-logarithm of the size. It supersedes this carrier as the table that programs
-build and query. This carrier stays as the one on which the set and relation
-laws (`58`) are proved. Its operations are private, so a program has one keyed
-table to import.
+**The balanced table is its own package.** `Data.Collections.OrderedTable`
+provides `empty`, `insert`, `lookup`, `delete`, `to_list`, `size`, and `depth`
+over a height-balanced tree. Its laws state that a look-up follows inserts
+and deletes, that the listing is strictly ascending and agrees with the
+look-up, and that the depth is bounded by the logarithm of the size. It
+supersedes this carrier as the table that programs build and query. This
+carrier stays as the one on which the set and relation laws (`58`) are
+proved. Its operations are private, so a program has one keyed table to
+import.
 
 Package home: the `collections` package (`catalog/packages/Data/Collections/`, alongside the
 landed `List`/`Nat` floor); exact file path is Foundation's to fix.
