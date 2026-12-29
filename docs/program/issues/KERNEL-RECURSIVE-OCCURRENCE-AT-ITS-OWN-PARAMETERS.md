@@ -1,13 +1,13 @@
 ---
 id: KERNEL-RECURSIVE-OCCURRENCE-AT-ITS-OWN-PARAMETERS
 title: "Soundness: the kernel accepts a proof of Bottom, because a data type that holds itself at another parameter gets a wrong induction hypothesis"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [KERNEL-METHOD-TYPES-ARE-WELL-FORMED]
 github: null
 origin: "Adversary evt_2mmnayvk3xdwz (hunt of UNION-42; not caused by it, UNION-16 accepts the proof too). Repeated by the Steward with a compiler of UNION-41 the same hour. Steward-framed 2026-12-28. Built by the Language ring; the kernel ring is down."
 ---

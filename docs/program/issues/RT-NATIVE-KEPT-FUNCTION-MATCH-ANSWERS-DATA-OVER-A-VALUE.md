@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-KEPT-FUNCTION-MATCH-ANSWERS-A-CHAR]
-blocks: []
+blocks: [RT-NATIVE-KEPT-FUNCTION-ANSWER-FIELD-DECIDED-BY-A-FIELD]
 github: null
 origin: "Adversary evt_1qfhfgwdx644e, hunt of UNION-36; repeated by the Steward the same hour, UNION-30 against UNION-36. A regression since bd6c93d03 (UNION-31). Steward-framed 2026-12-28."
 ---

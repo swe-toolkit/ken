@@ -1,7 +1,7 @@
 ---
 id: RT-FS-CREATE-PRIVATE-ENTRY
 title: "A Ken program cannot make a file or a directory that only its owner can open: every new file starts as 0666 and every new directory as 0777, less the umask"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T1

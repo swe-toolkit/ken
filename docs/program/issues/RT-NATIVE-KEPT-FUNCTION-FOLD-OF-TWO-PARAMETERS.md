@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-KEPT-FUNCTION-WITH-A-RUN-TIME-MATCH]
-blocks: []
+blocks: [RT-NATIVE-KEPT-FUNCTION-ANSWER-FIELD-DECIDED-BY-A-FIELD]
 github: null
 origin: "Architect evt_zph5rn4865kt, in the review of the package it depends on. L1. Steward-framed 2026-12-27."
 ---
