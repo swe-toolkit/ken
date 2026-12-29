@@ -109,8 +109,9 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: durable invariant.
 - spec: §49 §§2.3, 3.2, 7.4.
-- given: two libraries independently declare a type with the same spelling
-  and a constructor with the same spelling. A consumer imports both types,
+- given: two libraries independently declare, in their own source, a type
+  with the same spelling and a constructor with the same spelling. A consumer
+  imports both types,
   calls each library's export with its own type as a control, then calls one
   export with the other library's value.
 - expect: both same-library calls are accepted. The types remain distinct;
