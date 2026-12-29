@@ -164,13 +164,14 @@ name and the reason to standard error and returns the omitted names in
 its build output. This does not fail the build or change standard output.
 It does not report constructors separately or report unselected functions.
 
-The field table lists each reached record, whether public or private. The
-consumer registers its ordered field names against the re-admitted record
-identity, using the same owner name as a build from source. A private
-record's fields remain accessible by name on its values; the table does
-not publish a name for the type itself. No layout or checked field type
-is supplied by this table; the field types come from the re-admitted
-record body.
+The field table lists each reached record, whether public or private. It
+does not list a class, even when one is reached: the consumer has neither
+the class nor its field names. The consumer registers its ordered field
+names against the re-admitted record identity, using the same owner name
+as a build from source. A private record's fields remain accessible by
+name on its values; the table does not publish a name for the type itself.
+No layout or checked field type is supplied by this table; the field
+types come from the re-admitted record body.
 
 The consumer publishes the type table's names as for a source import and
 gives imported type definitions an empty effect row. Type and constructor
