@@ -5720,8 +5720,8 @@ pub fn checked_runtime_symbols_v1_key() -> StableSymbol {
 }
 
 /// Canonical, versioned bytes for the field names, in their order, of each record and
-/// class among `admitted`. By the names of these, so the order of the declarations is no
-/// part of it. `None` without a record or a class: such a package has no entry.
+/// class among `admitted`. By the octets of their symbols, so the order of the declarations
+/// is no part of it. `None` without a record or a class: such a package has no entry.
 fn canonical_checked_field_names_v1_bytes(
     env: &ElabEnv,
     admitted: &[GlobalId],
@@ -5733,7 +5733,8 @@ fn canonical_checked_field_names_v1_bytes(
             Some(_) => "class",
             None => "record",
         };
-        Some((symbols[id].to_string(), (kind, fields)))
+        let symbol = &symbols[id];
+        Some((canonical_symbol_bytes(symbol), (symbol, kind, fields)))
     });
     let owners = owners.collect::<BTreeMap<_, _>>();
     if owners.is_empty() {
@@ -5745,8 +5746,8 @@ fn canonical_checked_field_names_v1_bytes(
         out.extend_from_slice(text.as_bytes());
     };
     out.extend_from_slice(&(owners.len() as u64).to_le_bytes());
-    for (symbol, (kind, fields)) in owners {
-        text(&mut out, &symbol);
+    for (symbol, kind, fields) in owners.into_values() {
+        text(&mut out, &symbol.to_string());
         text(&mut out, kind);
         out.extend_from_slice(&(fields.len() as u64).to_le_bytes());
         fields.iter().for_each(|field| text(&mut out, field));

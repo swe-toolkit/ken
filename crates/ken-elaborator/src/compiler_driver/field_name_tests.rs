@@ -73,9 +73,10 @@ fn the_order_of_records_is_no_part_of_the_identity() {
     });
 }
 
-/// Promise class: normative compatibility vector (section 5.1): the entry of one record
+/// Promise class: normative compatibility vector (section 5.1): the entry of two records
 /// and one class, octet for octet, and none without them, so that such a package keeps
-/// the identity that it had before there was an entry.
+/// the identity that it had before there was an entry. The rows stand by the octets of
+/// their symbols, in which the length of a name is before its letters: `Aaa` comes last.
 #[test]
 fn the_entry_lists_each_record_and_class_by_name() {
     on_native_stack(|| {
@@ -83,13 +84,14 @@ fn the_entry_lists_each_record_and_class_by_name() {
             identity("data D = MkD Int\ndef Q = (_ : Int) × Int\n").2,
             None
         );
-        let text = "record P { y : Int, x : Int }\nclass C a { size : a }\n";
+        let text = "record Aaa { w : Int }\nrecord P { y : Int, x : Int }\nclass C a { size : a }\n";
         let mut expected = b"CheckedFieldNamesV1\0".to_vec();
         let number = |out: &mut Vec<u8>, number: u64| out.extend(number.to_le_bytes());
-        number(&mut expected, 2);
+        number(&mut expected, 3);
         for (symbol, kind, fields) in [
             ("decl:L::C", "class", &["size"][..]),
             ("decl:L::P", "record", &["y", "x"]),
+            ("decl:L::Aaa", "record", &["w"]),
         ] {
             for text in [symbol, kind] {
                 number(&mut expected, text.len() as u64);
