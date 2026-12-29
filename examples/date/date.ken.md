@@ -17,9 +17,9 @@ ken run examples/date/date.ken.md -- [-u] [-d @SECONDS] [-I[FMT]] [-R] [+FORMAT]
 - `-R`, `--rfc-email`: the form used in email.
 - `+FORMAT`: the text of FORMAT, with each directive replaced.
 
-The calendar is the catalog's `Data.Time.CivilDate`, and
-`Data.Text.PercentTemplate` splits FORMAT. This file reads the arguments, the
-zone and the clock, and gives each directive its value and padding.
+The calendar is the catalog's `Data.Time.CivilDate`, and `Data.Time.TimeFormat`
+writes FORMAT, with the value and the padding of each directive. This file reads
+the arguments, the zone and the clock.
 
 ## Contents
 
@@ -28,14 +28,10 @@ zone and the clock, and gives each directive its value and padding.
 3. [The zone](#the-zone)
 4. [The time](#the-time)
 5. [The forms](#the-forms)
-6. [Refused directives](#refused-directives)
-7. [Flags and widths](#flags-and-widths)
-8. [Directives](#directives)
-9. [Names](#names)
-10. [Output](#output)
-11. [Exit codes](#exit-codes)
-12. [Divergences from GNU](#divergences-from-gnu)
-13. [Authoring findings](#authoring-findings)
+6. [Output](#output)
+7. [Exit codes](#exit-codes)
+8. [Divergences from GNU](#divergences-from-gnu)
+9. [Authoring findings](#authoring-findings)
 
 ## The entry point
 
@@ -53,65 +49,17 @@ program capabilities FS APartial
 
 import Capability.Console.Text (write)
 
-import Capability.Parsing.Numeric (render_decimal)
-
 import Capability.Process.Environment (environment_value)
 
 import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
 
 import Capability.Time.WallClock (wall_now)
 
-import Core.Classes.LawfulClasses (bool_or)
-
-import Data.Binary.BytesJoin (bytes_join)
-
 import Data.Collections.Derived (list_append)
-
-import Data.Numeric.Binary (nat_of_bin)
-
-import Data.Numeric.Nat.Arithmetic (mul, nat_to_int)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
-import Data.Text.PercentTemplate
-  (MkPercentPrefix,
-    PercentDirective,
-    PercentLiteral,
-    PercentPrefix,
-    PercentSegment,
-    PercentUnfinished,
-    date_percent_dialect,
-    percent_segment_octets,
-    scan_percent_template)
-
-import Data.Text.Translate (byte_member, translate_bytes)
-
-import Data.Time.CivilDate
-  (Friday,
-    Monday,
-    Saturday,
-    Sunday,
-    Thursday,
-    Tuesday,
-    UtcDateTime,
-    Wednesday,
-    Weekday,
-    civil_hour,
-    civil_minute,
-    civil_month,
-    civil_month_day,
-    civil_ordinal_day,
-    civil_second,
-    civil_year,
-    render_utc_default,
-    render_utc_iso_seconds,
-    render_utc_rfc_email,
-    utc_clock,
-    utc_clock_text,
-    utc_date,
-    utc_date_text,
-    utc_from_unix,
-    utc_weekday)
+import Data.Time.TimeFormat (Moment, format_moment, format_problems, moment, read_date_format)
 
 proc main
       (input : ProcessInput) (_caps : ProgramCaps APartial)
@@ -527,95 +475,38 @@ fn digit (c : UInt8) : Option Int =
 const billion : Int = 1000000000
 ```
 
-A moment is the whole second at or before the count, the nanoseconds after
-that second, and the second's UTC fields. `div_int` rounds toward zero, so a
-negative count with a remainder needs one second less. `utc_from_unix`
-refuses a second outside the years 0000 to 9999.
-
-```ken
-data Moment = MkMoment Int Int UtcDateTime
-
-fn moment (nanos : Int) : Option Moment =
-  let seconds : Int =
-    second_before nanos (div_int nanos billion)
-  in
-    match utc_from_unix seconds {
-      Err _ ↦ None Moment;
-      Ok utc ↦ Some Moment (MkMoment seconds (sub_int nanos (mul_int seconds billion)) utc)
-    }
-
-fn second_before (nanos : Int) (truncated : Int) : Int =
-  match leq_int (mul_int truncated billion) nanos {
-    True ↦ truncated;
-    False ↦ sub_int truncated 1
-  }
-```
+The count then goes to `moment` of `Data.Time.TimeFormat`, which refuses a time
+outside the years 0000 to 9999.
 
 ## The forms
 
-Three forms are renderings of the calendar package, and `-I` alone prints its
-date. The others are formats of the directives below.
+Each form is a format, which `Data.Time.TimeFormat` writes. Its page has the
+directives, the flags and the widths.
 
 ```ken
 fn rendered (form : Form) (at : Moment) : Bytes =
-  match at {
-    MkMoment _ _ utc ↦
-      match form {
-        Standard ↦ render_utc_default utc;
-        Email ↦ render_utc_rfc_email utc;
-        IsoDate ↦ utc_date_text (utc_date utc);
-        IsoHours ↦ formatted b"%FT%H%:z" at;
-        IsoMinutes ↦ formatted b"%FT%R%:z" at;
-        IsoSeconds ↦ render_utc_iso_seconds utc;
-        IsoNanos ↦ formatted b"%FT%T,%N%:z" at;
-        Template template ↦ formatted template at
-      }
+  match form {
+    Standard ↦ formatted b"%a %b %e %H:%M:%S UTC %Y" at;
+    Email ↦ formatted b"%a, %d %b %Y %H:%M:%S %z" at;
+    IsoDate ↦ formatted b"%F" at;
+    IsoHours ↦ formatted b"%FT%H%:z" at;
+    IsoMinutes ↦ formatted b"%FT%R%:z" at;
+    IsoSeconds ↦ formatted b"%FT%T%:z" at;
+    IsoNanos ↦ formatted b"%FT%T,%N%:z" at;
+    Template template ↦ formatted template at
   }
 
 fn formatted (template : Bytes) (at : Moment) : Bytes =
-  segments_text at (scan_percent_template date_percent_dialect template)
-
-fn segments_text (at : Moment) (segments : List PercentSegment) : Bytes =
-  match segments {
-    Nil ↦ b"";
-    Cons first rest ↦ bytes_concat (segment_text at first) (segments_text at rest)
-  }
+  format_moment (read_date_format template) at
 ```
 
-`scan_percent_template` splits a format into text, directives and unfinished
-directives, such as a `%` at the end. By its `percent_scan_lossless` law the
-spellings of the segments join up to the format, so nothing between the
-directives is lost. An unfinished directive prints as it was written, and so
-does one with an unknown letter.
-
-```ken
-fn segment_text (at : Moment) (segment : PercentSegment) : Bytes =
-  match segment {
-    PercentLiteral octets ↦ list_to_bytes octets;
-    PercentUnfinished prefix ↦ as_written (style_of prefix) (spelling segment);
-    PercentDirective prefix letter ↦
-      directive_text at (style_of prefix) (colons_of prefix) letter (spelling segment)
-  }
-
-fn spelling (segment : PercentSegment) : Bytes = list_to_bytes (percent_segment_octets segment)
-
-fn as_written (style : Style) (written : Bytes) : Bytes =
-  text_field style (uppered (style_upper style) written)
-```
-
-## Refused directives
-
-The tool does not support the ISO week date (`%G`, `%g`, `%V`), the week
-numbers `%U` and `%W`, the quarter `%q`, the flag `+`, or the modifiers `E`
-and `O`. GNU gives each a meaning, so printing one as an unknown directive
-would be wrong output. A width over 1048576 is refused too, unless the flag
-`-` makes it unused. Each refused directive in a format gets one message, and
-then nothing is printed.
+A FORMAT with a directive that the package refuses prints nothing. There is one
+message for each.
 
 ```ken
 fn form_refusals (form : Form) : Bytes =
   match form {
-    Template template ↦ refusals (scan_percent_template date_percent_dialect template);
+    Template template ↦ refusals (format_problems (read_date_format template));
     Standard ↦ b"";
     Email ↦ b"";
     IsoDate ↦ b"";
@@ -625,524 +516,12 @@ fn form_refusals (form : Form) : Bytes =
     IsoNanos ↦ b""
   }
 
-fn refusals (segments : List PercentSegment) : Bytes =
-  match segments {
+fn refusals (problems : List Bytes) : Bytes =
+  match problems {
     Nil ↦ b"";
-    Cons first rest ↦ bytes_concat (refusal first) (refusals rest)
+    Cons first rest ↦
+      bytes_concat b"date: " (bytes_concat first (bytes_concat b"\n" (refusals rest)))
   }
-
-fn refusal (segment : PercentSegment) : Bytes =
-  match segment {
-    PercentLiteral _ ↦ b"";
-    PercentUnfinished prefix ↦ prefix_refusal prefix (spelling segment);
-    PercentDirective prefix letter ↦
-      match byte_member (bytes_to_list b"GgVUWq") letter {
-        True ↦ unsupported (spelling segment);
-        False ↦ prefix_refusal prefix (spelling segment)
-      }
-  }
-
-fn prefix_refusal (prefix : PercentPrefix) (written : Bytes) : Bytes =
-  match prefix {
-    MkPercentPrefix flags _ _ modifiers ↦
-      match bool_or
-        (byte_member flags (43 : UInt8))
-        (bool_or (byte_member modifiers (69 : UInt8)) (byte_member modifiers (79 : UInt8))) {
-        True ↦ unsupported written;
-        False ↦
-          match too_wide (style_of prefix) {
-            True ↦ about b"date: field too wide in directive " written b"\n";
-            False ↦ b""
-          }
-      }
-  }
-
-fn unsupported (written : Bytes) : Bytes = about b"date: unsupported directive " written b"\n"
-
-fn too_wide (style : Style) : Bool =
-  match style {
-    MkStyle fill width _ _ ↦
-      match fill {
-        NoFill ↦ False;
-        OwnFill ↦ wider_than_limit width;
-        Spaces ↦ wider_than_limit width;
-        Zeros ↦ wider_than_limit width
-      }
-  }
-
-fn wider_than_limit (width : Option Int) : Bool =
-  match width {
-    None ↦ False;
-    Some places ↦ leq_int 1048577 places
-  }
-```
-
-## Flags and widths
-
-Of the flags `-`, `_` and `0`, which choose the padding, the last one counts.
-`^` and `#` change the case of some directives. A width replaces the
-directive's own, even a larger one: `%1H` prints `1` where `%H` prints `01`.
-
-```ken
--- The directive's own padding, none, spaces or zeros.
-data Fill = OwnFill | NoFill | Spaces | Zeros
-
--- The padding, the width, and whether `^` and `#` were given.
-data Style = MkStyle Fill (Option Int) Bool Bool
-
-const plain : Style = MkStyle OwnFill (None Int) False False
-
-fn style_of (prefix : PercentPrefix) : Style =
-  match prefix {
-    MkPercentPrefix flags width _ _ ↦
-      MkStyle
-        (fill_of OwnFill flags)
-        (width_of width)
-        (byte_member flags (94 : UInt8))
-        (byte_member flags (35 : UInt8))
-  }
-
-fn fill_of (earlier : Fill) (flags : List UInt8) : Fill =
-  match flags {
-    Nil ↦ earlier;
-    Cons flag rest ↦
-      match flag {
-        45 ↦ fill_of NoFill rest;
-        95 ↦ fill_of Spaces rest;
-        48 ↦ fill_of Zeros rest;
-        _ ↦ fill_of earlier rest
-      }
-  }
-
-fn width_of (digits : List UInt8) : Option Int =
-  match digits {
-    Nil ↦ None Int;
-    Cons _ _ ↦ Some Int (width_value (0 : Int) digits)
-  }
-
-fn width_value (seen : Int) (digits : List UInt8) : Int =
-  match digits {
-    Nil ↦ seen;
-    Cons c rest ↦ width_value (add_int (mul_int seen 10) (sub_int (uint8_to_int c) 48)) rest
-  }
-
-fn style_fill (style : Style) : Fill =
-  match style {
-    MkStyle fill _ _ _ ↦ fill
-  }
-
-fn style_upper (style : Style) : Bool =
-  match style {
-    MkStyle _ _ upper _ ↦ upper
-  }
-
-fn style_swap (style : Style) : Bool =
-  match style {
-    MkStyle _ _ _ swap ↦ swap
-  }
-
-fn width_or (style : Style) (own : Int) : Int =
-  match style {
-    MkStyle _ width _ _ ↦
-      match width {
-        None ↦ own;
-        Some places ↦ places
-      }
-  }
-
-fn colons_of (prefix : PercentPrefix) : List UInt8 =
-  match prefix {
-    MkPercentPrefix _ _ _ modifiers ↦ modifiers
-  }
-```
-
-Text is padded on the left to the width, with spaces, or with zeros under
-`0`. A number has its own width and padding. Zeros go between its sign and
-its digits, spaces before the sign, and the width counts the sign and any
-suffix, such as the minutes of `%:z`.
-
-```ken
-fn text_field (style : Style) (text : Bytes) : Bytes =
-  let missing : Int =
-    sub_int (width_or style 0) (bytes_length text)
-  in
-    match style_fill style {
-      NoFill ↦ text;
-      Zeros ↦ bytes_concat (copies b"0" missing) text;
-      Spaces ↦ bytes_concat (copies b" " missing) text;
-      OwnFill ↦ bytes_concat (copies b" " missing) text
-    }
-
-fn number_field
-      (style : Style)
-      (own_fill : Fill)
-      (own_width : Int)
-      (sign : Bytes)
-      (value : Int)
-      (suffix : Bytes)
-    : Bytes =
-  let
-    digits : Bytes = bytes_concat (decimal value) suffix;
-    missing : Int =
-      sub_int (width_or style own_width) (add_int (bytes_length sign) (bytes_length digits))
-  in
-    match fill_or (style_fill style) own_fill {
-      Zeros ↦ bytes_concat sign (bytes_concat (copies b"0" missing) digits);
-      Spaces ↦ bytes_concat (copies b" " missing) (bytes_concat sign digits);
-      NoFill ↦ bytes_concat sign digits;
-      OwnFill ↦ bytes_concat sign digits
-    }
-
-fn fill_or (fill : Fill) (own : Fill) : Fill =
-  match fill {
-    OwnFill ↦ own;
-    NoFill ↦ NoFill;
-    Spaces ↦ Spaces;
-    Zeros ↦ Zeros
-  }
-
--- `value` is never negative here.
-fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
-
--- `count` copies of `text`, or none if `count` is not positive. Each level
--- doubles the text, so 21 levels cover every accepted width.
-fn copies (text : Bytes) (count : Int) : Bytes = doubled_copies copy_levels text count
-
-fn doubled_copies (levels : Nat) (text : Bytes) (count : Int) : Bytes =
-  match levels {
-    Zero ↦ b"";
-    Suc fewer ↦
-      match leq_int count 0 {
-        True ↦ b"";
-        False ↦
-          bytes_concat
-            (match mod_int count 2 {
-              0 ↦ b"";
-              _ ↦ text
-            })
-            (doubled_copies fewer (bytes_concat text text) (div_int count 2))
-      }
-  }
-
-const copy_levels : Nat = mul three (Suc (mul three (Suc (Suc Zero))))
-
-const three : Nat = Suc (Suc (Suc Zero))
-```
-
-## Directives
-
-```ken
-fn directive_text
-      (at : Moment) (style : Style) (colons : List UInt8) (letter : UInt8) (written : Bytes)
-    : Bytes =
-  match letter {
-    -- Dates
-    67 ↦ two_digits style (div_int (year at) 100);
-    121 ↦ two_digits style (mod_int (year at) 100);
-    89 ↦ number_field style Zeros 4 b"" (year at) b"";
-    109 ↦ two_digits style (month at);
-    100 ↦ two_digits style (day at);
-    101 ↦ number_field style Spaces 2 b"" (day at) b"";
-    106 ↦ number_field style Zeros 3 b"" (day_of_year at) b"";
-    117 ↦ number_field style Zeros 1 b"" (weekday_from_monday at) b"";
-    119 ↦ number_field style Zeros 1 b"" (weekday_number at) b"";
-    -- Times
-    72 ↦ two_digits style (hour at);
-    107 ↦ number_field style Spaces 2 b"" (hour at) b"";
-    73 ↦ two_digits style (hour_of_twelve at);
-    108 ↦ number_field style Spaces 2 b"" (hour_of_twelve at) b"";
-    77 ↦ two_digits style (minute at);
-    83 ↦ two_digits style (second at);
-    115 ↦ unix_seconds style at;
-    78 ↦ nanoseconds style at written;
-    122 ↦ offset style colons written;
-    -- Names
-    97 ↦ text_field style (uppered (either_case style) (shortened (weekday_name at)));
-    65 ↦ text_field style (uppered (either_case style) (weekday_name at));
-    98 ↦ text_field style (uppered (either_case style) (shortened (month_name at)));
-    104 ↦ text_field style (uppered (either_case style) (shortened (month_name at)));
-    66 ↦ text_field style (uppered (either_case style) (month_name at));
-    112 ↦ text_field style (lowered (style_swap style) (half_of_day at));
-    80 ↦ text_field style (lowered True (half_of_day at));
-    90 ↦ text_field style (lowered (style_swap style) b"UTC");
-    -- Several fields
-    99 ↦ text_field style (uppered (style_upper style) (date_and_time at));
-    68 ↦ text_field style (slashed_date (fill_only style) at);
-    120 ↦ text_field style (slashed_date plain at);
-    70 ↦ full_date style at;
-    114 ↦ text_field style (twelve_hour_time at);
-    82 ↦ text_field style (hour_and_minute at);
-    84 ↦ text_field style (time_text at);
-    88 ↦ text_field style (time_text at);
-    -- Characters
-    110 ↦ text_field style b"\n";
-    116 ↦ text_field style b"\t";
-    37 ↦ text_field style b"%";
-    _ ↦ as_written style written
-  }
-
-fn two_digits (style : Style) (value : Int) : Bytes = number_field style Zeros 2 b"" value b""
-
-fn unix_seconds (style : Style) (at : Moment) : Bytes =
-  match at {
-    MkMoment seconds _ _ ↦
-      match leq_int 0 seconds {
-        True ↦ number_field style Zeros 1 b"" seconds b"";
-        False ↦ number_field style Zeros 1 b"-" (sub_int 0 seconds) b""
-      }
-  }
-```
-
-`%z` is the offset of the zone, always zero here. One colon adds the minutes,
-two add the seconds, and three print the shortest exact form. More are an
-unknown directive.
-
-```ken
-fn offset (style : Style) (colons : List UInt8) (written : Bytes) : Bytes =
-  match list_to_bytes colons {
-    b"" ↦ number_field style Zeros 5 b"+" 0 b"";
-    b":" ↦ number_field style Zeros 6 b"+" 0 b":00";
-    b"::" ↦ number_field style Zeros 9 b"+" 0 b":00:00";
-    b":::" ↦ number_field style Zeros 3 b"+" 0 b"";
-    _ ↦ as_written style written
-  }
-```
-
-`%N` is a fraction, so it is cut and padded on the right. A width keeps that
-many digits, and a width over nine adds zeros. `_` turns the zeros at the end
-into spaces, and `-` drops them. `%-N` with nothing else prints all nine
-digits, since GNU reads that one spelling as the clock's resolution.
-
-```ken
-fn nanoseconds (style : Style) (at : Moment) (written : Bytes) : Bytes =
-  let
-    digits : Bytes = number_field plain Zeros 9 b"" (nanos_of at) b"";
-    places : Int = width_or style 9;
-    kept : List UInt8 = first_octets places (bytes_to_list digits);
-    short : Bytes = list_to_bytes (without_end_zeros kept)
-  in
-    match written {
-      b"%-N" ↦ digits;
-      _ ↦
-        match style_fill style {
-          NoFill ↦ short;
-          Spaces ↦ bytes_concat short (copies b" " (sub_int places (bytes_length short)));
-          Zeros ↦ with_zeros kept (sub_int places 9);
-          OwnFill ↦ with_zeros kept (sub_int places 9)
-        }
-    }
-
-fn with_zeros (digits : List UInt8) (count : Int) : Bytes =
-  bytes_concat (list_to_bytes digits) (copies b"0" count)
-
-fn nanos_of (at : Moment) : Int =
-  match at {
-    MkMoment _ nanos _ ↦ nanos
-  }
-
-fn first_octets (count : Int) (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Nil UInt8;
-    Cons c rest ↦
-      match leq_int count 0 {
-        True ↦ Nil UInt8;
-        False ↦ Cons UInt8 c (first_octets (sub_int count 1) rest)
-      }
-  }
-
--- Drops the zeros at the end but keeps the first digit.
-fn without_end_zeros (digits : List UInt8) : List UInt8 =
-  match digits {
-    Nil ↦ Nil UInt8;
-    Cons first rest ↦ Cons UInt8 first (without_zeros rest)
-  }
-
-fn without_zeros (digits : List UInt8) : List UInt8 =
-  match digits {
-    Nil ↦ Nil UInt8;
-    Cons c rest ↦
-      match without_zeros rest {
-        Cons d more ↦ Cons UInt8 c (Cons UInt8 d more);
-        Nil ↦
-          match c {
-            48 ↦ Nil UInt8;
-            _ ↦ Cons UInt8 c (Nil UInt8)
-          }
-      }
-  }
-```
-
-The compound directives are padded as one text. The padding flags also reach
-the year of `%D`, so `%-D` prints `02/03/5`, and the year of `%F`, whose width
-is what the rest of the date leaves. `%c` prints the year without padding.
-
-```ken
-fn full_date (style : Style) (at : Moment) : Bytes =
-  number_field
-    style
-    Zeros
-    (match style_fill style {
-      OwnFill ↦ 10;
-      NoFill ↦ 0;
-      Spaces ↦ 0;
-      Zeros ↦ 0
-    })
-    b""
-    (year at)
-    (bytes_join
-      (Cons Bytes b"-"
-      (Cons Bytes (two_digits plain (month at))
-      (Cons Bytes b"-"
-      (Cons Bytes (two_digits plain (day at))
-      (Nil Bytes))))))
-
-fn slashed_date (year_style : Style) (at : Moment) : Bytes =
-  bytes_join
-    (Cons Bytes (two_digits plain (month at))
-    (Cons Bytes b"/"
-    (Cons Bytes (two_digits plain (day at))
-    (Cons Bytes b"/"
-    (Cons Bytes (two_digits year_style (mod_int (year at) 100))
-    (Nil Bytes))))))
-
-fn fill_only (style : Style) : Style = MkStyle (style_fill style) (None Int) False False
-
-fn date_and_time (at : Moment) : Bytes =
-  bytes_join
-    (Cons Bytes (shortened (weekday_name at))
-    (Cons Bytes b" "
-    (Cons Bytes (shortened (month_name at))
-    (Cons Bytes b" "
-    (Cons Bytes (number_field plain Spaces 2 b"" (day at) b"")
-    (Cons Bytes b" "
-    (Cons Bytes (time_text at)
-    (Cons Bytes b" "
-    (Cons Bytes (decimal (year at))
-    (Nil Bytes))))))))))
-
-fn time_text (at : Moment) : Bytes = utc_clock_text (utc_clock (utc_of at))
-
-fn hour_and_minute (at : Moment) : Bytes =
-  bytes_join
-    (Cons Bytes (two_digits plain (hour at))
-    (Cons Bytes b":"
-    (Cons Bytes (two_digits plain (minute at))
-    (Nil Bytes))))
-
-fn twelve_hour_time (at : Moment) : Bytes =
-  bytes_join
-    (Cons Bytes (two_digits plain (hour_of_twelve at))
-    (Cons Bytes b":"
-    (Cons Bytes (two_digits plain (minute at))
-    (Cons Bytes b":"
-    (Cons Bytes (two_digits plain (second at))
-    (Cons Bytes b" "
-    (Cons Bytes (half_of_day at)
-    (Nil Bytes))))))))
-```
-
-The fields come from the calendar package as `BinNat` and `Nat`, and every
-one is below 1000 except the year, which it gives as an `Int`.
-
-```ken
-fn utc_of (at : Moment) : UtcDateTime =
-  match at {
-    MkMoment _ _ utc ↦ utc
-  }
-
-fn year (at : Moment) : Int = civil_year (utc_date (utc_of at))
-
-fn month (at : Moment) : Int = nat_to_int (civil_month (utc_date (utc_of at)))
-
-fn day (at : Moment) : Int = nat_to_int (civil_month_day (utc_date (utc_of at)))
-
-fn day_of_year (at : Moment) : Int = nat_to_int (civil_ordinal_day (utc_date (utc_of at)))
-
-fn hour (at : Moment) : Int = nat_to_int (nat_of_bin (civil_hour (utc_clock (utc_of at))))
-
-fn minute (at : Moment) : Int = nat_to_int (nat_of_bin (civil_minute (utc_clock (utc_of at))))
-
-fn second (at : Moment) : Int = nat_to_int (nat_of_bin (civil_second (utc_clock (utc_of at))))
-
--- 12, 1, 2 and on to 11, twice a day.
-fn hour_of_twelve (at : Moment) : Int = add_int (mod_int (add_int (hour at) 11) 12) 1
-
--- Sunday is 0.
-fn weekday_number (at : Moment) : Int =
-  match utc_weekday (utc_of at) {
-    Sunday ↦ 0;
-    Monday ↦ 1;
-    Tuesday ↦ 2;
-    Wednesday ↦ 3;
-    Thursday ↦ 4;
-    Friday ↦ 5;
-    Saturday ↦ 6
-  }
-
--- Monday is 1 and Sunday is 7.
-fn weekday_from_monday (at : Moment) : Int =
-  add_int (mod_int (add_int (weekday_number at) 6) 7) 1
-```
-
-## Names
-
-`^` puts a name in capitals. `#` does so for the names of days and months,
-and puts `AM`, `PM` and `UTC` in small letters.
-
-```ken
-fn weekday_name (at : Moment) : Bytes =
-  match utc_weekday (utc_of at) {
-    Sunday ↦ b"Sunday";
-    Monday ↦ b"Monday";
-    Tuesday ↦ b"Tuesday";
-    Wednesday ↦ b"Wednesday";
-    Thursday ↦ b"Thursday";
-    Friday ↦ b"Friday";
-    Saturday ↦ b"Saturday"
-  }
-
-fn month_name (at : Moment) : Bytes =
-  match month at {
-    1 ↦ b"January";
-    2 ↦ b"February";
-    3 ↦ b"March";
-    4 ↦ b"April";
-    5 ↦ b"May";
-    6 ↦ b"June";
-    7 ↦ b"July";
-    8 ↦ b"August";
-    9 ↦ b"September";
-    10 ↦ b"October";
-    11 ↦ b"November";
-    _ ↦ b"December"
-  }
-
-fn half_of_day (at : Moment) : Bytes =
-  match leq_int 12 (hour at) {
-    True ↦ b"PM";
-    False ↦ b"AM"
-  }
-
--- The first three letters. Every name has at least three.
-fn shortened (name : Bytes) : Bytes = list_to_bytes (first_octets 3 (bytes_to_list name))
-
-fn either_case (style : Style) : Bool = bool_or (style_upper style) (style_swap style)
-
-fn uppered (change : Bool) (text : Bytes) : Bytes =
-  match change {
-    False ↦ text;
-    True ↦ translate_bytes small_letters capital_letters text
-  }
-
-fn lowered (change : Bool) (text : Bytes) : Bytes =
-  match change {
-    False ↦ text;
-    True ↦ translate_bytes capital_letters small_letters text
-  }
-
-const small_letters : List UInt8 = bytes_to_list b"abcdefghijklmnopqrstuvwxyz"
-
-const capital_letters : List UInt8 = bytes_to_list b"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ```
 
 ## Output
@@ -1241,13 +620,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
   processor time with the debug build, nearly all of it in
   `Data.Time.CivilDate`, and printing takes a small part of a second. The
   tests check the tool once and run the checked program for many rows.
-- **The calendar's fields need a conversion.** `civil_year` is an `Int`, the
-  clock's fields are `BinNat`, and the month and the days are `Nat`. The tool
-  converts the others to `Int` with `nat_to_int`, the clock's through
-  `nat_of_bin` first.
-- **Month names are written here.** The package exports the abbreviations of
-  the weekdays but not those of the months, and full names of neither.
 - **A literal match needs `_` for the rest,** not a name, and a match on
   constructors takes neither. So a value that a `_` arm uses is passed to a
-  function first, as in `named_zone_refusal`, and the arms of `Form` and
-  `Fill` are all written out.
+  function first, as in `named_zone_refusal`, and the arms of `Form`
+  are all written out.
