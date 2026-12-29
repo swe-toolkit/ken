@@ -169,6 +169,9 @@ pub struct BoundaryActivationV1 {
     /// What the activation's loops released. Read by [`Self::published_region_end`]
     /// only when no generated code runs.
     loop_release: Box<crate::loop_release::LoopReleaseV1>,
+    /// Stays empty: the replies that the services name until a host context is
+    /// bound, so that a loop of a program without a host needs no case of its own.
+    _no_replies: Box<ken_host::ReplyArenaV1>,
     /// ⛔ Boxed for the same reason: generated code receives its address.
     services: Box<GeneratedActivationServicesV1>,
     /// The base [`BoundaryArenaV1::publish`] returned, remembered so the
@@ -274,6 +277,7 @@ impl BoundaryActivationV1 {
         // 4 — publish, and only now build the services record.
         let mut control_stack = Box::<crate::activation_abi::ControlStackV1>::default();
         let mut loop_release = Box::<crate::loop_release::LoopReleaseV1>::default();
+        let mut no_replies = Box::<ken_host::ReplyArenaV1>::default();
         let published_boundary_base = arena.publish();
         let services = Box::new(GeneratedActivationServicesV1::new(
             native_base,
@@ -281,6 +285,7 @@ impl BoundaryActivationV1 {
             (&mut *call_events as *mut InvocationTicketIssuerV1).cast(),
             (&mut *control_stack as *mut crate::activation_abi::ControlStackV1).cast(),
             (&mut *loop_release as *mut crate::loop_release::LoopReleaseV1).cast(),
+            &mut *no_replies,
         ));
 
         Ok(BoundaryActivationV1 {
@@ -291,6 +296,7 @@ impl BoundaryActivationV1 {
             call_events,
             _control_stack: control_stack,
             loop_release,
+            _no_replies: no_replies,
             services,
             published_boundary_base,
             published_persistent_base,
@@ -593,6 +599,9 @@ impl BoundaryActivationV1 {
     ) -> Option<*const c_void> {
         if self.finished || !self.is_published() {
             return None;
+        }
+        if !host_context.is_null() {
+            self.services.replies = ken_host::ken_host_invocation_v1_replies(host_context);
         }
         let frame = Box::new(GeneratedRootIngressV1 {
             process_input,

@@ -1,0 +1,6 @@
+crates/ken-cli/tests/cat_coreutils_whoami_groups.rs	catalog/packages/	ken-cli::cat_coreutils_whoami_groups
+crates/ken-cli/tests/cat_coreutils_whoami_groups.rs	examples/groups/groups.ken.md	ken-cli::cat_coreutils_whoami_groups
+crates/ken-cli/tests/cat_coreutils_whoami_groups.rs	examples/whoami/whoami.ken.md	ken-cli::cat_coreutils_whoami_groups
+crates/ken-cli/tests/cat_coreutils_whoami_groups.rs	membership:examples	ken-cli::cat_coreutils_whoami_groups
+crates/ken-cli/tests/cat_coreutils_whoami_groups.rs	membership:examples/groups	ken-cli::cat_coreutils_whoami_groups
+crates/ken-cli/tests/cat_coreutils_whoami_groups.rs	membership:examples/whoami	ken-cli::cat_coreutils_whoami_groups

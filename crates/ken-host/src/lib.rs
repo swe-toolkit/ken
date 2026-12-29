@@ -57,7 +57,7 @@ pub use abi_v1::{
     file_metadata_reply_record_v1,
     ken_host_invocation_v1_finish_with_capacity,
     ken_host_invocation_v1_finish_with_integrity, ken_host_invocation_v1_record_region_end,
-    observe_effective_uid_v1,
+    ken_host_invocation_v1_replies, observe_effective_uid_v1, ReplyArenaV1,
 };
 pub use capability::*;
 pub use effect_v1::*;

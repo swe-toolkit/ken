@@ -744,7 +744,7 @@ fn px11_native_socket_address_reply_known_answers() {
             expected_bytes
         );
         assert_eq!(
-            context.response_arena.last().unwrap().as_ref(),
+            context.response_arena.last().unwrap(),
             expected_bytes
         );
     }

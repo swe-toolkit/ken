@@ -10565,6 +10565,9 @@ mod safe_byte_span {
             Self { pointer, len }
         }
 
+        /// The address is good only in the activation that made the host call.
+        /// Never store it in a node, a frame's slot or a result: copy the octets
+        /// (ADR 0018 section 3).
         pub(in crate::cranelift_backend) fn pointer(self) -> cranelift_codegen::ir::Value {
             self.pointer
         }

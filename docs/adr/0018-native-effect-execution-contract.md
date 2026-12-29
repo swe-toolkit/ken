@@ -205,13 +205,18 @@ it rather than replacing it.
 
 Host replies are host-neutral typed values. Generated lowering maps them to the
 existing Ken response constructors and resumes the ITree continuation exactly
-once. Dynamic Bytes and Constructor reply graphs live in one immutable,
-append-only response arena owned by the process invocation. The arena lasts
-until the Ken entry returns, so a reply remains valid across later
-continuations; resetting it after each operation is forbidden. The arena is a
-bounded effect-response lifetime mechanism, not a general Ken heap. Records,
-closures, mutation, aggregate egress, and general allocation remain out of
-scope.
+once. Dynamic Bytes and Constructor reply graphs live in one response arena
+owned by the process invocation. A reply is immutable and does not move while
+it is there. Generated code may use its address only in the activation that made
+the host call, and copies its octets into every node, result or record that
+outlives that activation. So a reply remains valid across later continuations of
+that activation. A reply stays until the Ken entry returns, with one exception:
+the head of a loop that lowering made from tail calls may release the replies
+made since that loop began, because every activation that received one has
+ended. A reply made before the loop began stays. Releasing after each operation,
+or anywhere but at such a head, is forbidden. The arena is a bounded
+effect-response lifetime mechanism, not a general Ken heap. Records, closures,
+mutation, aggregate egress, and general allocation remain out of scope.
 
 ### 4. Canonical observation, trace, and error identity
 

@@ -20,7 +20,7 @@ default = []
 test-hooks = []
 # A support archive for testing only: a native loop releases at every turn and
 # leaves unreadable words behind (`loop_release`). No dependency edge enables it.
-loop-release-stress = []
+loop-release-stress = ["ken-host/loop-release-stress"]
 
 [dependencies]
 ken-host = { path = "../ken-host" }

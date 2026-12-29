@@ -89,6 +89,7 @@ struct Loop {
     persistent: Tables,
     stack: ControlStackV1,
     owner: LoopReleaseV1,
+    replies: ReplyArenaV1,
     state: LoopStateV1,
 }
 
@@ -103,6 +104,7 @@ impl Loop {
             persistent,
             stack: ControlStackV1::default(),
             owner: LoopReleaseV1::default(),
+            replies: ReplyArenaV1::default(),
             state: LoopStateV1::default(),
         }
     }
@@ -111,11 +113,19 @@ impl Loop {
     /// reached.
     fn head(&mut self, inputs: &mut [u64]) -> i64 {
         let state = std::ptr::from_ref(&self.state).cast::<u8>();
-        let due = LOOP_TRIGGERS.iter().any(|(persistent, count, trigger)| {
-            let region = if *persistent { &self.persistent } else { &self.invocation };
-            // SAFETY: the offset is a field of the state.
-            let trigger = unsafe { *state.add(*trigger as usize).cast::<u64>() };
-            region.header[*count as usize / 8] >= trigger
+        let due = LOOP_TRIGGERS.iter().any(|(owner, count, trigger)| {
+            let owner = match owner {
+                LoopCountOwner::Invocation => self.invocation.header.as_ptr().cast::<u8>(),
+                LoopCountOwner::Persistent => self.persistent.header.as_ptr().cast(),
+                LoopCountOwner::Replies => std::ptr::from_ref(&self.replies).cast(),
+            };
+            // SAFETY: each offset is a word of its record.
+            let [count, trigger] = [
+                owner.wrapping_add(*count as usize),
+                state.wrapping_add(*trigger as usize),
+            ]
+            .map(|word| unsafe { *word.cast::<u64>() });
+            count >= trigger
         });
         if due {
             self.call(inputs)
@@ -132,6 +142,7 @@ impl Loop {
             (&mut cell as *mut u64).cast(),
             (&mut self.stack as *mut ControlStackV1).cast(),
             (&mut self.owner as *mut LoopReleaseV1).cast(),
+            &mut self.replies,
         );
         // SAFETY: every pointer is a live field of `self` or `inputs`.
         unsafe {
@@ -146,6 +157,7 @@ impl Loop {
 
     /// Run a head at which a release is due, whatever the loop has made.
     fn head_when_due(&mut self, inputs: &mut [u64]) -> i64 {
+        self.state.trigger = [[0; 4]; 2];
         self.call(inputs)
     }
 
@@ -283,7 +295,7 @@ const IMMEDIATE: u64 = (5 << BOUNDARY_TAG_BITS) | BoundaryTag::ImmediateInt as u
 
 #[test]
 fn the_state_fits_its_published_size() {
-    assert_eq!(LOOP_STATE_BYTES as usize, 18 * 8);
+    assert_eq!(LOOP_STATE_BYTES as usize, 20 * 8);
     assert_eq!(BOUNDARY_NODE_STRIDE as usize, NODE_WORDS * 8);
 }
 
@@ -519,6 +531,64 @@ fn a_record_opened_in_the_loop_prevents_a_release() {
     running.stack = ControlStackV1::default();
     assert_eq!(running.head_when_due(&mut []), BOUNDARY_OK);
     assert_eq!(running.counts(), [[0; 4]; 2]);
+}
+
+/// Durable invariant: the replies that a loop's turns received go when they count
+/// for enough, and those from before the loop stay. No node is read for it: only
+/// the trigger of the replies is reached, so no region is released.
+#[test]
+fn a_loop_releases_the_replies_that_its_turns_received() {
+    let mut running = Loop::new(ROOMY);
+    let older = running.replies.push(b"older".to_vec()).as_ptr();
+    let held = running.replies.held();
+    let live = running.node(BoundaryTag::InvocationAggregate, 9, &[IMMEDIATE]);
+    for turn in 0..100 {
+        assert_eq!(running.head(&mut [live]), BOUNDARY_OK);
+        assert!(running.replies.held() < held + REPLY_GROWTH, "turn {turn}");
+        running.replies.push(vec![turn; REPLY_GROWTH as usize / 4]);
+    }
+    running.replies.push(vec![0; REPLY_GROWTH as usize]);
+    assert_eq!(running.head(&mut [live]), BOUNDARY_OK);
+    assert_eq!((running.replies.held(), running.replies.count()), (held, 1));
+    assert_eq!(running.replies.push(Vec::new()).len(), 0);
+    // SAFETY: the oldest reply was not released, so it did not move.
+    assert_eq!(unsafe { std::slice::from_raw_parts(older, 5) }, b"older");
+    assert_eq!((running.owner.releases, running.owner.skips), (0, 0));
+}
+
+/// Durable invariant: a loop that starts inside another one releases only what
+/// its own turns received.
+#[test]
+fn an_inner_loop_leaves_the_replies_of_the_turn_around_it() {
+    let mut running = Loop::new(ROOMY);
+    assert_eq!(running.head(&mut []), BOUNDARY_OK);
+    running.replies.push(vec![1; 2 * REPLY_GROWTH as usize]);
+    let outer = std::mem::take(&mut running.state);
+    assert_eq!(running.head(&mut []), BOUNDARY_OK);
+    running.replies.push(vec![2; 2 * REPLY_GROWTH as usize]);
+    assert_eq!(running.head(&mut []), BOUNDARY_OK);
+    assert_eq!(running.replies.count(), 1);
+    running.state = outer;
+    assert_eq!(running.head(&mut []), BOUNDARY_OK);
+    assert_eq!(running.replies.count(), 0);
+}
+
+/// Durable invariant: a control-stack record of the loop's own keeps every reply,
+/// and the first head after it is closed releases them.
+#[test]
+fn a_record_opened_in_the_loop_keeps_the_replies() {
+    let mut running = Loop::new(ROOMY);
+    assert_eq!(running.head(&mut []), BOUNDARY_OK);
+    running.stack = ControlStackV1::with_open_record();
+    for held in 1..=2 {
+        running.replies.push(vec![0; REPLY_GROWTH as usize]);
+        assert_eq!(running.head(&mut []), BOUNDARY_OK);
+        assert_eq!(running.replies.count(), held);
+    }
+    running.stack = ControlStackV1::default();
+    running.replies.push(vec![0; REPLY_GROWTH as usize]);
+    assert_eq!(running.head(&mut []), BOUNDARY_OK);
+    assert_eq!(running.replies.count(), 0);
 }
 
 #[test]

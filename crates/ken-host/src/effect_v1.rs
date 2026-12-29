@@ -646,7 +646,7 @@ pub const HOST_EFFECT_ABI_V1: HostEffectAbiV1 = HostEffectAbiV1 {
     capability_token_align: std::mem::align_of::<CapabilityTokenV1>() as u16,
     resource_token_size: std::mem::size_of::<ResourceTokenV1>() as u16,
     resource_token_align: std::mem::align_of::<ResourceTokenV1>() as u16,
-    response_arena_lifetime_version: 1,
+    response_arena_lifetime_version: 2,
     trace_schema_version: 1,
     filesystem_observation_schema_version: 3,
     resource_observation_schema_version: RESOURCE_OBSERVATION_SCHEMA_VERSION_V1,

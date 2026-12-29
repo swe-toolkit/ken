@@ -11,6 +11,11 @@ rust-version.workspace = true
 [lib]
 crate-type = ["rlib", "staticlib"]
 
+[features]
+default = []
+# Turned on only by the same feature of ken-runtime-support.
+loop-release-stress = []
+
 [dependencies]
 rustix = { version = "=1.1.4", default-features = false, features = ["std", "fs", "process", "try_close"] }
 
