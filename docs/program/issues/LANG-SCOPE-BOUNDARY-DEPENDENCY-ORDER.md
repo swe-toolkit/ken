@@ -46,6 +46,11 @@ error. No reference resolves by spelling through `globals`.
   after the declaration's own segment or class arm runs. A fn's forward
   refusal comes from a missed `globals` lookup by spelling
   (`infer_spelling_global`, `elab.rs:14335`), a guard by absence.
+- **A `record` ends the run too** (measured on `4289ada48`, 2026-12-29): `fn first`
+  calls `fn second` below a `record`, and a function reads a field of a `record`
+  below it; both refuse `UnresolvedCon`. A `data` in the same place does not. The
+  programs are `a.ken`, `f.ken` (with a class) and `g.ken` in
+  `/workspaces/ken/tmp/stw-recfwd.IXwi/`.
 - **The ordering constraint.** Later siblings read an inline child's
   export table at the child's position (the held rows'
   `module Core.Operators.Standard { export Provider (..) }`), so a child
@@ -73,6 +78,8 @@ catalog or §8.4 contract change.
   where the harness allows one.
 - **AC-2.** p1 and p3 accept inside an inline child, resolving to the
   enclosing checked identities, with the decoy.
+- **AC-2b.** The three programs with a `record` or a `class` between accept, and
+  answer the same as with the declarations in order.
 - **AC-3.** The ruled cycle refuses with the ruled error at its own span.
 - **AC-4.** Full-workspace CI is green on the exact candidate.
 

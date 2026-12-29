@@ -36,6 +36,10 @@ Programs and `probe.sh` are in `/workspaces/ken/tmp/printf-native-passes/`.
   made". `passes` performs none.
 - **`examples/printf` stops here**, at its own `passes`, after about 13
   minutes of processor time.
+- **A second program, 2026-12-29:** `side_io.ken` in
+  `/workspaces/ken/tmp/language-chosen/` (`evt_33fvzc4ndkg2b`). `map` gets the
+  function `λb. add_int (heavy n) b`, and `heavy` only counts. Refused with
+  `[host_computation_as_data]`. The cause is not known; if it is another one, say so.
 - **The likely site:** `runtime_expression_performs_applied`
   (`crates/ken-elaborator/src/erasure.rs`) answers yes for every
   `CheckedComputationalIHInvocation` whose kind is not `OrdinaryApplication`.
@@ -52,6 +56,8 @@ function's result type, or membership in the performing set. Then the repair.
 ## Acceptance
 
 - **AC-1.** `b-onematch` and `b-arg1` build natively and equal `ken run`.
+- **AC-1b.** `side_io` builds and equals `ken run`, or its cause is named as another
+  one.
 - **AC-2.** The rows that pin `host_computation_argument` in
   `rt_native_nonroot_hostio_effect_answer.rs` do not move. If none of them has
   a performing recursive call under a match, add one that is still refused.

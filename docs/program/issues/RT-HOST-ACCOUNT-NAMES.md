@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-FS-SET-TIMES]
-blocks: [APP-COREUTILS-ID]
+blocks: [APP-COREUTILS-ID, RT-FS-CHANGE-OWNER]
 github: null
 origin: "Operator 2026-12-18: coreutils cycle, process slot. Operator 2026-07-16: libc/NSS is the right way to ask for account facts. Steward-framed 2026-12-29. L3."
 ---

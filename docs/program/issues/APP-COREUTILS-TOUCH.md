@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TOUCH
 title: "Add touch: set the times of files, and make those that are missing"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2

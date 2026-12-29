@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-GENERIC-AND-HIGHER-ORDER-EXPORTS
 title: "A compiled library cannot export a function that has a type parameter or takes a function"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1

@@ -1,12 +1,12 @@
 ---
 id: RT-NATIVE-CODE-AFTER-BRANCH-COPIED
-title: "The code after a run-time branch is compiled once for each arm, so branches one after another multiply a native program's size, most of all when they sit in bracket bodies. Compile it once"
-status: ready
+title: "The code after a bracket whose body performs a step is compiled once for each way the bracket can end, so brackets one after another multiply the size of a native program. Compile it once"
+status: active
 owner: runtime
 size: L
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-BRACKETS-IN-SEQUENCE-GROWTH]
+depends_on: [RT-NATIVE-BRACKETS-IN-SEQUENCE-GROWTH, RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND]
 blocks: []
 github: null
 origin: "Architect evt_42vm5wv1stdhx section 4: the general form of the defect that RT-NATIVE-BRACKETS-IN-SEQUENCE-GROWTH repairs for a bracket's acquire."
@@ -54,6 +54,20 @@ Each program asks `is_terminal` n times and branches on each answer.
   Copy them.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
+
+## Rescoped in place, 2026-12-29 (`evt_76cepqw4nw09a`, `evt_7a6qhht8je2pf`)
+
+- **The package is the bracket form alone.** `RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND`
+  repairs the plain form `P`, and this package is built on it.
+- **The branch is not the cause of `D`:** `S`, with a step and no branch in the body,
+  grows in the same way. The copies start at the acquire's own match.
+- **`env` and `mv` build** with the compiler of `622b0699e`, in 88 s and 91 s, so
+  what is said of them above no longer holds.
+- **AC-1 reads:** for `S` and `D` at n = 1 to 5 the step from one length to the next
+  stays about the same, and all agree with `ken run` on both answers. `P` keeps its
+  size of the package before it. A program with a single bracket grows by 40 KB at
+  most.
+- Programs and notes: `/workspaces/ken/tmp/branchonce/`.
 
 ## Acceptance
 

@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-RECORDS-AND-TYPE-NAMES
 title: "A program cannot name a record or another defined type of a compiled library, nor read a field by its name, though the same program builds from source"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

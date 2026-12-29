@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-LINKS-AND-ATTRIBUTES
 title: "cp for parity, part 1: copy links as links, make links in the place of copies, and keep modes and times (-a, -d, -p, -P, -L, -H, -l, -s, --preserve)"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T2
@@ -47,9 +47,16 @@ Together with `APP-COREUTILS-CP-REPLACING` it makes `cp` a drop-in for the origi
 **Divergences to state**, each with its own row where a test can have one:
 - A named pipe, a socket and a device are still reported by name: no host operation
   makes one.
-- No host operation changes the owner. For a user's own files nothing differs; who
-  copies the files of another user, as only root can fully do, keeps the mode without
-  its set-user and set-group bits, as GNU does when it may not change the owner.
+- No host operation changes the owner or the group. A user's own file that belongs to
+  another of the user's groups gets the user's first group; with files of another
+  user the mode is kept without its set-user and set-group bits, as GNU does when it
+  may not change the owner. (Corrected 2026-12-29, `evt_4j90t4ktbyftp`.)
+- Extended attributes and access lists are lost without a message
+  (`evt_4j90t4ktbyftp`).
+- `cp -a d/. .` ends with an error and exit 1, because the mode of the working
+  directory cannot be set (`evt_1s2y46dkwmkjp`; `RT-FS-CHANGE-MODE-OF-THE-ROOT`).
+- In one case with links, a source folder gets a newer access time than under GNU
+  (`evt_1s2y46dkwmkjp`).
 - `--preserve=context` and `-Z` as GNU on a system without SELinux.
 
 If a fixed input is false on the landed base, stop and report the mismatch.

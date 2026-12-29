@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-LET-CONSTRUCTOR-FIELD-REPEATED]
-blocks: []
+blocks: [LANG-NATIVE-CHOSEN-RECORD-TAKEN-APART-FIRST, LANG-NATIVE-PARTIAL-CALL-IN-A-LET]
 github: null
 origin: "Architect evt_6e070se3q4rbg, section 5; repeated by the Steward on UNION-36's compiler, who framed it 2026-12-28."
 ---

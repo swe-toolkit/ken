@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-REPLACING
 title: "cp for parity, part 2: what happens to the file that is there, and the rest of the options (-f, -i, -u, -b, -S, --remove-destination, -t, -T, --parents)"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T2
