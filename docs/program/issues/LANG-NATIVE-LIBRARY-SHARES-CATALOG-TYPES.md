@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-SHARES-CATALOG-TYPES
 title: "A program and a library that both import a type from the catalog have two different types"
-status: ready
+status: active
 owner: language
 size: M
 tier: T1

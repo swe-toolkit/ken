@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LETS-THAT-USE-EACH-OTHER
 title: "The time and the memory of a native build double with every name that uses the names before it twice: 40 such names in front of a value do not build"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

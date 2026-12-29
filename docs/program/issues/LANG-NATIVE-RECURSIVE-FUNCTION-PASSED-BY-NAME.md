@@ -32,6 +32,11 @@ function parameter on to itself.
 
 - **So it is the recursion of the function that is passed**, not the way it is
   passed. The checker unfolds a name that is not recursive.
+- **A function that is chosen has the same refusal** (compiler of UNION-53, programs
+  in `/workspaces/ken/tmp/stw-choicename.x6NY/`). In `bare`, `g` is a choice between
+  `λy. y` and `λy. add_int y (1 : Int)`, and it is used once, as `map g xs`:
+  refused with `N0001` in the words of the table. In `eta`, `map (λz. g z) xs` builds
+  and equals `ken run`. Neither function calls itself.
 - **Reported, not reproduced here:** a class dictionary that a recursive function
   hands on to itself (`d : Ord k`) is refused with the same words. Whether it has the
   same cause is not known.
@@ -50,6 +55,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   a choice between two such names.
 - **AC-2.** A recursive function with too few arguments given in front, for example
   `at_most limit`, builds in the same places or is refused by its present text.
+- **AC-2a.** `bare` builds and equals `ken run`, with a choice made while the program
+  runs, for both answers of the choice.
 - **AC-3.** The programs of `examples/` that build natively give the same objects.
 - **Mutation.** The new step off: AC-1 is refused again. CI is green.
 
