@@ -589,21 +589,36 @@ against a naive path-string implementation is not an acceptable substitute.
 ### security/capabilities/i5-followed-root-alias-and-held-descendant
 
 - spec: `38 §1.12`.
-- given: declare `program capabilities FS AFull "dir1" FollowWithinScope`.
-  Create `self -> .`, directory `sub` owned by the effective user, and
-  `sub/here -> .`. Run `readFile`, `read_directory`, `file_metadata`,
-  `ResourceMetadata`, `change_mode`, and `CreateOrTruncate` write through
-  `self` and `sub/here`; use direct `.` as the root control.
-- expect: `readFile` through `self` and `.` returns `IsDirectory`.
-  `read_directory self` returns the same root entries as `read_directory .`,
-  distinct from `sub`. `file_metadata self` reports `KSymlink`, while
-  `ResourceMetadata self` describes the root directory. `change_mode` and
-  write through either spelling of root return `InvalidInput`. Through
-  `sub/here`, `change_mode` succeeds; `readFile` and write return
+- given: for both the interpreter and native lanes, declare
+  `program capabilities FS AFull "dir1" FollowWithinScope`. Use fresh
+  test-owned roots at mode 457, owned by the unprivileged effective user, with
+  `self -> .`, directory `sub` at mode 457, and `sub/here -> .`. Use 448 for
+  mode changes; 457 and 448 are decimal modes with owner search retained.
+  In separate roots, call `change_mode self 448` then a
+  `CreateOrTruncate` write through `self`, and `change_mode . 448` then a
+  `CreateOrTruncate` write through `.`; the host-side test records each root's
+  mode after its program. In another root, run `readFile` through `self`, `.`,
+  and `sub/here`; run `read_directory` through `self`, `.`, and `sub`, plus
+  `file_metadata self` and `ResourceMetadata self`; then
+  `change_mode sub/here 448` and a `CreateOrTruncate` write through `sub/here`.
+  Each fixture retains handles to its root and, where present, `sub`; an
+  unconditional cleanup guard restores every changed mode to 457 before any
+  assertion or removal, even if a lane fails.
+- expect: interpreter and native agree. `change_mode` through `self` and `.`
+  succeeds, and the host-side mode observation is 448 after each isolated call.
+  `readFile` through `self`, `.`, and `sub/here` returns `IsDirectory`.
+  `read_directory self` and `read_directory .` both succeed with the same
+  root entries; `read_directory sub` returns the distinct sub entries.
+  `file_metadata self` reports `KSymlink`;
+  `ResourceMetadata self` describes the root directory. Writes through `self`
+  and `.` return `InvalidInput`.
+  `change_mode` through `sub/here` succeeds; `readFile` and write return
   `IsDirectory`.
 - why: `Held` at the FS root has a different mutation result from a held
-  directory below it. A resolver that treats both as an ordinary directory
-  would allow root mutation or reject the below-root mode change.
+  directory below it. The root mode can change through either root spelling,
+  but writes to the root remain refused. A resolver that treats both the root
+  and a held directory below it as ordinary directories gives the wrong
+  mutation result.
 
 ### security/capabilities/i5-follow-policy-does-not-follow-resolve-table
 

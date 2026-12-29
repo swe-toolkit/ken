@@ -295,6 +295,10 @@ claim with no conformance case is a claim no one can rely on
   behavior, final-link versus entry semantics, roots and path refusals,
   signed-time bounds, authority and effect gates, Linux owner rules, and the
   `FsSetTimes` host-operation contract.
+- `surface/ffi-io/seed-filesystem-root-mode.md` — RT-FS-CHANGE-MODE-OF-THE-ROOT
+  `38 §1.12`: changing the held root's mode through `.`, permission denial for
+  name lookups while search is removed, and undoing the lock with cleanup-safe
+  mode restoration.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.
