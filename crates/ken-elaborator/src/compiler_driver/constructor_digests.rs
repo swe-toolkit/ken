@@ -3,7 +3,9 @@
 //! The number has to be the same in two objects that were compiled apart, so it is
 //! made from names alone: the package that declares the type, and the constructor's
 //! saved name (`spec/40-runtime/46-checked-core-package.md` section 1.3). A type of
-//! the prelude is one type in every package. `ken-runtime` cuts the number out of
+//! the prelude is one type in every package, and so is one of a file module, which a
+//! library can share with a program (`49-library-artifact-contract.md` section 3.2).
+//! `ken-runtime` cuts the number out of
 //! the digest and refuses two names with one number.
 
 use ken_runtime::ConstructorDigests;
@@ -30,6 +32,10 @@ pub(super) fn constructor_digests(
         let Decl::Inductive(family) = decl else {
             continue;
         };
+        let origin = match env.module_state.declaring_module(family.id) {
+            Some(_) => Origin::Module,
+            None => Origin::Package(package_identity),
+        };
         for constructor in &family.constructors {
             let missing = CompilerDriverError::MissingStableSymbol { id: constructor.id };
             let (Some(symbol), Some(saved)) =
@@ -40,7 +46,7 @@ pub(super) fn constructor_digests(
             // A library's type has the number that the library's own code gives it.
             let digest = match libraries.constructor_digest(constructor.id) {
                 Some(digest) => digest,
-                None => constructor_digest(package_identity, saved),
+                None => constructor_digest(origin, saved),
             };
             digests.insert(symbol.to_string(), digest);
         }
@@ -48,15 +54,29 @@ pub(super) fn constructor_digests(
     Ok(digests)
 }
 
-pub(super) fn constructor_digest(package_identity: &StableSymbol, saved: &StableSymbol) -> [u8; 32] {
+/// Where a type is declared that is not the prelude's.
+#[derive(Clone, Copy)]
+pub(super) enum Origin<'a> {
+    /// A file module. Its path stands in the constructor's saved name.
+    Module,
+    /// The source of a package, by the package's identity.
+    Package(&'a StableSymbol),
+}
+
+pub(super) fn constructor_digest(origin: Origin<'_>, saved: &StableSymbol) -> [u8; 32] {
     let mut out = CanonicalSink::new();
     out.str(KIND);
     out.u64(VERSION);
     if is_of_prelude(saved) {
         out.str("prelude");
     } else {
-        out.str("source");
-        package_identity.encode(&mut out);
+        match origin {
+            Origin::Module => out.str("module"),
+            Origin::Package(identity) => {
+                out.str("source");
+                identity.encode(&mut out);
+            }
+        }
     }
     saved.encode(&mut out);
     Sha256::digest(out.finish()).into()

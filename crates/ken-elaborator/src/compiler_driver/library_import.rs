@@ -4,7 +4,9 @@
 //! The build request names a library by its companion file and the `companion_hash`
 //! that the program's author expects. Everything else follows from that one value:
 //! it covers the digests of the archive and of the saved exports. All checks run
-//! before the program is elaborated, and nothing is linked after a refusal.
+//! before the program itself is elaborated, and nothing is linked after a refusal. Only
+//! the modules that it imports come first, so that a library built from one of them
+//! meets its declarations.
 //!
 //! The exports are checked declarations of the program's own kernel, transparent
 //! like any other. Only the native build treats those with a native name as what another
@@ -17,8 +19,9 @@ use ken_kernel::Decl;
 use ken_runtime::LibraryFunctions;
 use sha2::{Digest, Sha256};
 
-use super::constructor_digests::constructor_digest;
-use super::library_effects::{checked_effects, described, read_effects, EffectTable};
+use super::constructor_digests::{constructor_digest, Origin};
+use super::library_effects::{checked_effects, described, DeclaredEffects, EffectTable, EFFECTS};
+use super::library_modules::{check_modules, compare_taken, ModuleTable, MODULE};
 use super::library_types::{
     export_type, is_type, is_type_definition, reached_from_types, ExportType,
 };
@@ -32,8 +35,11 @@ use crate::checked_core::{
     canonical_operation_bytes, decode_stable_symbol, CanonicalCursor, CanonicalSink,
 };
 use crate::elab::sigma_chain_fields;
-use crate::modules::{LibraryRecord, LibraryUnit, PublicType};
-use crate::saved_export::{is_of_prelude, Assumption, DeclaredNames, LibraryReader};
+use crate::modules::{LibraryRecord, LibraryUnit, ModulesOfProgram, Program, PublicType};
+use crate::saved_export::{
+    collect_heads, is_of_prelude, Assumption, DeclaredNames, LibraryReader, ModuleDeclarations,
+    ReadLibrary, SavedExportError,
+};
 
 /// One library of a build request.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +55,8 @@ pub struct LibraryImport {
 pub enum LibraryImportCheck {
     Companion,
     Pin,
+    /// It must be named after another library.
+    Order,
     SavedExport,
     Trust,
     Shape,
@@ -61,6 +69,7 @@ impl fmt::Display for LibraryImportCheck {
         f.write_str(match self {
             Self::Companion => "invalid companion",
             Self::Pin => "companion mismatch",
+            Self::Order => "libraries named in another order than they need",
             Self::SavedExport => "saved export refused",
             Self::Trust => "assumption refused",
             Self::Shape => "unsupported export shape or shape mismatch",
@@ -87,6 +96,9 @@ pub struct ImportedLibraries {
     dependencies: BTreeMap<String, String>,
     archives: Vec<Vec<u8>>,
     checked: Vec<CheckedExport>,
+    /// The last component of the name of each declaration that a library brought, and
+    /// whose it is, for messages.
+    declared: BTreeMap<GlobalId, (String, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -290,6 +302,61 @@ impl ImportedLibraries {
         arguments.into_iter().rev().fold(callee, Term::app)
     }
 
+    /// `error` of a program that uses the libraries. Where the kernel compares two types,
+    /// it says which declarations of one name in them are not the same.
+    pub fn explain(&self, env: &ElabEnv, error: ElabError) -> NativeProgramBuildError {
+        let pairs = match &error {
+            ElabError::KernelRejected {
+                error: ken_kernel::KernelError::TypeMismatch { expected, found },
+                ..
+            } if !self.is_empty() => self.namesakes(env, expected, found),
+            _ => Vec::new(),
+        };
+        let error = CompilerDriverError::Elaboration(error);
+        if pairs.is_empty() {
+            NativeProgramBuildError::Driver(error)
+        } else {
+            NativeProgramBuildError::Namesakes { error, pairs }
+        }
+    }
+
+    fn namesakes(&self, env: &ElabEnv, expected: &Term, found: &Term) -> Vec<String> {
+        let globals = crate::names_by_id(&env.globals);
+        let whose = |id: GlobalId| {
+            if let Some(declared) = self.declared.get(&id) {
+                return Some(declared.clone());
+            }
+            let name = globals.get(&id)?.rsplit('.').next()?;
+            let owner = match env.module_state.declaring_module(id) {
+                _ if env.prelude_env.pre_source_names.contains_key(&id) => "the prelude".into(),
+                Some(module) => format!("the module {module}"),
+                None => "this program".into(),
+            };
+            Some((name.to_string(), owner))
+        };
+        let [expected, found] = [expected, found].map(|ty| {
+            let mut heads = BTreeSet::new();
+            collect_heads(&env.env, ty, &mut heads);
+            heads
+        });
+        let mut pairs = Vec::new();
+        for (id, other) in expected
+            .iter()
+            .flat_map(|id| found.iter().map(move |o| (id, o)))
+        {
+            let (Some((name, owner)), Some((same, other_owner))) = (whose(*id), whose(*other))
+            else {
+                continue;
+            };
+            if id != other && name == same {
+                pairs.push(format!(
+                    "{name} of {owner} and {same} of {other_owner} are two types"
+                ));
+            }
+        }
+        pairs
+    }
+
     /// The three lanes of section 7.3.
     pub(super) fn trust_report(&self) -> String {
         let mut text = String::from("checked package facts\n");
@@ -396,46 +463,109 @@ fn map_children(term: &Term, map: &mut dyn FnMut(&Term) -> Term) -> Term {
     }
 }
 
-/// The checks of section 6 for each library in turn. Its exports are then loaded
-/// modules of `env`, which must not hold any source of the program yet.
+/// A program of a build request, before any of it is elaborated.
+#[derive(Clone, Copy, Debug)]
+pub struct ImportingProgram<'p> {
+    pub roots: &'p [PathBuf],
+    pub program: Program<'p>,
+}
+
+/// The checks of section 6 for each library in turn, and before each one the load of the
+/// modules that `programs` import and that need no library still to come. The exports are
+/// then loaded modules of `env`, which must not hold any source of the programs yet.
 pub fn import_libraries(
     env: &mut ElabEnv,
     imports: &[LibraryImport],
+    programs: &[ImportingProgram<'_>],
 ) -> Result<ImportedLibraries, NativeProgramBuildError> {
     let mut libraries = ImportedLibraries::default();
-    for import in imports {
-        import_library(env, import, &mut libraries).map_err(|(check, reason)| {
+    if imports.is_empty() {
+        return Ok(libraries);
+    }
+    let refused = |import: &LibraryImport| {
+        let library = import.companion.display().to_string();
+        move |(check, reason): (LibraryImportCheck, String)| {
             NativeProgramBuildError::LibraryImport {
-                library: import.companion.display().to_string(),
+                library,
                 check,
                 reason,
             }
-        })?;
+        }
+    };
+    let companions = imports.iter().map(|import| {
+        let companion = Companion::expected(import).map_err(refused(import))?;
+        Ok((import, companion))
+    });
+    let companions = companions.collect::<Result<Vec<_>, NativeProgramBuildError>>()?;
+    let modules = programs
+        .iter()
+        .map(|program| ModulesOfProgram::read(program.roots, program.program));
+    let modules = modules.collect::<Vec<_>>();
+    let paths = companions.iter().map(|(_, (path, _))| path.clone());
+    let paths = paths.collect::<Vec<_>>();
+    let mut brought = ModuleDeclarations::default();
+    for (place, (import, (path, companion))) in companions.into_iter().enumerate() {
+        let to_come = paths[place..].iter().cloned().collect();
+        for program in &modules {
+            let loaded = program.load(env, &to_come);
+            loaded.map_err(|error| libraries.explain(env, error))?;
+        }
+        let from = companion.modules.values().cloned().collect::<BTreeSet<_>>();
+        import_library(env, import, path, companion, &mut brought, &mut libraries)
+            .map_err(refused(import))?;
+        // Such a module would be loaded after the library, and then have a second copy
+        // of what the library brought of it.
+        for (module, program) in from
+            .iter()
+            .flat_map(|m| modules.iter().map(move |p| (m, p)))
+        {
+            if let Some(library) = program.waits(env, module, &paths[place + 1..]) {
+                let reason = match library {
+                    Some(other) => format!(
+                        "{module} was built into the library {0}; name the library {other}, \
+                         which {module} imports, before {0}",
+                        paths[place]
+                    ),
+                    None => format!(
+                        "{module} was built into the library {}, so the program cannot be it",
+                        paths[place]
+                    ),
+                };
+                return Err(refused(import)((LibraryImportCheck::Order, reason)));
+            }
+        }
     }
     Ok(libraries)
+}
+
+/// What stands in `env` of the file modules that `companion` names: what the program
+/// loaded, and what earlier libraries `brought`.
+fn present_modules(
+    env: &ElabEnv,
+    companion: &Companion,
+    brought: &ModuleDeclarations,
+) -> Result<ModuleDeclarations, SavedExportError> {
+    let mut present = brought.clone();
+    if !companion.modules.is_empty() {
+        let names = DeclaredNames::of(env)?;
+        present.add(&env.env, &names, None, |id, _| {
+            env.module_state.declaring_module(id).map(str::to_string)
+        });
+    }
+    Ok(present)
 }
 
 fn import_library(
     env: &mut ElabEnv,
     import: &LibraryImport,
+    module: String,
+    companion: Companion,
+    brought: &mut ModuleDeclarations,
     libraries: &mut ImportedLibraries,
 ) -> Checked<()> {
     use LibraryImportCheck as Check;
 
-    let octets = std::fs::read(&import.companion).map_err(at(Check::Companion))?;
-    let companion = Companion::read(&octets).map_err(at(Check::Companion))?;
-    if companion.hash != import.companion_hash {
-        return Err((
-            Check::Pin,
-            format!(
-                "the request expects {}, the companion is {}",
-                hex(&import.companion_hash),
-                hex(&companion.hash)
-            ),
-        ));
-    }
     let folder = import.companion.parent().unwrap_or(Path::new(""));
-    let module = companion.module().map_err(at(Check::Companion))?;
 
     let names = companion
         .exports
@@ -443,7 +573,9 @@ fn import_library(
         .map(|export| export.name(&module))
         .collect::<Result<Vec<_>, _>>()
         .map_err(at(Check::SavedExport))?;
-    let mut reader = LibraryReader::new(env).map_err(at(Check::SavedExport))?;
+    let present = present_modules(env, &companion, brought).map_err(at(Check::SavedExport))?;
+    let reader = LibraryReader::new(env, &companion.modules, &present);
+    let mut reader = reader.map_err(at(Check::SavedExport))?;
     let mut roots = Vec::with_capacity(names.len());
     for (export, name) in companion.exports.iter().zip(&names) {
         let refused = |reason: String| (Check::SavedExport, format!("{}: {reason}", export.symbol));
@@ -475,8 +607,16 @@ fn import_library(
             is_linked: export.native.is_some(),
         });
     }
-    let (admitted, literals, declared) = reader.finish();
+    let ReadLibrary {
+        env: admitted,
+        literals,
+        names: declared,
+        taken,
+    } = reader.finish();
     let before = env.env.decls().count();
+    // What has a smaller number was there.
+    let first = env.env.next_global_id();
+    let is_new = |id: GlobalId| id.0 >= first.0;
     env.env = admitted;
     crate::record_decl_owners(
         &env.env,
@@ -505,9 +645,9 @@ fn import_library(
     }
     let reached = reached_from_types(env, &declared, roots.iter().copied())
         .map_err(|error| (Check::Shape, error.to_string()))?;
-    let public = public_types(env, &companion, &names, &declared, &reached)
+    let public = public_types(env, &companion, &names, &declared, &reached, is_new)
         .map_err(|reason| (Check::Shape, reason))?;
-    let records = library_records(env, &companion, &module, &reached)
+    let mut records = library_records(env, &companion, &module, &reached)
         .map_err(|reason| (Check::Shape, reason))?;
     let described = described(env, &declared, &roots)
         .map_err(|error| (Check::Shape, error.to_string()))?;
@@ -515,6 +655,23 @@ fn import_library(
         .map_err(|(symbol, reason)| {
             (Check::Shape, format!("declaration table, {symbol}: {reason}"))
         })?;
+    check_modules(env, &declared, &reached, &companion.modules, &present)
+        .map_err(|reason| (Check::Shape, reason))?;
+    let same = compare_taken(
+        env,
+        &declared,
+        &roots,
+        &taken,
+        &companion.records,
+        &companion.effects,
+        &present,
+    );
+    same.map_err(|(export, error)| {
+        let place = roots.iter().position(|root| *root == export);
+        let export = &companion.exports[place.unwrap_or(0)].symbol;
+        (Check::Shape, format!("{export}: {error}"))
+    })?;
+    records.retain(|record| is_new(record.id));
 
     let archive =
         std::fs::read(folder.join(format!("lib{module}.a"))).map_err(at(Check::Archive))?;
@@ -558,13 +715,31 @@ fn import_library(
     let exports = exports.collect::<Vec<_>>();
     let results = declared_since(env, before, &module, &exports);
     let mut constructor_names = Vec::new();
-    for (id, symbol) in declared.symbols() {
-        if env.env.constructor(id).is_some() && !is_of_prelude(symbol) {
-            let digest = constructor_digest(&companion.package_identity, symbol);
-            libraries.constructors.insert(id, digest);
+    for (id, symbol) in declared.symbols().filter(|(id, _)| is_new(*id)) {
+        if let Some((family, _)) = env.env.constructor(id) {
+            let shared = declared.symbol(family.id);
+            let shared = shared.is_ok_and(|family| companion.modules.contains_key(family));
+            let origin = match shared {
+                true => Origin::Module,
+                false => Origin::Package(&companion.package_identity),
+            };
+            libraries
+                .constructors
+                .insert(id, constructor_digest(origin, symbol));
             constructor_names.push((id, source_name(&module, symbol, 1)));
         }
+        let owner = match companion.modules.get(symbol) {
+            Some(module) => format!("the module {module}"),
+            None => format!("the library {module}"),
+        };
+        libraries
+            .declared
+            .insert(id, (leaf(symbol).to_string(), owner));
     }
+    brought.add(&env.env, &declared, Some(&module), |id, symbol| {
+        let path = companion.modules.get(symbol);
+        path.filter(|_| is_new(id)).cloned()
+    });
     let unit = LibraryUnit {
         exports,
         types: public,
@@ -585,14 +760,18 @@ fn import_library(
 }
 
 /// The type table, with what each entry names: a type or a constructor of the library
-/// that the type of an export reaches. `exports` are the names that are taken.
+/// that the type of an export reaches, or a declaration of the prelude. `exports` are the
+/// names that are taken.
 fn public_types(
     env: &ElabEnv,
     companion: &Companion,
     exports: &[String],
     declared: &DeclaredNames,
     reached: &BTreeMap<StableSymbol, GlobalId>,
+    is_new: impl Fn(GlobalId) -> bool,
 ) -> Result<Vec<PublicType>, String> {
+    let prelude = declared.of_prelude();
+    let globals = crate::names_by_id(&env.globals);
     let mut named = BTreeMap::new();
     for (symbol, id) in reached {
         if let Some(family) = env.env.inductive(*id) {
@@ -612,7 +791,21 @@ fn public_types(
         if !taken.insert(name) {
             return refused("the name stands twice");
         }
-        let Some((id, family)) = named.get(symbol).filter(|_| !is_of_prelude(symbol)) else {
+        if is_of_prelude(symbol) {
+            let id = prelude.get(symbol).copied();
+            let id = id.filter(|id| !env.module_state.is_withheld(*id));
+            let Some((id, global)) = id.and_then(|id| Some((id, globals.get(&id)?))) else {
+                return refused(&format!("the prelude gives no program {symbol}"));
+            };
+            types.push(PublicType {
+                name: name.clone(),
+                id,
+                global: Some(global.clone()),
+                family: None,
+            });
+            continue;
+        }
+        let Some((id, family)) = named.get(symbol) else {
             return refused(&format!(
                 "{symbol} is no type or constructor of the library that an export reaches"
             ));
@@ -628,6 +821,7 @@ fn public_types(
         types.push(PublicType {
             name: name.clone(),
             id: *id,
+            global: globals.get(id).filter(|_| !is_new(*id)).cloned(),
             family: family.transpose()?,
         });
     }
@@ -735,8 +929,9 @@ struct Companion {
     types: Vec<(String, StableSymbol)>,
     /// The field table.
     records: Vec<(StableSymbol, Vec<String>)>,
-    /// The declaration table.
+    /// The declaration table, by kinds.
     effects: EffectTable,
+    modules: ModuleTable,
     archive_digest: [u8; 32],
     runtime_support_abi: String,
     target_abi: [u8; 32],
@@ -858,7 +1053,55 @@ fn read_types(cursor: &mut CanonicalCursor<'_>) -> Result<Vec<(String, StableSym
     Ok(types)
 }
 
+/// An entry of the declaration table after its symbol.
+enum Declared {
+    Effects(DeclaredEffects),
+    Module(String),
+}
+
+impl Declared {
+    fn read(cursor: &mut CanonicalCursor<'_>) -> Result<(String, Self), String> {
+        let kind = cursor.read_str()?;
+        let length = cursor.read_len()?;
+        let content = cursor.read_exact(length)?;
+        let declared = match kind.as_str() {
+            EFFECTS => Self::Effects(DeclaredEffects::read(content)?),
+            MODULE => {
+                let content = &mut CanonicalCursor::new(content);
+                let module = content.read_str()?;
+                if content.remaining() != 0 {
+                    return Err("octets follow the content of an entry".into());
+                }
+                Self::Module(module)
+            }
+            _ => return Err(format!("unknown kind {kind:?} in the declaration table")),
+        };
+        Ok((kind, declared))
+    }
+}
+
 impl Companion {
+    /// Steps 1 and 2 of section 6: the companion that `import` names, if it is the
+    /// expected one, and the path of its module.
+    fn expected(import: &LibraryImport) -> Checked<(String, Self)> {
+        use LibraryImportCheck as Check;
+
+        let octets = std::fs::read(&import.companion).map_err(at(Check::Companion))?;
+        let companion = Self::read(&octets).map_err(at(Check::Companion))?;
+        if companion.hash != import.companion_hash {
+            return Err((
+                Check::Pin,
+                format!(
+                    "the request expects {}, the companion is {}",
+                    hex(&import.companion_hash),
+                    hex(&companion.hash)
+                ),
+            ));
+        }
+        let module = companion.module().map_err(at(Check::Companion))?;
+        Ok((module, companion))
+    }
+
     fn read(octets: &[u8]) -> Result<Self, String> {
         let cursor = &mut CanonicalCursor::new(octets);
         let kind = cursor.read_str()?;
@@ -913,10 +1156,20 @@ impl Companion {
             let fields = fields.collect::<Result<Vec<_>, _>>()?;
             Ok((canonical_symbol_bytes(&symbol), (symbol, fields)))
         })?;
-        let effects = read_ascending(cursor, "declarations", |cursor| {
+        let declarations = read_ascending(cursor, "declarations", |cursor| {
             let symbol = decode_stable_symbol(cursor)?;
-            Ok((canonical_symbol_bytes(&symbol), (symbol, read_effects(cursor)?)))
+            let (kind, declared) = Declared::read(cursor)?;
+            Ok(((canonical_symbol_bytes(&symbol), kind), (symbol, declared)))
         })?;
+        let (mut effects, mut modules) = (EffectTable::new(), ModuleTable::new());
+        for (symbol, declared) in declarations {
+            match declared {
+                Declared::Effects(of_symbol) => effects.push((symbol, of_symbol)),
+                Declared::Module(module) => {
+                    modules.insert(symbol, module);
+                }
+            }
+        }
         let archive_digest = read_digest(cursor)?;
         let runtime_support_abi = cursor.read_str()?;
         let target_abi = read_digest(cursor)?;
@@ -952,6 +1205,7 @@ impl Companion {
             types,
             records,
             effects,
+            modules,
             archive_digest,
             runtime_support_abi,
             target_abi,

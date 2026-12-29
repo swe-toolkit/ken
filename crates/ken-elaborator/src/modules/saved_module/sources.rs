@@ -12,9 +12,7 @@ use super::SavedModules;
 use crate::elab::ElabResult;
 use crate::error::Span;
 use crate::literate::KenMdExtraction;
-use crate::modules::{
-    declared_module_paths, file_imports, parse_unit_text, read_unit_text, source_path, ParsedUnit,
-};
+use crate::modules::{parse_unit_text, read_unit_text, source_path, unit_imports, ParsedUnit};
 use crate::{ElabEnv, ElabError};
 
 /// What a saved module was made from: the module's dotted path, whether it is a
@@ -76,7 +74,7 @@ pub(in crate::modules) struct SourceUnit {
     pub(in crate::modules) path: PathBuf,
     pub(in crate::modules) parsed: Arc<ParsedUnit>,
     text: String,
-    imports: Vec<String>,
+    pub(in crate::modules) imports: Vec<String>,
     key: Option<ModuleKey>,
 }
 
@@ -191,12 +189,6 @@ impl Sources {
             .chain(self.program.iter().map(String::as_str))
             .collect()
     }
-}
-
-fn unit_imports(parsed: &ParsedUnit, module: Option<&str>) -> Vec<(String, Span)> {
-    let mut local_modules = Default::default();
-    declared_module_paths(&parsed.decls, module.unwrap_or(""), &mut local_modules);
-    file_imports(&parsed.decls, module, &local_modules)
 }
 
 /// The Ken text of a program and of the fences that are checked with it.

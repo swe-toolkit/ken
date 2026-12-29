@@ -829,7 +829,7 @@ fn a_type_table_that_is_not_true_is_refused() {
         ("next", turn.clone(), "stands twice"),
         ("Zzz", symbol_of("decl", &["source", "Other"]), "no type or constructor"),
         ("Zzz", symbol_of("decl", &["source", "next"]), "no type or constructor"),
-        ("Zzz", symbol_of("decl", &["prelude", "Bool"]), "no type or constructor"),
+        ("Zzz", symbol_of("decl", &["prelude", "Bohl"]), "the prelude gives no program"),
     ] {
         let mut companion = built.clone();
         companion.types.push((name.to_string(), symbol));

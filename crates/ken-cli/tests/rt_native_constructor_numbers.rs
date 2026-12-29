@@ -4,15 +4,16 @@
 //! **Source.** `docs/program/issues/RT-NATIVE-CONSTRUCTOR-NUMBER-FROM-ITS-NAME.md`,
 //! with the canonical octets of `spec/40-runtime/49-library-artifact-contract.md`
 //! section 2.2 and the saved names of `spec/40-runtime/46-checked-core-package.md`
-//! section 1.3.
+//! section 1.3. The third case, a type of a file module, is
+//! `spec/40-runtime/49-library-artifact-contract.md` section 3.2.
 //!
 //! **Promise class.** Normative compatibility vector: a library and the program that
 //! links it compare these numbers, so this file makes the preimage itself.
 //!
 //! **MEASURED:** which numbers stand as eight little-endian octets in the finished
 //! objects. **CLAIMED:** a type has its numbers from the package that declares it and
-//! from its own names, whatever else the object knows, and a type of the prelude has
-//! the same ones everywhere. **GAP:** that the octets are the operand of a store or a
+//! from its own names, whatever else the object knows, and a type of the prelude or of a
+//! file module has the same ones everywhere. **GAP:** that the octets are the operand of a store or a
 //! comparison is not read; a number of 63 bits does not stand there by chance.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -111,6 +112,17 @@ fn of_package(package: &str, constructor: &str) -> u64 {
     number(preimage)
 }
 
+/// The number of a constructor of `Three` where the file module `Some.Three` declares the
+/// type.
+fn of_module(constructor: &str) -> u64 {
+    let mut preimage = preimage("KenConstructorIdentity");
+    text(&mut preimage, "module");
+    let constructor = format!("Some.Three.{constructor}");
+    let name = ["source", "Some", "Three", "Three", &constructor];
+    symbol(&mut preimage, "ctor", &name);
+    number(preimage)
+}
+
 fn of_prelude(family: &str, constructor: &str) -> u64 {
     let mut preimage = preimage("KenConstructorIdentity");
     text(&mut preimage, "prelude");
@@ -143,6 +155,9 @@ impl Code {
     #[track_caller]
     fn of_library(package: &str, source: &str, export: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
+        let module = directory.path().join("catalog/packages/Some");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(module.join("Three.ken"), format!("export weighed\n{THREE}")).unwrap();
         let file = directory.path().join(format!("{package}.ken"));
         std::fs::write(&file, source).unwrap();
         let out = directory.path().join("out");
@@ -209,4 +224,20 @@ fn products (list : List ((_ : Int) × Int)) : Int = match list {
     let code = library("one", &[pairs], "products (pairs (Suc (Suc (Suc Zero))) n)");
     let labels = ["first", "second"].map(|label| code.holds(of_field(label)));
     assert_eq!(labels, [true; 2]);
+}
+
+/// The constructors are exchanged on their way to a program that shares the type if the
+/// two sides have other numbers for them, so neither the package nor what else it declares
+/// may count.
+#[test]
+fn a_type_of_a_file_module_has_the_same_numbers_in_two_packages() {
+    let import = "import Some.Three (weighed)\n";
+    let numbers = CONSTRUCTORS.map(of_module);
+    let one = library("one", &[import], "weighed n");
+    let two = library("two", &[import, OTHERS], "add_int (others n) (weighed n)");
+    for (package, code) in [("one", one), ("two", two)] {
+        assert_eq!(code.holds_each(numbers), [true; 3], "{package}");
+        let own = CONSTRUCTORS.map(|constructor| of_package(package, constructor));
+        assert_eq!(code.holds_each(own), [false; 3], "{package}");
+    }
 }

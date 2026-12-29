@@ -409,10 +409,14 @@ fn native_build_file(
                 let mut env = ken_elaborator::ElabEnv::new()
                     .map_err(CompilerDriverError::Elaboration)
                     .map_err(NativeProgramBuildError::Driver)?;
-                let libraries = compiler_driver::import_libraries(&mut env, imports)?;
-                env.elaborate_module_from_roots_v1(&[unit.root.clone()], &unit.entry)
-                    .map_err(CompilerDriverError::Elaboration)
-                    .map_err(NativeProgramBuildError::Driver)?;
+                let roots = [unit.root.clone()];
+                let program = compiler_driver::ImportingProgram {
+                    roots: &roots,
+                    program: ken_elaborator::modules::Program::Unit(&unit.entry),
+                };
+                let libraries = compiler_driver::import_libraries(&mut env, imports, &[program])?;
+                env.elaborate_module_from_roots_v1(&roots, &unit.entry)
+                    .map_err(|error| libraries.explain(&env, error))?;
                 let name = match format {
                     ken_cli::SourceFormat::Ken => "src/main.ken",
                     ken_cli::SourceFormat::LiterateKen => "src/main.ken.md",
@@ -578,6 +582,9 @@ fn native_build_library(args: &[OsString], mut report: Option<resolution_report:
             }
             for ty in &output.unnamed_types {
                 eprintln!("note: a program that imports {module} cannot name {ty}");
+            }
+            for name in &output.of_prelude {
+                eprintln!("note: {module} passes {name} on, and every program has it already");
             }
             println!("{}", output.archive_path.display());
             println!("{}", output.companion_path.display());
