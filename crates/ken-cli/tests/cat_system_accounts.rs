@@ -13,26 +13,45 @@
 
 use std::ffi::{CStr, CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::OnceLock;
+use std::thread;
+use std::time::Duration;
 
 const KEN: &str = env!("CARGO_BIN_EXE_ken");
 /// The native program has room for a list of 65,536 groups.
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":1048576,"words":8388608,"data_bytes":67108864,"native_int_limbs":1048576},"persistent":{"nodes":1048576,"words":8388608,"data_bytes":67108864,"native_int_limbs":1048576}}"#;
 
-/// The deadlines in seconds. `timeout` ends a run that waits for ever.
-const BUILD_DEADLINE: u64 = 600;
-const RUN_DEADLINE: u64 = 120;
+const BUILD_DEADLINE: Duration = Duration::from_secs(600);
+const RUN_DEADLINE: Duration = Duration::from_secs(120);
 
-fn bounded(program: &Path, seconds: u64) -> Command {
-    let mut command = Command::new("timeout");
-    command
-        .arg("--kill-after=5s")
-        .arg(format!("{seconds}s"))
-        .arg(program)
-        .env_remove("RUST_MIN_STACK");
-    command
+/// Runs the command and ends it, with all its children, at the deadline; its
+/// status then has no exit code. This is not the tool `timeout`, because that of
+/// uutils takes no argument that is not UTF-8, and some names here are not.
+fn within(deadline: Duration, command: &mut Command) -> Output {
+    let child = command
+        .env_remove("RUST_MIN_STACK")
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let group = child.id() as libc::pid_t;
+    let (ended, end) = channel::<()>();
+    let watch = thread::spawn(move || {
+        if end.recv_timeout(deadline) == Err(RecvTimeoutError::Timeout) {
+            // SAFETY: the group is that of the child, which nobody has waited for.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+        }
+    });
+    let output = child.wait_with_output().unwrap();
+    drop(ended);
+    watch.join().unwrap();
+    output
 }
 
 /// The program in both lanes, built once for each test process.
@@ -51,11 +70,9 @@ fn lanes() -> &'static Lanes {
         let (artifact, profile) = (work.path().join("artifact"), work.path().join("profile.json"));
         std::fs::write(&profile, PROFILE).unwrap();
         std::fs::create_dir(&artifact).unwrap();
-        let built = bounded(Path::new(KEN), BUILD_DEADLINE)
-            .arg("native-build")
-            .args([&source, &artifact, &profile])
-            .output()
-            .unwrap();
+        let mut build = Command::new(KEN);
+        build.arg("native-build").args([&source, &artifact, &profile]);
+        let built = within(BUILD_DEADLINE, &mut build);
         assert!(built.status.success(), "{built:?}");
         let native = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
         Lanes { _work: work, source, native }
@@ -74,16 +91,16 @@ fn row(way: &'static str, what: impl AsRef<[u8]>, answer: impl AsRef<[u8]>) -> R
 /// than one line, as that of `fixed` has, and may contain any octet.
 fn both_lanes_answer(rows: &[Row], prepare: impl Fn(&mut Command)) {
     let lanes = lanes();
-    let mut interpreted = bounded(Path::new(KEN), RUN_DEADLINE);
+    let mut interpreted = Command::new(KEN);
     interpreted.arg("run").arg(&lanes.source).arg("--");
     for (lane, mut command) in
-        [("ken run", interpreted), ("native", bounded(&lanes.native, RUN_DEADLINE))]
+        [("ken run", interpreted), ("native", Command::new(&lanes.native))]
     {
         prepare(&mut command);
         for (way, what, _) in rows {
             command.args(way.split(' ')).arg(OsStr::from_bytes(what));
         }
-        let output = command.output().unwrap();
+        let output = within(RUN_DEADLINE, &mut command);
         assert_eq!(output.status.code(), Some(0), "{lane}: {output:?}");
         assert!(output.stderr.is_empty(), "{lane}: {output:?}");
         let mut rest = &output.stdout[..];
