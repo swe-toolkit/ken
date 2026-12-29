@@ -13,8 +13,8 @@
 //! within [`SECONDS`] and [`KIBIBYTES`]; and the sizes of object files. **CLAIMED:** no
 //! step of the build writes such a function out at each use. That each choice is made once
 //! is held by `rt_native_function_built_once`. **GAP:** a function is still written at each
-//! use if it takes a function, answers anything but a number or bytes, can fault, or calls
-//! back into the recursive function around it. A chosen function that is handed on by its
+//! use if it takes a function, answers anything but a number or bytes, can fault, reads a
+//! recursive result, or calls back into the recursive function around it. A chosen function that is handed on by its
 //! name and used nowhere else is refused.
 
 #![cfg(target_os = "linux")]
@@ -27,6 +27,10 @@ const KEN: &str = env!("CARGO_BIN_EXE_ken");
 /// The processor time and the address space that one build may take. With the functions
 /// written out, 16 of them need minutes and more memory than this.
 const SECONDS: u32 = 60;
+
+/// The processor time that one run of a native program may take. Each needs a small part
+/// of a second.
+const RUN_SECONDS: u32 = 20;
 const KIBIBYTES: u32 = 4_000_000;
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
@@ -118,8 +122,10 @@ fn answers(
             .args(["--", &argument])
             .output()
             .unwrap();
-        let native = Command::new(executable.trim())
-            .arg(&argument)
+        let native = Command::new("sh")
+            .args(["-c", r#"ulimit -t "$0"; exec "$@""#])
+            .arg(RUN_SECONDS.to_string())
+            .args([executable.trim(), &argument])
             .output()
             .unwrap();
         let expected = model(*length).map(|answer| answer.rem_euclid(200) as i32);
@@ -335,6 +341,43 @@ fn a_call_that_nothing_reads_of_a_function_that_divides() {
         let last = |x| HANDED_ON.last(4, n, &|y| 60 / y, x);
         (n != 0).then(|| last(1) + last(2))
     });
+}
+
+/// `g` reads the recursive result in an arm that no call takes. As an argument the result
+/// would be computed at each of the two calls, and thirty levels would not end.
+#[test]
+fn a_function_that_reads_a_recursive_result_only_in_an_arm_not_taken() {
+    let declarations = "
+data Rose = Node Int (List Rose)
+
+fn deep (left : Nat) (n : Int) (t : Rose) : Rose = match left {
+  Zero ↦ t; Suc less ↦ deep less n (Node n (Cons Rose t (Nil Rose))) }
+
+fn plus (a : Nat) (b : Nat) : Nat = match a { Zero ↦ b; Suc less ↦ Suc (plus less b) }
+
+const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
+
+fn total (t : Rose) : Int = match t { Node x kids ↦ match kids {
+  Nil ↦ x;
+  Cons k rest ↦
+    let g : Int → Int = λy. match leq_int y (100 : Int) {
+      True ↦ mod_int (add_int (mul_int y (3 : Int)) (add_int (mul_int x (5 : Int))
+        (add_int (mul_int y (7 : Int)) (add_int (mul_int y y) (add_int (mul_int x y)
+        (add_int (mul_int x y) (add_int (mul_int x x) (mul_int y x)))))))) (1000 : Int);
+      False ↦ mod_int (add_int y (recursive result for k)) (1000 : Int) } in
+    mod_int (add_int (g x) (g (add_int x (1 : Int)))) (1000 : Int) } }";
+    fn total(levels: i64, x: i64) -> i64 {
+        if levels == 0 {
+            return x;
+        }
+        let g = |y: i64| match y <= 100 {
+            true => (y * 3 + x * 5 + y * 7 + y * y + 3 * x * y + x * x) % 1000,
+            false => (y + total(levels - 1, x)) % 1000,
+        };
+        (g(x) + g(x + 1)) % 1000
+    }
+    let answer = "total (deep (plus ten (plus ten ten)) n (Node n (Nil Rose)))";
+    answers(declarations, answer, &[1, 6], |n| Some(total(30, n)));
 }
 
 /// The program divides beside the chain, so it is asked what can fault.

@@ -13,7 +13,6 @@ use super::kept_functions::{
     needs_of_function, nodes_written_out, plain, plain_arrows, KEPT_FUNCTION_NODES,
 };
 use super::*;
-use ken_kernel::KernelResult;
 
 /// The functions of the bodies being normalized that are bound, by level. A call of one
 /// can neither fault nor call back into the definition being normalized.
@@ -243,7 +242,30 @@ struct Definitions {
     /// Each with the types of its parameters, those of what it reads first.
     parameters: BTreeMap<GlobalId, Vec<Term>>,
     made: Vec<Definition>,
+    /// The recursive results in scope, by level.
+    results: BTreeSet<usize>,
+    /// How many arms are around here whose recursive results are not known.
+    unknown_arms: usize,
 }
+
+/// Why a body cannot have its functions as definitions.
+#[derive(Debug)]
+pub(crate) enum NoDefinitions {
+    /// The kernel refused one.
+    Refused(KernelError),
+    /// One reads a recursive result. Native code computes that where it is read. As an
+    /// argument it is read at every call, also where the function would not read it, and
+    /// two calls would double the work with each level.
+    RecursiveResult,
+}
+
+impl From<KernelError> for NoDefinitions {
+    fn from(error: KernelError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+type Defining<T> = Result<T, NoDefinitions>;
 
 /// A definition that `env` holds. The kernel checked `body` with the types of its motives
 /// written out; like every normal form it is stored without them.
@@ -265,12 +287,12 @@ fn is_function(ty: &Term, val: &Term) -> bool {
 }
 
 /// `body` with a call of a definition of its own for each function that it binds. The
-/// kernel checks every definition when `env` takes it. After a refusal `env` can hold
+/// kernel checks every definition when `env` takes it. After an error `env` can hold
 /// definitions that nothing calls.
 pub(crate) fn define_functions(
     env: &mut GlobalEnv,
     body: &Term,
-) -> KernelResult<(Term, Vec<Definition>)> {
+) -> Defining<(Term, Vec<Definition>)> {
     let mut definitions = Definitions::default();
     let body = definitions.walk(env, &mut Vec::new(), body)?;
     Ok((body, definitions.made))
@@ -278,7 +300,7 @@ pub(crate) fn define_functions(
 
 impl Definitions {
     /// `t` stands under binders of the types `scope`, each in the scope of those before it.
-    fn walk(&mut self, env: &mut GlobalEnv, scope: &mut Vec<Term>, t: &Term) -> KernelResult<Term> {
+    fn walk(&mut self, env: &mut GlobalEnv, scope: &mut Vec<Term>, t: &Term) -> Defining<Term> {
         Ok(match t {
             Term::Let { ty, val, body } => {
                 let val = self.walk(env, scope, val)?;
@@ -311,13 +333,13 @@ impl Definitions {
                 scrut,
             } => {
                 let scrut = self.walk(env, scope, scrut)?;
-                let methods = methods.iter().map(|method| self.walk(env, scope, method));
+                let methods = self.arms(env, scope, *fam, methods)?;
                 Term::Elim {
                     fam: *fam,
                     level_args: level_args.clone(),
                     params: params.clone(),
                     motive: motive.clone(),
-                    methods: methods.collect::<KernelResult<_>>()?,
+                    methods,
                     indices: indices.clone(),
                     scrut: Box::new(scrut),
                 }
@@ -370,11 +392,40 @@ impl Definitions {
         scope: &mut Vec<Term>,
         domain: &Term,
         body: &Term,
-    ) -> KernelResult<Term> {
+    ) -> Defining<Term> {
         scope.push(domain.clone());
         let body = self.walk(env, scope, body);
         scope.pop();
         body
+    }
+
+    /// The arms of a match on `fam`. While one is walked, its recursive results are marked:
+    /// the hypotheses, and what the match takes out of the evidence of one.
+    fn arms(
+        &mut self,
+        env: &mut GlobalEnv,
+        scope: &mut Vec<Term>,
+        fam: GlobalId,
+        methods: &[Term],
+    ) -> Defining<Vec<Term>> {
+        let results = arm_results(env, fam, methods.len(), Some(0), Some(0));
+        let binders = known_method_binders(env, fam, methods);
+        let mut walked = Vec::with_capacity(methods.len());
+        for (i, (method, results)) in methods.iter().zip(results).enumerate() {
+            let known = binders
+                .as_ref()
+                .is_some_and(|binders| leading_lambdas(method) >= binders[i]);
+            let levels: Vec<_> = results.keys().map(|binder| scope.len() + binder).collect();
+            self.unknown_arms += usize::from(!known);
+            self.results.extend(&levels);
+            let method = self.walk(env, scope, method)?;
+            for level in &levels {
+                self.results.remove(level);
+            }
+            self.unknown_arms -= usize::from(!known);
+            walked.push(method);
+        }
+        Ok(walked)
     }
 
     fn application(
@@ -382,7 +433,7 @@ impl Definitions {
         env: &mut GlobalEnv,
         scope: &mut Vec<Term>,
         t: &Term,
-    ) -> KernelResult<Term> {
+    ) -> Defining<Term> {
         let (head, args) = peel_app(t);
         let head = match head {
             Term::Const { .. } => head,
@@ -422,8 +473,12 @@ impl Definitions {
         scope: &[Term],
         ty: &Term,
         val: &Term,
-    ) -> KernelResult<Term> {
+    ) -> Defining<Term> {
         let read = captures(val);
+        let is_result = |i: &usize| self.results.contains(&(scope.len() - 1 - i));
+        if self.unknown_arms > 0 || read.iter().any(is_result) {
+            return Err(NoDefinitions::RecursiveResult);
+        }
         let mut types: Vec<_> = read
             .iter()
             .map(|i| scope[scope.len() - 1 - i].clone())

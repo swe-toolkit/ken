@@ -3728,7 +3728,10 @@ fn normalize_native_closure(
             match crate::omega_erasure::define_functions(checked.to_mut(), &bound) {
                 Ok(defined) => defined,
                 Err(error) => {
-                    debug_assert!(false, "a function of {symbol} is no definition: {error}");
+                    debug_assert!(
+                        matches!(error, crate::omega_erasure::NoDefinitions::RecursiveResult),
+                        "a function of {symbol} is no definition: {error:?}"
+                    );
                     work.set_defines(false);
                     let written_out = normalize(&work)?;
                     work.set_defines(true);

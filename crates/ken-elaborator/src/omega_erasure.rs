@@ -17,7 +17,7 @@ use ken_kernel::{
 mod defined_functions;
 mod kept_choice;
 mod kept_functions;
-pub(crate) use defined_functions::{binds_functions, define_functions};
+pub(crate) use defined_functions::{binds_functions, define_functions, NoDefinitions};
 use defined_functions::Defined;
 pub(crate) use kept_choice::ChoiceFamilies;
 use kept_choice::{mentions_any, KeptChoice};
