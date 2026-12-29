@@ -12,6 +12,8 @@
 # An entry is `file NAME TEXT MODE`, `dir NAME MODE`, `fifo NAME MODE` or `link NAME TEXT`,
 # then its access time and its modification time (one time stands for both after `given
 # link`). `same NAME OTHER` is another name of a file. A time during the run is `now`.
+#   With `now/TIME` the tool may also have TIME, which the source had before: GNU has read it
+#   twice there.
 + file a aaa 640 90.000000001 100.123456789
 + file b bbbbb 755 91.000000002 200.000000000
 + file old old 600 92.000000003 50.000000000
@@ -612,7 +614,7 @@ $ -aL d n
 ! cp: cannot stat 'd/dang': No such file or directory
 made dir n 700 97.000000008 140.000000000
 made file n/hx xx 600 101.000000011 110.000000000
-made dir n/ls 755 now 140.000000000
+made dir n/ls 755 now/99.000000010 140.000000000
 made file n/ls/y yy 644 102.000000012 120.000000000
 made same n/lx n/hx
 made dir n/s 755 99.000000010 140.000000000
@@ -730,13 +732,13 @@ given link lb b 60.000000000
 made file e/b bbbbb 755 91.000000002 200.000000000
 made same e/lb e/b
 $ -aH ld d e
-made dir e/d 700 now 140.000000000
-made link e/d/dang none now 60.000000000
+made dir e/d 700 now/97.000000008 140.000000000
+made link e/d/dang none now/1798530159.979084370 60.000000000
 made file e/d/hx xx 600 101.000000011 110.000000000
-made link e/d/ls s now 60.000000000
-made link e/d/lx x now 60.000000000
-made dir e/d/s 755 now 140.000000000
-made file e/d/s/y yy 644 now 120.000000000
+made link e/d/ls s now/1798530159.979074265 60.000000000
+made link e/d/lx x now/1798530159.979063607 60.000000000
+made dir e/d/s 755 now/99.000000010 140.000000000
+made file e/d/s/y yy 644 now/102.000000012 120.000000000
 made same e/d/x e/d/hx
 made dir e/ld 700 97.000000008 140.000000000
 made link e/ld/dang none 60.000000000 60.000000000
@@ -786,17 +788,17 @@ exit 1
 $ -aL ld d e
 ! cp: cannot stat 'd/dang': No such file or directory
 ! cp: cannot stat 'ld/dang': No such file or directory
-made dir e/d 700 now 140.000000000
+made dir e/d 700 now/97.000000008 140.000000000
 made file e/d/hx xx 600 101.000000011 110.000000000
-made dir e/d/ls 755 now 140.000000000
+made dir e/d/ls 755 now/99.000000010 140.000000000
 made file e/d/ls/y yy 644 102.000000012 120.000000000
 made same e/d/lx e/d/hx
-made dir e/d/s 755 now 140.000000000
+made dir e/d/s 755 now/99.000000010 140.000000000
 made same e/d/s/y e/d/ls/y
 made same e/d/x e/d/hx
 made dir e/ld 700 97.000000008 140.000000000
 made same e/ld/hx e/d/hx
-made dir e/ld/ls 755 now 140.000000000
+made dir e/ld/ls 755 now/99.000000010 140.000000000
 made same e/ld/ls/y e/d/ls/y
 made same e/ld/lx e/d/hx
 made dir e/ld/s 755 99.000000010 140.000000000
@@ -855,7 +857,7 @@ given link c/2 ../d/s 60.000000000
 made dir e/c 755 60.000000000 60.000000000
 made dir e/c/1 755 99.000000010 140.000000000
 made file e/c/1/y yy 644 102.000000012 120.000000000
-made dir e/c/2 755 now 140.000000000
+made dir e/c/2 755 now/99.000000010 140.000000000
 made same e/c/2/y e/c/1/y
 $ -rL c n
 given dir c 755 60.000000000 60.000000000
@@ -2225,7 +2227,7 @@ now same ha a
 $ -p --no-preserve=mode -r d n
 made dir n 755 97.000000008 140.000000000
 made link n/dang none 60.000000000 60.000000000
-made file n/hx xx 644 now 110.000000000
+made file n/hx xx 644 now/101.000000011 110.000000000
 made link n/ls s 60.000000000 60.000000000
 made link n/lx x 60.000000000 60.000000000
 made dir n/s 755 99.000000010 140.000000000
@@ -2299,7 +2301,7 @@ made file n su 4751 96.000000007 90.000000000
 $ -rp d n
 made dir n 700 97.000000008 140.000000000
 made link n/dang none 60.000000000 60.000000000
-made file n/hx xx 600 now 110.000000000
+made file n/hx xx 600 now/101.000000011 110.000000000
 made link n/ls s 60.000000000 60.000000000
 made link n/lx x 60.000000000 60.000000000
 made dir n/s 755 99.000000010 140.000000000
@@ -2307,7 +2309,7 @@ made file n/s/y yy 644 102.000000012 120.000000000
 made file n/x xx 600 101.000000011 110.000000000
 $ -p a ha e
 made file e/a aaa 640 90.000000001 100.123456789
-made file e/ha aaa 640 now 100.123456789
+made file e/ha aaa 640 now/90.000000001 100.123456789
 $ -pr la n
 made link n a 60.000000000 60.000000000
 $ -dp la n
@@ -2351,7 +2353,7 @@ made link n a 60.000000000 60.000000000
 $ -rp d e
 made dir e/d 700 97.000000008 140.000000000
 made link e/d/dang none 60.000000000 60.000000000
-made file e/d/hx xx 600 now 110.000000000
+made file e/d/hx xx 600 now/101.000000011 110.000000000
 made link e/d/ls s 60.000000000 60.000000000
 made link e/d/lx x 60.000000000 60.000000000
 made dir e/d/s 755 99.000000010 140.000000000
@@ -2360,7 +2362,7 @@ made file e/d/x xx 600 101.000000011 110.000000000
 $ -rp d/. e
 now dir e 700 97.000000008 140.000000000
 made link e/dang none 60.000000000 60.000000000
-made file e/hx xx 600 now 110.000000000
+made file e/hx xx 600 now/101.000000011 110.000000000
 made link e/ls s 60.000000000 60.000000000
 made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
@@ -2389,7 +2391,7 @@ made same e/ha e/a
 $ -rp ld/. e
 now dir e 700 97.000000008 140.000000000
 made link e/dang none 60.000000000 60.000000000
-made file e/hx xx 600 now 110.000000000
+made file e/hx xx 600 now/101.000000011 110.000000000
 made link e/ls s 60.000000000 60.000000000
 made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
@@ -2428,7 +2430,7 @@ exit 1
 $ -p b lb e
 given link lb b 60.000000000
 made file e/b bbbbb 755 91.000000002 200.000000000
-made file e/lb bbbbb 755 now 200.000000000
+made file e/lb bbbbb 755 now/91.000000002 200.000000000
 $ -p a ro_d/q
 now file ro_d/q aaa 640 90.000000001 100.123456789
 $ -rp ro_d n
@@ -2527,7 +2529,7 @@ made link e/lx x 60.000000000 60.000000000
 now file e/x xx 600 101.000000011 110.000000000
 $ -a d/s/y d/s e
 now dir e/s 755 99.000000010 140.000000000
-made file e/s/y yy 644 now 120.000000000
+made file e/s/y yy 644 now/102.000000012 120.000000000
 made file e/y yy 644 102.000000012 120.000000000
 $ -a b b e
 ! cp: warning: source file 'b' specified more than once
@@ -2630,7 +2632,7 @@ made same n/x n/hx
 $ -a --no-preserve=links d n
 made dir n 700 97.000000008 140.000000000
 made link n/dang none 60.000000000 60.000000000
-made file n/hx xx 600 now 110.000000000
+made file n/hx xx 600 now/101.000000011 110.000000000
 made link n/ls s 60.000000000 60.000000000
 made link n/lx x 60.000000000 60.000000000
 made dir n/s 755 99.000000010 140.000000000
@@ -2647,7 +2649,7 @@ made file n/s/y yy 644 now now
 made file n/x xx 644 now now
 $ -a --no-preserve=links a ha e
 made file e/a aaa 640 90.000000001 100.123456789
-made file e/ha aaa 640 now 100.123456789
+made file e/ha aaa 640 now/90.000000001 100.123456789
 $ -a --no-preserve=timestamps d n
 made dir n 700 now now
 made link n/dang none now now
@@ -2927,7 +2929,7 @@ $ -a la d2/la e
 given dir d2 755 60.000000000 60.000000000
 given same d2/la b
 ! cp: will not copy 'd2/la' through just-created symlink 'e/la'
-made link e/la a now 60.000000000
+made link e/la a now/1798530160.159516985 60.000000000
 exit 1
 $ -a b d2/c e
 given dir d2 755 60.000000000 60.000000000
