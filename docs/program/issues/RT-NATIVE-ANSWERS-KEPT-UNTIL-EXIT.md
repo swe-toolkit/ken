@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-ANSWERS-KEPT-UNTIL-EXIT
 title: "A native program keeps the octets of every host answer until it exits, so one that copies a file needs as much memory as the file. Release an answer that no value of the program can reach"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1

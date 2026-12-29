@@ -45,7 +45,7 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-2.** The rows of `cat_coreutils_cp` and `cat_coreutils_cp_links` stay as they
   are, or the handoff names the one that recorded the wrong answer.
 - **AC-3.** Mutations, each red: only a symbolic link counts; the directories passed
-  are left as they are at an error. CI is green.
+  keep mode 700 at the error of the second command. CI is green.
 
 ## Stop
 

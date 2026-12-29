@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-WHOAMI-GROUPS
 title: "Add whoami and groups, and move what they share with id into the catalog"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2
