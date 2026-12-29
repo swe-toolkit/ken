@@ -37,6 +37,9 @@ with a stack of 8 MB. Its memory does not grow with a cell for each octet.
   and then a `Nat` with a recursion that is not a tail call: cells and stack for each
   octet. A read into a buffer does not do this; its span gets a number that the host
   answered.
+- **A second cause, found by the implementer** (`evt_7ckzsd9drpayc`): the length of
+  any span is turned into an `Int` by a recursion that is not a tail call. So
+  `readAt` and `freeze` of 40,000 octets crash without a `thaw`.
 - **Refusals happen before the host is asked** (`private_thaw_admitted`): a negative
   start, no octets, and a range past the end answer `InvalidBounds`.
 
@@ -44,14 +47,14 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** Confirm the cause with one change that removes
-  only the count. Then the form: the host's answer to a `thaw` carries the count, as
-  a read's does, or the count comes from the length without a cell for each octet.
-  Say what the law about a span's length needs in either form. Prefer the form that
-  adds nothing to the trusted base.
+- **AC-0, ruled** (`evt_7ckzsd9drpayc`): two commits. The first makes the length of a
+  span a tail call; it lands alone. The second lets the host's answer to a `thaw`
+  carry the count, with the text of chapter 38 (`evt_4tvndpgr83vbe`,
+  `evt_chzmdvgwt7bm`).
 - **AC-1.** Native and `ken run` give the same octets for one `thaw` of 40,000,
   65,536 and 1,048,576 octets, in the starter profile and with a stack of 8 MB. The
-  program reads its octets in a way that is not itself the limit.
+  program compares or writes them inside the body of the buffer; octets carried out
+  of the body have a limit of their own, which the handoff names.
 - **AC-2.** The peak memory for a `thaw` of 1 MiB is less than 8 MiB above that for a
   `thaw` of one octet with the same buffer and input.
 - **AC-3.** The three refusals, and the span's length, are as today in both lanes.

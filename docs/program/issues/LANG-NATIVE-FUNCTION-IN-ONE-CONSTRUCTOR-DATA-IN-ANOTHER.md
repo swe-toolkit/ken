@@ -1,0 +1,68 @@
+---
+id: LANG-NATIVE-FUNCTION-IN-ONE-CONSTRUCTOR-DATA-IN-ANOTHER
+title: "A native build refuses a value that is a function in one arm and a number known only at run time in another, and a function that a match on an indexed family answers"
+status: ready
+owner: language
+size: S
+tier: T1
+gate: architect
+depends_on: [LANG-NATIVE-CHOSEN-FUNCTIONS-IN-A-CHAIN]
+blocks: []
+github: null
+origin: "Adversary evt_16g3g3ptcjm04 (hunt of UNION-50), 2026-12-29. Steward-framed 2026-12-29. L1b."
+---
+
+# A function or a number, chosen while the program runs
+
+## Objective
+
+A `Result (Int → Int) Int` and data like it can be chosen at run time in a native
+program, and the program equals `ken run`.
+
+## Fixed inputs (`24324d196`, UNION-50; UNION-48 refuses the same)
+
+```ken
+data E4 = Fn (Int → Int) | Num Int
+let h : E4 = match leq_int n (3 : Int) { True ↦ Fn (λx. add_int x n); False ↦ Num n }
+in sum (map (λx. match h { Fn g ↦ g x; Num b ↦ add_int b x }) three)
+```
+
+| The arm beside the function | Native |
+|---|---|
+| `Num n`, known only at run time | refused, N0001, "a closure cannot cross the boundary" |
+| `Num (3 : Int)` | builds |
+| a second constructor with a function | builds |
+| a constructor without fields | builds |
+
+- **Likely place, read and not traced:** `build_constructor` in
+  `omega_erasure/kept_choice.rs` cannot build one value out of two constructors, so
+  the choice stays a match and native code would have to store the function.
+- **A second program:** a function answered by a match on `Tag : Bool → Type` or on
+  `Vec (Suc Zero)`, with one arm. Refused, N0001, "callee is not a closure". With the
+  number taken out first it builds.
+- Programs, seven refused and five controls:
+  `/workspaces/ken/tmp/adversary-scratch/function-in-one-constructor-number-in-another/`.
+
+If a fixed input is false on the landed base, stop and report the mismatch.
+
+## Acceptance
+
+- **AC-0 (Architect), before code.** What stands for the choice when its arms make
+  different constructors: the decision with the fields of every arm, or something
+  narrower. Whether the match on a family has the same cause; if not, it becomes a
+  package of its own or a stated limit.
+- **AC-1.** The first program, the one without a loop, the one with a computed number
+  and the one over `Result` build and equal `ken run` in both arms.
+- **AC-2.** What an arm computes is computed once, and a fault in the arm that is not
+  chosen does not happen.
+- **AC-3.** The header of `rt_native_function_built_once.rs` names what stays
+  refused.
+- **Mutation.** Without the repair AC-1 is red. CI is green.
+
+## Stop
+
+- A program that builds today is refused, or the repair stores a function in memory
+  of the run.
+
+Checks: 9 fired: the Adversary's four controls differ from the refused program in one
+arm each.

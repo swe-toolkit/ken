@@ -7,7 +7,7 @@ size: S
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-ID]
-blocks: [APP-COREUTILS-LS-LONG-AND-ORDER, CAT-COLLECTIONS-CONTAINS-IN-ITS-PLACE]
+blocks: [APP-COREUTILS-ID-OF-USERS-THAT-SHARE-A-NUMBER, APP-COREUTILS-LS-LONG-AND-ORDER, CAT-COLLECTIONS-CONTAINS-IN-ITS-PLACE]
 github: null
 origin: "Operator 2026-12-18: coreutils cycle, process slot. Steward measured GNU whoami and groups 9.7 here, LC_ALL=C, 2026-12-29. Steward-framed 2026-12-29. L3b."
 ---
