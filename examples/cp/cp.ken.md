@@ -6510,9 +6510,6 @@ it says otherwise:
 - **An existing file is not emptied first.** It is written over and then cut, so
   another process that reads it meanwhile sees new and old octets, and not a short
   file. The result is the same.
-- **The mode of the working directory.** Ken does not change it. So `cp -a d/. .`
-  copies everything and gives the times, and then it reports `preserving permissions
-  for './.': Invalid argument` and exits with 1, unless the two have the same mode.
 - **The access time of a directory** below SOURCE can be later than with GNU, if
   times are kept and a link is on the way to the copy: the tool has then [looked
   through the source](#a-directory-in-itself) before the copying. The same is true of
