@@ -246,6 +246,7 @@ static const struct account users[] = {
     {"", "", 23, 9, 100, 0},
     {"last", "last", 4294967295u, 4294967295u, 100, 0},
     {"open", "open", 17, 9, 100, 0},
+    {"apart", "apart", 18, 9, 100, 0},
     {"new", "new", 30, 100, 100, 0},
     {"member", "member", 31, 9, 100, 0},
     {"full", "full", 32, 9, 100, 0},
@@ -262,6 +263,7 @@ static const struct account groups[] = {
     {"other", "other", 15, 0, 100, 0},
     {"last", "last", 4294967295u, 0, 100, 0},
     {"open", "open", 17, 0, 100, 0},
+    {"apart", "apart", 18, 0, 100, 0},
     {"new", "new", 30, 0, 100, 0},
     {"most", "most", 10, 0, 16 << 20, 0},
     {0}};
@@ -269,7 +271,8 @@ static const struct account groups[] = {
 static char elsewhere[] = "elsewhere";
 
 /* `new` differs at every call, `outside` has its name in no buffer, that of `open`
-   has no end there, and `other` has another number than the one asked for.
+   has no end there, and `other` has another number than the one asked for. `apart` is
+   filled in as any other, but the result points to a copy and not to the record given.
    `*found` is null for an account that is not there. */
 static int find(const struct account *all, const char *name, unsigned number, char *buffer,
                 size_t length, const struct account **found, char **text) {
@@ -298,7 +301,9 @@ static int user(const char *name, unsigned number, struct passwd *record, char *
   record->pw_uid = found->number + (found->number == 15);
   static unsigned turn;
   record->pw_gid = found->group + (found->number == 30 ? turn++ : 0);
-  *result = record;
+  static struct passwd copy;
+  copy = *record;
+  *result = found->number == 18 ? &copy : record;
   return 0;
 }
 
@@ -326,7 +331,9 @@ static int group(const char *name, unsigned number, struct group *record, char *
     if (name) record->gr_gid += turn;
     turn++;
   }
-  *result = record;
+  static struct group copy;
+  copy = *record;
+  *result = found->number == 18 ? &copy : record;
   return 0;
 }
 
@@ -447,11 +454,12 @@ fn a_question_asked_again_gets_the_new_answer() {
 }
 
 /// Durable invariant (spec 38 §1.17). MEASURED: stated failures of the database for
-/// a user and a group by number and by name, records over the limits, and records
-/// that point outside the buffer, have no end there or have another number; beside
-/// them accounts that nobody has. CLAIMED: a failure is the system's error and never `None`, and a
-/// missing account is `None` and never an error. THE GAP: which failures the C
-/// library reports is its own matter (spec 38).
+/// a user and a group by number and by name, records over the limits, records that
+/// point outside the buffer, have no end there or have another number, and a result
+/// that is not the record given; beside them accounts that nobody has. CLAIMED: a
+/// failure is the system's error and never `None`, and a missing account is `None` and
+/// never an error. THE GAP: which failures the C library reports is its own matter
+/// (spec 38).
 #[test]
 fn a_failure_is_an_error_and_a_missing_account_is_not() {
     let failures = |by_number, by_name| {
@@ -465,6 +473,8 @@ fn a_failure_is_an_error_and_a_missing_account_is_not() {
             row(by_number, "17", "error Unsupported"),
             row(by_name, "open", "error Unsupported"),
             row(by_number, "15", "error Unsupported"),
+            row(by_number, "18", "error Unsupported"),
+            row(by_name, "apart", "error Unsupported"),
             row(by_number, "16", "none"),
             row(by_name, "nobody", "none"),
             row(by_number, "11", "error Other 34"),
@@ -473,7 +483,7 @@ fn a_failure_is_an_error_and_a_missing_account_is_not() {
     let mut rows = failures("user-number", "user-name").to_vec();
     rows.extend(failures("group-number", "group-name"));
     // Eleven buffers up to 1 MiB for a user, fifteen up to 16 MiB for a group.
-    let calls = ["UuUuUuUuUUu", &"U".repeat(11), "GgGgGgGgGGg", &"G".repeat(15)].concat();
+    let calls = ["UuUuUuUuUUuUu", &"U".repeat(11), "GgGgGgGgGGgGg", &"G".repeat(15)].concat();
     Database::new().answers(&rows, &calls);
 }
 
