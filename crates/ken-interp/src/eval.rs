@@ -6747,9 +6747,11 @@ pub struct FSIds {
     pub px11_option_ids: [GlobalId; 2],
     /// `PrivateResolveName` (spec 38 §1.13.3), apart from the Net fourteen.
     pub resolve_op_id: GlobalId,
-    /// Spec 38 §1.17, in code order: names, processors, identity.
+    /// Spec 38 §1.17, in code order: names, processors, identity, a user, a group,
+    /// the groups of a user.
     pub system_op_ids: [GlobalId; 6],
-    /// The constructors of their three answers, in the same order.
+    /// The constructors of their answers: names, processors, identity, a user
+    /// account, a group account. A list of groups has none of its own.
     pub system_answer_ids: [GlobalId; 5],
     pub px12_op_ids: [GlobalId; 5],
     pub px12_counter_op_ids: [GlobalId; 3],

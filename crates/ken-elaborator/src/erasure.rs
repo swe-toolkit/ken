@@ -3236,7 +3236,7 @@ pub(crate) struct CheckedHostSpineV1 {
     /// The error `bytes_decode` returns.
     pub utf8_invalid: StableSymbol,
     pub file_operation_read_link: StableSymbol,
-    /// The answers of the three `System` operations (spec 38 §1.17).
+    /// The answers of the first three `System` operations (spec 38 §1.17).
     pub system_names: StableSymbol,
     pub system_processors: StableSymbol,
     pub process_identity: StableSymbol,
