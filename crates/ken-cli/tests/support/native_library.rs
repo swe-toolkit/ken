@@ -318,6 +318,8 @@ pub struct Companion {
     /// Everything before the export table.
     pub head: Vec<u8>,
     pub exports: Vec<Export>,
+    /// The exports without a native name.
+    pub checked: Vec<CheckedExport>,
     /// The type table: a public name and a symbol.
     pub types: Vec<(String, Vec<u8>)>,
     /// The field table: a record's symbol and the names of its fields.
@@ -338,6 +340,13 @@ pub struct Export {
     pub saved_export_digest: Vec<u8>,
     /// `None` leaves the field out.
     pub fixity: Option<(String, u64)>,
+}
+
+#[derive(Clone)]
+pub struct CheckedExport {
+    pub symbol: Vec<u8>,
+    pub saved_export_digest: Vec<u8>,
+    pub fixity: (String, u64),
 }
 
 pub struct Reader<'a>(pub &'a [u8]);
@@ -398,6 +407,13 @@ impl Companion {
         Self {
             head,
             exports,
+            checked: (0..reader.number())
+                .map(|_| CheckedExport {
+                    symbol: reader.symbol(),
+                    saved_export_digest: reader.raw(32).to_vec(),
+                    fixity: (reader.text(), reader.number() as u64),
+                })
+                .collect(),
             types: (0..reader.number())
                 .map(|_| (reader.text(), reader.symbol()))
                 .collect(),
@@ -429,6 +445,13 @@ impl Companion {
                 put(&mut out, word);
                 out.extend(precedence.to_be_bytes());
             }
+        }
+        out.extend((self.checked.len() as u64).to_be_bytes());
+        for export in &self.checked {
+            out.extend(&export.symbol);
+            out.extend(&export.saved_export_digest);
+            put(&mut out, &export.fixity.0);
+            out.extend(export.fixity.1.to_be_bytes());
         }
         out.extend((self.types.len() as u64).to_be_bytes());
         for (name, symbol) in &self.types {

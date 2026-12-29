@@ -327,6 +327,8 @@ struct Companion {
     package: Vec<String>,
     semantic_hash: u64,
     exports: Vec<Export>,
+    /// The names of the exports without a native name.
+    checked: Vec<String>,
     /// The public names of section 2.3 with the components of their saved symbols.
     types: Vec<(String, Vec<String>)>,
     /// The digest of the table as it is encoded.
@@ -371,7 +373,7 @@ impl Companion {
         let mut reader = Reader(fields);
         assert_eq!(
             (reader.text().as_str(), reader.number()),
-            ("KenNativeLibraryCompanion", 4)
+            ("KenNativeLibraryCompanion", 5)
         );
         reader.text();
         assert_eq!(
@@ -396,6 +398,13 @@ impl Companion {
             })
             .collect::<Vec<_>>();
         assert!(exports.windows(2).all(|two| two[0].symbol < two[1].symbol));
+        let checked = (0..reader.number())
+            .map(|_| {
+                let (_, components) = reader.symbol("decl");
+                (reader.raw(32), reader.text(), reader.number());
+                components.last().unwrap().clone()
+            })
+            .collect();
         let types = (0..reader.number())
             .map(|_| {
                 let name = reader.text();
@@ -437,6 +446,7 @@ impl Companion {
             package,
             semantic_hash,
             exports,
+            checked,
             types,
             field_table: field_table.to_vec(),
             archive_digest,
@@ -1044,21 +1054,10 @@ fn a_library_of_a_catalog_module_has_the_name_of_the_module() {
     library.answers(&["f s41".to_string()])[0].is_int(&number("42"));
 }
 
+/// Section 4.1: an export of any other type has no native name and no adapter, and the
+/// build says why.
 #[test]
-fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
-    let refused_in = |directory: tempfile::TempDir, exports: &[&str], reason: &str| {
-        let text = std::fs::read_to_string(directory.path().join("small.ken")).unwrap();
-        let built = ken(directory.path(), exports);
-        let error = String::from_utf8(built.stderr).unwrap();
-        assert_eq!(built.status.code(), Some(1), "{text}: {error}");
-        assert!(
-            error.contains("E0092") && error.contains(reason),
-            "{text}: {error}"
-        );
-        assert!(!directory.path().join("out").exists(), "{text}");
-    };
-    let refused =
-        |text: &str, exports: &[&str], reason: &str| refused_in(source(text), exports, reason);
+fn an_export_whose_values_do_not_cross_is_listed_without_a_native_name() {
     for (text, reason) in [
         (
             "pub fn f (n : Int) (x : Float) : Int = n",
@@ -1075,18 +1074,6 @@ fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
         (
             "data T = End | More (List (Option T)) Float\npub fn f (x : List T) : Int = (0 : Int)",
             "is of T, whose More has a field 2 that is of type Float",
-        ),
-        (
-            "class C a { one : a; two : a }\npub fn f (c : C Int) : Int = c.one",
-            "argument 1 is a class",
-        ),
-        (
-            "class C a { one : a; two : a }\ndef D = C Int\npub fn f (n : Int) (c : D) : Int = n",
-            "argument 2 is a class",
-        ),
-        (
-            "class C a { one : a; two : a }\npub fn f (c : (_ : Int) × C Int) : Int = c.1",
-            "argument 1 is a class",
         ),
         // The kernel sees through any name, the native build through a bare one.
         (
@@ -1118,6 +1105,80 @@ fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
             "argument 1 is a type",
         ),
         ("pub const f : Int = (1 : Int)", "it takes no argument"),
+        // A class in the body alone, or in that of a function in an index, is no part of the
+        // type.
+        (
+            "class C a { one : a; two : a }\ninstance C Int { one = 1; two = 2 }
+fn one_of (n : Int) : Int where (c : C Int) = c.one
+data At : Int → Type where { MkAt : (n : Int) → At n }
+pub fn f (a : Type) (n : Int) (x : At (one_of n)) : Int = one_of n",
+            "argument 1 is a type",
+        ),
+    ] {
+        let directory = source(text);
+        let built = ken(directory.path(), &["f"]);
+        let error = String::from_utf8(built.stderr).unwrap();
+        assert!(built.status.success(), "{text}: {error}");
+        let note = error
+            .lines()
+            .find_map(|line| line.strip_prefix("note: a program that uses small.f compiles it: "));
+        assert!(note.is_some_and(|note| note.contains(reason)), "{text}: {error}");
+        let library = Library { directory };
+        let companion = library.companion();
+        assert!(companion.exports.is_empty(), "{text}");
+        assert_eq!(companion.checked, ["f"], "{text}");
+        assert!(members(&library.archive()).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
+    let refused_in = |directory: tempfile::TempDir, exports: &[&str], reason: &str| {
+        let text = std::fs::read_to_string(directory.path().join("small.ken")).unwrap();
+        let built = ken(directory.path(), exports);
+        let error = String::from_utf8(built.stderr).unwrap();
+        assert_eq!(built.status.code(), Some(1), "{text}: {error}");
+        assert!(
+            error.contains("E0092") && error.contains(reason),
+            "{text}: {error}"
+        );
+        assert!(!directory.path().join("out").exists(), "{text}");
+    };
+    let refused =
+        |text: &str, exports: &[&str], reason: &str| refused_in(source(text), exports, reason);
+    for (text, reason) in [
+        (
+            "class C a { one : a; two : a }\npub fn f (c : C Int) : Int = c.one",
+            "argument 1 is or holds a class",
+        ),
+        (
+            "class C a { one : a; two : a }\ndef D = C Int\npub fn f (n : Int) (c : D) : Int = n",
+            "argument 2 is or holds a class",
+        ),
+        (
+            "class C a { one : a; two : a }\npub fn f (c : (_ : Int) × C Int) : Int = c.1",
+            "argument 1 is or holds a class",
+        ),
+        (
+            "class C a { one : a; two : a }\ndata Box = MkBox Int (C Int)
+data Two = MkTwo (List Box)\npub fn f (a : Type) (n : Int) (x : Two) : Int = n",
+            "argument 3 is or holds a class",
+        ),
+        (
+            "class C a { one : a; two : a }\ninstance C Int { one = 1; two = 2 }
+fn made (n : Int) : C Int = C_instance_Int\npub fn f (a : Type) (n : Int) : C Int = made n",
+            "its result is or holds a class",
+        ),
+        (
+            "pub fn f (x : Int) : Int requires Equal Int x 5 = x",
+            "it has a `requires` clause",
+        ),
+        ("pub fn f (a : Type) (n : Int) : Type = List a", "its result is a type"),
+        ("pub const f : Type = Int", "its result is a type"),
+        (
+            "pub fn f (a : Type) (x : a) (y : a) : Omega = Equal a x y",
+            "its result is a type",
+        ),
         ("fn f (n : Int) : Int = n", "it is not declared `pub`"),
         (
             "pub fn g (n : Int) : Int = n",
@@ -1126,11 +1187,7 @@ fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
     ] {
         refused(text, &["f"], reason);
     }
-    refused(
-        "pub data F = MkF Int",
-        &["F"],
-        "it is not a function with a body",
-    );
+    refused("pub data F = MkF Int", &["F"], "it has no body");
     refused(SUCCESSOR, &["f", "f"], "it is named twice");
     refused(
         "pub proc f (n : Int) : ITree ConsoleOp console_resp (Result IOError Unit) visits [Console] =

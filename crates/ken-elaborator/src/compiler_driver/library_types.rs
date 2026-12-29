@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use super::native_library::hex;
 use crate::checked_core::{CanonicalSink, StableSymbol};
 use crate::omega_erasure::{has_free_var, is_omega_classified};
-use crate::saved_export::{collect_heads, DeclaredNames, SavedExportError};
+use crate::saved_export::{collect_heads, uses, DeclaredNames, SavedExportError};
 use crate::ElabEnv;
 
 const SHAPE_KIND: &str = "KenLibraryTypeShape";
@@ -85,6 +85,42 @@ pub(super) fn export_type(
         arguments,
         result: ty,
     })
+}
+
+/// Where a class stands in the type of an export, for a message. A program that imports a
+/// library has neither its classes nor their instances.
+pub(super) fn class_in_type(env: &ElabEnv, ty: &Term) -> Option<String> {
+    let mut context = Context::new();
+    let mut ty = ty.clone();
+    while let Term::Pi(domain, codomain) = whnf(&env.env, &context, &ty) {
+        if holds_class(env, &domain) {
+            let position = context.len() + 1;
+            return Some(format!("argument {position} is or holds a class"));
+        }
+        context.push(*domain);
+        ty = *codomain;
+    }
+    holds_class(env, &ty).then(|| "its result is or holds a class".to_string())
+}
+
+/// Whether a class stands in `ty` or in a type that it reaches. A function that a type
+/// mentions, in an index or in a proposition, may use a class in its body.
+fn holds_class(env: &ElabEnv, ty: &Term) -> bool {
+    let mut open = BTreeSet::new();
+    collect_heads(&env.env, ty, &mut open);
+    let mut seen = BTreeSet::new();
+    while let Some(id) = open.pop_first() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if env.class_env.class_by_id(id).is_some() {
+            return true;
+        }
+        if is_type(env, id) {
+            open.extend(uses(&env.env, id, false));
+        }
+    }
+    false
 }
 
 /// The declarations that the types of `exports` reach (section 2.3), by their saved

@@ -52,8 +52,9 @@ pub use library_import::{
     import_libraries, ImportedLibraries, LibraryImport, LibraryImportCheck,
 };
 pub use native_library::{
-    build_native_library, elaborate_library_sources, NativeLibraryBuildOutput,
-    NativeLibraryCompanion, NativeLibraryExport, UnnamedReason, UnnamedType,
+    build_native_library, elaborate_library_sources, CheckedLibraryExport,
+    NativeLibraryBuildOutput, NativeLibraryCompanion, NativeLibraryExport, UnnamedReason,
+    UnnamedType,
 };
 
 const PRODUCER: &str = "ken-elaborator:compiler-driver:nc10";

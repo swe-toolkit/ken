@@ -7,8 +7,9 @@
 //! before the program is elaborated, and nothing is linked after a refusal.
 //!
 //! The exports are checked declarations of the program's own kernel, transparent
-//! like any other. Only the native build treats them as what another object defines:
-//! there each one is a primitive operation with the export's native name.
+//! like any other. Only the native build treats those with a native name as what another
+//! object defines: there each one is a primitive operation with that name. It compiles
+//! the others as it does the program's own declarations.
 
 use std::path::PathBuf;
 
@@ -17,7 +18,9 @@ use ken_runtime::LibraryFunctions;
 use sha2::{Digest, Sha256};
 
 use super::constructor_digests::constructor_digest;
-use super::library_types::{export_type, is_type_definition, reached_from_types, ExportType};
+use super::library_types::{
+    export_type, is_type, is_type_definition, reached_from_types, ExportType,
+};
 use super::native_library::{
     encode_types, fixity_word, hex, native_name, records_digest, runtime_support_abi_identity,
     saved_export_file_name, COMPANION_KIND, COMPANION_VERSION,
@@ -75,6 +78,7 @@ fn at<E: ToString>(check: LibraryImportCheck) -> impl Fn(E) -> (LibraryImportChe
 /// The libraries of one build, after every check.
 #[derive(Clone, Debug, Default)]
 pub struct ImportedLibraries {
+    /// The exports with a native name.
     functions: BTreeMap<GlobalId, (String, ExportType)>,
     /// From which the constructors of the libraries' types take their numbers.
     constructors: BTreeMap<GlobalId, [u8; 32]>,
@@ -88,6 +92,8 @@ pub struct ImportedLibraries {
 struct CheckedExport {
     symbol: StableSymbol,
     assumptions: Vec<StableSymbol>,
+    /// The archive defines it.
+    is_linked: bool,
 }
 
 impl ImportedLibraries {
@@ -291,6 +297,9 @@ impl ImportedLibraries {
                 "  {}: admitted again by this kernel with its closure\n",
                 export.symbol
             );
+            if !export.is_linked {
+                text += "    compiled here from its checked body\n";
+            }
             for assumption in &export.assumptions {
                 text += &format!("    assumes {assumption}\n");
             }
@@ -298,7 +307,11 @@ impl ImportedLibraries {
         for (module, hash) in &self.dependencies {
             text += &format!("  {module}: companion_hash {hash}, archive digest compared\n");
         }
-        text += "tested native behavior\n  none: this build ran nothing\n";
+        text += "tested native behavior\n";
+        for export in self.checked.iter().filter(|export| export.is_linked) {
+            text += &format!("  {}: linked from the library\n", export.symbol);
+        }
+        text += "  none: this build ran nothing\n";
         text += "unavailable\n";
         for lane in [
             "lowering pass certificates",
@@ -424,9 +437,6 @@ fn import_library(
         .map(|export| export.name(&module))
         .collect::<Result<Vec<_>, _>>()
         .map_err(at(Check::SavedExport))?;
-    if names.iter().collect::<BTreeSet<_>>().len() != names.len() {
-        return Err((Check::SavedExport, "two exports have one name".into()));
-    }
     let mut reader = LibraryReader::new(env).map_err(at(Check::SavedExport))?;
     let mut roots = Vec::with_capacity(names.len());
     for (export, name) in companion.exports.iter().zip(&names) {
@@ -456,6 +466,7 @@ fn import_library(
         libraries.checked.push(CheckedExport {
             symbol: export.symbol.clone(),
             assumptions: assumptions.into_iter().map(|a| a.symbol).collect(),
+            is_linked: export.native.is_some(),
         });
     }
     let (admitted, literals, declared) = reader.finish();
@@ -474,23 +485,17 @@ fn import_library(
 
     let mut types = Vec::with_capacity(roots.len());
     for (export, root) in companion.exports.iter().zip(&roots) {
-        let checked = match env.env.lookup(*root) {
+        let ty = match env.env.lookup(*root) {
             Some(Decl::Transparent {
                 ty, level_params, ..
-            }) if level_params.is_empty() => export_type(env, &declared, ty),
-            _ => Err("it is not a function with a body".to_string()),
+            }) if level_params.is_empty() => {
+                let admitted = export_type(env, &declared, ty);
+                export.admitted(admitted, is_type(env, *root))
+            }
+            Some(Decl::Transparent { .. }) => Err("it is polymorphic".to_string()),
+            _ => Err("it has no body".to_string()),
         };
-        let ty = checked
-            .and_then(|ty| {
-                let spelled = ty.shape.arguments.iter().chain([&ty.shape.result]);
-                if spelled.map(|ty| &ty.name).eq(&export.shape) {
-                    Ok(ty)
-                } else {
-                    Err("the companion gives another shape".to_string())
-                }
-            })
-            .map_err(|reason| (Check::Shape, format!("{}: {reason}", export.symbol)))?;
-        types.push(ty);
+        types.push(ty.map_err(|reason| (Check::Shape, format!("{}: {reason}", export.symbol)))?);
     }
     let reached = reached_from_types(env, &declared, roots.iter().copied())
         .map_err(|error| (Check::Shape, error.to_string()))?;
@@ -516,7 +521,11 @@ fn import_library(
         return refused("the import set is not that of the profile");
     }
     let records_digest = records_digest(&companion.records);
+    let mut native_names = Vec::new();
     for (export, ty) in companion.exports.iter().zip(&types) {
+        let (Some(native), Some(ty)) = (&export.native, ty) else {
+            continue;
+        };
         let derived = native_name(
             &companion.package_identity,
             companion.core_semantic_hash,
@@ -524,15 +533,11 @@ fn import_library(
             &ty.shape,
             &records_digest,
         );
-        if derived != export.native_name {
+        if derived != native.name {
             return refused("a native name is not the one of its export");
         }
+        native_names.push(native.name.as_str());
     }
-    let native_names = companion
-        .exports
-        .iter()
-        .map(|export| export.native_name.as_str())
-        .collect::<Vec<_>>();
     ken_runtime::check_library_archive(&archive, &native_names).map_err(at(Check::Abi))?;
 
     let fixities = companion.exports.iter().map(|export| export.fixity);
@@ -557,7 +562,9 @@ fn import_library(
     };
     crate::modules::install_library_unit(env, &module, unit).map_err(at(Check::Companion))?;
     for ((export, ty), root) in companion.exports.into_iter().zip(types).zip(roots) {
-        libraries.functions.insert(root, (export.native_name, ty));
+        if let (Some(native), Some(ty)) = (export.native, ty) {
+            libraries.functions.insert(root, (native.name, ty));
+        }
     }
     libraries.dependencies.insert(module, hex(&companion.hash));
     libraries.archives.push(archive);
@@ -709,6 +716,7 @@ fn declared_since(
 struct Companion {
     package_identity: StableSymbol,
     core_semantic_hash: u64,
+    /// Those with a native name, then the others.
     exports: Vec<CompanionExport>,
     /// The type table, in ascending order.
     types: Vec<(String, StableSymbol)>,
@@ -723,14 +731,42 @@ struct Companion {
 
 struct CompanionExport {
     symbol: StableSymbol,
-    /// The spelled types, the answer's last.
-    shape: Vec<String>,
-    native_name: String,
+    /// `None` for an entry of the table of exports that the program compiles.
+    native: Option<NativeExport>,
     saved_export_digest: [u8; 32],
     fixity: Fixity,
 }
 
+struct NativeExport {
+    /// The spelled types, the answer's last.
+    shape: Vec<String>,
+    name: String,
+}
+
 impl CompanionExport {
+    /// Whether the export stands in the right table: the type of one with a native name,
+    /// and `None` for one that the program compiles.
+    fn admitted(
+        &self,
+        ty: Result<ExportType, String>,
+        is_type: bool,
+    ) -> Result<Option<ExportType>, String> {
+        match (&self.native, ty) {
+            (Some(native), Ok(ty)) => {
+                let spelled = ty.shape.arguments.iter().chain([&ty.shape.result]);
+                if spelled.map(|ty| &ty.name).eq(&native.shape) {
+                    Ok(Some(ty))
+                } else {
+                    Err("the companion gives another shape".to_string())
+                }
+            }
+            (Some(_), Err(reason)) => Err(reason),
+            (None, Ok(_)) => Err("it has no native name, and its type crosses".to_string()),
+            (None, Err(_)) if is_type => Err("its result is a type".to_string()),
+            (None, Err(_)) => Ok(None),
+        }
+    }
+
     /// The stable symbol is the package, then the module path or nothing, then the
     /// name of the declaration.
     fn name(&self, module: &str) -> Result<String, String> {
@@ -825,20 +861,34 @@ impl Companion {
         if profile != ken_runtime::LIBRARY_ABI_PROFILE_ID {
             return Err(format!("unknown library profile {profile:?}"));
         }
-        let exports = read_ascending(cursor, "exports", |cursor| {
+        let read_export = |cursor: &mut CanonicalCursor<'_>, is_native: bool| {
             let symbol = decode_stable_symbol(cursor)?;
-            let arguments = cursor.read_count()?;
-            let shape = (0..=arguments).map(|_| cursor.read_str());
-            let shape = shape.collect::<Result<Vec<_>, _>>()?;
+            let native = if is_native {
+                let shape = (0..=cursor.read_count()?).map(|_| cursor.read_str());
+                let shape = shape.collect::<Result<Vec<_>, _>>()?;
+                let name = cursor.read_str()?;
+                Some(NativeExport { shape, name })
+            } else {
+                None
+            };
             let export = CompanionExport {
-                shape,
-                native_name: cursor.read_str()?,
+                native,
                 saved_export_digest: read_digest(cursor)?,
                 fixity: read_fixity(cursor)?,
                 symbol,
             };
             Ok((canonical_symbol_bytes(&export.symbol), export))
-        })?;
+        };
+        let mut exports = read_ascending(cursor, "exports", |cursor| read_export(cursor, true))?;
+        exports.extend(read_ascending(
+            cursor,
+            "exports without a native name",
+            |cursor| read_export(cursor, false),
+        )?);
+        let names = exports.iter().map(|export| export.symbol.components.last());
+        if names.collect::<BTreeSet<_>>().len() != exports.len() {
+            return Err("two exports have one name".into());
+        }
         let before_types = octets.len() - cursor.remaining();
         let types = read_types(cursor)?;
         let after_types = octets.len() - cursor.remaining();

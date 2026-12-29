@@ -1,8 +1,9 @@
 //! A static library for other Ken programs
 //! (`spec/40-runtime/49-library-artifact-contract.md`): an archive with one
-//! adapter for each export, a saved export (46 section 1.3) for each of them, from
-//! which the kernel of the program that calls it can check it again, and the
-//! companion file that binds them all.
+//! adapter for each export whose values can cross, a saved export (46 section 1.3) for
+//! each export, from which the kernel of the program that calls it can check it again,
+//! and the companion file that binds them all. An export without an adapter is compiled
+//! by the program, from its saved export.
 //!
 //! The companion file holds the fields of section 2.2 in their order and then the
 //! 32 octets of `companion_hash`, which is the SHA-256 of all octets before it. The
@@ -15,7 +16,7 @@ use ken_runtime::LibraryExportShape;
 use sha2::{Digest, Sha256};
 
 use super::library_types::{
-    export_type, is_type, is_type_definition, reached_from_types, ExportType,
+    class_in_type, export_type, is_type, is_type_definition, reached_from_types, ExportType,
 };
 use super::*;
 use crate::ast::{Fixity, FixityAssoc};
@@ -25,13 +26,13 @@ use crate::saved_export::{
 };
 
 pub(super) const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
-pub(super) const COMPANION_VERSION: u64 = 4;
+pub(super) const COMPANION_VERSION: u64 = 5;
 const COMPANION_SPEC_REF: &str = "spec/40-runtime/49-library-artifact-contract.md";
 const NAME_KIND: &str = "KenNativeLibraryExportName";
 const NAME_VERSION: u64 = 2;
 const RUNTIME_SUPPORT_ABI: &str = "ken-runtime-support-abi-v0";
 
-/// One export as the companion lists it.
+/// One export that the archive defines, as the companion lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeLibraryExport {
     pub symbol: StableSymbol,
@@ -43,6 +44,16 @@ pub struct NativeLibraryExport {
     pub fixity: Fixity,
 }
 
+/// One export without a native name, since section 4.1 does not admit its type. No value
+/// of it crosses: a program that uses it compiles its checked body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedLibraryExport {
+    pub symbol: StableSymbol,
+    /// Of all octets of the export's file.
+    pub saved_export_digest: [u8; 32],
+    pub fixity: Fixity,
+}
+
 /// The fields of section 2.2, without annotations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NativeLibraryCompanion {
@@ -51,6 +62,8 @@ pub struct NativeLibraryCompanion {
     pub artifact_hash: u64,
     /// In the order of the symbols' canonical encodings.
     pub exports: Vec<NativeLibraryExport>,
+    /// In the same order.
+    pub checked_exports: Vec<CheckedLibraryExport>,
     /// The type table (section 2.3): each public name that a program can use beside the
     /// exports, with the saved symbol of a data type, a constructor or a definition that
     /// is a type. By name.
@@ -81,8 +94,13 @@ impl NativeLibraryCompanion {
             encode_shape(&export.shape, &mut out);
             out.str(&export.native_name);
             out.raw(&export.saved_export_digest);
-            out.str(fixity_word(export.fixity.associativity));
-            out.u64(export.fixity.precedence.into());
+            encode_fixity(export.fixity, &mut out);
+        }
+        out.seq_len(self.checked_exports.len());
+        for export in &self.checked_exports {
+            export.symbol.encode(&mut out);
+            out.raw(&export.saved_export_digest);
+            encode_fixity(export.fixity, &mut out);
         }
         encode_types(&self.types, &mut out);
         encode_records(&self.records, &mut out);
@@ -142,6 +160,11 @@ fn encode_shape(shape: &LibraryExportShape, out: &mut CanonicalSink) {
     }
 }
 
+fn encode_fixity(fixity: Fixity, out: &mut CanonicalSink) {
+    out.str(fixity_word(fixity.associativity));
+    out.u64(fixity.precedence.into());
+}
+
 pub(super) fn fixity_word(associativity: FixityAssoc) -> &'static str {
     match associativity {
         FixityAssoc::Left => "infixl",
@@ -194,6 +217,9 @@ pub struct NativeLibraryBuildOutput {
     /// In the order of the companion's entries.
     pub saved_export_paths: Vec<PathBuf>,
     pub companion: NativeLibraryCompanion,
+    /// The exports that a program compiles itself, with the reason why section 4.1 does
+    /// not admit the type of each. In the order of the companion's entries.
+    pub compiled_by_programs: Vec<(String, String)>,
     /// The public types that the type table leaves out, by name.
     pub unnamed_types: Vec<UnnamedType>,
     pub open_obligation_reports: Vec<String>,
@@ -318,15 +344,18 @@ pub fn build_native_library(
         .map_err(NativeProgramBuildError::Driver)?;
 
     // The order of the companion's entries, for everything that is written.
-    roots.sort_by_cached_key(|root| symbols.get(&root.id).map(canonical_symbol_bytes));
+    roots.sort_by_cached_key(|root| {
+        let symbol = symbols.get(&root.id).map(canonical_symbol_bytes);
+        (root.native.is_err(), symbol)
+    });
     let mut listed = Vec::with_capacity(roots.len());
+    let (mut checked_exports, mut compiled_by_programs) = (Vec::new(), Vec::new());
     let mut files = Vec::with_capacity(roots.len() + 2);
     let mut objects = Vec::with_capacity(roots.len());
     for LibraryRoot {
         name,
         id,
-        ty: ExportType { shape, .. },
-        body,
+        native,
         saved,
     } in roots
     {
@@ -336,6 +365,24 @@ pub fn build_native_library(
             .ok_or(NativeProgramBuildError::Driver(
                 CompilerDriverError::MissingStableSymbol { id },
             ))?;
+        let saved_export_digest = saved_export_digest(&saved);
+        let fixity = env.fixities.get(&id).copied().unwrap_or(Fixity::DEFAULT);
+        files.push((
+            output_dir.join(saved_export_file_name(package_name, &name)),
+            saved,
+        ));
+        let (ExportType { shape, .. }, body) = match native {
+            Ok(native) => native,
+            Err(reason) => {
+                checked_exports.push(CheckedLibraryExport {
+                    symbol,
+                    saved_export_digest,
+                    fixity,
+                });
+                compiled_by_programs.push((name, reason));
+                continue;
+            }
+        };
         let closure = normalize_native_closure(
             &manifest,
             &env,
@@ -371,13 +418,9 @@ pub fn build_native_library(
             symbol,
             shape,
             native_name,
-            saved_export_digest: saved_export_digest(&saved),
-            fixity: env.fixities.get(&id).copied().unwrap_or(Fixity::DEFAULT),
+            saved_export_digest,
+            fixity,
         });
-        files.push((
-            output_dir.join(saved_export_file_name(package_name, &name)),
-            saved,
-        ));
     }
     let archive =
         ken_runtime::build_library_archive(objects).map_err(NativeProgramBuildError::Packaging)?;
@@ -386,6 +429,7 @@ pub fn build_native_library(
         core_semantic_hash: provider.core_semantic_hash,
         artifact_hash: provider.artifact_hash,
         exports: listed,
+        checked_exports,
         types,
         records,
         native_archive_digest: Sha256::digest(&archive).into(),
@@ -408,6 +452,7 @@ pub fn build_native_library(
         companion_path,
         saved_export_paths,
         companion,
+        compiled_by_programs,
         unnamed_types,
         open_obligation_reports,
         resolution_report,
@@ -449,10 +494,9 @@ fn write_all_or_none(directory: &Path, files: &[(PathBuf, Vec<u8>)]) -> std::io:
 struct LibraryRoot {
     name: String,
     id: GlobalId,
-    ty: ExportType,
-    /// `λx1 .. xn. body x1 .. xn`, so that the erased callable takes as many
-    /// arguments as the checked type says.
-    body: Term,
+    /// The type, and `λx1 .. xn. body x1 .. xn`, so that the erased callable takes as many
+    /// arguments as the checked type says. Or why section 4.1 does not admit the type.
+    native: Result<(ExportType, Term), String>,
     /// The checked declaration and everything that it depends on.
     saved: Vec<u8>,
 }
@@ -589,7 +633,7 @@ fn library_roots(
             body,
         }) = declared
         else {
-            return Err(refuse(name, "it is not a function with a body".into()));
+            return Err(refuse(name, "it has no body".into()));
         };
         if !level_params.is_empty() {
             return Err(refuse(name, "it is polymorphic".into()));
@@ -601,20 +645,33 @@ fn library_roots(
         {
             return Err(refuse(name, "it has effects".into()));
         }
+        // A call of it gives rise to a proof obligation, which the saved export does not say.
+        if env.preconditions.contains_key(id) {
+            return Err(refuse(name, "it has a `requires` clause".into()));
+        }
         // The program that imports the library reads the name from the symbol.
         let symbol = names.symbol(*id).map_err(unnamed)?;
         if symbol.components.last() != Some(name) {
             return Err(refuse(name, "the prelude has a declaration of this name".into()));
         }
-        let ty = export_type(env, names, ty).map_err(|reason| refuse(name, reason))?;
-        let body = eta_long(&ty, body);
+        let native = export_type(env, names, ty).map(|ty| {
+            let body = eta_long(&ty, body);
+            (ty, body)
+        });
+        if native.is_err() {
+            if is_type(env, *id) {
+                return Err(refuse(name, "its result is a type".into()));
+            }
+            if let Some(reason) = class_in_type(env, ty) {
+                return Err(refuse(name, reason));
+            }
+        }
         let saved = write_saved_export(env, *id)
             .map_err(|error| refuse(name, format!("it cannot be saved: {error}")))?;
         roots.push(LibraryRoot {
             name: name.clone(),
             id: *id,
-            ty,
-            body,
+            native,
             saved,
         });
     }
