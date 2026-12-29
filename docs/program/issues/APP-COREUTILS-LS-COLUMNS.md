@@ -7,7 +7,7 @@ size: M
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-LS-LONG-AND-ORDER]
-blocks: []
+blocks: [APP-COREUTILS-INSTALL]
 github: null
 origin: "Operator 2026-12-18 and 2026-12-22: coreutils cycle, one landed tool to parity. Second part of ls. Steward measured GNU ls 9.7 here, LC_ALL=C, 2026-12-29. Steward-framed 2026-12-29. L3b."
 ---

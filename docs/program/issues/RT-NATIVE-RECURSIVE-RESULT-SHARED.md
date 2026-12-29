@@ -29,6 +29,11 @@ many times the arm uses it.
 - **NODES-DOUBLE neither causes nor repairs this.** The base and its reference
   build both fail at 14. It binds repeated calls to recursive functions, not
   the result of a fold.
+- **A program that does not end** (compiler of UNION-53):
+  `/workspaces/ken/tmp/stw-choicename.x6NY/i_let.ken`. An arm has
+  `let down : Int = recursive result for k`, and a function that is called twice
+  reads `down`. With 15 levels native and `ken run` agree. With 30 levels `ken run`
+  answers at once, and the native program was stopped after 30 s.
 - **Not tested:** the likely repair, one binding at the start of the method.
 - A value that is a function or a host computation is outside this package;
   `LANG-NATIVE-ARGUMENT-EVALUATED-ONCE` covers copied arguments in general.
@@ -44,6 +49,9 @@ and the binding rule. Then the repair.
 
 - **AC-1.** `r3.ken` at depths 0, 1 and 19 equals the interpreter on the
   65,536-node profile. It fails at 19 on the base.
+- **AC-1a.** `i_let.ken` with 30 levels ends natively and equals `ken run`. The row
+  limits the processor time of the native program. A second row reads the result in
+  one arm of the function only, and no call takes that arm.
 - **AC-2.** Node counts at three depths grow by a constant per level, and
   `h2.ken`'s counts do not rise.
 - **AC-3.** The rows of `rt_native_repeated_call_sharing` stay green.
