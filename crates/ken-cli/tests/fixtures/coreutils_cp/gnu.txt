@@ -371,9 +371,6 @@ exit 1
 $ -Pf la ro_d/q
 ! cp: cannot remove 'ro_d/q': Permission denied
 exit 1
-$ -Pv la ro_d/q
-! cp: cannot remove 'ro_d/q': Permission denied
-exit 1
 $ -r u n
 given dir u 0 60.000000000 60.000000000
 ! cp: cannot access 'u': Permission denied
@@ -1144,10 +1141,6 @@ made file e/b bbbbb 755 now now
 made same e/lb e/b
 $ -d a ro_d/q
 now file ro_d/q aaa 644 107.000000017 now
-$ -dv a ro_d/q
-given same q ro_d/q
-! cp: cannot remove 'ro_d/q': Permission denied
-exit 1
 $ -d su n
 umask 077
 made file n su 700 now now
@@ -2092,13 +2085,6 @@ $ -sdv ld ha
 > 'ld' -> 'ha'
 > removed 'ha'
 made link ha ld now now
-$ -sdv b e/ha
-given same e/ha a
-> 'b' -> 'e/ha'
-> removed 'e/ha'
-! cp: e/ha: can make relative symbolic links only in current directory
-gone e/ha
-exit 1
 $ -s a dang/.
 ! cp: cannot create symbolic link 'dang/.' to 'a': No such file or directory
 exit 1
@@ -2979,12 +2965,6 @@ made link e/ls s 60.000000000 60.000000000
 made link e/lx x 60.000000000 60.000000000
 now dir e/s 755 99.000000010 140.000000000
 made file e/s/y yy 644 102.000000012 120.000000000
-$ -adv zero a
-> 'zero' -> 'a'
-> removed 'a'
-! cp: cannot open 'zero' for reading: Permission denied
-gone a
-exit 1
 $ -a --no-preserve=mode st e
 given dir st 1700 60.000000000 60.000000000
 made dir e/st 1755 60.000000000 60.000000000
@@ -3494,21 +3474,6 @@ exit 1
 $ -P la n
 given fault symlink 28
 ! cp: cannot create symbolic link 'n': No space left on device
-exit 1
-$ -Pv la b
-given fault symlink 28
-> 'la' -> 'b'
-> removed 'b'
-! cp: cannot create symbolic link 'b': No space left on device
-gone b
-exit 1
-$ -Pv la b
-given fault remove 16
-! cp: cannot remove 'b': Device or resource busy
-exit 1
-$ -dv b a
-given fault remove 16
-! cp: cannot remove 'a': Device or resource busy
 exit 1
 $ -P la n
 given fault readlink 5

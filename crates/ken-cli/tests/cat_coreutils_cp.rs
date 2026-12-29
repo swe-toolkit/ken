@@ -2355,31 +2355,7 @@ fn each_divergence_is_as_stated() {
             ..of("x n", &[], &["n 255 ?"])
         },
     ];
-    // GNU takes them all, and prints its own text for `--version`.
-    for option in [
-        "-b",
-        "-i",
-        "-u",
-        "-x",
-        "-S",
-        "--attributes-only",
-        "--backup",
-        "--copy-contents",
-        "--debug",
-        "--interactive",
-        "--keep-directory-symlink",
-        "--one-file-system",
-        "--parents",
-        "--reflink",
-        "--remove-destination",
-        "--sparse",
-        "--strip-trailing-slashes",
-        "--suffix",
-        "--update",
-    ] {
-        let why = format!("unsupported option '{option}'");
-        rows.push(of(&format!("{option} a n"), &[&why], &[]));
-    }
+    // GNU prints its own text.
     let mut version = of("--version", &[], &[]);
     version.stdout = vec!["cp (Ken examples)".into()];
     rows.push(version);

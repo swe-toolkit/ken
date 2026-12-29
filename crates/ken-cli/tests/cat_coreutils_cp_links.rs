@@ -1,9 +1,10 @@
-//! APP-COREUTILS-CP-LINKS-AND-ATTRIBUTES: `examples/cp/cp.ken.md`, checked and run with the
-//! options for links, modes and times.
+//! APP-COREUTILS-CP-LINKS-AND-ATTRIBUTES and APP-COREUTILS-CP-REPLACING:
+//! `examples/cp/cp.ken.md`, checked and run with the options for links, modes and times, and
+//! with those about a file that is there already.
 //!
 //! `fixtures/coreutils_cp/gnu.txt` has a tree of names, the arguments, and what GNU
-//! coreutils 9.7 `cp` gave for them in that tree with `LC_ALL=C`. No test runs a `cp`
-//! program. The tests named `*_as_stated` pin the tool's own answers and say what GNU does.
+//! coreutils 9.7 `cp` gave for them in that tree with `LC_ALL=C`. `replacing.txt` has more
+//! rows in the same tree. No test runs a `cp` program. The tests named `*_as_stated` pin the tool's own answers and say what GNU does.
 //!
 //! Every row has a new folder and compares all of its entries before and after: which names
 //! are one file, the kind, the mode, the contents or the text of a link, and both times to
@@ -37,6 +38,7 @@ const ROW: Duration = Duration::from_secs(120);
 const STACK: usize = 256 * 1024 * 1024;
 
 const FIXTURE: &str = include_str!("fixtures/coreutils_cp/gnu.txt");
+const REPLACING: &str = include_str!("fixtures/coreutils_cp/replacing.txt");
 
 fn tool() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/cp/cp.ken.md")
@@ -52,6 +54,8 @@ struct Row {
     args: Vec<Vec<u8>>,
     environment: BTreeMap<&'static str, Vec<u8>>,
     umask: u32,
+    /// What is on standard input.
+    input: Vec<u8>,
     /// What the folder has besides the tree of the fixture, and which system calls fail.
     given: Vec<String>,
     /// The lines on stdout and stderr. Their order is that of the inode numbers in a
@@ -71,6 +75,7 @@ impl Row {
             args: args.map(unescaped).collect(),
             environment: BTreeMap::new(),
             umask: 0o022,
+            input: Vec::new(),
             given: Vec::new(),
             output: Vec::new(),
             errors: Vec::new(),
@@ -88,6 +93,16 @@ impl Row {
     fn fails(mut self, line: &str) -> Row {
         self.errors.push(format!("cp: {line}"));
         self.exit = 1;
+        self
+    }
+
+    fn answers(mut self, input: &str) -> Row {
+        self.input = input.as_bytes().to_vec();
+        self
+    }
+
+    fn prints(mut self, line: &str) -> Row {
+        self.output.push(line.to_owned());
         self
     }
 
@@ -136,11 +151,11 @@ fn escaped(octets: &[u8]) -> String {
     }
 }
 
-/// The rows of the fixture, in order. Its first lines say what the marks mean.
+/// The rows of the fixtures, in order. Their first lines say what the marks mean.
 fn gnu_rows() -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut group = "";
-    for line in FIXTURE.lines() {
+    for line in FIXTURE.lines().chain(REPLACING.lines()) {
         let (mark, text) = line.split_once(' ').unwrap_or((line, ""));
         match mark {
             "#" | "+" => continue,
@@ -160,6 +175,7 @@ fn gnu_rows() -> Vec<Row> {
                 row.environment.insert(name, unescaped(value));
             }
             ("umask", [bits]) => row.umask = octal(bits),
+            ("stdin", _) => row.input = unescaped(text),
             ("given", _) => row.given.push(text.to_owned()),
             (">", _) => row.output.push(text.to_owned()),
             ("!", _) => row.errors.push(text.to_owned()),
@@ -489,7 +505,7 @@ fn checked_tool() -> Program {
 }
 
 /// From here on `call` fails in this process with the error `number`, without doing
-/// anything.
+/// anything. The number 0 stands for the end of the process at that call.
 fn refuse(call: &str, number: i32) -> Result<(), String> {
     let calls: &[libc::c_long] = match call {
         "utimensat" => &[libc::SYS_utimensat],
@@ -499,6 +515,7 @@ fn refuse(call: &str, number: i32) -> Result<(), String> {
         "rename" => &[libc::SYS_renameat, libc::SYS_renameat2],
         "remove" => &[libc::SYS_unlinkat],
         "readlink" => &[libc::SYS_readlinkat],
+        "write" => &[libc::SYS_pwrite64],
         other => return Err(format!("call {other}")),
     };
     let step = |code: u32, value: u32, no: u8| libc::sock_filter {
@@ -515,7 +532,10 @@ fn refuse(call: &str, number: i32) -> Result<(), String> {
             u32::try_from(*call).unwrap(),
             1,
         ));
-        let refusal = libc::SECCOMP_RET_ERRNO | number as u32;
+        let refusal = match number {
+            0 => libc::SECCOMP_RET_KILL_PROCESS,
+            _ => libc::SECCOMP_RET_ERRNO | number as u32,
+        };
         filter.push(step(libc::BPF_RET | libc::BPF_K, refusal, 0));
     }
     filter.push(step(
@@ -566,6 +586,14 @@ fn run_row(
     // SAFETY: `umask` cannot fail, and this process is a forked child.
     unsafe { libc::umask(row.umask) };
     for (call, number) in &place.faults {
+        if *number == 0 {
+            let none = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            // SAFETY: `none` is a valid limit. A process that is ended leaves no core file.
+            unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) };
+        }
         refuse(call, *number)?;
     }
     let seen = ken_cli::run_elaborated_program_effect_observation(
@@ -635,8 +663,9 @@ fn run(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
     // in the child, which has only this thread and may take them again.
     let mut out_lock = std::io::stdout().lock();
     let err_lock = std::io::stderr().lock();
+    std::fs::write(at("stdin"), &row.input).unwrap();
     let streams = [
-        File::open("/dev/null").unwrap(),
+        File::open(at("stdin")).unwrap(),
         File::create(at("stdout")).unwrap(),
         File::create(at("stderr")).unwrap(),
     ];
@@ -675,20 +704,25 @@ fn run(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
     }
 }
 
-/// The lines of a stream as the fixture writes them, sorted.
+/// The lines of a stream as the fixture writes them, sorted. A space at the end of a line is
+/// `\s`, and a last line without its end has `\c`.
 fn lines(stream: &[u8]) -> Vec<String> {
-    let text = stream.strip_suffix(b"\n").unwrap_or(stream);
     let line = |line: &[u8]| {
         let octet = |octet: &u8| match octet {
             b'\'' | b'"' => (*octet as char).to_string(),
             _ => octet.escape_ascii().to_string(),
         };
-        line.iter().map(octet).collect::<String>()
+        let text = line.iter().map(octet).collect::<String>();
+        match text.strip_suffix(' ') {
+            Some(start) => format!("{start}\\s"),
+            None => text,
+        }
     };
-    let mut lines: Vec<String> = match text {
-        b"" => Vec::new(),
-        _ => text.split(|octet| *octet == b'\n').map(line).collect(),
-    };
+    let mut lines: Vec<String> = stream.split(|octet| *octet == b'\n').map(line).collect();
+    match lines.pop() {
+        Some(last) if !last.is_empty() => lines.push(format!("{last}\\c")),
+        _ => {}
+    }
     lines.sort();
     lines
 }
@@ -866,6 +900,60 @@ fn faults_match_gnu() {
     check_group("faults_match_gnu", "faults");
 }
 
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--remove-destination`, and `-f`.
+#[test]
+fn removal_first_matches_gnu() {
+    check_group("removal_first_matches_gnu", "removed first");
+}
+
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `-i`, and what an answer is.
+#[test]
+fn questions_match_gnu() {
+    check_group("questions_match_gnu", "questions");
+}
+
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `-u`, `--update` and `-n`.
+#[test]
+fn updates_match_gnu() {
+    check_group("updates_match_gnu", "updates");
+}
+
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `-b`, `-S`, the two variables, and `cp -bf a a`.
+#[test]
+fn backups_match_gnu() {
+    check_group("backups_match_gnu", "backups");
+}
+
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `-b` and `--remove-destination` when both names lead to one file.
+#[test]
+fn names_of_backups_match_gnu() {
+    check_group("names_of_backups_match_gnu", "two names and a backup");
+}
+
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--parents` and `--strip-trailing-slashes`.
+#[test]
+fn parents_match_gnu() {
+    check_group("parents_match_gnu", "parents");
+}
+
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--attributes-only`, `--sparse`, `--reflink`, `--debug`, `-x`, `--copy-contents` and `--keep-directory-symlink`.
+#[test]
+fn contents_match_gnu() {
+    check_group("contents_match_gnu", "contents");
+}
+
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. What excludes what, and short beginnings of names and words.
+#[test]
+fn words_match_gnu() {
+    check_group("words_match_gnu", "words");
+}
+
+/// CP-REPLACING AC-1. Promise class: normative compatibility vector. Random commands with two or more of these options.
+#[test]
+fn mixed_options_match_gnu() {
+    check_group("mixed_options_match_gnu", "mixed");
+}
+
 /// Promise class: durable invariant of the comparison itself. MEASURED: which access times it
 /// takes for the folder `n/ls` of `-aL d n`, whose source is `d/s`. CLAIMED: only GNU's `now`
 /// and the time of that source. Three other folders have the same modification time.
@@ -990,4 +1078,209 @@ fn each_divergence_is_as_stated() {
             .changes("made file n/q q 644 now now"),
     ];
     check_rows("each_divergence_is_as_stated", &rows);
+}
+
+/// Promise class: transition sentinel for the divergences in the tool's text that belong to
+/// the options about a file that is there. Each row says what GNU does.
+#[test]
+fn each_divergence_in_replacing_is_as_stated() {
+    let row = |args: &str| Row::new("", args);
+    let denied = "cannot open 'zero' for reading: Permission denied";
+    let no_clone = |to: &str| format!("failed to clone '{to}' from 'a': Operation not supported");
+    let full = |name: &str| format!("error writing '{name}': No space left on device");
+    let plain = "copy offload: avoided, reflink: no, sparse detection: no";
+    let destroys = "backing up 'a' might destroy source;  'a~' not copied";
+    let made_b = "made file b aaa 640 now now";
+    let old = "file e/a q 644 60.000000000 60.000000000";
+    let long = |count: usize| "n".repeat(count);
+    let rows = [
+        // GNU has removed or emptied the old file by then.
+        row("--remove-destination zero a").fails(denied),
+        row("--remove-destination -v zero a")
+            .fails(denied)
+            .prints("'zero' -> 'a'"),
+        row("-adv zero a").fails(denied).prints("'zero' -> 'a'"),
+        row("--remove-destination b a")
+            .given("fault write 28")
+            .fails(&full("a")),
+        row("--preserve=links b a")
+            .given("fault write 28")
+            .fails(&full("a")),
+        row("-f b ro").given("fault write 28").fails(&full("ro")),
+        row("--remove-destination -s a e/x")
+            .fails("e/x: can make relative symbolic links only in current directory"),
+        row("-P la b")
+            .given("fault symlink 28")
+            .fails("cannot create symbolic link 'b': No space left on device"),
+        row("-sdv b e/ha")
+            .given("same e/ha a")
+            .fails("e/ha: can make relative symbolic links only in current directory")
+            .prints("'b' -> 'e/ha'"),
+        // GNU does not print the line of the copy.
+        row("-Pv la ro_d/q")
+            .fails("cannot remove 'ro_d/q': Permission denied")
+            .prints("'la' -> 'ro_d/q'"),
+        row("-dv a ro_d/q")
+            .given("same q ro_d/q")
+            .fails("cannot remove 'ro_d/q': Permission denied")
+            .prints("'a' -> 'ro_d/q'"),
+        // GNU removes the old file in a step of its own, and says the same if that fails.
+        row("-P la b")
+            .given("fault rename 16")
+            .fails("cannot remove 'b': Device or resource busy"),
+        row("-d b a")
+            .given("fault rename 16")
+            .fails("cannot remove 'a': Device or resource busy"),
+        row("--remove-destination b a")
+            .given("fault rename 13")
+            .fails("cannot remove 'a': Permission denied"),
+        row("--reflink=always a b").fails(&no_clone("b")),
+        row("--reflink=always -f a ro").fails(&no_clone("ro")),
+        row("--reflink --remove-destination a b").fails(&no_clone("b")),
+        // GNU names the missing folder.
+        row("--reflink a no/n").fails(&no_clone("no/n")),
+        // GNU removes the link and then finds no source.
+        row("--remove-destination la la").changes("made file la aaa 640 now now"),
+        row("--remove-destination -l la la").changes("made same la a"),
+        // GNU replaces the link `a~` by the backup and then cannot read it.
+        row("-bP a~ a")
+            .given("link a~ b 60.000000000")
+            .fails(destroys),
+        // GNU cuts these names and makes a backup.
+        row(&format!("-b b {}", long(255)))
+            .given(&format!(
+                "file {} k 644 60.000000000 60.000000000",
+                long(255)
+            ))
+            .fails(&format!(
+                "cannot backup '{}': File name too long",
+                long(255)
+            )),
+        row(&format!("-S {} b a", long(255))).fails("cannot backup 'a': File name too long"),
+        // GNU fails with `File exists` for `e/a`, since it has made a folder before.
+        row("--parents d/x a e")
+            .given(old)
+            .changes("made dir e/d 700 now now")
+            .changes("made file e/d/x xx 600 now now")
+            .changes("now file e/a aaa 644 60.000000000 now"),
+        row("--parents -n d/x a e")
+            .given(old)
+            .changes("made dir e/d 700 now now")
+            .changes("made file e/d/x xx 600 now now"),
+        row("--parents -b d/x a e")
+            .given(old)
+            .changes("made dir e/d 700 now now")
+            .changes("made file e/d/x xx 600 now now")
+            .changes("made file e/a aaa 640 now now")
+            .changes("made file e/a~ q 644 60.000000000 60.000000000"),
+        row("--parents -r d/s/. e")
+            .changes("made dir e/d 700 now now")
+            .changes("made dir e/d/s 755 now now")
+            .changes("made file e/d/s/y yy 644 now now"),
+        // GNU goes there.
+        row("--parents d/../a e")
+            .fails("failed to get attributes of 'd/..': Capability denied")
+            .changes("made dir e/d 700 now now"),
+        // GNU says `failed to preserve times for`.
+        row("--parents -p d/s/y e")
+            .given("fault utimensat 1")
+            .fails("preserving times for 'e/d/s': Operation not permitted")
+            .fails("preserving times for 'e/d/s/y': Operation not permitted")
+            .changes("made dir e/d 700 now now")
+            .changes("made dir e/d/s 700 now now")
+            .changes("made file e/d/s/y yy 644 now now"),
+        // GNU copies in another way and says so.
+        row("--debug a n")
+            .prints("'a' -> 'n'")
+            .prints(plain)
+            .changes("made file n aaa 640 now now"),
+        row("--debug --sparse=always --remove-destination a b")
+            .prints("'a' -> 'b'")
+            .prints("removed 'b'")
+            .prints(plain)
+            .changes(made_b),
+        row("--debug zero n").prints("'zero' -> 'n'").fails(denied),
+        // GNU reads the pipe, and waits for a writer.
+        row("--copy-contents p n").fails("not copying special file 'p'"),
+        row("--copy-contents -r p n").fails("not copying special file 'p'"),
+        // GNU makes a pipe and a backup, or asks first.
+        row("-rb p a").fails("not copying special file 'p'"),
+        row("-ri p b")
+            .answers(
+                "y
+",
+            )
+            .fails("overwrite 'b'? cp: not copying special file 'p'"),
+        // GNU replaces a pipe that nobody may write to.
+        row("-f a p2")
+            .given("fifo p2 0 60.000000000 60.000000000")
+            .fails("not writing to special file 'p2'"),
+        // GNU removes `b` and makes no backup.
+        row("-rb d/s/. b")
+            .changes("made dir b 755 now now")
+            .changes("made file b/y yy 644 now now")
+            .changes("made file b~ bbbbb 755 91.000000002 200.000000000"),
+        // GNU removes the newer `e/ha` and makes it another name of `e/a`.
+        row("-u a ha e")
+            .given("file e/a new 644 60.000000000 500.000000000")
+            .given("file e/ha neu 644 60.000000000 500.000000000"),
+    ];
+    check_rows("each_divergence_in_replacing_is_as_stated", &rows);
+}
+
+/// CP-REPLACING AC-2. Promise class: durable invariant. A run that is killed in the middle of
+/// a copy that takes the place of a file leaves the old text, under its own name or under
+/// that of the backup.
+#[test]
+fn a_killed_run_leaves_the_old_file() {
+    // The arguments, the call at which the process ends, where the text of `a` is then, and
+    // the other names that are new.
+    let cases: [(&str, &str, &str, &[&str]); 9] = [
+        ("--remove-destination b a", "write", "a", &[".cp-*"]),
+        ("--remove-destination b a", "rename", "a", &[".cp-*"]),
+        ("--preserve=links b a", "write", "a", &[".cp-*"]),
+        ("-P la2 a", "rename", "a", &[".cp-*"]),
+        ("-lf b a", "rename", "a", &[".cp-*"]),
+        ("-b b a", "rename", "a", &[]),
+        ("-b b a", "write", "a~", &["a", "a~"]),
+        ("--backup=numbered b a", "write", "a.~1~", &["a", "a.~1~"]),
+        ("-b -P la2 a", "symlink", "a~", &["a~"]),
+    ];
+    let work = || {
+        let mut program = Some(checked_tool());
+        for (args, call, old, new) in cases {
+            let row = Row::new("", args)
+                .given("link la2 b 60.000000000")
+                .given(&format!("fault {call} 0"));
+            let place = Place::new(&row.given);
+            let before = entries(&place.inner);
+            let seen = run(&mut program, &row, &place);
+            let after = entries(&place.inner);
+            let name = |name: &Vec<u8>| {
+                let name = String::from_utf8(name.clone()).unwrap();
+                match name.strip_prefix(".cp-") {
+                    Some(letters) if letters.len() == 16 => ".cp-*".to_owned(),
+                    _ => name,
+                }
+            };
+            let of = |found: &BTreeMap<Vec<u8>, Entry>, key: &str| {
+                let entry = found.get(key.as_bytes()).map(|entry| entry.text.clone());
+                entry.unwrap_or_default()
+            };
+            assert!(seen.exit.is_err(), "{args} at {call}: {:?}", seen.exit);
+            assert_eq!(of(&after, old), b"aaa", "{args} at {call}: {old}");
+            let was = |key: &&Vec<u8>| match before.get(*key) {
+                Some(entry) => entry.file == after[*key].file,
+                None => false,
+            };
+            let fresh: Vec<String> = after.keys().filter(|key| !was(key)).map(name).collect();
+            assert_eq!(fresh, new, "{args} at {call}");
+            assert_eq!(of(&after, "b"), b"bbbbb", "{args} at {call}: the source");
+        }
+    };
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().stack_size(STACK);
+        let worker = worker.spawn_scoped(scope, work).unwrap();
+        worker.join().expect("every old text is there");
+    });
 }
