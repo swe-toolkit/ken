@@ -13,7 +13,8 @@ links that archive only after validating these inputs. It does not need the
 provider's source or checked-core package. The bound saved exports supply
 declarations and proof terms for kernel re-admission. The archive supplies
 executable code for the exports of the first table (§2). The consumer
-compiles those of the second from their re-admitted bodies. Linking
+compiles used non-type exports of the second table from their re-admitted
+bodies. Types in the second table have no code. Linking
 neither checks a theorem nor makes a native realization equivalent to
 its checked definition.
 
@@ -50,10 +51,10 @@ A companion supplies the following required fields:
 | Provider binding | `package_identity`, `core_semantic_hash` and `artifact_hash` of the provider's package. They name the library. The package itself is not supplied and the consumer does not recompute them; `core_semantic_hash` enters the native names (§3). |
 | `library_abi_profile_id` | Identity of the selected library calling convention and import profile |
 | First export table | Exports linked from the library: stable symbol, admitted shape, derived native name, `saved_export_digest`, and fixity |
-| Second export table | Exports compiled in the consuming program: stable symbol, `saved_export_digest`, and fixity; no shape or native name |
+| Second export table | Exports compiled in the consuming program and exports that are types: stable symbol, `saved_export_digest`, and fixity; no shape or native name |
 | Type table | Public names of reached data types, constructors, and non-class type definitions, bound to their saved symbols (§2.3) |
 | Field table | Ordered field names for reached records, including private records, keyed by saved symbol (§2.3) |
-| Declaration table | Own and carried effect rows and charged positions for exports and declarations reached from their types (§§2.2, 2.3) |
+| Declaration table | Effect and other declaration metadata, keyed by saved symbol and kind (§§2.2, 2.3) |
 | `native_archive_digest` | Exact native archive identity, not an object-only, extracted-content, or executable identity |
 | `runtime_support_abi_identity` | Identity covering activation services, `NativeIntV1` and its arena, boundary value forms and borrowed layouts, erasure, and native constructor and field numbering (§§3.2, 4, 5) |
 | `target_abi_identity` | The bound target's 32-byte `TARGET_ABI_MANIFEST_HASH` value |
@@ -149,7 +150,8 @@ For `companion_hash`, concatenate these fields in order:
     but their canonical bytes participate in the envelope digest.
 
 A declaration entry has the key (saved symbol, kind). The recognized
-kinds are `effects` and `module`. The content of `effects`, in order, is:
+kinds, in UTF-8 order for a given symbol, are `effects`, `module`, and
+`requires`. The content of `effects`, in order, is:
 
 1. The declaration's own effect row: a `u64be` label count, then `enc` of
    each label in strictly ascending UTF-8 byte order.
@@ -160,16 +162,19 @@ kinds are `effects` and `module`. The content of `effects`, in order, is:
    that argument's row and `0` does not.
 
 The content of `module` is `enc(path)`, where `path` is the full dotted
-import path of the declaring file module (§2.3). The companion version
-remains 6: the table can gain kinds without changing its version. A
-reader that does not recognize `module` refuses it at §6 step 1, as it
-does any unknown kind. Invalid encoding or octets left over in the
-content of either kind are also step-1 refusals.
+import path of the declaring file module (§2.3).
 
-The producer refuses any row it must record that contains a row variable.
-An `effects` entry is mandatory for each declaration in its population
-in §2.3, even with two empty rows. The `module` population is separate.
-Absence of an entry does not supply metadata of that kind.
+The content of `requires` is `u64be(parameters)` followed by
+`u64be(premises)`. The former counts the arguments written at the call,
+including any ordinary proof argument; the latter counts the proof
+arguments inserted after them for source `requires` clauses. Zero premises is
+invalid content. When there are no premises, omit the entry (§2.3).
+
+Refuse an unknown kind, invalid encoding, or octets left over in a content
+at §6 step 1. The producer refuses any row it must record that contains a
+row variable. An `effects` entry is mandatory for each declaration in its
+population in §2.3, even with two empty rows. Adding `requires` changes
+neither the companion version nor the encoding of any other kind.
 
 Each export symbol and each export public name occurs at most once across
 both export tables. Duplicate keys or symbols in the other collections
@@ -184,11 +189,12 @@ and perform the independent checks in §6.
 
 For the type, field, and declaration tables, start from every constant and
 family in the declared checked types of the exports in both export tables,
-before unfolding those types for shape admission. Follow 46 §1.3's Reach rule
-from those roots, not from the export's body. A reference inside an index
-can contribute a root. Producer and consumer use the same reach rule.
-This does not change the reach from families in the type-shape digest
-(§3.1).
+before unfolding those types for shape admission. Include each export
+that is itself a type as an additional root. Follow 46 §1.3's Reach rule
+from those roots, not from the bodies of exports that are not types.
+A reference inside an index can contribute a root. Producer and consumer
+use the same reach rule. This does not change the reach from families in
+the type-shape digest (§3.1).
 
 The type table lists the reached non-prelude data types, constructors of
 reached data types, and type definitions that the library module exposes
@@ -205,6 +211,17 @@ come from the re-admitted declaration, not from a second description in
 the companion.
 A private type can still cross the boundary without a public name.
 
+For an export that is itself a type, the second export table binds a
+saved export rooted at that type, including an inductive root where
+applicable (46 §1.3). Its public name and any exported constructor names
+are supplied by the type table under the same rules as for other reached
+types. The consumer installs the type only through that table, not as a
+second export binding; its constructors, record fields, and effects are
+available under the ordinary rules for reached types. An import from a
+library brings in the name of a `pub prop`, but not its introductions.
+For an exported proposition `Proof` in `P`, the producer notes:
+“a program that imports P cannot use Proof.intro”.
+
 The type table also lists each public name the library module exposes
 whose saved symbol belongs to the prelude, including types, constructors,
 and functions. These names need not be reached or requested as exports.
@@ -215,6 +232,9 @@ own. If the request names a passed-on prelude binding such as `readAt` in
 request and notes that every program already has the prelude binding.
 A function passed on from another catalog module is still refused as an
 export; the program imports it from that module.
+A type passed on from another catalog module is not an export in the
+second table; a program can import it from its declaring module. The
+ordinary type-table rules still apply when such a type is reached.
 
 The producer reports every public type name it leaves out, including an
 unreached public data type or a class. It writes one line per omitted
@@ -232,22 +252,30 @@ No layout or checked field type is supplied by this table; the field
 types come from the re-admitted record body.
 
 The declaration table has one `effects` entry for each export in either
-export table and each non-prelude declaration reached from their types
-under the rule above. This includes private declarations, whether or not
-they also have a type- or field-table entry. A declaration that qualifies
-by both routes still has one entry. Producer and consumer derive this same
-set before checking the entries (§6 step 4).
+export table and each non-prelude declaration in the type reach above.
+This includes private declarations, whether or not they also have a type-
+or field-table entry. A declaration that qualifies by both routes still
+has one entry. Producer and consumer derive this same set before checking
+the entries (§6 step 4).
+
+The producer writes a `requires` entry for each declaration in the
+`effects` population that has a source `requires`, including a type
+definition with a premise. The consumer takes an absent entry to mean no
+premise-insertion metadata for that identity. It does not remove any
+proof argument from the checked type.
 
 The producer writes a `module` entry for each non-prelude declaration
 reached under the same type-reach rule that a file module declares. The
 path names the declaring module, not a module that merely imports it.
 Generated support families follow their host family's module. An export
-has such an entry only if an export type reaches it as well. This also
-applies to the library's own declarations if the library is itself built
-from a catalog module. An inline module is not a file module; the shape
-of its saved symbol is not evidence of file-module origin.
+has such an entry only if it is in the type reach, including the case
+where it is itself a type and thus a root. This also applies to the
+library's own declarations if the library is built from a catalog module.
+An inline module is not a file module; the shape of its saved symbol is
+not evidence of file-module origin.
 
-The consumer publishes the type table's names as for a source import.
+The consumer publishes the type table's names as for a source import,
+subject to the restriction on proposition introductions above.
 It registers each export's own and carried rows under both the imported
 name and checked identity. For reached declarations it registers carried
 rows and charged positions by checked identity, and also under any public
@@ -378,13 +406,13 @@ The callable value forms of §4 and the heap layout are unchanged.
 
 ### 4.1 Admitted types
 
-An export of either table is public and closed. For the first export
-table, it must be a function with at least one argument and the checked
-shape described below. A stated row alone does not change this shape or
-put host dispatch in the archive. It has no type parameters or proof
-arguments, even if erasure would remove them. An argument or result type
-may refer to an earlier argument only as an index or value parameter of a
-data family, as in `Vec Int n`.
+An export of either table is public, closed, and declared in the library
+source. For the first export table, it must be a function with at least
+one argument and the checked shape described below. A stated row alone
+does not change this shape or put host dispatch in the archive. It has no
+type parameters or proof arguments, even if erasure would remove them.
+An argument or result type may refer to an earlier argument only as an
+index or value parameter of a data family, as in `Vec Int n`.
 The admitted checked shape must also match the erased callable. Consumers
 refuse any other shape in the first table at §6 step 4, in the unsupported
 lane of 48 §9, not as unavailable evidence.
@@ -411,27 +439,33 @@ Check each family once, including families reached through recursive
 fields. A field that would carry a function or a type as a runtime value
 refuses the family.
 
-An export whose type this table does not admit has no native name. The
-companion lists it in the second table, and a program that uses it
-compiles its checked body from the saved export. No value of it crosses
-the boundary. The producer first applies the following refusals, in
-order, to the requested export:
+An eligible export that is itself a type or whose checked type does not
+meet the first-table rules has no native name. List it in the second
+export table. Compile a used non-type export from its saved checked body;
+for a type, only the checked declaration and its bindings are needed.
+No value crosses by a call to a second-table export. The producer first
+applies the following refusals, in order, to the requested export:
 
 | Condition | Refusal reason for the named export |
 |---|---|
-| It has no body, or has level parameters | “it has no body”; “it is polymorphic”, respectively |
-| It has a `requires` clause | “it has a `requires` clause” |
-| Its result is a type | “its result is a type”; names for types come through §2.3 |
-| One of its argument types or its result is or holds a class | “argument N is or holds a class” or “its result is or holds a class” |
+| It has neither a transparent body nor an inductive declaration, or it has level parameters | “it has no body”; “it is polymorphic”, respectively |
+| It is a class | “it is a class” |
+| It is a type that holds a class | “it holds a class” |
+| For an export that is not a type, an argument type or the result is or holds a class | “argument N is or holds a class” or “its result is or holds a class” |
 
-The `requires` check uses the declaration's precondition metadata: a saved
-export cannot tell the consumer which premises a source call inserts as
-proof obligations. An ordinary explicit proof argument is not such a
-clause. For the class check, start at the heads in each argument and
+For the class check, start at the exported type's own head if the
+export is a type. Otherwise start at the heads in each argument and
 result type. Follow their references through types, including definitions
 of types and constructor field types. Do not follow the body of a
 function mentioned by a type. A class used only in the export's body is
 not a refusal on this ground.
+
+A saved export holds the checked type, not the distinction between
+ordinary proof arguments and those supplied for `requires`. The
+producer records the two counts from its precondition metadata (§2.2)
+and checks them against the checked type by §6 step 4. A premise is a
+proof argument, so an export with one goes in the second export table;
+this adds no first-table callable shape.
 
 Before writing the companion, the producer checks the stated own row of
 each export by the rule in §6 step 4. If the body reaches an effect not
@@ -441,13 +475,16 @@ refuse a source-pure export such as `big`, which reads only a pure field
 of an instance that also contains a `Console` action: the body walk visits
 the dictionary and reaches that action.
 
-Subject to these checks, the second table admits constants, theorems,
-ordinary proof arguments, and arguments that are functions on types or
-into propositions. Type-level arguments are erased as in a build from
-source. An export may have an own row or a row inside its type; the
+Subject to these checks, the second table admits data types and transparent
+definitions whose checked type ends in a sort (including records and
+parameterized types or propositions). It also admits constants, theorems,
+ordinary or premise proof arguments, and arguments that are functions on
+types or into propositions. Type-level arguments are erased as in a build
+from source. An export may have an own row or a row inside its type; the
 ordinary effect checks still apply, with the metadata restored as in §2.3.
-For each export placed in the second table, the producer writes one line
-to standard error giving the reason its shape is not admitted there.
+For a non-type export in the second table, the producer gives the reason
+it is not linked from the archive and notes that a program using it
+compiles it. It does not give that compilation note for a type.
 
 ### 4.2 Erasure at the seam
 
@@ -573,10 +610,10 @@ A format check at step 1 can encode any well-formed declared shape; it
 must not decide whether a type spelling or arity is admitted. That decision
 belongs to step 4. Name derivation applies only to an admitted shape.
 
-The consumer gives each export in either table the fixity of its entry,
-as an import from source does (33 §6). No step recomputes it: a saved
-export holds checked terms and these have no fixity. It is the provider's
-declaration, bound by `companion_hash` and the pin.
+Both export tables encode fixity. The consumer gives each non-type export
+the fixity of its entry, as an import from source does (33 §6). No step
+recomputes it: a saved export holds checked terms and these have no fixity.
+It is the provider's declaration, bound by `companion_hash` and the pin.
 
 At step 3, the expected root of the saved export is the export entry's
 `decl` symbol with its package component replaced by `source`. Check that
@@ -603,18 +640,19 @@ local identities. Check groups in dependency order so a differing
 reached declaration is reported by its own name. Reuse does not bypass
 the saved-export digest, closure, or assumption checks.
 
-At step 4, for each entry in the second export table, require a transparent
-re-admitted declaration with no level parameters, a result that is not a
-type, and a checked type that the first-table rules of §4.1 do not admit.
-A failure is an unsupported export shape. In particular, an export with
-an admitted first-table type cannot move to the second table. The
-checks for classes and `requires` are producer-side: the reader cannot
-reconstruct that metadata from the saved export. The pin binds the companion
-that states the partition.
+At step 4, require each second-table export to re-admit as a transparent
+or inductive declaration with no level parameters. If it is not a type,
+it must be transparent and its checked type must not meet the first-table
+rules of §4.1. An export with an admitted first-table shape cannot move
+to the second table. Failure is an unsupported export shape. Class
+exclusion remains a producer check, bound by the pin: the consumer
+cannot recover class registration from the saved exports.
 
 Also at step 4, each public name in the type table must occur once and
-differ from every public export name in either export table. Its symbol
-must identify a checked non-prelude data type, constructor of a reached
+differ from every non-type export's public name. Each type export must
+have a type-table entry binding its own public name to its own saved
+symbol. Refuse a missing or different binding. A type-table symbol must
+identify a checked non-prelude data type, constructor of a reached
 data type, or transparent type definition reached under §2.3, or identify
 one of the consumer's own prelude declarations under that declaration's
 prelude symbol. Refuse a prelude symbol the consumer does not have or
@@ -636,7 +674,7 @@ missing and an extra entry. Check the contents against the re-admitted
 terms as follows:
 
 - An export's stated own row must contain every effect reached by its body.
-  Start at the body of each export in both tables. Follow references to
+  Start at each export's body, if it has one. Follow references to
   constants through their bodies, visiting each at most once per walk. Skip
   types and proofs, including theorems. At a prelude declaration with an
   effect row, take the row from the consumer's own prelude and stop that
@@ -660,6 +698,25 @@ need not be found by the body walk. The trust report puts one line per
 library under **Unavailable** (§7.3): “effects that its types carry: as the
 companion states”.
 
+Also at step 4, refuse a `requires` entry outside the `effects`
+population. For each pair of counts, start at the declaration's checked
+type in an empty local context. Traverse `parameters` binders and then
+`premises` binders, without adding the two counts from the file. For each
+binder, take the weak-head form of the current type in the current
+context. If it is not a dependent function type, refuse: “its type takes
+fewer arguments”. During the premise segment, require each domain to
+classify in `Ω` using that context; refuse a non-proof domain, naming its
+one-based argument position (“argument N is not a proof”), or a failed
+classification. Extend the context with the domain and continue at the
+codomain after each binder. An ordinary argument may itself be a proof.
+The producer uses the same check before writing the companion.
+
+This check does not reconstruct the original counts. Omitting a pair
+causes no refusal at admission; supplying a different pair can pass if
+all its designated domains are proofs. Such a pair can change the open
+obligations or give `K0004`, but cannot remove a checked proof argument
+or fill a value argument with a proof obligation.
+
 Also at step 4, each `module` entry must name a declaration in the
 non-prelude type reach of §2.3. The path's components must be a proper
 prefix of the saved symbol's components after its package component.
@@ -669,11 +726,15 @@ ordered record field names and stated effects (own row, carried row, and
 charged positions) against the record and effect metadata already known
 for its identity. The checked declaration octets do not contain that
 metadata. An absent field-table entry does not agree with known record
-field names.
+field names. When both the existing declaration and the incoming library
+state `requires` counts for that identity, refuse differing counts at
+step 4. For a declaration taken from a source module, use that module's
+premise information.
 
 A disagreement in the reused checked declaration at step 3, or in its
-field names or effects at step 4, names the export and differing
-qualified declaration and says where the existing declaration came from.
+field names, effects, or premise counts at step 4, names the export and
+differing qualified declaration and says where the existing declaration
+came from.
 For example: “good: the library was built with another
 Data.Sums.Validation.Validation than this program has”. If the existing
 declaration came from library `A`, say “than the library A has” instead.
@@ -696,10 +757,20 @@ name to cross-check it against.
 
 Keep admission provisional until all checks and applicable provenance
 and policy checks under 63 §3 succeed. The link uses the same archive
-bytes checked at step 5. Compile a used second-table export from its
-re-admitted checked body, preserving the declaration identities in its
-closure. A call from that body to a first-table export still uses the
-linked adapter; the program does not lower the first-table export's body.
+bytes checked at step 5. Install only the non-type exports as export
+bindings; the type bindings come from the type table (§2.3). Install
+admitted premise counts by checked declaration identity, not by import
+spelling, preserving the premise information of declarations taken from
+source modules as described above. At a call with the recorded number of
+written arguments, use the same proof insertion as for a source
+declaration: take each proof from scope or report its open obligation.
+As in a build from source, an open obligation is reported and does not
+itself refuse the build.
+
+Compile a used non-type second-table export from its re-admitted checked
+body, preserving the declaration identities in its closure. A call from
+that body to a first-table export still uses the linked adapter; the
+program does not lower the first-table export's body.
 
 ## 7. Acceptance observations
 
@@ -787,8 +858,27 @@ The `wide` control states a strict superset of the effects it reaches and
 is admitted. The source-pure `big` of §4.1 is refused by the producer: its
 body reaches `Console` although its own row does not state it.
 
+For the following rows, keep the saved exports and archive fixed and pin
+the changed companion by its recomputed `companion_hash`. Use an export
+`small` with two integer arguments and one source premise, and another
+export with one value argument, one ordinary proof argument, and one
+source premise, in that order. In the wrong-binding fixture, use a
+`Shape` that has no other type-table binding, for example a private type
+reached from `Num`, so that only the required binding is at issue.
+
+| Difference from the corresponding valid fixture | Required result |
+|---|---|
+| Change `small`'s `requires` counts to `(1, 1)` | Step 4: argument 2 is not a proof |
+| Change `small`'s counts to `(3, 1)` | Step 4: its type takes fewer arguments |
+| Change `small`'s counts to `(2, 0)` | Step 1: invalid companion/profile |
+| Add a `requires` entry for a symbol outside the `effects` population | Step 4: extra declaration entry |
+| Omit `small`'s `requires` entry | Library admitted; the call with two arguments and no proof gives `K0004` |
+| Replace `(2, 1)` by `(1, 2)` for the export with an ordinary proof argument | Library admitted; a call with only the value argument and no proof in scope reports two open obligations |
+| Remove the type-table entry for exported `Shape` | Step 4: missing type binding |
+| Bind the exported name `Num` to `Shape`'s symbol in the type table | Step 4: wrong saved symbol for the type binding |
+
 A resolvable native symbol is not an acceptance criterion. A conforming
-consumer reports the refusal before invoking the linker.
+consumer reports admission refusals before invoking the linker.
 
 ### 7.3 AC-3: Exact trust lanes
 
@@ -804,11 +894,32 @@ validation campaign.
 | Unavailable | Lowering pass certificates, Ken-checked validators, runtime-IR to Cranelift translation validation of the library object, native reproducibility checks, and whole-compiler proof |
 
 The trust report gives one line per export: “linked from the library” for
-the first table and “compiled here from its checked body” for the second.
-Only the former belongs to the tested native behavior lane. The archive
+the first table, “compiled here from its checked body” for a non-type
+export of the second, and “a type, it has no code” for a type export.
+Only the first belongs to the tested native behavior lane. The archive
 digest checks the supplied bytes; the consumer does not rebuild and
 compare the archive. No native byte, digest, test observation, or
 monitor result enters `Σ` or upgrades a claim to `proved`.
+
+**Premise insertion.** Compare a build from source with a build against
+the library alone. Require the same names and source locations for open
+obligations, none more and none fewer; `g…` numbers
+inside the statements may differ. When the proof is in scope there is no
+open-obligation line in either build. Include a call in a matching branch,
+a call with two premises, one with an ordinary proof argument and a
+premise, and a constant with a premise. Dropping the counts would make
+these calls use the ordinary application rule and fail with `K0004`.
+
+**Standalone types.** A library exporting only types has no archive
+member. Use an alias `Num`, a `Shape` with separately exported
+constructors, a record `Point` with a field read by name, and parameterized
+types `Tree` and `Row`. The consumer can name and use them as from
+source. Also check `Shape` exported beside linked `area : Shape → Int`,
+making the value in the consumer, and a type `Shut` whose unexported
+constructor is not importable.
+With file-module sharing (§2.3), check that all 47 bindings of
+`Capability.System.IO` can be requested, including passed-on prelude
+bindings under the rules for those names.
 
 ### 7.4 Text and data across separately compiled objects
 
