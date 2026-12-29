@@ -568,12 +568,12 @@ fn a_large_function_that_takes_a_float_is_written_out() {
 
 /// `links` functions that hand `m` down, and `top`, which turns the last answer
 /// into a number. Each link is one line where `m` is known, and three times the
-/// one below it where it is not. Its answer for `Fast` is `n + links`, and 0 for
-/// `Slow`.
+/// one below it where it is not. Its answer for `Fast` is `n + links + 1`, and 0
+/// for `Slow`.
 fn chain(links: usize) -> String {
     let mut functions = "\
 data Mode = Fast | Slow
-fn c0 (m : Mode) (n : Int) : Option Int = match m { Fast ↦ Some Int n; Slow ↦ None Int }
+fn c0 (m : Mode) (n : Int) : Option Int = match m { Fast ↦ Some Int (add_int n (1 : Int)); Slow ↦ None Int }
 "
     .to_string();
     for link in 1..=links {
@@ -597,16 +597,16 @@ fn c0 (m : Mode) (n : Int) : Option Int = match m { Fast ↦ Some Int n; Slow �
 fn a_short_chain_that_hands_a_constant_down_is_kept() {
     let program = Program::new(exits(&chain(2), "top Fast n"));
     assert!(program.declares("top"));
-    program.ends(&[("ab", Exit("", "", 4)), ("abcd", Exit("", "", 6))]);
+    program.ends(&[("ab", Exit("", "", 5)), ("abcd", Exit("", "", 7))]);
 }
 
-/// `top` has 652 nodes here, more than its source accounts for, and its only call
-/// gives it a constant.
+/// `top` has 608 nodes here, with each name counted once. That is more than its
+/// source accounts for, and its only call gives it a constant.
 #[test]
 fn a_chain_that_grows_past_its_source_is_written_out() {
     let program = Program::new(exits(&chain(3), "top Fast n"));
     assert!(!program.declares("top"));
-    program.ends(&[("ab", Exit("", "", 5)), ("abcd", Exit("", "", 7))]);
+    program.ends(&[("ab", Exit("", "", 6)), ("abcd", Exit("", "", 8))]);
 }
 
 /// With `m` unknown, `top` more than triples with each link, so the measurement has
@@ -617,7 +617,7 @@ fn a_long_chain_builds() {
     // Only now: this prepares the program in the test's own process, which has
     // no limit.
     assert!(!program.declares("top"));
-    program.ends(&[("ab", Exit("", "", 22)), ("abcd", Exit("", "", 24))]);
+    program.ends(&[("ab", Exit("", "", 23)), ("abcd", Exit("", "", 25))]);
 }
 
 /// The other constant takes the arm with two calls in every link.
@@ -639,7 +639,7 @@ fn mode (n : Int) : Mode = match leq_int n (3 : Int) { True ↦ Fast; False ↦ 
         "add_int (add_int (top Fast n) (top (mode n) n)) (7 : Int)",
     ));
     assert!(program.declares("top"));
-    program.ends(&[("ab", Exit("", "", 17)), ("abcd", Exit("", "", 14))]);
+    program.ends(&[("ab", Exit("", "", 19)), ("abcd", Exit("", "", 15))]);
 }
 
 /// Its source accounts for its 767 nodes. Each call gives it a constant, so that
