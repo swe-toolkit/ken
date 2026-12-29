@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LS-COLUMNS
 title: "ls prints columns and colours, and does what GNU does on a terminal"
-status: ready
+status: active
 owner: ergo
 size: M
 tier: T2
@@ -55,8 +55,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   and 40 names at widths 1, 20, 40 and 80, and together with `-i`, `-s`, `-F` and
   `-Q`. The terminal rows run on a pseudo-terminal made by the test. No row runs or
   relies on a system tool.
-- **AC-2.** The number of columns is the largest that fits. A law states it for `-C`:
-  the lines are not wider than the width, and one column more would be.
+- **AC-2.** The number of columns is GNU's. A number is allowed if it is at most a
+  third of the width, rounded up, and either every column counts 3 or the counted sum
+  is less than the width; every column counts at least 3. A law states it for `-C`:
+  the number chosen is allowed or is 1, and no greater one is allowed
+  (`evt_75p5hkrt21qf3`).
 - **AC-3.** 1,100 names in `-C` take less than twice the processor time of the same
   names with `-1`, under `ken run`.
 - **AC-4.** The page of part 1 no longer refuses an option of GNU `ls`.

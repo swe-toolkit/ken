@@ -6,8 +6,8 @@ owner: runtime
 size: M
 tier: T1
 gate: architect
-depends_on: [LANG-NATIVE-LIBRARY-GENERIC-AND-HIGHER-ORDER-EXPORTS]
-blocks: [LANG-NATIVE-LIBRARY-SHARES-CATALOG-TYPES, RT-NATIVE-LIBRARY-LINKED-HOST-CODE]
+depends_on: [LANG-EFFECT-ROW-OF-AN-IMPORTED-MUTUAL-PROC, LANG-NATIVE-LIBRARY-GENERIC-AND-HIGHER-ORDER-EXPORTS]
+blocks: [LANG-NATIVE-LIBRARY-CLASSES, LANG-NATIVE-LIBRARY-REQUIRES-AND-TYPES-ALONE, RT-NATIVE-LIBRARY-LINKED-HOST-CODE]
 github: null
 origin: "Operator 2026-12-29: 'yes, do input/output in libraries next.' Refusals measured the same day by the Steward. L1."
 ---
