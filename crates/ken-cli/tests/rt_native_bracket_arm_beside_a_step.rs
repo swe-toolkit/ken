@@ -41,6 +41,13 @@ const PROFILE: &str = include_str!("fixtures/rt_native_result_join_phase/profile
 const PIPE_CLOSE: &str =
     include_str!("fixtures/rt_native_bracket_arm_beside_a_step/pipe_close_beside_a_buffer.ken");
 
+/// The stack `ken` gives its own thread for the same work
+/// (`CLI_ELABORATION_STACK_BYTES` in ken-cli's main.rs), so that a row does not
+/// depend on the harness's default. MEASURED in an unoptimized build: the row with
+/// the pipe, the largest, uses 2,996 KiB, so 253 MiB are left for other programs,
+/// builds and toolchains. The harness gives a test 2 MiB.
+const STACK: usize = 256 * 1024 * 1024;
+
 /// A program exits with 7 if its body passed, 8 if it failed.
 const PASSED: i32 = 7;
 const FAILED: i32 = 8;
@@ -370,9 +377,21 @@ fn a_choice_after_a_stored_step_stays_data() {
     assert_same(&in_a_buffer("", &body), expected);
 }
 
-/// Both lanes perform `expected`, with equal requests and answers.
-#[track_caller]
+/// Both lanes perform `expected`, with equal requests and answers. The program is
+/// compiled and interpreted in this process, on a thread with the stated stack.
 fn assert_effects(name: &str, source: &str, operands: &[&str], expected: &[HostOpV1]) {
+    std::thread::scope(|scope| {
+        let compared = std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn_scoped(scope, || compare_effects(name, source, operands, expected))
+            .unwrap();
+        if let Err(panic) = compared.join() {
+            std::panic::resume_unwind(panic);
+        }
+    });
+}
+
+fn compare_effects(name: &str, source: &str, operands: &[&str], expected: &[HostOpV1]) {
     let folder = tempfile::tempdir().unwrap();
     let roots = [std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
     // As in `PROFILE`: the starter has no room for the run of a child process.
