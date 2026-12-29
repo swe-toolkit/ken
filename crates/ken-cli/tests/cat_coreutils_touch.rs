@@ -890,6 +890,10 @@ fn each_divergence_is_as_stated() {
         row("-r out f")
             .given("link out ../else/f")
             .fails("failed to get attributes of 'out': Capability denied"),
+        // GNU says `setting times of 's'` here. `f` is a file.
+        row("s")
+            .given("link s f/")
+            .fails("cannot touch 's': Not a directory"),
         // The two texts are the tool's own. `--help` is in `ken_run_gives_the_same`.
         row("--version").prints("touch (Ken examples)"),
         row("--vers f").prints("touch (Ken examples)"),
@@ -954,7 +958,7 @@ fn a_stamp_without_a_year_is_of_this_year() {
             .find(|year| days_before(year + 1) * 86_400 > now)
             .unwrap()
     };
-    // The year may end while the test runs. Then the second try is in the new one.
+    // The year may end while the rows run. Then the second try is in the new one.
     for last in [false, true] {
         let year = this_year();
         let at = |second: i64| days_before(year) * 86_400 + second;
@@ -963,8 +967,12 @@ fn a_stamp_without_a_year_is_of_this_year() {
             Row::new("", "-t 01010000 f").sets("f", both(at(0))),
             Row::new("", "-t 01312359.60 f").sets("f", both(at(31 * 86_400))),
         ];
-        if this_year() == year || last {
-            return check_rows("a_stamp_without_a_year_is_of_this_year", &rows);
+        let run = || check_rows("a_stamp_without_a_year_is_of_this_year", &rows);
+        match std::panic::catch_unwind(run) {
+            Ok(()) => return,
+            // A failure counts only if the year is still the one of the rows.
+            Err(failure) if last || this_year() == year => std::panic::resume_unwind(failure),
+            Err(_) => {}
         }
     }
 }
