@@ -3962,8 +3962,8 @@ or postulate.
 
 ### 1.17 Host system facts
 
-`Capability.System.Host` provides three independent operations for reading
-facts about the host system and the calling process:
+`Capability.System.Host` provides eight independent operations for reading
+facts about the host system, the calling process and the account database:
 
 ```text
 proc system_names (a : Auth)
@@ -3972,18 +3972,30 @@ proc system_processors (a : Auth)
   : HostIO a (Result IOError SystemProcessors) visits [System]
 proc process_identity (a : Auth)
   : HostIO a (Result IOError ProcessIdentity) visits [System]
+proc user_by_number (a : Auth) (number : Int)
+  : HostIO a (Result IOError (Option UserAccount)) visits [System]
+proc user_by_name (a : Auth) (name : Bytes)
+  : HostIO a (Result IOError (Option UserAccount)) visits [System]
+proc group_by_number (a : Auth) (number : Int)
+  : HostIO a (Result IOError (Option GroupAccount)) visits [System]
+proc group_by_name (a : Auth) (name : Bytes)
+  : HostIO a (Result IOError (Option GroupAccount)) visits [System]
+proc user_groups (a : Auth) (name : Bytes)
+  : HostIO a (Result IOError (Option (List Int))) visits [System]
 ```
 
-Each successful answer has one scoped constructor. The table lists the
-fields in constructor order, including their types.
+Each of the five response types below has one scoped constructor. The
+table lists the fields in constructor order, including their types.
 
 | Answer constructor | Fields, in order |
 |---|---|
 | `SystemNames.MkSystemNames` | System name, node name, release, version, machine; five `Bytes` fields. |
 | `SystemProcessors.MkSystemProcessors` | Processors the calling thread may run on, then processors configured on the system; two `Int` counts. |
 | `ProcessIdentity.MkProcessIdentity` | Real user ID, effective user ID, real group ID, effective group ID (four `Int` values), then supplementary group IDs (`List Int`) in the order supplied by the system. |
+| `UserAccount.MkUserAccount` | Name (`Bytes`), user ID, ID of the user's own group (two `Int` values). |
+| `GroupAccount.MkGroupAccount` | Name (`Bytes`), group ID (`Int`). |
 
-The three types are checked floor families; source names their constructors
+The five types are checked floor families; source names their constructors
 only through the qualified paths above. The catalog module has one reader
 per field with a checked law that the reader returns that field.
 
@@ -3996,16 +4008,50 @@ numeric IDs, not names resolved from them; saved user and group IDs are
 not part of the answer.
 
 Each call reads its own fact anew. Neither lane keeps answers across calls
-or substitutes values collected at admission. A system call failure gives
-`Err` with the system's error mapped to `IOError`; it never gives a partial
-answer or a fabricated value in `Ok`. These operations take no path or
-resource and return neither `FileError` nor `ResourceError`.
+or substitutes values collected at admission. For the three system and
+process readings above, a system call failure gives `Err` with the
+system's error mapped to `IOError`; it never gives a partial answer or a
+fabricated value in `Ok`. These operations take no path or resource and
+return neither `FileError` nor `ResourceError`.
 
-The `System` family is ambient (§36 §2.5). Its host operations are
-`SystemNames` (`0x0A01`), `SystemProcessors` (`0x0A02`) and `SystemIdentity`
-(`0x0A03`), in that order. Their constructors are appended to `FSOp` but
-carry no `Cap` argument; the `System` label uses that existing carrier
-without extending `AmbientOp` or granting filesystem authority. The label
+The five account look-ups ask the system's account database (ADR 0020).
+`Ok None` says that the database has no such account. A number outside 0
+to 2^32 − 1 and a name with a zero octet belong to no account and give
+`Ok None` without a look-up. If several accounts share a number or a name,
+the database decides which one answers. A record may carry another
+spelling of the name than the one asked. Names are octets and are not
+decoded.
+
+`user_groups` gives the IDs of all groups of the user with that name,
+the user's own group among them, in the order of the system. An ID can
+appear twice. The host checks that the group database can be read before
+it asks for the list. If one of several configured sources fails later,
+the list can lack what only that source knows. `Ok None` says that there
+is no such user.
+
+A failed look-up gives `Err` with the system's error, so
+`Err IOError.NotFound` means that the database itself is missing, not the
+account. A user record over 1 MiB, a group record over 16 MiB, or more than
+65,536 groups gives `Err (IOError.Other 34)`. A record that the host cannot
+trust gives `Err IOError.Unsupported`. A system whose configuration names
+only sources that it does not have can answer as if no account existed;
+the host cannot tell the two apart.
+
+The system's configuration decides who answers. That can be a server,
+which then learns the name or number asked for, and a look-up has no time
+limit. The host keeps no answer between calls. No answer grants or selects
+authority.
+
+The `System` family is ambient (§36 §2.5). Its first three host operations
+are `SystemNames` (`0x0A01`), `SystemProcessors` (`0x0A02`) and
+`SystemIdentity` (`0x0A03`), in that order. The account host operations are
+`SystemUser` (`0x0A04`), `SystemGroup` (`0x0A05`) and `SystemUserGroups`
+(`0x0A06`), after `SystemIdentity`. The first two carry whether they ask
+by name, then a number and a name, of which the unused one is `0` or empty.
+
+Their constructors are appended to `FSOp` but carry no `Cap` argument;
+the `System` label uses that existing carrier without extending
+`AmbientOp` or granting filesystem authority. The label
 shows that a program asks for a system fact, not what the program does with
 the answer. Neither the operation nor its reply grants a capability.
 
