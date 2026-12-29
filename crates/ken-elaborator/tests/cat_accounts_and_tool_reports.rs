@@ -57,8 +57,10 @@ fn the_shared_packages_add_no_trust() {
 /// MEASURED: a client that states the laws for all their arguments, with public names only.
 /// CLAIMED: no group is lost or added on the way from the system to the pieces of a line; a
 /// user is missing only if the system said so; `--` makes operands of all that follows; and
-/// a message or a lost line gives exit code 1, whatever is written later. THE GAP: that `--`
-/// has the shape `TwoDashes`, and that the tools use these functions, is shown by their rows.
+/// a report that is passed on gives exit code 1 after a message or a lost line, whatever is
+/// written later. THE GAP: a tool that goes on with `no_report` instead of the report it got
+/// loses the failure, and no law prevents that. That `--` has the shape `TwoDashes`, and that
+/// the tools use these functions, is shown by their rows.
 #[test]
 fn a_client_gets_the_laws() {
     let mut env = ElabEnv::new().expect("prelude");

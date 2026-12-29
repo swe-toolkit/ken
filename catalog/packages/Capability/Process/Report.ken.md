@@ -1,8 +1,8 @@
 # The messages and the exit code of a tool
 
 `Capability.Process.Report` is for a tool that goes on after a failure. It
-writes output and messages, keeps what has failed so far, and gives the exit
-code at the end.
+writes output and messages, and gives a record of what has failed so far. The
+tool passes the record on, and at the end it gives the exit code.
 
 ## Contents
 
