@@ -7,7 +7,7 @@ size: M
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-CP-LINKS-AND-ATTRIBUTES]
-blocks: []
+blocks: [APP-COREUTILS-CP-PIPE-AND-PASSED-DIRECTORIES]
 github: null
 origin: "Operator 2026-12-18 and 2026-12-22: one landed tool brought to feature parity with the original. Steward measured GNU cp 9.7 here, 2026-12-29. Steward-framed 2026-12-29."
 ---

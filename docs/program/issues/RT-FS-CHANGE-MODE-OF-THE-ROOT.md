@@ -1,7 +1,7 @@
 ---
 id: RT-FS-CHANGE-MODE-OF-THE-ROOT
 title: "A Ken program may set the times of its working directory and may not set its mode: cp -a d/. . and chmod 755 . fail"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T2

@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-READLINK-LINK-TEXT]
-blocks: [RT-NATIVE-CODE-AFTER-BRANCH-COPIED]
+blocks: [RT-NATIVE-BUILDS-LOST-AFTER-A-PERFORMED-CHOICE, RT-NATIVE-CODE-AFTER-BRANCH-COPIED]
 github: null
 origin: "verify-implementer evt_54rvqkszwqr7c (section 4) and Architect evt_ewnczat3v5z3 (section 4), from the AC-0 of RT-NATIVE-READLINK-LINK-TEXT. Steward-framed 2026-12-28."
 ---

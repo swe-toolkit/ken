@@ -1,6 +1,6 @@
 ---
 id: CAT-COLLECTIONS-CONTAINS-IN-ITS-PLACE
-title: "The test whether a list holds an element stands with the lists"
+title: "The test whether a list holds an element, and two functions on numbers, stand where they belong"
 status: ready
 owner: foundation
 size: S
@@ -20,6 +20,8 @@ origin: "Architect, review of WHOAMI-GROUPS, evt_6qg9pn0k3gc7x: Groups defines i
 `Algorithm.Graphs.Dependency` to `Data.Collections.Derived`.
 `Capability.System.Groups` uses it and no longer defines `is_in`.
 
+`two_to` (a power of two) and `half` move to `Data.Numeric.Nat.Arithmetic`.
+
 ## Fixed inputs
 
 - Importing the graph package makes each start of `groups` 0.7 s slower (3.4 s of
@@ -32,6 +34,9 @@ origin: "Architect, review of WHOAMI-GROUPS, evt_6qg9pn0k3gc7x: Groups defines i
   follows.
 - `is_in` becomes `contains Int DecEq_instance_Int`. Its clients today are the laws
   of `Groups` and one test.
+- `two_to` and `half` are public in `Data.Collections.OrderedTable`. Private copies
+  are `two_pow` in `Data.Numeric.Binary` and `half` in the package of `MergeSort`
+  (Architect, `evt_7k1zd00qhkhje`).
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
@@ -40,6 +45,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-1.** One definition of the test in the catalog. `is_in` is gone, and so is any
   other copy for a type with a decidable equality that a search of `catalog/` and
   `examples/` finds at no cost to the start of its program; name those that stay.
+- **AC-1a.** One definition each of `two_to` and `half`. The laws that use them keep
+  their statements but for the name.
 - **AC-2.** The laws of `Groups` keep their statements but for the name.
 - **AC-3.** A start of `groups` is not slower than before by more than a tenth.
 - **AC-4.** `cat_derived_pub_export`, `cat_graphs_dependency`,

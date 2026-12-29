@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-LIBRARY-RECORDS-AND-TYPE-NAMES]
-blocks: []
+blocks: [LANG-NATIVE-LIBRARY-EFFECTFUL-EXPORTS]
 github: null
 origin: "Operator 2026-12-27: compiled libraries come next in L1. Steward-framed 2026-12-29 after records; refusals measured the same day. L1."
 ---

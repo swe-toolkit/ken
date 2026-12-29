@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-FUNCTION-PARAMETER-FORWARDED]
-blocks: []
+blocks: [APP-KV-SERVICE-RUNS-NATIVELY]
 github: null
 origin: "Measured in RT-NATIVE-FUNCTION-PARAMETER-FORWARDED (thr_3cq659a4xs0nj) by the language ring; rerun by the Steward 2026-12-23. L1b. Steward-framed 2026-12-23."
 ---
