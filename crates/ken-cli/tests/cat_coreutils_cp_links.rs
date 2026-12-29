@@ -456,27 +456,19 @@ fn changes(
     lines
 }
 
-/// Whether the changes are the expected ones. GNU reads some sources twice, so that it
-/// finds an access time of its own making. The tool may have the time from before: that of
-/// an entry in `old` of the same kind and with the same modification time.
-fn agree(found: &[String], expected: &[String], old: &BTreeMap<Vec<u8>, Entry>) -> bool {
-    let from_before = |kind: &str, accessed: &str, modified: &str| {
-        old.values()
-            .any(|entry| entry.kind == kind && entry.times == [time(accessed), time(modified)])
+/// Whether the changes are the expected ones, word by word. `now/TIME` stands for either of
+/// the two: GNU reads some sources twice, so that it finds an access time of its own making,
+/// and TIME is the one that this source had before.
+fn agree(found: &[String], expected: &[String]) -> bool {
+    let word = |(found, expected): (&str, &str)| match expected.strip_prefix("now/") {
+        Some(before) => found == "now" || found == before,
+        None => found == expected,
     };
-    let one = |(found, expected): (&String, &String)| {
-        let found: Vec<&str> = found.split(' ').collect();
-        let expected: Vec<&str> = expected.split(' ').collect();
-        let last = expected.len() - 1;
-        let moved = last > 2 && expected[last - 1] == "now" && expected[last] != "now";
-        found == expected
-            || moved
-                && found.len() == expected.len()
-                && found[..last - 1] == expected[..last - 1]
-                && found[last] == expected[last]
-                && from_before(found[1], found[last - 1], found[last])
+    let line = |(found, expected): (&String, &String)| {
+        let count = |line: &str| line.split(' ').count();
+        count(found) == count(expected) && found.split(' ').zip(expected.split(' ')).all(word)
     };
-    found.len() == expected.len() && found.iter().zip(expected).all(one)
+    found.len() == expected.len() && found.iter().zip(expected).all(line)
 }
 
 type Program = (ElabEnv, Vec<ElabResult>);
@@ -744,8 +736,7 @@ fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
     };
     let (output, errors) = (lines(&seen.output), lines(&seen.errors));
     let texts_right = output == sorted(&row.output) && errors == sorted(&row.errors);
-    if texts_right && agree(&found, &expected, &before) && outside_kept && seen.exit == Ok(row.exit)
-    {
+    if texts_right && agree(&found, &expected) && outside_kept && seen.exit == Ok(row.exit) {
         return None;
     }
     let args: Vec<String> = row.args.iter().map(|arg| escaped(arg)).collect();
@@ -875,6 +866,46 @@ fn faults_match_gnu() {
     check_group("faults_match_gnu", "faults");
 }
 
+/// Promise class: durable invariant of the comparison itself. MEASURED: which access times it
+/// takes for the folder `n/ls` of `-aL d n`, whose source is `d/s`. CLAIMED: only GNU's `now`
+/// and the time of that source. Three other folders have the same modification time.
+#[test]
+fn an_access_time_is_that_of_the_source() {
+    let rows = gnu_rows();
+    let row = rows
+        .iter()
+        .find(|row| row.args == [&b"-aL"[..], b"d", b"n"]);
+    let changes = &row.expect("the row").changes;
+    let at = changes
+        .iter()
+        .position(|line| line.starts_with("made dir n/ls "));
+    let at = at.expect("the folder");
+    let takes = |accessed: &str| {
+        let mut found: Vec<String> = changes.iter().map(|line| one_time(line)).collect();
+        found[at] = format!("made dir n/ls 755 {accessed} 140.000000000");
+        agree(&found, changes)
+    };
+    assert!(takes("now") && takes("99.000000010"));
+    for other in [
+        "97.000000008",
+        "98.000000009",
+        "106.000000016",
+        "140.000000000",
+    ] {
+        assert!(!takes(other), "{other}");
+    }
+}
+
+/// A line of the fixture with the first of two times.
+fn one_time(line: &str) -> String {
+    let words = line.split(' ');
+    let words = words.map(|word| match word.strip_prefix("now/") {
+        Some(_) => "now",
+        None => word,
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
 /// Promise class: transition sentinel for the divergences in the tool's text that belong to
 /// these options. Each row says what GNU does. A row retires when the host gains what it
 /// lacks here.
@@ -936,7 +967,7 @@ fn each_divergence_is_as_stated() {
         // before, unless the file system does not keep access times.
         row("-a e ld/.")
             .changes("made dir d/e 755 98.000000009 140.000000000")
-            .changes("made dir d/e/s 755 now 150.000000000")
+            .changes("made dir d/e/s 755 now/103.000000013 150.000000000")
             .changes("made file d/e/x ex 644 104.000000014 400.000000000"),
         // GNU gives no mode if the times cannot be set: 600 for `a`, and 700 for `ro_d`.
         row("-p a n")
