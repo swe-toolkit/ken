@@ -861,18 +861,22 @@ fn character(octet: u8) -> Option<u8> {
 /// AC-2. Promise class: durable invariant. MEASURED: the name that `ken run` prints when the
 /// host gives all 256 octets in a mixed order. CLAIMED: each octet below 248 gives its
 /// character and every other octet none, in the program that runs and not only in the law.
+/// A name that needs a second request keeps the characters of the first.
 /// THE GAP: that the host's octets are equally likely.
 #[test]
 fn each_octet_gives_its_character() {
     let place = Place::new(&[]);
     // 77 is odd, so this meets every octet once in 256.
     let octets: Vec<u8> = (0..1024u32).map(|n| (n * 77 + 5) as u8).collect();
-    let template = "X".repeat(248);
+    // One request gives 992 characters, so this name takes two. The host refuses to look at
+    // an absolute path, so the name may be longer than a file system allows.
+    let template = format!("/{}", "X".repeat(1500));
     let ran = with_fixed_octets(&place, &["-u", &template], Some(&octets));
     let characters = octets[..256].iter().filter_map(|octet| character(*octet));
     // The first character that is drawn stands last.
-    let expected: Vec<u8> = characters.rev().collect();
-    let expected = String::from_utf8(expected).unwrap() + "\n";
+    let mut expected: Vec<u8> = characters.cycle().take(1500).collect();
+    expected.reverse();
+    let expected = format!("/{}\n", String::from_utf8(expected).unwrap());
     assert_eq!(ran, (Some(0), expected, String::new()));
 }
 

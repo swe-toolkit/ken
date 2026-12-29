@@ -897,8 +897,8 @@ A file gets the mode 0600 and a directory 0700, less the bits of the umask, from
 the first moment on. There is no time at which another user could open it.
 
 With `-u` the tool only looks whether something has the name. Nothing keeps the
-name free after that, so another program may take it. If the host may not look
-there, the name is printed all the same.
+name free after that, so another program may take it. Outside the working
+directory the host does not look, and the name is printed all the same.
 
 ```ken
 data Attempt = Made | Taken | Refused IOError
