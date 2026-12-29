@@ -324,7 +324,9 @@ fn px10_live_alternative_writer_returns_through_host_binder_fields() {
     // RT-FS-CREATE-PRIVATE-ENTRY: +1, the `private` operand of `CreateDirectory` in
     // the same dispatch (was 854/860).
     // RT-FS-SET-TIMES: +12, the arm of the five-operand `SetTimes` (was 855/861).
-    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 867, 873);
+    // RT-HOST-ACCOUNT-NAMES: +28, the arms of `SystemUser` and `SystemGroup`, with
+    // three operands each, and of `SystemUserGroups` with one (was 867/873).
+    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 895, 901);
 }
 
 /// Transition sentinel for the BC host-route population: three emitted copies
@@ -646,7 +648,8 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
             // `bytes_encode "/bin/true"`, a field of the spawn plan, gets one
             // `let` in front and one name behind the exit (was 1051/1086).
             // RT-FS-SET-TIMES: +12, as above (was 1052/1088).
-            &[(ReturnFold, 1064, 12), (ReturnedVisSettlement, 1064, 1100)],
+            // RT-HOST-ACCOUNT-NAMES: +28, as above (was 1064/1100).
+            &[(ReturnFold, 1092, 12), (ReturnedVisSettlement, 1092, 1128)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -688,8 +691,9 @@ fn px10_g_erasure_argv_returns_through_host_binder_fields() {
     // RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND: the plan has the dispatch once now,
     // since a choice between plain steps is performed where it stands and what
     // follows it is there once (was 1832/1838). A change of the dispatch counts
-    // once from here on.
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 991, 997);
+    // once from here on. RT-HOST-ACCOUNT-NAMES: +28, the arms of the three account
+    // look-ups (was 991/997).
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1019, 1025);
 }
 
 #[test]
