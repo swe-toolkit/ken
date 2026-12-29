@@ -2434,13 +2434,13 @@ are pinned by known answers instead, as the validation in §7 describes.
   — `Octet` and `MkOctet`.
 - **Boolean provider** —
   [Lawful classes](../../Core/Classes/LawfulClasses.ken.md)
-  — `bool_not`.
+  — `IsTrue`, `bool_and`, `bool_eq`, `bool_not` and `DecEq Bool`.
 - **Collections provider** —
   [Derived collections](../../Data/Collections/Derived.ken.md)
   — `list_append`.
 - **Transport provider** —
   [Transport](../../Core/Logic/Transport.ken.md)
-  — `cong`, and `trans` in the usage example.
+  — `cong`, `sym` and `trans`.
 - **Cyclic redundancy check** — Wikipedia —
   <https://en.wikipedia.org/wiki/Cyclic_redundancy_check>
   — orientation: polynomial division, reflected forms and what a CRC

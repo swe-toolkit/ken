@@ -120,10 +120,15 @@ payload octets. An empty payload is stored as `04 00 00 00 00`.
 ### Recovering the valid prefix
 
 `recover` reads the log from its first octet. `recover_from` reads one
-frame per step and is given one step for every octet of the log. Every
+record per step and is given one step for every octet of the log. Every
 record occupies at least one octet, so the steps never run out before the
-octets do. A step that stops, or a reader that runs out of steps, yields
-`stopped`: no records at offset zero.
+octets do. When no record can be read, or no step is left, the result is
+`stopped`: no records at offset zero. Otherwise `accept` puts the payload in
+front of the records read after it and adds the frame's length to their
+offset, so `valid` counts every accepted record's length prefix, checksum
+and payload. The length is the second argument of `add`, which takes as many
+steps as that argument says: the sum costs the length of one record and not
+that of the log.
 
 ```ken
 pub fn recover (log : List Octet) : Recovery = recover_from (length Octet log) log
@@ -133,45 +138,51 @@ const stopped : Recovery = Recovered (Nil (List Octet)) Zero
 fn recover_from (fuel : Nat) (input : List Octet) : Recovery =
   match fuel {
     Zero ↦ stopped;
-    Suc k ↦ read_frame (recover_from k) (unframe input)
+    Suc k ↦
+      match read_record input {
+        Nothing ↦ stopped;
+        Record payload size rest ↦ accept size payload (recover_from k rest)
+      }
   }
 ```
 
-`read_frame` dispatches on what `unframe` found. An incomplete or
-malformed frame stops recovery. A complete frame's body goes to
-`read_body` with the unread remainder, the function that reads the rest
-of the log, and the frame's length in octets. `read_body` stops if the
-body has fewer than four octets. Otherwise it splits off the first four
-as the stored checksum and passes them, with the remaining payload, to
-`check_record`.
+`read_record` reads the record at the head of the input. Its answer is
+`Nothing`, or a `Record` with the payload, the frame's length in octets and
+the unread remainder. `read_frame` dispatches on what `unframe` found: an
+incomplete or malformed frame is no record, and a complete frame's body goes
+to `read_body` with the remainder and the length. `read_body` finds no
+record if the body has fewer than four octets. Otherwise it splits off the
+first four as the stored checksum and passes them, with the remaining
+payload, to `check_record`.
 
 ```ken
-fn read_frame (next : List Octet → Recovery) (read : FrameResult) : Recovery =
+data Read = Nothing | Record (List Octet) Nat (List Octet)
+
+fn read_record (input : List Octet) : Read = read_frame (unframe input)
+
+fn read_frame (read : FrameResult) : Read =
   match read {
-    FrameValue body rest ↦ read_body next rest (length Octet (frame body)) body;
-    FrameIncomplete ↦ stopped;
-    FrameMalformed ↦ stopped
+    FrameValue body rest ↦ read_body rest (length Octet (frame body)) body;
+    FrameIncomplete ↦ Nothing;
+    FrameMalformed ↦ Nothing
   }
 
-fn read_body
-      (next : List Octet → Recovery) (rest : List Octet) (size : Nat) (body : List Octet)
-    : Recovery =
+fn read_body (rest : List Octet) (size : Nat) (body : List Octet) : Read =
   match body {
-    Nil ↦ stopped;
+    Nil ↦ Nothing;
     Cons c0 b1 ↦
       match b1 {
-        Nil ↦ stopped;
+        Nil ↦ Nothing;
         Cons c1 b2 ↦
           match b2 {
-            Nil ↦ stopped;
+            Nil ↦ Nothing;
             Cons c2 b3 ↦
               match b3 {
-                Nil ↦ stopped;
+                Nil ↦ Nothing;
                 Cons c3 payload ↦
                   check_record
                     (Cons Octet c0 (Cons Octet c1 (Cons Octet c2 (Cons Octet c3 (Nil Octet)))))
                     payload
-                    next
                     rest
                     size
               }
@@ -181,29 +192,22 @@ fn read_body
 ```
 
 `check_record` compares the stored octets, in order and bit for bit,
-with the stored form of the payload's CRC-32. On a match it accepts the
-payload and reads on; on a mismatch it stops. `accept` puts the payload in
-front of the records read after it and adds the frame's length to their
-offset, so `valid` counts every accepted record's length prefix,
-checksum and payload. A rejected record contributes nothing, and nothing
-after it is read.
+with the stored form of the payload's CRC-32. On a match it answers the
+record; on a mismatch there is none. A rejected record contributes nothing,
+and nothing after it is read.
 
 ```ken
 fn check_record
-      (stored : List Octet)
-      (payload : List Octet)
-      (next : List Octet → Recovery)
-      (rest : List Octet)
-      (size : Nat)
-    : Recovery =
+      (stored : List Octet) (payload : List Octet) (rest : List Octet) (size : Nat)
+    : Read =
   match list_eq Octet octet_eq stored (crc32_octets (crc32 payload)) {
-    True ↦ accept size payload (next rest);
-    False ↦ stopped
+    True ↦ Record payload size rest;
+    False ↦ Nothing
   }
 
 fn accept (size : Nat) (payload : List Octet) (later : Recovery) : Recovery =
   match later {
-    Recovered records valid ↦ Recovered (Cons (List Octet) payload records) (add size valid)
+    Recovered records valid ↦ Recovered (Cons (List Octet) payload records) (add valid size)
   }
 ```
 
@@ -268,9 +272,11 @@ The first group reads one record. `split_checksum` shows that
 two parts. It matches on a variable checksum `c`, because
 `crc32_octets (crc32 payload)` cannot reduce while `crc32 payload` is
 unknown. `checksum_matches` then shows that the comparison succeeds for
-the payload's own checksum. `read_record` combines them with Frame's
-`unframe_frame`: one step over an encoded record followed by any octets
-accepts the payload and continues with those octets. `stop_at` shows that
+the payload's own checksum. `read_encoded` combines them with Frame's
+`unframe_frame`: an encoded record followed by any octets reads as that
+record, with those octets as the remainder. `go_on` is what `recover_from`
+does with the answer, and `recover_encoded` is one step of recovery: it
+accepts the payload and continues with the remainder. `stop_at` shows that
 recovery stops, with any number of steps, when the next frame is
 incomplete. `recover_records` is the induction over the record list: with
 at least one step per record to spare, recovery over a complete log
@@ -278,14 +284,10 @@ followed by an incomplete frame returns the log's records at its length.
 
 ```ken
 theorem split_checksum
-      (c : Crc32)
-      (payload : List Octet)
-      (next : List Octet → Recovery)
-      (rest : List Octet)
-      (size : Nat)
-    : Equal Recovery
-        (read_body next rest size (list_append Octet (crc32_octets c) payload))
-        (check_record (crc32_octets c) payload next rest size) =
+      (c : Crc32) (payload : List Octet) (rest : List Octet) (size : Nat)
+    : Equal Read
+        (read_body rest size (list_append Octet (crc32_octets c) payload))
+        (check_record (crc32_octets c) payload rest size) =
   match c {
     MkCrc32
     r0
@@ -324,54 +326,72 @@ theorem split_checksum
   }
 
 theorem checksum_matches
-      (payload : List Octet) (next : List Octet → Recovery) (rest : List Octet) (size : Nat)
-    : Equal Recovery
-        (check_record (crc32_octets (crc32 payload)) payload next rest size)
-        (accept size payload (next rest)) =
+      (payload : List Octet) (rest : List Octet) (size : Nat)
+    : Equal Read
+        (check_record (crc32_octets (crc32 payload)) payload rest size)
+        (Record payload size rest) =
   let stored =
     crc32_octets (crc32 payload)
   in
     J
       (λb _.
         Equal
-          Recovery
+          Read
           (match b {
-            True ↦ accept size payload (next rest);
-            False ↦ stopped
+            True ↦ Record payload size rest;
+            False ↦ Nothing
           })
-          (accept size payload (next rest)))
+          (Record payload size rest))
       Refl
       (sym Bool (list_eq Octet octet_eq stored stored) True (octets_eq_self stored))
 
-theorem read_record
+theorem read_encoded
+      (payload : List Octet) (tail : List Octet)
+    : Equal Read
+        (read_record (list_append Octet (encode_record payload) tail))
+        (Record payload (length Octet (encode_record payload)) tail) =
+  let
+    body = list_append Octet (crc32_octets (crc32 payload)) payload;
+    size = length Octet (encode_record payload)
+  in
+    trans
+      Read
+      (read_record (list_append Octet (encode_record payload) tail))
+      (read_body tail size body)
+      (Record payload size tail)
+      (cong
+        FrameResult
+        Read
+        (unframe (list_append Octet (frame body) tail))
+        (FrameValue body tail)
+        read_frame
+        (unframe_frame body tail))
+      (trans
+        Read
+        (read_body tail size body)
+        (check_record (crc32_octets (crc32 payload)) payload tail size)
+        (Record payload size tail)
+        (split_checksum (crc32 payload) payload tail size)
+        (checksum_matches payload tail size))
+
+fn go_on (k : Nat) (read : Read) : Recovery =
+  match read {
+    Nothing ↦ stopped;
+    Record payload size rest ↦ accept size payload (recover_from k rest)
+  }
+
+theorem recover_encoded
       (k : Nat) (payload : List Octet) (tail : List Octet)
     : Equal Recovery
         (recover_from (Suc k) (list_append Octet (encode_record payload) tail))
         (accept (length Octet (encode_record payload)) payload (recover_from k tail)) =
-  let
-    body = list_append Octet (crc32_octets (crc32 payload)) payload;
-    size = length Octet (encode_record payload);
-    next = recover_from k
-  in
-    trans
-      Recovery
-      (recover_from (Suc k) (list_append Octet (encode_record payload) tail))
-      (read_body next tail size body)
-      (accept size payload (next tail))
-      (cong
-        FrameResult
-        Recovery
-        (unframe (list_append Octet (frame body) tail))
-        (FrameValue body tail)
-        (read_frame next)
-        (unframe_frame body tail))
-      (trans
-        Recovery
-        (read_body next tail size body)
-        (check_record (crc32_octets (crc32 payload)) payload next tail size)
-        (accept size payload (next tail))
-        (split_checksum (crc32 payload) payload next tail size)
-        (checksum_matches payload next tail size))
+  cong
+    Read
+    Recovery
+    (read_record (list_append Octet (encode_record payload) tail))
+    (Record payload (length Octet (encode_record payload)) tail)
+    (go_on k)
+    (read_encoded payload tail)
 
 theorem stop_at
       (t : List Octet) (incomplete : Equal FrameResult (unframe t) FrameIncomplete) (fuel : Nat)
@@ -384,7 +404,7 @@ theorem stop_at
         Recovery
         (unframe t)
         FrameIncomplete
-        (read_frame (recover_from k))
+        (λf. go_on k (read_frame f))
         incomplete
   }
 
@@ -424,11 +444,11 @@ theorem recover_records
               (list_append Octet first (list_append Octet later t))
               (recover_from (Suc k))
               (list_append::assoc Octet first later t))
-            (read_record k r (list_append Octet later t)))
+            (recover_encoded k r (list_append Octet later t)))
           (trans
             Recovery
             (accept size r (recover_from k (list_append Octet later t)))
-            (Recovered (Cons (List Octet) r rest) (add size (length Octet later)))
+            (Recovered (Cons (List Octet) r rest) (add (length Octet later) size))
             (Recovered
               (Cons (List Octet) r rest)
               (length Octet (list_append Octet first later)))
@@ -442,14 +462,20 @@ theorem recover_records
             (cong
               Nat
               Recovery
-              (add size (length Octet later))
+              (add (length Octet later) size)
               (length Octet (list_append Octet first later))
               (λvalid. Recovered (Cons (List Octet) r rest) valid)
-              (sym
+              (trans
                 Nat
-                (length Octet (list_append Octet first later))
+                (add (length Octet later) size)
                 (add size (length Octet later))
-                (list_append::length Octet first later))))
+                (length Octet (list_append Octet first later))
+                (add::comm (length Octet later) size)
+                (sym
+                  Nat
+                  (length Octet (list_append Octet first later))
+                  (add size (length Octet later))
+                  (list_append::length Octet first later)))))
   }
 ```
 
@@ -701,11 +727,12 @@ With no records the log is `t` itself, and `stop_at` shows that recovery
 stops at once. For `Cons r rest` the step count is one more than for
 `rest`, because `add` recurses on its second argument. The input is
 regrouped with `list_append::assoc` so that the encoded record comes
-first; `read_record` reads it and leaves recovery of the rest, where the
-induction hypothesis applies; and `list_append::length` turns the sum of
-the two offsets into the length of the encoded log.
+first; `recover_encoded` reads it and leaves recovery of the rest, where the
+induction hypothesis applies; and `list_append::length`, with `add::comm`
+for the order of the sum, turns the two offsets into the length of the
+encoded log.
 
-`read_record` follows the reader's own steps. `unframe_frame` gives the
+`read_encoded` follows the reader's own steps. `unframe_frame` gives the
 frame's body and the remainder, `split_checksum` splits the body, and
 `checksum_matches` takes the accepting branch. The last of these rewrites
 the comparison's result to `True` with `J`, using Varint's
@@ -751,6 +778,11 @@ generous, because every record is at least five octets long, but it is
 the bound that needs no reasoning about the format to see that recovery
 always ends. The fuel lemmas in [Proof steps](#proof-steps) are the cost
 of that choice.
+
+Reading one record and going on to the next are separate functions, joined
+by the plain value `Read`. The reader could instead take a function for the
+rest of the log and call it when a record is good, but then each step would
+make a function that holds all the steps that are left.
 
 The octet comparison is Varint's `octet_eq`, and the checksum comparison
 is `list_eq` with it, whose reflexivity law `octets_eq_self` Varint also
