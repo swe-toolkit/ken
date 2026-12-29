@@ -1339,9 +1339,9 @@ fn with_tab_size (seen : Settings) (given : Bytes) : Result Ending Settings =
 
 `--block-size`, `-h` and `--si` set the unit of file sizes and of blocks.
 Without them the environment does: `LS_BLOCK_SIZE`, or else `BLOCK_SIZE`, for
-both, and `BLOCKSIZE` for blocks only. `-k` leaves the environment out. What
-remains are octets for sizes and 1,024 octets for blocks, or 512 if
-`POSIXLY_CORRECT` is set. A size is always rounded up.
+both, and `BLOCKSIZE` for blocks only. `-k` leaves the environment out for
+blocks, but not for sizes. What remains are octets for sizes and 1,024 octets
+for blocks, or 512 if `POSIXLY_CORRECT` is set. A size is always rounded up.
 
 ```ken
 fn block_unit (environment : Environment) (sizing : Sizing) : SizeUnit =
@@ -1367,17 +1367,13 @@ fn block_unit (environment : Environment) (sizing : Sizing) : SizeUnit =
 
 fn size_unit (environment : Environment) (sizing : Sizing) : SizeUnit =
   match sizing {
-    MkSizing unit kibibytes _ ↦
+    MkSizing unit _ _ ↦
       match unit {
         Some asked ↦ asked;
         None ↦
-          match kibibytes {
-            True ↦ Units 1 b"";
-            False ↦
-              match unit_for_both environment {
-                Some found ↦ found;
-                None ↦ Units 1 b""
-              }
+          match unit_for_both environment {
+            Some found ↦ found;
+            None ↦ Units 1 b""
           }
       }
   }
@@ -3621,26 +3617,38 @@ theorem kept_if
   }
 ```
 
-`in_sequence` is the other half: no entry stands after one that belongs behind
-it.
+`in_sequence` is the other half: in every order but that of the file system, no
+entry stands after one that belongs behind it.
 
 ```ken
 theorem in_sequence
-      (order : Order) (entries : List Entry)
-    : is_sorted Entry (before order) (merge_sort Entry (before order) entries) =
+      (order : Order) (entries : List Entry) (sorted : IsTrue (is_sorted_at_all order))
+    : is_sorted Entry (before order) (in_order order entries) =
   J
     (λfound _. is_sorted Entry (before order) found)
     (sort::sorted Entry (before order) (before_total order) entries)
     (sym
       (List Entry)
-      (merge_sort Entry (before order) entries)
+      (in_order order entries)
       (sort Entry (before order) entries)
-      (merge_sort_agrees
-        Entry
-        (before order)
-        (before_total order)
-        (before_transitive order)
-        entries))
+      (trans
+        (List Entry)
+        (in_order order entries)
+        (merge_sort Entry (before order) entries)
+        (sort Entry (before order) entries)
+        (cong
+          Bool
+          (List Entry)
+          (is_sorted_at_all order)
+          True
+          (λchosen. in_order_if chosen order entries)
+          sorted)
+        (merge_sort_agrees
+          Entry
+          (before order)
+          (before_total order)
+          (before_transitive order)
+          entries)))
 ```
 
 ## Lines

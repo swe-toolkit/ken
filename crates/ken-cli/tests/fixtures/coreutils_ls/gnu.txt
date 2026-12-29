@@ -9682,6 +9682,18 @@ $ BLOCKSIZE=1 ls -lsh e k
 $ BLOCKSIZE=foo POSIXLY_CORRECT=1 ls -ls e k
 |       8 -rw-r--r-- 1 ann ann   1025 Nov 14  2023 e
 | 2000001 -rw-r--r-- 1 ann ann 999999 Nov 14  2023 k
+$ BLOCK_SIZE=human-readable ls -lsk e k
+|       4 -rw-r--r-- 1 ann ann 1.1K Nov 14  2023 e
+| 1000001 -rw-r--r-- 1 ann ann 977K Nov 14  2023 k
+$ BLOCK_SIZE=foo ls -lsk e k
+|       4 -rw-r--r-- 1 ann ann   2 Nov 14  2023 e
+| 1000001 -rw-r--r-- 1 ann ann 977 Nov 14  2023 k
+$ LS_BLOCK_SIZE=KB ls -lsk e k
+|       4 -rw-r--r-- 1 ann ann    2kB Nov 14  2023 e
+| 1000001 -rw-r--r-- 1 ann ann 1000kB Nov 14  2023 k
+$ BLOCKSIZE=KB ls -lsk e k
+|       4 -rw-r--r-- 1 ann ann   1025 Nov 14  2023 e
+| 1000001 -rw-r--r-- 1 ann ann 999999 Nov 14  2023 k
 $ LS_BLOCK_SIZE=K BLOCK_SIZE=1 ls -ls e k
 |       4K -rw-r--r-- 1 ann ann   2K Nov 14  2023 e
 | 1000001K -rw-r--r-- 1 ann ann 977K Nov 14  2023 k
