@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-MKTEMP
 title: "Add mktemp: make a new private file or directory under a random name and print the name"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2

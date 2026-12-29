@@ -7,7 +7,7 @@ size: S
 tier: T2
 gate: architect
 depends_on: []
-blocks: []
+blocks: [LANG-NATIVE-LETS-THAT-USE-EACH-OTHER]
 github: null
 origin: "Architect evt_6e070se3q4rbg, section 5; repeated by the Steward on UNION-36's compiler, who framed it 2026-12-28."
 ---

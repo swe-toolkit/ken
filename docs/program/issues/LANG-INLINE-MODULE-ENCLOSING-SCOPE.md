@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: []
-blocks: [LANG-DELETE-LEGACY-RESOLUTION]
+blocks: [LANG-DELETE-LEGACY-RESOLUTION, LANG-SCOPE-BOUNDARY-DEPENDENCY-ORDER]
 github: null
 origin: "Architect evt_4em1d5vqwab2p and design note evt_13ms2ywx4pta0 on LANG-DELETE I1b's P1 Ord stop; Spec contract evt_318gqrbkefpmt (option (i), lexical). Steward-filed per COORDINATION section 2."
 ---

@@ -1,13 +1,13 @@
 ---
 id: RT-NATIVE-BRACKETS-IN-SEQUENCE-GROWTH
 title: "A native program with resource brackets one after another grows by about 1.6 times per bracket: six make an 8 MB object and take over two minutes to build. Compile the code after a bracket once"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [RT-NATIVE-CODE-AFTER-BRANCH-COPIED]
 github: null
 origin: "Architect evt_3as0ghp1wsxme, found while ruling RT-NATIVE-LEFT-NESTED-BIND-OVER-BRACKET. Steward-framed 2026-12-24 and remeasured the same day."
 ---

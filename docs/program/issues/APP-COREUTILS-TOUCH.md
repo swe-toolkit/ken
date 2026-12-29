@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TOUCH
 title: "Add touch: set the times of files, and make those that are missing"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
@@ -63,8 +63,9 @@ with the long names of these options.
 | `touch -t 202002300304 f` | `invalid date format '202002300304'` |
 
 **An existing file is never emptied**, also not when another process makes it between
-the look and the creation. The tool uses `CreatePolicy.CreateNew`, and on "exists"
-goes on to set the times.
+the look and the creation. The tool uses `CreatePolicy.CreateOrKeep`, which also
+makes the target of a dangling link, and goes on to set the times when the name is a
+folder.
 
 **Divergences to state**, each with its own row:
 - `touch -` sets the times of standard output. No host operation does that; it is
@@ -73,6 +74,8 @@ goes on to set the times.
   `-r`) are refused with GNU's text for a date that it cannot read.
 - Without a zone in the date only UTC is known, as the page of `date` says: another
   `TZ` is an error for such a date, and none for `-d @N` or one with a zone.
+- `MMDDhhmm` as the first operand is always a file name; GNU reads it as a date if
+  `_POSIX2_VERSION` is old enough.
 - The standing list for coreutils tools applies.
 
 If a fixed input is false on the landed base, stop and report the mismatch.

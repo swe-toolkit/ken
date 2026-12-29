@@ -1,13 +1,13 @@
 ---
 id: LANG-NATIVE-LIBRARY-RECORDS-AND-TYPE-NAMES
 title: "A program cannot name a record or another defined type of a compiled library, nor read a field by its name, though the same program builds from source"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
 gate: architect
 depends_on: [LANG-CHECKED-CORE-HASH-COVERS-TEXT-CONSTANTS]
-blocks: [LANG-NATIVE-LIBRARY-EXPORT-TYPE-NAMED-AS-A-FUNCTION]
+blocks: [LANG-NATIVE-LIBRARY-EXPORT-TYPE-NAMED-AS-A-FUNCTION, LANG-NATIVE-LIBRARY-GENERIC-AND-HIGHER-ORDER-EXPORTS]
 github: null
 origin: "Adversary evt_3kajkv8sfjz5t (hunt of UNION-41), point 1. Compiled libraries (operator 2026-12-27). Steward-framed 2026-12-28. L1."
 ---
