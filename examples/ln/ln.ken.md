@@ -2065,7 +2065,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 - **No native build was seen.** `ken native-build` was stopped after 40 minutes,
   with no program and no refusal, on a loaded machine and with a compiler that was
-  not optimized. `realpath` and `readlink`, which use the same resolver, are refused.
+  not optimized. `realpath` and `readlink`, which use the same resolver, both build.
   The tool runs under `ken run` and makes no native claim.
 - **The host does not hold a directory open** for the names in it. With that, all
   links of a run would go into one directory, whatever takes its name.
