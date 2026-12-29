@@ -1,0 +1,498 @@
+# What GNU whoami and groups 9.7 gave with LC_ALL=C, in the notation of
+# `../coreutils_id/gnu.txt` and with its accounts.
+== whoami
+$ whoami
+out ann\n
+exit 0
+$ whoami --
+out ann\n
+exit 0
+$ as=1000,0,1000,1000 whoami
+out root\n
+exit 0
+$ as=0,1000,0,0 whoami
+out ann\n
+exit 0
+$ as=1000,2007,1000,1000 whoami
+out dee\n
+exit 0
+$ as=3004,3004,3004,3004 whoami
+out o'neil \xff\n\n
+exit 0
+$ as=1000,4294967295,1000,1000 whoami
+out last\n
+exit 0
+$ broken=g whoami
+out ann\n
+exit 0
+$ as=1000,5,1000,1000 whoami
+! whoami: cannot find name for user ID 5
+exit 1
+$ as=5,1000,1000,1000 whoami
+out ann\n
+exit 0
+$ broken=u whoami
+! whoami: cannot find name for user ID 1000: Input/output error
+exit 1
+$ as=6666,6666,1000,1000 whoami
+! whoami: cannot find name for user ID 6666: Input/output error
+exit 1
+$ stdout=full whoami
+! whoami: write error: No space left on device
+exit 1
+$ as=1000,5,1000,1000 stdout=full whoami
+! whoami: cannot find name for user ID 5
+exit 1
+$ whoami x
+! whoami: extra operand 'x'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami ""
+! whoami: extra operand ''
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami -
+! whoami: extra operand '-'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami a\nb
+! whoami: extra operand 'a\\nb'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami x y
+! whoami: extra operand 'x'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami -- x
+! whoami: extra operand 'x'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami -- --help
+! whoami: extra operand '--help'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami -- -x
+! whoami: extra operand '-x'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami -x
+! whoami: invalid option -- 'x'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami -hv
+! whoami: invalid option -- 'h'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami x -y
+! whoami: invalid option -- 'y'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami --foo
+! whoami: unrecognized option '--foo'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami x --foo -y
+! whoami: unrecognized option '--foo'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami --version=1
+! whoami: option '--version' doesn't allow an argument
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami --v=
+! whoami: option '--version' doesn't allow an argument
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami --help=
+! whoami: option '--help' doesn't allow an argument
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami --=x
+! whoami: option '--=x' is ambiguous; possibilities: '--help' '--version'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami --helpx
+! whoami: unrecognized option '--helpx'
+! Try 'whoami --help' for more information.
+exit 1
+$ whoami --Help
+! whoami: unrecognized option '--Help'
+! Try 'whoami --help' for more information.
+exit 1
+$ stdout=full whoami x
+! whoami: extra operand 'x'
+! Try 'whoami --help' for more information.
+exit 1
+$ POSIXLY_CORRECT=1 whoami
+out ann\n
+exit 0
+$ POSIXLY_CORRECT= whoami x -y
+! whoami: extra operand 'x'
+! Try 'whoami --help' for more information.
+exit 1
+$ POSIXLY_CORRECT=1 whoami x --help
+! whoami: extra operand 'x'
+! Try 'whoami --help' for more information.
+exit 1
+$ POSIXLY_CORRECT=1 whoami -y x
+! whoami: invalid option -- 'y'
+! Try 'whoami --help' for more information.
+exit 1
+== groups of the process
+$ groups
+out ann sudo docker\n
+exit 0
+$ groups --
+out ann sudo docker\n
+exit 0
+$ POSIXLY_CORRECT=1 groups
+out ann sudo docker\n
+exit 0
+$ as=0,0,0,0 groups
+out root\n
+exit 0
+$ as=1000,1000,1000,1000 groups
+out ann\n
+exit 0
+$ as=1000,1000,1000,27,998 groups
+out ann sudo docker\n
+exit 0
+$ as=1000,1000,27,1000,27,998,1000 groups
+out sudo ann docker\n
+exit 0
+$ as=1000,1000,1000,1000,100,998,100,998,998,27 groups
+out ann users docker users docker sudo\n
+exit 0
+$ as=1000,1000,1000,5555,27,998,27,27 groups
+out ann 5555 sudo docker sudo\n
+! groups: cannot find name for group ID 5555
+exit 1
+$ as=1000,1000,5555,5556,5557 groups
+out 5555 5556 5557\n
+! groups: cannot find name for group ID 5555
+! groups: cannot find name for group ID 5556
+! groups: cannot find name for group ID 5557
+exit 1
+$ as=1000,1000,1000,3004,27 groups
+out ann o'neil \xff\n sudo\n
+exit 0
+$ as=1000,1000,4294967295,1000,27 groups
+out last ann sudo\n
+exit 0
+$ as=1000,1000,1000,4294967295,27 groups
+out ann last sudo\n
+exit 0
+$ as=5,5,1000,1000,27 groups
+out ann sudo\n
+exit 0
+$ broken=u groups
+out ann sudo docker\n
+exit 0
+$ stdout=full groups
+! groups: write error: No space left on device
+exit 1
+$ as=1000,1000,1000,5555 stdout=full groups
+! groups: cannot find name for group ID 5555
+! groups: write error: No space left on device
+exit 1
+== groups of users
+$ groups ann
+out ann : ann sudo docker users\n
+exit 0
+$ groups -- ann
+out ann : ann sudo docker users\n
+exit 0
+$ groups root
+out root : root\n
+exit 0
+$ groups toor
+out toor : sudo docker\n
+exit 0
+$ groups bob
+out bob : users 5555 sudo\n
+! groups: cannot find name for group ID 5555
+exit 1
+$ groups cyd
+out cyd : 4999\n
+! groups: cannot find name for group ID 4999
+exit 1
+$ groups cyd ann
+out cyd : 4999\nann : ann sudo docker users\n
+! groups: cannot find name for group ID 4999
+exit 1
+$ groups dee dee
+out dee : users\ndee : users\n
+exit 0
+$ groups dee cyd ann
+out dee : users\ncyd : 4999\nann : ann sudo docker users\n
+! groups: cannot find name for group ID 4999
+exit 1
+$ groups Eve
+out Eve : users\n
+exit 0
+$ groups eve
+out eve : users\n
+exit 0
+$ groups o'neil\s\xff\n
+out o'neil \xff\n : o'neil \xff\n\n
+exit 0
+$ groups twice
+out twice : users docker docker docker sudo sudo\n
+exit 0
+$ groups many
+out many : users 8999 8998 8997 8996 8995 8994 8993 8992 8991 8990 8989 8988 8987 8986 8985 8984 8983 8982 8981 8980 8979 8978 8977 8976 8975 8974 8973 8972 8971 8970 8969 8968 8967 8966 8965 8964 8963 8962 8961 8960 8959 8958 8957 8956 8955 8954 8953 8952 8951 8950 8949 8948 8947 8946 8945 8944 8943 8942 8941 8940 8939 8938 8937 8936 8935 8934 8933 8932 8931 8930 8929 8928 8927 8926 8925 8924 8923 8922 8921 8920 8919 8918 8917 8916 8915 8914 8913 8912 8911 8910 8909 8908 8907 8906 8905 8904 8903 8902 8901 8900\n
+! groups: cannot find name for group ID 8999
+! groups: cannot find name for group ID 8998
+! groups: cannot find name for group ID 8997
+! groups: cannot find name for group ID 8996
+! groups: cannot find name for group ID 8995
+! groups: cannot find name for group ID 8994
+! groups: cannot find name for group ID 8993
+! groups: cannot find name for group ID 8992
+! groups: cannot find name for group ID 8991
+! groups: cannot find name for group ID 8990
+! groups: cannot find name for group ID 8989
+! groups: cannot find name for group ID 8988
+! groups: cannot find name for group ID 8987
+! groups: cannot find name for group ID 8986
+! groups: cannot find name for group ID 8985
+! groups: cannot find name for group ID 8984
+! groups: cannot find name for group ID 8983
+! groups: cannot find name for group ID 8982
+! groups: cannot find name for group ID 8981
+! groups: cannot find name for group ID 8980
+! groups: cannot find name for group ID 8979
+! groups: cannot find name for group ID 8978
+! groups: cannot find name for group ID 8977
+! groups: cannot find name for group ID 8976
+! groups: cannot find name for group ID 8975
+! groups: cannot find name for group ID 8974
+! groups: cannot find name for group ID 8973
+! groups: cannot find name for group ID 8972
+! groups: cannot find name for group ID 8971
+! groups: cannot find name for group ID 8970
+! groups: cannot find name for group ID 8969
+! groups: cannot find name for group ID 8968
+! groups: cannot find name for group ID 8967
+! groups: cannot find name for group ID 8966
+! groups: cannot find name for group ID 8965
+! groups: cannot find name for group ID 8964
+! groups: cannot find name for group ID 8963
+! groups: cannot find name for group ID 8962
+! groups: cannot find name for group ID 8961
+! groups: cannot find name for group ID 8960
+! groups: cannot find name for group ID 8959
+! groups: cannot find name for group ID 8958
+! groups: cannot find name for group ID 8957
+! groups: cannot find name for group ID 8956
+! groups: cannot find name for group ID 8955
+! groups: cannot find name for group ID 8954
+! groups: cannot find name for group ID 8953
+! groups: cannot find name for group ID 8952
+! groups: cannot find name for group ID 8951
+! groups: cannot find name for group ID 8950
+! groups: cannot find name for group ID 8949
+! groups: cannot find name for group ID 8948
+! groups: cannot find name for group ID 8947
+! groups: cannot find name for group ID 8946
+! groups: cannot find name for group ID 8945
+! groups: cannot find name for group ID 8944
+! groups: cannot find name for group ID 8943
+! groups: cannot find name for group ID 8942
+! groups: cannot find name for group ID 8941
+! groups: cannot find name for group ID 8940
+! groups: cannot find name for group ID 8939
+! groups: cannot find name for group ID 8938
+! groups: cannot find name for group ID 8937
+! groups: cannot find name for group ID 8936
+! groups: cannot find name for group ID 8935
+! groups: cannot find name for group ID 8934
+! groups: cannot find name for group ID 8933
+! groups: cannot find name for group ID 8932
+! groups: cannot find name for group ID 8931
+! groups: cannot find name for group ID 8930
+! groups: cannot find name for group ID 8929
+! groups: cannot find name for group ID 8928
+! groups: cannot find name for group ID 8927
+! groups: cannot find name for group ID 8926
+! groups: cannot find name for group ID 8925
+! groups: cannot find name for group ID 8924
+! groups: cannot find name for group ID 8923
+! groups: cannot find name for group ID 8922
+! groups: cannot find name for group ID 8921
+! groups: cannot find name for group ID 8920
+! groups: cannot find name for group ID 8919
+! groups: cannot find name for group ID 8918
+! groups: cannot find name for group ID 8917
+! groups: cannot find name for group ID 8916
+! groups: cannot find name for group ID 8915
+! groups: cannot find name for group ID 8914
+! groups: cannot find name for group ID 8913
+! groups: cannot find name for group ID 8912
+! groups: cannot find name for group ID 8911
+! groups: cannot find name for group ID 8910
+! groups: cannot find name for group ID 8909
+! groups: cannot find name for group ID 8908
+! groups: cannot find name for group ID 8907
+! groups: cannot find name for group ID 8906
+! groups: cannot find name for group ID 8905
+! groups: cannot find name for group ID 8904
+! groups: cannot find name for group ID 8903
+! groups: cannot find name for group ID 8902
+! groups: cannot find name for group ID 8901
+! groups: cannot find name for group ID 8900
+exit 1
+$ groups last
+out last : last\n
+exit 0
+$ groups nosuch
+! groups: 'nosuch': no such user
+exit 1
+$ groups root nosuch ann
+out root : root\nann : ann sudo docker users\n
+! groups: 'nosuch': no such user
+exit 1
+$ groups nosuch root other
+out root : root\n
+! groups: 'nosuch': no such user
+! groups: 'other': no such user
+exit 1
+$ groups nosuch\n
+! groups: 'nosuch\\n': no such user
+exit 1
+$ groups ""
+! groups: '': no such user
+exit 1
+$ groups ann ""
+out ann : ann sudo docker users\n
+! groups: '': no such user
+exit 1
+$ groups "" ann
+out ann : ann sudo docker users\n
+! groups: '': no such user
+exit 1
+$ groups - ann
+out ann : ann sudo docker users\n
+! groups: '-': no such user
+exit 1
+$ groups 2007
+out 2007 : users docker\n
+exit 0
+$ groups +2007
+out +2007 : users\n
+exit 0
+$ groups -- -1
+out -1 : users\n
+exit 0
+$ groups 0
+! groups: '0': no such user
+exit 1
+$ groups +0
+! groups: '+0': no such user
+exit 1
+$ groups \s0
+! groups: ' 0': no such user
+exit 1
+$ groups 1000
+! groups: '1000': no such user
+exit 1
+$ groups +1000
+! groups: '+1000': no such user
+exit 1
+$ groups 1000 ann
+out ann : ann sudo docker users\n
+! groups: '1000': no such user
+exit 1
+$ stdout=full groups ann
+! groups: write error: No space left on device
+exit 1
+$ stdout=full groups ann nosuch
+! groups: 'nosuch': no such user
+! groups: write error
+exit 1
+$ stdout=full groups nosuch ann
+! groups: 'nosuch': no such user
+! groups: write error: No space left on device
+exit 1
+$ stdout=full groups bob
+! groups: cannot find name for group ID 5555
+! groups: write error: No space left on device
+exit 1
+$ stdout=full groups nosuch
+! groups: 'nosuch': no such user
+exit 1
+== groups and options
+$ groups -x
+! groups: invalid option -- 'x'
+! Try 'groups --help' for more information.
+exit 1
+$ groups -xy ann
+! groups: invalid option -- 'x'
+! Try 'groups --help' for more information.
+exit 1
+$ groups ann -z
+! groups: invalid option -- 'z'
+! Try 'groups --help' for more information.
+exit 1
+$ groups root -x nosuch
+! groups: invalid option -- 'x'
+! Try 'groups --help' for more information.
+exit 1
+$ groups ann -- -z
+out ann : ann sudo docker users\n
+! groups: '-z': no such user
+exit 1
+$ groups ann -- root
+out ann : ann sudo docker users\nroot : root\n
+exit 0
+$ groups -- ann --help
+out ann : ann sudo docker users\n
+! groups: '--help': no such user
+exit 1
+$ groups -- --
+! groups: '--': no such user
+exit 1
+$ groups --foo
+! groups: unrecognized option '--foo'
+! Try 'groups --help' for more information.
+exit 1
+$ groups ann --foo
+! groups: unrecognized option '--foo'
+! Try 'groups --help' for more information.
+exit 1
+$ groups --help=3
+! groups: option '--help' doesn't allow an argument
+! Try 'groups --help' for more information.
+exit 1
+$ groups ann --ver=
+! groups: option '--version' doesn't allow an argument
+! Try 'groups --help' for more information.
+exit 1
+$ groups --=
+! groups: option '--=' is ambiguous; possibilities: '--help' '--version'
+! Try 'groups --help' for more information.
+exit 1
+$ groups -1
+! groups: invalid option -- '1'
+! Try 'groups --help' for more information.
+exit 1
+$ POSIXLY_CORRECT=1 groups root -x
+out root : root\n
+! groups: '-x': no such user
+exit 1
+$ POSIXLY_CORRECT= groups root --help
+out root : root\n
+! groups: '--help': no such user
+exit 1
+$ POSIXLY_CORRECT=1 groups -x root
+! groups: invalid option -- 'x'
+! Try 'groups --help' for more information.
+exit 1
+$ POSIXLY_CORRECT=1 groups -- -x root
+out root : root\n
+! groups: '-x': no such user
+exit 1
+$ POSIXLY_CORRECT=1 groups root -- ann
+out root : root\nann : ann sudo docker users\n
+! groups: '--': no such user
+exit 1
