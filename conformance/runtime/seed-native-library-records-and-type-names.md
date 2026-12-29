@@ -2,7 +2,7 @@
 
 Format: `../README.md`.
 Spec: Chapters 33 §3.3; 36 §§1.1, 1.4; 46 §§3.1, 3.2, 5.1, 7; and
-49 §§2–3, 6, 7.2 at exact tip `51ec9a071ecef28ab05560b9d7dd0c382550819a`.
+49 §§2–3, 4.1, 6, 7.2 at exact tip `51ec9a071ecef28ab05560b9d7dd0c382550819a`.
 
 These are contract expectations. No product tests, native-library build,
 official conformance runner, or CI run was done for this seed.
@@ -114,14 +114,16 @@ official conformance runner, or CI run was done for this seed.
 ### runtime/native-library/records-effect-row-types-are-excluded
 
 - promise class: durable invariant.
-- spec: §49 §§2.3, 6; §36 §§1.1, 1.4.
+- spec: §49 §§2.3, 4.1, 6; §36 §§1.1, 1.4.
 - given: make three pairs of otherwise identical checked-package fixtures,
-  with matching package identities and stable declaration symbols. In each
-  pair, vary only a function type's latent row between empty and non-empty:
-  an exported constructor field in a data family, a record field, and a
-  transparent type definition naming a function type. Each public name is
-  reached from an exported identity; the data constructor is also public.
-  Keep the record's field names, count, and order fixed.
+  with matching package identities and stable declaration symbols. Vary only
+  one function type's latent row: in public `Box`'s constructor `MkBox`,
+  public record `Run`'s field, and public type definition `Act`. For each
+  of these types, private pure helpers have signatures
+  `never_X : X → Int → Int` and `past_X : (X → Int → Int) → Int → Int`.
+  An exported result index uses `At (past_X never_X n)`; no export takes or
+  returns `X`.
+  Keep `Run`'s field names, count, and order fixed.
 - expect: all six provider builds succeed. Each empty-row fixture includes
   its reached type name; the data
   family also includes its exported constructor. Each non-empty-row fixture
@@ -139,14 +141,17 @@ official conformance runner, or CI run was done for this seed.
 ### runtime/native-library/records-effect-row-import-does-not-become-pure
 
 - promise class: discriminating.
-- spec: §49 §2.3; §33 §3.3; §36 §§1.1, 1.4.
+- spec: §49 §§2.3, 4.1; §33 §3.3; §36 §§1.1, 1.4.
 - given: L has public type definition `Act`, naming
-  `Int →[Console] Int`, and exports an identity function `keepAct : Act → Act`
-  plus the public constructor `MkBox` of `Box`, whose field has that same
-  function type. Compare builds with L's source and with its compiled
-  library: one pure function takes `k : Act` and applies it; another takes
-  `b : Box`, matches `MkBox k`, and applies `k`. Keep an empty-row version
-  of each fixture as a positive control.
+  `Int →[Console] Int`, and public `Box` with constructor `MkBox` carrying
+  that function type. For each `X` in `{Act, Box}`, reach the name only
+  through private pure helpers `never_X : X → Int → Int` and
+  `past_X : (X → Int → Int) → Int → Int`, used by an exported result index
+  `At (past_X never_X n)`; no export takes or returns `Act` or `Box`. Compare
+  builds with L's source and compiled library: one pure function takes
+  `k : Act` and applies it; another takes `b : Box`, matches `MkBox k`, and
+  applies `k`. Keep an empty-row version of each fixture as a positive
+  control.
 - expect: both effectful source programs refuse by effect escape. The
   library-consumer programs refuse at name resolution with `UnboundName`;
   they must not treat the omitted names' functions as pure. Both empty-row
@@ -158,11 +163,13 @@ official conformance runner, or CI run was done for this seed.
 ### runtime/native-library/effect-row-type-argument-keeps-wrapper-name
 
 - promise class: durable invariant.
-- spec: §49 §§2.3, 6; §36 §§1.1, 1.4.
-- given: L exports an effect-free generic `Wrap a`, its constructor, and an
-  extractor for `a`. In both the source and library consumer, instantiate
-  `a` as `Int →[Console] Int`; use the extractor and apply the function in
-  a pure `fn`. Also run the same program with `a = Int → Int`.
+- spec: §49 §§2.3, 4.1, 6; §36 §§1.1, 1.4.
+- given: L declares an effect-free generic `Wrap a` with public constructor
+  `MkWrap` and exports the monomorphic function `wrap : Int → Wrap Int` to
+  reach `Wrap`. Do not export a generic extractor for `a`. In both source
+  and library builds, a consumer takes `w : Wrap (Int →[Console] Int)`,
+  matches `MkWrap k`, and applies `k` in a pure `fn`. Also run the same
+  program with `w : Wrap (Int → Int)`.
 - expect: `Wrap` and its constructor remain in the type table. Both builds
   refuse the effectful pure call by effect escape, but both accept the
   empty-row control. The library does not treat the effectful type argument
@@ -339,10 +346,12 @@ the effect-row ruling `evt_2mqa4dhjyhztv`, and the exact specification tip
 above. No external references, `local/refs`, or copyleft material were
 consulted.
 
-Checks: 6 fired: the effect-row exclusion cases cover data, record, and
-transparent type-definition declarations plus the data constructor; each
-has a rowless control. AC-2's eight field-table refusal rows remain. 8 fired:
+Checks: 4 fired: row-bearing names enter only through the `At` result
+index, not an export argument or result; `Wrap` is reached through the
+monomorphic `wrap : Int → Wrap Int`. 6 fired: the effect-row cases cover data,
+record, and transparent type definitions plus the data constructor, each with
+an empty-row control; AC-2's eight field-table refusal rows remain. 8 fired:
 including `Act` or `Box`/`MkBox` would let the library-only pure-call cases
-pass where source rejects; with the names omitted, the import refuses. 9
-fired: each fixture pair holds package identity and stable symbols fixed and
-varies only the latent row.
+pass where source rejects; with the names omitted, import refuses. 9 fired:
+each fixture pair holds package identity and stable symbols fixed and varies
+only the latent row.
