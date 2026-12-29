@@ -618,6 +618,88 @@ class ParserTests(unittest.TestCase):
                                  f'audit inconclusive (opaque record) without known group exit: {entry!r}')
                 self.assertEqual(discharged, [])
 
+    # Reduced from CI run 52408069701, shard 4: the records that create, start,
+    # signal and end its processes. A worker of `ken run` finds its parent gone
+    # and kills itself (thread 23189) while its other thread (23190) runs.
+    own_kill_start = [
+        '23178 execve("/target/lang_elab_worker_parent_death", ["lang_elab_worker_parent_death"], 0x1) = 0',
+        '23178 clone3({flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|'
+        'CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, exit_signal=0} => {parent_tid=[23181]}, 88) = 23181',
+        '23181 clone3({flags=CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND, exit_signal=SIGCHLD}, 88 <unfinished ...>',
+        '23184 execve("/target/ken", ["ken", "run"], 0x1 <unfinished ...>',
+        '23181 <... clone3 resumed>)             = 23184',
+        '23184 <... execve resumed>)             = 0',
+        '23184 clone3({flags=CLONE_VM|CLONE_VFORK|CLONE_CLEAR_SIGHAND, exit_signal=SIGCHLD}, 88 <unfinished ...>',
+        '23188 execve("/target/ken", ["ken", "run"], 0x1 <unfinished ...>',
+        '23184 <... clone3 resumed>)             = 23188',
+        '23188 <... execve resumed>)             = 0',
+        '23181 kill(23184, SIGKILL <unfinished ...>',
+        '23181 <... kill resumed>)               = 0',
+        '23184 +++ killed by SIGKILL +++',
+        *(f'23188 clone3({{flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|CLONE_SETTLS|'
+          f'CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID, exit_signal=0}} => {{parent_tid=[{tid}]}}, 88) = {tid}'
+          for tid in (23189, 23190)),
+    ]
+    own_kill_call = '23189 kill(23188, SIGKILL <unfinished ...>'
+    own_kill_entry = '23190 ???( <unfinished ...>'
+    own_kill_result = '23189 <... kill resumed>)               = ?'
+    own_kill_entry_end = '23190 <... ??? resumed>)                = ?'
+    own_kill_end = [
+        '23189 +++ killed by SIGKILL +++',
+        '23190 +++ killed by SIGKILL +++',
+        '23188 +++ killed by SIGKILL +++',
+        '23181 exit(0)                           = ?',
+        '23178 exit_group(0)                     = ?',
+        '23181 +++ exited with 0 +++',
+        '23178 +++ exited with 0 +++',
+    ]
+
+    def test_opaque_entry_discharged_by_a_kill_of_its_own_process(self):
+        for tail in ([], [self.own_kill_entry_end]):
+            with self.subTest(paired=bool(tail)):
+                discharged = []
+                reads = list(trace_events(
+                    [*self.own_kill_start, self.own_kill_call, self.own_kill_entry, self.own_kill_result, *tail,
+                     *self.own_kill_end], '/', group_exit_unfinished=lambda *item: discharged.append(item)))
+                self.assertEqual({read.path for read in reads}, {'/target/lang_elab_worker_parent_death',
+                                                                 '/target/ken'})
+                self.assertEqual(discharged, [('23190', 'sigkill')])
+
+    def test_opaque_entry_own_kill_refusals(self):
+        # Each row leaves open that the entry's call ran before the process died.
+        start, call, entry, result, entry_end, end = (
+            self.own_kill_start, self.own_kill_call, self.own_kill_entry, self.own_kill_result,
+            self.own_kill_entry_end, self.own_kill_end)
+        failed = result.replace('= ?', '= -1 EPERM (Operation not permitted)')
+        third = ('23188 clone3({flags=CLONE_VM|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD, exit_signal=0} => '
+                 '{parent_tid=[23191]}, 88) = 23191')
+        for label, records in (
+            ('o1 it kills another process', [*start, call.replace('23188', '23184'), entry, result, entry_end, *end]),
+            ('o2 it sends another signal', [*start, call.replace('SIGKILL', 'SIGTERM'), entry, result, entry_end, *end]),
+            ('o3 its kill fails', [*start, call, entry, failed, entry_end, *end]),
+            ('o4 the entry ends before the kill', [*start, call, entry, entry_end, result, *end]),
+            ('o5 its kill begins after the entry', [*start, entry, call, result, entry_end, *end]),
+            ('o6 its process still makes calls',
+             [*start, third, call, entry, result, '23191 openat(AT_FDCWD, "/tmp/input", O_RDONLY) = 3', entry_end,
+              '23191 +++ killed by SIGKILL +++', *end]),
+            ('o7 its kill returns 0', [*start, call, entry, result.replace('= ?', '= 0'), entry_end, *end]),
+            ('o8 the sender exits',
+             [*start, call, entry, result, entry_end, '23189 +++ exited with 0 +++', *end[1:]]),
+            # A sender outside the process dies in its own kill. Nobody knows
+            # whether its signal was sent.
+            ('o9 the kill of another process shows no result',
+             [*self.kill_start, self.kill_call, self.kill_entry, self.kill_result.replace('= 0', '= ?'),
+              self.kill_reap, '436975 +++ killed by SIGKILL +++']),
+        ):
+            entry = next(line for line in records if '???( ' in line)
+            with self.subTest(label):
+                discharged = []
+                with self.assertRaises(AuditError) as error:
+                    list(trace_events(records, '/', group_exit_unfinished=lambda *item: discharged.append(item)))
+                self.assertEqual(str(error.exception),
+                                 f'audit inconclusive (opaque record) without known group exit: {entry!r}')
+                self.assertEqual(discharged, [])
+
     def test_opaque_context_is_the_group_and_what_reaches_it(self):
         start, call, entry, reap, end = (self.kill_start, self.kill_call.replace('SIGKILL', 'SIGTERM'),
                                          self.kill_entry, self.kill_reap, self.kill_end)
