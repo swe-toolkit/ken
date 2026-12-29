@@ -1,0 +1,129 @@
+//! APP-COREUTILS-WHOAMI-GROUPS: the packages that `id`, `whoami` and `groups` share, their
+//! laws, and what they trust. What the tools print is in `ken-cli`'s tests
+//! `cat_coreutils_id` and `cat_coreutils_whoami_groups`.
+
+#[path = "support/catalog_or.rs"]
+mod catalog_or;
+
+use std::collections::BTreeSet;
+
+use ken_elaborator::ElabEnv;
+
+const MODULES: [&str; 4] = [
+    "Capability.Process.Options",
+    "Capability.Process.Report",
+    "Capability.System.Groups",
+    "Capability.System.Accounts",
+];
+
+fn load(env: &mut ElabEnv, module: &str) {
+    env.elaborate_module_from_roots(&[catalog_or::catalog_root()], module)
+        .unwrap_or_else(|error| panic!("{module} loads: {error:?}"));
+}
+
+/// AC-2, "with its laws". Promise class: durable invariant.
+///
+/// MEASURED: the trusted base before and after the four modules load, after the modules that
+/// they import, and that their examples check. CLAIMED: none of them declares an axiom. THE
+/// GAP: what the imported modules trust is not looked at here.
+#[test]
+fn the_shared_packages_add_no_trust() {
+    let mut env = ElabEnv::new().expect("prelude");
+    for provider in [
+        "Capability.Console.Text",
+        "Capability.Process.Environment",
+        "Capability.Process.Exit",
+        "Capability.System.ErrorText",
+        "Capability.System.Host",
+        "Data.Binary.BytesJoin",
+        "Data.Collections.Derived",
+        "Data.Sums.Combinators",
+        "Data.Text.OperandQuote",
+    ] {
+        load(&mut env, provider);
+    }
+    let trusted = |env: &ElabEnv| -> BTreeSet<_> { env.env.trusted_base().into_iter().collect() };
+    let before = trusted(&env);
+    for module in MODULES {
+        load(&mut env, module);
+        env.execute_loaded_entry_checked_fences(module)
+            .unwrap_or_else(|error| panic!("the fences of {module} check: {error:?}"));
+        assert_eq!(trusted(&env), before, "{module} adds no trust");
+    }
+}
+
+/// AC-2, "with its laws". Promise class: durable invariant.
+///
+/// MEASURED: a client that states the laws for all their arguments, with public names only.
+/// CLAIMED: no group is lost or added on the way from the system to the pieces of a line; a
+/// user is missing only if the system said so; `--` makes operands of all that follows; and
+/// a message or a lost line gives exit code 1, whatever is written later. THE GAP: that `--`
+/// has the shape `TwoDashes`, and that the tools use these functions, is shown by their rows.
+#[test]
+fn a_client_gets_the_laws() {
+    let mut env = ElabEnv::new().expect("prelude");
+    for module in MODULES {
+        load(&mut env, module);
+    }
+    env.elaborate_file(
+        "import Core.Logic.Transport (cong, trans)\n\
+         import Capability.Process.Options (Ending, Shape, TwoDashes, read_operands, shape_of)\n\
+         import Capability.Process.Report\n\
+           (Report, failure, report_code, report_message, report_write)\n\
+         import Capability.System.Accounts\n\
+           (Piece, Style, numbers_of, separated, user_or_problem)\n\
+         import Capability.System.Groups (is_in, own_groups_first, process_groups)\n\
+         theorem printed (n : Int) (r : Int) (e : Int) (gs : List Int) (b : Bytes) (s : Style)\n\
+             : Equal Bool\n\
+                 (is_in n (numbers_of (separated b s (own_groups_first r e gs))))\n\
+                 (is_in n (Cons Int r (Cons Int e gs))) =\n\
+           trans Bool\n\
+             (is_in n (numbers_of (separated b s (own_groups_first r e gs))))\n\
+             (is_in n (own_groups_first r e gs))\n\
+             (is_in n (Cons Int r (Cons Int e gs)))\n\
+             (cong (List Int) Bool (numbers_of (separated b s (own_groups_first r e gs)))\n\
+               (own_groups_first r e gs) (is_in n)\n\
+               (separated::keeps_numbers b s (own_groups_first r e gs)))\n\
+             (own_groups_first::are_all n r e gs)\n\
+         theorem of_the_process (n : Int) (e : Int) (gs : List Int)\n\
+             : Equal Bool (is_in n (process_groups e gs)) (is_in n (Cons Int e gs)) =\n\
+           process_groups::are_all n e gs\n\
+         theorem missing (o : Bytes) (a : Result IOError (Option UserAccount))\n\
+             (none : Equal (Result Bytes (Option UserAccount)) (user_or_problem o a)\n\
+               (Ok Bytes (Option UserAccount) (None UserAccount)))\n\
+             : Equal (Result IOError (Option UserAccount)) a\n\
+                 (Ok IOError (Option UserAccount) (None UserAccount)) =\n\
+           user_or_problem::missing_is_answered o a none\n\
+         theorem behind_dashes (t : Bytes) (h : Bytes) (v : Bytes) (p : Bool) (d : Bytes)\n\
+             (rest : List Bytes) (dashes : Equal Shape (shape_of d) TwoDashes)\n\
+             : Equal (Result Ending (List Bytes)) (read_operands t h v p (Cons Bytes d rest))\n\
+                 (Ok Ending (List Bytes) rest) =\n\
+           read_operands::after_two_dashes t h v p d rest dashes\n\
+         theorem failed_stays (r : Report) (w : Result IOError Unit)\n\
+             : Equal ExitCode (report_code (report_write w (report_message r))) failure =\n\
+           report_code::write_keeps_failure w (report_message r) (report_code::message_fails r)\n\
+         theorem lost_stays (r : Report) (c : IOError) (w : Result IOError Unit)\n\
+             : Equal ExitCode\n\
+                 (report_code (report_write w (report_write (Err IOError Unit c) r))) failure =\n\
+           report_code::write_keeps_failure w (report_write (Err IOError Unit c) r)\n\
+             (report_code::lost_line_fails c r)",
+    )
+    .expect("a client gets the laws");
+}
+
+/// Promise class: durable invariant.
+///
+/// MEASURED: a client with a public name of the report and with its constructor. CLAIMED: a
+/// tool cannot make a report by hand, and so cannot clear a failure. THE GAP: a tool can
+/// still use `no_report` a second time.
+#[test]
+fn a_tool_cannot_make_a_report_by_hand() {
+    let client = |name: &str| {
+        let mut env = ElabEnv::new().expect("prelude");
+        load(&mut env, "Capability.Process.Report");
+        let text = format!("import Capability.Process.Report ({name})\nconst client : Int = 0");
+        env.elaborate_file(&text).map(|_| ())
+    };
+    client("no_report").expect("a public name");
+    client("MkReport").expect_err("a private constructor");
+}
