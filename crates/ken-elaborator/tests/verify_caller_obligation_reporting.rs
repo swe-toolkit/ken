@@ -281,6 +281,48 @@ fn a_proof_that_rests_on_a_written_axiom_is_a_proof() {
     assert!(!package.artifact.semantic.trusted_base_delta.is_empty());
 }
 
+/// SOURCE: `22 §1` and `§3`, `46 §6` and the ruling `evt_7xrb9cq0j891r`.
+/// Promise class: durable invariant. MEASURED: the lines, and the entries of the
+/// package, for a function that hands an open proof on: by a `let`, and as an
+/// argument of a helper. CLAIMED: a claim that follows from what is in scope is
+/// proved, also when an open claim is what brought it into scope. That one keeps its
+/// line, and the package lists it as trusted. THE GAP: a `match` hands a proof on
+/// too.
+#[test]
+fn a_claim_that_follows_from_its_scope_is_proved_and_the_open_one_stays_visible() {
+    const START: &str = "\
+fn low (n : Int) : Bool = leq_int n (9 : Int)
+def Small = { n : Int | Equal Bool (low n) True }
+prove claim : (x : Int) → Equal Bool (low x) True
+";
+    let by_let = "fn small (x : Int) : Small = let h : Equal Bool (low x) True = claim x in x\n";
+    let by_helper = "\
+fn inner (x : Int) (h : Equal Bool (low x) True) : Small = x
+fn small (x : Int) : Small = inner x (claim x)
+";
+    for (form, owner) in [(by_let, "small"), (by_helper, "inner")] {
+        let source = format!("{START}{form}const main : Int = small 3\n");
+        let mut env = ElabEnv::new().expect("prelude");
+        let results = env
+            .elaborate_file_v1(&source)
+            .expect("an open claim is accepted");
+        let recorded = results.iter().map(|result| result.obligations.len());
+        assert_eq!(recorded.sum::<usize>(), 2, "{form}");
+        let reports = render_open_obligations(&env, &results);
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert!(reports[0].starts_with("unknown claim.prove at "));
+
+        let package = package(&source);
+        let refinement = status_in_package(&package, &format!("{owner}.refinement."));
+        assert_eq!(refinement, ObligationStatus::Proved, "{form}");
+        let open = status_in_package(&package, "claim.prove");
+        assert_eq!(open, ObligationStatus::Unknown, "{form}");
+        let claim = StableSymbol::declaration("claims", &[], "claim");
+        let trusted = &package.artifact.semantic.trusted_base_delta;
+        assert!(trusted.contains_key(&claim), "{form}: {trusted:?}");
+    }
+}
+
 /// SOURCE: the ruling `evt_5hpgt44c0jr19`, point 3.
 /// Promise class: durable invariant. MEASURED: the lines of a program over a chain of
 /// modules whose names are in the opposite order, in several environments. CLAIMED:
