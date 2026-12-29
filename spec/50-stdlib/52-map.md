@@ -173,14 +173,31 @@ WP, and would guess the follow-on's scheme (AVL vs red-black vs weight-balanced)
 wrong.
 
 **The balanced table is its own package.** `Data.Collections.OrderedTable`
-provides `empty`, `insert`, `lookup`, `delete`, `to_list`, `size`, and `depth`
-over a height-balanced tree. Its laws state that a look-up follows inserts
-and deletes, that the listing is strictly ascending and agrees with the
-look-up, and that the depth is bounded by the logarithm of the size. It
+provides `empty`, `insert`, `update`, `lookup`, `delete`, `to_list`, `size`,
+and `depth` over a height-balanced tree. Its laws state that a look-up follows
+inserts and deletes, that the listing is strictly ascending and agrees with
+the look-up, and that the depth is bounded by the logarithm of the size. It
 supersedes this carrier as the table that programs build and query. This
 carrier stays as the one on which the set and relation laws (`58`) are
 proved. Its operations are private, so a program has one keyed table to
 import.
+
+In one tree walk, `update` changes the value at a key by passing `change`
+the current value as `Some`, or `None` if the key is absent. Its law is:
+
+```ken
+pub theorem updated_is_inserted
+      (k : Type)
+      (v : Type)
+      (d : Ord k)
+      (key : k)
+      (change : Option v → v)
+      (t : OrderedTable k v (ord_leq_at k d))
+    : Equal
+        (OrderedTable k v (ord_leq_at k d))
+        (update k v d key change t)
+        (insert k v d key (change (lookup k v d key t)) t)
+```
 
 Package home: the `collections` package (`catalog/packages/Data/Collections/`, alongside the
 landed `List`/`Nat` floor); exact file path is Foundation's to fix.
