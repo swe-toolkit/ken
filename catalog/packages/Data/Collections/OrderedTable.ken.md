@@ -47,7 +47,8 @@ the entries, and `depth` counts the levels of the tree. All operations return
 new values and leave their arguments usable.
 
 ```ken
-import Core.Classes.LawfulClasses (IsTrue, Ord, ord_leq_at, bool_or, leq_nat)
+import Core.Classes.LawfulClasses
+  (IsTrue, Ord, bool_false_of_not_true, bool_or, leq_nat, ord_leq_at)
 
 import Core.Logic.Conjunction (And)
 
@@ -817,12 +818,6 @@ theorem gt_flip
     : Below k (ord_leq_at k d) b a =
   sided_flip_gt (d.leq a b) (d.leq b a) (d.total a b) h
 
-theorem not_true_is_false (b : Bool) : (IsTrue b → Bottom) → Equal Bool b False =
-  match b {
-    True ↦ λh. absurd (h Proved);
-    False ↦ λ_. Proved
-  }
-
 theorem true_not_false (b : Bool) : Equal Bool b True → Equal Bool b False → Bottom =
   match b {
     True ↦ λ_ h. h;
@@ -843,7 +838,7 @@ theorem below_trans
     second = sided_parts (d.leq b c) (d.leq c b) bc;
     there = d.trans a b c first.1 second.1;
     back =
-      not_true_is_false
+      bool_false_of_not_true
         (d.leq c a)
         (λca. true_not_false (d.leq c b) (d.trans c a b ca first.1) second.2)
   in
