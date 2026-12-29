@@ -1,0 +1,1223 @@
+# What GNU touch 9.7 gave with LC_ALL=C and TZ=UTC0. Each command ran in a new folder with
+# this tree.
+# Below a command: a variable that is set, the umask if it is not 022, and what the folder
+# has besides; the lines on stderr after `!`; the entries whose times changed, after `set`,
+# and new empty files with their mode, after `made`, each with its access time and its
+# modification time; and the exit code if it is not 0.
+# A time is a number of seconds since 1970 and the nanoseconds after it, so -6.750000000 is
+# three quarters of a second after -6. `now` is a time while the command ran. A time that the
+# file system cannot hold is the one that touch asked the kernel for.
+# A link whose access time moved only because it was followed is not named.
+# `\s` is a space, `\n` a line break, `""` nothing, and `{x*3}` stands for xxx.
+# `given fault CALL NUMBER`: the system call CALL fails with this error number each time.
++ dir d
++ file f q
++ file g r
++ link lf f
++ link ld d
++ link dang none
++ link loop loop
++ file ro s
++ file zero u
++ dir nx
++ file nx/i v
++ chmod 444 ro
++ chmod 0 zero
++ chmod 0 nx
++ times d 981173106.123456789 1015218367.987654321
++ times f 981173106.123456789 1015218367.987654321
++ times g 5.000000000 6.500000000
++ times ro 981173106.123456789 1015218367.987654321
++ times zero 981173106.123456789 1015218367.987654321
++ times nx/i 981173106.123456789 1015218367.987654321
++ times nx 981173106.123456789 1015218367.987654321
++ times lf 1000.000000000 2000.000000000
++ times ld 1000.000000000 2000.000000000
++ times dang 1000.000000000 2000.000000000
++ times loop 1000.000000000 2000.000000000
++ times . 981173106.123456789 1015218367.987654321
+== files
+$ f
+set f now now
+$ new
+made new 644 now now
+$ new d/new2
+made d/new2 644 now now
+made new 644 now now
+$ d
+set d now now
+$ d/
+set d now now
+$ f/
+! touch: setting times of 'f/': Not a directory
+exit 1
+$ new/
+! touch: setting times of 'new/': No such file or directory
+exit 1
+$ none/new
+! touch: cannot touch 'none/new': No such file or directory
+exit 1
+$ f/new
+! touch: cannot touch 'f/new': Not a directory
+exit 1
+$ lf
+set f now now
+$ ld
+set d now now
+$ ld/
+set d now now
+$ ld/.
+set d now now
+$ lf/
+! touch: setting times of 'lf/': Not a directory
+exit 1
+$ dang
+made none 644 now now
+$ dang/
+! touch: setting times of 'dang/': No such file or directory
+exit 1
+$ loop
+! touch: cannot touch 'loop': Too many levels of symbolic links
+exit 1
+$ .
+set . now now
+$ ./f
+set f now now
+$ d/.
+set d now now
+$ new/.
+! touch: cannot touch 'new/.': No such file or directory
+exit 1
+$ f/.
+! touch: cannot touch 'f/.': Not a directory
+exit 1
+$ none/new/
+! touch: cannot touch 'none/new/': No such file or directory
+exit 1
+$ f/x/
+! touch: cannot touch 'f/x/': Not a directory
+exit 1
+$ nx/new/
+! touch: cannot touch 'nx/new/': Permission denied
+exit 1
+$ d/new/
+! touch: setting times of 'd/new/': No such file or directory
+exit 1
+$ d//new
+made d/new 644 now now
+$ d/new//
+! touch: setting times of 'd/new//': No such file or directory
+exit 1
+$ ro
+set ro now now
+$ zero
+set zero now now
+$ nx
+set nx now now
+$ nx/i
+! touch: cannot touch 'nx/i': Permission denied
+exit 1
+$ nx/new
+! touch: cannot touch 'nx/new': Permission denied
+exit 1
+$ nx/i/
+! touch: cannot touch 'nx/i/': Permission denied
+exit 1
+$ ""
+! touch: cannot touch '': No such file or directory
+exit 1
+$ -- -new
+made -new 644 now now
+$ f none/a g
+! touch: cannot touch 'none/a': No such file or directory
+set f now now
+set g now now
+exit 1
+$ f f
+set f now now
+$ {a*256}
+! touch: cannot touch '{a*256}': File name too long
+exit 1
+$ {a*255}
+made {a*255} 644 now now
+$ p
+given fifo p
+set p now now
+$ it's a\sb
+made a\sb 644 now now
+made it's 644 now now
+$ none/n\nl
+! touch: cannot touch 'none/n'$'\\n''l': No such file or directory
+exit 1
+$ none/\xe9
+! touch: cannot touch 'none/'$'\\351': No such file or directory
+exit 1
+$ -- f f
+set f now now
+$ 01020304 f
+made 01020304 644 now now
+set f now now
+$ 0102030420 f
+made 0102030420 644 now now
+set f now now
+$ new
+umask 077
+made new 600 now now
+$ new
+umask 0
+made new 666 now now
+$ -d @5 new
+umask 777
+made new 0 5.000000000 5.000000000
+$ -c new
+$ -c new f
+set f now now
+$ -c none/new
+$ -c f/new
+! touch: setting times of 'f/new': Not a directory
+exit 1
+$ --no-create new
+$ -c nx/i
+! touch: setting times of 'nx/i': Permission denied
+exit 1
+$ -c nx/new
+! touch: setting times of 'nx/new': Permission denied
+exit 1
+$ -c ""
+$ -c {a*256}
+! touch: setting times of '{a*256}': File name too long
+exit 1
+$ -c dang
+$ -c lf
+set f now now
+$ -c f/
+! touch: setting times of 'f/': Not a directory
+exit 1
+$ -c new/
+$ -c d
+set d now now
+$ -c zero
+set zero now now
+$ -c .
+set . now now
+$ f
+given fault utimensat 1
+! touch: setting times of 'f': Operation not permitted
+exit 1
+$ -d @5 f
+given fault utimensat 1
+! touch: setting times of 'f': Operation not permitted
+exit 1
+$ -d @5 ro
+given fault utimensat 1
+! touch: cannot touch 'ro': Permission denied
+exit 1
+$ ro
+given fault utimensat 13
+! touch: cannot touch 'ro': Permission denied
+exit 1
+$ d
+given fault utimensat 13
+! touch: setting times of 'd': Permission denied
+exit 1
+$ -d @5 d d/
+given fault utimensat 1
+! touch: setting times of 'd': Operation not permitted
+! touch: setting times of 'd/': Operation not permitted
+exit 1
+$ -c f ro
+given fault utimensat 1
+! touch: setting times of 'f': Operation not permitted
+! touch: setting times of 'ro': Operation not permitted
+exit 1
+$ -h lf
+given fault utimensat 1
+! touch: setting times of 'lf': Operation not permitted
+exit 1
+$ new
+given fault utimensat 30
+! touch: setting times of 'new': Read-only file system
+made new 644 now now
+exit 1
+$ .
+given fault utimensat 13
+! touch: setting times of '.': Permission denied
+exit 1
+$ lf
+given fault utimensat 1
+! touch: setting times of 'lf': Operation not permitted
+exit 1
+== links
+$ -h lf
+set lf now now
+$ -h ld
+set ld now now
+$ -h dang
+set dang now now
+$ -h loop
+set loop now now
+$ -h f
+set f now now
+$ -h d
+set d now now
+$ -h ld/
+set d now now
+$ -h ld/.
+set d now now
+$ -h lf/
+! touch: setting times of 'lf/': Not a directory
+exit 1
+$ -h lf/.
+! touch: setting times of 'lf/.': Not a directory
+exit 1
+$ -h dang/
+! touch: setting times of 'dang/': No such file or directory
+exit 1
+$ -h new
+! touch: setting times of 'new': No such file or directory
+exit 1
+$ -h new/
+! touch: setting times of 'new/': No such file or directory
+exit 1
+$ -h .
+set . now now
+$ -h ""
+! touch: setting times of '': No such file or directory
+exit 1
+$ -h nx/i
+! touch: setting times of 'nx/i': Permission denied
+exit 1
+$ -h f/x
+! touch: setting times of 'f/x': Not a directory
+exit 1
+$ -h none/x
+! touch: setting times of 'none/x': No such file or directory
+exit 1
+$ -ch new
+$ -ch dang
+set dang now now
+$ -ch f/new
+! touch: setting times of 'f/new': Not a directory
+exit 1
+$ -c -h new f
+set f now now
+$ -h -a lf
+set lf now 2000.000000000
+$ -h -m lf
+set lf 1000.000000000 now
+$ --no-dereference lf
+set lf now now
+$ -h -d @5 lf
+set lf 5.000000000 5.000000000
+$ -a -h -d @5 lf f
+set f 5.000000000 1015218367.987654321
+set lf 5.000000000 2000.000000000
+$ -h -r lf new
+! touch: setting times of 'new': No such file or directory
+exit 1
+$ -h -r lf g
+set g 1000.000000000 2000.000000000
+$ -h -r ld g
+set g 1000.000000000 2000.000000000
+$ -h -r ld/ g
+set g 981173106.123456789 1015218367.987654321
+$ -h -r dang f
+set f 1000.000000000 2000.000000000
+$ -h -r nx/i f
+! touch: failed to get attributes of 'nx/i': Permission denied
+exit 1
+$ -h -r none f
+! touch: failed to get attributes of 'none': No such file or directory
+exit 1
+$ -h -r lf lf
+$ -r lf new
+made new 644 981173106.123456789 1015218367.987654321
+$ -r ld g
+set g 981173106.123456789 1015218367.987654321
+$ -r ld/ g
+set g 981173106.123456789 1015218367.987654321
+$ -r dang f
+! touch: failed to get attributes of 'dang': No such file or directory
+exit 1
+$ -r loop f
+! touch: failed to get attributes of 'loop': Too many levels of symbolic links
+exit 1
+$ -h -r loop f
+set f 1000.000000000 2000.000000000
+== which time
+$ -a f
+set f now 1015218367.987654321
+$ -m f
+set f 981173106.123456789 now
+$ -a -m f
+set f now now
+$ -am f
+set f now now
+$ -f f
+set f now now
+$ -a -d @5 new
+made new 644 5.000000000 now
+$ -m -d @5 new
+made new 644 now 5.000000000
+$ -a -t 202001020304 f
+set f 1577934240.000000000 1015218367.987654321
+$ -m -t 202001020304 f
+set f 981173106.123456789 1577934240.000000000
+$ -t 202001020304 new
+made new 644 1577934240.000000000 1577934240.000000000
+$ -d @5 f
+set f 5.000000000 5.000000000
+$ -d @5 none/a f g
+! touch: cannot touch 'none/a': No such file or directory
+set f 5.000000000 5.000000000
+set g 5.000000000 5.000000000
+exit 1
+$ -d @5 f f/x
+! touch: cannot touch 'f/x': Not a directory
+set f 5.000000000 5.000000000
+exit 1
+$ -r g f
+set f 5.000000000 6.500000000
+$ -rg f
+set f 5.000000000 6.500000000
+$ --ref g f
+set f 5.000000000 6.500000000
+$ --ref=g f
+set f 5.000000000 6.500000000
+$ -r g -a f
+set f 5.000000000 1015218367.987654321
+$ -r g -m f
+set f 981173106.123456789 6.500000000
+$ -r d g
+set g 981173106.123456789 1015218367.987654321
+$ -r d f
+$ -r f g
+set g 981173106.123456789 1015218367.987654321
+$ -r . g
+set g 981173106.123456789 1015218367.987654321
+$ -r none f
+! touch: failed to get attributes of 'none': No such file or directory
+exit 1
+$ -r nx/i f
+! touch: failed to get attributes of 'nx/i': Permission denied
+exit 1
+$ -r "" f
+! touch: failed to get attributes of '': No such file or directory
+exit 1
+$ -r f/ g
+! touch: failed to get attributes of 'f/': Not a directory
+exit 1
+$ -r a\nb f
+! touch: failed to get attributes of 'a'$'\\n''b': No such file or directory
+exit 1
+$ -r none
+! touch: failed to get attributes of 'none': No such file or directory
+exit 1
+$ -r none -r g f
+set f 5.000000000 6.500000000
+$ -r g -r none f
+! touch: failed to get attributes of 'none': No such file or directory
+exit 1
+$ -r zero g
+set g 981173106.123456789 1015218367.987654321
+$ -ad @5 f
+set f 5.000000000 1015218367.987654321
+$ -ad@5 f
+set f 5.000000000 1015218367.987654321
+$ -ar g f
+set f 5.000000000 1015218367.987654321
+$ -mrg f
+set f 981173106.123456789 6.500000000
+$ --time=atime -r g f
+set f 5.000000000 1015218367.987654321
+$ --time=access -r g f
+set f 5.000000000 1015218367.987654321
+$ --time=use -r g f
+set f 5.000000000 1015218367.987654321
+$ --time=mtime -r g f
+set f 981173106.123456789 6.500000000
+$ --time=modify -r g f
+set f 981173106.123456789 6.500000000
+$ --time=a -r g f
+set f 5.000000000 1015218367.987654321
+$ --time=m -r g f
+set f 981173106.123456789 6.500000000
+$ --time=mt -r g f
+set f 981173106.123456789 6.500000000
+$ --time=u -r g f
+set f 5.000000000 1015218367.987654321
+$ --time a -r g f
+set f 5.000000000 1015218367.987654321
+$ --time=a --time=m -r g f
+set f 5.000000000 6.500000000
+$ --time=atime -m -r g f
+set f 5.000000000 6.500000000
+$ --time=m -a -d @7 f
+set f 7.000000000 7.000000000
+$ -t 202001020304 -r g f
+! touch: cannot specify times from more than one source
+! Try 'touch --help' for more information.
+exit 1
+$ -t 202001020304 -d @5 f
+! touch: cannot specify times from more than one source
+! Try 'touch --help' for more information.
+exit 1
+$ -d @5 -t 202001020304 f
+! touch: cannot specify times from more than one source
+! Try 'touch --help' for more information.
+exit 1
+$ -t 202001020304 -r none f
+! touch: cannot specify times from more than one source
+! Try 'touch --help' for more information.
+exit 1
+$ -t 202001020304 -d bogus f
+! touch: cannot specify times from more than one source
+! Try 'touch --help' for more information.
+exit 1
+$ -t 202001020304 -r g -d @5 f
+! touch: cannot specify times from more than one source
+! Try 'touch --help' for more information.
+exit 1
+$ -d @5 -d @7 f
+set f 7.000000000 7.000000000
+$ -d bogus -d @7 f
+set f 7.000000000 7.000000000
+$ -t 202001020304 -t 202101020304 f
+set f 1609556640.000000000 1609556640.000000000
+== options
+$
+! touch: missing file operand
+! Try 'touch --help' for more information.
+exit 1
+$ -c
+! touch: missing file operand
+! Try 'touch --help' for more information.
+exit 1
+$ -a
+! touch: missing file operand
+! Try 'touch --help' for more information.
+exit 1
+$ -t 202001020304
+! touch: missing file operand
+! Try 'touch --help' for more information.
+exit 1
+$ -x f
+! touch: invalid option -- 'x'
+! Try 'touch --help' for more information.
+exit 1
+$ -ax f
+! touch: invalid option -- 'x'
+! Try 'touch --help' for more information.
+exit 1
+$ -d
+! touch: option requires an argument -- 'd'
+! Try 'touch --help' for more information.
+exit 1
+$ -r
+! touch: option requires an argument -- 'r'
+! Try 'touch --help' for more information.
+exit 1
+$ -t
+! touch: option requires an argument -- 't'
+! Try 'touch --help' for more information.
+exit 1
+$ -cd
+! touch: option requires an argument -- 'd'
+! Try 'touch --help' for more information.
+exit 1
+$ --nope f
+! touch: unrecognized option '--nope'
+! Try 'touch --help' for more information.
+exit 1
+$ --no f
+! touch: option '--no' is ambiguous; possibilities: '--no-create' '--no-dereference'
+! Try 'touch --help' for more information.
+exit 1
+$ --n f
+! touch: option '--n' is ambiguous; possibilities: '--no-create' '--no-dereference'
+! Try 'touch --help' for more information.
+exit 1
+$ --
+! touch: missing file operand
+! Try 'touch --help' for more information.
+exit 1
+$ --=x f
+! touch: option '--=x' is ambiguous; possibilities: '--time' '--no-create' '--date' '--reference' '--no-dereference' '--help' '--version'
+! Try 'touch --help' for more information.
+exit 1
+$ --no-c new
+$ --no-d lf
+set lf now now
+$ --no-create=x f
+! touch: option '--no-create' doesn't allow an argument
+! Try 'touch --help' for more information.
+exit 1
+$ --no-d=x lf
+! touch: option '--no-dereference' doesn't allow an argument
+! Try 'touch --help' for more information.
+exit 1
+$ --reference
+! touch: option '--reference' requires an argument
+! Try 'touch --help' for more information.
+exit 1
+$ --date
+! touch: option '--date' requires an argument
+! Try 'touch --help' for more information.
+exit 1
+$ --time
+! touch: option '--time' requires an argument
+! Try 'touch --help' for more information.
+exit 1
+$ --reference f
+! touch: missing file operand
+! Try 'touch --help' for more information.
+exit 1
+$ --help=x
+! touch: option '--help' doesn't allow an argument
+! Try 'touch --help' for more information.
+exit 1
+$ --version=x
+! touch: option '--version' doesn't allow an argument
+! Try 'touch --help' for more information.
+exit 1
+$ --force f
+! touch: unrecognized option '--force'
+! Try 'touch --help' for more information.
+exit 1
+$ -V
+! touch: invalid option -- 'V'
+! Try 'touch --help' for more information.
+exit 1
+$ -\xe9 f
+! touch: invalid option -- '\xe9'
+! Try 'touch --help' for more information.
+exit 1
+$ --no='x f
+! touch: option '--no='x' is ambiguous; possibilities: '--no-create' '--no-dereference'
+! Try 'touch --help' for more information.
+exit 1
+$ --da=@5 f
+set f 5.000000000 5.000000000
+$ --da @5 f
+set f 5.000000000 5.000000000
+$ --date=@5 f
+set f 5.000000000 5.000000000
+$ --date @5 f
+set f 5.000000000 5.000000000
+$ --t=a f
+set f now 1015218367.987654321
+$ --time= f
+! touch: ambiguous argument '' for '--time'
+! Valid arguments are:
+!   - 'atime', 'access', 'use'
+!   - 'mtime', 'modify'
+! Try 'touch --help' for more information.
+exit 1
+$ --time=x f
+! touch: invalid argument 'x' for '--time'
+! Valid arguments are:
+!   - 'atime', 'access', 'use'
+!   - 'mtime', 'modify'
+! Try 'touch --help' for more information.
+exit 1
+$ --time f
+! touch: invalid argument 'f' for '--time'
+! Valid arguments are:
+!   - 'atime', 'access', 'use'
+!   - 'mtime', 'modify'
+! Try 'touch --help' for more information.
+exit 1
+$ --time=ATIME f
+! touch: invalid argument 'ATIME' for '--time'
+! Valid arguments are:
+!   - 'atime', 'access', 'use'
+!   - 'mtime', 'modify'
+! Try 'touch --help' for more information.
+exit 1
+$ --time=atimes f
+! touch: invalid argument 'atimes' for '--time'
+! Valid arguments are:
+!   - 'atime', 'access', 'use'
+!   - 'mtime', 'modify'
+! Try 'touch --help' for more information.
+exit 1
+$ --time=a'b f
+! touch: invalid argument 'a\\'b' for '--time'
+! Valid arguments are:
+!   - 'atime', 'access', 'use'
+!   - 'mtime', 'modify'
+! Try 'touch --help' for more information.
+exit 1
+$ --time=\n f
+! touch: invalid argument '\\n' for '--time'
+! Valid arguments are:
+!   - 'atime', 'access', 'use'
+!   - 'mtime', 'modify'
+! Try 'touch --help' for more information.
+exit 1
+$ --time=x --time=y f
+! touch: invalid argument 'x' for '--time'
+! Valid arguments are:
+!   - 'atime', 'access', 'use'
+!   - 'mtime', 'modify'
+! Try 'touch --help' for more information.
+exit 1
+$ --time=x -t bad f
+! touch: invalid argument 'x' for '--time'
+! Valid arguments are:
+!   - 'atime', 'access', 'use'
+!   - 'mtime', 'modify'
+! Try 'touch --help' for more information.
+exit 1
+$ -t bad --time=x f
+! touch: invalid date format 'bad'
+exit 1
+$ -t bad -x f
+! touch: invalid date format 'bad'
+exit 1
+$ -d bogus -x f
+! touch: invalid option -- 'x'
+! Try 'touch --help' for more information.
+exit 1
+$ -t bad --help
+! touch: invalid date format 'bad'
+exit 1
+$ -t bad
+! touch: invalid date format 'bad'
+exit 1
+$ -d bogus
+! touch: invalid date format 'bogus'
+exit 1
+$ f -a
+set f now 1015218367.987654321
+$ -- f -a
+made -a 644 now now
+set f now now
+$ f -a
+env POSIXLY_CORRECT 1
+made -a 644 now now
+set f now now
+$ -a f -m
+env POSIXLY_CORRECT 1
+made -m 644 now now
+set f now 1015218367.987654321
+$ f -a
+env POSIXLY_CORRECT ""
+made -a 644 now now
+set f now now
+$ -a f --
+env POSIXLY_CORRECT 1
+made -- 644 now now
+set f now 1015218367.987654321
+$ f -- -a
+made -a 644 now now
+set f now now
+$ -fcam f new
+set f now now
+$ -r-a f
+! touch: failed to get attributes of '-a': No such file or directory
+exit 1
+$ --da= -x f
+! touch: invalid option -- 'x'
+! Try 'touch --help' for more information.
+exit 1
+== stamps
+$ -t 202001020304 f
+set f 1577934240.000000000 1577934240.000000000
+$ -t 202001020304.05 f
+set f 1577934245.000000000 1577934245.000000000
+$ -t 2001020304 f
+set f 1577934240.000000000 1577934240.000000000
+$ -t 6801020304 f
+set f 3092699040.000000000 3092699040.000000000
+$ -t 0001020304 f
+set f 946782240.000000000 946782240.000000000
+$ -t 202002290000 f
+set f 1582934400.000000000 1582934400.000000000
+$ -t 202002300304 f
+! touch: invalid date format '202002300304'
+exit 1
+$ -t 201902290304 f
+! touch: invalid date format '201902290304'
+exit 1
+$ -t 200002290000 f
+set f 951782400.000000000 951782400.000000000
+$ -t 202013010304 f
+! touch: invalid date format '202013010304'
+exit 1
+$ -t 202000010304 f
+! touch: invalid date format '202000010304'
+exit 1
+$ -t 202001000304 f
+! touch: invalid date format '202001000304'
+exit 1
+$ -t 202001320304 f
+! touch: invalid date format '202001320304'
+exit 1
+$ -t 202004310304 f
+! touch: invalid date format '202004310304'
+exit 1
+$ -t 202001022404 f
+! touch: invalid date format '202001022404'
+exit 1
+$ -t 202001020360 f
+! touch: invalid date format '202001020360'
+exit 1
+$ -t 202001022359.60 f
+set f 1578009600.000000000 1578009600.000000000
+$ -t 202001020304.60 f
+set f 1577934300.000000000 1577934300.000000000
+$ -t 202012312359.60 f
+set f 1609459200.000000000 1609459200.000000000
+$ -t 202002282359.60 f
+set f 1582934400.000000000 1582934400.000000000
+$ -t 202001020304.61 f
+! touch: invalid date format '202001020304.61'
+exit 1
+$ -t 202001020304.99 f
+! touch: invalid date format '202001020304.99'
+exit 1
+$ -t 202001020304. f
+! touch: invalid date format '202001020304.'
+exit 1
+$ -t 202001020304.5 f
+! touch: invalid date format '202001020304.5'
+exit 1
+$ -t 202001020304.055 f
+! touch: invalid date format '202001020304.055'
+exit 1
+$ -t 202001020304,05 f
+! touch: invalid date format '202001020304,05'
+exit 1
+$ -t 202001020304.0a f
+! touch: invalid date format '202001020304.0a'
+exit 1
+$ -t 202001020304.05.06 f
+! touch: invalid date format '202001020304.05.06'
+exit 1
+$ -t 0102030 f
+! touch: invalid date format '0102030'
+exit 1
+$ -t 010203041 f
+! touch: invalid date format '010203041'
+exit 1
+$ -t 01020304051 f
+! touch: invalid date format '01020304051'
+exit 1
+$ -t 2020010203045 f
+! touch: invalid date format '2020010203045'
+exit 1
+$ -t 20200102030405 f
+! touch: invalid date format '20200102030405'
+exit 1
+$ -t 13020304 f
+! touch: invalid date format '13020304'
+exit 1
+$ -t 01320304 f
+! touch: invalid date format '01320304'
+exit 1
+$ -t 01022404 f
+! touch: invalid date format '01022404'
+exit 1
+$ -t 01020360 f
+! touch: invalid date format '01020360'
+exit 1
+$ -t 01020304.61 f
+! touch: invalid date format '01020304.61'
+exit 1
+$ -t 02300304 f
+! touch: invalid date format '02300304'
+exit 1
+$ -t abc f
+! touch: invalid date format 'abc'
+exit 1
+$ -t "" f
+! touch: invalid date format ''
+exit 1
+$ -t \s01020304 f
+! touch: invalid date format ' 01020304'
+exit 1
+$ -t 01020304\s f
+! touch: invalid date format '01020304 '
+exit 1
+$ -t +1020304 f
+! touch: invalid date format '+1020304'
+exit 1
+$ -t -1020304 f
+! touch: invalid date format '-1020304'
+exit 1
+$ -t bogus f
+! touch: invalid date format 'bogus'
+exit 1
+$ -t a'b f
+! touch: invalid date format 'a\\'b'
+exit 1
+$ -t202001020304 f
+set f 1577934240.000000000 1577934240.000000000
+== stamps far from 2000
+$ -t 7001020304 f
+set f 97440.000000000 97440.000000000
+$ -t 6901020304 f
+set f -31438560.000000000 -31438560.000000000
+$ -t 9912312359.59 f
+set f 946684799.000000000 946684799.000000000
+$ -t 196001020304 f
+set f -315521760.000000000 -315521760.000000000
+$ -t 000001010000 f
+set f -62167219200.000000000 -62167219200.000000000
+$ -t 999912312359.59 f
+set f 253402300799.000000000 253402300799.000000000
+$ -t 999912312359.60 f
+set f 253402300800.000000000 253402300800.000000000
+$ -t 190002290000 f
+! touch: invalid date format '190002290000'
+exit 1
+$ -t 210002290000 f
+! touch: invalid date format '210002290000'
+exit 1
+== seconds
+$ -d @5.25 f
+set f 5.250000000 5.250000000
+$ -d @5,25 f
+set f 5.250000000 5.250000000
+$ -d @-5 f
+set f -5.000000000 -5.000000000
+$ -d @-5.25 f
+set f -6.750000000 -6.750000000
+$ -d @+5 f
+set f 5.000000000 5.000000000
+$ -d \s@5 f
+set f 5.000000000 5.000000000
+$ -d @\s5 f
+set f 5.000000000 5.000000000
+$ -d @5\s f
+set f 5.000000000 5.000000000
+$ -d @\s-5 f
+set f -5.000000000 -5.000000000
+$ -d \x09\n@5\x0b\x0c\x0d f
+set f 5.000000000 5.000000000
+$ -d @0 f
+set f 0.000000000 0.000000000
+$ -d @-0 f
+set f 0.000000000 0.000000000
+$ -d @-0.5 f
+set f -1.500000000 -1.500000000
+$ -d @5.1234567891 f
+set f 5.123456789 5.123456789
+$ -d @5.999999999999 f
+set f 5.999999999 5.999999999
+$ -d @-5.1234567891 f
+set f -6.876543210 -6.876543210
+$ -d @-5.1234567890 f
+set f -6.876543211 -6.876543211
+$ -d @-5.0000000001 f
+set f -6.999999999 -6.999999999
+$ -d @0005 f
+set f 5.000000000 5.000000000
+$ -d @5. f
+! touch: invalid date format '@5.'
+exit 1
+$ -d @.5 f
+! touch: invalid date format '@.5'
+exit 1
+$ -d @ f
+! touch: invalid date format '@'
+exit 1
+$ -d @+ f
+! touch: invalid date format '@+'
+exit 1
+$ -d @5x f
+! touch: invalid date format '@5x'
+exit 1
+$ -d @x f
+! touch: invalid date format '@x'
+exit 1
+$ -d @0x5 f
+! touch: invalid date format '@0x5'
+exit 1
+$ -d @5e3 f
+! touch: invalid date format '@5e3'
+exit 1
+$ -d @5.5.5 f
+! touch: invalid date format '@5.5.5'
+exit 1
+$ -d @5.5,5 f
+! touch: invalid date format '@5.5,5'
+exit 1
+$ -d @5.x f
+! touch: invalid date format '@5.x'
+exit 1
+$ -d @5\s@6 f
+! touch: invalid date format '@5 @6'
+exit 1
+$ -d @5\sZ f
+! touch: invalid date format '@5 Z'
+exit 1
+$ -d @5\s.5 f
+! touch: invalid date format '@5 .5'
+exit 1
+$ -d @9223372036854775807 f
+set f 9223372036854775807.000000000 9223372036854775807.000000000
+$ -d @9223372036854775807.999999999 f
+set f 9223372036854775807.999999999 9223372036854775807.999999999
+$ -d @9223372036854775808 f
+! touch: invalid date format '@9223372036854775808'
+exit 1
+$ -d @-9223372036854775808 f
+set f -9223372036854775808.000000000 -9223372036854775808.000000000
+$ -d @-9223372036854775807.5 f
+set f -9223372036854775808.500000000 -9223372036854775808.500000000
+$ -d @-9223372036854775808.5 f
+! touch: invalid date format '@-9223372036854775808.5'
+exit 1
+$ -d @-9223372036854775809 f
+! touch: invalid date format '@-9223372036854775809'
+exit 1
+$ -d @20000000000 f
+set f 20000000000.000000000 20000000000.000000000
+$ -d @-20000000000 f
+set f -20000000000.000000000 -20000000000.000000000
+$ -d @5 f
+env TZ EST5
+set f 5.000000000 5.000000000
+== zones
+$ -d 2020-01-02Z f
+set f 1577923200.000000000 1577923200.000000000
+$ -d 2020-01-02\sZ f
+set f 1577923200.000000000 1577923200.000000000
+$ -d 2020-01-02UTC f
+set f 1577923200.000000000 1577923200.000000000
+$ -d 2020-01-02\sUTC\s f
+set f 1577923200.000000000 1577923200.000000000
+$ -d 2020-01-02T03:04Z f
+set f 1577934240.000000000 1577934240.000000000
+$ -d 2020-01-02T03:04:05Z f
+set f 1577934245.000000000 1577934245.000000000
+$ -d 2020-01-02\s03:04:05\sZ f
+set f 1577934245.000000000 1577934245.000000000
+$ -d 2020-01-02\s03:04:05\sUTC f
+set f 1577934245.000000000 1577934245.000000000
+$ -d 2020-01-02\s03:04:05\s\sUTC f
+set f 1577934245.000000000 1577934245.000000000
+$ -d 2020-01-02T03:04:05UTC f
+set f 1577934245.000000000 1577934245.000000000
+$ -d 2020-01-02T03:04:05.5Z f
+set f 1577934245.500000000 1577934245.500000000
+$ -d 2020-01-02T03:04:05+02:00 f
+set f 1577927045.000000000 1577927045.000000000
+$ -d 2020-01-02T03:04:05,5+0200 f
+set f 1577927045.500000000 1577927045.500000000
+$ -d 2020-01-02\s03:04:05\s-0530 f
+set f 1577954045.000000000 1577954045.000000000
+$ -d 2020-01-02T03:04:05+02 f
+set f 1577927045.000000000 1577927045.000000000
+$ -d 2020-01-02T03:04-02 f
+set f 1577941440.000000000 1577941440.000000000
+$ -d 2020-01-02T03:04\s+00:00 f
+set f 1577934240.000000000 1577934240.000000000
+$ -d 2020-01-02T03:04\s-00 f
+set f 1577934240.000000000 1577934240.000000000
+$ -d 2020-01-02T03:04+24 f
+set f 1577847840.000000000 1577847840.000000000
+$ -d 2020-01-02T03:04-24:00 f
+set f 1578020640.000000000 1578020640.000000000
+$ -d 2020-01-02T03:04+2360 f
+set f 1577847840.000000000 1577847840.000000000
+$ -d 2020-01-02T03:04+02:99 f
+set f 1577921100.000000000 1577921100.000000000
+$ -d 2020-01-02T03:04+24:01 f
+! touch: invalid date format '2020-01-02T03:04+24:01'
+exit 1
+$ -d 2020-01-02T03:04+2399 f
+! touch: invalid date format '2020-01-02T03:04+2399'
+exit 1
+$ -d 2020-01-02T03:04+25 f
+! touch: invalid date format '2020-01-02T03:04+25'
+exit 1
+$ -d 2020-01-02T03:04+02: f
+! touch: invalid date format '2020-01-02T03:04+02:'
+exit 1
+$ -d 2020-01-02T03:04+02:00Z f
+! touch: invalid date format '2020-01-02T03:04+02:00Z'
+exit 1
+$ -d 2020-01-02T03:04+02:00:00 f
+! touch: invalid date format '2020-01-02T03:04+02:00:00'
+exit 1
+$ -d 2020-01-02T03:04+020000 f
+! touch: invalid date format '2020-01-02T03:04+020000'
+exit 1
+$ -d 2020-01-02+02:00 f
+! touch: invalid date format '2020-01-02+02:00'
+exit 1
+$ -d 2020-01-02\s+02 f
+! touch: invalid date format '2020-01-02 +02'
+exit 1
+$ -d 2020-01-02\s-0530 f
+! touch: invalid date format '2020-01-02 -0530'
+exit 1
+$ -d 2020-01-02T03:04:05.Z f
+! touch: invalid date format '2020-01-02T03:04:05.Z'
+exit 1
+$ -d 0000-01-01T00:00+24 f
+set f -62167305600.000000000 -62167305600.000000000
+$ -d 9999-12-31T23:59-24 f
+set f 253402387140.000000000 253402387140.000000000
+$ -d 2020-01-02\xa0Z f
+! touch: invalid date format '2020-01-02\\240Z'
+exit 1
+$ -d 2020-01-02T03:04:05Z f
+env TZ EST5
+set f 1577934245.000000000 1577934245.000000000
+$ -d 2020-01-02UTC f
+env TZ EST5
+set f 1577923200.000000000 1577923200.000000000
+$ -d 2020-01-02T03:04+02 f
+env TZ EST5
+set f 1577927040.000000000 1577927040.000000000
+$ -d bogus f
+env TZ EST5
+! touch: invalid date format 'bogus'
+exit 1
+$ -t bad f
+env TZ EST5
+! touch: invalid date format 'bad'
+exit 1
+$ -r g f
+env TZ EST5
+set f 5.000000000 6.500000000
+$ f
+env TZ EST5
+set f now now
+$ -t 202001020304 f
+env TZ ""
+set f 1577934240.000000000 1577934240.000000000
+$ -t 202001020304 f
+env TZ UTC
+set f 1577934240.000000000 1577934240.000000000
+$ -d 2020-01-02 f
+env TZ UTC
+set f 1577923200.000000000 1577923200.000000000
+$ -d 2020-01-02 f
+env TZ ""
+set f 1577923200.000000000 1577923200.000000000
+== dates
+$ -d 2020-01-02 f
+set f 1577923200.000000000 1577923200.000000000
+$ -d 2020-1-2 f
+set f 1577923200.000000000 1577923200.000000000
+$ -d 2020-01-02\s03:04 f
+set f 1577934240.000000000 1577934240.000000000
+$ -d 2020-01-02\s03:04:05 f
+set f 1577934245.000000000 1577934245.000000000
+$ -d 2020-01-02\s3:4:5 f
+set f 1577934245.000000000 1577934245.000000000
+$ -d 2020-01-02\s\s03:04 f
+set f 1577934240.000000000 1577934240.000000000
+$ -d 2020-01-02\s03:04:05.5 f
+set f 1577934245.500000000 1577934245.500000000
+$ -d 2020-01-02\s03:04:05,123456789 f
+set f 1577934245.123456789 1577934245.123456789
+$ -d 2020-01-02\s03:04:05.9999999999 f
+set f 1577934245.999999999 1577934245.999999999
+$ -d 1960-01-02\s03:04:05.9999999999 f
+set f -315521755.999999999 -315521755.999999999
+$ -d 2020-01-02T03:04 f
+set f 1577934240.000000000 1577934240.000000000
+$ -d 2020-01-02T03:04:05 f
+set f 1577934245.000000000 1577934245.000000000
+$ -d \s2020-01-02T03:04:05\s f
+set f 1577934245.000000000 1577934245.000000000
+$ -d 2020-01-02T03:04:05. f
+! touch: invalid date format '2020-01-02T03:04:05.'
+exit 1
+$ -d 2020-01-02T03:04.5 f
+! touch: invalid date format '2020-01-02T03:04.5'
+exit 1
+$ -d 2020-01-02T03 f
+! touch: invalid date format '2020-01-02T03'
+exit 1
+$ -d 2020-01-02T f
+! touch: invalid date format '2020-01-02T'
+exit 1
+$ -d 2020-01-02\s03: f
+! touch: invalid date format '2020-01-02 03:'
+exit 1
+$ -d 2020-01-02\s03:04: f
+! touch: invalid date format '2020-01-02 03:04:'
+exit 1
+$ -d 2020-01-02,03:04 f
+! touch: invalid date format '2020-01-02,03:04'
+exit 1
+$ -d 2020-01-02\s24:00 f
+! touch: invalid date format '2020-01-02 24:00'
+exit 1
+$ -d 2020-01-02\s23:59:59 f
+set f 1578009599.000000000 1578009599.000000000
+$ -d 2020-01-02\s00:00:00 f
+set f 1577923200.000000000 1577923200.000000000
+$ -d 2020-01-02\s03:60 f
+! touch: invalid date format '2020-01-02 03:60'
+exit 1
+$ -d 2020-01-02\s03:04:60 f
+! touch: invalid date format '2020-01-02 03:04:60'
+exit 1
+$ -d 2020-02-29 f
+set f 1582934400.000000000 1582934400.000000000
+$ -d 2020-02-30 f
+! touch: invalid date format '2020-02-30'
+exit 1
+$ -d 2021-02-29 f
+! touch: invalid date format '2021-02-29'
+exit 1
+$ -d 1900-02-29 f
+! touch: invalid date format '1900-02-29'
+exit 1
+$ -d 2000-02-29 f
+set f 951782400.000000000 951782400.000000000
+$ -d 2100-02-28T23:59:59 f
+set f 4107542399.000000000 4107542399.000000000
+$ -d 2020-13-01 f
+! touch: invalid date format '2020-13-01'
+exit 1
+$ -d 2020-12-31T23:59:59.999999999 f
+set f 1609459199.999999999 1609459199.999999999
+$ -d 2020-00-01 f
+! touch: invalid date format '2020-00-01'
+exit 1
+$ -d 2020-01-00 f
+! touch: invalid date format '2020-01-00'
+exit 1
+$ -d 2020-01-32 f
+! touch: invalid date format '2020-01-32'
+exit 1
+$ -d 2020-04-31 f
+! touch: invalid date format '2020-04-31'
+exit 1
+$ -d 1960-01-02 f
+set f -315532800.000000000 -315532800.000000000
+$ -d 1969-12-31T23:59:59.5 f
+set f -1.500000000 -1.500000000
+$ -d 0000-01-01 f
+set f -62167219200.000000000 -62167219200.000000000
+$ -d 0000-02-29 f
+set f -62162121600.000000000 -62162121600.000000000
+$ -d 9999-12-31T23:59:59 f
+set f 253402300799.000000000 253402300799.000000000
+$ -d -2020-01-02 f
+! touch: invalid date format '-2020-01-02'
+exit 1
+$ -d 2020-01-0a f
+! touch: invalid date format '2020-01-0a'
+exit 1
+$ -d bogus f
+! touch: invalid date format 'bogus'
+exit 1
+$ -d bogus\n f
+! touch: invalid date format 'bogus\\n'
+exit 1
+$ -d a'b f
+! touch: invalid date format 'a\\'b'
+exit 1
+$ -d 2020-01 f
+! touch: invalid date format '2020-01'
+exit 1
