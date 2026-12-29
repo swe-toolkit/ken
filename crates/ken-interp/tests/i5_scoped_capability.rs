@@ -376,11 +376,10 @@ fn metadata_reports_a_final_link_itself_under_either_policy_on_both_hosts() {
 /// already holds. That directory is unreadable for the write and the append,
 /// so opening it for reading would give `PermissionDenied`. CLAIMED: reading
 /// one is `IsDirectory`; the resolver refuses a write or an append without
-/// opening it again, as `IsDirectory` below the root; a mode change reaches it
-/// there; and a link back to the root answers as `.` does, so it cannot change
-/// the granted directory. THE GAP: the other two write policies resolve as
-/// this one does, but are not driven; `rt_fs_follow_within_scope` covers the
-/// native lane.
+/// opening it again, as `IsDirectory` below the root and as `InvalidInput` at
+/// the root; and a mode change reaches it in both places. THE GAP: the other two
+/// write policies resolve as this one does, but are not driven;
+/// `rt_fs_follow_within_scope` covers the native lane.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
@@ -404,16 +403,15 @@ fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
             SymlinkPolicy::FollowWithinScope,
         )
         .unwrap();
-    for (path, held, changes) in [
-        ("self", "dir1", false),
-        ("real/up", "dir1", false),
-        ("real/deep/up", "dir1/real", true),
+    for (path, held, refusal) in [
+        ("self", "dir1", "InvalidInput"),
+        ("real/up", "dir1", "InvalidInput"),
+        ("real/deep/up", "dir1/real", "IsDirectory"),
     ] {
         let held = directory.join(held);
         let allow = |mode| {
             std::fs::set_permissions(&held, std::fs::Permissions::from_mode(mode)).unwrap();
         };
-        let refusal = if changes { "IsDirectory" } else { "InvalidInput" };
         for (mode, operation, expected) in [
             (0o755, DriverOp::Read, "IsDirectory"),
             (0o311, DriverOp::Write(b"new"), refusal),
@@ -426,13 +424,9 @@ fn a_followed_link_to_a_held_directory_reads_as_a_directory() {
         allow(0o755);
         let change = DriverOp::ChangeMode(0o700);
         let answer = drive(&env, &mut posix, &cap, path.as_bytes(), change);
-        if changes {
-            assert_ok(&env, &answer);
-        } else {
-            assert_eq!(error_name(&env, &answer), "InvalidInput", "{path}");
-        }
+        assert_ok(&env, &answer);
         let mode = std::fs::metadata(&held).unwrap().permissions().mode() & 0o7777;
-        assert_eq!(mode, if changes { 0o700 } else { 0o755 }, "{path}");
+        assert_eq!(mode, 0o700, "{path}");
     }
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -866,10 +860,11 @@ fn change_mode_is_distinct_handle_bound_and_validated_before_dispatch() {
 ///
 /// MEASURED: on the in-memory host and under both policies, the answer of
 /// `change_entry_mode` for a file and a link to it, the file's mode and the number of
-/// changes that reached the host. CLAIMED: this host refuses a link as the real one
-/// does. THE GAP: the real hosts have their rows in `rt_fs_change_mode_of_the_entry`.
+/// changes that reached the host; and the root's mode after it and `change_mode`.
+/// CLAIMED: this host refuses a link and takes the root as the real one does. THE GAP:
+/// the real hosts have their rows in `rt_fs_change_mode_of_the_entry`.
 #[test]
-fn a_mode_change_of_the_entry_refuses_a_link_in_the_model() {
+fn a_mode_change_of_the_entry_and_of_the_root_in_the_model() {
     let env = fs_env();
     for policy in [SymlinkPolicy::NoFollow, SymlinkPolicy::FollowWithinScope] {
         let mut host = CaptureHost::new(Vec::new());
@@ -897,6 +892,13 @@ fn a_mode_change_of_the_entry_refuses_a_link_in_the_model() {
         let change = DriverOp::ChangeEntryMode(0o600);
         assert_ok(&env, &drive(&env, &mut host, &cap, b"file", change));
         assert_eq!(host.fs_mode(b"dir/file"), Some(0o600), "{policy:?}");
+        for (change, mode) in [
+            (DriverOp::ChangeMode(0o711), 0o711),
+            (DriverOp::ChangeEntryMode(0o700), 0o700),
+        ] {
+            assert_ok(&env, &drive(&env, &mut host, &cap, b".", change));
+            assert_eq!(host.fs_mode(b"dir"), Some(mode), "{policy:?}");
+        }
     }
 }
 

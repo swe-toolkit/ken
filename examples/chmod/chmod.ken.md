@@ -1175,10 +1175,6 @@ fn body_value (r : Type) (lost : r) (bracket : ResourceBracketResult r r) : r =
 for the change even if the mode stays the same, since GNU does so and reports a
 file that belongs to somebody else.
 
-**The working directory itself cannot be changed.** The host answers `Invalid
-argument`. If its mode is already the right one, there is nothing to change, and
-the tool goes on as if it had done so.
-
 **A directory is changed before its contents are read.** `chmod -R u+rx d` can
 therefore open a closed tree from the top down, and `chmod -R u-rx d` stops at
 `d`, which nobody can read any more. A directory that could not be changed is
@@ -1252,7 +1248,7 @@ proc change_entry
                   AFull
                   Status
                   Status
-                  (tell_not_done job name before after reason status)
+                  (tell_failure job name before after reason status)
                   walked
             })
   }
@@ -1360,20 +1356,6 @@ proc tell_done
             })
             (λseen. tell_seen job name before after seen status)
       }
-  }
-
-proc tell_not_done
-      (job : Job)
-      (name : Bytes)
-      (before : ModeBits)
-      (after : ModeBits)
-      (reason : IOError)
-      (status : Status)
-    : HostIO AFull Status
-    visits [Console] =
-  match bool_and (same_mode before after) (has_errno 22 reason) {
-    True ↦ tell_change job name True before after status;
-    False ↦ tell_failure job name before after reason status
   }
 
 fn same_mode (one : ModeBits) (other : ModeBits) : Bool =
@@ -1871,9 +1853,11 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each but the last has a test row
 
   With a usual umask, `a+x` gives what `+x` gives, but `a+w` gives more than `+w`:
   it lets everybody write.
-- **The working directory itself.** `chmod 700 .` fails with `Invalid argument`
-  unless `.` has that mode already. So does a link to it. With `-R` its contents
-  are changed all the same. Run the tool one directory higher to change it.
+- **The working directory after it was closed.** The tool holds the working
+  directory from its start. So in `chmod 000 . .` it changes `.` twice, and GNU
+  cannot find the second one: `cannot access '.': Permission denied`. `chmod -v
+  1600 .` sees the mode that it has set, and GNU says `getting new attributes of
+  '.': Permission denied`. Every other name is refused as by GNU.
 - **Only paths under the working directory.** An absolute operand, one with a `..`,
   and one that a link leads out of the directory fail with `Capability denied`.
 - **An entry that another process replaces by a link** during `-R`. Both leave the

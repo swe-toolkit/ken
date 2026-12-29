@@ -312,6 +312,7 @@ impl Place {
                 std::fs::hard_link(self.path(other), &path).unwrap();
                 (None, None)
             }
+            ["times", _, accessed, modified] => (None, Some((accessed, modified))),
             ["gone", _] => {
                 std::fs::remove_file(&path).unwrap();
                 self.modes.retain(|(known, _)| *known != path);
@@ -339,10 +340,12 @@ struct Entry {
     file: (u64, u64),
 }
 
-/// Every entry below `dir`. All attributes are read before any contents, since reading can
-/// move a time. A closed folder or file is opened for the look and closed again.
+/// The folder `dir`, as `.`, and every entry below it. All attributes are read before any
+/// contents, since reading can move a time. A closed folder or file is opened for the look and
+/// closed again.
 fn entries(dir: &Path) -> BTreeMap<Vec<u8>, Entry> {
     let mut found = BTreeMap::new();
+    note(dir, Path::new("."), &mut found);
     look_below(dir, Path::new(""), &mut found);
     let names: Vec<Vec<u8>> = found.keys().cloned().collect();
     for name in names {
@@ -360,30 +363,37 @@ fn entries(dir: &Path) -> BTreeMap<Vec<u8>, Entry> {
     found
 }
 
+/// Notes the attributes of one entry.
+fn note(dir: &Path, name: &Path, found: &mut BTreeMap<Vec<u8>, Entry>) -> (&'static str, u32) {
+    let path = dir.join(name);
+    let seen = path.symlink_metadata().unwrap();
+    let mode = seen.mode() & 0o7777;
+    let kind = match seen.mode() & libc::S_IFMT {
+        libc::S_IFREG => "file",
+        libc::S_IFDIR => "dir",
+        libc::S_IFLNK => "link",
+        libc::S_IFIFO => "fifo",
+        other => panic!("{path:?}: kind {other:o}"),
+    };
+    let entry = Entry {
+        kind,
+        mode,
+        text: Vec::new(),
+        times: [
+            (seen.atime(), seen.atime_nsec()),
+            (seen.mtime(), seen.mtime_nsec()),
+        ],
+        file: (seen.dev(), seen.ino()),
+    };
+    found.insert(name.as_os_str().as_bytes().to_vec(), entry);
+    (kind, mode)
+}
+
 fn look_below(dir: &Path, below: &Path, found: &mut BTreeMap<Vec<u8>, Entry>) {
     for name in std::fs::read_dir(dir.join(below)).unwrap() {
         let name = below.join(name.unwrap().file_name());
         let path = dir.join(&name);
-        let seen = path.symlink_metadata().unwrap();
-        let mode = seen.mode() & 0o7777;
-        let kind = match seen.mode() & libc::S_IFMT {
-            libc::S_IFREG => "file",
-            libc::S_IFDIR => "dir",
-            libc::S_IFLNK => "link",
-            libc::S_IFIFO => "fifo",
-            other => panic!("{path:?}: kind {other:o}"),
-        };
-        let entry = Entry {
-            kind,
-            mode,
-            text: Vec::new(),
-            times: [
-                (seen.atime(), seen.atime_nsec()),
-                (seen.mtime(), seen.mtime_nsec()),
-            ],
-            file: (seen.dev(), seen.ino()),
-        };
-        found.insert(name.as_os_str().as_bytes().to_vec(), entry);
+        let (kind, mode) = note(dir, &name, found);
         if kind == "dir" {
             let closed = mode & 0o500 != 0o500;
             if closed {
@@ -430,7 +440,8 @@ fn held(dir: &Path, names: &BTreeMap<Vec<u8>, Entry>) -> Vec<File> {
 }
 
 /// The new, the changed and the missing entries, as the fixture writes them. A time between
-/// `start` and `end` is `now`.
+/// `start` and `end` is `now`. An old entry is left out if nothing but the usual has happened to
+/// it: its access time is the old one or `now`, and so is the time of a folder.
 fn changes(
     old: &BTreeMap<Vec<u8>, Entry>,
     new: &BTreeMap<Vec<u8>, Entry>,
@@ -458,8 +469,11 @@ fn changes(
             Some(was) if was.file == entry.file => {
                 let same = was.mode == entry.mode && was.text == entry.text;
                 let same_time = was.times[1] == entry.times[1];
-                // A new name changes the time of its folder.
-                if same && (same_time || entry.kind == "dir" && times[1] == "now") {
+                // A new name changes the time of its folder, and reading an entry its access
+                // time. Any other time was set by the program.
+                let written = same_time || entry.kind == "dir" && times[1] == "now";
+                let read = was.times[0] == entry.times[0] || times[0] == "now";
+                if same && written && read {
                     continue;
                 }
                 "now"
@@ -1089,6 +1103,45 @@ fn one_time(line: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
+/// Promise class: normative compatibility vector, GNU coreutils 9.7 `cp` with `LC_ALL=C`. The
+/// working folder has the mode 755. A copy onto it gives it the mode and the times of the
+/// source, if they are kept, by every name that it has. If they are not kept, its access time
+/// stays as it was or is that of a reading.
+#[test]
+fn a_copy_onto_the_working_folder_matches_gnu() {
+    let row = |args: &str, mode: &str| {
+        Row::new("", args)
+            .given(&format!("dir t {mode} 60.000000000 60.000000000"))
+            .given("file t/k k 600 60.000000000 60.000000000")
+            .given("link here . 60.000000000")
+            .given("times . 50.000000000 50.000000000")
+    };
+    let kept = "made file k k 600 60.000000000 60.000000000";
+    let becomes = |mode: &str| format!("now dir . {mode} 60.000000000 60.000000000");
+    let mut rows = Vec::new();
+    for mode in ["700", "755", "555", "1777"] {
+        rows.push(row("-a t/. .", mode).changes(kept).changes(&becomes(mode)));
+    }
+    for args in ["-rp t/. .", "-a t/. ./", "-a t/. ./.", "-a t/. here/"] {
+        rows.push(row(args, "700").changes(kept).changes(&becomes("700")));
+    }
+    // Neither is kept, the mode, or the times.
+    let now = "made file k k 600 now now";
+    let fresh = |args: &str| row(args, "700");
+    rows.push(fresh("-r t/. .").changes(now));
+    rows.push(
+        fresh("-r --preserve=mode t/. .")
+            .changes(now)
+            .changes("now dir . 700 now/50.000000000 now"),
+    );
+    rows.push(
+        fresh("-r --preserve=timestamps t/. .")
+            .changes(kept)
+            .changes(&becomes("755")),
+    );
+    check_rows("a_copy_onto_the_working_folder_matches_gnu", &rows);
+}
+
 /// Promise class: transition sentinel for the divergences in the tool's text that belong to
 /// these options. Each row says what GNU does. A row retires when the host gains what it
 /// lacks here.
@@ -1135,17 +1188,6 @@ fn each_divergence_is_as_stated() {
             .changes("made link n ../else/f 60.000000000 60.000000000"),
         row("-s d/../a n").fails(&denied("d/../a")),
         row("-l a ../else/n").fails(&denied("../else/n")),
-        // The mode of the working folder is 755. GNU changes it to that of the source. If
-        // both are the same, nothing is to be done.
-        row("-a t/. .")
-            .given("dir t 700 60.000000000 60.000000000")
-            .given("file t/k k 600 60.000000000 60.000000000")
-            .fails("preserving permissions for './.': Invalid argument")
-            .changes("made file k k 600 60.000000000 60.000000000"),
-        row("-a t/. .")
-            .given("dir t 755 60.000000000 60.000000000")
-            .given("file t/k k 600 60.000000000 60.000000000")
-            .changes("made file k k 600 60.000000000 60.000000000"),
         // GNU gives `d/e/s` the access time 103.000000013. Here the tool has read `e/s`
         // before, unless the file system does not keep access times.
         row("-a e ld/.")

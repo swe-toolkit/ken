@@ -87,6 +87,12 @@ with `Core.Logic.Compare`'s `list_eq` and `octet_eq`, so a client that
 compares names, methods or checksums does not keep its own copy of either
 lemma.
 
+`instance Ord Octet` compares the bits of two octets from bit 7 down to bit 0,
+as one compares binary numbers. Its four laws are proved from the bits, without
+the axioms that an order through `octet_value` would inherit from `Int`. With
+the instance for lists, octet strings are ordered too, and can be the keys of a
+`Data.Collections.OrderedTable`.
+
 The public declarations lead the source: `Octet`, `VarintResult`,
 `octet_value`, the adapters `from_host`, `to_host` and `octet_of_code` with
 their private step `remainder`, then `octet_eq`, `encode`, `decode`, then
@@ -94,7 +100,8 @@ their private step `remainder`, then `octet_eq`, `encode`, `decode`, then
 `encode_decode`, `incomplete_prefix`, `octet_eq_self`, `octet_eq_sound`,
 `octets_eq_self` and `octets_eq_sound`, then `VarintBounded`,
 `decode_within` and its laws `decode_within_agrees`,
-`decode_within_refuses` and `decode_within_fits`.
+`decode_within_refuses` and `decode_within_fits`. `instance Ord Octet` stands
+at the end of the source, after its comparison `octet_leq` and its lemmas.
 The private code follows: the bit helpers `push_bit` and `bit_int` behind
 `octet_value`, then a canonical binary carrier (`BinPos`,
 `BinNat`) with no leading zero bits, the reader result `Step`, the
@@ -104,15 +111,18 @@ lemmas come last: the codec's, ending with the strict-prefix predicate
 `final_last` and its three lemmas, then the capped reader's, then the bit
 lemmas behind the single-octet laws, and `cons_eq` behind
 `octets_eq_sound`. The package imports `Core.Logic.Transport`,
+`Core.Logic.Conjunction`'s `And`,
 `Core.Logic.Compare`'s `list_eq`, `Data.Collections.Derived`'s
 `list_append`, `Data.Numeric.FixedWidth`'s `intToUInt8` and
-`Core.Classes.LawfulClasses`' `leq_nat`, `bool_eq`, `bool_and` and
-`and_cases`.
+`Core.Classes.LawfulClasses`' `Ord`, `IsTrue`, `leq_nat`, `bool_eq`,
+`bool_and`, `bool_or` and `and_cases`.
 
 ```ken
-import Core.Classes.LawfulClasses (and_cases, bool_and, bool_eq, leq_nat)
+import Core.Classes.LawfulClasses (IsTrue, Ord, and_cases, bool_and, bool_eq, bool_or, leq_nat)
 
 import Core.Logic.Compare (list_eq)
+
+import Core.Logic.Conjunction (And)
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -1429,6 +1439,438 @@ theorem cons_eq
     (λz _. Equal (List a) (Cons a x xs) (Cons a z ys))
     (cong (List a) (List a) xs ys (λw. Cons a x w) e2)
     e1
+
+fn bit_leq (a : Bool) (b : Bool) (rest : Bool) : Bool =
+  match a {
+    True ↦
+      match b {
+        True ↦ rest;
+        False ↦ False
+      };
+    False ↦
+      match b {
+        True ↦ True;
+        False ↦ rest
+      }
+  }
+
+fn octet_leq (x : Octet) (y : Octet) : Bool =
+  match x {
+    MkOctet a b c d e f g h ↦
+      match y {
+        MkOctet i j k l m n p q ↦
+          bit_leq
+            h
+            q
+            (bit_leq
+              g
+              p
+              (bit_leq
+                f
+                n
+                (bit_leq e m (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True)))))))
+      }
+  }
+
+theorem bit_leq_refl (a : Bool) (rest : Bool) (h : IsTrue rest) : IsTrue (bit_leq a a rest) =
+  match a {
+    True ↦ h;
+    False ↦ h
+  }
+
+theorem bit_leq_antisym
+      (a : Bool) (there : Bool) (back : Bool)
+    : (b : Bool)
+      → IsTrue (bit_leq a b there)
+      → IsTrue (bit_leq b a back)
+      → And (Equal Bool a b) (And (IsTrue there) (IsTrue back)) =
+  match a {
+    True ↦
+      λb.
+        match b {
+          True ↦ λh back_h. (Proved, (h, back_h));
+          False ↦ λh _. absurd h
+        };
+    False ↦
+      λb.
+        match b {
+          True ↦ λ_ h. absurd h;
+          False ↦ λh back_h. (Proved, (h, back_h))
+        }
+  }
+
+theorem bit_leq_trans
+      (first : Bool)
+      (second : Bool)
+      (whole : Bool)
+      (rest : IsTrue first → IsTrue second → IsTrue whole)
+      (a : Bool)
+    : (b : Bool)
+      → (c : Bool)
+      → IsTrue (bit_leq a b first)
+      → IsTrue (bit_leq b c second)
+      → IsTrue (bit_leq a c whole) =
+  match a {
+    True ↦
+      λb.
+        match b {
+          True ↦
+            λc.
+              match c {
+                True ↦ rest;
+                False ↦ λ_ h. absurd h
+              };
+          False ↦ λc h _. absurd h
+        };
+    False ↦
+      λb.
+        match b {
+          True ↦
+            λc.
+              match c {
+                True ↦ λ_ _. Proved;
+                False ↦ λ_ h. absurd h
+              };
+          False ↦
+            λc.
+              match c {
+                True ↦ λ_ _. Proved;
+                False ↦ rest
+              }
+        }
+  }
+
+theorem bit_leq_total
+      (there : Bool) (back : Bool) (h : IsTrue (bool_or there back)) (a : Bool)
+    : (b : Bool) → IsTrue (bool_or (bit_leq a b there) (bit_leq b a back)) =
+  match a {
+    True ↦
+      λb.
+        match b {
+          True ↦ h;
+          False ↦ Proved
+        };
+    False ↦
+      λb.
+        match b {
+          True ↦ Proved;
+          False ↦ h
+        }
+  }
+
+theorem octet_leq_refl (x : Octet) : IsTrue (octet_leq x x) =
+  match x {
+    MkOctet a b c d e f g h ↦
+      bit_leq_refl
+        h
+        (bit_leq
+          g
+          g
+          (bit_leq
+            f
+            f
+            (bit_leq e e (bit_leq d d (bit_leq c c (bit_leq b b (bit_leq a a True)))))))
+        (bit_leq_refl
+          g
+          (bit_leq
+            f
+            f
+            (bit_leq e e (bit_leq d d (bit_leq c c (bit_leq b b (bit_leq a a True))))))
+          (bit_leq_refl
+            f
+            (bit_leq e e (bit_leq d d (bit_leq c c (bit_leq b b (bit_leq a a True)))))
+            (bit_leq_refl
+              e
+              (bit_leq d d (bit_leq c c (bit_leq b b (bit_leq a a True))))
+              (bit_leq_refl
+                d
+                (bit_leq c c (bit_leq b b (bit_leq a a True)))
+                (bit_leq_refl
+                  c
+                  (bit_leq b b (bit_leq a a True))
+                  (bit_leq_refl b (bit_leq a a True) (bit_leq_refl a True Proved)))))))
+  }
+
+theorem octet_leq_total
+      (x : Octet) (y : Octet)
+    : IsTrue (bool_or (octet_leq x y) (octet_leq y x)) =
+  match x {
+    MkOctet a b c d e f g h ↦
+      match y {
+        MkOctet i j k l m n p q ↦
+          bit_leq_total
+            (bit_leq
+              g
+              p
+              (bit_leq
+                f
+                n
+                (bit_leq e m (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True)))))))
+            (bit_leq
+              p
+              g
+              (bit_leq
+                n
+                f
+                (bit_leq m e (bit_leq l d (bit_leq k c (bit_leq j b (bit_leq i a True)))))))
+            (bit_leq_total
+              (bit_leq
+                f
+                n
+                (bit_leq e m (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True))))))
+              (bit_leq
+                n
+                f
+                (bit_leq m e (bit_leq l d (bit_leq k c (bit_leq j b (bit_leq i a True))))))
+              (bit_leq_total
+                (bit_leq e m (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True)))))
+                (bit_leq m e (bit_leq l d (bit_leq k c (bit_leq j b (bit_leq i a True)))))
+                (bit_leq_total
+                  (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True))))
+                  (bit_leq l d (bit_leq k c (bit_leq j b (bit_leq i a True))))
+                  (bit_leq_total
+                    (bit_leq c k (bit_leq b j (bit_leq a i True)))
+                    (bit_leq k c (bit_leq j b (bit_leq i a True)))
+                    (bit_leq_total
+                      (bit_leq b j (bit_leq a i True))
+                      (bit_leq j b (bit_leq i a True))
+                      (bit_leq_total
+                        (bit_leq a i True)
+                        (bit_leq i a True)
+                        (bit_leq_total True True Proved a i)
+                        b
+                        j)
+                      c
+                      k)
+                    d
+                    l)
+                  e
+                  m)
+                f
+                n)
+              g
+              p)
+            h
+            q
+      }
+  }
+
+theorem octet_leq_trans
+      (x : Octet) (y : Octet) (z : Octet)
+    : IsTrue (octet_leq x y) → IsTrue (octet_leq y z) → IsTrue (octet_leq x z) =
+  match x {
+    MkOctet a b c d e f g h ↦
+      match y {
+        MkOctet i j k l m n p q ↦
+          match z {
+            MkOctet r s t u v w x2 y2 ↦
+              bit_leq_trans
+                (bit_leq
+                  g
+                  p
+                  (bit_leq
+                    f
+                    n
+                    (bit_leq e m (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True)))))))
+                (bit_leq
+                  p
+                  x2
+                  (bit_leq
+                    n
+                    w
+                    (bit_leq m v (bit_leq l u (bit_leq k t (bit_leq j s (bit_leq i r True)))))))
+                (bit_leq
+                  g
+                  x2
+                  (bit_leq
+                    f
+                    w
+                    (bit_leq e v (bit_leq d u (bit_leq c t (bit_leq b s (bit_leq a r True)))))))
+                (bit_leq_trans
+                  (bit_leq
+                    f
+                    n
+                    (bit_leq e m (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True))))))
+                  (bit_leq
+                    n
+                    w
+                    (bit_leq m v (bit_leq l u (bit_leq k t (bit_leq j s (bit_leq i r True))))))
+                  (bit_leq
+                    f
+                    w
+                    (bit_leq e v (bit_leq d u (bit_leq c t (bit_leq b s (bit_leq a r True))))))
+                  (bit_leq_trans
+                    (bit_leq e m (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True)))))
+                    (bit_leq m v (bit_leq l u (bit_leq k t (bit_leq j s (bit_leq i r True)))))
+                    (bit_leq e v (bit_leq d u (bit_leq c t (bit_leq b s (bit_leq a r True)))))
+                    (bit_leq_trans
+                      (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True))))
+                      (bit_leq l u (bit_leq k t (bit_leq j s (bit_leq i r True))))
+                      (bit_leq d u (bit_leq c t (bit_leq b s (bit_leq a r True))))
+                      (bit_leq_trans
+                        (bit_leq c k (bit_leq b j (bit_leq a i True)))
+                        (bit_leq k t (bit_leq j s (bit_leq i r True)))
+                        (bit_leq c t (bit_leq b s (bit_leq a r True)))
+                        (bit_leq_trans
+                          (bit_leq b j (bit_leq a i True))
+                          (bit_leq j s (bit_leq i r True))
+                          (bit_leq b s (bit_leq a r True))
+                          (bit_leq_trans
+                            (bit_leq a i True)
+                            (bit_leq i r True)
+                            (bit_leq a r True)
+                            (bit_leq_trans True True True (λ_ _. Proved) a i r)
+                            b
+                            j
+                            s)
+                          c
+                          k
+                          t)
+                        d
+                        l
+                        u)
+                      e
+                      m
+                      v)
+                    f
+                    n
+                    w)
+                  g
+                  p
+                  x2)
+                h
+                q
+                y2
+          }
+      }
+  }
+
+theorem octet_leq_antisym
+      (x : Octet)
+    : (y : Octet) → IsTrue (octet_leq x y) → IsTrue (octet_leq y x) → Equal Octet x y =
+  match x {
+    MkOctet a b c d e f g h ↦
+      λy.
+        match y {
+          MkOctet i j k l m n p q ↦
+            λthere back.
+              let
+                at7 =
+                  bit_leq_antisym
+                    h
+                    (bit_leq
+                      g
+                      p
+                      (bit_leq
+                        f
+                        n
+                        (bit_leq
+                          e
+                          m
+                          (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True)))))))
+                    (bit_leq
+                      p
+                      g
+                      (bit_leq
+                        n
+                        f
+                        (bit_leq
+                          m
+                          e
+                          (bit_leq l d (bit_leq k c (bit_leq j b (bit_leq i a True)))))))
+                    q
+                    there
+                    back;
+                at6 =
+                  bit_leq_antisym
+                    g
+                    (bit_leq
+                      f
+                      n
+                      (bit_leq
+                        e
+                        m
+                        (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True))))))
+                    (bit_leq
+                      n
+                      f
+                      (bit_leq
+                        m
+                        e
+                        (bit_leq l d (bit_leq k c (bit_leq j b (bit_leq i a True))))))
+                    p
+                    at7.2.1
+                    at7.2.2;
+                at5 =
+                  bit_leq_antisym
+                    f
+                    (bit_leq e m (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True)))))
+                    (bit_leq m e (bit_leq l d (bit_leq k c (bit_leq j b (bit_leq i a True)))))
+                    n
+                    at6.2.1
+                    at6.2.2;
+                at4 =
+                  bit_leq_antisym
+                    e
+                    (bit_leq d l (bit_leq c k (bit_leq b j (bit_leq a i True))))
+                    (bit_leq l d (bit_leq k c (bit_leq j b (bit_leq i a True))))
+                    m
+                    at5.2.1
+                    at5.2.2;
+                at3 =
+                  bit_leq_antisym
+                    d
+                    (bit_leq c k (bit_leq b j (bit_leq a i True)))
+                    (bit_leq k c (bit_leq j b (bit_leq i a True)))
+                    l
+                    at4.2.1
+                    at4.2.2;
+                at2 =
+                  bit_leq_antisym
+                    c
+                    (bit_leq b j (bit_leq a i True))
+                    (bit_leq j b (bit_leq i a True))
+                    k
+                    at3.2.1
+                    at3.2.2;
+                at1 = bit_leq_antisym b (bit_leq a i True) (bit_leq i a True) j at2.2.1 at2.2.2;
+                at0 = bit_leq_antisym a True True i at1.2.1 at1.2.2
+              in
+                octet_build
+                  a
+                  b
+                  c
+                  d
+                  e
+                  f
+                  g
+                  h
+                  i
+                  j
+                  k
+                  l
+                  m
+                  n
+                  p
+                  q
+                  at0.1
+                  at1.1
+                  at2.1
+                  at3.1
+                  at4.1
+                  at5.1
+                  at6.1
+                  at7.1
+        }
+  }
+
+instance Ord Octet {
+  leq = octet_leq;
+  refl = octet_leq_refl;
+  antisym = octet_leq_antisym;
+  trans = octet_leq_trans;
+  total = octet_leq_total
+}
 ```
 
 ## 3. Using it
@@ -1529,6 +1971,12 @@ recursion on the tail. `octets_eq_sound` uses `octet_eq_sound` at the
 head and recursion on the tails, and `cons_eq` joins the two equations;
 a `False` head comparison or a length mismatch makes the premise absurd.
 
+`octet_leq` is eight steps of `bit_leq`, which decides by its two bits when they
+differ and passes on the answer for the lower bits when they agree. Each law of
+the order is proved once for such a step, from the same law for the lower bits,
+and is then applied eight times. For antisymmetry the step gives the equation of
+its two bits, and `octet_build` joins the eight equations.
+
 ## 5. Design notes
 
 The structural octet keeps the digit and the continuation flag visible to
@@ -1589,7 +2037,8 @@ the interpreter.
    `VarintValue`, `VarintIncomplete` and `VarintMalformed`,
    `VarintBounded` with `VarintWithin` and `VarintOverCap`, the octet
    reader `octet_value`, the host-byte adapters `from_host`, `to_host`
-   and `octet_of_code`, the octet comparison `octet_eq`, the three
+   and `octet_of_code`, the octet comparison `octet_eq`, the order
+   `instance Ord Octet`, the three
    operations `encode`, `decode` and `decode_within`, and ten checked
    laws: `decode_encode`, `encode_decode`, `incomplete_prefix`,
    `octet_eq_self`, `octet_eq_sound`, `octets_eq_self`, `octets_eq_sound`,
@@ -1606,9 +2055,12 @@ the interpreter.
    with the prelude's `leq_int` and `sub_int`. No law mentions them.
    `octet_eq` is a conjunction of eight `bool_eq` tests, and its laws use
    `and_cases`, `sym`, `J` and `absurd`.
+   `octet_leq` is eight nested case splits, and its laws are case splits
+   on the bits.
    The list-level laws are structural recursion on the left list over
    `list_eq`, using `cong`, `sym`, `J` and `absurd`.
-3. **Trusted-base delta.** Zero: all ten laws have checked proof bodies,
+3. **Trusted-base delta.** Zero: all ten laws and the four of the
+   instance have checked proof bodies,
    and the package adds no `Axiom`, postulate, primitive or foreign
    operation. Inherited trust from the prelude and the providers
    stays distinct from local trust.

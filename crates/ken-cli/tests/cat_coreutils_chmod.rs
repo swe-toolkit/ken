@@ -92,6 +92,9 @@ const FIXTURE: [Setup; 24] = [
     Link("../out", "od"),
 ];
 
+/// A tree with one entry of each kind.
+const SMALL: [Setup; 3] = [Dir("d", 0o755), Setup::File("d/x", 0o644), Link("d", "ld")];
+
 /// The modes after `-R 700 d`.
 const OPENED: [(&str, u32); 4] = [
     ("d", 0o700),
@@ -1084,7 +1087,6 @@ const NO_V: &str = "cannot access '-v': No such file or directory";
 /// trees or missing).
 #[test]
 fn operands_match_gnu() {
-    const SMALL: [Setup; 3] = [Dir("d", 0o755), Setup::File("d/x", 0o644), Link("d", "ld")];
     let long = "n".repeat(256);
     check_rows(
         "operands",
@@ -1188,6 +1190,74 @@ fn operands_match_gnu() {
                 "neither symbolic link './ld' nor referent has been changed",
             ]),
             row("-R u+r ."),
+        ],
+    );
+}
+
+/// RT-FS-CHANGE-MODE-OF-THE-ROOT AC-3. Promise class: normative compatibility vector.
+/// The working directory is an operand like any other, under each of its names. GNU
+/// reads it after the change, so it stops where the change has closed it.
+#[test]
+fn the_working_directory_matches_gnu() {
+    let here = [Link(".", "here"), Link("..", "d/up")];
+    let changed =
+        |name: &str, to: &str| format!("mode of '{name}' changed from 0755 (rwxr-xr-x) to {to}");
+    let open = "0700 (rwx------)";
+    let missed = "'.' could not be accessed";
+    let unread = "cannot read directory '.': Permission denied";
+    check_rows(
+        "the working directory",
+        vec![
+            row("700 .").sets(&[(".", 0o700)]),
+            row("-v 700 ./")
+                .sets(&[(".", 0o700)])
+                .prints(&[&changed("./", open)]),
+            row("-c 711 ./.")
+                .sets(&[(".", 0o711)])
+                .prints(&[&changed("./.", "0711 (rwx--x--x)")]),
+            row("-v 1700 .")
+                .sets(&[(".", 0o1700)])
+                .prints(&[&changed(".", "1700 (rwx-----T)")]),
+            row("-v 000 .")
+                .sets(&[(".", 0)])
+                .prints(&[&changed(".", "0000 (---------)")]),
+            row("000 . d")
+                .sets(&[(".", 0)])
+                .fails(&["cannot access 'd': Permission denied"]),
+            row("-v 700 here")
+                .given(&here)
+                .sets(&[(".", 0o700)])
+                .prints(&[&changed("here", open)]),
+            row("-v 700 d/up")
+                .given(&here)
+                .sets(&[(".", 0o700)])
+                .prints(&[&changed("d/up", open)]),
+            row("-v 1600 here")
+                .given(&here)
+                .sets(&[(".", 0o1600)])
+                .prints(&["mode of 'here' retained as 1600 (rw------T)"])
+                .warns("getting new attributes of 'here': Permission denied"),
+            row("-Rv 700 .")
+                .with(&SMALL)
+                .sets(&[(".", 0o700), ("d", 0o700), ("d/x", 0o700)])
+                .walks(&[
+                    &changed(".", open),
+                    &changed("./d", open),
+                    "mode of './d/x' changed from 0644 (rw-r--r--) to 0700 (rwx------)",
+                    "neither symbolic link './ld' nor referent has been changed",
+                ]),
+            row("-R go= .")
+                .with(&SMALL)
+                .sets(&[(".", 0o700), ("d", 0o700), ("d/x", 0o600)]),
+            row("-Rv 600 .")
+                .sets(&[(".", 0o600)])
+                .prints(&[&changed(".", "0600 (rw-------)"), missed])
+                .fails(&[unread]),
+            row("-Rv u-r .")
+                .sets(&[(".", 0o355)])
+                .prints(&[&changed(".", "0355 (-wxr-xr-x)"), missed])
+                .fails(&[unread]),
+            row("-R 000 .").sets(&[(".", 0)]).fails(&[unread]),
         ],
     );
 }
@@ -1502,7 +1572,11 @@ fn an_entry_that_becomes_a_link_is_left_alone() {
             expected.insert(now, about);
         }
         let seen = tree(dir.path());
-        assert!(seen == expected, "{name}: {}", differences(&seen, &expected));
+        assert!(
+            seen == expected,
+            "{name}: {}",
+            differences(&seen, &expected)
+        );
     }
 }
 
@@ -1521,9 +1595,8 @@ fn a_file_system_without_modes_is_reported() {
     make(&root, &setup);
     let library = name_swap::functions("if (gives_mode) answer = EOPNOTSUPP;", "");
     let ran = ken_run_with(&root, "", &["-R", "700", "d"], Some(&library));
-    let refused = |name: &str| {
-        format!("chmod: changing permissions of '{name}': Operation not supported\n")
-    };
+    let refused =
+        |name: &str| format!("chmod: changing permissions of '{name}': Operation not supported\n");
     let told = [refused("d"), refused("d/x")].concat();
     assert_eq!(ran, (Some(1), String::new(), told));
     let seen = tree(dir.path());
@@ -1591,29 +1664,21 @@ fn a_lost_line_is_reported_as_gnu_does() {
 #[test]
 fn each_divergence_is_as_stated() {
     let denied = |name: &str| format!("cannot access '{name}': Capability denied");
-    let root_itself = |name: &str| format!("changing permissions of '{name}': Invalid argument");
     let mut rows = vec![
         // GNU is ended by SIGPIPE, or says this where the signal is ignored.
         row("-v 7 f g")
             .into(Gone)
             .sets(&[("f", 0o7), ("g", 0o7)])
             .fails(&["write error: Broken pipe"]),
-        // GNU changes the working directory too.
-        row("700 .").fails(&[&root_itself(".")]),
-        row("-v 700 ./")
-            .prints(&["failed to change mode of './' from 0755 (rwxr-xr-x) to 0700 (rwx------)"])
-            .fails(&[&root_itself("./")]),
-        row("700 here")
-            .given(&[Link(".", "here")])
-            .fails(&[&root_itself("here")]),
-        row("-R go= .")
-            .with(&[
-                Dir("d", 0o755),
-                Setup::File("d/x", 0o644),
-                Setup::File("f", 0o644),
-            ])
-            .sets(&[("d", 0o700), ("d/x", 0o600), ("f", 0o600)])
-            .fails(&[&root_itself(".")]),
+        // The tool holds the working directory. GNU cannot find the second `.`, and
+        // cannot look at it again after the change to 1600.
+        row("-v 000 . .").sets(&[(".", 0)]).prints(&[
+            "mode of '.' changed from 0755 (rwxr-xr-x) to 0000 (---------)",
+            "mode of '.' retained as 0000 (---------)",
+        ]),
+        row("-c 1600 .")
+            .sets(&[(".", 0o1600)])
+            .prints(&["mode of '.' changed from 0755 (rwxr-xr-x) to 1600 (rw------T)"]),
     ];
     // Without `u`, `g`, `o` or `a`, GNU leaves the bits of the umask alone. The
     // tool names the first action that depends on them, and changes nothing.

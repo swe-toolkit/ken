@@ -55,6 +55,11 @@ const PUBLIC: [&str; 27] = [
     "decode_within_fits",
 ];
 
+/// The order of octets, `instance Ord Octet`. Its global is named by the class
+/// and the type, and a client imports it as `Ord_instance_Octet`; so it is no
+/// spelling of this module, and stands beside `PUBLIC`.
+const OCTET_ORDER: &str = "Core.Classes.LawfulClasses.Ord_instance_Protocol.Encoding.Varint.Octet";
+
 /// Provisioning a baseline (stated-stacks act 2). The closed rows normalize
 /// unary `Nat` values up to 300 through the codec, which is deep recursion.
 /// MEASURED: this target passes 4/4 at the stated 256 MiB on the candidate.
@@ -567,7 +572,8 @@ fn assert_public_surface(env: &mut ElabEnv, module: &str, owned: &[GlobalId], pu
 /// capped laws of §1.6, each citing its private `bound_*` lemma. Of every
 /// `global_name` spelling in the loaded environment (Varint's declarations and
 /// constructors, and every provider and compiler-base name in scope), the
-/// importable ones through Varint are exactly `PUBLIC`.
+/// importable ones through Varint are exactly `PUBLIC`. The order of octets is
+/// owned, Transparent, cites its laws and is importable by its own name.
 /// CLAIMED: all six Completion laws are checked without trust growth, and the
 /// package exports its public surface and nothing else.
 /// THE GAP: provider and prelude trust is inherited. The probe covers every
@@ -638,7 +644,23 @@ fn laws_are_owned_checked_and_trust_neutral() {
                 "{law} must cite owned {dependency}"
             );
         }
-        assert_public_surface(&mut env, VARINT, &owned, &PUBLIC);
+        let order = owned_id(&env, &owned, OCTET_ORDER);
+        for part in [
+            "octet_leq",
+            "octet_leq_refl",
+            "octet_leq_antisym",
+            "octet_leq_trans",
+        ] {
+            let part = owned_id(&env, &owned, &format!("{VARINT}.{part}"));
+            assert!(
+                cites(body(&env, order), part),
+                "the order must cite {part:?}"
+            );
+        }
+        env.elaborate_file(&format!("import {VARINT} (Octet, Ord_instance_Octet)"))
+            .expect("a client imports the order");
+        let named: Vec<_> = owned.into_iter().filter(|id| *id != order).collect();
+        assert_public_surface(&mut env, VARINT, &named, &PUBLIC);
     });
 }
 
