@@ -1,6 +1,10 @@
 use std::fs;
 
-use ken_elaborator::{render_open_obligations, ElabEnv};
+use ken_elaborator::checked_core::{CheckedCorePackage, ObligationStatus, StableSymbol};
+use ken_elaborator::compiler_driver::{
+    compile_ken_source, CompilerSource, CompilerTargetKind, TargetSelector,
+};
+use ken_elaborator::{render_open_obligations, render_open_obligations_of_run, ElabEnv};
 use tempfile::tempdir;
 
 const OPEN_FILE: &str = r#"const ac0_need : String requires Equal Int 0 0 = "ac0-run"
@@ -46,7 +50,7 @@ fn file_and_literate_v1_results_preserve_open_obligations_and_wrapper_ids() {
         .map(|result| result.obligations.len())
         .collect::<Vec<_>>();
     assert_eq!(counts, vec![0, 1, 0]);
-    let reports = render_open_obligations(&results);
+    let reports = render_open_obligations(&env, &results);
     assert_eq!(reports.len(), 1);
     assert!(reports[0].starts_with("unknown ac0_use.requires."));
 
@@ -68,7 +72,7 @@ fn file_and_literate_v1_results_preserve_open_obligations_and_wrapper_ids() {
         assert!(control_results
             .iter()
             .all(|result| result.obligations.is_empty()));
-        assert!(render_open_obligations(&control_results).is_empty());
+        assert!(render_open_obligations(&control, &control_results).is_empty());
     }
 
     let mut literate = ElabEnv::new().expect("prelude");
@@ -83,7 +87,7 @@ fn file_and_literate_v1_results_preserve_open_obligations_and_wrapper_ids() {
             .sum::<usize>(),
         1
     );
-    let literate_reports = render_open_obligations(&literate_results);
+    let literate_reports = render_open_obligations(&literate, &literate_results);
     assert_eq!(literate_reports.len(), 1);
 
     let mut literate_legacy = ElabEnv::new().expect("prelude");
@@ -134,12 +138,12 @@ fn module_roots_and_loaded_literate_fences_return_their_elaboration_results() {
             .sum::<usize>(),
         1
     );
-    assert_eq!(render_open_obligations(&results).len(), 1);
+    assert_eq!(render_open_obligations(&env, &results).len(), 1);
     let cached_results = env
         .elaborate_module_from_roots_v1(&[root.path().to_path_buf()], "Other")
         .expect("second root retains the cached dependency's V1 results");
     assert_eq!(cached_results.len(), 3);
-    assert_eq!(render_open_obligations(&cached_results).len(), 1);
+    assert_eq!(render_open_obligations(&env, &cached_results).len(), 1);
     let cached_ids = env
         .elaborate_module_from_roots(&[root.path().to_path_buf()], "Other")
         .expect("cached dependency ID wrapper keeps the entry-unit IDs");
@@ -165,5 +169,139 @@ fn module_roots_and_loaded_literate_fences_return_their_elaboration_results() {
         .expect("loaded entry's example fence runs");
     assert_eq!(fence_results.len(), 1);
     assert_eq!(fence_results[0].obligations.len(), 1);
-    assert_eq!(render_open_obligations(&fence_results).len(), 1);
+    assert_eq!(
+        render_open_obligations(&literate_env, &fence_results).len(),
+        1
+    );
+}
+
+/// `ten` is open. The proof of `via` is the one that `ten` carries, so the kernel
+/// has it, and it rests on the open claim. `three` is proved.
+const RESTS_ON_AN_OPEN_CLAIM: &str = "\
+def Small = { n : Int | Equal Bool (leq_int n (9 : Int)) True }
+const ten : Small = (10 : Int)
+const three : Small = (3 : Int)
+const via : Int ensures Equal Bool (leq_int result (9 : Int)) True = ten
+const main : Int = via
+";
+
+/// The proof of `within` rests on an assumption that somebody wrote down.
+const RESTS_ON_A_WRITTEN_AXIOM: &str = "\
+fn low (n : Int) : Bool = leq_int n (9 : Int)
+def Small = { n : Int | Equal Bool (low n) True }
+theorem told : (x : Int) → Equal Bool (low x) True = Axiom
+fn within (x : Int) : Small = let h : Equal Bool (low x) True = told x in x
+const main : Int = within 3
+";
+
+/// What the package `claims` says of the one claim that `id` begins.
+fn status_in_package(package: &CheckedCorePackage, id: &str) -> ObligationStatus {
+    let metadata = &package.artifact.semantic.obligation_metadata;
+    let of_id = |symbol: &StableSymbol| symbol.components[0].starts_with(id);
+    let found: Vec<_> = metadata
+        .iter()
+        .filter(|(symbol, _)| of_id(symbol))
+        .collect();
+    assert_eq!(found.len(), 1, "{id}: {metadata:?}");
+    found[0].1.status.clone()
+}
+
+fn package(source: &str) -> CheckedCorePackage {
+    let name = "claims";
+    let target = TargetSelector::StableSymbol {
+        package_identity: StableSymbol::new(
+            ken_elaborator::checked_core::SymbolNamespace::Module,
+            vec![name.to_string()],
+        ),
+        symbol: StableSymbol::declaration(name, &[], "main"),
+        kind: CompilerTargetKind::Executable,
+    };
+    compile_ken_source(name, CompilerSource::new("main.ken", source), target)
+        .expect("the package")
+        .package
+}
+
+/// SOURCE: `21 §5.4` and the ruling `evt_5hpgt44c0jr19`, points 1 and 4.
+/// Promise class: durable invariant. MEASURED: the reported lines and the status in
+/// the package for a claim without a proof, with one, and with a proof that rests
+/// on an open claim. CLAIMED: the last one is not proved, though its own hole is
+/// filled. THE GAP: one step from the proof to the open claim;
+/// `verify_transitive_honesty` has two.
+#[test]
+fn a_proof_that_rests_on_an_open_claim_proves_nothing() {
+    let mut env = ElabEnv::new().expect("prelude");
+    let results = env
+        .elaborate_file_v1(RESTS_ON_AN_OPEN_CLAIM)
+        .expect("open claims are accepted");
+    let via = results.iter().find(|result| result.name == "via");
+    let hole = via.expect("a result").obligations[0].hole_id;
+    assert!(!env.is_open_hole(hole), "the kernel has a proof of its own");
+    let reports = render_open_obligations(&env, &results);
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    assert!(reports[0].starts_with("unknown ten.refinement."));
+    assert!(reports[1].starts_with("unknown via.ensures."));
+
+    let package = package(RESTS_ON_AN_OPEN_CLAIM);
+    for (id, status) in [
+        ("ten.refinement.", ObligationStatus::Unknown),
+        ("three.refinement.", ObligationStatus::Proved),
+        ("via.ensures.", ObligationStatus::Unknown),
+    ] {
+        assert_eq!(status_in_package(&package, id), status, "{id}");
+    }
+}
+
+/// SOURCE: `21 §5.4`: only an open obligation hole demotes a claim. An assumption
+/// that is written as `Axiom` does not; it stands in the list of what is trusted.
+/// Promise class: durable invariant. MEASURED: no line and the status `Proved` for a
+/// claim whose proof uses such an assumption, which the kernel still lists. CLAIMED:
+/// a report of open claims is no report of assumptions. THE GAP: one form of a
+/// written assumption.
+#[test]
+fn a_proof_that_rests_on_a_written_axiom_is_a_proof() {
+    let mut env = ElabEnv::new().expect("prelude");
+    let results = env
+        .elaborate_file_v1(RESTS_ON_A_WRITTEN_AXIOM)
+        .expect("an axiom is accepted");
+    let recorded = results.iter().map(|result| result.obligations.len());
+    assert_eq!(recorded.sum::<usize>(), 1, "the claim of `within`");
+    assert_eq!(render_open_obligations(&env, &results), [""; 0]);
+    assert!(!env.env.trusted_base().is_empty(), "the axiom is trusted");
+    let package = package(RESTS_ON_A_WRITTEN_AXIOM);
+    let status = status_in_package(&package, "within.refinement.");
+    assert_eq!(status, ObligationStatus::Proved);
+    assert!(!package.artifact.semantic.trusted_base_delta.is_empty());
+}
+
+/// SOURCE: the ruling `evt_5hpgt44c0jr19`, point 3.
+/// Promise class: durable invariant. MEASURED: the lines of a program over a chain of
+/// modules whose names are in the opposite order, in several environments. CLAIMED:
+/// the lines come in the order of declaration, a dependency first, and each once.
+/// THE GAP: the tables of the loader are only as large as four modules make them.
+#[test]
+fn a_run_names_each_claim_once_and_in_the_order_of_declaration() {
+    let root = tempdir().expect("module root");
+    let chain = ["Dan", "Cat", "Bob", "Ann"];
+    let claim = "Char = (55296 : Int)\n";
+    for (at, module) in chain.iter().enumerate() {
+        let imports: String =
+            (chain[..at].iter().map(|other| format!("import {other}\n"))).collect();
+        let text = format!("{imports}pub const wrong : {claim}");
+        fs::write(root.path().join(format!("{module}.ken")), text).expect("a module");
+    }
+    let program = format!("import Ann\nimport Cat\nconst own : {claim}");
+    for _ in 0..4 {
+        let mut env = ElabEnv::new().expect("prelude");
+        let roots = [root.path().to_path_buf()];
+        let results = env
+            .elaborate_isolated_file_strict_v1(&roots, &program)
+            .expect("open claims are accepted");
+        assert_eq!(results.len(), 1, "the program's own results only");
+        let reports = render_open_obligations_of_run(&env, &results);
+        let claims = reports.iter().map(|line| line.split('.').next());
+        let claims: Vec<_> = claims.map(|start| start.expect("a name")).collect();
+        let expected = chain.iter().map(|module| format!("unknown {module}"));
+        let expected: Vec<_> = expected.chain(["unknown own".into()]).collect();
+        assert_eq!(claims, expected);
+    }
 }

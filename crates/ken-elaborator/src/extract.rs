@@ -10,10 +10,13 @@
 //! **compile error**, not a silent miss. This is what makes "a missing clause is
 //! a visible gap, not a silent drop" concrete.
 
+use std::collections::HashSet;
+
 use ken_kernel::{GlobalId, Term};
 
 use crate::elab::{ElabResult, Obligation, ObligationKind};
 use crate::error::Span;
+use crate::ElabEnv;
 
 /// Stable obligation identifier (`22 §1`, `24 §6`).
 ///
@@ -127,24 +130,62 @@ pub fn v2_extract_with_suffixes(elab_result: &ElabResult) -> Vec<(String, Obliga
         .collect()
 }
 
-/// Render every open proof obligation as an `unknown` diagnostic line.
+/// Each open proof obligation of `results`, with its hole and its `unknown`
+/// diagnostic line.
 ///
-/// Foreign runtime checks have status `tested`, not `unknown`, and are not
-/// rendered as open proof holes (`21 §5.2`, `22 §2.4`).
-pub fn render_open_obligations(results: &[ElabResult]) -> Vec<String> {
-    let mut lines = Vec::new();
+/// An obligation is recorded where it arises, whether or not it is proved there.
+/// It is open unless [`ElabEnv::claim_proved`] says that the kernel holds a proof
+/// that rests on no open hole (`21 §5.4`). The answer never comes from the name or
+/// the kind of the obligation. Foreign runtime checks have status `tested`, not
+/// `unknown`, and are not open proof holes (`21 §5.2`, `22 §2.4`).
+fn open_obligations<'r>(
+    env: &ElabEnv,
+    results: impl IntoIterator<Item = &'r ElabResult>,
+) -> Vec<(GlobalId, String)> {
+    let mut open = Vec::new();
     for result in results {
         for triple in v2_extract(result).obligations {
-            if matches!(&triple.provenance.kind, ProvKind::FfiRuntimeCheck) {
+            if matches!(&triple.provenance.kind, ProvKind::FfiRuntimeCheck)
+                || env.claim_proved(triple.hole_id)
+            {
                 continue;
             }
-            lines.push(format!(
+            let line = format!(
                 "unknown {} at {}..{}: {:?}",
                 triple.id.0, triple.provenance.span.start, triple.provenance.span.end, triple.phi,
-            ));
+            );
+            open.push((triple.hole_id, line));
         }
     }
-    lines
+    open
+}
+
+/// Render every open proof obligation of `results` as an `unknown` diagnostic line.
+pub fn render_open_obligations(env: &ElabEnv, results: &[ElabResult]) -> Vec<String> {
+    let open = open_obligations(env, results);
+    open.into_iter().map(|(_, line)| line).collect()
+}
+
+/// The open proof obligations of a whole run: those of every module that was loaded
+/// for it, and those of `results`, which the front end has of the program itself.
+///
+/// They come in the order in which the declarations were made, a dependency first,
+/// and each hole comes once, though a catalog unit's own results are on both sides.
+/// The examples of a loaded module are not among its results.
+pub fn open_obligations_of_run(env: &ElabEnv, results: &[ElabResult]) -> Vec<(GlobalId, String)> {
+    let loaded = env.module_state.loaded_results_for_report();
+    let mut all: Vec<&ElabResult> = loaded.values().flatten().chain(results).collect();
+    all.sort_by_key(|result| result.def_id);
+    let mut seen = HashSet::new();
+    let mut open = open_obligations(env, all);
+    open.retain(|(hole, _)| seen.insert(*hole));
+    open
+}
+
+/// The lines of [`open_obligations_of_run`].
+pub fn render_open_obligations_of_run(env: &ElabEnv, results: &[ElabResult]) -> Vec<String> {
+    let open = open_obligations_of_run(env, results);
+    open.into_iter().map(|(_, line)| line).collect()
 }
 
 /// Lift a V1 `Obligation` to a V2 `ObligationTriple`.

@@ -400,7 +400,7 @@ where
     G: FnMut(&str),
     R: FnMut(&ken_elaborator::ElabEnv, &[ken_elaborator::ElabResult]) -> Result<(), RunError>,
 {
-    let reports = ken_elaborator::render_open_obligations(&results);
+    let reports = ken_elaborator::render_open_obligations_of_run(&elab_env, &results);
     report_obligations(&reports);
 
     let admitted = ken_elaborator::program_admission::admit_selected_main(&elab_env, selection)

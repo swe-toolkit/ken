@@ -47,16 +47,18 @@ fn refused_k0014(source: &str) {
 }
 
 /// Promise class: durable invariant (spec 17 §4; spec 21 §5).
-/// MEASURED: ken check admits descending recursion, prints three open goal
-/// sites and status unknown. CLAIMED: companion admission preserves checked
-/// recursion and its original obligations. THE GAP: exact trust identities
-/// are observed by the separate elaborator and kernel tests, not this CLI.
+/// MEASURED: ken check admits descending recursion, prints the two goal sites
+/// that have no proof and status unknown. The third site asks for `Top`, that
+/// `m` is an `AnyNat`; the kernel has its proof, so it is not named. CLAIMED:
+/// companion admission preserves checked recursion and its original
+/// obligations. THE GAP: exact trust identities are observed by the separate
+/// elaborator and kernel tests, not this CLI.
 #[test]
 fn direct_dependent_result_accepts_with_open_obligations() {
     accepted_with_open_goals(
         "fn g (n : AnyNat) : { y : Nat | Equal Nat y n } = \
          match n { Zero |-> Zero ; Suc m |-> g m }",
-        3,
+        2,
     );
 }
 
@@ -65,7 +67,7 @@ fn suc_wrapped_dependent_result_accepts_with_open_obligations() {
     accepted_with_open_goals(
         "fn g (n : AnyNat) : { y : Nat | Equal Nat y n } = \
          match n { Zero |-> Zero ; Suc m |-> Suc (g m) }",
-        3,
+        2,
     );
 }
 
@@ -74,7 +76,7 @@ fn ensures_result_accepts_with_open_obligations() {
     accepted_with_open_goals(
         "fn g (n : AnyNat) : Nat ensures Equal Nat result n = \
          match n { Zero |-> Zero ; Suc m |-> Suc (g m) }",
-        3,
+        2,
     );
 }
 
@@ -83,7 +85,7 @@ fn accumulator_result_accepts_with_open_obligations() {
     accepted_with_open_goals(
         "fn g (n : AnyNat) (acc : Nat) : { y : Nat | Equal Nat y n } = \
          match n { Zero |-> Zero ; Suc m |-> g m (Suc acc) }",
-        3,
+        2,
     );
 }
 
@@ -119,7 +121,8 @@ fn literal_pair_projection_remains_k0014() {
 #[test]
 fn plain_descending_control_keeps_one_open_goal() {
     accepted_with_open_goals(
-        "fn g (n : AnyNat) : Nat = \
+        "def OnlyZero = { x : Nat | Equal Nat x Zero }\n\
+         fn g (n : OnlyZero) : Nat = \
          match n { Zero |-> Zero ; Suc m |-> g m }",
         1,
     );

@@ -3134,7 +3134,7 @@ fn prepare_native_program_from_elaborated(
     let obligations = PackageObligations::of(&declarations, &examples);
     let mut results = declarations;
     results.extend(examples);
-    let open_obligation_reports = crate::render_open_obligations(&results);
+    let open_obligation_reports = crate::render_open_obligations_of_run(&env, &results);
     let selected = match &selection {
         NativeMainSelection::Isolated => crate::program_admission::MainSelection::Isolated,
         NativeMainSelection::LoadedUnit(entry) => {
@@ -4622,7 +4622,7 @@ fn flatten_lanes(lanes: &BTreeMap<StableSymbol, Vec<UnavailableLane>>) -> Vec<Un
 /// What the declarations of a package leave to be shown.
 #[derive(Default)]
 struct PackageObligations {
-    /// Each obligation that the kernel holds open, with its owner.
+    /// Each recorded obligation, open or proved, with its owner.
     checked: Vec<(GlobalId, String, ObligationTriple)>,
     /// Each obligation that a `temporal` declaration delegates.
     delegated: Vec<DelegatedObligation>,
@@ -4679,6 +4679,7 @@ fn add_obligation_metadata(
     example_table: &StableSymbolTable,
     example_ids: &BTreeSet<GlobalId>,
     outside: &impl Fn(&StableSymbol, CanonicalEncodingError) -> CompilerDriverError,
+    claim_proved: &impl Fn(GlobalId) -> bool,
     semantic: &mut CheckedCoreSemanticInputs,
 ) -> Result<(), CompilerDriverError> {
     for (owner, suffix, triple) in obligations {
@@ -4713,7 +4714,10 @@ fn add_obligation_metadata(
             | ProvKind::LawField { .. }
             | ProvKind::CallRequires
             | ProvKind::PartialPrim
-            | ProvKind::RefinementIntroduction => ObligationStatus::Unknown,
+            | ProvKind::RefinementIntroduction => match claim_proved(triple.hole_id) {
+                true => ObligationStatus::Proved,
+                false => ObligationStatus::Unknown,
+            },
         };
         semantic.symbols.insert(obligation.clone());
         semantic.obligations.insert(obligation.clone(), goal);
@@ -4987,6 +4991,7 @@ fn emit_package_with_libraries(
         &table,
         example_ids,
         &outside,
+        &|hole| env.claim_proved(hole),
         &mut semantic,
     )?;
     add_delegated_metadata(
@@ -8432,6 +8437,7 @@ mod tests {
                 &table,
                 &BTreeSet::new(),
                 &|_, _| panic!("closed goal needs no external symbol"),
+                &|_| false,
                 &mut semantic,
             )
             .expect_err("a second owner must not replace the first goal");

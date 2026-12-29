@@ -1043,7 +1043,7 @@ fn check_file(path: Option<&OsStr>, mut report: Option<resolution_report::Report
         });
         report.write(&document);
     }
-    let reports = ken_elaborator::render_open_obligations(&results);
+    let reports = ken_elaborator::render_open_obligations_of_run(&env, &results);
     if reports.is_empty() {
         return;
     }
