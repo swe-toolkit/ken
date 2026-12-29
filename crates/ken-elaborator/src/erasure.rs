@@ -2021,6 +2021,18 @@ fn emitted_member(
     })
 }
 
+/// Whether `symbol` is a function that does not recur and is compiled once
+/// (`omega_erasure::kept_functions`).
+fn kept_function(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    symbol: &StableSymbol,
+) -> bool {
+    semantic.recursion_metadata.values().any(|metadata| {
+        metadata.admission == checked_core::RecursionAdmission::NonRecursive
+            && metadata.group_members.contains(symbol)
+    })
+}
+
 /// A full-arity direct call to an emitted recursive member, in a computational
 /// match's scrutinee or as a checked HostIO computation's answer, is lowered
 /// as a call to that one emission, never as an inlined first unfolding: a
@@ -3015,26 +3027,40 @@ fn lower_host_closure(
         if !executable.insert(symbol.clone()) {
             continue;
         }
+        let lower_pure = |plans: Option<&mut NativeLoweringPlanCollector>| match plans {
+            Some(plans) if plans.owner_has_computational_ih(&symbol) => {
+                lower_symbol_with_plans(validated, requested_targets, &symbol, plans)
+            }
+            _ => lower_symbol(validated, requested_targets, &symbol),
+        };
         // The host-member attempt runs against a trial copy of the plans: a
         // pure member is rejected only after its matches have consumed slot
         // templates and match ordinals, so the attempt commits on success and
         // the fallback lowers the member against the untouched plans.
+        //
+        // The attempt accepts a body that ends in a call of another member, whatever
+        // that member answers. A kept function answers a number or bytes, so it is not
+        // asked.
         let mut trial = native_plans.as_deref().cloned();
-        let declaration = match lower_checked_host_declaration(
-            validated,
-            requested_targets,
-            &symbol,
-            spine,
-            trial.as_mut(),
-        ) {
-            Ok(declaration) => {
+        let attempt = (!kept_function(&package.artifact.semantic, &symbol)).then(|| {
+            lower_checked_host_declaration(
+                validated,
+                requested_targets,
+                &symbol,
+                spine,
+                trial.as_mut(),
+            )
+        });
+        let declaration = match attempt {
+            None => lower_pure(native_plans.as_deref_mut())?,
+            Some(Ok(declaration)) => {
                 if let (Some(plans), Some(trial)) = (native_plans.as_deref_mut(), trial) {
                     *plans = trial;
                 }
                 performing.insert(symbol.clone());
                 declaration
             }
-            Err(error)
+            Some(Err(error))
                 if matches!(
                     &error,
                     ErasureError::ExpressionLowering { lane, .. }
@@ -3044,14 +3070,9 @@ fn lower_host_closure(
                 // The attempt has already run `refuse_kept_host_formals` on
                 // this body: the lane matched above is raised only while the
                 // body is lowered, after that check.
-                match native_plans.as_deref_mut() {
-                    Some(plans) if plans.owner_has_computational_ih(&symbol) => {
-                        lower_symbol_with_plans(validated, requested_targets, &symbol, plans)?
-                    }
-                    _ => lower_symbol(validated, requested_targets, &symbol)?,
-                }
+                lower_pure(native_plans.as_deref_mut())?
             }
-            Err(error) => return Err(error),
+            Some(Err(error)) => return Err(error),
         };
         queue.extend(admitted_refs(&declaration.kind));
         queue.extend(lifted_refs(native_plans.as_deref(), lifted_seen));

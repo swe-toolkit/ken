@@ -301,6 +301,29 @@ fn stuck (x : Int) (w : Int64) : Fine = match leq_int x (2 : Int) {
     }
 }
 
+/// A record of a function and a value of type `wide`, chosen at run time. The loop reads
+/// only the function.
+fn choose_record(wide: &str, value: &str) -> String {
+    format!(
+        "
+data Rated = MkRated (Int → Int) {wide}
+
+fn run (r : Rated) (x : Int) : Int = match r {{ MkRated f _ ↦ f x }}
+
+fn choose (n : Int) : Rated = match leq_int n (3 : Int) {{
+  True ↦ MkRated (λx. add_int x n) ({value}); False ↦ MkRated (λx. x) ({value}) }}"
+    )
+}
+
+const CHOSEN_RECORD: &str = "let r : Rated = choose n in sum (map (λx. run r x) three)";
+
+/// The choice still keeps the other field, so the program builds if native code has a
+/// form for it: see [`a_number_without_a_native_form_is_refused_where_it_is_kept`].
+#[test]
+fn a_chosen_record_builds_with_a_field_that_nothing_reads() {
+    answers(&choose_record("Int", "add_int n n"), CHOSEN_RECORD, [9, 6]);
+}
+
 /// The function reads the number, but the loop drops every answer.
 #[test]
 fn a_choice_between_functions_that_goes_unread_is_not_compiled() {
@@ -311,8 +334,9 @@ fn a_choice_between_functions_that_goes_unread_is_not_compiled() {
 }
 
 /// Native code has no form for `int_to_int64_raw`: a field that is read is refused, and
-/// so is a number that the chosen function reads in a case that no call takes. The other
-/// rows build for the reason they give, not because there is such a form.
+/// so is a number that the chosen function reads in a case that no call takes, or that
+/// stands in a chosen record. The other rows build for the reason they give, not because
+/// there is such a form.
 ///
 /// Promise class of this row: transition sentinel. It goes when native code has a form
 /// for that primitive.
@@ -325,7 +349,12 @@ fn choose (n : Int) : Bool → Int → Int = match leq_int n (3 : Int) {
   False ↦ λb. λx. x }";
     let case = "let f : Bool → Int → Int = choose n in sum (map (λx. f True x) three)";
     let read = format!("{PAIR} add_int (p.1) (add_int (p.1) (int64_to_int (p.2)))");
-    for (declarations, answer) in [("", read.as_str()), (untaken, case)] {
+    let record = choose_record("Int64", "int_to_int64_raw n");
+    for (declarations, answer) in [
+        ("", read.as_str()),
+        (untaken, case),
+        (&record, CHOSEN_RECORD),
+    ] {
         let folder = folder();
         let built = build(folder.path(), &program(declarations, answer));
         assert_eq!(built.status.code(), Some(1), "{answer}: {built:?}");

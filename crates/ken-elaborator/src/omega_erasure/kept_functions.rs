@@ -5,7 +5,8 @@ use ken_kernel::{BarrierEnv, KernelResult};
 use std::rc::Rc;
 
 /// A function whose normal form has this many nodes that run is compiled once
-/// and called. A call costs about 70 instructions, a node about 25.
+/// and called: see [`nodes_written_out`]. A call costs about 70 instructions, a node
+/// about 25.
 const KEPT_FUNCTION_NODES: usize = 64;
 
 /// A function whose normal form has more nodes than this has grown, unless its
@@ -40,6 +41,9 @@ const ANSWER_ARGUMENT_NODES: usize = 4096;
 /// the kept ones among them are opaque. So it counts as large by what is left
 /// when their calls are calls, and no kept function is written out again to
 /// measure its callers.
+///
+/// The normal form that is measured names what it uses more than once, as the one that
+/// is compiled does. With each name written out it could double with every name.
 pub(crate) fn kept_functions(
     env: &GlobalEnv,
     mut barriers: Vec<GlobalId>,
@@ -48,6 +52,7 @@ pub(crate) fn kept_functions(
     answers: &[GlobalId],
     absent: &[GlobalId],
     folds: &BTreeSet<GlobalId>,
+    host_tree: GlobalId,
 ) -> KernelResult<(KeptFunctions, BarrierEnv)> {
     let bodies: BTreeMap<_, _> = reachable
         .iter()
@@ -72,10 +77,15 @@ pub(crate) fn kept_functions(
         .collect();
     let mut memo = ClassifyMemo::measuring();
     let mut view = env.with_recursion_barriers(&barriers)?;
-    let mut work = KeptWork::default().with_kept_functions(KeptFunctions {
-        absent: absent.to_vec(),
-        ..KeptFunctions::default()
-    });
+    let mut work = KeptWork {
+        host_tree: Some(host_tree),
+        once: true,
+        kept: KeptFunctions {
+            absent: absent.to_vec(),
+            ..KeptFunctions::default()
+        },
+        ..KeptWork::default()
+    };
     while !waiting.is_empty() {
         let ready: Vec<_> = waiting
             .iter()
@@ -98,10 +108,9 @@ pub(crate) fn kept_functions(
                 memo.steps = Some(steps * room);
                 let normal =
                     normalize_runtime_body(&view, env, ctx, bodies[&id], folds, &work, &mut memo);
-                let nodes = nodes_that_run(&normal);
                 let large = memo.steps != Some(0)
-                    && nodes >= KEPT_FUNCTION_NODES
-                    && (open || nodes <= room);
+                    && nodes_written_out(&normal) >= KEPT_FUNCTION_NODES
+                    && (open || nodes_that_run(&normal) <= room);
                 large.then(|| {
                     let function = KeptFunction {
                         needs: needs_of_function(env, &work.kept, &normal),
@@ -148,23 +157,58 @@ fn room(bodies: &BTreeMap<GlobalId, &Term>, id: GlobalId) -> usize {
 
 /// The nodes of `t` outside types, motives and equations.
 fn nodes_that_run(t: &Term) -> usize {
-    1 + match t {
-        Term::Lam(_, x)
-        | Term::Ascript(x, _)
+    count_nodes(t, false, &mut Vec::new())
+}
+
+/// The same with the value of each `let` counted where it is used, once for each use.
+/// A name saves work, but it does not make a function worth less to compile once: one
+/// that is written out brings all its matches to every call.
+fn nodes_written_out(t: &Term) -> usize {
+    count_nodes(t, true, &mut Vec::new())
+}
+
+/// `named` holds what a use of each variable in scope counts, by level.
+fn count_nodes(t: &Term, written_out: bool, named: &mut Vec<usize>) -> usize {
+    let under = |named: &mut Vec<usize>, use_counts: usize, body: &Term| {
+        named.push(use_counts);
+        let nodes = count_nodes(body, written_out, named);
+        named.pop();
+        nodes
+    };
+    let inside = match t {
+        Term::Var(i) => {
+            let level = named.len().checked_sub(i + 1);
+            return level.map_or(1, |level| named[level]);
+        }
+        Term::Let { val, body, .. } => {
+            let nodes = count_nodes(val, written_out, named);
+            if written_out {
+                return under(named, nodes, body);
+            }
+            nodes.saturating_add(under(named, 1, body))
+        }
+        Term::Lam(_, x) => under(named, 1, x),
+        Term::Ascript(x, _)
         | Term::Cast(_, _, _, x)
         | Term::J(_, x, _)
         | Term::Proj1(x)
         | Term::Proj2(x)
         | Term::QuotClass(x)
-        | Term::TruncProj(x) => nodes_that_run(x),
-        Term::App(a, b) | Term::Pair(a, b) => nodes_that_run(a) + nodes_that_run(b),
-        Term::Let { val, body, .. } => nodes_that_run(val) + nodes_that_run(body),
-        Term::Elim { methods, scrut, .. } => {
-            nodes_that_run(scrut) + methods.iter().map(nodes_that_run).sum::<usize>()
+        | Term::TruncProj(x) => count_nodes(x, written_out, named),
+        Term::App(a, b) | Term::Pair(a, b) => {
+            count_nodes(a, written_out, named).saturating_add(count_nodes(b, written_out, named))
         }
-        Term::QuotElim { method, scrut, .. } => nodes_that_run(method) + nodes_that_run(scrut),
+        Term::Elim { methods, scrut, .. } => {
+            let scrut = count_nodes(scrut, written_out, named);
+            methods.iter().fold(scrut, |nodes, method| {
+                nodes.saturating_add(count_nodes(method, written_out, named))
+            })
+        }
+        Term::QuotElim { method, scrut, .. } => count_nodes(method, written_out, named)
+            .saturating_add(count_nodes(scrut, written_out, named)),
         _ => 0,
-    }
+    };
+    inside.saturating_add(1)
 }
 
 /// What a function that is compiled once may lack while an argument is not known.

@@ -173,8 +173,13 @@ fn reascribe_projection(env: &GlobalEnv, ctx: &mut Context, t: &Term) -> Result<
         (Term::Proj1(_), Term::Pair(side, _)) | (Term::Proj2(_), Term::Pair(_, side)) => {
             reascribe_motives(env, ctx, side)
         }
-        (Term::Proj1(_), _) => Ok(Term::proj1(reascribe_motives(env, ctx, pair)?)),
-        _ => Ok(Term::proj2(reascribe_motives(env, ctx, pair)?)),
+        // A later field of a record is a projection from a projection. The inner one can
+        // leave a bare pair, for which the kernel infers no type either.
+        _ => Ok(match (t, reascribe_motives(env, ctx, pair)?) {
+            (Term::Proj1(_), Term::Pair(side, _)) | (Term::Proj2(_), Term::Pair(_, side)) => *side,
+            (Term::Proj1(_), pair) => Term::proj1(pair),
+            (_, pair) => Term::proj2(pair),
+        }),
     }
 }
 

@@ -3584,6 +3584,7 @@ fn normalize_native_closure(
         &[env.numeric_env.int_id, env.numeric_env.uint8_id, env.bytes_env.bytes_id],
         &[env.numeric_env.float_id, env.numeric_env.float32_id],
         &type_level,
+        env.prelude_env.itree_id,
     )
     .map_err(|_| {
         NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
