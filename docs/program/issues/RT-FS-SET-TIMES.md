@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-FS-CREATE-PRIVATE-ENTRY]
-blocks: []
+blocks: [APP-COREUTILS-TOUCH]
 github: null
 origin: "Operator 2026-12-18: coreutils cycle, filesystem slot. touch is the most used tool of that slot that no host operation can serve. Steward-framed 2026-12-28. L3."
 ---
