@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-SORT-OLD-FORMS
 title: "sort refuses three old forms that GNU sort 9.7 accepts, and quotes a name in three messages by the wrong rule"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2

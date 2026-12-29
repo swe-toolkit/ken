@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-FUNCTION-RECORD-CHOSEN-AT-RUN-TIME
 title: "A native build refuses a record that holds a function, when a match on a number chooses the record and a loop uses it"
-status: ready
+status: active
 owner: language
 size: S
 tier: T1

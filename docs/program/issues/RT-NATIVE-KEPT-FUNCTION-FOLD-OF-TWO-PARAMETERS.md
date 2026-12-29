@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-KEPT-FUNCTION-FOLD-OF-TWO-PARAMETERS
 title: "native-build writes a chain of functions out for nothing when each folds a value made from two parameters and one of them is a constant; a chain of six links takes 45 s or does not end"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

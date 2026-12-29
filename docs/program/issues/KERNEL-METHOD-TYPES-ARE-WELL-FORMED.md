@@ -1,7 +1,7 @@
 ---
 id: KERNEL-METHOD-TYPES-ARE-WELL-FORMED
 title: "Nothing shows that the kernel builds a well-formed type for every arm of a match"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

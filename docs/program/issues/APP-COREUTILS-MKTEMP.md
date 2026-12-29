@@ -7,7 +7,7 @@ size: M
 tier: T2
 gate: architect
 depends_on: [RT-FS-CREATE-PRIVATE-ENTRY]
-blocks: []
+blocks: [APP-COREUTILS-TOUCH]
 github: null
 origin: "Operator 2026-12-18: coreutils cycle, filesystem slot. Steward measured GNU mktemp 9.7 here, LC_ALL=C, 2026-12-28. Steward-framed 2026-12-28."
 ---
