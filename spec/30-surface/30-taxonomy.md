@@ -470,10 +470,11 @@ Increment 3a admits six more complete scoped families:
 `FileKind.KDirectory`/`FileKind.KSymlink`/`FileKind.KOther`/
 `FileKind.KFifo`/`FileKind.KSocket`/`FileKind.KBlockDevice`/
 `FileKind.KCharDevice`,
-`FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`, the now fourteen exact
-checked path-operation cases of `FileOperation` as `FileOperation.Op*` paths
-(§38 §1.12), and `StateOp.Get`/`StateOp.Put` (§36 §4.2). The `State`
-label is not a second checked operation type: `StateOp s` is that
+`FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`, the now fifteen exact
+checked path-operation cases of `FileOperation` as `FileOperation.Op*`
+paths ending with `FileOperation.OpChangeOwner` (§38 §1.12), and
+`StateOp.Get`/`StateOp.Put` (§36 §4.2). The `State` label is not a second
+checked operation type: `StateOp s` is that
 signature's source-nameable operation carrier; `resp_state s` is its
 checked response family. Their constructor identities and native
 artifact leaves stay unchanged; no bare constructor spelling joins B.
@@ -712,6 +713,8 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `create_hard_link` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
 | `set_times` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
 | `set_entry_times` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
+| `change_owner` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
+| `change_entry_owner` | H | `Capability.Filesystem.Authority` with FS file wrappers (§38 §1.12). |
 | `inject_r` | H: `Core.Effect.Coproduct`; exact HostIO uses may still rewrite to `host_console a R act` | Import the checked generic injection for direct coproduct trees; HostIO rewrite imports `Capability.Process.Exit`. |
 | `intToInt8` | H | The same eight-name `Data.Numeric.FixedWidth` home; not a separate two-name route. |
 | `withDirectory` | H | `Capability.Filesystem.Authority`; checked directory bracket (§38 §1.14). |

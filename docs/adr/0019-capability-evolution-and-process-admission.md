@@ -49,9 +49,19 @@ ACLs, xattrs, inode identities, device identities, and absolute-root spellings
 remain unobserved. Without a portable principal model, numeric owner data would
 leak a host namespace rather than describe Ken semantics.
 
-`chown` and `chgrp` are not part of PX13. Any future ownership mutation requires
-a separate `CHANGE_OWNER` right, a principal and user-namespace model, a
-privilege contract, and a separately versioned observation decision.
+`chown` and `chgrp` were not part of PX13. A change of ownership has a
+separate right, `CHANGE_OWNER`. No other right implies it, and it implies
+no other. Full authority includes it; partial authority does not.
+
+Ken has no principal model and no model of user namespaces. A program
+names a number of its own user namespace. The host decides, by the
+identity and the privileges of the process, whether it may set that
+number, and the program gets the host's answer. The right is permission
+to ask; it gives no privilege.
+
+The canonical filesystem delta still does not observe owners, because
+their numbers belong to one host. The trace holds the request and the
+answer. Programs read the numbers through `file_metadata`.
 
 ### 2. Process-admission posture
 
@@ -134,8 +144,8 @@ confinement or process admission.
 ## Rejected alternatives
 
 - Reusing `WRITE` or metadata-read authority for mode mutation.
-- Adding ownership mutation or numeric owner observations without a principal
-  model.
+- Modeling principals or user namespaces in Ken in order to predict the
+  host's answer to a change of ownership.
 - Reopening a path after authorization instead of operating on the authorized
   handle.
 - Modeling root execution as a forgeable capability token, CLI flag, or
