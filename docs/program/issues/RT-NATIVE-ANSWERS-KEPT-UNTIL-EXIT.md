@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-ANSWERS-KEPT-UNTIL-EXIT
 title: "A native program keeps the octets of every host answer until it exits, so one that copies a file needs as much memory as the file. Release an answer that no value of the program can reach"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
@@ -29,8 +29,10 @@ without an end.
   a reply remains valid across later continuations; resetting it after each
   operation is forbidden". A release therefore needs a change of the ADR, which
   is the Architect's.
-- `/workspaces/ken/tmp/stw-hostkeep.WDwR/rd.ken` grows by about 135 KiB for each
-  block of 64 KiB that it reads and drops, of which this arena is one copy.
+- `/workspaces/ken/tmp/stw-hostkeep.WDwR/rd.ken` reads blocks of 64 KiB and drops
+  them. With the compiler of UNION-48 its peak is 27,924 KiB at 640 KiB of input,
+  29,368 at 1,920 and 31,136 at 3,840: 1 KiB for each KiB read, the size of this
+  arena.
 - **There is a place for the release.** Since
   `RT-NATIVE-PER-ITERATION-NODE-RELEASE` (merged), a helper runs at a loop's
   head (`ken-runtime-support/src/loop_release.rs`). It marks what the loop's

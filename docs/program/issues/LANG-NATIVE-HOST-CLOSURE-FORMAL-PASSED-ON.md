@@ -19,7 +19,7 @@ origin: "Measured in RT-NATIVE-FUNCTION-PARAMETER-FORWARDED (thr_3cq659a4xs0nj) 
 `inner fuel n next`, where `next` is the caller's own function parameter,
 builds natively like `inner fuel n (λm. next m)`.
 
-## Fixed inputs (measured on `ab9bf8aa5` with the FUNCTION-PARAMETER-FORWARDED change)
+## Fixed inputs (measured on `ab9bf8aa5` with FUNCTION-PARAMETER-FORWARDED)
 
 - **Programs** in `/workspaces/ken/tmp/cat-native-eta/`, with `probe.sh`:
   `io-inside-bind.ken` and `io-called-and-forwarded.ken` refuse with

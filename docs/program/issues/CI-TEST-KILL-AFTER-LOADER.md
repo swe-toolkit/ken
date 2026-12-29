@@ -1,7 +1,7 @@
 ---
 id: CI-TEST-KILL-AFTER-LOADER
-title: "Tests SIGKILL processes they just exec'd while ld.so is still loading, which leaves an undecodable opaque record that reddens the CI read audit on green shards. Wait for the target to block in its own program before every such kill"
-status: ready
+title: "The read audit of CI refuses an unreadable record of a process that killed itself, and so reddens a shard whose tests all passed. Accept it"
+status: merged
 owner: verify
 size: S
 tier: T2
@@ -9,73 +9,43 @@ gate: architect
 depends_on: []
 blocks: []
 github: null
-origin: "Operator 2026-12-13: the Verify ring owns CI capacity. Recurrence on PR #6138 run 49894422194 after CI-READ-AUDIT-OPAQUE-UNGROUPED (48c04e1b2); verify-implementer AC-0 measurement; Architect ruling evt_5xa8efd2k9hjz (thr_ga88kehh574r). Steward-framed 2026-12-16."
+origin: "Operator 2026-12-13: the Verify ring owns CI capacity. First form framed 2026-12-16 after PR #6138; it landed with 339b32ec6 (PR #6158). Amended 2026-12-29 in thr_5x8g9se7fzdk3."
 ---
 
-# Kill a test's child only after it has left the loader
+# A worker that kills itself does not redden a green shard
 
 ## Objective
 
-A test must not SIGKILL a process it just exec'd until that process is
-blocked in its own program. Add one shared helper that waits for that
-state, and call it before every such kill. Then a shard whose tests all
-pass is not reddened by the read audit because a kill landed inside ld.so.
+A shard whose tests all pass is not refused by the read audit because a process sent
+SIGKILL to itself while another of its threads entered a system call.
 
-## Settled inputs
+## Fixed inputs (`evt_6wy1rfjjybbxa`)
 
-- **Measured.** PR #6138 (b75785d02), run 49894422194, job
-  153764091843, shard 3/13. Nextest ran 1085 tests and all passed. The
-  only error was `ken-host: ... audit inconclusive (opaque record) without
-  known group exit: '25376 ???( <unfinished ...>'`. The record came from
-  the `:628` end-of-trace arm of `scripts/ci_read_audit.py`.
-- **Cause (Architect).** Pid 25376 is the `sleep` started by `Decoy` in
-  `crates/ken-host/src/process_v1/tests.rs`. `Decoy::drop` kills it while
-  ld.so is still loading. The held child (`shell_plan("exec sleep ...")`)
-  is killed in the same loader window. In this run its syscall happened to
-  decode.
-- **The audit does not change.** The discharge basis of
-  CI-READ-AUDIT-OPAQUE-UNGROUPED stays as it is. The audit correctly
-  refuses a record whose only witness is its own SIGKILL reap; the pin
-  `test_opaque_entry_cannot_use_its_own_sigkill_reap` encodes that
-  refusal. `scripts/ci_read_audit.py` is out of scope.
-- **Readiness signal.** Read `/proc/<pid>/syscall` until it reports the
-  sleep's own call, `SYS_clock_nanosleep` or `SYS_nanosleep`. Bound the
-  wait at 5 s and panic on timeout. By construction this point is past the
-  loader. A shell `echo` or a pidfd poll gives no such guarantee.
-- **Sites in `process_v1/tests.rs`.** Call the helper before:
-  - the held-child kill in
-    `signal_uses_held_identity_not_spoofed_decoy_pid`;
-  - `settle_exit(true)` in
-    `terminal_settle_kills_and_reaps_held_child_not_spoofed_decoy`;
-  - the kill in `Decoy::drop`.
-- **Wider population.** Origin/main has 40 `SIGKILL` occurrences across
-  13 test files. `lang_elab_worker_parent_death.rs` has 13 of them.
+- **The first form of this package is on main** since `339b32ec6`: a helper waits
+  until a target has left the loader before a test kills it.
+- **What still goes red.** Of 24 failed runs from 25 to 29 December, one has an
+  unreadable record: run 52408069701, shard 4, in
+  `lang_elab_worker_parent_death`. The worker found its parent gone and sent SIGKILL
+  to its own process while a second thread started.
+- **Why:** the audit accepts such a record only if the `kill` returned 0. A process
+  that kills itself never gets a return value.
+- **No wait repairs it.** For `already_dead_parent_…` the early death is what the
+  test shows, and for the others nothing in `/proc` marks the start of a quiet phase
+  (`evt_55rtrb8y1s24p`).
 
-## Acceptance
+## Acceptance (`evt_3n6zzr16e5n2x`, `evt_5sk9dy90h40vh`)
 
-- **AC-0, measure only.**
-  - Confirm that the CI audit job can read `/proc/<pid>/syscall` for both
-    the child and the grandchild (same uid; the test process is their
-    ancestor).
-  - Confirm that the read audit admits that read.
-  - Census every test site that SIGKILLs a process it just spawned. For
-    each site, state whether the target can still be in its loader.
-  - Report in thr_ga88kehh574r. If `/proc` is not admitted, the fallback
-    readiness signal is an Architect question; do not substitute one.
-- **AC-1.**
-  - Add the helper. Call it at the three process_v1 sites and at every
-    census site that can still be in its loader.
-  - Pin: the helper asserts its own postcondition, so a mutation that
-    skips the wait makes that assertion fire.
-  - Record the residual opaque-record rate as a measurement, not as
-    acceptance.
+- **The rule (Architect).** A SIGKILL to the sender's own process that was in flight
+  at the unreadable entry counts as sent if it shows no result before the entry ends.
+  Every other condition of the audit stays.
+- **AC-1.** The trace of run 52408069701 is accepted, and refused without the rule.
+- **AC-2.** The nine refusals that the ruling lists stay refused.
+- **AC-3.** The rows that exist do not change. The rate for `already_dead_parent_…`
+  is measured again and stated, not asserted.
 
-## Stops
+## Known leftovers
 
-- `/proc/<pid>/syscall` is unreadable or not admitted by the audit.
-- A site cannot reach a blocked state before its kill without changing
-  what the test proves.
-- Any change to `scripts/ci_read_audit.py` or its discharge rule.
-
-**Not a pin:** "no opaque record in N runs". The race is rare, so most
-runs of the failing configuration also show zero opaque records.
+- `px10_signal_child` and `cat_coreutils_timeout` send SIGKILL from the Ken program
+  through a pidfd, which the audit does not count. Neither has been red for it.
+- If the end of the entry is recorded before the end of the sender, the shard still
+  goes red. None of 129 measured records had that order.
