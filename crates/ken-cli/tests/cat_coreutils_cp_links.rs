@@ -299,9 +299,16 @@ impl Place {
                 std::fs::write(&path, unescaped(text)).unwrap();
                 (Some(mode), Some((accessed, modified)))
             }
-            ["fifo", _, mode, accessed, modified] => {
+            [kind @ ("fifo" | "socket"), _, mode, accessed, modified] => {
+                let kind = match kind {
+                    "fifo" => libc::S_IFIFO,
+                    _ => libc::S_IFSOCK,
+                };
                 // SAFETY: the path ends in a zero byte.
-                assert_eq!(unsafe { libc::mkfifo(c_path(&path).as_ptr(), 0o644) }, 0);
+                assert_eq!(
+                    unsafe { libc::mknod(c_path(&path).as_ptr(), kind | 0o644, 0) },
+                    0
+                );
                 (Some(mode), Some((accessed, modified)))
             }
             ["link", _, text, both] => {
@@ -373,6 +380,7 @@ fn note(dir: &Path, name: &Path, found: &mut BTreeMap<Vec<u8>, Entry>) -> (&'sta
         libc::S_IFDIR => "dir",
         libc::S_IFLNK => "link",
         libc::S_IFIFO => "fifo",
+        libc::S_IFSOCK => "socket",
         other => panic!("{path:?}: kind {other:o}"),
     };
     let entry = Entry {
@@ -987,6 +995,22 @@ fn parents_match_gnu() {
     check_group("parents_match_gnu", "parents");
 }
 
+/// CP-PIPE-AND-PASSED-DIRECTORIES AC-1. Promise class: normative compatibility vector. A
+/// link to a pipe or a socket, with `-l` and `-s`, where something has the name already.
+/// Links to a symbolic link and to a plain file are the controls.
+#[test]
+fn special_files_match_gnu() {
+    check_group("special_files_match_gnu", "special files");
+}
+
+/// CP-PIPE-AND-PASSED-DIRECTORIES AC-1. Promise class: normative compatibility vector. The
+/// modes and times of the directories that `--parents` makes when a file or nothing stands
+/// on the way, with other modes and masks. The controls get as far as the copy.
+#[test]
+fn ways_that_end_match_gnu() {
+    check_group("ways_that_end_match_gnu", "ways that end");
+}
+
 /// CP-REPLACING AC-1. Promise class: normative compatibility vector. `--attributes-only`,
 /// `--sparse`, `--reflink`, `--debug`, `-x`, `--copy-contents` and `--keep-directory-symlink`.
 #[test]
@@ -1253,6 +1277,11 @@ fn each_divergence_in_replacing_is_as_stated() {
             .given("same e/ha a")
             .fails("e/ha: can make relative symbolic links only in current directory")
             .prints("'b' -> 'e/ha'"),
+        row("-rs d/s/. e/s")
+            .given("fifo d/s/p 644 60.000000000 60.000000000")
+            .given("file e/s/p P 600 60.000000000 60.000000000")
+            .fails("e/s/./p: can make relative symbolic links only in current directory")
+            .fails("e/s/./y: can make relative symbolic links only in current directory"),
         // GNU does not print the line of the copy.
         row("-Pv la ro_d/q")
             .fails("cannot remove 'ro_d/q': Permission denied")

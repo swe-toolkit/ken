@@ -1292,9 +1292,7 @@ This is also how it finds a date that does not exist. For February 30 the arithm
 gives a day in March, for the hour 24 the next day, and neither reads as it was
 written. The calendar holds the years 0000 to 9999.
 
-The calendar goes through the months of its 400 years to find a day, and this takes
-nearly all of the time that a run with a date needs. So the tool asks it only once,
-and the way there does not use the calendar.
+The tool asks the calendar only once, and the way there does not use it.
 
 ```ken
 fn instant_of (stamp : Stamp) : Option Instant =
@@ -1826,20 +1824,20 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 ## Authoring findings
 
-- **The law needs no law about division.** The kernel computes with numbers that it
-  knows, and has no equation such as `(a + b) - b = a` for others. A direct proof that
-  the arithmetic is the calendar's way backwards would need several. Reading the result
-  back and comparing gives the guarantee without them, and the proof is only about the
-  comparison.
-- **The calendar walks.** `utc_from_unix` takes time in proportion to the place of the
-  year in its 400: about a second for 1999 on the machine where this was measured, and
-  next to nothing for 2026. `utc_from_fields` and `utc_to_unix` walk too. With them a
-  run took four such walks for one date.
-- **`CreateOrKeep` and not `CreateNew`.** `CreateNew` stops at a link to a missing name
-  and says that something is there.
-- **No native build.** `ken native-build` refuses this page after about 20 seconds. The
-  first refusal is in `Data.Time.CivilDate`, where a constructor stands as a function:
-  `constructor_arity_mismatch` for `After`. The tool runs under `ken run` and makes no
-  native claim.
-- **Copied code.** The option loop follows `examples/ln`, and `with_file` follows
-  `examples/cp`. No catalog package holds them.
+- **The law needs no law about division.** The kernel computes with numbers that
+  it knows, and has no equation such as `(a + b) - b = a` for others. A direct
+  proof that the arithmetic is the calendar's way backwards would need several.
+  Reading the result back and comparing gives the guarantee without them, and
+  the proof is only about the comparison.
+- **The calendar walks on the way back.** `utc_from_fields` and `utc_to_unix` go
+  through the months of the 400 years before a date, which takes up to about a
+  second. `utc_from_unix`, which this tool asks, did so too when the tool was
+  written, and now passes over whole years.
+- **`CreateOrKeep` and not `CreateNew`.** `CreateNew` stops at a link to a
+  missing name and says that something is there.
+- **No native build.** `ken native-build` neither gave a program nor refused the
+  page in five minutes, when it was stopped. Before, it refused a constructor
+  that stood as a function in `Data.Time.CivilDate`. The tool runs under `ken
+  run` and makes no native claim.
+- **Copied code.** The option loop follows `examples/ln`, and `with_file`
+  follows `examples/cp`. No catalog package holds them.

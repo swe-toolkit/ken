@@ -42,7 +42,9 @@ import Data.Numeric.Binary
     bin_add,
     bin_mul,
     bin_divmod,
+    bin_leq,
     bin_of_nat,
+    bin_sub,
     bin_to_int,
     int_to_bin,
     nat_of_bin)
@@ -820,15 +822,14 @@ fn advance_here (c : Cut) : Cut =
     After r ↦ After r
   }
 
-fn cut (width : Nat) : Nat → Cut =
+fn cut (width : Nat) (n : Nat) : Cut =
   match width {
-    Zero ↦ After;
+    Zero ↦ After n;
     Suc tail ↦
-      λn.
-        match n {
-          Zero ↦ Here Zero;
-          Suc n0 ↦ advance_here (cut tail n0)
-        }
+      match n {
+        Zero ↦ Here Zero;
+        Suc n0 ↦ advance_here (cut tail n0)
+      }
   }
 
 fn cut_meaning (width : Nat) (n : Nat) (part : Cut) : Omega =
@@ -1788,7 +1789,526 @@ theorem rooted_cycle_nonempty
           (leq_nat_add_right_bound x y))
   in
     trans Bool (lt_nat Zero s) (lt_nat Zero v) True (cong Nat Bool s v (lt_nat Zero) size) less
+```
 
+### Finding a day in steps of years
+
+`date_of_day` goes through the months one by one, and counts each day of each.
+The laws are about that reading. `find_day` gives the same date and passes over
+a whole century, four years, year or month at once: in the layout each part
+knows its number of days, and the part is entered only if the day lies in it.
+
+```ken
+fn moved (months : Nat) (found : Position) : Position =
+  match found {
+    At i j ↦ At (add i months) j;
+    Past r ↦ Past r
+  }
+
+-- What two parts of a layout give, one after the other. `beyond` says that the day does not
+-- lie in the first, which has that many months and days.
+fn in_either
+      (first : BinNat → Position)
+      (later : BinNat → Position)
+      (months : Nat)
+      (days : BinNat)
+      (n : BinNat)
+      (beyond : Bool)
+    : Position =
+  match beyond {
+    False ↦ first n;
+    True ↦ moved months (later (bin_sub n days))
+  }
+
+fn in_copies
+      (copy : BinNat → Position) (months : Nat) (days : BinNat) (copies : Nat) (n : BinNat)
+    : Position =
+  match copies {
+    Zero ↦ Past (nat_of_bin n);
+    Suc fewer ↦ in_either copy (in_copies copy months days fewer) months days n (bin_leq days n)
+  }
+
+fn in_month (d : BinPos) (n : BinNat) (beyond : Bool) : Position =
+  match beyond {
+    False ↦ At Zero (nat_of_bin n);
+    True ↦ Past (nat_of_bin (bin_sub n (BinOf d)))
+  }
+
+fn layout_months (layout : CalendarLayout) : Nat =
+  match layout {
+    MonthDays _ ↦ Suc Zero;
+    CalendarJoin left right ↦ add (layout_months right) (layout_months left);
+    CalendarRepeat n block ↦ mul (layout_months block) n
+  }
+
+fn seek (layout : CalendarLayout) (n : BinNat) : Position =
+  match layout {
+    MonthDays d ↦ in_month d n (bin_leq (BinOf d) n);
+    CalendarJoin left right ↦
+      in_either
+        (λday. seek left day)
+        (λday. seek right day)
+        (layout_months left)
+        (layout_days left)
+        n
+        (bin_leq (layout_days left) n);
+    CalendarRepeat copies block ↦
+      in_copies (λday. seek block day) (layout_months block) (layout_days block) copies n
+  }
+
+fn sought_day (parts : (q : BinNat) × BinNat) : CivilDay =
+  EraDay (quo parts) (seek era_layout (rem parts))
+
+pub fn find_day (n : BinNat) : CivilDay = sought_day (bin_divmod n cycle_days)
+```
+
+The proof is about two lists of widths, one after the other. If the day lies in
+the first list, the second does not matter. If not, the first list is used up,
+by `locate_end`, and the rest of the days are looked for in the second.
+
+```ken
+theorem months_in_layout
+      (layout : CalendarLayout)
+    : Equal Nat (layout_months layout) (length Nat (list_widths layout)) =
+  match layout {
+    MonthDays _ ↦ Proved;
+    CalendarJoin left right ↦
+      let
+        l : List Nat = list_widths left;
+        r : List Nat = list_widths right
+      in
+        trans
+          Nat
+          (add (layout_months right) (layout_months left))
+          (add (length Nat r) (length Nat l))
+          (length Nat (list_append Nat l r))
+          (trans
+            Nat
+            (add (layout_months right) (layout_months left))
+            (add (length Nat r) (layout_months left))
+            (add (length Nat r) (length Nat l))
+            (cong
+              Nat
+              Nat
+              (layout_months right)
+              (length Nat r)
+              (λv. add v (layout_months left))
+              (months_in_layout right))
+            (cong
+              Nat
+              Nat
+              (layout_months left)
+              (length Nat l)
+              (add (length Nat r))
+              (months_in_layout left)))
+          (sym
+            Nat
+            (length Nat (list_append Nat l r))
+            (add (length Nat r) (length Nat l))
+            (length_of_append l r));
+    CalendarRepeat n block ↦
+      trans
+        Nat
+        (mul (layout_months block) n)
+        (mul (length Nat (list_widths block)) n)
+        (length Nat (repeat_widths n (list_widths block)))
+        (cong
+          Nat
+          Nat
+          (layout_months block)
+          (length Nat (list_widths block))
+          (λv. mul v n)
+          (months_in_layout block))
+        (sym
+          Nat
+          (length Nat (repeat_widths n (list_widths block)))
+          (mul (length Nat (list_widths block)) n)
+          (length_of_repeat n (list_widths block)))
+  }
+
+-- What the second list gives if the first is used up.
+fn go_on (ys : List Nat) (months : Nat) (found : Position) : Position =
+  match found {
+    At i j ↦ At i j;
+    Past r ↦ moved months (locate ys r)
+  }
+
+theorem moved_by_none (found : Position) : Equal Position (moved Zero found) found =
+  match found {
+    At _ _ ↦ Refl;
+    Past _ ↦ Refl
+  }
+
+theorem follow_moved
+      (months : Nat) (found : Position)
+    : Equal Position (following_span (moved months found)) (moved (Suc months) found) =
+  match found {
+    At _ _ ↦ Refl;
+    Past _ ↦ Refl
+  }
+
+theorem follow_go_on
+      (ys : List Nat) (months : Nat) (found : Position)
+    : Equal Position
+        (following_span (go_on ys months found))
+        (go_on ys (Suc months) (following_span found)) =
+  match found {
+    At _ _ ↦ Refl;
+    Past r ↦ follow_moved months (locate ys r)
+  }
+
+theorem locate_append
+      (xs : List Nat) (ys : List Nat) (n : Nat)
+    : Equal Position
+        (locate (list_append Nat xs ys) n)
+        (go_on ys (length Nat xs) (locate xs n)) =
+  match xs {
+    Nil ↦ sym Position (moved Zero (locate ys n)) (locate ys n) (moved_by_none (locate ys n));
+    Cons w ws ↦ locate_append_cut ws ys (cut w n)
+  }
+
+theorem locate_append_cut
+      (ws : List Nat) (ys : List Nat) (part : Cut)
+    : Equal Position
+        (locate_cut (list_append Nat ws ys) part)
+        (go_on ys (Suc (length Nat ws)) (locate_cut ws part)) =
+  match part {
+    Here _ ↦ Refl;
+    After r ↦
+      trans
+        Position
+        (following_span (locate (list_append Nat ws ys) r))
+        (following_span (go_on ys (length Nat ws) (locate ws r)))
+        (go_on ys (Suc (length Nat ws)) (following_span (locate ws r)))
+        (cong
+          Position
+          Position
+          (locate (list_append Nat ws ys) r)
+          (go_on ys (length Nat ws) (locate ws r))
+          following_span
+          (locate_append ws ys r))
+        (follow_go_on ys (length Nat ws) (locate ws r))
+  }
+
+theorem stays_inside
+      (xs : List Nat)
+      (ys : List Nat)
+      (months : Nat)
+      (n : Nat)
+      (inside : IsTrue (lt_nat n (burden xs)))
+      (found : Position)
+    : locate_meaning xs n found → Equal Position (go_on ys months found) found =
+  match found {
+    At _ _ ↦ λ_. Refl;
+    Past over ↦ λfacts. absurd (past_not_inside xs n over facts inside)
+  }
+
+theorem found_in_either
+      (xs : List Nat)
+      (ys : List Nat)
+      (first : BinNat → Position)
+      (later : BinNat → Position)
+      (months : Nat)
+      (days : BinNat)
+      (all_months : Equal Nat months (length Nat xs))
+      (all_days : Equal Nat (nat_of_bin days) (burden xs))
+      (first_finds : (m : BinNat) → Equal Position (first m) (locate xs (nat_of_bin m)))
+      (later_finds : (m : BinNat) → Equal Position (later m) (locate ys (nat_of_bin m)))
+      (n : BinNat)
+      (beyond : Bool)
+    : Equal Bool (bin_leq days n) beyond
+      → Equal Position
+        (in_either first later months days n beyond)
+        (locate (list_append Nat xs ys) (nat_of_bin n)) =
+  match beyond {
+    False ↦
+      λmeasured.
+        let
+          day : Nat = nat_of_bin n;
+          inside : IsTrue (lt_nat day (burden xs)) = day_inside days n xs all_days measured
+        in
+          trans
+            Position
+            (first n)
+            (locate xs day)
+            (locate (list_append Nat xs ys) day)
+            (first_finds n)
+            (sym
+              Position
+              (locate (list_append Nat xs ys) day)
+              (locate xs day)
+              (trans
+                Position
+                (locate (list_append Nat xs ys) day)
+                (go_on ys (length Nat xs) (locate xs day))
+                (locate xs day)
+                (locate_append xs ys day)
+                (stays_inside
+                  xs
+                  ys
+                  (length Nat xs)
+                  day
+                  inside
+                  (locate xs day)
+                  (locate_value xs day))));
+    True ↦
+      λmeasured.
+        let
+          rest : BinNat = bin_sub n days;
+          left_over : Nat = nat_of_bin rest;
+          day : Nat = nat_of_bin n;
+          whole : Nat = add left_over (burden xs);
+          size : Equal Nat whole day =
+            trans
+              Nat
+              whole
+              (add left_over (nat_of_bin days))
+              day
+              (cong
+                Nat
+                Nat
+                (burden xs)
+                (nat_of_bin days)
+                (add left_over)
+                (sym Nat (nat_of_bin days) (burden xs) all_days))
+              ((proof value for bin_sub) n days (measured_in_days days n True measured))
+        in
+          trans
+            Position
+            (moved months (later rest))
+            (go_on ys (length Nat xs) (locate xs day))
+            (locate (list_append Nat xs ys) day)
+            (trans
+              Position
+              (moved months (later rest))
+              (moved (length Nat xs) (locate ys left_over))
+              (go_on ys (length Nat xs) (locate xs day))
+              (trans
+                Position
+                (moved months (later rest))
+                (moved (length Nat xs) (later rest))
+                (moved (length Nat xs) (locate ys left_over))
+                (cong Nat Position months (length Nat xs) (λm. moved m (later rest)) all_months)
+                (cong
+                  Position
+                  Position
+                  (later rest)
+                  (locate ys left_over)
+                  (moved (length Nat xs))
+                  (later_finds rest)))
+              (sym
+                Position
+                (go_on ys (length Nat xs) (locate xs day))
+                (moved (length Nat xs) (locate ys left_over))
+                (cong
+                  Position
+                  Position
+                  (locate xs day)
+                  (Past left_over)
+                  (go_on ys (length Nat xs))
+                  (trans
+                    Position
+                    (locate xs day)
+                    (locate xs whole)
+                    (Past left_over)
+                    (cong Nat Position day whole (locate xs) (sym Nat whole day size))
+                    (locate_end xs left_over)))))
+            (sym
+              Position
+              (locate (list_append Nat xs ys) day)
+              (go_on ys (length Nat xs) (locate xs day))
+              (locate_append xs ys day))
+  }
+
+theorem day_inside
+      (days : BinNat)
+      (n : BinNat)
+      (xs : List Nat)
+      (all_days : Equal Nat (nat_of_bin days) (burden xs))
+      (measured : Equal Bool (bin_leq days n) False)
+    : IsTrue (lt_nat (nat_of_bin n) (burden xs)) =
+  let
+    day : Nat = nat_of_bin n;
+    size : Nat = nat_of_bin days
+  in
+    trans
+      Bool
+      (lt_nat day (burden xs))
+      (lt_nat day size)
+      True
+      (cong Nat Bool (burden xs) size (lt_nat day) (sym Nat size (burden xs) all_days))
+      (less_if_not_beyond size day (measured_in_days days n False measured))
+
+theorem less_if_not_beyond
+      (a : Nat) (b : Nat)
+    : Equal Bool (leq_nat a b) False → IsTrue (lt_nat b a) =
+  match a {
+    Zero ↦ λimpossible. absurd impossible;
+    Suc a0 ↦
+      match b {
+        Zero ↦ λ_. Proved;
+        Suc b0 ↦ less_if_not_beyond a0 b0
+      }
+  }
+
+theorem found_in_copies
+      (xs : List Nat)
+      (copy : BinNat → Position)
+      (months : Nat)
+      (days : BinNat)
+      (all_months : Equal Nat months (length Nat xs))
+      (all_days : Equal Nat (nat_of_bin days) (burden xs))
+      (copy_finds : (m : BinNat) → Equal Position (copy m) (locate xs (nat_of_bin m)))
+      (copies : Nat)
+      (n : BinNat)
+    : Equal Position
+        (in_copies copy months days copies n)
+        (locate (repeat_widths copies xs) (nat_of_bin n)) =
+  match copies {
+    Zero ↦ Refl;
+    Suc fewer ↦
+      found_in_either
+        xs
+        (repeat_widths fewer xs)
+        copy
+        (in_copies copy months days fewer)
+        months
+        days
+        all_months
+        all_days
+        copy_finds
+        (found_in_copies xs copy months days all_months all_days copy_finds fewer)
+        n
+        (bin_leq days n)
+        Refl
+  }
+
+theorem found_in_layout
+      (layout : CalendarLayout) (n : BinNat)
+    : Equal Position (seek layout n) (locate (list_widths layout) (nat_of_bin n)) =
+  match layout {
+    MonthDays d ↦ found_in_month d n (bin_leq (BinOf d) n) Refl;
+    CalendarJoin left right ↦
+      found_in_either
+        (list_widths left)
+        (list_widths right)
+        (λday. seek left day)
+        (λday. seek right day)
+        (layout_months left)
+        (layout_days left)
+        (months_in_layout left)
+        (layout_days_value left)
+        (found_in_layout left)
+        (found_in_layout right)
+        n
+        (bin_leq (layout_days left) n)
+        Refl;
+    CalendarRepeat copies block ↦
+      found_in_copies
+        (list_widths block)
+        (λday. seek block day)
+        (layout_months block)
+        (layout_days block)
+        (months_in_layout block)
+        (layout_days_value block)
+        (found_in_layout block)
+        copies
+        n
+  }
+
+theorem found_in_month
+      (d : BinPos) (n : BinNat) (beyond : Bool)
+    : Equal Bool (bin_leq (BinOf d) n) beyond
+      → Equal Position
+        (in_month d n beyond)
+        (locate (Cons Nat (nat_of_bin (BinOf d)) (Nil Nat)) (nat_of_bin n)) =
+  let
+    width : Nat = nat_of_bin (BinOf d);
+    day : Nat = nat_of_bin n
+  in
+    match beyond {
+      False ↦
+        λmeasured.
+          sym
+            Position
+            (locate_cut (Nil Nat) (cut width day))
+            (At Zero day)
+            (cong
+              Cut
+              Position
+              (cut width day)
+              (Here day)
+              (locate_cut (Nil Nat))
+              (cut_here
+                width
+                day
+                (less_if_not_beyond width day (measured_in_days (BinOf d) n False measured))));
+      True ↦
+        λmeasured.
+          let
+            rest : Nat = nat_of_bin (bin_sub n (BinOf d));
+            size : Equal Nat (add rest width) day =
+              (proof value for bin_sub) n (BinOf d) (measured_in_days (BinOf d) n True measured)
+          in
+            sym
+              Position
+              (locate_cut (Nil Nat) (cut width day))
+              (Past rest)
+              (cong
+                Cut
+                Position
+                (cut width day)
+                (After rest)
+                (locate_cut (Nil Nat))
+                (trans
+                  Cut
+                  (cut width day)
+                  (cut width (add rest width))
+                  (After rest)
+                  (cong
+                    Nat
+                    Cut
+                    day
+                    (add rest width)
+                    (cut width)
+                    (sym Nat (add rest width) day size))
+                  (cut_after width rest)))
+    }
+
+theorem measured_in_days
+      (days : BinNat)
+      (n : BinNat)
+      (beyond : Bool)
+      (measured : Equal Bool (bin_leq days n) beyond)
+    : Equal Bool (leq_nat (nat_of_bin days) (nat_of_bin n)) beyond =
+  trans
+    Bool
+    (leq_nat (nat_of_bin days) (nat_of_bin n))
+    (bin_leq days n)
+    beyond
+    (sym
+      Bool
+      (bin_leq days n)
+      (leq_nat (nat_of_bin days) (nat_of_bin n))
+      ((proof value for bin_leq) days n))
+    measured
+
+pub proof is_date_of_day for find_day
+      (n : BinNat)
+    : Equal CivilDay (find_day n) (date_of_day n) =
+  let parts : (q : BinNat) × BinNat =
+    bin_divmod n cycle_days
+  in
+    cong
+      Position
+      CivilDay
+      (seek era_layout (rem parts))
+      (locate era_widths (nat_of_bin (rem parts)))
+      (EraDay (quo parts))
+      (found_in_layout era_layout (rem parts))
+```
+
+```ken
 fn day_number (date : CivilDay) : Nat = calendar_rank era_widths cycle_days date
 
 theorem civil_day_inverse (n : BinNat) : Equal Nat (day_number (date_of_day n)) (nat_of_bin n) =
@@ -2308,7 +2828,7 @@ const epoch_shift : Int = 62167219200
 const last_unix_second : Int = 253402300799
 
 fn from_day_clock (ordinal : BinNat) (offset : BinNat) : UtcDateTime =
-  UtcFields (date_of_day ordinal) (clock_of_second_of_day offset) (weekday_of_day ordinal)
+  UtcFields (find_day ordinal) (clock_of_second_of_day offset) (weekday_of_day ordinal)
 
 fn utc_of_shifted (seconds : BinNat) : UtcDateTime =
   let parts : (q : BinNat) × BinNat =
@@ -5456,11 +5976,17 @@ a validated UTC value from `utc_from_fields` or `utc_from_unix`, call
 
 ## Design notes
 
-The day scan and inverse walk at most one era, up to 4800 months. The scan
+`date_of_day` and the inverse walk at most one era, up to 4800 months. The scan
 uses a unary residual only within that era (less than 146097 days); absolute
 time, era sizes and the executable inverse use binary values. The layout is
-built from repeated groups. A caller should not infer that rendering or
-conversion has constant cost in the residual day from the bounded domain.
+built from repeated groups.
+
+`find_day` gives the same date without the walk, and `utc_from_unix` uses it. It
+passes over whole centuries, groups of four years, years and months, so a date
+takes about the same time in 1999 as in 2026. The laws stay with `date_of_day`,
+whose steps are the simpler ones to reason about, and reach `find_day` through
+`find_day::is_date_of_day`. A program that asks for many dates should call
+`find_day`.
 
 The mathematical day API has no upper-year cutoff. The year limit belongs to
 the Unix and civil-field entry points, keeping out-of-range input distinct

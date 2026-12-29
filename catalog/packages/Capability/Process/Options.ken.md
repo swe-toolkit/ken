@@ -1,8 +1,8 @@
 # The options of a command line
 
 `Capability.Process.Options` reads the arguments of a tool as GNU tools do:
-letters that share an argument, long names that may be shortened, `--`, and
-options after operands. It is for options that take no value.
+letters that share an argument, long names that may be shortened, values, `--`,
+and options after operands.
 
 ## Contents
 
@@ -24,11 +24,16 @@ through the arguments and hands each option and operand to the tool.
 
 ## Definition
 
-`read_arguments` goes through the arguments from left to right with a state of
-the tool, `seen`. For each letter, long option and operand it calls `step`, which
-gives the next state or ends the run. The long names come with what each stands
-for, in a type that the tool chooses. An argument that cannot be read ends the
-run with a message.
+`read_valued_arguments` goes through the arguments from left to right with a
+state of the tool, `seen`. For each letter, long option and operand it calls
+`step`, which gives the next state or ends the run. The long names come with
+what each stands for, in a type that the tool chooses. An argument that cannot
+be read ends the run with a message.
+
+An option takes no value, may take one, or must take one. A letter has its value
+in the rest of its argument, `-w80`, and a long name behind a `=`, `--width=80`.
+If the option must take one and none is there, the next argument is the value,
+whatever it looks like: `-w 80`, `--width 80`.
 
 ```ken
 import Capability.Process.Environment (environment_value)
@@ -37,30 +42,47 @@ import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Core.Logic.Transport (cong, trans)
 
-import Data.Collections.Derived (filter, reverse, reverse_onto)
+import Data.Collections.Derived (filter, map, reverse, reverse_onto)
 
 import Data.Sums.Combinators (is_some)
 
-pub data LongName a = MkLongName Bytes a
+pub data Takes = NoValue | MayTake | MustTake
 
-pub data Argument a = Letter UInt8 | Long a | Operand Bytes
+pub data ValuedName a = MkValuedName Bytes Takes a
 
--- Why the arguments ended the run: a refusal for standard error, or a text for standard
--- output.
+-- A letter or a long option with its value, if it has one, or an operand.
 
-pub data Ending = Refusal Bytes | OwnText Bytes
+pub data Given a =
+  GivenLetter UInt8 (Option Bytes)
+  | GivenLong a (Option Bytes)
+  | GivenOperand Bytes
 
-export MkLongName, Letter, Long, Operand, Refusal, OwnText
+-- Why the arguments ended the run: a refusal for standard error, which may have an exit code
+-- of its own, or a text for standard output.
 
--- `first_ends`: whether the first operand ends the options.
+pub data Ending = Refusal Bytes | RefusalWith ExitCode Bytes | OwnText Bytes
 
-pub fn read_arguments
+export NoValue,
+  MayTake,
+  MustTake,
+  MkValuedName,
+  GivenLetter,
+  GivenLong,
+  GivenOperand,
+  Refusal,
+  RefusalWith,
+  OwnText
+
+-- `takes` says it for each letter. `first_ends`: whether the first operand ends the options.
+
+pub fn read_valued_arguments
       (a : Type)
       (s : Type)
       (tool : Bytes)
-      (names : List (LongName a))
+      (names : List (ValuedName a))
+      (takes : UInt8 → Takes)
       (first_ends : Bool)
-      (step : s → Argument a → Result Ending s)
+      (step : s → Given a → Result Ending s)
       (seen : s)
       (argv : List Bytes)
     : Result Ending s =
@@ -68,65 +90,150 @@ pub fn read_arguments
     Nil ↦ Ok Ending s seen;
     Cons first rest ↦
       match shape_of first {
-        TwoDashes ↦ read_as_operands a s step seen rest;
+        TwoDashes ↦ take_operands a s step seen rest;
         Plain ↦
           match first_ends {
-            True ↦ read_as_operands a s step seen argv;
+            True ↦ take_operands a s step seen argv;
             False ↦
-              match step seen (Operand a first) {
+              match step seen (GivenOperand a first) {
                 Err ending ↦ Err Ending s ending;
-                Ok later ↦ read_arguments a s tool names first_ends step later rest
+                Ok later ↦ read_valued_arguments a s tool names takes first_ends step later rest
               }
           };
         Letters letters ↦
-          match read_letters a s step seen letters {
-            Err ending ↦ Err Ending s ending;
-            Ok later ↦ read_arguments a s tool names first_ends step later rest
+          match read_letters a s takes step seen letters {
+            Stopped ending ↦ Err Ending s ending;
+            Done later ↦ read_valued_arguments a s tool names takes first_ends step later rest;
+            Lacks later letter ↦
+              read_next_as_value
+                a
+                s
+                tool
+                names
+                takes
+                first_ends
+                step
+                later
+                (LetterWants a letter)
+                rest
           };
         LongText text ↦
           match find_long a names first (split_value text) {
-            Err problem ↦ Err Ending s (misuse tool problem);
-            Ok meaning ↦
-              match step seen (Long a meaning) {
+            NoSuchName problem ↦ Err Ending s (misuse tool problem);
+            Named meaning value ↦
+              match step seen (GivenLong a meaning value) {
                 Err ending ↦ Err Ending s ending;
-                Ok later ↦ read_arguments a s tool names first_ends step later rest
-              }
+                Ok later ↦ read_valued_arguments a s tool names takes first_ends step later rest
+              };
+            NamedWithout name meaning ↦
+              read_next_as_value
+                a
+                s
+                tool
+                names
+                takes
+                first_ends
+                step
+                seen
+                (LongWants a name meaning)
+                rest
           }
       }
   }
 
--- Takes every argument as an operand, whatever it looks like.
+-- An option that has to take the next argument.
+data Wants a = LetterWants UInt8 | LongWants Bytes a
 
-pub fn read_as_operands
+fn read_next_as_value
       (a : Type)
       (s : Type)
-      (step : s → Argument a → Result Ending s)
+      (tool : Bytes)
+      (names : List (ValuedName a))
+      (takes : UInt8 → Takes)
+      (first_ends : Bool)
+      (step : s → Given a → Result Ending s)
+      (seen : s)
+      (option : Wants a)
+      (rest : List Bytes)
+    : Result Ending s =
+  match rest {
+    Nil ↦ Err Ending s (misuse tool (lacks_value a option));
+    Cons value more ↦
+      match step seen (with_next a option value) {
+        Err ending ↦ Err Ending s ending;
+        Ok later ↦ read_valued_arguments a s tool names takes first_ends step later more
+      }
+  }
+
+fn with_next (a : Type) (option : Wants a) (value : Bytes) : Given a =
+  match option {
+    LetterWants letter ↦ GivenLetter a letter (Some Bytes value);
+    LongWants _ meaning ↦ GivenLong a meaning (Some Bytes value)
+  }
+
+fn lacks_value (a : Type) (option : Wants a) : Bytes =
+  match option {
+    LetterWants letter ↦ around b"option requires an argument -- '" (one_octet letter) b"'";
+    LongWants name _ ↦ around b"option '" name b"' requires an argument"
+  }
+
+-- Takes every argument as an operand, whatever it looks like.
+
+pub fn take_operands
+      (a : Type)
+      (s : Type)
+      (step : s → Given a → Result Ending s)
       (seen : s)
       (argv : List Bytes)
     : Result Ending s =
   match argv {
     Nil ↦ Ok Ending s seen;
     Cons first rest ↦
-      match step seen (Operand a first) {
+      match step seen (GivenOperand a first) {
         Err ending ↦ Err Ending s ending;
-        Ok later ↦ read_as_operands a s step later rest
+        Ok later ↦ take_operands a s step later rest
       }
   }
+
+-- What the letters of one argument came to. The last letter may lack its value.
+data LettersRead s = Stopped Ending | Done s | Lacks s UInt8
 
 fn read_letters
       (a : Type)
       (s : Type)
-      (step : s → Argument a → Result Ending s)
+      (takes : UInt8 → Takes)
+      (step : s → Given a → Result Ending s)
       (seen : s)
       (letters : List UInt8)
-    : Result Ending s =
+    : LettersRead s =
   match letters {
-    Nil ↦ Ok Ending s seen;
+    Nil ↦ Done s seen;
     Cons letter more ↦
-      match step seen (Letter a letter) {
-        Err ending ↦ Err Ending s ending;
-        Ok later ↦ read_letters a s step later more
+      match takes letter {
+        NoValue ↦
+          match step seen (GivenLetter a letter (None Bytes)) {
+            Err ending ↦ Stopped s ending;
+            Ok later ↦ read_letters a s takes step later more
+          };
+        MayTake ↦ ended s (step seen (GivenLetter a letter (rest_as_value more)));
+        MustTake ↦
+          match rest_as_value more {
+            None ↦ Lacks s seen letter;
+            Some value ↦ ended s (step seen (GivenLetter a letter (Some Bytes value)))
+          }
       }
+  }
+
+fn ended (s : Type) (read : Result Ending s) : LettersRead s =
+  match read {
+    Err ending ↦ Stopped s ending;
+    Ok later ↦ Done s later
+  }
+
+fn rest_as_value (more : List UInt8) : Option Bytes =
+  match more {
+    Nil ↦ None Bytes;
+    Cons _ _ ↦ Some Bytes (list_to_bytes more)
   }
 
 -- By GNU's rule the first operand ends the options if this variable is set, even to
@@ -168,85 +275,164 @@ pub fn shape_of (argument : Bytes) : Shape =
   }
 ```
 
+### Tools without values
+
+A tool whose options take no value need not speak of them. `read_arguments` is
+the same reading, and its step sees only letters, long options and operands.
+
+```ken
+pub data LongName a = MkLongName Bytes a
+
+pub data Argument a = Letter UInt8 | Long a | Operand Bytes
+
+export MkLongName, Letter, Long, Operand
+
+pub fn read_arguments
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (names : List (LongName a))
+      (first_ends : Bool)
+      (step : s → Argument a → Result Ending s)
+      (seen : s)
+      (argv : List Bytes)
+    : Result Ending s =
+  read_valued_arguments
+    a
+    s
+    tool
+    (without_values a names)
+    no_letter_takes
+    first_ends
+    (on_argument a s step)
+    seen
+    argv
+
+pub fn read_as_operands
+      (a : Type)
+      (s : Type)
+      (step : s → Argument a → Result Ending s)
+      (seen : s)
+      (argv : List Bytes)
+    : Result Ending s =
+  take_operands a s (on_argument a s step) seen argv
+
+fn without_values (a : Type) (names : List (LongName a)) : List (ValuedName a) =
+  map (LongName a) (ValuedName a) (has_no_value a) names
+
+fn has_no_value (a : Type) (entry : LongName a) : ValuedName a =
+  match entry {
+    MkLongName name meaning ↦ MkValuedName a name NoValue meaning
+  }
+
+fn no_letter_takes (_letter : UInt8) : Takes = NoValue
+
+fn on_argument
+      (a : Type)
+      (s : Type)
+      (step : s → Argument a → Result Ending s)
+      (seen : s)
+      (given : Given a)
+    : Result Ending s =
+  match given {
+    GivenLetter letter _ ↦ step seen (Letter a letter);
+    GivenLong meaning _ ↦ step seen (Long a meaning);
+    GivenOperand operand ↦ step seen (Operand a operand)
+  }
+```
+
 ### Long names
 
 A long option may be shortened to any start that fits one name only. If a start
 fits several, the text lists them in the order of the tool's own list.
 
 ```ken
--- A long option's name without its dashes, and whether a `=` follows.
-data Split = MkSplit (List UInt8) Bool
+-- A long option's name without its dashes, and what follows a `=`.
+data Split = MkSplit (List UInt8) (Option Bytes)
 
 fn split_value (octets : List UInt8) : Split = split_after (Nil UInt8) octets
 
 -- `taken` holds the octets of the name so far, the last one first.
 fn split_after (taken : List UInt8) (octets : List UInt8) : Split =
   match octets {
-    Nil ↦ MkSplit (reverse UInt8 taken) False;
+    Nil ↦ MkSplit (reverse UInt8 taken) (None Bytes);
     Cons first rest ↦
       match first {
-        61 ↦ MkSplit (reverse UInt8 taken) True;
+        61 ↦ MkSplit (reverse UInt8 taken) (Some Bytes (list_to_bytes rest));
         _ ↦ split_after (Cons UInt8 first taken) rest
       }
   }
 
+-- What an argument with two dashes names: nothing, with the reason, or an option with its
+-- value, or one whose value has to be the next argument.
+data Found a = NoSuchName Bytes | Named a (Option Bytes) | NamedWithout Bytes a
+
 fn find_long
-      (a : Type) (names : List (LongName a)) (argument : Bytes) (split : Split)
-    : Result Bytes a =
+      (a : Type) (names : List (ValuedName a)) (argument : Bytes) (split : Split)
+    : Found a =
   match split {
     MkSplit octets value ↦
       match fitting a names (bytes_concat b"--" (list_to_bytes octets)) {
-        Nil ↦ Err Bytes a (around b"unrecognized option '" argument b"'");
+        Nil ↦ NoSuchName a (around b"unrecognized option '" argument b"'");
         Cons only more ↦
           match more {
-            Nil ↦ without_value a only value;
+            Nil ↦ with_value a only value;
             Cons _ _ ↦
-              Err
-                Bytes
+              NoSuchName
                 a
                 (bytes_concat
                   (around b"option '" argument b"' is ambiguous; possibilities:")
-                  (possibilities a (Cons (LongName a) only more)))
+                  (possibilities a (Cons (ValuedName a) only more)))
           }
       }
   }
 
 -- The entry with this whole name, or else all that start with it.
-fn fitting (a : Type) (names : List (LongName a)) (start : Bytes) : List (LongName a) =
-  match filter (LongName a) (is_named a start) names {
-    Nil ↦ filter (LongName a) (starts_with a start) names;
-    Cons only _ ↦ Cons (LongName a) only (Nil (LongName a))
+fn fitting (a : Type) (names : List (ValuedName a)) (start : Bytes) : List (ValuedName a) =
+  match filter (ValuedName a) (is_named a start) names {
+    Nil ↦ filter (ValuedName a) (starts_with a start) names;
+    Cons only _ ↦ Cons (ValuedName a) only (Nil (ValuedName a))
   }
 
-fn is_named (a : Type) (whole : Bytes) (entry : LongName a) : Bool =
+fn is_named (a : Type) (whole : Bytes) (entry : ValuedName a) : Bool =
   match entry {
-    MkLongName name _ ↦ bytes_deceq_eq name whole
+    MkValuedName name _ _ ↦ bytes_deceq_eq name whole
   }
 
-fn starts_with (a : Type) (start : Bytes) (entry : LongName a) : Bool =
+fn starts_with (a : Type) (start : Bytes) (entry : ValuedName a) : Bool =
   match entry {
-    MkLongName name _ ↦
+    MkValuedName name _ _ ↦
       match bytes_slice name 0 (bytes_length start) {
         None ↦ False;
         Some found ↦ bytes_deceq_eq found start
       }
   }
 
-fn possibilities (a : Type) (names : List (LongName a)) : Bytes =
+fn possibilities (a : Type) (names : List (ValuedName a)) : Bytes =
   match names {
     Nil ↦ b"";
     Cons entry more ↦
       match entry {
-        MkLongName name _ ↦ bytes_concat (around b" '" name b"'") (possibilities a more)
+        MkValuedName name _ _ ↦ bytes_concat (around b" '" name b"'") (possibilities a more)
       }
   }
 
-fn without_value (a : Type) (entry : LongName a) (value : Bool) : Result Bytes a =
+fn with_value (a : Type) (entry : ValuedName a) (value : Option Bytes) : Found a =
   match entry {
-    MkLongName name meaning ↦
+    MkValuedName name takes meaning ↦
       match value {
-        True ↦ Err Bytes a (around b"option '" name b"' doesn't allow an argument");
-        False ↦ Ok Bytes a meaning
+        Some _ ↦
+          match takes {
+            NoValue ↦ NoSuchName a (around b"option '" name b"' doesn't allow an argument");
+            MayTake ↦ Named a meaning value;
+            MustTake ↦ Named a meaning value
+          };
+        None ↦
+          match takes {
+            NoValue ↦ Named a meaning value;
+            MayTake ↦ Named a meaning value;
+            MustTake ↦ NamedWithout a name meaning
+          }
       }
   }
 
@@ -263,7 +449,9 @@ pub fn misuse (tool : Bytes) (problem : Bytes) : Ending =
   Refusal (bytes_concat problem (around b"\nTry '" tool b" --help' for more information."))
 
 pub fn invalid_letter (letter : UInt8) : Bytes =
-  around b"invalid option -- '" (list_to_bytes (Cons UInt8 letter (Nil UInt8))) b"'"
+  around b"invalid option -- '" (one_octet letter) b"'"
+
+fn one_octet (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 ```
 
 ### Tools with operands only
@@ -354,12 +542,179 @@ fn asked_to_be_loud (input : ProcessInput) : Result Ending Bool =
 ## Laws & proofs
 
 Three laws say what becomes of an operand and of all that stands behind it, for
-every tool and every step. After `--` every argument is an operand, however many
-dashes it begins with. If the first operand ends the options, the same holds from
-there on. Otherwise the operand is taken, and the rest is read as before.
+every tool, every step and any values. After `--` every argument is an operand,
+however many dashes it begins with. If the first operand ends the options, the
+same holds from there on. Otherwise the operand is taken, and the rest is read
+as before.
 
 A script can rely on the first law: a file name behind `--` is never taken for
 an option.
+
+```ken
+pub proof after_two_dashes for read_valued_arguments
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (names : List (ValuedName a))
+      (takes : UInt8 → Takes)
+      (first_ends : Bool)
+      (step : s → Given a → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (dashes : Equal Shape (shape_of first) TwoDashes)
+    : Equal
+        (Result Ending s)
+        (read_valued_arguments
+          a
+          s
+          tool
+          names
+          takes
+          first_ends
+          step
+          seen
+          (Cons Bytes first rest))
+        (take_operands a s step seen rest) =
+  cong
+    Shape
+    (Result Ending s)
+    (shape_of first)
+    TwoDashes
+    (read_first a s tool names takes first_ends step seen first rest)
+    dashes
+
+pub proof from_first_operand for read_valued_arguments
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (names : List (ValuedName a))
+      (takes : UInt8 → Takes)
+      (step : s → Given a → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (plain : Equal Shape (shape_of first) Plain)
+    : Equal
+        (Result Ending s)
+        (read_valued_arguments a s tool names takes True step seen (Cons Bytes first rest))
+        (take_operands a s step seen (Cons Bytes first rest)) =
+  cong
+    Shape
+    (Result Ending s)
+    (shape_of first)
+    Plain
+    (read_first a s tool names takes True step seen first rest)
+    plain
+
+pub proof operand_between_options for read_valued_arguments
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (names : List (ValuedName a))
+      (takes : UInt8 → Takes)
+      (step : s → Given a → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (plain : Equal Shape (shape_of first) Plain)
+    : Equal
+        (Result Ending s)
+        (read_valued_arguments a s tool names takes False step seen (Cons Bytes first rest))
+        (go_on a s tool names takes False step (step seen (GivenOperand a first)) rest) =
+  cong
+    Shape
+    (Result Ending s)
+    (shape_of first)
+    Plain
+    (read_first a s tool names takes False step seen first rest)
+    plain
+
+-- Reads the rest of the arguments after `read`, unless the run has ended there.
+
+pub fn go_on
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (names : List (ValuedName a))
+      (takes : UInt8 → Takes)
+      (first_ends : Bool)
+      (step : s → Given a → Result Ending s)
+      (read : Result Ending s)
+      (rest : List Bytes)
+    : Result Ending s =
+  match read {
+    Err ending ↦ Err Ending s ending;
+    Ok later ↦ read_valued_arguments a s tool names takes first_ends step later rest
+  }
+
+-- `read_valued_arguments` for a first argument of this shape.
+fn read_first
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (names : List (ValuedName a))
+      (takes : UInt8 → Takes)
+      (first_ends : Bool)
+      (step : s → Given a → Result Ending s)
+      (seen : s)
+      (first : Bytes)
+      (rest : List Bytes)
+      (shape : Shape)
+    : Result Ending s =
+  match shape {
+    TwoDashes ↦ take_operands a s step seen rest;
+    Plain ↦
+      match first_ends {
+        True ↦ take_operands a s step seen (Cons Bytes first rest);
+        False ↦
+          match step seen (GivenOperand a first) {
+            Err ending ↦ Err Ending s ending;
+            Ok later ↦ read_valued_arguments a s tool names takes first_ends step later rest
+          }
+      };
+    Letters letters ↦
+      match read_letters a s takes step seen letters {
+        Stopped ending ↦ Err Ending s ending;
+        Done later ↦ read_valued_arguments a s tool names takes first_ends step later rest;
+        Lacks later letter ↦
+          read_next_as_value
+            a
+            s
+            tool
+            names
+            takes
+            first_ends
+            step
+            later
+            (LetterWants a letter)
+            rest
+      };
+    LongText text ↦
+      match find_long a names first (split_value text) {
+        NoSuchName problem ↦ Err Ending s (misuse tool problem);
+        Named meaning value ↦
+          match step seen (GivenLong a meaning value) {
+            Err ending ↦ Err Ending s ending;
+            Ok later ↦ read_valued_arguments a s tool names takes first_ends step later rest
+          };
+        NamedWithout name meaning ↦
+          read_next_as_value
+            a
+            s
+            tool
+            names
+            takes
+            first_ends
+            step
+            seen
+            (LongWants a name meaning)
+            rest
+      }
+  }
+```
+
+A tool without values has the same three laws.
 
 ```ken
 pub proof after_two_dashes for read_arguments
@@ -377,12 +732,17 @@ pub proof after_two_dashes for read_arguments
         (Result Ending s)
         (read_arguments a s tool names first_ends step seen (Cons Bytes first rest))
         (read_as_operands a s step seen rest) =
-  cong
-    Shape
-    (Result Ending s)
-    (shape_of first)
-    TwoDashes
-    (read_first a s tool names first_ends step seen first rest)
+  read_valued_arguments::after_two_dashes
+    a
+    s
+    tool
+    (without_values a names)
+    no_letter_takes
+    first_ends
+    (on_argument a s step)
+    seen
+    first
+    rest
     dashes
 
 pub proof from_first_operand for read_arguments
@@ -399,12 +759,16 @@ pub proof from_first_operand for read_arguments
         (Result Ending s)
         (read_arguments a s tool names True step seen (Cons Bytes first rest))
         (read_as_operands a s step seen (Cons Bytes first rest)) =
-  cong
-    Shape
-    (Result Ending s)
-    (shape_of first)
-    Plain
-    (read_first a s tool names True step seen first rest)
+  read_valued_arguments::from_first_operand
+    a
+    s
+    tool
+    (without_values a names)
+    no_letter_takes
+    (on_argument a s step)
+    seen
+    first
+    rest
     plain
 
 pub proof operand_between_options for read_arguments
@@ -421,12 +785,16 @@ pub proof operand_between_options for read_arguments
         (Result Ending s)
         (read_arguments a s tool names False step seen (Cons Bytes first rest))
         (read_on a s tool names False step (step seen (Operand a first)) rest) =
-  cong
-    Shape
-    (Result Ending s)
-    (shape_of first)
-    Plain
-    (read_first a s tool names False step seen first rest)
+  read_valued_arguments::operand_between_options
+    a
+    s
+    tool
+    (without_values a names)
+    no_letter_takes
+    (on_argument a s step)
+    seen
+    first
+    rest
     plain
 
 -- Reads the rest of the arguments after `read`, unless the run has ended there.
@@ -444,46 +812,6 @@ pub fn read_on
   match read {
     Err ending ↦ Err Ending s ending;
     Ok later ↦ read_arguments a s tool names first_ends step later rest
-  }
-
--- `read_arguments` for a first argument of this shape.
-fn read_first
-      (a : Type)
-      (s : Type)
-      (tool : Bytes)
-      (names : List (LongName a))
-      (first_ends : Bool)
-      (step : s → Argument a → Result Ending s)
-      (seen : s)
-      (first : Bytes)
-      (rest : List Bytes)
-      (shape : Shape)
-    : Result Ending s =
-  match shape {
-    TwoDashes ↦ read_as_operands a s step seen rest;
-    Plain ↦
-      match first_ends {
-        True ↦ read_as_operands a s step seen (Cons Bytes first rest);
-        False ↦
-          match step seen (Operand a first) {
-            Err ending ↦ Err Ending s ending;
-            Ok later ↦ read_arguments a s tool names first_ends step later rest
-          }
-      };
-    Letters letters ↦
-      match read_letters a s step seen letters {
-        Err ending ↦ Err Ending s ending;
-        Ok later ↦ read_arguments a s tool names first_ends step later rest
-      };
-    LongText text ↦
-      match find_long a names first (split_value text) {
-        Err problem ↦ Err Ending s (misuse tool problem);
-        Ok meaning ↦
-          match step seen (Long a meaning) {
-            Err ending ↦ Err Ending s ending;
-            Ok later ↦ read_arguments a s tool names first_ends step later rest
-          }
-      }
   }
 ```
 
@@ -577,9 +905,12 @@ adds to the list afterwards, and a native program runs out of stack at some
 17,000 arguments. Here each call is the last act of the one before, so the
 length of the command line has no bound but the system's.
 
-**No values.** An option such as `--width=80` or `-w 80` takes the next argument
-or a part of its own, and which one depends on the option. A tool that has such
-options needs another reader.
+**One reading for both kinds of tool.** `read_arguments` is the reading with
+values, for options that take none. So the laws are proved once, and a tool that
+gets its first option with a value changes its step, not its reader.
+
+**A value is text.** What `80` or `never` means, and whether it is allowed, is
+for the step to say. It can end the run with a message of its own.
 
 **The laws ask for the shape, not for the text.** The kernel does not compute
 with `Bytes`, so `shape_of b"--"` is not `TwoDashes` by computation. The shape is
@@ -594,7 +925,8 @@ a hypothesis, and the tests of the tools show that `--` has it.
 
 ## Trust & derivation
 
-All declarations are transparent checked terms over `List`, `Bytes` and `Result`.
-The package adds no postulate and no primitive, so its `trusted_base()` delta is
-empty. The type `Split`, `find_long` and what it calls are private. The consumers
-are `examples/id`, `examples/whoami` and `examples/groups`.
+All declarations are transparent checked terms over `List`, `Bytes` and
+`Result`. The package adds no postulate and no primitive, so its
+`trusted_base()` delta is empty. The types `Split`, `Found` and `LettersRead`,
+`find_long` and what it calls are private. The consumers are `examples/id`,
+`examples/whoami`, `examples/groups` and `examples/ls`.

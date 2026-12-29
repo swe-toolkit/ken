@@ -4362,3 +4362,668 @@ $ --parents --remove-destination d/x ld
 given dir d/d 755 60.000000000 60.000000000
 given link d/d/x ../x 60.000000000
 made file d/d/x xx 600 now now
+== special files
+$ -al p n
+given file n N 600 92.000000003 50.000000000
+made same n p
+$ -al k n
+given socket k 644 108.000000018 170.000000000
+given file n N 600 92.000000003 50.000000000
+made same n k
+$ -al la n
+given file n N 600 92.000000003 50.000000000
+made same n la
+$ -lP p n
+given file n N 600 92.000000003 50.000000000
+made same n p
+$ -lP k n
+given socket k 644 108.000000018 170.000000000
+given file n N 600 92.000000003 50.000000000
+made same n k
+$ -lP la n
+given file n N 600 92.000000003 50.000000000
+made same n la
+$ -dl p n
+given file n N 600 92.000000003 50.000000000
+made same n p
+$ -dl k n
+given socket k 644 108.000000018 170.000000000
+given file n N 600 92.000000003 50.000000000
+made same n k
+$ -dl la n
+given file n N 600 92.000000003 50.000000000
+made same n la
+$ -l p n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'p': File exists
+exit 1
+$ -l k n
+given socket k 644 108.000000018 170.000000000
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'k': File exists
+exit 1
+$ -l la n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'la': File exists
+exit 1
+$ -lH p n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'p': File exists
+exit 1
+$ -lH k n
+given socket k 644 108.000000018 170.000000000
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'k': File exists
+exit 1
+$ -lH la n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'la': File exists
+exit 1
+$ -rl p n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'p': File exists
+exit 1
+$ -rl k n
+given socket k 644 108.000000018 170.000000000
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'k': File exists
+exit 1
+$ -rl la n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'la': File exists
+exit 1
+$ -lf p n
+given file n N 600 92.000000003 50.000000000
+made same n p
+$ -lf k n
+given socket k 644 108.000000018 170.000000000
+given file n N 600 92.000000003 50.000000000
+made same n k
+$ -lf la n
+given file n N 600 92.000000003 50.000000000
+made same n a
+$ -al a n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'a': File exists
+exit 1
+$ -lP a n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'a': File exists
+exit 1
+$ -sP p n
+given file n N 600 92.000000003 50.000000000
+made link n p now now
+$ -as p n
+given file n N 600 92.000000003 50.000000000
+made link n p 105.000000015 160.000000000
+$ -s p n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create symbolic link 'n' to 'p': File exists
+exit 1
+$ -sP k n
+given socket k 644 108.000000018 170.000000000
+given file n N 600 92.000000003 50.000000000
+made link n k now now
+$ -sP a n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create symbolic link 'n' to 'a': File exists
+exit 1
+$ -al p q
+given fifo q 600 92.000000003 50.000000000
+made same q p
+$ -l p q
+given fifo q 600 92.000000003 50.000000000
+! cp: cannot create hard link 'q' to 'p': File exists
+exit 1
+$ -al p k
+given socket k 600 92.000000003 50.000000000
+made same k p
+$ -l p k
+given socket k 600 92.000000003 50.000000000
+! cp: cannot create hard link 'k' to 'p': File exists
+exit 1
+$ -al p l
+given link l b 60.000000000
+made same l p
+$ -l p l
+given link l b 60.000000000
+! cp: cannot create hard link 'l' to 'p': File exists
+exit 1
+$ -al p x
+given link x none 60.000000000
+made same x p
+$ -l p x
+given link x none 60.000000000
+! cp: cannot create hard link 'x' to 'p': File exists
+exit 1
+$ -al p m2
+given file m M 600 92.000000003 50.000000000
+given same m2 m
+made same m2 p
+$ -l --preserve=links p m2
+given file m M 600 92.000000003 50.000000000
+given same m2 m
+made same m2 p
+$ -l p m2
+given file m M 600 92.000000003 50.000000000
+given same m2 m
+! cp: cannot create hard link 'm2' to 'p': File exists
+exit 1
+$ -al --attributes-only p n
+given file n N 600 92.000000003 50.000000000
+! cp: cannot create hard link 'n' to 'p': File exists
+exit 1
+$ -al p q
+given same q p
+$ -lP p q
+given same q p
+$ -al -v p n
+given file n N 600 92.000000003 50.000000000
+> 'p' -> 'n'
+> removed 'n'
+made same n p
+$ -al -n p n
+given file n N 600 92.000000003 50.000000000
+$ -al -b p n
+given file n N 600 92.000000003 50.000000000
+made same n p
+made file n~ N 600 92.000000003 50.000000000
+$ -al -u p n
+given file n N 600 92.000000003 50.000000000
+made same n p
+$ -al --remove-destination p n
+given file n N 600 92.000000003 50.000000000
+made same n p
+$ -al -T p n
+given file n N 600 92.000000003 50.000000000
+made same n p
+$ -al -i p n
+given file n N 600 92.000000003 50.000000000
+stdin y\n
+! cp: overwrite 'n'?\s\c
+made same n p
+$ -al -i p n
+given file n N 600 92.000000003 50.000000000
+stdin n\n
+! cp: overwrite 'n'?\s\c
+exit 1
+$ -lP p e
+given file e/p P 600 92.000000003 50.000000000
+made same e/p p
+$ -l p e
+given file e/p P 600 92.000000003 50.000000000
+! cp: cannot create hard link 'e/p' to 'p': File exists
+exit 1
+$ -al d/s/. e/s
+given fifo d/s/p 644 105.000000015 160.000000000
+given file e/s/p P 600 92.000000003 50.000000000
+now dir e/s 755 99.000000010 140.000000000
+made same e/s/p d/s/p
+made same e/s/y d/s/y
+$ -rlP d/s/. e/s
+given fifo d/s/p 644 105.000000015 160.000000000
+given file e/s/p P 600 92.000000003 50.000000000
+made same e/s/p d/s/p
+made same e/s/y d/s/y
+$ -rl d/s/. e/s
+given fifo d/s/p 644 105.000000015 160.000000000
+given file e/s/p P 600 92.000000003 50.000000000
+! cp: cannot create hard link 'e/s/./p' to 'd/s/./p': File exists
+made same e/s/y d/s/y
+exit 1
+$ -rlH d/s/. e/s
+given fifo d/s/p 644 105.000000015 160.000000000
+given file e/s/p P 600 92.000000003 50.000000000
+made same e/s/p d/s/p
+made same e/s/y d/s/y
+== ways that end
+$ --parents w/i/f/x e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/i/f': Not a directory
+made dir e/w 755 now now
+made dir e/w/i 755 now now
+exit 1
+$ --parents w/i/no e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: cannot stat 'w/i/no': No such file or directory
+made dir e/w 755 now now
+made dir e/w/i 555 now now
+exit 1
+$ --parents w/i/f e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+made dir e/w 755 now now
+made dir e/w/i 555 now now
+made file e/w/i/f f 644 now now
+$ --parents --preserve=mode w/i/f/x e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/i/f': Not a directory
+made dir e/w 755 now now
+made dir e/w/i 755 now now
+exit 1
+$ --parents --preserve=mode w/i/no e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: cannot stat 'w/i/no': No such file or directory
+made dir e/w 755 now now
+made dir e/w/i 555 now now
+exit 1
+$ --parents --preserve=mode w/i/f e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+made dir e/w 755 now now
+made dir e/w/i 555 now now
+made file e/w/i/f f 644 now now
+$ --parents --preserve=ownership w/i/f/x e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/i/f': Not a directory
+made dir e/w 700 now now
+made dir e/w/i 700 now now
+exit 1
+$ --parents --preserve=ownership w/i/no e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: cannot stat 'w/i/no': No such file or directory
+made dir e/w 755 now now
+made dir e/w/i 555 now now
+exit 1
+$ --parents --preserve=ownership w/i/f e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+made dir e/w 755 now now
+made dir e/w/i 555 now now
+made file e/w/i/f f 644 now now
+$ --parents -p w/i/f/x e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/i/f': Not a directory
+made dir e/w 700 now now
+made dir e/w/i 700 now now
+exit 1
+$ --parents -p w/i/no e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: cannot stat 'w/i/no': No such file or directory
+made dir e/w 755 60.000000000 61.000000000
+made dir e/w/i 555 62.000000000 63.000000000
+exit 1
+$ --parents -p w/i/f e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+made dir e/w 755 60.000000000 61.000000000
+made dir e/w/i 555 62.000000000 63.000000000
+made file e/w/i/f f 644 64.000000000 65.000000000
+$ --parents -a w/i/f/x e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/i/f': Not a directory
+made dir e/w 700 now now
+made dir e/w/i 700 now now
+exit 1
+$ --parents -a w/i/no e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: cannot stat 'w/i/no': No such file or directory
+made dir e/w 755 60.000000000 61.000000000
+made dir e/w/i 555 62.000000000 63.000000000
+exit 1
+$ --parents -a w/i/f e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+made dir e/w 755 60.000000000 61.000000000
+made dir e/w/i 555 62.000000000 63.000000000
+made file e/w/i/f f 644 64.000000000 65.000000000
+$ --parents --no-preserve=mode w/i/f/x e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/i/f': Not a directory
+made dir e/w 755 now now
+made dir e/w/i 755 now now
+exit 1
+$ --parents --no-preserve=mode w/i/no e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: cannot stat 'w/i/no': No such file or directory
+made dir e/w 755 now now
+made dir e/w/i 755 now now
+exit 1
+$ --parents --no-preserve=mode w/i/f e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+made dir e/w 755 now now
+made dir e/w/i 755 now now
+made file e/w/i/f f 644 now now
+$ --parents --preserve=timestamps w/i/f/x e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/i/f': Not a directory
+made dir e/w 755 now now
+made dir e/w/i 755 now now
+exit 1
+$ --parents --preserve=timestamps w/i/no e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: cannot stat 'w/i/no': No such file or directory
+made dir e/w 755 60.000000000 61.000000000
+made dir e/w/i 555 62.000000000 63.000000000
+exit 1
+$ --parents --preserve=timestamps w/i/f e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+made dir e/w 755 60.000000000 61.000000000
+made dir e/w/i 555 62.000000000 63.000000000
+made file e/w/i/f f 644 64.000000000 65.000000000
+$ --parents --preserve=mode,timestamps w/i/f/x e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/i/f': Not a directory
+made dir e/w 755 now now
+made dir e/w/i 755 now now
+exit 1
+$ --parents --preserve=mode,timestamps w/i/no e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+! cp: cannot stat 'w/i/no': No such file or directory
+made dir e/w 755 60.000000000 61.000000000
+made dir e/w/i 555 62.000000000 63.000000000
+exit 1
+$ --parents --preserve=mode,timestamps w/i/f e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+made dir e/w 755 60.000000000 61.000000000
+made dir e/w/i 555 62.000000000 63.000000000
+made file e/w/i/f f 644 64.000000000 65.000000000
+$ --parents --preserve=mode w/no/x e
+given dir w 755 60.000000000 61.000000000
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 755 now now
+exit 1
+$ --parents -p w/no/x e
+given dir w 755 60.000000000 61.000000000
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents -v --preserve=mode w/i/f/x w/i/f e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+> 'w/i/f' -> 'e/w/i/f'
+> w -> e/w
+> w/i -> e/w/i
+! cp: failed to get attributes of 'w/i/f': Not a directory
+made dir e/w 755 now now
+made dir e/w/i 755 now now
+made file e/w/i/f f 644 now now
+exit 1
+$ --parents --preserve=mode w/i/f/x e
+given dir w 755 60.000000000 61.000000000
+given dir w/i 555 62.000000000 63.000000000
+given file w/i/f f 644 64.000000000 65.000000000
+given dir e/w 700 60.000000000 61.000000000
+! cp: failed to get attributes of 'w/i/f': Not a directory
+made dir e/w/i 755 now now
+exit 1
+$ --parents --preserve=mode w/no/x e
+given dir w 777 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 755 now now
+exit 1
+$ --parents --preserve=ownership w/no/x e
+given dir w 777 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents w/no/x e
+given dir w 777 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 777 now now
+exit 1
+$ --parents -p --no-preserve=mode w/no/x e
+given dir w 777 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents --preserve=mode w/no/x e
+given dir w 775 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 755 now now
+exit 1
+$ --parents --preserve=ownership w/no/x e
+given dir w 775 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents w/no/x e
+given dir w 775 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 775 now now
+exit 1
+$ --parents -p --no-preserve=mode w/no/x e
+given dir w 775 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 702 now now
+exit 1
+$ --parents --preserve=mode w/no/x e
+given dir w 757 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 755 now now
+exit 1
+$ --parents --preserve=ownership w/no/x e
+given dir w 757 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents w/no/x e
+given dir w 757 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 757 now now
+exit 1
+$ --parents -p --no-preserve=mode w/no/x e
+given dir w 757 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 720 now now
+exit 1
+$ --parents --preserve=mode w/no/x e
+given dir w 1777 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 1755 now now
+exit 1
+$ --parents --preserve=ownership w/no/x e
+given dir w 1777 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 1700 now now
+exit 1
+$ --parents w/no/x e
+given dir w 1777 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 1777 now now
+exit 1
+$ --parents -p --no-preserve=mode w/no/x e
+given dir w 1777 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents --preserve=mode w/no/x e
+given dir w 777 60.000000000 61.000000000
+umask 111
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 744 now now
+exit 1
+$ --parents --preserve=ownership w/no/x e
+given dir w 777 60.000000000 61.000000000
+umask 111
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents w/no/x e
+given dir w 777 60.000000000 61.000000000
+umask 111
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 766 now now
+exit 1
+$ --parents -p --no-preserve=mode w/no/x e
+given dir w 777 60.000000000 61.000000000
+umask 111
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents --preserve=mode w/no/x e
+given dir w 755 60.000000000 61.000000000
+umask 77
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents --preserve=ownership w/no/x e
+given dir w 755 60.000000000 61.000000000
+umask 77
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents w/no/x e
+given dir w 755 60.000000000 61.000000000
+umask 77
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents -p --no-preserve=mode w/no/x e
+given dir w 755 60.000000000 61.000000000
+umask 77
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents --preserve=mode w/no/x e
+given dir w 750 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 750 now now
+exit 1
+$ --parents --preserve=ownership w/no/x e
+given dir w 750 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents w/no/x e
+given dir w 750 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 750 now now
+exit 1
+$ --parents -p --no-preserve=mode w/no/x e
+given dir w 750 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 727 now now
+exit 1
+$ --parents --preserve=mode w/no/x e
+given dir w 700 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents --preserve=ownership w/no/x e
+given dir w 700 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents w/no/x e
+given dir w 700 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1
+$ --parents -p --no-preserve=mode w/no/x e
+given dir w 700 60.000000000 61.000000000
+umask 0
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 777 now now
+exit 1
+$ --parents w/f e
+given dir w 1755 60.000000000 61.000000000
+given file w/f f 644 64.000000000 65.000000000
+made dir e/w 1755 now now
+made file e/w/f f 644 now now
+$ --parents w/no/x e
+given dir w 1755 60.000000000 61.000000000
+given file w/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 1755 now now
+exit 1
+$ --parents --no-preserve=mode w/f e
+given dir w 1755 60.000000000 61.000000000
+given file w/f f 644 64.000000000 65.000000000
+made dir e/w 755 now now
+made file e/w/f f 644 now now
+$ --parents --no-preserve=mode w/no/x e
+given dir w 1755 60.000000000 61.000000000
+given file w/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 755 now now
+exit 1
+$ --parents -p w/f e
+given dir w 1755 60.000000000 61.000000000
+given file w/f f 644 64.000000000 65.000000000
+made dir e/w 1755 60.000000000 61.000000000
+made file e/w/f f 644 64.000000000 65.000000000
+$ --parents -p w/no/x e
+given dir w 1755 60.000000000 61.000000000
+given file w/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 1700 now now
+exit 1
+$ --parents -p --no-preserve=mode w/f e
+given dir w 1755 60.000000000 61.000000000
+given file w/f f 644 64.000000000 65.000000000
+made dir e/w 755 60.000000000 61.000000000
+made file e/w/f f 644 64.000000000 65.000000000
+$ --parents -p --no-preserve=mode w/no/x e
+given dir w 1755 60.000000000 61.000000000
+given file w/f f 644 64.000000000 65.000000000
+! cp: failed to get attributes of 'w/no': No such file or directory
+made dir e/w 700 now now
+exit 1

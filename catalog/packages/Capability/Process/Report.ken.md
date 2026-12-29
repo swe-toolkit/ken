@@ -33,7 +33,7 @@ import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.Process.Options (Ending, OwnText, Refusal)
+import Capability.Process.Options (Ending, OwnText, Refusal, RefusalWith)
 
 import Capability.System.ErrorText
   (LostOutput,
@@ -145,6 +145,13 @@ pub proc finish_early
     visits [Console] =
   match ending {
     Refusal problem ↦ stop a tool problem;
+    RefusalWith code problem ↦
+      host_bind
+        a
+        Report
+        ExitCode
+        (complain a tool problem no_report)
+        (λ_. host_pure a ExitCode code);
     OwnText text ↦ host_bind a Report ExitCode (put_text a text no_report) (finish a tool)
   }
 ```

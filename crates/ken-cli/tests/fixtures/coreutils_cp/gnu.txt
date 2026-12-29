@@ -9,9 +9,10 @@
 #   made LINE     a new entry, and now LINE for one that has changed
 #   gone NAME     an entry that is not there any more
 #   exit CODE     if it is not 0
-# An entry is `file NAME TEXT MODE`, `dir NAME MODE`, `fifo NAME MODE` or `link NAME TEXT`,
-# then its access time and its modification time (one time stands for both after `given
-# link`). `same NAME OTHER` is another name of a file. A time during the run is `now`.
+# An entry is `file NAME TEXT MODE`, `dir NAME MODE`, `fifo NAME MODE`, `socket NAME MODE` or
+# `link NAME TEXT`, then its access time and its modification time (one time stands for both
+# after `given link`). `same NAME OTHER` is another name of a file. A time during the run is
+# `now`.
 #   With `now/TIME` the tool may also have TIME, which the source had before: GNU has read it
 #   twice there.
 + file a aaa 640 90.000000001 100.123456789
