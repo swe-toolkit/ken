@@ -440,7 +440,8 @@ fn held(dir: &Path, names: &BTreeMap<Vec<u8>, Entry>) -> Vec<File> {
 }
 
 /// The new, the changed and the missing entries, as the fixture writes them. A time between
-/// `start` and `end` is `now`.
+/// `start` and `end` is `now`. An old entry is left out if nothing but the usual has happened to
+/// it: its access time is the old one or `now`, and so is the time of a folder.
 fn changes(
     old: &BTreeMap<Vec<u8>, Entry>,
     new: &BTreeMap<Vec<u8>, Entry>,
@@ -468,8 +469,11 @@ fn changes(
             Some(was) if was.file == entry.file => {
                 let same = was.mode == entry.mode && was.text == entry.text;
                 let same_time = was.times[1] == entry.times[1];
-                // A new name changes the time of its folder.
-                if same && (same_time || entry.kind == "dir" && times[1] == "now") {
+                // A new name changes the time of its folder, and reading an entry its access
+                // time. Any other time was set by the program.
+                let written = same_time || entry.kind == "dir" && times[1] == "now";
+                let read = was.times[0] == entry.times[0] || times[0] == "now";
+                if same && written && read {
                     continue;
                 }
                 "now"
@@ -1101,7 +1105,8 @@ fn one_time(line: &str) -> String {
 
 /// Promise class: normative compatibility vector, GNU coreutils 9.7 `cp` with `LC_ALL=C`. The
 /// working folder has the mode 755. A copy onto it gives it the mode and the times of the
-/// source, if they are kept, by every name that it has.
+/// source, if they are kept, by every name that it has. If they are not kept, its access time
+/// stays as it was or is that of a reading.
 #[test]
 fn a_copy_onto_the_working_folder_matches_gnu() {
     let row = |args: &str, mode: &str| {
