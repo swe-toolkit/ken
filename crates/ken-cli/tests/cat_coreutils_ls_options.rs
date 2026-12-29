@@ -1,9 +1,10 @@
-//! APP-COREUTILS-LS-LONG-AND-ORDER and APP-COREUTILS-LS-COLUMNS: `examples/ls/ls.ken.md`,
-//! checked and run with its options.
+//! APP-COREUTILS-LS-LONG-AND-ORDER, APP-COREUTILS-LS-COLUMNS and
+//! APP-COREUTILS-LS-NAMES-THAT-LOOK-MARKED: `examples/ls/ls.ken.md`, checked and run with its
+//! options.
 //!
-//! `fixtures/coreutils_ls/gnu.txt` and `layout.txt` have trees, commands, and what GNU coreutils
-//! 9.7 `ls` gave for them with `LC_ALL=C` and `TZ=UTC`. No test runs an `ls` program. The tests
-//! named `*_as_stated` pin the tool's own answers and say what GNU does.
+//! `fixtures/coreutils_ls/gnu.txt`, `layout.txt` and `marks.txt` have trees, commands, and what
+//! GNU coreutils 9.7 `ls` gave for them with `LC_ALL=C` and `TZ=UTC`. No test runs an `ls`
+//! program. The tests named `*_as_stated` pin the tool's own answers and say what GNU does.
 //!
 //! What a test cannot set, it states: owners, inode numbers, blocks, the size of a directory,
 //! three of the four times, devices, and the time of the clock. `files.c` is a library that
@@ -41,10 +42,11 @@ const STACK: usize = 256 * 1024 * 1024;
 
 const GNU: &str = include_str!("fixtures/coreutils_ls/gnu.txt");
 const GNU_LAYOUT: &str = include_str!("fixtures/coreutils_ls/layout.txt");
+const GNU_MARKS: &str = include_str!("fixtures/coreutils_ls/marks.txt");
 
 /// All recorded rows.
 fn recorded() -> Vec<Row> {
-    [rows_in(GNU), rows_in(GNU_LAYOUT)].concat()
+    [rows_in(GNU), rows_in(GNU_LAYOUT), rows_in(GNU_MARKS)].concat()
 }
 
 /// Set in a process that runs behind the libraries.
@@ -887,6 +889,13 @@ rows_of_gnu! {
     colours_out_of_sight_match_gnu: "colours out of sight";
     hyperlinks_match_gnu: "hyperlinks";
     terminals_match_gnu: "terminal";
+    signs_in_names_match_gnu: "signs in names";
+    signs_in_the_long_format_match_gnu: "signs in the long format";
+    signs_between_quotes_match_gnu: "signs between quotes";
+    signs_on_a_terminal_match_gnu: "signs on a terminal";
+    numbers_without_an_order_match_gnu: "numbers without an order";
+    units_with_more_after_them_match_gnu: "units with more after them";
+    slashes_after_a_directory_match_gnu: "slashes after a directory";
 }
 
 /// Promise class: durable invariant of this file. MEASURED: the groups of the fixture and those
@@ -895,6 +904,48 @@ rows_of_gnu! {
 fn every_recorded_row_belongs_to_a_test() {
     let recorded: BTreeSet<&str> = recorded().iter().map(|row| row.group).collect();
     assert_eq!(recorded, GROUPS.iter().copied().collect());
+}
+
+/// Promise class: durable invariant. MEASURED: the two lines of a link `e` and of a file `e@`, in
+/// each style of quoting with each option that marks links. CLAIMED: whoever reads the listing
+/// can tell a marked name from one that ends in the mark, unless the style is `literal`. THE GAP:
+/// the other signs are in the recorded rows only.
+#[test]
+fn a_marked_link_and_a_file_with_the_sign_in_its_name_differ() {
+    let tree = [
+        "dir . 755 1700000000",
+        "file e@ x 644 1700000000",
+        "link e x 1700000000",
+    ];
+    let tree = tree.map(str::to_owned);
+    let name = "a_marked_link_and_a_file_with_the_sign_in_its_name_differ";
+    with_program(name, |program| {
+        for mark in ["-F", "--file-type"] {
+            let mut same = Vec::new();
+            for style in [
+                "literal",
+                "shell",
+                "shell-always",
+                "shell-escape",
+                "shell-escape-always",
+                "c",
+                "c-maybe",
+                "clocale",
+                "escape",
+                "locale",
+            ] {
+                let line = String::leak(format!("ls {mark} --quoting-style={style}"));
+                let seen = run(program, &Row::new("look alike", &tree, line));
+                assert_eq!((seen.exit, &seen.errors[..]), (Ok(0), &b""[..]), "{line}");
+                let lines: Vec<&[u8]> = seen.output.split(|octet| *octet == b'\n').collect();
+                assert_eq!(lines.len(), 3, "{line}: {lines:?}");
+                if lines[0] == lines[1] {
+                    same.push(style);
+                }
+            }
+            assert_eq!(same, ["literal"], "{mark}");
+        }
+    });
 }
 
 /// The length and the FNV-1a hash of what GNU printed for `ls -l` of 1,100 such files.

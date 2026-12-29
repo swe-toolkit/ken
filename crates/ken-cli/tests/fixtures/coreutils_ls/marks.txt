@@ -1,0 +1,1719 @@
+# More commands and what GNU coreutils 9.7 `ls` gave for them, recorded and written as in
+# `gnu.txt`: names with the signs that a mark can have, numbers without an order, units in the
+# environment with something after them, and directories given with several slashes. `order=any`
+# means that the lines may come in any order, since the file system decides it.
+@@ signs
++ dir . 755 1700000000
++ file a* x 644 1700000000
++ file B= x 644 1700000000
++ file c> x 644 1700000000
++ file d@ x 644 1700000000
++ link e d@ 1700000000
++ file e@ x 644 1700000000
++ file e| x 644 1700000000
++ file f x 755 1700000000
++ dir h@ 755 1700000000
++ link w nowhere= 1700000000
+@@ quotes
++ dir . 755 1700000000
++ file @ x 644 1700000000
++ file @@ x 644 1700000000
++ file it's@ x 644 1700000000
++ file it's= x 644 1700000000
++ file '@' x 644 1700000000
++ file @"' x 644 1700000000
++ file #@' x 644 1700000000
++ file x\x01@ x 644 1700000000
++ file x\x01@' x 644 1700000000
++ file x\sy@ x 644 1700000000
++ file x:* x 644 1700000000
++ file x\\* x 644 1700000000
++ file plain x 644 1700000000
+@@ headers
++ dir . 755 1700000000
++ dir h@ 755 1700000000
++ file h@/i@ x 644 1700000000
++ dir k: 755 1700000000
++ dir k:/m@ 755 1700000000
++ file k:/m@/it's@ x 644 1700000000
++ dir it's@: 755 1700000000
+@@ numbers
++ dir . 755 1700000000
++ dir u 755 1700000000 ino=3
++ file u/a x 644 1700000000 ino=7 blocks=2
++ file u/bb x 644 1700000000 ino=123456 blocks=2000
++ dir u/d 755 1700000000 ino=42
++ file u/d/x x 644 1700000000 ino=1
++ file u/d/y x 644 1700000000 ino=1234
++ dir one 755 1700000000 ino=12345
++ file one/z x 644 1700000000 ino=9
+@@ units
++ dir . 755 1700000000
++ file g x 644 1700000000 size=123456789 blocks=9999
+@@ slashes
++ dir . 755 1700000000
++ dir dir 755 1700000000
++ dir dir/sub 755 1700000000
++ dir dir/sub/t 755 1700000000
++ file dir/sub/f x 644 1700000000
++ gone dir/x
++ dir dir/shut 0 1700000000
++ link dir/up ../dir/sub 1700000000
++ link l dir 1700000000
+== signs in names
+@ signs
+$ ls -F --quoting-style=literal
+| B=
+| a*
+| c>
+| d@
+| e@
+| e@
+| e|
+| f*
+| h@/
+| w@
+$ ls --file-type --quoting-style=literal
+| B=
+| a*
+| c>
+| d@
+| e@
+| e@
+| e|
+| f
+| h@/
+| w@
+$ ls -p --quoting-style=literal
+| B=
+| a*
+| c>
+| d@
+| e
+| e@
+| e|
+| f
+| h@/
+| w
+$ ls -F --quoting-style=shell
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| e@
+| 'e@'
+| 'e|'
+| f*
+| 'h@'/
+| w@
+$ ls --file-type --quoting-style=shell
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| e@
+| 'e@'
+| 'e|'
+| f
+| 'h@'/
+| w@
+$ ls -p --quoting-style=shell
+| 'B='
+| 'a*'
+| 'c>'
+| d@
+| e
+| e@
+| 'e|'
+| f
+| h@/
+| w
+$ ls -F --quoting-style=shell-always
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| 'e'@
+| 'e@'
+| 'e|'
+| 'f'*
+| 'h@'/
+| 'w'@
+$ ls --file-type --quoting-style=shell-always
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| 'e'@
+| 'e@'
+| 'e|'
+| 'f'
+| 'h@'/
+| 'w'@
+$ ls -p --quoting-style=shell-always
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| 'e'
+| 'e@'
+| 'e|'
+| 'f'
+| 'h@'/
+| 'w'
+$ ls -F --quoting-style=shell-escape
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| e@
+| 'e@'
+| 'e|'
+| f*
+| 'h@'/
+| w@
+$ ls --file-type --quoting-style=shell-escape
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| e@
+| 'e@'
+| 'e|'
+| f
+| 'h@'/
+| w@
+$ ls -p --quoting-style=shell-escape
+| 'B='
+| 'a*'
+| 'c>'
+| d@
+| e
+| e@
+| 'e|'
+| f
+| h@/
+| w
+$ ls -F --quoting-style=shell-escape-always
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| 'e'@
+| 'e@'
+| 'e|'
+| 'f'*
+| 'h@'/
+| 'w'@
+$ ls --file-type --quoting-style=shell-escape-always
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| 'e'@
+| 'e@'
+| 'e|'
+| 'f'
+| 'h@'/
+| 'w'@
+$ ls -p --quoting-style=shell-escape-always
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| 'e'
+| 'e@'
+| 'e|'
+| 'f'
+| 'h@'/
+| 'w'
+$ ls -F --quoting-style=c
+| "B\\="
+| "a*"
+| "c\\>"
+| "d\\@"
+| "e"@
+| "e\\@"
+| "e\\|"
+| "f"*
+| "h\\@"/
+| "w"@
+$ ls --file-type --quoting-style=c
+| "B\\="
+| "a\\*"
+| "c\\>"
+| "d\\@"
+| "e"@
+| "e\\@"
+| "e\\|"
+| "f"
+| "h\\@"/
+| "w"@
+$ ls -p --quoting-style=c
+| "B="
+| "a*"
+| "c>"
+| "d@"
+| "e"
+| "e@"
+| "e|"
+| "f"
+| "h@"/
+| "w"
+$ ls -F --quoting-style=c-maybe
+| "B="
+| a*
+| "c>"
+| "d@"
+| e@
+| "e@"
+| "e|"
+| f*
+| "h@"/
+| w@
+$ ls --file-type --quoting-style=c-maybe
+| "B="
+| "a*"
+| "c>"
+| "d@"
+| e@
+| "e@"
+| "e|"
+| f
+| "h@"/
+| w@
+$ ls -p --quoting-style=c-maybe
+| B=
+| a*
+| c>
+| d@
+| e
+| e@
+| e|
+| f
+| h@/
+| w
+$ ls -F --quoting-style=escape
+| B\\=
+| a*
+| c\\>
+| d\\@
+| e@
+| e\\@
+| e\\|
+| f*
+| h\\@/
+| w@
+$ ls --file-type --quoting-style=escape
+| B\\=
+| a\\*
+| c\\>
+| d\\@
+| e@
+| e\\@
+| e\\|
+| f
+| h\\@/
+| w@
+$ ls -p --quoting-style=escape
+| B=
+| a*
+| c>
+| d@
+| e
+| e@
+| e|
+| f
+| h@/
+| w
+$ ls -F --quoting-style=locale
+| 'B\\='
+| 'a*'
+| 'c\\>'
+| 'd\\@'
+| 'e'@
+| 'e\\@'
+| 'e\\|'
+| 'f'*
+| 'h\\@'/
+| 'w'@
+$ ls --file-type --quoting-style=locale
+| 'B\\='
+| 'a\\*'
+| 'c\\>'
+| 'd\\@'
+| 'e'@
+| 'e\\@'
+| 'e\\|'
+| 'f'
+| 'h\\@'/
+| 'w'@
+$ ls -p --quoting-style=locale
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| 'e'
+| 'e@'
+| 'e|'
+| 'f'
+| 'h@'/
+| 'w'
+$ ls -F --quoting-style=clocale
+| "B\\="
+| "a*"
+| "c\\>"
+| "d\\@"
+| "e"@
+| "e\\@"
+| "e\\|"
+| "f"*
+| "h\\@"/
+| "w"@
+$ ls --file-type --quoting-style=clocale
+| "B\\="
+| "a\\*"
+| "c\\>"
+| "d\\@"
+| "e"@
+| "e\\@"
+| "e\\|"
+| "f"
+| "h\\@"/
+| "w"@
+$ ls -p --quoting-style=clocale
+| "B="
+| "a*"
+| "c>"
+| "d@"
+| "e"
+| "e@"
+| "e|"
+| "f"
+| "h@"/
+| "w"
+== signs in the long format
+@ signs
+$ ls -gG --time-style=+ -F --quoting-style=literal
+| total 32
+| -rw-r--r-- 1    1  B=
+| -rw-r--r-- 1    1  a*
+| -rw-r--r-- 1    1  c>
+| -rw-r--r-- 1    1  d@
+| lrwxrwxrwx 1    2  e -> d@
+| -rw-r--r-- 1    1  e@
+| -rw-r--r-- 1    1  e|
+| -rwxr-xr-x 1    1  f*
+| drwxr-xr-x 2 4096  h@/
+| lrwxrwxrwx 1    8  w -> nowhere=
+$ ls -gG --time-style=+ --file-type --quoting-style=literal
+| total 32
+| -rw-r--r-- 1    1  B=
+| -rw-r--r-- 1    1  a*
+| -rw-r--r-- 1    1  c>
+| -rw-r--r-- 1    1  d@
+| lrwxrwxrwx 1    2  e -> d@
+| -rw-r--r-- 1    1  e@
+| -rw-r--r-- 1    1  e|
+| -rwxr-xr-x 1    1  f
+| drwxr-xr-x 2 4096  h@/
+| lrwxrwxrwx 1    8  w -> nowhere=
+$ ls -gG --time-style=+ -p --quoting-style=literal
+| total 32
+| -rw-r--r-- 1    1  B=
+| -rw-r--r-- 1    1  a*
+| -rw-r--r-- 1    1  c>
+| -rw-r--r-- 1    1  d@
+| lrwxrwxrwx 1    2  e -> d@
+| -rw-r--r-- 1    1  e@
+| -rw-r--r-- 1    1  e|
+| -rwxr-xr-x 1    1  f
+| drwxr-xr-x 2 4096  h@/
+| lrwxrwxrwx 1    8  w -> nowhere=
+$ ls -gG --time-style=+ -F --quoting-style=shell
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2   e -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1   f*
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8   w -> 'nowhere='
+$ ls -gG --time-style=+ --file-type --quoting-style=shell
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2   e -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1   f
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8   w -> 'nowhere='
+$ ls -gG --time-style=+ -p --quoting-style=shell
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1   d@
+| lrwxrwxrwx 1    2   e -> d@
+| -rw-r--r-- 1    1   e@
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1   f
+| drwxr-xr-x 2 4096   h@/
+| lrwxrwxrwx 1    8   w -> 'nowhere='
+$ ls -gG --time-style=+ -F --quoting-style=shell-always
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2  'e' -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1  'f'*
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8  'w' -> 'nowhere='
+$ ls -gG --time-style=+ --file-type --quoting-style=shell-always
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2  'e' -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1  'f'
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8  'w' -> 'nowhere='
+$ ls -gG --time-style=+ -p --quoting-style=shell-always
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2  'e' -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1  'f'
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8  'w' -> 'nowhere='
+$ ls -gG --time-style=+ -F --quoting-style=shell-escape
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2   e -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1   f*
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8   w -> 'nowhere='
+$ ls -gG --time-style=+ --file-type --quoting-style=shell-escape
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2   e -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1   f
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8   w -> 'nowhere='
+$ ls -gG --time-style=+ -p --quoting-style=shell-escape
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1   d@
+| lrwxrwxrwx 1    2   e -> d@
+| -rw-r--r-- 1    1   e@
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1   f
+| drwxr-xr-x 2 4096   h@/
+| lrwxrwxrwx 1    8   w -> 'nowhere='
+$ ls -gG --time-style=+ -F --quoting-style=shell-escape-always
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2  'e' -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1  'f'*
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8  'w' -> 'nowhere='
+$ ls -gG --time-style=+ --file-type --quoting-style=shell-escape-always
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2  'e' -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1  'f'
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8  'w' -> 'nowhere='
+$ ls -gG --time-style=+ -p --quoting-style=shell-escape-always
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2  'e' -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1  'f'
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8  'w' -> 'nowhere='
+$ ls -gG --time-style=+ -F --quoting-style=c
+| total 32
+| -rw-r--r-- 1    1  "B\\="
+| -rw-r--r-- 1    1  "a*"
+| -rw-r--r-- 1    1  "c\\>"
+| -rw-r--r-- 1    1  "d\\@"
+| lrwxrwxrwx 1    2  "e" -> "d\\@"
+| -rw-r--r-- 1    1  "e\\@"
+| -rw-r--r-- 1    1  "e\\|"
+| -rwxr-xr-x 1    1  "f"*
+| drwxr-xr-x 2 4096  "h\\@"/
+| lrwxrwxrwx 1    8  "w" -> "nowhere\\="
+$ ls -gG --time-style=+ --file-type --quoting-style=c
+| total 32
+| -rw-r--r-- 1    1  "B\\="
+| -rw-r--r-- 1    1  "a\\*"
+| -rw-r--r-- 1    1  "c\\>"
+| -rw-r--r-- 1    1  "d\\@"
+| lrwxrwxrwx 1    2  "e" -> "d\\@"
+| -rw-r--r-- 1    1  "e\\@"
+| -rw-r--r-- 1    1  "e\\|"
+| -rwxr-xr-x 1    1  "f"
+| drwxr-xr-x 2 4096  "h\\@"/
+| lrwxrwxrwx 1    8  "w" -> "nowhere\\="
+$ ls -gG --time-style=+ -p --quoting-style=c
+| total 32
+| -rw-r--r-- 1    1  "B="
+| -rw-r--r-- 1    1  "a*"
+| -rw-r--r-- 1    1  "c>"
+| -rw-r--r-- 1    1  "d@"
+| lrwxrwxrwx 1    2  "e" -> "d@"
+| -rw-r--r-- 1    1  "e@"
+| -rw-r--r-- 1    1  "e|"
+| -rwxr-xr-x 1    1  "f"
+| drwxr-xr-x 2 4096  "h@"/
+| lrwxrwxrwx 1    8  "w" -> "nowhere="
+$ ls -gG --time-style=+ -F --quoting-style=c-maybe
+| total 32
+| -rw-r--r-- 1    1  "B="
+| -rw-r--r-- 1    1   a*
+| -rw-r--r-- 1    1  "c>"
+| -rw-r--r-- 1    1  "d@"
+| lrwxrwxrwx 1    2   e -> "d@"
+| -rw-r--r-- 1    1  "e@"
+| -rw-r--r-- 1    1  "e|"
+| -rwxr-xr-x 1    1   f*
+| drwxr-xr-x 2 4096  "h@"/
+| lrwxrwxrwx 1    8   w -> "nowhere="
+$ ls -gG --time-style=+ --file-type --quoting-style=c-maybe
+| total 32
+| -rw-r--r-- 1    1  "B="
+| -rw-r--r-- 1    1  "a*"
+| -rw-r--r-- 1    1  "c>"
+| -rw-r--r-- 1    1  "d@"
+| lrwxrwxrwx 1    2   e -> "d@"
+| -rw-r--r-- 1    1  "e@"
+| -rw-r--r-- 1    1  "e|"
+| -rwxr-xr-x 1    1   f
+| drwxr-xr-x 2 4096  "h@"/
+| lrwxrwxrwx 1    8   w -> "nowhere="
+$ ls -gG --time-style=+ -p --quoting-style=c-maybe
+| total 32
+| -rw-r--r-- 1    1  B=
+| -rw-r--r-- 1    1  a*
+| -rw-r--r-- 1    1  c>
+| -rw-r--r-- 1    1  d@
+| lrwxrwxrwx 1    2  e -> d@
+| -rw-r--r-- 1    1  e@
+| -rw-r--r-- 1    1  e|
+| -rwxr-xr-x 1    1  f
+| drwxr-xr-x 2 4096  h@/
+| lrwxrwxrwx 1    8  w -> nowhere=
+$ ls -gG --time-style=+ -F --quoting-style=escape
+| total 32
+| -rw-r--r-- 1    1  B\\=
+| -rw-r--r-- 1    1  a*
+| -rw-r--r-- 1    1  c\\>
+| -rw-r--r-- 1    1  d\\@
+| lrwxrwxrwx 1    2  e -> d\\@
+| -rw-r--r-- 1    1  e\\@
+| -rw-r--r-- 1    1  e\\|
+| -rwxr-xr-x 1    1  f*
+| drwxr-xr-x 2 4096  h\\@/
+| lrwxrwxrwx 1    8  w -> nowhere\\=
+$ ls -gG --time-style=+ --file-type --quoting-style=escape
+| total 32
+| -rw-r--r-- 1    1  B\\=
+| -rw-r--r-- 1    1  a\\*
+| -rw-r--r-- 1    1  c\\>
+| -rw-r--r-- 1    1  d\\@
+| lrwxrwxrwx 1    2  e -> d\\@
+| -rw-r--r-- 1    1  e\\@
+| -rw-r--r-- 1    1  e\\|
+| -rwxr-xr-x 1    1  f
+| drwxr-xr-x 2 4096  h\\@/
+| lrwxrwxrwx 1    8  w -> nowhere\\=
+$ ls -gG --time-style=+ -p --quoting-style=escape
+| total 32
+| -rw-r--r-- 1    1  B=
+| -rw-r--r-- 1    1  a*
+| -rw-r--r-- 1    1  c>
+| -rw-r--r-- 1    1  d@
+| lrwxrwxrwx 1    2  e -> d@
+| -rw-r--r-- 1    1  e@
+| -rw-r--r-- 1    1  e|
+| -rwxr-xr-x 1    1  f
+| drwxr-xr-x 2 4096  h@/
+| lrwxrwxrwx 1    8  w -> nowhere=
+$ ls -gG --time-style=+ -F --quoting-style=locale
+| total 32
+| -rw-r--r-- 1    1  'B\\='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c\\>'
+| -rw-r--r-- 1    1  'd\\@'
+| lrwxrwxrwx 1    2  'e' -> 'd\\@'
+| -rw-r--r-- 1    1  'e\\@'
+| -rw-r--r-- 1    1  'e\\|'
+| -rwxr-xr-x 1    1  'f'*
+| drwxr-xr-x 2 4096  'h\\@'/
+| lrwxrwxrwx 1    8  'w' -> 'nowhere\\='
+$ ls -gG --time-style=+ --file-type --quoting-style=locale
+| total 32
+| -rw-r--r-- 1    1  'B\\='
+| -rw-r--r-- 1    1  'a\\*'
+| -rw-r--r-- 1    1  'c\\>'
+| -rw-r--r-- 1    1  'd\\@'
+| lrwxrwxrwx 1    2  'e' -> 'd\\@'
+| -rw-r--r-- 1    1  'e\\@'
+| -rw-r--r-- 1    1  'e\\|'
+| -rwxr-xr-x 1    1  'f'
+| drwxr-xr-x 2 4096  'h\\@'/
+| lrwxrwxrwx 1    8  'w' -> 'nowhere\\='
+$ ls -gG --time-style=+ -p --quoting-style=locale
+| total 32
+| -rw-r--r-- 1    1  'B='
+| -rw-r--r-- 1    1  'a*'
+| -rw-r--r-- 1    1  'c>'
+| -rw-r--r-- 1    1  'd@'
+| lrwxrwxrwx 1    2  'e' -> 'd@'
+| -rw-r--r-- 1    1  'e@'
+| -rw-r--r-- 1    1  'e|'
+| -rwxr-xr-x 1    1  'f'
+| drwxr-xr-x 2 4096  'h@'/
+| lrwxrwxrwx 1    8  'w' -> 'nowhere='
+$ ls -gG --time-style=+ -F --quoting-style=clocale
+| total 32
+| -rw-r--r-- 1    1  "B\\="
+| -rw-r--r-- 1    1  "a*"
+| -rw-r--r-- 1    1  "c\\>"
+| -rw-r--r-- 1    1  "d\\@"
+| lrwxrwxrwx 1    2  "e" -> "d\\@"
+| -rw-r--r-- 1    1  "e\\@"
+| -rw-r--r-- 1    1  "e\\|"
+| -rwxr-xr-x 1    1  "f"*
+| drwxr-xr-x 2 4096  "h\\@"/
+| lrwxrwxrwx 1    8  "w" -> "nowhere\\="
+$ ls -gG --time-style=+ --file-type --quoting-style=clocale
+| total 32
+| -rw-r--r-- 1    1  "B\\="
+| -rw-r--r-- 1    1  "a\\*"
+| -rw-r--r-- 1    1  "c\\>"
+| -rw-r--r-- 1    1  "d\\@"
+| lrwxrwxrwx 1    2  "e" -> "d\\@"
+| -rw-r--r-- 1    1  "e\\@"
+| -rw-r--r-- 1    1  "e\\|"
+| -rwxr-xr-x 1    1  "f"
+| drwxr-xr-x 2 4096  "h\\@"/
+| lrwxrwxrwx 1    8  "w" -> "nowhere\\="
+$ ls -gG --time-style=+ -p --quoting-style=clocale
+| total 32
+| -rw-r--r-- 1    1  "B="
+| -rw-r--r-- 1    1  "a*"
+| -rw-r--r-- 1    1  "c>"
+| -rw-r--r-- 1    1  "d@"
+| lrwxrwxrwx 1    2  "e" -> "d@"
+| -rw-r--r-- 1    1  "e@"
+| -rw-r--r-- 1    1  "e|"
+| -rwxr-xr-x 1    1  "f"
+| drwxr-xr-x 2 4096  "h@"/
+| lrwxrwxrwx 1    8  "w" -> "nowhere="
+== signs between quotes
+@ quotes
+$ ls -F --quoting-style=shell
+| "#@'"
+| "'@'"
+| '@'
+| '@"'\\'''
+| '@@'
+| 'it'\\''s='
+| "it's@"
+| plain
+| 'x\x01@'
+| 'x\x01@'\\'''
+| 'x y@'
+| 'x:*'
+| 'x\\*'
+$ ls --file-type --quoting-style=shell
+| "#@'"
+| "'@'"
+| '@'
+| '@"'\\'''
+| '@@'
+| 'it'\\''s='
+| "it's@"
+| plain
+| 'x\x01@'
+| 'x\x01@'\\'''
+| 'x y@'
+| 'x:*'
+| 'x\\*'
+$ ls -F --quoting-style=shell-always
+| "#\\@'"
+| "'\\@'"
+| '@'
+| '@"'\\'''
+| '@@'
+| 'it'\\''s='
+| "it's\\@"
+| 'plain'
+| 'x\x01@'
+| 'x\x01@'\\'''
+| 'x y@'
+| 'x:*'
+| 'x\\*'
+$ ls --file-type --quoting-style=shell-always
+| "#\\@'"
+| "'\\@'"
+| '@'
+| '@"'\\'''
+| '@@'
+| 'it'\\''s='
+| "it's\\@"
+| 'plain'
+| 'x\x01@'
+| 'x\x01@'\\'''
+| 'x y@'
+| 'x:*'
+| 'x\\*'
+$ ls -F --quoting-style=shell-escape
+| "#@'"
+| "'@'"
+| '@'
+| '@"'\\'''
+| '@@'
+| 'it'\\''s='
+| "it's@"
+| plain
+| 'x'$'\\001''@'
+| 'x'$'\\001''@'\\'''
+| 'x y@'
+| 'x:*'
+| 'x\\*'
+$ ls --file-type --quoting-style=shell-escape
+| "#@'"
+| "'@'"
+| '@'
+| '@"'\\'''
+| '@@'
+| 'it'\\''s='
+| "it's@"
+| plain
+| 'x'$'\\001''@'
+| 'x'$'\\001''@'\\'''
+| 'x y@'
+| 'x:*'
+| 'x\\*'
+$ ls -F --quoting-style=shell-escape-always
+| "#\\@'"
+| "'\\@'"
+| '@'
+| '@"'\\'''
+| '@@'
+| 'it'\\''s='
+| "it's\\@"
+| 'plain'
+| 'x'$'\\001''@'
+| 'x'$'\\001''@'\\'''
+| 'x y@'
+| 'x:*'
+| 'x\\*'
+$ ls --file-type --quoting-style=shell-escape-always
+| "#\\@'"
+| "'\\@'"
+| '@'
+| '@"'\\'''
+| '@@'
+| 'it'\\''s='
+| "it's\\@"
+| 'plain'
+| 'x'$'\\001''@'
+| 'x'$'\\001''@'\\'''
+| 'x y@'
+| 'x:*'
+| 'x\\*'
+$ ls -F --quoting-style=c
+| "#\\@'"
+| "'\\@'"
+| "\\@"
+| "\\@\\"'"
+| "\\@\\@"
+| "it's\\="
+| "it's\\@"
+| "plain"
+| "x\\001\\@"
+| "x\\001\\@'"
+| "x y\\@"
+| "x:*"
+| "x\\\\*"
+$ ls --file-type --quoting-style=c
+| "#\\@'"
+| "'\\@'"
+| "\\@"
+| "\\@\\"'"
+| "\\@\\@"
+| "it's\\="
+| "it's\\@"
+| "plain"
+| "x\\001\\@"
+| "x\\001\\@'"
+| "x y\\@"
+| "x:\\*"
+| "x\\\\\\*"
+$ ls -F --quoting-style=c-maybe
+| "#@'"
+| "'@'"
+| "@"
+| "@\\"'"
+| "@@"
+| "it's="
+| "it's@"
+| plain
+| "x\\001@"
+| "x\\001@'"
+| "x y@"
+| x:*
+| x\\*
+$ ls --file-type --quoting-style=c-maybe
+| "#@'"
+| "'@'"
+| "@"
+| "@\\"'"
+| "@@"
+| "it's="
+| "it's@"
+| plain
+| "x\\001@"
+| "x\\001@'"
+| "x y@"
+| "x:*"
+| "x\\\\*"
+$ ls -F --quoting-style=escape
+| #\\@'
+| '\\@'
+| \\@
+| \\@"'
+| \\@\\@
+| it's\\=
+| it's\\@
+| plain
+| x\\001\\@
+| x\\001\\@'
+| x\\ y\\@
+| x:*
+| x\\\\*
+$ ls --file-type --quoting-style=escape
+| #\\@'
+| '\\@'
+| \\@
+| \\@"'
+| \\@\\@
+| it's\\=
+| it's\\@
+| plain
+| x\\001\\@
+| x\\001\\@'
+| x\\ y\\@
+| x:\\*
+| x\\\\\\*
+$ ls -F --quoting-style=locale
+| '#\\@\\''
+| '\\'\\@\\''
+| '\\@'
+| '\\@"\\''
+| '\\@\\@'
+| 'it\\'s\\='
+| 'it\\'s\\@'
+| 'plain'
+| 'x\\001\\@'
+| 'x\\001\\@\\''
+| 'x y\\@'
+| 'x:*'
+| 'x\\\\*'
+$ ls --file-type --quoting-style=locale
+| '#\\@\\''
+| '\\'\\@\\''
+| '\\@'
+| '\\@"\\''
+| '\\@\\@'
+| 'it\\'s\\='
+| 'it\\'s\\@'
+| 'plain'
+| 'x\\001\\@'
+| 'x\\001\\@\\''
+| 'x y\\@'
+| 'x:\\*'
+| 'x\\\\\\*'
+$ ls -F --quoting-style=clocale
+| "#\\@'"
+| "'\\@'"
+| "\\@"
+| "\\@\\"'"
+| "\\@\\@"
+| "it's\\="
+| "it's\\@"
+| "plain"
+| "x\\001\\@"
+| "x\\001\\@'"
+| "x y\\@"
+| "x:*"
+| "x\\\\*"
+$ ls --file-type --quoting-style=clocale
+| "#\\@'"
+| "'\\@'"
+| "\\@"
+| "\\@\\"'"
+| "\\@\\@"
+| "it's\\="
+| "it's\\@"
+| "plain"
+| "x\\001\\@"
+| "x\\001\\@'"
+| "x y\\@"
+| "x:\\*"
+| "x\\\\\\*"
+$ ls -Fq --quoting-style=shell
+| "#@'"
+| "'@'"
+| '@'
+| '@"'\\'''
+| '@@'
+| 'it'\\''s='
+| "it's@"
+| plain
+| 'x?@'
+| 'x?@'\\'''
+| 'x y@'
+| 'x:*'
+| 'x\\*'
+$ ls -Fq --quoting-style=shell-always
+| "#\\@'"
+| "'\\@'"
+| '@'
+| '@"'\\'''
+| '@@'
+| 'it'\\''s='
+| "it's\\@"
+| 'plain'
+| 'x?@'
+| 'x?@'\\'''
+| 'x y@'
+| 'x:*'
+| 'x\\*'
+$ ls -F --sort=width --quoting-style=shell
+| '@'
+| '@@'
+| 'x\x01@'
+| "#@'"
+| "'@'"
+| plain
+| 'x:*'
+| 'x\\*'
+| 'x y@'
+| "it's@"
+| '@"'\\'''
+| 'x\x01@'\\'''
+| 'it'\\''s='
+$ ls -F --sort=width --quoting-style=escape
+| \\@
+| x:*
+| #\\@'
+| '\\@'
+| \\@"'
+| \\@\\@
+| x\\\\*
+| plain
+| it's\\=
+| it's\\@
+| x\\ y\\@
+| x\\001\\@
+| x\\001\\@'
+@ headers
+$ ls -RF --quoting-style=shell-always
+| '.':
+| 'h@'/
+| "it's\\@:"/
+| 'k:'/
+|
+| './h@':
+| 'i@'
+|
+| "./it's@\\:":
+|
+| './k:':
+| 'm@'/
+|
+| './k:/m@':
+| "it's\\@"
+$ ls -RF --quoting-style=shell-escape
+| .:
+| 'h@'/
+| "it's@:"/
+| k:/
+|
+| ./h@:
+| 'i@'
+|
+| "./it's@:":
+|
+| './k:':
+| 'm@'/
+|
+| './k:/m@':
+| "it's@"
+$ ls -RF --quoting-style=shell-escape-always
+| '.':
+| 'h@'/
+| "it's\\@:"/
+| 'k:'/
+|
+| './h@':
+| 'i@'
+|
+| "./it's@\\:":
+|
+| './k:':
+| 'm@'/
+|
+| './k:/m@':
+| "it's\\@"
+$ ls -RF --quoting-style=c
+| ".":
+| "h\\@"/
+| "it's\\@:"/
+| "k:"/
+|
+| "./h@":
+| "i\\@"
+|
+| "./it's@\\:":
+|
+| "./k\\:":
+| "m\\@"/
+|
+| "./k\\:/m@":
+| "it's\\@"
+$ ls -RF --quoting-style=c-maybe
+| .:
+| "h@"/
+| "it's@:"/
+| k:/
+|
+| ./h@:
+| "i@"
+|
+| "./it's@:":
+|
+| "./k:":
+| "m@"/
+|
+| "./k:/m@":
+| "it's@"
+$ ls -RF --quoting-style=escape
+| .:
+| h\\@/
+| it's\\@:/
+| k:/
+|
+| ./h@:
+| i\\@
+|
+| ./it's@\\::
+|
+| ./k\\::
+| m\\@/
+|
+| ./k\\:/m@:
+| it's\\@
+$ ls -RF --quoting-style=locale
+| '.':
+| 'h\\@'/
+| 'it\\'s\\@:'/
+| 'k:'/
+|
+| './h@':
+| 'i\\@'
+|
+| './it\\'s@\\:':
+|
+| './k\\:':
+| 'm\\@'/
+|
+| './k\\:/m@':
+| 'it\\'s\\@'
+$ ls --indicator-style=none -b
+| h@
+| it's@:
+| k:
+$ ls --indicator-style=classify -b
+| h\\@/
+| it's\\@:/
+| k:/
+$ ls --indicator-style=file-type -b
+| h\\@/
+| it's\\@:/
+| k:/
+$ ls --indicator-style=slash -b
+| h@/
+| it's@:/
+| k:/
+$ ls --classify=auto -b
+| h@
+| it's@:
+| k:
+$ ls -Fp -b
+| h@/
+| it's@:/
+| k:/
+$ ls -pF -b
+| h\\@/
+| it's\\@:/
+| k:/
+== signs on a terminal
+@ signs
+$ stdout=30x20 COLUMNS=30 ls
+| 'B='  'c>'   e\t 'e|'   h@
+| 'a*'   d@    e@   f     w
+$ stdout=30x20 COLUMNS=30 ls -F
+| 'B='  'c>'   e@   'e|'\t'h@'/
+| 'a*'  'd@'  'e@'   f*\t w@
+$ stdout=30x20 COLUMNS=30 ls --file-type
+| 'B='  'c>'   e@   'e|'\t'h@'/
+| 'a*'  'd@'  'e@'   f\t w@
+$ stdout=30x20 COLUMNS=30 ls -p
+| 'B='  'c>'   e\t 'e|'   h@/
+| 'a*'   d@    e@   f     w
+$ stdout=60x20 COLUMNS=60 ls
+| 'B='  'a*'  'c>'   d@   e   e@\t'e|'   f   h@   w
+$ stdout=60x20 COLUMNS=60 ls -F
+| 'B='  'a*'  'c>'  'd@'\t e@  'e@'  'e|'   f*  'h@'/   w@
+$ stdout=60x20 COLUMNS=60 ls --file-type
+| 'B='  'a*'  'c>'  'd@'\t e@  'e@'  'e|'   f  'h@'/   w@
+$ stdout=60x20 COLUMNS=60 ls -p
+| 'B='  'a*'  'c>'   d@   e   e@\t'e|'   f   h@/\t w
+$ stdout=60x20 COLUMNS=60 ls -xF
+| 'B='  'a*'  'c>'  'd@'\t e@  'e@'  'e|'   f*  'h@'/   w@
+$ stdout=60x20 COLUMNS=60 ls -mF
+| 'B=', 'a*', 'c>', 'd@', e@, 'e@', 'e|', f*, 'h@'/, w@
+$ stdout=60x20 COLUMNS=60 ls -lF --time-style=+
+| total 32
+| -rw-r--r-- 1 ann ann    1  'B='
+| -rw-r--r-- 1 ann ann    1  'a*'
+| -rw-r--r-- 1 ann ann    1  'c>'
+| -rw-r--r-- 1 ann ann    1  'd@'
+| lrwxrwxrwx 1 ann ann    2   e -> 'd@'
+| -rw-r--r-- 1 ann ann    1  'e@'
+| -rw-r--r-- 1 ann ann    1  'e|'
+| -rwxr-xr-x 1 ann ann    1   f*
+| drwxr-xr-x 2 ann ann 4096  'h@'/
+| lrwxrwxrwx 1 ann ann    8   w -> 'nowhere='
+$ stdout=60x20 COLUMNS=60 ls --classify=auto
+| 'B='  'a*'  'c>'  'd@'\t e@  'e@'  'e|'   f*  'h@'/   w@
+$ stdout=60x20 COLUMNS=60 ls -FN
+| B=  a*\tc>  d@\te@  e@\te|  f*\th@/  w@
+$ stdout=60x20 COLUMNS=60 ls -Fb
+| B\\=  a*  c\\>  d\\@  e@  e\\@  e\\|  f*  h\\@/  w@
+$ stdout=60x20 COLUMNS=60 ls -F1
+| 'B='
+| 'a*'
+| 'c>'
+| 'd@'
+| e@
+| 'e@'
+| 'e|'
+| f*
+| 'h@'/
+| w@
+$ stdout=60x20 COLUMNS=60 LS_COLORS=ln=36:di=1 ls -F --color
+| 'B='  'a*'  'c>'  'd@'   \x1b[0m\x1b[36me\x1b[0m@  'e@'  'e|'   \x1b[01;32mf\x1b[0m*  \x1b[1m'h@'\x1b[0m/   \x1b[36mw\x1b[0m@
+$ ls -CF -w 30
+| B=  c>\te@  e|\th@/
+| a*  d@\te@  f*\tw@
+$ ls -CF -w 30 --quoting-style=shell
+| 'B='  'c>'   e@   'e|'\t'h@'/
+| 'a*'  'd@'  'e@'   f*\t w@
+@ quotes
+$ stdout=60x20 COLUMNS=60 ls -F
+| "#@'"  '@"'\\'''    "it's@"\t  'x'$'\\001''@'\\'''  'x\\*'
+| "'@'"  '@@'\t    plain\t  'x y@'
+| '@'    'it'\\''s='  'x'$'\\001''@'  'x:*'
+== numbers without an order
+@ numbers
+$ order=any ls -iU u
+| 7 a
+| 42 d
+| 123456 bb
+$ order=any ls -ifA u
+| 7 a
+| 42 d
+| 123456 bb
+$ order=any ls -iU1 u
+| 7 a
+| 42 d
+| 123456 bb
+$ order=any ls -i --sort=none u
+| 7 a
+| 42 d
+| 123456 bb
+$ order=any ls -iUF u
+| 7 a
+| 42 d/
+| 123456 bb
+$ order=any ls -iUZ u
+| 7 ? a
+| 42 ? d
+| 123456 ? bb
+$ order=any ls -iUr u
+| 7 a
+| 42 d
+| 123456 bb
+$ order=any ls -iUL --group-directories-first u
+| 7 a
+| 42 d
+| 123456 bb
+$ order=any ls -iU --zero one
+| 9 z\0\c
+$ order=any ls -iU -x -1 u
+| 7 a
+| 42 d
+| 123456 bb
+$ order=any ls -iU one u
+| one:
+| 9 z
+|
+| u:
+| 7 a
+| 42 d
+| 123456 bb
+$ order=any ls -iU u/a u/bb one
+|      7 u/a
+| 123456 u/bb
+|
+| one:
+| 9 z
+$ order=any ls -iUd u one
+|     3 u
+| 12345 one
+$ order=any ls -iU nope u
+| u:
+| 7 a
+| 42 d
+| 123456 bb
+! ls: cannot access 'nope': No such file or directory
+exit 2
+$ order=any ls -iUs u
+| total 1005
+|      7    1 a
+|     42    4 d
+| 123456 1000 bb
+$ order=any ls -sU u
+| total 1005
+|    1 a
+|    4 d
+| 1000 bb
+$ order=any ls -iUR u
+| u:
+|      7 a
+|     42 d
+| 123456 bb
+|
+| u/d:
+| 1234 y
+|    1 x
+$ order=any ls -iURd u one
+|     3 u
+| 12345 one
+$ order=any ls -iUl u
+| total 1005
+|      7 -rw-r--r-- 1 ann ann    1 Nov 14  2023 a
+|     42 drwxr-xr-x 2 ann ann 4096 Nov 14  2023 d
+| 123456 -rw-r--r-- 1 ann ann    1 Nov 14  2023 bb
+$ order=any ls -iUC -w 1 u
+|      7 a
+|     42 d
+| 123456 bb
+$ order=any ls -iUx -w 1 u
+|      7 a
+|     42 d
+| 123456 bb
+$ order=any ls -iUC -w 0 one
+| 9 z
+$ order=any ls -iUm one
+| 9 z
+$ order=any stdout=tty COLUMNS=1 ls -iU u
+|      7 a
+|     42 d
+| 123456 bb
+$ order=any stdout=tty COLUMNS=1 ls -iU1 u
+| 7 a
+| 42 d
+| 123456 bb
+$ ls -i u
+|      7 a
+| 123456 bb
+|     42 d
+$ ls -im u
+| 7 a, 123456 bb, 42 d
+$ ls -iUt u
+|      7 a
+| 123456 bb
+|     42 d
+$ ls -iUS u
+|     42 d
+|      7 a
+| 123456 bb
+== units with more after them
+@ units
+$ LS_BLOCK_SIZE=10 ls -sgG
+| total 511949
+| 511949 -rw-r--r-- 1 12345679 Nov 14  2023 g
+$ LS_BLOCK_SIZE=10B ls -sgG
+| total 511949
+| 511949 -rw-r--r-- 1 12345679 Nov 14  2023 g
+$ LS_BLOCK_SIZE=10x ls -sgG
+| total 511949
+| 511949 -rw-r--r-- 1 12345679 Nov 14  2023 g
+$ LS_BLOCK_SIZE=10xK ls -sgG
+| total 511949
+| 511949 -rw-r--r-- 1 12345679 Nov 14  2023 g
+$ LS_BLOCK_SIZE=1KBx ls -sgG
+| total 5120
+| 5120 -rw-r--r-- 1 123457 Nov 14  2023 g
+$ LS_BLOCK_SIZE=1KB ls -sgG
+| total 5120
+| 5120 -rw-r--r-- 1 123457 Nov 14  2023 g
+$ LS_BLOCK_SIZE=1Kx ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ LS_BLOCK_SIZE=1Ki ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ LS_BLOCK_SIZE=1KDx ls -sgG
+| total 5120
+| 5120 -rw-r--r-- 1 123457 Nov 14  2023 g
+$ LS_BLOCK_SIZE=1KiBx ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ LS_BLOCK_SIZE=3Mfoo ls -sgG
+| total 2
+| 2 -rw-r--r-- 1 40 Nov 14  2023 g
+$ LS_BLOCK_SIZE=Kx ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ LS_BLOCK_SIZE=KBx ls -sgG
+| total 5120
+| 5120 -rw-r--r-- 1 123457 Nov 14  2023 g
+$ LS_BLOCK_SIZE=16E ls -sgG
+| total 1
+| 1 -rw-r--r-- 1 1 Nov 14  2023 g
+$ LS_BLOCK_SIZE=20Z ls -sgG
+| total 1
+| 1 -rw-r--r-- 1 1 Nov 14  2023 g
+$ LS_BLOCK_SIZE=20Zx ls -sgG
+| total 1
+| 1 -rw-r--r-- 1 1 Nov 14  2023 g
+$ LS_BLOCK_SIZE=Z ls -sgG
+| total 1
+| 1 -rw-r--r-- 1 1 Nov 14  2023 g
+$ LS_BLOCK_SIZE=99999999999999999999 ls -sgG
+| total 1
+| 1 -rw-r--r-- 1 1 Nov 14  2023 g
+$ LS_BLOCK_SIZE=99999999999999999999x ls -sgG
+| total 1
+| 1 -rw-r--r-- 1 1 Nov 14  2023 g
+$ LS_BLOCK_SIZE=1.5 ls -sgG
+| total 5119488
+| 5119488 -rw-r--r-- 1 123456789 Nov 14  2023 g
+$ LS_BLOCK_SIZE=1e ls -sgG
+| total 5119488
+| 5119488 -rw-r--r-- 1 123456789 Nov 14  2023 g
+$ LS_BLOCK_SIZE=e ls -sgG
+| total 5119488
+| 5119488 -rw-r--r-- 1 123456789 Nov 14  2023 g
+$ LS_BLOCK_SIZE='10x ls -sgG
+| total 511949
+| 511949 -rw-r--r-- 1 12345679 Nov 14  2023 g
+$ LS_BLOCK_SIZE=0x10z ls -sgG
+| total 319968
+| 319968 -rw-r--r-- 1 7716050 Nov 14  2023 g
+$ LS_BLOCK_SIZE=010x ls -sgG
+| total 639936
+| 639936 -rw-r--r-- 1 15432099 Nov 14  2023 g
+$ LS_BLOCK_SIZE=foo ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ LS_BLOCK_SIZE=0 ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ LS_BLOCK_SIZE=0K ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ LS_BLOCK_SIZE=0x ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ LS_BLOCK_SIZE=-5 ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ LS_BLOCK_SIZE="" ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ BLOCK_SIZE=10x ls -sgG
+| total 511949
+| 511949 -rw-r--r-- 1 12345679 Nov 14  2023 g
+$ BLOCKSIZE=10x ls -sgG
+| total 511949
+| 511949 -rw-r--r-- 1 123456789 Nov 14  2023 g
+$ BLOCKSIZE=foo ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 123456789 Nov 14  2023 g
+$ LS_BLOCK_SIZE=10x ls -sgGk
+| total 5000
+| 5000 -rw-r--r-- 1 12345679 Nov 14  2023 g
+$ LS_BLOCK_SIZE=foo BLOCK_SIZE=10x ls -sgG
+| total 5000
+| 5000 -rw-r--r-- 1 120564 Nov 14  2023 g
+$ POSIXLY_CORRECT=1 LS_BLOCK_SIZE=foo ls -sgG
+| total 9999
+| 9999 -rw-r--r-- 1 241127 Nov 14  2023 g
+$ POSIXLY_CORRECT=1 LS_BLOCK_SIZE=10x ls -sgG
+| total 511949
+| 511949 -rw-r--r-- 1 12345679 Nov 14  2023 g
+$ ls --block-size=10x -s
+! ls: invalid suffix in --block-size argument '10x'
+exit 2
+$ ls --block-size=20Zx -s
+! ls: invalid suffix in --block-size argument '20Zx'
+exit 2
+$ ls --block-size=1Ki -s
+! ls: invalid suffix in --block-size argument '1Ki'
+exit 2
+$ ls --block-size=20Z -s
+! ls: --block-size argument '20Z' too large
+exit 2
+== slashes after a directory
+@ slashes
+$ ls -R dir/
+| dir/:
+| shut
+| sub
+| up
+| x
+|
+| dir/sub:
+| f
+| t
+|
+| dir/sub/t:
+! ls: cannot open directory 'dir/shut': Permission denied
+exit 1
+$ ls -R dir//
+| dir//:
+| shut
+| sub
+| up
+| x
+|
+| dir/sub:
+| f
+| t
+|
+| dir/sub/t:
+! ls: cannot open directory 'dir/shut': Permission denied
+exit 1
+$ ls -R dir///
+| dir///:
+| shut
+| sub
+| up
+| x
+|
+| dir/sub:
+| f
+| t
+|
+| dir/sub/t:
+! ls: cannot open directory 'dir/shut': Permission denied
+exit 1
+$ ls -RF dir//
+| dir//:
+| shut/
+| sub/
+| up@
+| x
+|
+| dir/sub:
+| f
+| t/
+|
+| dir/sub/t:
+! ls: cannot access 'dir//x': No such file or directory
+! ls: cannot open directory 'dir/shut': Permission denied
+exit 1
+$ ls -RD dir//
+|   dir//:
+|   total 8
+|   d--------- 2 ann ann 4096 Nov 14  2023 shut
+|   drwxr-xr-x 3 ann ann 4096 Nov 14  2023 sub
+|   lrwxrwxrwx 1 ann ann   10 Nov 14  2023 up -> ../dir/sub
+|   -????????? ? ?   ?      ?            ? x
+|
+|   dir/sub:
+|   total 8
+|   -rw-r--r-- 1 ann ann    1 Nov 14  2023 f
+|   drwxr-xr-x 2 ann ann 4096 Nov 14  2023 t
+|
+|   dir/sub/t:
+|   total 0
+| //DIRED// 60 64 106 109 151 153 209 210 274 275 317 318
+| //SUBDIRED// 2 7 214 221 322 331
+| //DIRED-OPTIONS// --quoting-style=literal
+! ls: cannot access 'dir//x': No such file or directory
+! ls: cannot open directory 'dir/shut': Permission denied
+exit 1
+$ ls -R --hyperlink dir//
+| \x1b]8;;file://HOST/DIR/dir\x07dir//\x1b]8;;\x07:
+| \x1b]8;;file://HOST/DIR/dir/shut\x07shut\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/dir/sub\x07sub\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/dir/sub\x07up\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/dir/x\x07x\x1b]8;;\x07
+|
+| \x1b]8;;file://HOST/DIR/dir/sub\x07dir/sub\x1b]8;;\x07:
+| \x1b]8;;file://HOST/DIR/dir/sub/f\x07f\x1b]8;;\x07
+| \x1b]8;;file://HOST/DIR/dir/sub/t\x07t\x1b]8;;\x07
+|
+| \x1b]8;;file://HOST/DIR/dir/sub/t\x07dir/sub/t\x1b]8;;\x07:
+! ls: cannot access 'dir//x': No such file or directory
+! ls: cannot open directory 'dir/shut': Permission denied
+exit 1
+$ ls -Ri dir//sub//
+| dir//sub//:
+| 105 f
+| 104 t
+|
+| dir//sub/t:
+$ ls -R l//
+| l//:
+| shut
+| sub
+| up
+| x
+|
+| l/sub:
+| f
+| t
+|
+| l/sub/t:
+! ls: cannot open directory 'l/shut': Permission denied
+exit 1
+$ ls -R .//dir//
+| .//dir//:
+| shut
+| sub
+| up
+| x
+|
+| .//dir/sub:
+| f
+| t
+|
+| .//dir/sub/t:
+! ls: cannot open directory './/dir/shut': Permission denied
+exit 1
+$ ls -l dir//
+| total 8
+| d--------- 2 ann ann 4096 Nov 14  2023 shut
+| drwxr-xr-x 3 ann ann 4096 Nov 14  2023 sub
+| lrwxrwxrwx 1 ann ann   10 Nov 14  2023 up -> ../dir/sub
+| -????????? ? ?   ?      ?            ? x
+! ls: cannot access 'dir//x': No such file or directory
+exit 1
+$ ls -RL dir//
+| dir//:
+| shut
+| sub
+| up
+| x
+|
+| dir/sub:
+| f
+| t
+|
+| dir/sub/t:
+|
+| dir/up:
+| f
+| t
+|
+| dir/up/t:
+! ls: cannot open directory 'dir/shut': Permission denied
+exit 1
+$ ls -F dir//
+| shut/
+| sub/
+| up@
+| x
+! ls: cannot access 'dir//x': No such file or directory
+exit 1
+$ ls -F dir
+| shut/
+| sub/
+| up@
+| x
+! ls: cannot access 'dir/x': No such file or directory
+exit 1
+$ ls -d dir// l//
+| dir//
+| l//
+$ ls dir// dir//sub//
+| dir//:
+| shut
+| sub
+| up
+| x
+|
+| dir//sub//:
+| f
+| t
+$ ls dir//nope// dir//sub/f//
+! ls: cannot access 'dir//nope//': No such file or directory
+! ls: cannot access 'dir//sub/f//': Not a directory
+exit 2
+$ ls -R dir//shut//
+! ls: cannot open directory 'dir//shut//': Permission denied
+exit 2
