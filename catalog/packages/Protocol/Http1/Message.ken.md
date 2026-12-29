@@ -194,6 +194,14 @@ pub fn refusal_status (why : Refusal) : ReplyStatus =
 pub fn reply_fields_ok (fs : List Field) : Prop =
   (pf : IsTrue (fields_ok fs)) × IsTrue (no_transfer fs)
 
+-- The field of a reply whose body is JSON: `Content-Type: application/json`.
+-- Its octets are written out, because a proof over a text derives them anew
+-- each time it reads them.
+
+pub const json_fields : List Field = Cons Field (MkField json_name json_type) (Nil Field)
+
+pub theorem json_fields_ok : reply_fields_ok json_fields = (Proved, Proved)
+
 pub fn status_reply
       (s : ReplyStatus) (fs : List Field) (ok : reply_fields_ok fs) (body : List Octet)
     : List Octet =
@@ -1062,6 +1070,40 @@ const transfer_encoding : List Octet =
   (Cons Octet (MkOctet False True True True False True True False)
   (Cons Octet (MkOctet True True True False False True True False)
   (Nil Octet)))))))))))))))))
+
+const json_name : List Octet =
+  Cons Octet (MkOctet True True False False False False True False)
+  (Cons Octet (MkOctet True True True True False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet False False True False True True True False)
+  (Cons Octet (MkOctet True False True False False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet False False True False True True True False)
+  (Cons Octet (MkOctet True False True True False True False False)
+  (Cons Octet (MkOctet False False True False True False True False)
+  (Cons Octet (MkOctet True False False True True True True False)
+  (Cons Octet (MkOctet False False False False True True True False)
+  (Cons Octet (MkOctet True False True False False True True False)
+  (Nil Octet))))))))))))
+
+const json_type : List Octet =
+  Cons Octet (MkOctet True False False False False True True False)
+  (Cons Octet (MkOctet False False False False True True True False)
+  (Cons Octet (MkOctet False False False False True True True False)
+  (Cons Octet (MkOctet False False True True False True True False)
+  (Cons Octet (MkOctet True False False True False True True False)
+  (Cons Octet (MkOctet True True False False False True True False)
+  (Cons Octet (MkOctet True False False False False True True False)
+  (Cons Octet (MkOctet False False True False True True True False)
+  (Cons Octet (MkOctet True False False True False True True False)
+  (Cons Octet (MkOctet True True True True False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Cons Octet (MkOctet True True True True False True False False)
+  (Cons Octet (MkOctet False True False True False True True False)
+  (Cons Octet (MkOctet True True False False True True True False)
+  (Cons Octet (MkOctet True True True True False True True False)
+  (Cons Octet (MkOctet False True True True False True True False)
+  (Nil Octet))))))))))))))))
 
 const content_length_title : List Octet =
   Cons Octet (MkOctet True True False False False False True False)
@@ -4755,6 +4797,9 @@ code. `refusal_status` gives the reply for each refusal. The package proves
 the status and the empty reason. The caller proves its field list once with
 `reply_fields_ok`, usually `(Proved, Proved)` for a closed list, and reuses
 that proof for every status and body.
+
+A reply with a JSON body takes `json_fields` and `json_fields_ok`: the field
+`Content-Type: application/json` and its proof.
 
 ## 4. Laws & proofs
 
