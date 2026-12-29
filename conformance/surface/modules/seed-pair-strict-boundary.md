@@ -119,9 +119,10 @@ to execute and remain evidence for the unchanged kernel behavior.
   `ReadProgress`, `WriteProgress`, `ResourceOpenMode`, `MappingProt`,
   `ChildExit`, `ReadResult`, `FileMetadata`, `FileKind`, `DirEntry`,
   `FileOperation`, `FileTime`, `StateOp`, `ConsoleOp`, `DirectoryProgress`,
-  and `SocketAddress` representation families, including the appended
-  `FileOperation.OpSetTimes` case and the complete qualified
-  `FileTime.Unchanged`, `FileTime.Now`, and `FileTime.At` family, plus
+  and `SocketAddress` representation families, including
+  `FileOperation.OpSetTimes` followed by the appended
+  `FileOperation.OpChangeOwner` case, the complete qualified
+  `FileTime.Unchanged`, `FileTime.Now`, and `FileTime.At` family, and
   `MonotonicInstant.MkMonotonicInstant`, `Deadline.MkDeadline`,
   `SystemNames.MkSystemNames`, `SystemProcessors.MkSystemProcessors`,
   `ProcessIdentity.MkProcessIdentity`, `UserAccount.MkUserAccount`, and

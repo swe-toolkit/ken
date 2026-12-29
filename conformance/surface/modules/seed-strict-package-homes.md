@@ -9,10 +9,10 @@ These cases are authored but unexecuted. No Ken check or official
 conformance-runner result is claimed. No CI, publication, landing, or trust
 measurement is claimed.
 
-The Increment 3a census in §30 §4 is 96 home rows: 81 at its base, less
-17 retired `FileOperation` rows, plus 32 new H names. This seed also pins the
+The Increment 3a census in §30 §4 is 98 home rows: 81 at its base, less
+17 retired `FileOperation` rows, plus 34 new H names. This seed also pins the
 three FS link-operation homes and the two timestamp setter homes. With those
-rows the census is 101 home rows, with 37 added H names: 29 ordinary-home
+rows the census is 103 home rows, with 39 added H names: 31 ordinary-home
 names in the import case below and eight `Data.Numeric.FixedWidth` names in
 the range case.
 
@@ -453,7 +453,7 @@ the range case.
   identity and complete constructor family are fixed by the spec
 - spec: `30-taxonomy §4`; `33 §3.3`; `38 §1.12`
 - given: before loading catalog source, snapshot the pre-source `GlobalId` of
-  `FileOperation` and each of its fourteen constructor identities. In a
+  `FileOperation` and each of its fifteen constructor identities. In a
   fresh Strict-roots client with no `Capability.System.Error` import, use the
   exact type and complete qualified family:
 
@@ -473,11 +473,12 @@ the range case.
       FileOperation.OpReadLink ↦ True;
       FileOperation.OpCreateSymbolicLink ↦ False;
       FileOperation.OpCreateHardLink ↦ False;
-      FileOperation.OpSetTimes ↦ False
+      FileOperation.OpSetTimes ↦ False;
+      FileOperation.OpChangeOwner ↦ False
     }
   ```
 
-  For each of the fourteen constructors `C`, make a separate pair of
+  For each of the fifteen constructors `C`, make a separate pair of
   Strict clients with no imports. The positive expression is
   `const operation : FileOperation = FileOperation.C`; its paired negative
   changes only the right-hand side to bare `C`.
@@ -498,14 +499,15 @@ the range case.
   further import pair. The accepted client uses `FileOperation` without
   importing it. Its paired client adds only
   `import Capability.System.Error (FileOperation, OpReadFile)`.
-- measured: resolution of the type and fourteen constructor paths
+- measured: resolution of the type and fifteen constructor paths
   against the pre-source snapshots; acceptance or refusal of each paired
   source client; and the public export set of `Capability.System.Error` for
   this family.
 - claimed: `FileOperation` is an always-present scoped floor family, not a
-  package home. The thirteen prior path-operation cases retain their IDs.
+  package home. The fourteen prior path-operation cases retain their IDs.
   `OpCreateSymbolicLink` and `OpCreateHardLink` follow `OpReadLink` in that
-  order, and `OpSetTimes` follows `OpCreateHardLink`. No bare case is reserved
+  order; `OpSetTimes` follows `OpCreateHardLink`, and `OpChangeOwner` follows
+  `OpSetTimes`. No bare case is reserved
   or resolved to that family.
   All six retired qualified handle cases are unbound, with no stable symbol
   or runtime ID. `Capability.System.Error` no longer exports or homes the
@@ -515,8 +517,8 @@ the range case.
   could mimic the scoped-name or retired-home refusal; each positive keeps the
   source body fixed and changes only the constructor or import under test.
 - expect (AC-1; authored, unexecuted): the no-import exhaustive match over
-  all fourteen cases accepts and every measured ID equals its pre-source
-  snapshot. All fourteen qualified `FileOperation.C` clients accept; their bare
+  all fifteen cases accepts and every measured ID equals its pre-source
+  snapshot. All fifteen qualified `FileOperation.C` clients accept; their bare
   `C` pairs refuse with
   `UnboundName` naming `C`. Each retired `FileOperation.C` construct refuses
   with `UnboundName { name: "FileOperation.C" }`; changing only `C` to
@@ -525,7 +527,7 @@ the range case.
   refuses at import resolution; its no-import control accepts. No prior
   path-operation constructor ID, parent, or native artifact leaf changes,
   and retired leaves have no stable symbol or runtime ID.
-- controls: the complete fourteen-case match and each qualified-constructor client
+- controls: the complete fifteen-case match and each qualified-constructor client
   are positive controls for their paired bare-name refusals. Each
   `OpChangeMode` client controls its retired-case refusal. The local-name
   declaration controls the replacement refusal. The no-import client is the
@@ -766,6 +768,8 @@ the range case.
   | `create_hard_link` | `Capability.Filesystem.Authority` |
   | `set_times` | `Capability.Filesystem.Authority` |
   | `set_entry_times` | `Capability.Filesystem.Authority` |
+  | `change_owner` | `Capability.Filesystem.Authority` |
+  | `change_entry_owner` | `Capability.Filesystem.Authority` |
   | `remove_directory` | `Capability.Filesystem.Authority` |
   | `remove_file` | `Capability.Filesystem.Authority` |
   | `rename_file` | `Capability.Filesystem.Authority` |
