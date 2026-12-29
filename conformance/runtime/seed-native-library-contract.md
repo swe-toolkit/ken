@@ -2,22 +2,24 @@
 
 Format: `../README.md`.
 Spec: Chapter 49 §§1–7.4 and Chapter 47 §1 at exact tip
-`d236bebab47b4cf64d944f18cf6d7008f69a6ddb`.
+`52a2bb8ce7fe3db3b50908a4362a5ab073c38816`.
 Original Chapter 49 seed: Spec child `4e11de0e8dbb43e03daeba75d1a84953795efcef`;
 fixity amendment at `8d3a0e1e05892bb0b67d81879c7a72e72c8c8181`.
 Architect rulings: `evt_5c692qvnre7wb`, `evt_6tv2n9r6bnjnm`,
-`evt_34w5wz2d3cph6`, and `evt_7ed7pfhr1dwc9`.
+`evt_34w5wz2d3cph6`, `evt_7ed7pfhr1dwc9`, and `evt_2v992m3g4ewy`.
 
-Scope: §49 AC-1, the companion-pin, saved-export, archive-digest, and trust
-refusals from §7.2, AC-3's trust lanes, and fixity and version cases below.
-The v5 transition and second-table `Float → Int`, applied-pair, and
-function-field rows are covered by `seed-native-library-data-values.md` and
+Scope: §49 AC-1, the companion-pin, saved-export, archive-digest, trust, and
+new declaration-table refusals from §7.2, AC-3's trust lanes, and fixity and
+version cases below. The v6 transition and second-table `Float → Int`,
+applied-pair, and function-field rows are covered by
+`seed-native-library-data-values.md` and
 `seed-native-library-generic-and-higher-order-exports.md`. These are Stage 2
 observations required by the Stage 1 contract. The companion is
-`KenNativeLibraryCompanion` version 5 with library profile
-`ken-library-static-v1`; name scheme 2 and saved-export format v0 remain
-unchanged. These cases do not make §48 profile 1's executable native status
-`available`.
+`KenNativeLibraryCompanion` version 6 with library profile
+`ken-library-static-v1`; its declaration table has an `effects` entry for
+each export and reached declaration. Name scheme 2 and saved-export format
+v0 remain unchanged. These cases do not make §48 profile 1's executable
+native status `available`.
 
 ## Original evidence boundary
 
@@ -33,9 +35,10 @@ landing is claimed.
 
 - spec: §49 §§3, 4, 6, 7.1.
 - promise class: durable invariant.
-- given: L provides a valid version-5 companion using
-  `ken-library-static-v1`, its listed saved-export files, and a Linux static
-  archive for the same bound target ABI, exporting
+- given: L provides a valid version-6 companion using
+  `ken-library-static-v1`, its complete declaration table, the listed
+  saved-export files, and a Linux static archive for the same bound target
+  ABI, exporting
   `f : Int → Int` with meaning `f(x) = x + 1`. C is defined to return the
   result of calling the separately linked export `f` with its input
   (`C(x) = f(x)`); it does not compute `x + 1` locally. C's build request
@@ -70,7 +73,9 @@ landing is claimed.
 Each refusal starts from a fresh fixture whose other §6 checks are valid.
 Expect refusal before linking in the class and step specified by §49 §7.2.
 The Float shape refusal is in `seed-native-library-data-values.md`. Do not pin
-an implementation-specific diagnostic code, message, or span.
+an implementation-specific diagnostic code, message, or span. Unless a case
+changes them, v6 fixtures have a complete, valid declaration table; each
+mutation recomputes the companion hash and request pin.
 
 ### runtime/native-library/companion-pin-mismatch-refused
 
@@ -132,13 +137,106 @@ an implementation-specific diagnostic code, message, or span.
 - evidence: specified by §49; Stage 2 behavior is not executed on this
   base.
 
+## Version-6 declaration-table refusals
+
+### runtime/native-library/declaration-table-canonical-symbol-order
+
+- spec: §49 §§2.2, 6.
+- promise class: normative compatibility vector.
+- given: start from a valid v6 fixture with two `effects` entries whose
+  canonical saved-symbol byte order differs from their displayed-name order.
+  Compute the independent companion hash and pin for canonical order. For
+  the refusal, exchange only the two entries, recompute the hash and pin,
+  and keep both contents and all other fields unchanged.
+- expect: the canonical table is accepted. The exchanged table is refused
+  at step 1 as an invalid companion/profile.
+- why: declaration entries sort by canonical symbol bytes, then kind, not
+  by printed names.
+
+### runtime/native-library/declaration-entry-invalid-encoding-refused
+
+- spec: §49 §§2.2, 6.
+- promise class: durable invariant.
+- given: from one valid v6 fixture, make fresh variants with: an unknown
+  declaration kind; one trailing octet in an otherwise valid `effects`
+  content; a non-ascending list made by reversing two distinct valid effect
+  labels; and a charged-position bit other than `u64be(0)` or `u64be(1)`.
+  Recompute each companion hash and request pin; keep all other fields valid.
+- expect: the unmodified fixture is accepted. Each variant is refused at
+  step 1 as an invalid companion/profile.
+- why: the declaration-table entry kind and content have a closed,
+  canonical encoding; a matching pin does not make malformed content valid.
+
+### runtime/native-library/declaration-table-exact-population-required
+
+- spec: §49 §§2.3, 6, 7.2.
+- promise class: durable invariant.
+- given: start from a valid v6 companion with a public export `inc`, a
+  private type definition `Hidden = Int → Int` reached from a second-table
+  export's checked type, and a private `Unused` helper in a saved-export
+  closure but outside every export's declared-type reach. Make three fresh
+  variants: omit `inc`'s `effects` entry; omit `Hidden`'s entry; or add an
+  entry for `Unused`. Recompute the hash and request pin for each variant.
+- expect: the unmodified fixture is accepted. Both omissions are refused
+  at step 4 as a missing declaration entry; the extra entry is refused at
+  step 4 as an extra declaration entry.
+- why: the required population starts at both export tables' declared
+  types, includes private reached declarations, and excludes unrelated ones.
+
+### runtime/native-library/declaration-own-row-covers-body-effects
+
+- spec: §49 §§2.2, 6, 7.2.
+- promise class: durable invariant.
+- given: use the `hello` fixture, where a private helper's body reaches
+  `Console`. Start with its valid v6 `effects` entry and matching pin. For
+  the refusal, remove only `Console` from `hello`'s stated own row and
+  recompute the companion hash and pin. Also test a `wide` fixture whose
+  stated row is a strict superset of its reached effects.
+- expect: the unmodified `hello` fixture and the `wide` control are
+  accepted. The `hello` variant without `Console` is refused at step 4,
+  naming the export and effect as reached but unstated.
+- why: the row must cover the body walk, but an over-approximation is valid.
+
+### runtime/native-library/declaration-charged-position-lower-bound
+
+- spec: §49 §§2.2, 6, 7.2.
+- promise class: durable invariant.
+- given: L defines `H (a : Type) (x : a) : Type` with constructor
+  `MkH : a → H a x`, and exports a function whose checked type reaches
+  `H Int 0`. In the v6 declaration table, the `H` entry has a
+  two-position charged-position list. Compare the valid `[true, false]`
+  vector and the `u64be(0)` all-charged encoding with a fresh fixture whose
+  vector is `[false, false]`. Keep every other field valid and recompute the
+  changed fixture's hash and request pin.
+- expect: both positive controls pass step 4. The all-false vector is
+  refused at step 4 because the first position is used in the checked
+  constructor field type `a`.
+- why: forwarding `x` in the constructor result is not the witness; the
+  checked field type isolates the required charge on `a`. The parameter-only
+  `F` from §3 has no such field-type or result-index use.
+
+### runtime/native-library/declaration-charged-position-arity-refused
+
+- spec: §49 §§2.2, 6.
+- promise class: durable invariant.
+- given: start from a valid v6 fixture reaching the two-parameter `H` and
+  a non-family export `inc`. In separate variants, give `H` a well-formed
+  position list of length one instead of two, and give `inc` a well-formed
+  position list instead of `u64be(0)`. Recompute each companion hash and
+  request pin; keep all other fields valid.
+- expect: the unmodified fixture is accepted. Both variants are refused at
+  step 4: the family position list has the wrong length, and the non-family
+  declaration states positions.
+- why: the encoding parses at step 1; step 4 checks family arity and
+  requires non-families to state no positions.
+
 ## AC-3: trust report keeps evidence lanes separate
 
 ### runtime/native-library/trust-report-separates-lanes
 
 - spec: §49 §§6, 7.3.
 - promise class: durable invariant.
-- given: C consumes the valid version-5 companion/archive pair from the
+- given: C consumes the valid version-6 companion/archive pair from the
   AC-1 fixture and emits its trust report.
 - expect: the report distinguishes:
   - checked package facts: C's consumer-re-admitted saved closure and its
@@ -157,9 +255,9 @@ an implementation-specific diagnostic code, message, or span.
 - evidence: specified by §49; Stage 2 behavior is not executed on this
   base.
 
-## Fixity in version-5 companions
+## Fixity in version-6 companions
 
-The companion version is 5 and the library profile is
+The companion version is 6 and the library profile is
 `ken-library-static-v1`. The native-name scheme is 2 and the saved-export
 format remains v0. These cases are contract expectations, not reports of
 conformance execution.
@@ -212,7 +310,7 @@ conformance execution.
   independent pin match; keep the other old-version fields valid.
 - expect: refuse at step 1 as an invalid companion/profile. Do not infer a
   default fixity or fall back to version 0.
-- why: version 0 has no export fixity slot and is not accepted by version 5.
+- why: version 0 has no export fixity slot and is not accepted by version 6.
 
 ### runtime/native-library/version-zero-companion-with-fixity-refused
 
@@ -229,18 +327,18 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2, 2.2, 6.
-- given: supply a version-5 companion with one export entry missing its
+- given: supply a version-6 companion with one export entry missing its
   required fixity. Recompute its envelope hash and request pin for the
   supplied fields; keep all other fields valid.
 - expect: refuse at step 1 as an invalid required field.
-- why: every version-5 export entry carries a fixity, including entries whose
+- why: every version-6 export entry carries a fixity, including entries whose
   source declaration uses the default.
 
 ### runtime/native-library/fixity-precedence-out-of-range-refused
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: supply a version-5 companion with a numeric precedence of 10 in one
+- given: supply a version-6 companion with a numeric precedence of 10 in one
   export's fixity field. Recompute the companion hash and matching request
   pin; keep other fields valid.
 - expect: refuse at step 1 as an invalid field.
@@ -250,7 +348,7 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: supply a version-5 companion whose export fixity word is `infixx`.
+- given: supply a version-6 companion whose export fixity word is `infixx`.
   Recompute the companion hash and matching request pin; keep other fields
   valid.
 - expect: refuse at step 1 as an invalid field.
@@ -260,7 +358,7 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: start from an accepted version-5 companion and its matching pin.
+- given: start from an accepted version-6 companion and its matching pin.
   Change one valid export fixity, recompute the companion hash, but retain
   the old request pin. Keep the archive and saved exports unchanged.
 - expect: refuse at step 2 as a companion mismatch.
@@ -271,7 +369,7 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6; §33 §6.
-- given: start from an accepted version-5 fixture with a library operator.
+- given: start from an accepted version-6 fixture with a library operator.
   Change its valid companion fixity, recompute the companion hash, and supply
   a matching new request pin. Keep the archive, saved exports, profile, and
   native name unchanged. Use a consumer expression whose result differs
@@ -293,5 +391,8 @@ grounded in ruling `evt_6tv2n9r6bnjnm` and exact text
 grounded in ruling `evt_34w5wz2d3cph6` and text
 `07905719c872c5770be5e39e0c7ea685baa2c1ab`. The applied-pair refinement is
 first-party, from ruling `evt_7ed7pfhr1dwc9` and exact text
-`9498fcf143a2f5134b51ab06efc2962692301097`. No external references,
-`local/refs`, or copyleft material were consulted.
+`9498fcf143a2f5134b51ab06efc2962692301097`. The v6 declaration-table
+addition is grounded in exact spec tip
+`52a2bb8ce7fe3db3b50908a4362a5ab073c38816` and ruling
+`evt_2v992m3g4ewy`. No external references, `local/refs`, or copyleft
+material were consulted.

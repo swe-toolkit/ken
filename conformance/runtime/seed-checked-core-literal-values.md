@@ -3,7 +3,8 @@
 Format: `../README.md`.
 Spec: Chapter 46 §§1.3, 3.1, 3.2, and 7 at exact tip
 `183663abd9b91e0666a283293b59893bb3b4061a`.
-The companion consumer uses Chapter 49 §§2, 3, and 6 at the same tip.
+The companion consumer uses Chapter 49 §§2, 3, and 6 at exact tip
+`52a2bb8ce7fe3db3b50908a4362a5ab073c38816`.
 
 These are contract expectations. CV ran no tests or official conformance
 runner for this seed; no CI, publication, or landing is claimed.
@@ -41,8 +42,9 @@ runner for this seed; no CI, publication, or landing is claimed.
 
 - promise class: normative compatibility vector.
 - spec: §46 §§3.1, 3.2; §49 §§2, 3, 6.
-- given: construct two well-formed version-4 library companions with the
-  same provider package identity and export symbol. Their checked packages
+- given: construct two well-formed version-6 library companions with the
+  same provider package identity and export symbol. Each has complete valid
+  `effects` entries for its exported declarations. Their checked packages
   differ only in the value of the `String` constant, `"one"` or `"three"`,
   and contain no records or classes. Independently derive each package's
   canonical semantic preimage and `core_semantic_hash`, then derive each

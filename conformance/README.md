@@ -471,19 +471,20 @@ claim with no conformance case is a claim no one can rely on
 - `runtime/seed-checked-core-literal-values.md` — Chapter 46 literal payload
   values in `core_semantic_hash`, module and native-name propagation, term
   controls, and earlier-v0 inspection.
-- `runtime/seed-native-library-contract.md` — Chapter 49's separate-object
-  import, pinned refusals, trust lanes, and operator fixity under companion v5.
-- `runtime/seed-native-library-data-values.md` — Chapter 49's companion v5:
+- `runtime/seed-native-library-contract.md` — Chapter 49's companion v6:
+  separate-object import, pinned refusals, trust lanes, fixity, and effect-row
+  and charged-position declaration-table checks.
+- `runtime/seed-native-library-data-values.md` — Chapter 49's companion v6:
   data-value and erasure cases, second-table Float, function-field and
   applied-pair exports, stable constructor identity, canonical inputs, and
-  version refusal.
+  refusal of companion versions 0 through 5.
 - `runtime/seed-native-library-generic-and-higher-order-exports.md` — Chapter
   49's consumer-compiled generic/higher-order exports, second-table ordering,
   name reach, producer refusals, and trust-report distinction.
 - `runtime/seed-native-library-records-and-type-names.md` — Chapter 46's
   checked field-name metadata and Chapter 49's declared-type name reach,
-  private-record projection, class exclusion, field-table validation, and
-  field-bound native names.
+  private-record projection, class exclusion, effect-row type inclusion and
+  preservation, field-table validation, and field-bound native names.
 - `runtime/evaluation/seed-j-endpoint-comparison.md` — `J` with stuck
   primitive and match endpoints: matching and differing operands, branches,
   and captures under a dependent motive, plus a regular-motive control
