@@ -17,7 +17,7 @@
 //! MEASURED, in each row that calls `assert_same`: the program first gives its
 //! stated output under `ken run`; the native program then gives the same stdout,
 //! stderr and exit status for no, one and two operands, with standard output
-//! normal and full. Three of these programs are also compared by their ordered
+//! normal and full. Four of these programs are also compared by their ordered
 //! effects. CLAIMED: of a choice, exactly the chosen arm is performed, once; the
 //! other opens nothing; and a resource is released before the program goes on.
 //! THE GAP: the resource is a buffer and the step a write to the console; one
@@ -31,7 +31,10 @@
 
 use std::process::{Command, Output, Stdio};
 
-use ken_runtime::HostOpV1::{self, BufferAllocate, ConsoleWrite, ResourceRelease};
+use ken_runtime::HostOpV1::{
+    self, BufferAllocate, ConsoleWrite, ProcessPlanOpen, ProcessPlanPush, ProcessSpawn,
+    ProcessTakePipe, ProcessWait, ResourceRelease, ResourceStreamRead,
+};
 
 const KEN: &str = env!("CARGO_BIN_EXE_ken");
 const PROFILE: &str = include_str!("fixtures/rt_native_result_join_phase/profile.json");
@@ -372,13 +375,18 @@ fn a_choice_after_a_stored_step_stays_data() {
 fn assert_effects(name: &str, source: &str, operands: &[&str], expected: &[HostOpV1]) {
     let folder = tempfile::tempdir().unwrap();
     let roots = [std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
+    // As in `PROFILE`: the starter has no room for the run of a child process.
+    let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
+    profile.invocation.nodes = 65536;
+    profile.invocation.words = 262144;
+    profile.invocation.data_bytes = 1048576;
     let built = ken_cli::build_native_program_with_roots(
         source,
         ken_cli::SourceFormat::Ken,
         &roots,
         name,
         folder.path(),
-        ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+        profile,
     )
     .unwrap();
     let native = ken_runtime::run_bound_process_effect_observation(
@@ -412,6 +420,7 @@ fn assert_effects(name: &str, source: &str, operands: &[&str], expected: &[HostO
     assert_eq!(operations, expected);
     assert_eq!(native.effect_trace, interpreted.effect_trace);
     assert_eq!(native.exit_status, interpreted.exit_status);
+    assert_eq!(native.terminal_error, None);
 }
 
 /// The buffer of the chosen arm is released before the program goes on, and the
@@ -602,18 +611,41 @@ fn last (args : List Bytes) : Bytes =
 
     /// A child's pipe is read, then closed, in one arm beside a buffer. The program
     /// chooses by the length of its working directory; the second one turns the
-    /// limit so that the arm with the buffer runs.
+    /// limit so that the arm with the buffer runs. Both end alike, so what tells the
+    /// arms apart is their ordered effects.
     #[test]
     fn a_pipe_closed_beside_a_buffer() {
         let limit = "leq_int source (0 : Int)";
         assert_eq!(PIPE_CLOSE.matches(limit).count(), 1);
         let with_the_buffer = PIPE_CLOSE.replace(limit, "leq_int source (100000 : Int)");
-        for source in [PIPE_CLOSE, &with_the_buffer] {
+        let mut read = vec![BufferAllocate, ProcessPlanOpen];
+        read.extend([ProcessPlanPush; 7]);
+        read.extend([
+            ProcessSpawn,
+            ResourceRelease,
+            ProcessTakePipe,
+            ResourceStreamRead,
+        ]);
+        // Then the child and the outer buffer are released, and before them the pipe if
+        // it is still open.
+        let closed = vec![
+            ResourceRelease,
+            ProcessWait,
+            ResourceRelease,
+            ResourceRelease,
+        ];
+        let mut buffered = vec![BufferAllocate, ResourceRelease, ProcessWait];
+        buffered.extend([ResourceRelease; 3]);
+        for (name, source, chosen) in [
+            ("rt-beside-pipe", PIPE_CLOSE, closed),
+            ("rt-beside-pipe-buffer", &with_the_buffer, buffered),
+        ] {
             let built = Built::new(source);
             let interpreted = built.interpret(&[], false);
             assert_eq!(interpreted, (Some(0), String::new(), String::new()));
             let native = Command::new(built.executable());
             assert_eq!(built.run(native, &[], false), interpreted);
+            assert_effects(name, source, &[], &[read.clone(), chosen].concat());
         }
     }
 }
