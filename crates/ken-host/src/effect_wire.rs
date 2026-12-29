@@ -382,6 +382,18 @@ fn put_request(
         CanonicalRequestV1::SystemNames => put_u8(out, 81),
         CanonicalRequestV1::SystemProcessors => put_u8(out, 82),
         CanonicalRequestV1::SystemIdentity => put_u8(out, 83),
+        CanonicalRequestV1::SystemUser { account } => {
+            put_u8(out, 88);
+            put_account_key(out, account)?;
+        }
+        CanonicalRequestV1::SystemGroup { account } => {
+            put_u8(out, 89);
+            put_account_key(out, account)?;
+        }
+        CanonicalRequestV1::SystemUserGroups { name } => {
+            put_u8(out, 90);
+            put_bytes(out, name)?;
+        }
         CanonicalRequestV1::FsOpenStandardStream { stream } => {
             put_u8(out, 84);
             put_u8(out, stream_tag(*stream));
@@ -610,9 +622,30 @@ fn put_reply(out: &mut Vec<u8>, reply: &CanonicalReplyV1) -> Result<(), EffectTr
             ] {
                 put_u64(out, u64::from(number));
             }
-            put_u64(out, u64::try_from(identity.groups.len()).map_err(|_| EffectTraceWireError)?);
-            for group in &identity.groups {
-                put_u64(out, u64::from(*group));
+            put_group_numbers(out, &identity.groups)?;
+        }
+        CanonicalReplyV1::UserAccount(account) => {
+            put_u8(out, 27);
+            put_u8(out, u8::from(account.is_some()));
+            if let Some(account) = account {
+                put_bytes(out, &account.name)?;
+                put_u64(out, account.user.into());
+                put_u64(out, account.group.into());
+            }
+        }
+        CanonicalReplyV1::GroupAccount(account) => {
+            put_u8(out, 28);
+            put_u8(out, u8::from(account.is_some()));
+            if let Some(account) = account {
+                put_bytes(out, &account.name)?;
+                put_u64(out, account.group.into());
+            }
+        }
+        CanonicalReplyV1::UserGroups(groups) => {
+            put_u8(out, 29);
+            put_u8(out, u8::from(groups.is_some()));
+            if let Some(groups) = groups {
+                put_group_numbers(out, groups)?;
             }
         }
         CanonicalReplyV1::WouldBlock => put_u8(out, 21),
@@ -1287,6 +1320,9 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         81 => CanonicalRequestV1::SystemNames,
         82 => CanonicalRequestV1::SystemProcessors,
         83 => CanonicalRequestV1::SystemIdentity,
+        88 => CanonicalRequestV1::SystemUser { account: get_account_key(cursor)? },
+        89 => CanonicalRequestV1::SystemGroup { account: get_account_key(cursor)? },
+        90 => CanonicalRequestV1::SystemUserGroups { name: cursor.bytes()? },
         84 => CanonicalRequestV1::FsOpenStandardStream {
             stream: get_stream(cursor)?,
         },
@@ -1360,6 +1396,52 @@ fn get_option<'a, T>(
     } else {
         Ok(None)
     }
+}
+
+/// An account is asked for by its number (0) or by its name (1).
+fn put_account_key(
+    out: &mut Vec<u8>,
+    account: &crate::AccountKeyV1,
+) -> Result<(), EffectTraceWireError> {
+    match account {
+        crate::AccountKeyV1::Number(number) => {
+            put_u8(out, 0);
+            put_u64(out, *number);
+        }
+        crate::AccountKeyV1::Name(name) => {
+            put_u8(out, 1);
+            put_bytes(out, name)?;
+        }
+    }
+    Ok(())
+}
+
+fn get_account_key(cursor: &mut Cursor<'_>) -> Result<crate::AccountKeyV1, EffectTraceWireError> {
+    Ok(match cursor.u8()? {
+        0 => crate::AccountKeyV1::Number(cursor.u64()?),
+        1 => crate::AccountKeyV1::Name(cursor.bytes()?),
+        _ => return Err(EffectTraceWireError),
+    })
+}
+
+fn get_account_number(cursor: &mut Cursor<'_>) -> Result<u32, EffectTraceWireError> {
+    u32::try_from(cursor.u64()?).map_err(|_| EffectTraceWireError)
+}
+
+fn put_group_numbers(out: &mut Vec<u8>, groups: &[u32]) -> Result<(), EffectTraceWireError> {
+    put_u64(out, u64::try_from(groups.len()).map_err(|_| EffectTraceWireError)?);
+    for group in groups {
+        put_u64(out, u64::from(*group));
+    }
+    Ok(())
+}
+
+fn get_group_numbers(cursor: &mut Cursor<'_>) -> Result<Vec<u32>, EffectTraceWireError> {
+    let count = usize::try_from(cursor.u64()?).map_err(|_| EffectTraceWireError)?;
+    if count > cursor.remaining() / 8 {
+        return Err(EffectTraceWireError);
+    }
+    (0..count).map(|_| get_account_number(cursor)).collect()
 }
 
 /// A given time is its signed seconds and then its nanoseconds, both big-endian as
@@ -1556,16 +1638,10 @@ fn get_reply(cursor: &mut Cursor<'_>) -> Result<CanonicalReplyV1, EffectTraceWir
             installed: cursor.u64()?,
         }),
         26 => {
-            let number = |cursor: &mut Cursor<'_>| {
-                u32::try_from(cursor.u64()?).map_err(|_| EffectTraceWireError)
-            };
+            let number = get_account_number;
             let (real_user, effective_user) = (number(cursor)?, number(cursor)?);
             let (real_group, effective_group) = (number(cursor)?, number(cursor)?);
-            let count = usize::try_from(cursor.u64()?).map_err(|_| EffectTraceWireError)?;
-            if count > cursor.remaining() / 8 {
-                return Err(EffectTraceWireError);
-            }
-            let groups = (0..count).map(|_| number(cursor)).collect::<Result<_, _>>()?;
+            let groups = get_group_numbers(cursor)?;
             CanonicalReplyV1::ProcessIdentity(crate::ProcessIdentityV1 {
                 real_user,
                 effective_user,
@@ -1574,6 +1650,20 @@ fn get_reply(cursor: &mut Cursor<'_>) -> Result<CanonicalReplyV1, EffectTraceWir
                 groups,
             })
         }
+        27 => CanonicalReplyV1::UserAccount(get_option(cursor, |cursor| {
+            Ok(crate::UserAccountV1 {
+                name: cursor.bytes()?,
+                user: get_account_number(cursor)?,
+                group: get_account_number(cursor)?,
+            })
+        })?),
+        28 => CanonicalReplyV1::GroupAccount(get_option(cursor, |cursor| {
+            Ok(crate::GroupAccountV1 {
+                name: cursor.bytes()?,
+                group: get_account_number(cursor)?,
+            })
+        })?),
+        29 => CanonicalReplyV1::UserGroups(get_option(cursor, get_group_numbers)?),
         20 => CanonicalReplyV1::Readiness(match cursor.u8()? {
             0 => crate::ReadinessOutcomeV1::Expired,
             1 => {
@@ -3322,6 +3412,79 @@ mod tests {
         wide[1 + 4] = 1;
         for bytes in [long, wide] {
             assert_eq!(get_reply(&mut Cursor { bytes: &bytes, position: 0 }), Err(EffectTraceWireError));
+        }
+    }
+
+    /// Promise class: normative compatibility vector. MEASURED: the three account
+    /// requests of spec 38 §1.17, by number and by name, and their answers, with
+    /// an account and without one, round-trip under appended tags; each cut short
+    /// by one octet, a third way of asking, a third kind of answer, a number
+    /// beyond 32 bits and a count beyond the payload fail closed. CLAIMED: an
+    /// observed look-up keeps what was asked and what was answered, and no account
+    /// is not an account with an empty name. THE GAP: no database is asked here.
+    #[test]
+    fn account_look_ups_round_trip_fail_closed() {
+        use crate::{AccountKeyV1, GroupAccountV1, UserAccountV1};
+        let get = |bytes: &[u8]| {
+            let mut cursor = Cursor { bytes, position: 0 };
+            let request = get_request(&mut cursor)?;
+            assert_eq!(cursor.remaining(), 0);
+            Ok::<_, EffectTraceWireError>(request)
+        };
+        let number = || AccountKeyV1::Number(258);
+        let name = || AccountKeyV1::Name(b"\xff\0".to_vec());
+        let by_number: &[u8] = &[0, 2, 1, 0, 0, 0, 0, 0, 0];
+        let octets: &[u8] = &[2, 0, 0, 0, 0, 0, 0, 0, 0xff, 0];
+        let by_name = [&[1][..], octets].concat();
+        for (request, tag, rest) in [
+            (CanonicalRequestV1::SystemUser { account: number() }, 88, by_number),
+            (CanonicalRequestV1::SystemUser { account: name() }, 88, &by_name[..]),
+            (CanonicalRequestV1::SystemGroup { account: number() }, 89, by_number),
+            (CanonicalRequestV1::SystemGroup { account: name() }, 89, &by_name[..]),
+            (CanonicalRequestV1::SystemUserGroups { name: b"\xff\0".to_vec() }, 90, octets),
+        ] {
+            let mut bytes = Vec::new();
+            put_request(&mut bytes, &request).unwrap();
+            assert_eq!(bytes, [&[tag][..], rest].concat());
+            assert_eq!(get(&bytes), Ok(request));
+            assert_eq!(get(&bytes[..bytes.len() - 1]), Err(EffectTraceWireError));
+        }
+        assert_eq!(get(&[88, 2, 0, 0, 0, 0, 0, 0, 0, 0]), Err(EffectTraceWireError));
+
+        let get = |bytes: &[u8]| {
+            let mut cursor = Cursor { bytes, position: 0 };
+            let reply = get_reply(&mut cursor)?;
+            assert_eq!(cursor.remaining(), 0);
+            Ok::<_, EffectTraceWireError>(reply)
+        };
+        let user = |name: &[u8]| UserAccountV1 { name: name.to_vec(), user: u32::MAX, group: 3 };
+        let group = |name: &[u8]| GroupAccountV1 { name: name.to_vec(), group: 3 };
+        for (tag, reply) in [
+            (27, CanonicalReplyV1::UserAccount(Some(user(b"\xff")))),
+            (27, CanonicalReplyV1::UserAccount(Some(user(b"")))),
+            (27, CanonicalReplyV1::UserAccount(None)),
+            (28, CanonicalReplyV1::GroupAccount(Some(group(b"\xff")))),
+            (28, CanonicalReplyV1::GroupAccount(None)),
+            (29, CanonicalReplyV1::UserGroups(Some(vec![9, u32::MAX, 9]))),
+            (29, CanonicalReplyV1::UserGroups(Some(Vec::new()))),
+            (29, CanonicalReplyV1::UserGroups(None)),
+        ] {
+            let mut bytes = Vec::new();
+            put_reply(&mut bytes, &reply).unwrap();
+            assert_eq!(bytes[0], tag);
+            assert_eq!(get(&bytes), Ok(reply));
+            assert_eq!(get(&bytes[..bytes.len() - 1]), Err(EffectTraceWireError));
+            bytes[1] = 2;
+            assert_eq!(get(&bytes), Err(EffectTraceWireError));
+        }
+        let mut wide = Vec::new();
+        put_reply(&mut wide, &CanonicalReplyV1::UserGroups(Some(vec![7]))).unwrap();
+        let mut long = wide.clone();
+        // The tag, whether there is a user, the count, the number.
+        long[2] = 2;
+        wide[2 + 8 + 4] = 1;
+        for bytes in [long, wide] {
+            assert_eq!(get(&bytes), Err(EffectTraceWireError));
         }
     }
 

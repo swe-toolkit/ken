@@ -208,7 +208,10 @@ fn normalize_outcome(
                 | CanonicalReplyV1::DatagramReceipt(_)
                 | CanonicalReplyV1::SystemNames(_)
                 | CanonicalReplyV1::SystemProcessors(_)
-                | CanonicalReplyV1::ProcessIdentity(_) => {
+                | CanonicalReplyV1::ProcessIdentity(_)
+                | CanonicalReplyV1::UserAccount(_)
+                | CanonicalReplyV1::GroupAccount(_)
+                | CanonicalReplyV1::UserGroups(_) => {
                     NormalizedReply::Other(reply.clone())
                 }
             })

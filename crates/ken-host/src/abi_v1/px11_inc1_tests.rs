@@ -37,6 +37,8 @@ fn px11_native_net_layout_matches_c_and_stream_offsets_pairwise() {
     record!(NetStreamOptionSetRequestV1; stream, option, enabled);
     record!(NetStreamOptionGetRequestV1; stream, option);
     record!(ResolveNameRequestV1; capability, name, port);
+    record!(AccountRequestV1; by_name, number, name);
+    record!(AccountNameRequestV1; name);
     record!(ReadinessRegisterRequestV1; set, member, member_kind, interest, mode, tag);
     record!(ReadinessDeregisterRequestV1; set, tag);
     record!(ReadinessWaitRequestV1; set, deadline, deadline_in_domain);
@@ -577,6 +579,92 @@ fn px11_native_resolver_request_and_reply_known_answers() {
     ]);
 }
 
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.17.
+/// Promise class: normative compatibility vector. MEASURED: the account requests
+/// by number and by name decode canonically; a flag beyond 1, a name beside a
+/// number and a number beside a name are refused; and the octets of each answer,
+/// with an account and without one. CLAIMED: requests and answers have the ruled
+/// native form, and no account differs from an account with an empty name. THE GAP:
+/// the CLI rows exercise the generated code that writes and reads these octets.
+#[test]
+fn native_account_requests_and_answers_known_answers() {
+    use crate::{AccountKeyV1, GroupAccountV1, UserAccountV1};
+    let slice = |name: &'static [u8]| SliceV1 { data: name.as_ptr(), len: name.len() };
+    let request = |by_name, number, name| AccountRequestV1 { by_name, number, name: slice(name) };
+    let ambient = |request| Ok((None, ResourceInputsV1::None, request));
+    for (wire, account) in [
+        (request(0, u64::MAX, b""), AccountKeyV1::Number(u64::MAX)),
+        (request(1, 0, b"a\0b"), AccountKeyV1::Name(b"a\0b".to_vec())),
+        (request(1, 0, b""), AccountKeyV1::Name(Vec::new())),
+    ] {
+        assert_eq!(
+            unsafe { decode(HostOpV1::SystemUser, &wire) },
+            ambient(CanonicalRequestV1::SystemUser { account: account.clone() })
+        );
+        assert_eq!(
+            unsafe { decode(HostOpV1::SystemGroup, &wire) },
+            ambient(CanonicalRequestV1::SystemGroup { account })
+        );
+    }
+    for malformed in [request(2, 0, b"a"), request(0, 5, b"a"), request(1, 5, b"a")] {
+        for operation in [HostOpV1::SystemUser, HostOpV1::SystemGroup] {
+            assert_eq!(unsafe { decode(operation, &malformed) }.err(), Some(-1));
+        }
+    }
+    let wire = AccountNameRequestV1 { name: slice(b"ann") };
+    assert_eq!(
+        unsafe { decode(HostOpV1::SystemUserGroups, &wire) },
+        ambient(CanonicalRequestV1::SystemUserGroups { name: b"ann".to_vec() })
+    );
+
+    let mut context = initialize_process_context(
+        RootPath::new(std::env::current_dir().unwrap()).unwrap(),
+        FsRootSpec::default(),
+        SymlinkPolicy::NoFollow,
+        AUTH_FULL,
+        47,
+        false,
+        crate::NetScopeV1::default(),
+        None,
+        &[],
+        establish_process_posture_v1(Ok(EffectiveUidSnapshotV1::scripted(1000)), true),
+        Some(EffectiveUidSnapshotV1::scripted(1000)),
+    )
+    .unwrap();
+    let words = |words: &[u64], name: &[u8]| {
+        let mut octets: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        octets.extend(name);
+        octets
+    };
+    let user = UserAccountV1 { name: b"\xffa".to_vec(), user: u32::MAX, group: 7 };
+    let nameless = GroupAccountV1 { name: Vec::new(), group: 7 };
+    for (answer, tag, octets) in [
+        (
+            CanonicalReplyV1::UserAccount(Some(user)),
+            20,
+            words(&[1, u32::MAX.into(), 7], b"\xffa"),
+        ),
+        (CanonicalReplyV1::UserAccount(None), 20, words(&[0], b"")),
+        (CanonicalReplyV1::GroupAccount(Some(nameless)), 21, words(&[1, 7], b"")),
+        (CanonicalReplyV1::GroupAccount(None), 21, words(&[0], b"")),
+        (CanonicalReplyV1::UserGroups(Some(vec![9, 8, 9])), 22, words(&[1, 9, 8, 9], b"")),
+        (CanonicalReplyV1::UserGroups(None), 22, words(&[0], b"")),
+    ] {
+        let mut reply = HostReplyV1 {
+            tag: 0,
+            detail: 0,
+            bytes: SliceV1 { data: std::ptr::null(), len: 0 },
+            resource_error: ResourceErrorReplyV1::default(),
+            effective_request: 0,
+            metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
+        };
+        set_reply(&mut reply, CanonicalOutcomeV1::Success(answer), &mut context);
+        assert_eq!((reply.tag, reply.detail), (tag, 0));
+        assert_eq!(unsafe { borrowed_slice(&reply.bytes) }.unwrap(), octets);
+    }
+}
+
 /// Promise class: normative compatibility vector. MEASURED: reply tag,
 /// family and port detail, and arena-owned bytes on all three address forms.
 /// CLAIMED: the Inc1 native reply can carry a SocketAddress without silently
@@ -890,6 +978,9 @@ fn counter_native_request_and_reply_known_answers() {
         assert_eq!(layout.reply_system_names_tag, fact("REPLY_SYSTEM_NAMES"));
         assert_eq!(layout.reply_system_processors_tag, fact("REPLY_SYSTEM_PROCESSORS"));
         assert_eq!(layout.reply_process_identity_tag, fact("REPLY_PROCESS_IDENTITY"));
+        assert_eq!(layout.reply_user_account_tag, fact("REPLY_USER_ACCOUNT"));
+        assert_eq!(layout.reply_group_account_tag, fact("REPLY_GROUP_ACCOUNT"));
+        assert_eq!(layout.reply_user_groups_tag, fact("REPLY_USER_GROUPS"));
     }
     assert_eq!(
         unsafe { decode(Op::EventCounterOpen, &UnitRequestV1 { reserved: 0 }) },

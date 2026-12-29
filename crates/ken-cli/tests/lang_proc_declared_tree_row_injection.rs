@@ -162,6 +162,7 @@ fn expected_host_trees(op: ken_host::HostOpV1) -> (HostTree, HostTree) {
         | MonotonicTimerOpen | MonotonicTimerArm | MonotonicTimerDisarm | MonotonicTimerTake
         | SignalClaimOpen | SignalClaimTake | BufferThaw
         | SystemNames | SystemProcessors | SystemIdentity
+        | SystemUser | SystemGroup | SystemUserGroups
         | NetAcceptNonblocking | NetReceiveNonblocking | NetSendNonblocking | NetDatagramSendToNonblocking | NetDatagramReceiveFromNonblocking => (HostTree::Fs, HostTree::Console),
     }
 }

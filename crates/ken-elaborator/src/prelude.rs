@@ -272,7 +272,7 @@ canonical_runtime_roles! {
     utf8_invalid => "InvalidUtf8",
     file_operation_read_link => "OpReadLink",
     op_fs_read_link => "ReadLink",
-    // Spec 38 §1.17: the answers of the three `System` operations.
+    // Spec 38 §1.17: the answers of the `System` operations.
     system_names => "MkSystemNames",
     system_processors => "MkSystemProcessors",
     process_identity => "MkProcessIdentity",
@@ -286,6 +286,8 @@ canonical_runtime_roles! {
     file_time_unchanged => "Unchanged",
     file_time_now => "Now",
     file_time_at => "At",
+    user_account => "MkUserAccount",
+    group_account => "MkGroupAccount",
 }
 
 /// A zeroed placeholder `PreludeEnv` for `ElabEnv` construction. `GlobalId(0)`
@@ -379,7 +381,7 @@ pub fn empty_prelude_env() -> PreludeEnv {
         px10_op_ids: [z; 9],
         px11_op_ids: [z; 14],
         resolve_op_id: z,
-        system_op_ids: [z; 3],
+        system_op_ids: [z; 6],
         px12_op_ids: [z; 5],
         px12_counter_op_ids: [z; 3],
         px12_timer_op_ids: [z; 4],
@@ -582,7 +584,7 @@ pub struct PreludeEnv {
     /// `px11_op_ids`, which stays the fourteen Net constructors in code order.
     pub resolve_op_id: GlobalId,
     /// Spec 38 §1.17, in code order: names, processors, identity.
-    pub system_op_ids: [GlobalId; 3],
+    pub system_op_ids: [GlobalId; 6],
     pub px12_op_ids: [GlobalId; 5],
     pub px12_counter_op_ids: [GlobalId; 3],
     pub px12_timer_op_ids: [GlobalId; 4],
@@ -1000,7 +1002,7 @@ struct PreludeOperationIds {
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
-    system_op_ids: [GlobalId; 3],
+    system_op_ids: [GlobalId; 6],
     px12_op_ids: [GlobalId; 5],
     px12_counter_op_ids: [GlobalId; 3],
     px12_timer_op_ids: [GlobalId; 4],
@@ -1030,7 +1032,7 @@ struct PreludeResourceIds {
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
-    system_op_ids: [GlobalId; 3],
+    system_op_ids: [GlobalId; 6],
     px12_kind_ids: [GlobalId; 4],
     px12_signal_ids: [GlobalId; 5],
     px12_signal_type_id: GlobalId,
@@ -2775,8 +2777,14 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                     bytes_t.clone(),
                     file_time_t.clone(),
                     file_time_t,
-                    bool_t,
+                    bool_t.clone(),
                 ]),
+                // The user and the group: whether the name is asked for, the number
+                // and the name.
+                named(vec![bool_t.clone(), int_t.clone(), bytes_t.clone()]),
+                named(vec![bool_t, int_t.clone(), bytes_t.clone()]),
+                // The groups of the user with this name.
+                named(vec![bytes_t.clone()]),
             ]
         },
     })
@@ -2868,6 +2876,9 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "CreateSymbolicLink",
         "CreateHardLink",
         "SetTimes",
+        "PrivateSystemUser",
+        "PrivateSystemGroup",
+        "PrivateSystemUserGroups",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2906,8 +2917,15 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetStreamOptionGet",
     ].map(|name| elab.globals[name]);
     let resolve_op_id = elab.globals["PrivateResolveName"];
-    let system_op_ids = ["PrivateSystemNames", "PrivateSystemProcessors", "PrivateSystemIdentity"]
-        .map(|name| elab.globals[name]);
+    let system_op_ids = [
+        "PrivateSystemNames",
+        "PrivateSystemProcessors",
+        "PrivateSystemIdentity",
+        "PrivateSystemUser",
+        "PrivateSystemGroup",
+        "PrivateSystemUserGroups",
+    ]
+    .map(|name| elab.globals[name]);
     let px12_nonblocking_op_ids = [
         "PrivateNetAcceptNonblocking",
         "PrivateNetReceiveNonblocking",
@@ -3114,7 +3132,10 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateFsOpenStandardStream stream |-> Result IOError (Resource ResourceKind.FsHandle); \
            CreateSymbolicLink cap text path |-> Result FileError Unit; \
            CreateHardLink cap existing path |-> Result FileError Unit; \
-           SetTimes cap path accessed modified entry |-> Result FileError Unit \
+           SetTimes cap path accessed modified entry |-> Result FileError Unit; \
+           PrivateSystemUser by_name number name |-> Result IOError (Option UserAccount); \
+           PrivateSystemGroup by_name number name |-> Result IOError (Option GroupAccount); \
+           PrivateSystemUserGroups name |-> Result IOError (Option (List Int)) \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3751,6 +3772,9 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateSystemNames",
         "PrivateSystemProcessors",
         "PrivateSystemIdentity",
+        "PrivateSystemUser",
+        "PrivateSystemGroup",
+        "PrivateSystemUserGroups",
         "PrivateFsOpenStandardStream",
         "private_with_standard_stream_after_open",
         "private_thaw_result",
@@ -4319,6 +4343,8 @@ pub fn register_prelude(elab: &mut ElabEnv) -> Result<PreludeEnv, ElabError> {
         "SystemNames",
         "SystemProcessors",
         "ProcessIdentity",
+        "UserAccount",
+        "GroupAccount",
         "IOError",
         "CreatePolicy",
         "FileTime",

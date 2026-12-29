@@ -418,6 +418,8 @@ fn runtime_producible_constructors(
         file_operation_create_symbolic_link,
         file_operation_create_hard_link,
         file_operation_set_times,
+        user_account,
+        group_account,
         resource_kind_symbols,
     } = symbols;
     // The program constructs the ITree/Coproduct spine and the sleep request
@@ -494,6 +496,8 @@ fn runtime_producible_constructors(
         file_operation_create_symbolic_link,
         file_operation_create_hard_link,
         file_operation_set_times,
+        user_account,
+        group_account,
     ]
     .into_iter()
     .cloned()
@@ -4374,13 +4378,14 @@ impl<'a> Lowering<'a> {
         self.emit_carrier_transfer(builder, static_origin, &processors)
     }
 
-    /// The four numbers of the user and the group, then the further groups up
-    /// to the end of the octets.
-    fn lower_process_identity_reply(
+    /// The numbers of groups from `first` to the end of the octets, as a list. The
+    /// caller has checked that they are whole numbers.
+    fn lower_group_list(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         response: SafeByteSpan,
-        root: &SynthesizedAggregatePath,
+        first: i64,
+        list_path: &SynthesizedAggregatePath,
         static_origin: StaticOriginId,
         seats: &ClaimedEffectSeats<'_>,
     ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
@@ -4390,31 +4395,21 @@ impl<'a> Lowering<'a> {
             SynthesizedFixedConstructorRole as R,
         };
         use cranelift_codegen::ir::condcodes::IntCC;
-        const NUMBERS: i32 = 4;
-        const FIRST_GROUP: i64 = NUMBERS as i64 * 8;
 
         let owner = self.defining_emission_owner.ok_or_else(|| unsupported(
-            LoweringCause::PlannerInvariant, "SystemIdentity", "missing response emission owner"))?;
-        let list_path = root.field(NUMBERS as u32);
+            LoweringCause::PlannerInvariant, "System", "missing response emission owner"))?;
         let cons_path = list_path.alternative(1);
         let cons_role = SynthesizedConstructorRole::Fixed(R::ListCons);
         let cons_fields = self.static_transition_plan
             .synthesized_aggregate_children(owner, static_origin, &cons_path, cons_role)?;
         if !matches!(cons_fields, [SynthesizedAggregateNode::Scalar { .. },
             SynthesizedAggregateNode::RepeatedAggregateLink { class: BoundaryClass::Constructor }]) {
-            return Err(unsupported(LoweringCause::PlannerInvariant, "SystemIdentity",
+            return Err(unsupported(LoweringCause::PlannerInvariant, "System",
                 "the list of groups lacks its number and repeated link"));
         }
         let cons_occurrence = self.static_transition_plan
             .synthesized_aggregate_occurrence(owner, static_origin, &cons_path, cons_role)?;
         let cons_identity = self.synthesized_fixed_identity(R::ListCons)?.tag_abi_word()?;
-
-        let length = response.len();
-        let has_numbers =
-            builder.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, length, FIRST_GROUP);
-        Self::require_nonzero(builder, has_numbers);
-        let part = builder.ins().band_imm(length, 7);
-        Self::require_i64(builder, part, 0);
 
         let nil = self.synthesized_constructor(static_origin, &list_path.alternative(0), R::ListNil,
             self.process_symbols.list_nil.clone(), Vec::new(), seats)?;
@@ -4425,12 +4420,12 @@ impl<'a> Lowering<'a> {
         builder.append_block_param(build, types::I64);
         let cons = builder.create_block();
         let built = builder.create_block();
-        builder.ins().jump(build, &[length.into(), nil.word.into()]);
+        builder.ins().jump(build, &[response.len().into(), nil.word.into()]);
 
         builder.switch_to_block(build);
         let end = builder.block_params(build)[0];
         let groups = CarriedBoundaryWord { word: builder.block_params(build)[1] };
-        let more = builder.ins().icmp_imm(IntCC::UnsignedGreaterThan, end, FIRST_GROUP);
+        let more = builder.ins().icmp_imm(IntCC::UnsignedGreaterThan, end, first);
         builder.ins().brif(more, cons, &[], built, &[]);
 
         builder.switch_to_block(cons);
@@ -4448,6 +4443,45 @@ impl<'a> Lowering<'a> {
         builder.ins().jump(build, &[start.into(), node.word.into()]);
 
         builder.switch_to_block(built);
+        Ok(groups)
+    }
+
+    /// Requires at least `numbers` whole numbers of eight octets, and nothing but
+    /// such numbers.
+    fn require_system_numbers(
+        builder: &mut FunctionBuilder<'_>,
+        length: cranelift_codegen::ir::Value,
+        numbers: i64,
+    ) {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let has_numbers =
+            builder.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, length, numbers * 8);
+        Self::require_nonzero(builder, has_numbers);
+        let part = builder.ins().band_imm(length, 7);
+        Self::require_i64(builder, part, 0);
+    }
+
+    /// The four numbers of the user and the group, then the further groups up
+    /// to the end of the octets.
+    fn lower_process_identity_reply(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        response: SafeByteSpan,
+        root: &SynthesizedAggregatePath,
+        static_origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        use super::aggregates::CarrierAllocationRequest;
+        use crate::cranelift_backend::planning::{
+            PlannedAggregateShape, SynthesizedFixedConstructorRole as R,
+        };
+        const NUMBERS: i32 = 4;
+
+        let owner = self.defining_emission_owner.ok_or_else(|| unsupported(
+            LoweringCause::PlannerInvariant, "SystemIdentity", "missing response emission owner"))?;
+        Self::require_system_numbers(builder, response.len(), NUMBERS.into());
+        let groups = self.lower_group_list(builder, response, i64::from(NUMBERS) * 8,
+            &root.field(NUMBERS as u32), static_origin, seats)?;
         let role = SynthesizedConstructorRole::Fixed(R::ProcessIdentity);
         let occurrence = self.static_transition_plan
             .synthesized_aggregate_occurrence(owner, static_origin, root, role)?;
@@ -4466,6 +4500,142 @@ impl<'a> Lowering<'a> {
             self.emit_carrier_store_field(builder, value, position, field)?;
         }
         Ok(value)
+    }
+
+    /// The answer of an account look-up: 0 alone for `None`, or 1 and what the
+    /// account holds. Each of the two is read only on its own path.
+    fn lower_account_reply(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        operation: ken_host::HostOpV1,
+        response: SafeByteSpan,
+        root: &SynthesizedAggregatePath,
+        static_origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        use crate::cranelift_backend::planning::SynthesizedFixedConstructorRole as R;
+        use cranelift_codegen::ir::condcodes::IntCC;
+
+        let length = response.len();
+        let has_flag = builder.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, length, 8);
+        Self::require_nonzero(builder, has_flag);
+        let flag = Self::load_system_number(builder, response.pointer(), 0);
+        let absent = builder.create_block();
+        let present = builder.create_block();
+        let answered = builder.create_block();
+        builder.append_block_param(answered, types::I64);
+        builder.ins().brif(flag, present, &[], absent, &[]);
+
+        builder.switch_to_block(absent);
+        Self::require_i64(builder, length, 8);
+        let none = self.synthesized_constructor(static_origin, &root.alternative(0), R::OptionNone,
+            self.process_symbols.option_none.clone(), Vec::new(), seats)?;
+        let none = self.emit_carrier_transfer(builder, static_origin, &none)?;
+        builder.ins().jump(answered, &[none.word.into()]);
+
+        builder.switch_to_block(present);
+        Self::require_i64(builder, flag, 1);
+        let some_path = root.alternative(1);
+        let some = match operation {
+            ken_host::HostOpV1::SystemUser => {
+                let account = self.lower_account(builder, response, &some_path.field(0),
+                    R::UserAccount, self.process_symbols.user_account.clone(), 2,
+                    static_origin, seats)?;
+                self.lower_some_account(builder, &some_path, account, static_origin, seats)?
+            }
+            ken_host::HostOpV1::SystemGroup => {
+                let account = self.lower_account(builder, response, &some_path.field(0),
+                    R::GroupAccount, self.process_symbols.group_account.clone(), 1,
+                    static_origin, seats)?;
+                self.lower_some_account(builder, &some_path, account, static_origin, seats)?
+            }
+            _ => self.lower_some_groups(builder, response, &some_path, static_origin, seats)?,
+        };
+        builder.ins().jump(answered, &[some.word.into()]);
+
+        builder.switch_to_block(answered);
+        Ok(CarriedBoundaryWord { word: builder.block_params(answered)[0] })
+    }
+
+    /// After the 1, the numbers of an account and then its name up to the end.
+    #[allow(clippy::too_many_arguments)]
+    fn lower_account(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        response: SafeByteSpan,
+        path: &SynthesizedAggregatePath,
+        role: SynthesizedFixedConstructorRole,
+        constructor: RuntimeSymbol,
+        numbers: i32,
+        static_origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<Lowered, CraneliftBackendError> {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let name_at = i64::from(numbers + 1) * 8;
+        let has_numbers =
+            builder.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, response.len(), name_at);
+        Self::require_nonzero(builder, has_numbers);
+        let name = builder.ins().iadd_imm(response.pointer(), name_at);
+        let length = builder.ins().iadd_imm(response.len(), -name_at);
+        let mut fields = vec![SynthesizedArgument::HostResponseReferent {
+            class: BoundaryClass::Bytes,
+            value: Lowered::ResponseBytes(response.rebuild_from_collected(name, length)),
+        }];
+        for position in 1..=numbers {
+            let number = Self::load_system_number(builder, response.pointer(), position * 8);
+            fields.push(SynthesizedArgument::Scalar(self.lower_dynamic_small_int(builder, number)));
+        }
+        self.synthesized_constructor(static_origin, path, role, constructor, fields, seats)
+    }
+
+    fn lower_some_account(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        path: &SynthesizedAggregatePath,
+        account: Lowered,
+        static_origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        let some = self.synthesized_constructor(
+            static_origin,
+            path,
+            SynthesizedFixedConstructorRole::OptionSome,
+            self.process_symbols.option_some.clone(),
+            vec![SynthesizedArgument::Nested(account)],
+            seats,
+        )?;
+        self.emit_carrier_transfer(builder, static_origin, &some)
+    }
+
+    /// After the 1, the groups. Their list is a carried word already, so `Some`
+    /// is allocated around it.
+    fn lower_some_groups(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        response: SafeByteSpan,
+        path: &SynthesizedAggregatePath,
+        static_origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        use super::aggregates::CarrierAllocationRequest;
+        use crate::cranelift_backend::planning::{
+            PlannedAggregateShape, SynthesizedFixedConstructorRole as R,
+        };
+        let owner = self.defining_emission_owner.ok_or_else(|| unsupported(
+            LoweringCause::PlannerInvariant, "SystemUserGroups", "missing response emission owner"))?;
+        Self::require_system_numbers(builder, response.len(), 1);
+        let groups =
+            self.lower_group_list(builder, response, 8, &path.field(0), static_origin, seats)?;
+        let role = SynthesizedConstructorRole::Fixed(R::OptionSome);
+        let occurrence = self.static_transition_plan
+            .synthesized_aggregate_occurrence(owner, static_origin, path, role)?;
+        let identity = self.synthesized_fixed_identity(R::OptionSome)?.tag_abi_word()?;
+        let some = self.emit_carrier_alloc(builder, CarrierAllocationRequest::PlannedAggregate {
+            occurrence, shape: PlannedAggregateShape::Constructor,
+        }, BoundaryClass::Constructor, 1)?;
+        self.emit_carrier_store_tag_id(builder, some, identity)?;
+        self.emit_carrier_store_field(builder, some, 0, groups)?;
+        Ok(some)
     }
 
     fn lower_directory_entries_reply(
@@ -5324,6 +5494,37 @@ impl<'a> Lowering<'a> {
             | ken_host::HostOpV1::MonotonicTimerOpen
             | ken_host::HostOpV1::SystemNames | ken_host::HostOpV1::SystemProcessors
             | ken_host::HostOpV1::SystemIdentity => {}
+            ken_host::HostOpV1::SystemUser | ken_host::HostOpV1::SystemGroup => {
+                let by_name = self.wire_bool_seat(
+                    builder,
+                    &seats,
+                    SEAT_0,
+                    "an account look-up has a malformed Bool",
+                )?;
+                let (number, fits) =
+                    self.narrow_positioned_int_seat(builder, &seats, 1, "account number")?;
+                // A number that does not fit reads as 0, which is root's. The host
+                // knows the greatest number as one that no account has.
+                let beyond = builder.ins().iconst(types::I64, -1);
+                let number = builder.ins().select(fits, number, beyond);
+                let name = self.wire_bytes_seat(builder, &seats, SEAT_2)?;
+                if let Some((invalid, resource_code)) = name.refusal {
+                    let detail = io_error_other_detail(builder, resource_code);
+                    record_narrow_failure(builder, invalid, error_reply_tag, detail);
+                }
+                for (index, word) in [by_name, number, name.pointer, name.len].into_iter().enumerate() {
+                    builder.ins().stack_store(word, request, request_offset(index));
+                }
+            }
+            ken_host::HostOpV1::SystemUserGroups => {
+                let name = self.wire_bytes_seat(builder, &seats, SEAT_0)?;
+                if let Some((invalid, resource_code)) = name.refusal {
+                    let detail = io_error_other_detail(builder, resource_code);
+                    record_narrow_failure(builder, invalid, error_reply_tag, detail);
+                }
+                builder.ins().stack_store(name.pointer, request, request_offset(0));
+                builder.ins().stack_store(name.len, request, request_offset(1));
+            }
             ken_host::HostOpV1::MonotonicTimerArm | ken_host::HostOpV1::MonotonicTimerDisarm
             | ken_host::HostOpV1::MonotonicTimerTake => {
                 let timer = self.lower_resource_token_seat(
@@ -6544,6 +6745,9 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::SystemNames => wire.reply_system_names_tag,
                 ken_host::HostOpV1::SystemProcessors => wire.reply_system_processors_tag,
                 ken_host::HostOpV1::SystemIdentity => wire.reply_process_identity_tag,
+                ken_host::HostOpV1::SystemUser => wire.reply_user_account_tag,
+                ken_host::HostOpV1::SystemGroup => wire.reply_group_account_tag,
+                ken_host::HostOpV1::SystemUserGroups => wire.reply_user_groups_tag,
                 ken_host::HostOpV1::ReadinessWait => wire.reply_readiness_tag,
                 ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::SignalClaimOpen
                 | ken_host::HostOpV1::EventCounterOpen | ken_host::HostOpV1::MonotonicTimerOpen => wire.reply_resource_tag,
@@ -7216,7 +7420,8 @@ impl<'a> Lowering<'a> {
             };
             if matches!(operation, ken_host::HostOpV1::ResolveName | ken_host::HostOpV1::ReadinessWait
                 | ken_host::HostOpV1::SystemNames | ken_host::HostOpV1::SystemProcessors
-                | ken_host::HostOpV1::SystemIdentity) {
+                | ken_host::HostOpV1::SystemIdentity | ken_host::HostOpV1::SystemUser
+                | ken_host::HostOpV1::SystemGroup | ken_host::HostOpV1::SystemUserGroups) {
                 let success_block = builder.create_block();
                 let error_block = builder.create_block();
                 let selected = builder.create_block();
@@ -7243,7 +7448,12 @@ impl<'a> Lowering<'a> {
                     ken_host::HostOpV1::SystemProcessors => {
                         self.lower_system_processors_reply(builder, response, &ok_root, static_origin, &seats)?
                     }
-                    _ => self.lower_process_identity_reply(builder, response, &ok_root, static_origin, &seats)?,
+                    ken_host::HostOpV1::SystemIdentity => {
+                        self.lower_process_identity_reply(builder, response, &ok_root, static_origin, &seats)?
+                    }
+                    _ => self.lower_account_reply(
+                        builder, operation, response, &ok_root, static_origin, &seats,
+                    )?,
                 };
                 builder.ins().jump(selected, &[answer.word.into()]);
 

@@ -5,13 +5,14 @@
 //! counters, and an independent scenario assertion script only.
 
 use std::collections::VecDeque;
+use std::ffi::CStr;
 use std::io;
 use std::path::Path;
 
 use ken_elaborator::capabilities::{self, Cap};
 use ken_host::{
-    CreatePolicyV1, HostOpV1, IoErrorIdentityV1, ProcessIdentityV1, SystemNamesV1,
-    SystemProcessorsV1,
+    AccountV1, CreatePolicyV1, GroupAccountV1, HostOpV1, IoErrorIdentityV1, ProcessIdentityV1,
+    SystemNamesV1, SystemProcessorsV1, UserAccountV1,
 };
 use ken_interp::{
     CapabilityDenied, ConsoleStream, FsOpKind, FsTarget, HostCreatePolicy, HostFileMetadata,
@@ -32,12 +33,16 @@ pub struct AmbientScript {
     pub use_real_wall_clock: bool,
     pub monotonic_clock_nanoseconds: Vec<BigInt>,
     pub entropy_bytes: Vec<Vec<u8>>,
-    /// The answers to `system_names`, `system_processors` and
-    /// `process_identity`, one for each call. The scenario states them, so a
-    /// recorded run does not depend on the machine.
+    /// The answers to the questions about the system (spec 38 §1.17), one for
+    /// each call. The scenario states them, so a recorded run does not depend on
+    /// the machine. An account that is asked for by its number or by its name
+    /// gets the next answer about a user or about a group.
     pub system_names: Vec<SystemNamesV1>,
     pub system_processors: Vec<SystemProcessorsV1>,
     pub process_identities: Vec<ProcessIdentityV1>,
+    pub user_accounts: Vec<Option<UserAccountV1>>,
+    pub group_accounts: Vec<Option<GroupAccountV1>>,
+    pub user_groups: Vec<Option<Vec<u32>>>,
     pub use_real_monotonic_clock: bool,
     pub use_real_sleep: bool,
     pub use_real_entropy: bool,
@@ -174,6 +179,9 @@ pub struct ScriptedPosixHost {
     system_names: VecDeque<SystemNamesV1>,
     system_processors: VecDeque<SystemProcessorsV1>,
     process_identities: VecDeque<ProcessIdentityV1>,
+    user_accounts: VecDeque<Option<UserAccountV1>>,
+    group_accounts: VecDeque<Option<GroupAccountV1>>,
+    user_groups: VecDeque<Option<Vec<u32>>>,
     use_real_monotonic_clock: bool,
     use_real_sleep: bool,
     use_real_entropy: bool,
@@ -209,6 +217,9 @@ impl ScriptedPosixHost {
             system_names: script.system_names.into(),
             system_processors: script.system_processors.into(),
             process_identities: script.process_identities.into(),
+            user_accounts: script.user_accounts.into(),
+            group_accounts: script.group_accounts.into(),
+            user_groups: script.user_groups.into(),
             use_real_monotonic_clock: script.use_real_monotonic_clock,
             use_real_sleep: script.use_real_sleep,
             use_real_entropy: script.use_real_entropy,
@@ -439,6 +450,27 @@ impl HostHandler for ScriptedPosixHost {
     fn process_identity(&mut self) -> Result<ProcessIdentityV1, IoErrorIdentityV1> {
         let fact = self.process_identities.pop_front();
         self.scripted_fact(HostOpV1::SystemIdentity, fact)
+    }
+
+    fn user_account(
+        &mut self,
+        _account: &AccountV1,
+    ) -> Result<Option<UserAccountV1>, IoErrorIdentityV1> {
+        let fact = self.user_accounts.pop_front();
+        self.scripted_fact(HostOpV1::SystemUser, fact)
+    }
+
+    fn group_account(
+        &mut self,
+        _account: &AccountV1,
+    ) -> Result<Option<GroupAccountV1>, IoErrorIdentityV1> {
+        let fact = self.group_accounts.pop_front();
+        self.scripted_fact(HostOpV1::SystemGroup, fact)
+    }
+
+    fn user_groups(&mut self, _name: &CStr) -> Result<Option<Vec<u32>>, IoErrorIdentityV1> {
+        let fact = self.user_groups.pop_front();
+        self.scripted_fact(HostOpV1::SystemUserGroups, fact)
     }
 
     fn fs_denied(&mut self, denial: CapabilityDenied) {
@@ -841,7 +873,8 @@ mod tests {
     /// Promise class: durable invariant (spec 38 §1.17).
     ///
     /// MEASURED: two different answers stated for each of the three facts of the
-    /// system, asked for in order, and then once more. CLAIMED: a scenario gets
+    /// system and each of the three account look-ups, asked for in order, and then
+    /// one more for each look-up and one fact. CLAIMED: a scenario gets
     /// the answers it states and never a fact of this machine; one that it did
     /// not state fails the run. THE GAP: the native lane asks the real system.
     #[test]
@@ -861,6 +894,9 @@ mod tests {
             effective_group: 4,
             groups: vec![5],
         };
+        let user = || UserAccountV1 { name: b"u".to_vec(), user: 1, group: 2 };
+        let group = || GroupAccountV1 { name: b"g".to_vec(), group: 2 };
+        let one = AccountV1::Number(1);
         let roots = TwinRealRoots::create(&[]).expect("roots");
         let mut host = ScriptedPosixHost::new_at(
             roots.interpreter(),
@@ -868,6 +904,9 @@ mod tests {
                 system_names: vec![names(b"a"), names(b"b")],
                 system_processors: vec![processors(7), processors(8)],
                 process_identities: vec![identity(9), identity(10)],
+                user_accounts: vec![Some(user()), None],
+                group_accounts: vec![None, Some(group())],
+                user_groups: vec![Some(vec![6, 5]), None],
                 ..AmbientScript::default()
             },
         );
@@ -880,11 +919,20 @@ mod tests {
             [host.process_identity(), host.process_identity()],
             [Ok(identity(9)), Ok(identity(10))]
         );
+        assert_eq!([host.user_account(&one), host.user_account(&one)], [Ok(Some(user())), Ok(None)]);
+        assert_eq!(
+            [host.group_account(&one), host.group_account(&one)],
+            [Ok(None), Ok(Some(group()))]
+        );
+        assert_eq!([host.user_groups(c"u"), host.user_groups(c"u")], [Ok(Some(vec![6, 5])), Ok(None)]);
         host.finish_assertions().expect("every fact was stated");
 
+        assert_eq!(host.user_account(&one), Err(IoErrorIdentityV1::Unsupported));
+        assert_eq!(host.group_account(&one), Err(IoErrorIdentityV1::Unsupported));
+        assert_eq!(host.user_groups(c"u"), Err(IoErrorIdentityV1::Unsupported));
         assert_eq!(host.system_names(), Err(IoErrorIdentityV1::Unsupported));
-        let failed = host.finish_assertions().expect_err("this one was not");
-        assert!(failed.contains("SystemNames"), "{failed}");
+        let failed = host.finish_assertions().expect_err("these were not");
+        assert!(failed.contains("SystemUser"), "{failed}");
     }
 
     /// Promise class: durable invariant (the scenario assertion compares the

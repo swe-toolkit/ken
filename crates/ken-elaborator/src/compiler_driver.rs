@@ -4052,6 +4052,8 @@ fn emit_native_program_preparation(
                     .file_operation_create_hard_link
                     .to_string(),
                 file_operation_set_times: host_spine.file_operation_set_times.to_string(),
+                user_account: host_spine.user_account.to_string(),
+                group_account: host_spine.group_account.to_string(),
                 resource_kind_symbols: host_spine.resource_kind_symbols.clone().map(|symbol| symbol.to_string()),
                 io_errors: host_spine
                     .io_errors
@@ -5374,6 +5376,9 @@ fn checked_host_operation_pairs(
         (prelude.system_op_ids[0], ken_host::HostOpV1::SystemNames),
         (prelude.system_op_ids[1], ken_host::HostOpV1::SystemProcessors),
         (prelude.system_op_ids[2], ken_host::HostOpV1::SystemIdentity),
+        (prelude.system_op_ids[3], ken_host::HostOpV1::SystemUser),
+        (prelude.system_op_ids[4], ken_host::HostOpV1::SystemGroup),
+        (prelude.system_op_ids[5], ken_host::HostOpV1::SystemUserGroups),
         (prelude.px12_op_ids[0], ken_host::HostOpV1::ReadinessOpen),
         (prelude.px12_op_ids[1], ken_host::HostOpV1::ReadinessRegister),
         (prelude.px12_op_ids[2], ken_host::HostOpV1::ReadinessDeregister),
@@ -5542,6 +5547,8 @@ fn checked_host_spine_v1(
         file_operation_create_symbolic_link: resolve_id(roles.file_operation_create_symbolic_link)?,
         file_operation_create_hard_link: resolve_id(roles.file_operation_create_hard_link)?,
         file_operation_set_times: resolve_id(roles.file_operation_set_times)?,
+        user_account: resolve_id(roles.user_account)?,
+        group_account: resolve_id(roles.group_account)?,
         process_take_pipe_write_constructor: resolve_id(prelude.px10_op_ids[3])?,
         // Order is the contract — the roster documents it at the capture site.
         io_errors: [
@@ -5890,6 +5897,9 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         &spine.file_operation_create_hard_link,
         // The operation that sets times appends after them.
         &spine.file_operation_set_times,
+        // The answers of the account look-ups append after it.
+        &spine.user_account,
+        &spine.group_account,
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());
@@ -11513,6 +11523,8 @@ mod d1b_role_c1_roster_identity {
                 "file_operation_set_times",
                 record.spine.file_operation_set_times.clone(),
             ),
+            ("user_account", record.spine.user_account.clone()),
+            ("group_account", record.spine.group_account.clone()),
             ("file_error", record.spine.file_error.clone()),
             (
                 "file_operation_read",
