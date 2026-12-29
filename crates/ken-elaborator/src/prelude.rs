@@ -2462,8 +2462,10 @@ fn register_prelude_buffer_views(elab: &mut ElabEnv) -> Result<PreludeBufferIds,
         "fn buffer_nat_add (x : Nat) (y : Nat) : Nat = match y { Zero |-> x; Suc rest |-> Suc (buffer_nat_add x rest) }",
     )
     .map_err(|e| ElabError::Internal(format!("prelude buffer_nat_add failed: {e}")))?;
+    // By a tail call: a span can be 1 MiB long, and a native program has the
+    // thread's stack only.
     elab.elaborate_decl(
-        "fn buffer_nat_to_int (n : Nat) : Int = match n { Zero |-> (0 : Int); Suc rest |-> add_int (buffer_nat_to_int rest) (1 : Int) }",
+        "fn buffer_nat_to_int (n : Nat) (seen : Int) : Int = match n { Zero |-> seen; Suc rest |-> buffer_nat_to_int rest (add_int seen (1 : Int)) }",
     )
     .map_err(|e| ElabError::Internal(format!("prelude buffer_nat_to_int failed: {e}")))?;
     elab.elaborate_decl(
@@ -2483,7 +2485,7 @@ fn register_prelude_buffer_views(elab: &mut ElabEnv) -> Result<PreludeBufferIds,
     )
     .map_err(|e| ElabError::Internal(format!("prelude buffer_span_budget failed: {e}")))?;
     elab.elaborate_decl(
-        "fn buffer_span_length (span : BufferSpan) : Int = buffer_nat_to_int (buffer_span_budget span)",
+        "fn buffer_span_length (span : BufferSpan) : Int = buffer_nat_to_int (buffer_span_budget span) (0 : Int)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude buffer_span_length failed: {e}")))?;
     // PX8-SPAN-PROV: constructor-private projection of the originating buffer
@@ -2499,7 +2501,7 @@ fn register_prelude_buffer_views(elab: &mut ElabEnv) -> Result<PreludeBufferIds,
     )
     .map_err(|e| ElabError::Internal(format!("prelude transfer_count_nat failed: {e}")))?;
     elab.elaborate_decl(
-        "fn transfer_count_int (count : TransferCount) : Int = buffer_nat_to_int (transfer_count_nat count)",
+        "fn transfer_count_int (count : TransferCount) : Int = buffer_nat_to_int (transfer_count_nat count) (0 : Int)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude transfer_count_int failed: {e}")))?;
     elab.elaborate_decl(

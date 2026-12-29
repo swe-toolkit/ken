@@ -693,7 +693,10 @@ fn px10_g_erasure_argv_returns_through_host_binder_fields() {
     // follows it is there once (was 1832/1838). A change of the dispatch counts
     // once from here on. RT-HOST-ACCOUNT-NAMES: +28, the arms of the three account
     // look-ups (was 991/997).
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1019, 1025);
+    // RT-NATIVE-THAW-USES-A-CELL-FOR-EACH-OCTET: +2, for the length of the one span
+    // that `spanBytes` takes: the sum in its tail call, and the 0 that it starts from
+    // (was 1019/1025).
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1021, 1027);
 }
 
 #[test]
