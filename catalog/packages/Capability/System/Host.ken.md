@@ -1,7 +1,7 @@
 # Capability.System.Host
 
-Ask the system what it is, how many processors this process may use, and as
-which user it runs.
+Ask the system what it is, how many processors this process may use, as which
+user it runs, and which name belongs to the number of a user or a group.
 
 ## Contents
 
@@ -17,16 +17,25 @@ which user it runs.
 
 A tool that prints the machine's name, a program that divides its work among
 processors, and a check that a program does not run as root each need a fact
-that only the system has. Each operation here asks for one kind of fact, and
-one reader names each part of the answer.
+that only the system has. So does a list of files that shows who owns them: a
+file has the number of its owner, and only the system knows the name. Each
+operation here asks for one kind of fact, and one reader names each part of the
+answer.
 
 ## Definition
 
 ```ken
-export system_names, system_processors, process_identity
+export system_names,
+  system_processors,
+  process_identity,
+  user_by_number,
+  user_by_name,
+  group_by_number,
+  group_by_name,
+  user_groups
 ```
 
-The three checked prelude identities have these shapes:
+The eight checked prelude identities have these shapes:
 
 ```text
 proc system_names (a : Auth)
@@ -35,6 +44,16 @@ proc system_processors (a : Auth)
   : HostIO a (Result IOError SystemProcessors) visits [System]
 proc process_identity (a : Auth)
   : HostIO a (Result IOError ProcessIdentity) visits [System]
+proc user_by_number (a : Auth) (number : Int)
+  : HostIO a (Result IOError (Option UserAccount)) visits [System]
+proc user_by_name (a : Auth) (name : Bytes)
+  : HostIO a (Result IOError (Option UserAccount)) visits [System]
+proc group_by_number (a : Auth) (number : Int)
+  : HostIO a (Result IOError (Option GroupAccount)) visits [System]
+proc group_by_name (a : Auth) (name : Bytes)
+  : HostIO a (Result IOError (Option GroupAccount)) visits [System]
+proc user_groups (a : Auth) (name : Bytes)
+  : HostIO a (Result IOError (Option (List Int))) visits [System]
 ```
 
 There is one reader for each part, in the order of the record.
@@ -52,6 +71,11 @@ There is one reader for each part, in the order of the record.
 | `identity_effective_user` | number of the user whose rights it has |
 | `identity_real_group`, `identity_effective_group` | the same for its group |
 | `identity_groups` | numbers of its further groups |
+| `user_name` | name of a user |
+| `user_number` | number of a user |
+| `user_group` | number of the user's own group |
+| `group_name` | name of a group |
+| `group_number` | number of a group |
 
 ```ken
 pub fn names_system (names : SystemNames) : Bytes =
@@ -113,6 +137,31 @@ pub fn identity_groups (identity : ProcessIdentity) : List Int =
   match identity {
     ProcessIdentity.MkProcessIdentity _ _ _ _ groups ↦ groups
   }
+
+pub fn user_name (user : UserAccount) : Bytes =
+  match user {
+    UserAccount.MkUserAccount name _ _ ↦ name
+  }
+
+pub fn user_number (user : UserAccount) : Int =
+  match user {
+    UserAccount.MkUserAccount _ number _ ↦ number
+  }
+
+pub fn user_group (user : UserAccount) : Int =
+  match user {
+    UserAccount.MkUserAccount _ _ group ↦ group
+  }
+
+pub fn group_name (group : GroupAccount) : Bytes =
+  match group {
+    GroupAccount.MkGroupAccount name _ ↦ name
+  }
+
+pub fn group_number (group : GroupAccount) : Int =
+  match group {
+    GroupAccount.MkGroupAccount _ number ↦ number
+  }
 ```
 
 ## Using it
@@ -152,6 +201,53 @@ effective group, and it can hold a number twice.
 A system can refuse such a call. The answer is then `Err` with the error of
 the system, never a made-up name or number. `Err Unsupported` stands for a
 number of installed processors that the system does not know.
+
+### Names of users and groups
+
+A user or a group that the system does not know is no error. The answer is
+`Ok None`, and it is common: the files of a removed user keep a number without
+a name. A program that shows an owner writes the number in that case.
+
+```ken example
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+fn number_text (number : Int) : Bytes =
+  bytes_encode (list_char_to_string (render_decimal number))
+
+proc owner_text (owner : Int) : HostIO ANone Bytes visits [System] =
+  host_bind
+    ANone
+    (Result IOError (Option UserAccount))
+    Bytes
+    (user_by_number ANone owner)
+    (λanswer.
+      match answer {
+        Err _ ↦ host_pure ANone Bytes (number_text owner);
+        Ok found ↦
+          match found {
+            None ↦ host_pure ANone Bytes (number_text owner);
+            Some user ↦ host_pure ANone Bytes (user_name user)
+          }
+      })
+```
+
+`Err` says that the look-up itself failed. `Err IOError.NotFound` is a system
+without the files or the service that it should ask, and not a missing user.
+
+A record can spell the name in another way than the one that was asked for, on
+systems where capital letters do not count. `user_name` gives the spelling of
+the system. Several users can share one number, and then the system chooses
+which of them it answers with.
+
+`user_groups` gives all groups of a user, the user's own one among them, and
+can give a number twice. The groups that this process has are something else:
+they were set when the user logged in, and `identity_groups` gives those.
+
+A name says who someone is, not what a program may do. The system decides by
+numbers, by the file, and by rules that no name shows. A program that wants to
+know whether it may open a file opens it and looks at the answer.
 
 ## Laws & proofs
 
@@ -295,20 +391,52 @@ pub proof reads for identity_groups
             groups))
         groups =
   Refl
+
+pub proof reads for user_name
+      (name : Bytes) (number : Int) (group : Int)
+    : Equal Bytes (user_name (UserAccount.MkUserAccount name number group)) name =
+  Refl
+
+pub proof reads for user_number
+      (name : Bytes) (number : Int) (group : Int)
+    : Equal Int (user_number (UserAccount.MkUserAccount name number group)) number =
+  Refl
+
+pub proof reads for user_group
+      (name : Bytes) (number : Int) (group : Int)
+    : Equal Int (user_group (UserAccount.MkUserAccount name number group)) group =
+  Refl
+
+pub proof reads for group_name
+      (name : Bytes) (number : Int)
+    : Equal Bytes (group_name (GroupAccount.MkGroupAccount name number)) name =
+  Refl
+
+pub proof reads for group_number
+      (name : Bytes) (number : Int)
+    : Equal Int (group_number (GroupAccount.MkGroupAccount name number)) number =
+  Refl
 ```
 
 ## Design notes
 
-The three operations fail for different reasons, and a program that divides its
-work has no need to read the user as well. So they are three, and not one that
-answers everything.
+The operations fail for different reasons, and a program that divides its work
+has no need to read the user as well. So there is one for each question, and
+not one that answers everything.
 
 They need no right. They change nothing and name no object, so there is no
 scope that a right could narrow. A program already gets its environment and its
 working directory without one, and those usually say more about the user.
 
-Names of users and groups are not here. They come from the system's own look-up,
-which reads files and can ask a server.
+Names come from the system's own look-up, as every other program on the machine
+gets them. The person who runs the machine chooses whom it asks. That can be a
+server, which then learns the name or the number, and the answer can take its
+time. A program does not choose this, and the label `System` shows only that it
+asks.
+
+A user and a group have only the parts that programs here have needed. The home
+folder is left out, since a program gets a right to it through its header and
+not through a path.
 
 ## References
 
@@ -320,10 +448,14 @@ which reads files and can ask a server.
   [sched_getaffinity(2)](https://man7.org/linux/man-pages/man2/sched_setaffinity.2.html)
   and [getresuid(2)](https://man7.org/linux/man-pages/man2/getresuid.2.html),
   the Linux man-pages project: the system calls that supply the facts.
+- [getpwnam(3)](https://man7.org/linux/man-pages/man3/getpwnam.3.html),
+  [getgrnam(3)](https://man7.org/linux/man-pages/man3/getgrnam.3.html) and
+  [getgrouplist(3)](https://man7.org/linux/man-pages/man3/getgrouplist.3.html),
+  the same project: the look-ups of users and groups.
 
 ## Trust & derivation
 
-The three exports keep their checked prelude identities. Each reader is one
+The eight exports keep their checked prelude identities. Each reader is one
 match on a prelude constructor, and each law is `Refl`. The package adds no
 postulate and no primitive, so its `trusted_base()` delta is empty. That an
 answer is what the system reported is a property of the host and outside these

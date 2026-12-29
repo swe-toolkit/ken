@@ -524,7 +524,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 83] = [
+    [ken_host::HostOpV1; 86] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -608,6 +608,9 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::SystemNames,
     ken_host::HostOpV1::SystemProcessors,
     ken_host::HostOpV1::SystemIdentity,
+    ken_host::HostOpV1::SystemUser,
+    ken_host::HostOpV1::SystemGroup,
+    ken_host::HostOpV1::SystemUserGroups,
 ];
 
 /// The seat contract of one admitted operation at one semantic ordinal.
@@ -705,7 +708,8 @@ fn host_effect_seat_contract(
                 | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
         | Op::SignalClaimOpen | Op::SignalClaimTake | Op::BufferThaw
                 | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking
-                | Op::SystemNames | Op::SystemProcessors | Op::SystemIdentity => None,
+                | Op::SystemNames | Op::SystemProcessors | Op::SystemIdentity
+                | Op::SystemUser | Op::SystemGroup | Op::SystemUserGroups => None,
             };
         }
         EffectSeatSlot::Argument(ordinal) => ordinal,
@@ -767,6 +771,11 @@ fn host_effect_seat_contract(
         // below, it has no second use: a lookup fails with a `ResourceError`,
         // which holds no name.
         (Op::ResolveName, 0) => Some(carried_bytes),
+        // Spec 38 §1.17: whether the name is asked for, the number and the name.
+        // The error of these look-ups holds none of them.
+        (Op::SystemUser | Op::SystemGroup, 0) => Some(carried_bool),
+        (Op::SystemUser | Op::SystemGroup, 1) => Some(carried_exact_int),
+        (Op::SystemUser | Op::SystemGroup, 2) | (Op::SystemUserGroups, 0) => Some(carried_bytes),
         (Op::ResolveName, 1) => Some(carried_exact_int),
         (Op::NetListen | Op::NetConnect | Op::NetLocalAddress | Op::NetListenReusable, 0)
         | (Op::NetDatagramBind, 0)
@@ -1011,7 +1020,8 @@ fn host_effect_seat_contract(
             | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
         | Op::SignalClaimOpen | Op::SignalClaimTake | Op::BufferThaw
                 | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking
-            | Op::SystemNames | Op::SystemProcessors | Op::SystemIdentity,
+            | Op::SystemNames | Op::SystemProcessors | Op::SystemIdentity
+            | Op::SystemUser | Op::SystemGroup | Op::SystemUserGroups,
             _,
         ) => None,
     }

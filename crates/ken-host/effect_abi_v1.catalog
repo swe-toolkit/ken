@@ -39,6 +39,9 @@ tag|reply.event_count|16
 tag|reply.system_names|17
 tag|reply.system_processors|18
 tag|reply.process_identity|19
+tag|reply.user_account|20
+tag|reply.group_account|21
+tag|reply.user_groups|22
 tag|signal.Hangup|0
 tag|signal.Interrupt|1
 tag|signal.User1|2
@@ -197,3 +200,6 @@ operation|BufferThaw|040A|native|BufferThawRequestV1|3|HostReplyV1|1
 operation|SystemNames|0A01|native|UnitRequestV1|0|HostReplyV1|1
 operation|SystemProcessors|0A02|native|UnitRequestV1|0|HostReplyV1|1
 operation|SystemIdentity|0A03|native|UnitRequestV1|0|HostReplyV1|1
+operation|SystemUser|0A04|native|AccountRequestV1|3|HostReplyV1|1
+operation|SystemGroup|0A05|native|AccountRequestV1|3|HostReplyV1|1
+operation|SystemUserGroups|0A06|native|AccountNameRequestV1|1|HostReplyV1|1

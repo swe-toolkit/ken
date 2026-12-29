@@ -375,6 +375,9 @@ runtime_host_spine_v1! {
     file_operation_create_hard_link,
     // The operation that sets times appends after them.
     file_operation_set_times,
+    // The answers of the account look-ups append after it.
+    user_account,
+    group_account,
 }
 
 /// The decoded, validated checked-runtime role record.

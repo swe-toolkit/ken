@@ -152,6 +152,9 @@ pub enum HostOpV1 {
     SystemNames = 0x0A01,
     SystemProcessors = 0x0A02,
     SystemIdentity = 0x0A03,
+    SystemUser = 0x0A04,
+    SystemGroup = 0x0A05,
+    SystemUserGroups = 0x0A06,
 }
 
 impl HostOpV1 {
@@ -296,7 +299,10 @@ impl HostOpV1 {
             Self::BufferThaw => Some(Self::SystemNames),
             Self::SystemNames => Some(Self::SystemProcessors),
             Self::SystemProcessors => Some(Self::SystemIdentity),
-            Self::SystemIdentity => None,
+            Self::SystemIdentity => Some(Self::SystemUser),
+            Self::SystemUser => Some(Self::SystemGroup),
+            Self::SystemGroup => Some(Self::SystemUserGroups),
+            Self::SystemUserGroups => None,
         }
     }
 
@@ -381,7 +387,8 @@ impl HostOpV1 {
             | Self::NetStreamOptionSet
             | Self::NetStreamOptionGet => HostOpAvailabilityV1::NativeTested,
             Self::ResolveName => HostOpAvailabilityV1::NativeTested,
-            Self::SystemNames | Self::SystemProcessors | Self::SystemIdentity => {
+            Self::SystemNames | Self::SystemProcessors | Self::SystemIdentity
+            | Self::SystemUser | Self::SystemGroup | Self::SystemUserGroups => {
                 HostOpAvailabilityV1::NativeTested
             }
             Self::ReadinessOpen
@@ -462,7 +469,8 @@ impl HostOpV1 {
             Self::MappingAcquireFile => false,
             Self::ResourceStreamRead | Self::ResourceStreamWrite => false,
             Self::EntropyRandomBytes => true,
-            Self::SystemNames | Self::SystemProcessors | Self::SystemIdentity => true,
+            Self::SystemNames | Self::SystemProcessors | Self::SystemIdentity
+            | Self::SystemUser | Self::SystemGroup | Self::SystemUserGroups => true,
             Self::ProcessPlanOpen | Self::ProcessPlanPush | Self::ProcessSpawn
             | Self::ProcessTakePipe | Self::ProcessWait | Self::ProcessSignal => false,
             Self::NetListen | Self::NetAccept | Self::NetConnect | Self::NetReceive
@@ -521,7 +529,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 83] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 86] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -605,6 +613,9 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 83] = [
     HostOpV1::SystemNames,
     HostOpV1::SystemProcessors,
     HostOpV1::SystemIdentity,
+    HostOpV1::SystemUser,
+    HostOpV1::SystemGroup,
+    HostOpV1::SystemUserGroups,
 ];
 
 pub const HOST_EFFECT_ABI_V1_SCHEMA_VERSION: u32 = 1;
@@ -683,6 +694,9 @@ pub struct HostEffectWireLayoutV1 {
     pub reply_system_names_tag: u64,
     pub reply_system_processors_tag: u64,
     pub reply_process_identity_tag: u64,
+    pub reply_user_account_tag: u64,
+    pub reply_group_account_tag: u64,
+    pub reply_user_groups_tag: u64,
     pub reply_datagram_received_offset: u32,
     pub reply_datagram_span_start_offset: u32,
     pub reply_datagram_fit_offset: u32,
@@ -1103,6 +1117,11 @@ pub fn host_effect_wire_layout_v1(
         }
         HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen => Vec::new(),
         HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity => Vec::new(),
+        HostOpV1::SystemUser | HostOpV1::SystemGroup => {
+            let name = slice("name")?;
+            vec![checked_u32(field("by_name")?)?, checked_u32(field("number")?)?, name[0], name[1]]
+        }
+        HostOpV1::SystemUserGroups => slice("name")?.to_vec(),
         HostOpV1::EventCounterAdd => vec![checked_u32(field("counter")?)?, checked_u32(field("amount")?)?],
         HostOpV1::EventCounterTake => vec![checked_u32(field("counter")?)?],
         HostOpV1::MonotonicTimerOpen => Vec::new(),
@@ -1178,6 +1197,9 @@ pub fn host_effect_wire_layout_v1(
         reply_system_names_tag: generated_binding("tag", "reply.system_names")?,
         reply_system_processors_tag: generated_binding("tag", "reply.system_processors")?,
         reply_process_identity_tag: generated_binding("tag", "reply.process_identity")?,
+        reply_user_account_tag: generated_binding("tag", "reply.user_account")?,
+        reply_group_account_tag: generated_binding("tag", "reply.group_account")?,
+        reply_user_groups_tag: generated_binding("tag", "reply.user_groups")?,
         reply_datagram_received_offset: checked_u32(reply_datagram + datagram_field("received")?)?,
         reply_datagram_span_start_offset: checked_u32(reply_datagram + datagram_field("span_start")?)?,
         reply_datagram_fit_offset: checked_u32(reply_datagram + datagram_field("fit")?)?,
@@ -3237,6 +3259,26 @@ pub trait HostEffectBackendV1 {
     fn process_identity(&mut self) -> Result<crate::ProcessIdentityV1, IoErrorIdentityV1> {
         Err(IoErrorIdentityV1::Unsupported)
     }
+    /// The three account look-ups are asked only for accounts that a system can
+    /// have. The dispatcher answers for the others.
+    fn user_account(
+        &mut self,
+        _account: &crate::AccountV1,
+    ) -> Result<Option<crate::UserAccountV1>, IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
+    fn group_account(
+        &mut self,
+        _account: &crate::AccountV1,
+    ) -> Result<Option<crate::GroupAccountV1>, IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
+    fn user_groups(
+        &mut self,
+        _name: &std::ffi::CStr,
+    ) -> Result<Option<Vec<u32>>, IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
     fn fs_read_file(
         &mut self,
         grant: &CapabilityGrantV1,
@@ -3744,6 +3786,9 @@ impl HostOpV1 {
             | Self::SystemNames
             | Self::SystemProcessors
             | Self::SystemIdentity
+            | Self::SystemUser
+            | Self::SystemGroup
+            | Self::SystemUserGroups
             | Self::EntropyRandomBytes => CapabilityRequirementV1::None,
         }
     }
@@ -3825,6 +3870,9 @@ impl HostOpV1 {
             | Self::SystemNames
             | Self::SystemProcessors
             | Self::SystemIdentity
+            | Self::SystemUser
+            | Self::SystemGroup
+            | Self::SystemUserGroups
             | Self::MappingAllocate => ResourceAdmissionRequirementV1::None,
         }
     }
@@ -4090,7 +4138,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::NetListenReusable
                     | HostOpV1::ResolveName
                     | HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen | HostOpV1::MonotonicTimerOpen | HostOpV1::SignalClaimOpen
-                    | HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity,
+                    | HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity
+                    | HostOpV1::SystemUser | HostOpV1::SystemGroup | HostOpV1::SystemUserGroups,
                 ResourceInputsV1::None
             )
     );
@@ -4220,6 +4269,9 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::SystemNames, CanonicalRequestV1::SystemNames)
             | (HostOpV1::SystemProcessors, CanonicalRequestV1::SystemProcessors)
             | (HostOpV1::SystemIdentity, CanonicalRequestV1::SystemIdentity)
+            | (HostOpV1::SystemUser, CanonicalRequestV1::SystemUser { .. })
+            | (HostOpV1::SystemGroup, CanonicalRequestV1::SystemGroup { .. })
+            | (HostOpV1::SystemUserGroups, CanonicalRequestV1::SystemUserGroups { .. })
             | (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { .. })
             | (
                 HostOpV1::FsHandleMetadata,
@@ -4356,6 +4408,23 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             .process_identity()
             .map(CanonicalReplyV1::ProcessIdentity)
             .map_err(SemanticErrorV1::Io),
+        // What no account can have is no account, and no one is asked for it.
+        (HostOpV1::SystemUser, CanonicalRequestV1::SystemUser { account }) => account
+            .account()
+            .map_or(Ok(None), |account| backend.user_account(&account))
+            .map(CanonicalReplyV1::UserAccount)
+            .map_err(SemanticErrorV1::Io),
+        (HostOpV1::SystemGroup, CanonicalRequestV1::SystemGroup { account }) => account
+            .account()
+            .map_or(Ok(None), |account| backend.group_account(&account))
+            .map(CanonicalReplyV1::GroupAccount)
+            .map_err(SemanticErrorV1::Io),
+        (HostOpV1::SystemUserGroups, CanonicalRequestV1::SystemUserGroups { name }) => {
+            std::ffi::CString::new(name.as_slice())
+                .map_or(Ok(None), |name| backend.user_groups(&name))
+                .map(CanonicalReplyV1::UserGroups)
+                .map_err(SemanticErrorV1::Io)
+        }
         (HostOpV1::FsReadFile, CanonicalRequestV1::FsReadFile { path }) => backend
             .fs_read_file(grant.expect("validated FS capability"), path)
             .map(CanonicalReplyV1::Bytes)
@@ -5833,6 +5902,9 @@ pub enum CanonicalRequestV1 {
     SystemNames,
     SystemProcessors,
     SystemIdentity,
+    SystemUser { account: crate::AccountKeyV1 },
+    SystemGroup { account: crate::AccountKeyV1 },
+    SystemUserGroups { name: Vec<u8> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -5963,6 +6035,10 @@ pub enum CanonicalReplyV1 {
     SystemNames(crate::SystemNamesV1),
     SystemProcessors(crate::SystemProcessorsV1),
     ProcessIdentity(crate::ProcessIdentityV1),
+    /// `None` is an account that the system does not have.
+    UserAccount(Option<crate::UserAccountV1>),
+    GroupAccount(Option<crate::GroupAccountV1>),
+    UserGroups(Option<Vec<u32>>),
 }
 
 /// One received datagram (spec 38 §1.13.1). A zero-length datagram is
@@ -6150,6 +6226,9 @@ impl CanonicalOutcomeV1 {
                 | CanonicalReplyV1::SystemNames(_)
                 | CanonicalReplyV1::SystemProcessors(_)
                 | CanonicalReplyV1::ProcessIdentity(_)
+                | CanonicalReplyV1::UserAccount(_)
+                | CanonicalReplyV1::GroupAccount(_)
+                | CanonicalReplyV1::UserGroups(_)
                 | CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Empty { .. }) => None,
                 CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Received { transferred, .. }) => {
                     Some(TransferRequestBoundV1::ReadAt(*transferred))
@@ -6690,6 +6769,27 @@ mod tests {
         fn process_identity(&mut self) -> Result<crate::ProcessIdentityV1, IoErrorIdentityV1> {
             self.0.push(HostOpV1::SystemIdentity);
             Err(IoErrorIdentityV1::Unsupported)
+        }
+        fn user_account(
+            &mut self,
+            _: &crate::AccountV1,
+        ) -> Result<Option<crate::UserAccountV1>, IoErrorIdentityV1> {
+            self.0.push(HostOpV1::SystemUser);
+            Ok(None)
+        }
+        fn group_account(
+            &mut self,
+            _: &crate::AccountV1,
+        ) -> Result<Option<crate::GroupAccountV1>, IoErrorIdentityV1> {
+            self.0.push(HostOpV1::SystemGroup);
+            Ok(None)
+        }
+        fn user_groups(
+            &mut self,
+            _: &std::ffi::CStr,
+        ) -> Result<Option<Vec<u32>>, IoErrorIdentityV1> {
+            self.0.push(HostOpV1::SystemUserGroups);
+            Ok(None)
         }
         fn resource_map_anonymous(
             &mut self,
@@ -7411,12 +7511,48 @@ mod tests {
             &revocation,
             &mut ResourceTableV1::default(),
             operation,
-            Some(token),
+            (!operation.is_ambient()).then_some(token),
             ResourceInputsV1::None,
             request,
         )
         .unwrap();
         (reply.outcome, backend.0)
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.17).
+    ///
+    /// MEASURED: at the dispatcher both lanes share, the answer to a number beyond 32
+    /// bits and to a name with a zero octet, and which calls
+    /// reach the backend; and beside them the greatest number and an empty name. CLAIMED:
+    /// what no account can have is no account, and the database is not asked for it.
+    /// THE GAP: that each lane gives a number it cannot hold as the greatest one of 64
+    /// bits is seen in `ken-cli`.
+    #[test]
+    fn no_one_is_asked_for_an_account_that_cannot_be() {
+        use crate::AccountKeyV1::{Name, Number};
+        let ask = |request: CanonicalRequestV1, operation| {
+            answer_of_a_grant(crate::RightSet::NONE, crate::AUTH_NONE, operation, &request)
+        };
+        let none = |reply| CanonicalOutcomeV1::Success(reply);
+        for account in [Number(1 << 32), Number(u64::MAX), Name(b"root\0".to_vec())] {
+            let user = CanonicalRequestV1::SystemUser { account: account.clone() };
+            let answer = (none(CanonicalReplyV1::UserAccount(None)), vec![]);
+            assert_eq!(ask(user, HostOpV1::SystemUser), answer);
+            let group = CanonicalRequestV1::SystemGroup { account };
+            let answer = (none(CanonicalReplyV1::GroupAccount(None)), vec![]);
+            assert_eq!(ask(group, HostOpV1::SystemGroup), answer);
+        }
+        for (name, asked) in [(&b"root\0x"[..], 0), (b"", 1), (b"\xff", 1)] {
+            let request = CanonicalRequestV1::SystemUserGroups { name: name.to_vec() };
+            let (_, calls) = ask(request, HostOpV1::SystemUserGroups);
+            assert_eq!(calls, vec![HostOpV1::SystemUserGroups; asked], "{name:?}");
+        }
+        for account in [Number(u32::MAX.into()), Name(Vec::new())] {
+            let user = CanonicalRequestV1::SystemUser { account: account.clone() };
+            assert_eq!(ask(user, HostOpV1::SystemUser).1, [HostOpV1::SystemUser]);
+            let group = CanonicalRequestV1::SystemGroup { account };
+            assert_eq!(ask(group, HostOpV1::SystemGroup).1, [HostOpV1::SystemGroup]);
+        }
     }
 
     /// Promise class: durable invariant (spec 38 §1.12).
@@ -7758,6 +7894,20 @@ mod tests {
             (HostOpV1::SystemNames, CanonicalRequestV1::SystemNames),
             (HostOpV1::SystemProcessors, CanonicalRequestV1::SystemProcessors),
             (HostOpV1::SystemIdentity, CanonicalRequestV1::SystemIdentity),
+            (
+                HostOpV1::SystemUser,
+                CanonicalRequestV1::SystemUser { account: crate::AccountKeyV1::Number(0) },
+            ),
+            (
+                HostOpV1::SystemGroup,
+                CanonicalRequestV1::SystemGroup {
+                    account: crate::AccountKeyV1::Name(b"a".to_vec()),
+                },
+            ),
+            (
+                HostOpV1::SystemUserGroups,
+                CanonicalRequestV1::SystemUserGroups { name: b"a".to_vec() },
+            ),
         ];
         // The explicit request inventory is independent of HostOpV1::ALL.
         // A newly native-tested pre-resource operation must gain a request

@@ -549,6 +549,20 @@ struct ResolveNameRequestV1 {
     port: u64,
 }
 
+/// `SystemUser` and `SystemGroup`. The number is 0 if `by_name` is 1, and the
+/// name is empty if it is 0.
+#[repr(C)]
+struct AccountRequestV1 {
+    by_name: u64,
+    number: u64,
+    name: SliceV1,
+}
+
+#[repr(C)]
+struct AccountNameRequestV1 {
+    name: SliceV1,
+}
+
 #[repr(C)]
 struct ReadinessRegisterRequestV1 {
     set: u64,
@@ -700,6 +714,9 @@ const REPLY_EVENT_COUNT: u64 = 16;
 const REPLY_SYSTEM_NAMES: u64 = 17;
 const REPLY_SYSTEM_PROCESSORS: u64 = 18;
 const REPLY_PROCESS_IDENTITY: u64 = 19;
+const REPLY_USER_ACCOUNT: u64 = 20;
+const REPLY_GROUP_ACCOUNT: u64 = 21;
+const REPLY_USER_GROUPS: u64 = 22;
 
 struct ProcessContext {
     _posture: ProcessPostureV1,
@@ -1020,6 +1037,27 @@ impl HostEffectBackendV1 for ProcessHost {
 
     fn process_identity(&mut self) -> Result<crate::ProcessIdentityV1, IoErrorIdentityV1> {
         crate::process_identity_v1()
+    }
+
+    fn user_account(
+        &mut self,
+        account: &crate::AccountV1,
+    ) -> Result<Option<crate::UserAccountV1>, IoErrorIdentityV1> {
+        crate::user_account_v1(account)
+    }
+
+    fn group_account(
+        &mut self,
+        account: &crate::AccountV1,
+    ) -> Result<Option<crate::GroupAccountV1>, IoErrorIdentityV1> {
+        crate::group_account_v1(account)
+    }
+
+    fn user_groups(
+        &mut self,
+        name: &std::ffi::CStr,
+    ) -> Result<Option<Vec<u32>>, IoErrorIdentityV1> {
+        crate::user_groups_v1(name)
     }
 
     fn console_write(
@@ -2146,6 +2184,17 @@ fn set_encoded_reply(reply: &mut HostReplyV1, tag: u64, bytes: Vec<u8>, context:
     reply.bytes = SliceV1 { data: bytes.as_ptr(), len: bytes.len() };
 }
 
+/// 0 for no account, or 1, the numbers in eight octets each, and the name.
+fn account_reply(account: Option<(impl AsRef<[u32]>, Vec<u8>)>) -> Vec<u8> {
+    let mut bytes = u64::from(account.is_some()).to_le_bytes().to_vec();
+    if let Some((numbers, name)) = account {
+        let numbers = numbers.as_ref().iter();
+        bytes.extend(numbers.flat_map(|&number| u64::from(number).to_le_bytes()));
+        bytes.extend(name);
+    }
+    bytes
+}
+
 fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut ProcessContext) {
     reply.detail = 0;
     reply.effective_request = 0;
@@ -2336,6 +2385,22 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
                 .flat_map(|number| u64::from(*number).to_le_bytes())
                 .collect();
             set_encoded_reply(reply, REPLY_PROCESS_IDENTITY, bytes, context);
+        }
+        // The account answers of spec 38 §1.17 begin with 1, or are 0 alone for an
+        // account that the system does not have. Native code reads them in
+        // `lower_account_reply`.
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::UserAccount(account)) => {
+            // The two numbers, then the name up to the end.
+            let account = account.map(|account| ([account.user, account.group], account.name));
+            set_encoded_reply(reply, REPLY_USER_ACCOUNT, account_reply(account), context);
+        }
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::GroupAccount(account)) => {
+            let account = account.map(|account| ([account.group], account.name));
+            set_encoded_reply(reply, REPLY_GROUP_ACCOUNT, account_reply(account), context);
+        }
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::UserGroups(groups)) => {
+            let groups = groups.map(|groups| (groups, Vec::new()));
+            set_encoded_reply(reply, REPLY_USER_GROUPS, account_reply(groups), context);
         }
         CanonicalOutcomeV1::Success(CanonicalReplyV1::WouldBlock) => {
             reply.tag = REPLY_WOULD_BLOCK;
@@ -3390,6 +3455,36 @@ unsafe fn decode_native_request_v1(
             };
             (None, crate::ResourceInputsV1::None, request)
         }
+        HostOpV1::SystemUser | HostOpV1::SystemGroup
+            if request_size == std::mem::size_of::<AccountRequestV1>() =>
+        {
+            if !request.cast::<AccountRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<AccountRequestV1>() };
+            let name = unsafe { borrowed_slice(&wire.name) }.ok_or(-1)?;
+            let account = match (wire.by_name, wire.number, name) {
+                (0, number, []) => crate::AccountKeyV1::Number(number),
+                (1, 0, name) => crate::AccountKeyV1::Name(name.to_vec()),
+                _ => return Err(-1),
+            };
+            let request = if op == HostOpV1::SystemUser {
+                CanonicalRequestV1::SystemUser { account }
+            } else {
+                CanonicalRequestV1::SystemGroup { account }
+            };
+            (None, crate::ResourceInputsV1::None, request)
+        }
+        HostOpV1::SystemUserGroups
+            if request_size == std::mem::size_of::<AccountNameRequestV1>() =>
+        {
+            if !request.cast::<AccountNameRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<AccountNameRequestV1>() };
+            let name = unsafe { borrowed_slice(&wire.name) }.ok_or(-1)?.to_vec();
+            (None, crate::ResourceInputsV1::None, CanonicalRequestV1::SystemUserGroups { name })
+        }
         HostOpV1::ReadinessOpen if request_size == std::mem::size_of::<UnitRequestV1>() => {
             if !request.cast::<UnitRequestV1>().is_aligned() {
                 return Err(-1);
@@ -4364,6 +4459,9 @@ mod tests {
         assert_eq!(effect_binding("tag", "reply.system_names"), REPLY_SYSTEM_NAMES);
         assert_eq!(effect_binding("tag", "reply.system_processors"), REPLY_SYSTEM_PROCESSORS);
         assert_eq!(effect_binding("tag", "reply.process_identity"), REPLY_PROCESS_IDENTITY);
+        assert_eq!(effect_binding("tag", "reply.user_account"), REPLY_USER_ACCOUNT);
+        assert_eq!(effect_binding("tag", "reply.group_account"), REPLY_GROUP_ACCOUNT);
+        assert_eq!(effect_binding("tag", "reply.user_groups"), REPLY_USER_GROUPS);
         assert_eq!(
             effect_binding("tag", "metadata_present.mode"),
             METADATA_PRESENT_MODE

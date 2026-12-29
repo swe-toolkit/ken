@@ -85,6 +85,10 @@ pub use system_v1::{
     ProcessIdentityV1, SystemNamesV1, SystemProcessorsV1, process_identity_v1, system_names_v1,
     system_processors_v1,
 };
+pub use account_db_v1::{
+    AccountKeyV1, AccountV1, GroupAccountV1, UserAccountV1, group_account_v1, user_account_v1,
+    user_groups_v1,
+};
 pub use revocation_v1::RevocationDomain;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

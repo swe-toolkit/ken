@@ -4315,6 +4315,34 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         ],
     };
 
+    const OPTIONAL_USER: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::OptionNone),
+            N::Fixed {
+                role: R::OptionSome,
+                children: &[N::Fixed {
+                    role: R::UserAccount,
+                    children: &[REPLY_TEXT, N::native_int(), N::native_int()],
+                }],
+            },
+        ]));
+    const OPTIONAL_GROUP: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::OptionNone),
+            N::Fixed {
+                role: R::OptionSome,
+                children: &[N::Fixed {
+                    role: R::GroupAccount,
+                    children: &[REPLY_TEXT, N::native_int()],
+                }],
+            },
+        ]));
+    const OPTIONAL_GROUP_LIST: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::OptionNone),
+            N::Fixed { role: R::OptionSome, children: &[GROUP_LIST] },
+        ]));
+
     let (error, ok) = match operation {
         // Returns a `Bool` before any synthesized producer runs, so neither arm
         // exists. Not a gap: the early return is above the synthesis entirely.
@@ -4328,6 +4356,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::SystemNames => (IO_ERRORS, SYSTEM_NAMES),
         Op::SystemProcessors => (IO_ERRORS, SYSTEM_PROCESSORS),
         Op::SystemIdentity => (IO_ERRORS, PROCESS_IDENTITY),
+        Op::SystemUser => (IO_ERRORS, OPTIONAL_USER),
+        Op::SystemGroup => (IO_ERRORS, OPTIONAL_GROUP),
+        Op::SystemUserGroups => (IO_ERRORS, OPTIONAL_GROUP_LIST),
         Op::FsReadFile => (READ_FILE_ERROR, N::Absent),
         Op::FsOpen => (READ_FILE_ERROR, N::Absent),
         // ⚠ The `ok` arm here is the emitter's `else` branch, which is `Unit`.

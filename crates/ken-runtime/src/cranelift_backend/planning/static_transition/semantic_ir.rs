@@ -212,6 +212,8 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     FileOperationCreateHardLink,
     /// The operation that sets times appends after every earlier role.
     FileOperationSetTimes,
+    UserAccount,
+    GroupAccount,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -351,6 +353,8 @@ impl SynthesizedFixedConstructorRole {
         Self::FileOperationCreateSymbolicLink,
         Self::FileOperationCreateHardLink,
         Self::FileOperationSetTimes,
+        Self::UserAccount,
+        Self::GroupAccount,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -462,6 +466,8 @@ impl SynthesizedFixedConstructorRole {
             Self::FileOperationCreateSymbolicLink => &symbols.file_operation_create_symbolic_link,
             Self::FileOperationCreateHardLink => &symbols.file_operation_create_hard_link,
             Self::FileOperationSetTimes => &symbols.file_operation_set_times,
+            Self::UserAccount => &symbols.user_account,
+            Self::GroupAccount => &symbols.group_account,
         }
     }
 }
@@ -1078,6 +1084,8 @@ pub(super) fn build_synthesized_constructor_inventory(
         SynthesizedFixedConstructorRole::FileOperationCreateSymbolicLink,
         SynthesizedFixedConstructorRole::FileOperationCreateHardLink,
         SynthesizedFixedConstructorRole::FileOperationSetTimes,
+        SynthesizedFixedConstructorRole::UserAccount,
+        SynthesizedFixedConstructorRole::GroupAccount,
     ];
 
     let mut identities = BTreeMap::new();

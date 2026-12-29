@@ -23630,6 +23630,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         | MonotonicTimerOpen | MonotonicTimerArm | MonotonicTimerDisarm | MonotonicTimerTake
         | SignalClaimOpen | SignalClaimTake | BufferThaw
         | SystemNames | SystemProcessors | SystemIdentity
+        | SystemUser | SystemGroup | SystemUserGroups
         | NetAcceptNonblocking | NetReceiveNonblocking | NetSendNonblocking | NetDatagramSendToNonblocking | NetDatagramReceiveFromNonblocking => RowSummand::HostAuth,
     })
 }
