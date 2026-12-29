@@ -1,9 +1,11 @@
 //! RT-NATIVE-TREE-MIRROR-MEMORY-GROWTH,
 //! LANG-NATIVE-LET-VALUE-AROUND-A-FUNCTION-REPEATED,
-//! LANG-NATIVE-LET-CONSTRUCTOR-FIELD-REPEATED and
-//! RT-NATIVE-MANY-LETS-IN-FRONT-OF-A-VALUE: what a function was built from is
+//! LANG-NATIVE-LET-CONSTRUCTOR-FIELD-REPEATED,
+//! RT-NATIVE-MANY-LETS-IN-FRONT-OF-A-VALUE and
+//! LANG-NATIVE-FUNCTION-RECORD-CHOSEN-AT-RUN-TIME: what a function was built from is
 //! computed once in a native program, however often a call runs that function. So
-//! are the fields of a constructor or a pair that the function reads.
+//! are the fields of a constructor or a pair that the function reads, and so is a
+//! choice between functions, or between records of them, made while the program runs.
 //!
 //! `keep` runs its predicate once for each element, and `copy` makes a list as
 //! long as the one it is given. A predicate that reads one copy costs words in
@@ -12,19 +14,23 @@
 //! **Promise classes.** That both lanes agree is a durable invariant
 //! (`spec/40-runtime/42-evaluation.md` §2). So are the bounds: they compare two
 //! runs of one program and pin no count. So is the number of times a `let` in
-//! front of a function, or a field, is computed: it is worked out from three
-//! programs, not pinned as words.
+//! front of a function, a field, or such a choice is computed: it is worked out from
+//! three programs, not pinned as words. The rows that expect a refusal of a record of
+//! functions are transition sentinels; each names what retires it.
 //!
 //! **MEASURED:** exit status and output in both lanes; the invocation words that
 //! a native run allocates, for a list and for one four times as long; the size
 //! of two built programs; the prepared bodies of two programs. **CLAIMED:** a
 //! value bound outside a function, in front of it, or given to one that builds a
 //! function, or standing in a field of a constructor or a pair, is not computed
-//! again at each run, and it still faults where the function never runs. **GAP:**
-//! three kinds of field are still computed at each use, and the rows show only
-//! that such a program builds and is right: data that holds a function and is
-//! chosen while the program runs, data that holds a proof and is made by a call,
-//! and those of a value with more than 64 fields that compute. Nothing is said about
+//! again at each run, and it still faults where the function never runs. A record of
+//! functions that is chosen while the program runs builds, and what decides it and what
+//! its arm computes run once. **GAP:** two kinds of field are still computed at each
+//! use, and the rows show only that such a program builds and is right: data that holds
+//! a proof and is made by a call, and those of a value with more than 64 fields that
+//! compute. Refused are a record of functions that a recursive function answers, one
+//! chosen from more than 64, and one whose arm keeps a value of a type in `Type 1`.
+//! So is a record that is taken apart once, in front of the loop. Nothing is said about
 //! a function that a declaration answers and that is not unfolded.
 
 #![cfg(target_os = "linux")]
@@ -121,6 +127,10 @@ struct Run {
 impl Program {
     #[track_caller]
     fn new(text: &str) -> Self {
+        Self::build(text).unwrap_or_else(|refusal| panic!("native build: {refusal}"))
+    }
+
+    fn build(text: &str) -> Result<Self, String> {
         // Under the workspace, so the program finds `catalog/packages` above it.
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let source = directory.path().join("program.ken");
@@ -145,12 +155,12 @@ impl Program {
                 profile,
             )
         })
-        .unwrap_or_else(|refusal| panic!("native build: {refusal}"));
-        Self {
+        .map_err(|refusal| refusal.to_string())?;
+        Ok(Self {
             directory,
             source,
             built,
-        }
+        })
     }
 
     /// Runs both lanes with one argument, which must agree.
@@ -560,8 +570,9 @@ fn a_field_is_bound_where_its_constructor_is_named() {
     assert_eq!(read(&nothing, "(some o)"), read("", "xs"));
 }
 
-/// Which function the field holds is known when the program runs, and native code
-/// cannot keep such a function in data that a binding holds.
+/// Which function the field holds is known when the program runs. Native code cannot
+/// keep such a function in data that a binding holds, so the choice is bound, as data,
+/// and the function is not.
 #[test]
 fn a_field_that_holds_a_function_chosen_at_run_time_is_not_bound() {
     let program = Program::new(&over_fields(
@@ -570,6 +581,282 @@ fn a_field_that_holds_a_function_chosen_at_run_time_is_not_bound() {
     for list in ["a".to_string(), letters(32)] {
         assert_eq!(program.run(&list).status as usize, list.len().div_ceil(2));
     }
+}
+
+/// `over_fields` with ways to choose a value that holds a function while the program
+/// runs. In each, the arm for one element answers `True` where the other compares, so
+/// that the wrong arm counts wrong.
+fn over_choices(body: &str) -> String {
+    let choices = "
+data Rated = MkRated (UInt8 → Bool) (UInt8 → UInt8) Int
+
+fn rated (r : Rated) (x : UInt8) : Bool = match r {
+  MkRated p f n ↦ match p (f x) { True ↦ leq_int n (uint8_to_int (f x)); False ↦ False } }
+
+fn next (x : UInt8) : UInt8 = int_to_uint8_raw (add_int (uint8_to_int x) (1 : Int))
+
+fn one (xs : List UInt8) : Bool = leq_int (count xs) (1 : Int)
+
+fn plain (xs : List UInt8) : Held =
+  match one xs { True ↦ Hold (λx. True); False ↦ Hold (first xs) }
+
+fn plain_rated (xs : List UInt8) : Rated = match one xs {
+  True ↦ MkRated (λx. eq_int (uint8_to_int x) (98 : Int)) next (98 : Int);
+  False ↦ MkRated (first xs) (λx. x) (97 : Int) }
+
+fn plain_of_three (xs : List UInt8) : Held = match leq_int (count xs) (0 : Int) {
+  True ↦ Hold (λx. False);
+  False ↦ match one xs { True ↦ Hold (λx. True); False ↦ Hold (first xs) } }
+
+fn decided (xs : List UInt8) : Held =
+  match one (copy xs) { True ↦ Hold (λx. True); False ↦ Hold (first xs) }
+
+fn decided_function (xs : List UInt8) : UInt8 → Bool =
+  match one (copy xs) { True ↦ λx. True; False ↦ first xs }
+
+fn in_arm (xs : List UInt8) : Held = match one xs {
+  True ↦ let c = copy xs in Hold (λx. one c);
+  False ↦ let c = copy xs in Hold (λx. first c x) }
+
+fn rated_in_arm (xs : List UInt8) : Rated = match one xs {
+  True ↦ MkRated (λx. True) (λx. x) (count (copy xs));
+  False ↦ MkRated (first xs) (λx. x) (count (copy xs)) }
+
+fn present (xs : List UInt8) : Option Held = match xs {
+  Nil ↦ None Held;
+  Cons _ _ ↦ let c = copy xs in Some Held (Hold (λx. first c x)) }
+
+fn copied (xs : List UInt8) : Option (List UInt8) =
+  match xs { Nil ↦ None (List UInt8); Cons _ _ ↦ Some (List UInt8) (copy xs) }
+
+fn of_field (o : Option (List UInt8)) : Held =
+  match o { None ↦ Hold (λx. True); Some c ↦ Hold (first c) }
+
+fn like_each_a (ys : List UInt8) (x : UInt8) : Bool = match ys {
+  Nil ↦ True;
+  Cons y r ↦ match eq_int (uint8_to_int y) (98 : Int) {
+    True ↦ like_each_a r x;
+    False ↦ match eq_int (uint8_to_int y) (uint8_to_int x) {
+      True ↦ like_each_a r x; False ↦ False } } }
+
+fn given (xs : List UInt8) : Held =
+  match one xs { True ↦ Hold (first (copy xs)); False ↦ Hold (like_each_a (copy xs)) }
+
+fn found (xs : List UInt8) (ys : List UInt8) : Held = match ys {
+  Nil ↦ Hold (first xs);
+  Cons y r ↦ match first xs y { True ↦ found xs r; False ↦ Hold (first xs) } }
+
+proc work ";
+    over_fields(body).replace("\nproc work ", choices)
+}
+
+/// `let h : Held = value in` a loop that runs the function in it.
+fn over_held(value: &str) -> String {
+    over_choices(&format!(
+        "let h : Held = {value} in leave (keep (λx. held h x) xs)"
+    ))
+}
+
+/// The program counts the elements that are like the first one, for one and for 80.
+#[track_caller]
+fn counts_the_first_letter(text: &str) {
+    let program = Program::new(text);
+    for list in ["a".to_string(), letters(80)] {
+        let work = text.rsplit_once("proc work").unwrap().1;
+        assert_eq!(
+            program.run(&list).status as usize,
+            list.len().div_ceil(2),
+            "{work}"
+        );
+    }
+}
+
+/// LANG-NATIVE-FUNCTION-RECORD-CHOSEN-AT-RUN-TIME, AC-1.
+#[test]
+fn a_record_of_functions_chosen_at_run_time() {
+    counts_the_first_letter(&over_held("plain xs"));
+}
+
+#[test]
+fn a_record_of_two_functions_and_a_number_chosen_at_run_time() {
+    counts_the_first_letter(&over_choices(
+        "let r : Rated = plain_rated xs in leave (keep (λx. rated r x) xs)",
+    ));
+}
+
+/// Each record is taken apart inside the loop, one in an arm of the other, so native
+/// code has to know the constructor of both.
+#[test]
+fn two_records_of_functions_chosen_at_run_time_and_taken_apart_together() {
+    let both = "match r { MkRated p f n ↦ match s { MkRated q g m ↦ match p (f x) {
+        True ↦ match q (g x) { True ↦ leq_int n m; False ↦ False }; False ↦ False } } }";
+    counts_the_first_letter(&over_choices(&format!(
+        "let r : Rated = plain_rated xs in let s : Rated = plain_rated xs in
+        leave (keep (λx. {both}) xs)"
+    )));
+}
+
+#[test]
+fn a_record_of_functions_chosen_from_three_at_run_time() {
+    counts_the_first_letter(&over_held("plain_of_three xs"));
+}
+
+/// What decides the choice and what the chosen arm computes run once. This row is for
+/// a record; the next two are for what an arm computes in a field or in an argument of
+/// the function that it answers, and for a record in a constructor and a plain function.
+#[test]
+fn a_choice_between_records_is_computed_once_for_one_element_and_for_80() {
+    copies_the_list_once(&[over_held("decided xs"), over_held("in_arm xs")]);
+}
+
+#[test]
+fn a_field_and_an_argument_in_an_arm_are_computed_once_for_one_element_and_for_80() {
+    copies_the_list_once(&[
+        over_choices("let r : Rated = rated_in_arm xs in leave (keep (λx. rated r x) xs)"),
+        over_held("given xs"),
+    ]);
+}
+
+#[test]
+fn a_choice_in_a_constructor_or_between_functions_is_computed_once_for_one_element_and_for_80() {
+    copies_the_list_once(&[
+        over_choices(
+            "let o : Option Held = Some Held (decided xs) in leave (keep (λx. held_in o x) xs)",
+        ),
+        over_choices("let p : UInt8 → Bool = decided_function xs in leave (keep (λx. p x) xs)"),
+    ]);
+}
+
+/// One arm answers another constructor than the other, and an arm uses a field of what
+/// is matched on. The list is copied once here too.
+#[test]
+fn a_choice_keeps_the_constructor_and_the_field_that_an_arm_reads() {
+    for text in [
+        over_choices("let o : Option Held = present xs in leave (keep (λx. held_in o x) xs)"),
+        over_held("of_field (copied xs)"),
+    ] {
+        let times = growth(&text, half, false);
+        assert!(times < LINEAR, "{times} times the words");
+    }
+}
+
+#[test]
+fn eight_records_of_functions_chosen_in_a_row() {
+    let names: String = (0..8)
+        .map(|i| format!("let h{i} : Held = plain_of_three xs in "))
+        .collect();
+    let all = (0..8).fold("True".to_string(), |rest, i| {
+        format!("(match held h{i} x {{ True ↦ {rest}; False ↦ False }})")
+    });
+    counts_the_first_letter(&over_choices(&format!(
+        "{names} leave (keep (λx. {all}) xs)"
+    )));
+}
+
+/// The record is made from a value that no program has, so no arm answers it, and it
+/// stays the match that it is. Only the bodies are prepared: native code for a match
+/// without arms is another matter.
+#[test]
+fn a_record_of_functions_chosen_from_no_arm() {
+    let text = over_choices(
+        "match no_void xs { None ↦ leave (keep (first xs) xs); Some v ↦ leave (never v xs) }",
+    );
+    let void = "
+data Void : Type where { }
+
+fn never (v : Void) (xs : List UInt8) : Int =
+  let h : Held = match v { } in keep (λx. held h x) xs
+
+fn no_void (xs : List UInt8) : Option Void =
+  match one xs { True ↦ None Void; False ↦ None Void }
+
+proc work ";
+    let bodies = prepared(&text.replace("\nproc work ", void));
+    assert!(!bodies.is_empty());
+}
+
+/// The record is one of `ends`, and the length of the list decides which.
+fn over_ends(ends: usize) -> String {
+    let arm = |i: usize| {
+        let bound = 2 * i;
+        format!("Hold (λx. match first xs x {{ True ↦ leq_int (count xs) ({bound} : Int); False ↦ False }})")
+    };
+    let chosen = (0..ends - 1).rev().fold(arm(ends - 1), |rest, i| {
+        let bound = 2 * i;
+        format!(
+            "match leq_int (count xs) ({bound} : Int) {{ True ↦ {}; False ↦ {rest} }}",
+            arm(i)
+        )
+    });
+    over_held(&format!("({chosen})"))
+}
+
+/// Promise class of this row: transition sentinel. The number is `MOST_ENDS`, a budget
+/// that bounds the cost of a build; above it the record is refused, as every such record
+/// once was. The row goes when that budget goes. If only the number changes, the row
+/// takes the new one.
+#[test]
+fn a_record_of_functions_is_one_of_64_and_not_of_65() {
+    let refused = Program::build(&over_ends(65)).map(|_| ()).unwrap_err();
+    assert!(
+        refused.contains("Call: callee is not a closure"),
+        "{refused}"
+    );
+    counts_the_first_letter(&over_ends(64));
+}
+
+/// A function that calls itself answers the record. Its answer is a call and no match,
+/// so the function itself would have to be kept. The same loop over a record from a
+/// function that does not call itself builds. Promise class of this row: transition
+/// sentinel. It goes when native code can keep a function made at run time in data.
+#[test]
+fn a_record_of_functions_that_a_recursive_function_answers_is_refused() {
+    let refused = Program::build(&over_held("found xs xs"))
+        .map(|_| ())
+        .unwrap_err();
+    assert!(
+        refused.contains("Call: callee is not a closure"),
+        "{refused}"
+    );
+    counts_the_first_letter(&over_held("plain xs"));
+}
+
+/// The arm keeps a value whose own type is in `Type 1`, and the choice is kept in a
+/// family of `Type`. The program is refused; the compiler does not make a term that the
+/// kernel turns down. The same record builds if the arm keeps the list in that value.
+/// Promise class of this row: transition sentinel. It goes when a choice can keep a
+/// value of a larger type.
+#[test]
+fn a_record_of_functions_that_keeps_a_value_of_a_larger_type_is_refused() {
+    let over_larger = |kept: &str| {
+        let larger = format!(
+            "
+data Larger : Type 1 where {{ Plain : List UInt8 → Larger; Typed : (b : Type) → List UInt8 → Larger }}
+
+fn larger (xs : List UInt8) : Larger =
+  match one xs {{ True ↦ Plain xs; False ↦ Typed Int (copy xs) }}
+
+fn list_in (l : Larger) : List UInt8 = match l {{ Plain c ↦ c; Typed _ c ↦ c }}
+
+fn holding (xs : List UInt8) : Held =
+  match one xs {{ True ↦ Hold (λx. True); False ↦ {kept} }}
+
+proc work "
+        );
+        over_held("holding xs").replace("\nproc work ", &larger)
+    };
+    let refused = Program::build(&over_larger(
+        "let l = larger xs in Hold (λx. first (list_in l) x)",
+    ))
+    .map(|_| ())
+    .unwrap_err();
+    assert!(
+        refused.contains("Call: callee is not a closure"),
+        "{refused}"
+    );
+    counts_the_first_letter(&over_larger(
+        "let c = list_in (larger xs) in Hold (λx. first c x)",
+    ));
 }
 
 /// The proof is about the field beside it, so binding that field makes the kernel
@@ -687,7 +974,7 @@ fn faults_over_the_empty_list(keep: &str, bound: &str, predicate: &str) {
     let divided = "(div_int (100 : Int) (sub_int (count xs) (1 : Int)))";
     let argument = format!("({} {predicate})", bound.replace("DIVIDED", divided));
     let kept = keep.replace("PREDICATE", &argument);
-    let program = Program::new(&over_fields(&format!(
+    let program = Program::new(&over_choices(&format!(
         "leave (add_int (7 : Int) ({kept} (Nil UInt8)))"
     )));
     assert_eq!(program.run("abc").status, 7);
@@ -732,6 +1019,29 @@ fn a_field_that_can_fault_faults_though_the_function_never_runs() {
         (some, "λx. leq_int (number o) (uint8_to_int x)"),
         (some, "λx. True"),
         (beside, "λx. leq_int p.1 (uint8_to_int x)"),
+    ] {
+        faults_over_the_empty_list("keep PREDICATE", bound, predicate);
+    }
+}
+
+/// What decides a choice between functions divides, or an arm does, and no function
+/// ever runs.
+#[test]
+fn a_choice_between_functions_that_can_fault_faults_though_none_runs() {
+    let held = "λx. held h x";
+    for (bound, predicate) in [
+        (
+            "let h : Held = match leq_int DIVIDED (3 : Int) { True ↦ Hold (λx. True); False ↦ Hold (first xs) } in",
+            held,
+        ),
+        (
+            "let h : Held = match one xs { True ↦ (let c : Int = DIVIDED in Hold (λx. leq_int c (3 : Int))); False ↦ Hold (first xs) } in",
+            held,
+        ),
+        (
+            "let p : UInt8 → Bool = match one xs { True ↦ (let c : Int = DIVIDED in λx. leq_int c (3 : Int)); False ↦ first xs } in",
+            "λx. p x",
+        ),
     ] {
         faults_over_the_empty_list("keep PREDICATE", bound, predicate);
     }

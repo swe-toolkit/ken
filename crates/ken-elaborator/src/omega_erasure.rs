@@ -14,8 +14,11 @@ use ken_kernel::{
     Level, PrimReduction, Term,
 };
 
+mod kept_choice;
 mod kept_functions;
+pub(crate) use kept_choice::ChoiceFamilies;
 pub(crate) use kept_functions::kept_functions;
+use kept_choice::KeptChoice;
 use kept_functions::{
     holds_proof, is_constant, needs, storable, KeptFunction, KeptFunctions, Needs,
 };
@@ -860,6 +863,8 @@ pub(crate) struct KeptWork {
     once: bool,
     /// The functions that are compiled once. A call of one can be written out.
     kept: KeptFunctions,
+    /// What a choice between functions is kept in.
+    choice: Option<ChoiceFamilies>,
 }
 
 impl KeptWork {
@@ -899,6 +904,13 @@ impl KeptWork {
 
     pub(crate) fn with_kept_functions(self, kept: KeptFunctions) -> Self {
         Self { kept, ..self }
+    }
+
+    pub(crate) fn with_choice(self, families: ChoiceFamilies) -> Self {
+        Self {
+            choice: Some(families),
+            ..self
+        }
     }
 
     /// Prepare to normalize the body of `id`: its cycle is every definition
@@ -1816,7 +1828,12 @@ impl StrictHead<'_> {
             let (val, body) = if again && self.runs_when_applied(ctx, &ty) {
                 let depth = ctx.len();
                 let val = self.reduce(ctx, &mut kept, &val);
-                (val, shift(&body, (ctx.len() - depth) as i64, 1))
+                let by = (ctx.len() - depth) as i64;
+                let body = shift(&body, by, 1);
+                if let Some(choice) = self.keep_choice(ctx, &val, &weaken(&ty, by)) {
+                    return self.enter_choice(ctx, kept, choice, &weaken(&ty, by), &body);
+                }
+                (val, body)
             } else {
                 (val, body)
             };
@@ -1825,6 +1842,11 @@ impl StrictHead<'_> {
         }
         let depth = ctx.len();
         let mut v = self.reduce(ctx, &mut kept, &val);
+        let here = weaken(&ty, (ctx.len() - depth) as i64);
+        if let Some(choice) = self.keep_choice(ctx, &v, &here) {
+            let body = shift(&body, (ctx.len() - depth) as i64, 1);
+            return self.enter_choice(ctx, kept, choice, &here, &body);
+        }
         for (wanted, set) in [(runs, &self.work.faults), (shares, &self.work.calls)] {
             if wanted {
                 let ty_v = weaken(&ty, (ctx.len() - depth) as i64);
@@ -1900,6 +1922,29 @@ impl StrictHead<'_> {
         (kept, head)
     }
 
+    /// Reduce `body` with its variable 0 bound to the value of `choice`, of type `ty`.
+    fn enter_choice(
+        &self,
+        ctx: &mut Scope,
+        kept: Vec<Kept>,
+        choice: KeptChoice,
+        ty: &Term,
+        body: &Term,
+    ) -> (Vec<Kept>, Term) {
+        // The decision stands around the value.
+        let body = shift(body, 1, 1);
+        let body = if choice.opened {
+            Term::Let {
+                ty: Box::new(weaken(ty, 1)),
+                val: Box::new(choice.value),
+                body: Box::new(body),
+            }
+        } else {
+            subst0(&body, &choice.value)
+        };
+        self.enter(ctx, kept, choice.decision, choice.decision_ty, body)
+    }
+
     /// Bind what the fields of `v : ty`, a constructor or a pair, still compute,
     /// so that `v` can be written at each use and its fields are computed once.
     /// A field that can fault was bound by [`Self::settle`] before.
@@ -1919,7 +1964,22 @@ impl StrictHead<'_> {
             let second = self.share_field(ctx, kept, &weaken(b, by), Some(second_ty));
             return Term::pair(weaken(&first, (ctx.len() - at) as i64), second);
         }
-        let (head, args) = peel_app(&v);
+        self.share_arguments(ctx, kept, &v)
+    }
+
+    /// [`Self::share_fields`] for the arguments that the function `v` was given already,
+    /// if it is a call that waits for more. They would run again at each call.
+    fn share_given(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, v: Term) -> Term {
+        let waits = matches!(v, Term::App(..)) && application_arguments(self.env, &v).1;
+        if !waits || matches!(application_head(&v), Term::Constructor { .. }) {
+            return v;
+        }
+        self.share_arguments(ctx, kept, &v)
+    }
+
+    fn share_arguments(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, v: &Term) -> Term {
+        let depth = ctx.len();
+        let (head, args) = peel_app(v);
         let mut shared = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let mut a = weaken(a, (ctx.len() - depth) as i64);
@@ -1974,6 +2034,21 @@ impl StrictHead<'_> {
             }
             return self.share_fields(ctx, kept, v, &ty);
         }
+        if let Some(choice) = self.keep_choice(ctx, &v, &ty) {
+            ctx.bind(self.checked, &choice.decision_ty, &choice.decision);
+            kept.push(Kept {
+                ty: choice.decision_ty,
+                val: choice.decision,
+                only_once: true,
+                for_arms: false,
+            });
+            return if choice.opened {
+                self.share_fields(ctx, kept, choice.value, &weaken(&ty, 1))
+            } else {
+                choice.value
+            };
+        }
+        let v = if data { v } else { self.share_given(ctx, kept, v) };
         if !data || !storable(self.checked, ctx, &ty, &self.work.kept.absent) {
             return if ctx.len() > depth { v } else { a.clone() };
         }

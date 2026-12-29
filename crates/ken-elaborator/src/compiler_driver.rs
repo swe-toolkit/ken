@@ -3652,7 +3652,16 @@ fn normalize_native_closure(
         &type_level,
         env.prelude_env.itree_id,
     )
-    .with_kept_functions(kept_functions);
+    .with_kept_functions(kept_functions)
+    .with_choice(crate::omega_erasure::ChoiceFamilies {
+        result: env.prelude_env.result_id,
+        err: env.prelude_env.err_id,
+        ok: env.prelude_env.ok_id,
+        prod: env.prelude_env.prod_id,
+        mkprod: env.prelude_env.mkprod_id,
+        unit: env.prelude_env.unit_id,
+        mkunit: env.prelude_env.mkunit_id,
+    });
     // Recursive barriers give this normalization its own immutable environment.
     let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
     // The view decides what unfolds; the checked environment decides what is
