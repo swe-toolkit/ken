@@ -490,6 +490,9 @@ claim with no conformance case is a claim no one can rely on
   checked field-name metadata and Chapter 49's declared-type name reach,
   private-record projection, class exclusion, effect-row type inclusion and
   preservation, field-table validation, and field-bound native names.
+- `runtime/seed-native-library-shared-catalog-types.md` — Chapter 49's
+  catalog file-module identity sharing, refusal and load-order boundaries,
+  prelude pass-through, and module constructor-number rule.
 - `runtime/evaluation/seed-j-endpoint-comparison.md` — `J` with stuck
   primitive and match endpoints: matching and differing operands, branches,
   and captures under a dependent motive, plus a regular-motive control
