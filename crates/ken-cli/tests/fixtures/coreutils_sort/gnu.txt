@@ -4,7 +4,7 @@
 # after `!`, on stderr, where `|` marks a last line without an end; the entries that changed;
 # and the exit code if it is not 0. `{x*3}` stands for xxx. `given fill NAME TEXT COUNT` is a
 # file with the text so many times. `in TEXT` is standard input, `limit N` the size that no file
-# may pass, and `p2v TEXT` the value of _POSIX2_VERSION.
+# may pass, and `p2v TEXT` the value of _POSIX2_VERSION. With `posix`, POSIXLY_CORRECT is set.
 + f b\s3\na\s10\nc\s2\na\s9\n
 + t x:3:q\ny:10:p\nx:2:r\nz::a\n
 + m \s\sb\n\sa\n\tc\nB\nA\n_z\n-a\n
@@ -7825,4 +7825,803 @@ out ______
 $ -g -i
 in 255.125e2\sb\n-\n+0x205\n0xdB.00\n0Xb7.\sb\n+00.062500\n,e1-e1\n0X9p\t2\n+10.0e-3\n
 ! sort: options '-gi' are incompatible
+exit 2
+== old forms
+$ a -o out
+given write a b\na\n
+posix
+file out a\nb\n
+$ a -oout b
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+posix
+file out a\nb\nx\s2\s1\ny\s1\s2\n
+$ -o out a
+given write a b\na\n
+posix
+file out a\nb\n
+$ a -r
+given write a b\na\n
+posix
+! sort: cannot read: -r: No such file or directory
+exit 2
+$ a -o out
+given write a b\na\n
+posix
+p2v 200112
+! sort: cannot read: -o: No such file or directory
+exit 2
+$ +1 -2 b
+given write b x\s2\s1\ny\s1\s2\n
+posix
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 -2 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+out y 1 2
+out x 2 1
+$ +1 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 -2 +1 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+out y 1 2
+out x 2 1
+$ +1 -2 b
+given write b x\s2\s1\ny\s1\s2\n
+out y 1 2
+out x 2 1
+$ -y a
+given write a b\na\n
+out a
+out b
+$ -y 100 a
+given write a b\na\n
+out a
+out b
+$ -y100 a
+given write a b\na\n
+out a
+out b
+$ -ry a
+given write a b\na\n
+out b
+out a
+$ -y
+! sort: option requires an argument -- 'y'
+! Try 'sort --help' for more information.
+exit 2
+$ -Y a
+given write a b\na\n
+! sort: invalid option -- 'Y'
+! Try 'sort --help' for more information.
+exit 2
+$ a -y
+given write a b\na\n
+! sort: option requires an argument -- 'y'
+! Try 'sort --help' for more information.
+exit 2
+$ -- a -o out
+given write a b\na\n
+posix
+! sort: cannot read: -o: No such file or directory
+exit 2
+$ a -o
+given write a b\na\n
+posix
+! sort: cannot read: -o: No such file or directory
+exit 2
+$ -c a -o out
+given write a b\na\n
+posix
+! sort: extra operand '-o' not allowed with -c
+exit 2
+$ a -o out b
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+posix
+file out a\nb\nx\s2\s1\ny\s1\s2\n
+$ a -o out -o out b
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+posix
+file out a\nb\nx\s2\s1\ny\s1\s2\n
+$ a -o out -o two b
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+posix
+! sort: multiple output files specified
+exit 2
+$ a -o out -r
+given write a b\na\n
+posix
+! sort: cannot read: -r: No such file or directory
+exit 2
+$ a -r -o out
+given write a b\na\n
+posix
+! sort: cannot read: -r: No such file or directory
+exit 2
+$ a b -o out
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+posix
+file out a\nb\nx\s2\s1\ny\s1\s2\n
+$ a -- -o out
+given write a b\na\n
+posix
+! sort: cannot read: --: No such file or directory
+exit 2
+$ a -o out -- b
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+posix
+! sort: cannot read: --: No such file or directory
+exit 2
+$ a -o -- b
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+posix
+file -- a\nb\nx\s2\s1\ny\s1\s2\n
+$ a -o -o
+given write a b\na\n
+posix
+file -o a\nb\n
+$ a -oout -o
+given write a b\na\n
+posix
+! sort: cannot read: -o: No such file or directory
+exit 2
+$ a --output=out
+given write a b\na\n
+posix
+! sort: cannot read: '--output=out': No such file or directory
+exit 2
+$ a -ro out
+given write a b\na\n
+posix
+! sort: cannot read: -ro: No such file or directory
+exit 2
+$ a -c -o out
+given write a b\na\n
+posix
+! sort: cannot read: -c: No such file or directory
+exit 2
+$ -C a -oout
+given write a b\na\n
+posix
+! sort: extra operand '-oout' not allowed with -C
+exit 2
+$ -m a -o a
+given write a b\na\n
+posix
+$ a +1 -2 b
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+posix
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ a -o out +1 b
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+posix
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 a -o out
+given write a b\na\n
+posix
+file out a\nb\n
+$ +1 -2 b -o out
+given write b x\s2\s1\ny\s1\s2\n
+posix
+file out y\s1\s2\nx\s2\s1\n
+$ a -y 3 -o out
+given write a b\na\n
+posix
+! sort: cannot read: -y: No such file or directory
+exit 2
+$ - -o out
+posix
+file out ""
+$ -o out a -o out
+given write a b\na\n
+posix
+file out a\nb\n
+$ -o out a -o two
+given write a b\na\n
+posix
+! sort: multiple output files specified
+exit 2
+$ --check a -o out
+given write a b\na\n
+posix
+! sort: extra operand '-o' not allowed with -c
+exit 2
+$ --check=quiet a -o out
+given write a b\na\n
+posix
+! sort: extra operand '-o' not allowed with -C
+exit 2
+$ -y a -o out
+given write a b\na\n
+posix
+file out a\nb\n
+$ -y 1 a -oout -o out
+given write a b\na\n
+posix
+file out a\nb\n
+$ none -o out
+posix
+! sort: cannot read: none: No such file or directory
+exit 2
+$ a -o dir
+given write a b\na\n
+posix
+! sort: open failed: dir: Is a directory
+exit 2
+$ a -o ""
+given write a b\na\n
+posix
+! sort: open failed: '': No such file or directory
+exit 2
+$ a -o out
+given write a b\na\n
+posix
+p2v 200809
+file out a\nb\n
+$ +1 b
+given write b x\s2\s1\ny\s1\s2\n
+posix
+p2v 200809
+out y 1 2
+out x 2 1
+$ b +1
+given write b x\s2\s1\ny\s1\s2\n
+posix
+p2v 200809
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ a -o out
+given write a b\na\n
+posix
+p2v 200808
+! sort: cannot read: -o: No such file or directory
+exit 2
+$ a -o out
+given write a b\na\n
+posix
+p2v 199209
+file out a\nb\n
+$ +1 -2 b +1
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+out y 1 2
+out x 2 1
+$ +1 +1 -2 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 -2 +1 -r b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+out x 2 1
+out y 1 2
+$ b +1 -2
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+out y 1 2
+out x 2 1
+$ b +1
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 -r b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 -y b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 -0 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+out x 2 1
+out y 1 2
+$ +1 -2x b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: stray character in field spec: invalid field specification '-2x'
+exit 2
+$ +1 -2 +x b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +x: No such file or directory
+exit 2
+$ +1
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 - b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 -- b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 -2 -- +1 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ -- +1 -2 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1x -2 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: invalid option -- '2'
+! Try 'sort --help' for more information.
+exit 2
+$ -k1 +1 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ -n +1 -2 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+out y 1 2
+out x 2 1
+$ +1 -o out b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: cannot read: +1: No such file or directory
+exit 2
+$ +1 -2n -o out b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+file out y\s1\s2\nx\s2\s1\n
+$ +1 -2 -y +1 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+out y 1 2
+out x 2 1
+$ +1 -2 a +1 b
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+out a
+out b
+out y 1 2
+out x 2 1
+$ -c +1 b
+given write b x\s2\s1\ny\s1\s2\n
+p2v 200112
+! sort: extra operand 'b' not allowed with -c
+exit 2
+$ -y abc a
+given write a b\na\n
+! sort: cannot read: abc: No such file or directory
+exit 2
+$ -yabc a
+given write a b\na\n
+out a
+out b
+$ -y -r a
+given write a b\na\n
+out b
+out a
+$ -y -- a
+given write a b\na\n
+out a
+out b
+$ -y +1 b
+given write b x\s2\s1\ny\s1\s2\n
+out y 1 2
+out x 2 1
+$ -y "" a
+given write a b\na\n
+out a
+out b
+$ -y 1x a
+given write a b\na\n
+! sort: cannot read: 1x: No such file or directory
+exit 2
+$ -y-1 a
+given write a b\na\n
+out a
+out b
+$ -y -1 a
+given write a b\na\n
+! sort: invalid option -- '1'
+! Try 'sort --help' for more information.
+exit 2
+$ -y 100
+$ -y0 a
+given write a b\na\n
+out a
+out b
+$ -y 99999999999999999999 a
+given write a b\na\n
+out a
+out b
+$ -yr a
+given write a b\na\n
+out a
+out b
+$ -ry 5 a
+given write a b\na\n
+out b
+out a
+$ -yy a
+given write a b\na\n
+out a
+out b
+$ -y -y a
+given write a b\na\n
+out a
+out b
+$ a -y 3
+given write a b\na\n
+out a
+out b
+$ -y a -y b
+given write a b\na\n
+given write b x\s2\s1\ny\s1\s2\n
+out a
+out b
+out x 2 1
+out y 1 2
+$ -y 1 -c a
+given write a b\na\n
+! sort: a:2: disorder: a
+exit 1
+$ --y a
+given write a b\na\n
+! sort: unrecognized option '--y'
+! Try 'sort --help' for more information.
+exit 2
+$ -y=1 a
+given write a b\na\n
+out a
+out b
+$ -y - a
+given write a b\na\n
+out a
+out b
+$ -y \s1 a
+given write a b\na\n
+! sort: cannot read: ' 1': No such file or directory
+exit 2
+$ -y -k2 b
+given write b x\s2\s1\ny\s1\s2\n
+out y 1 2
+out x 2 1
+$ -y --reverse a
+given write a b\na\n
+out b
+out a
+$ -y 1 2
+! sort: cannot read: 2: No such file or directory
+exit 2
+$ -yo out a
+given write a b\na\n
+! sort: cannot read: out: No such file or directory
+exit 2
+$ -oy a
+given write a b\na\n
+file y a\nb\n
+== quoted names
+$ -c it's
+given write it's b\na\n
+! sort: it's:2: disorder: a
+exit 1
+$ -c f it's
+given write it's b\na\n
+! sort: extra operand "it's" not allowed with -c
+exit 2
+$ -C f it's
+given write it's b\na\n
+! sort: extra operand "it's" not allowed with -C
+exit 2
+$ --files0-from=names it's
+given write it's b\na\n
+! sort: extra operand "it's"
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ --files0-from=noit's
+! sort: open failed: "noit's": No such file or directory
+exit 2
+$ --files0-from=it's
+given write it's b\na\n
+! sort: cannot read: 'b'$'\\n''a'$'\\n': No such file or directory
+exit 2
+$ noit's
+! sort: cannot read: "noit's": No such file or directory
+exit 2
+$ -c noit's
+! sort: open failed: "noit's": No such file or directory
+exit 2
+$ -m noit's
+! sort: cannot read: "noit's": No such file or directory
+exit 2
+$ -o dir/it's/z f
+given write it's b\na\n
+! sort: open failed: "dir/it's/z": No such file or directory
+exit 2
+$ -o it's/z f
+given write it's b\na\n
+! sort: open failed: "it's/z": Not a directory
+exit 2
+$ -k it's f
+given write it's b\na\n
+! sort: invalid number at field start: invalid count at start of 'it\\'s'
+exit 2
+$ -k1it's f
+! sort: stray character in field spec: invalid field specification '1it\\'s'
+exit 2
+$ -k1.it's f
+! sort: invalid number after '.': invalid count at start of 'it\\'s'
+exit 2
+$ -k1,it's f
+! sort: invalid number after ',': invalid count at start of 'it\\'s'
+exit 2
+$ -t it's f
+given write it's b\na\n
+! sort: multi-character tab 'it\\'s'
+exit 2
+$ -S it's f
+given write it's b\na\n
+! sort: invalid -S argument 'it's'
+exit 2
+$ -S 1it's f
+! sort: invalid suffix in -S argument '1it's'
+exit 2
+$ --batch-size=it's f
+given write it's b\na\n
+! sort: invalid --batch-size argument 'it's'
+exit 2
+$ --batch-size=1it's f
+! sort: invalid suffix in --batch-size argument '1it's'
+exit 2
+$ --parallel=it's f
+given write it's b\na\n
+! sort: invalid --parallel argument 'it's'
+exit 2
+$ --parallel=1it's f
+! sort: invalid suffix in --parallel argument '1it's'
+exit 2
+$ --sort=it's f
+given write it's b\na\n
+! sort: invalid argument 'it\\'s' for '--sort'
+! Valid arguments are:
+!   - 'general-numeric'
+!   - 'human-numeric'
+!   - 'month'
+!   - 'numeric'
+!   - 'random'
+!   - 'version'
+! Try 'sort --help' for more information.
+exit 1
+$ --check=it's f
+given write it's b\na\n
+! sort: invalid argument 'it\\'s' for '--check'
+! Valid arguments are:
+!   - 'quiet', 'silent'
+!   - 'diagnose-first'
+! Try 'sort --help' for more information.
+exit 1
+$ --it's f
+! sort: unrecognized option '--it's'
+! Try 'sort --help' for more information.
+exit 2
+$ --reverse=it's f
+given write it's b\na\n
+! sort: option '--reverse' doesn't allow an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --random-source=noit's -R f
+! sort: open failed: "noit's": No such file or directory
+exit 2
+$ --random-source=it's -R f
+given write it's b\na\n
+! sort: 'it\\'s': end of file
+exit 2
+$ +1 -2it's f
+! sort: stray character in field spec: invalid field specification '-2it\\'s'
+exit 2
+$ -c x\\y
+given write x\\y b\na\n
+! sort: x\\y:2: disorder: a
+exit 1
+$ -c f x\\y
+given write x\\y b\na\n
+! sort: extra operand 'x\\y' not allowed with -c
+exit 2
+$ -C f x\\y
+given write x\\y b\na\n
+! sort: extra operand 'x\\y' not allowed with -C
+exit 2
+$ --files0-from=names x\\y
+given write x\\y b\na\n
+! sort: extra operand 'x\\y'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ --files0-from=nox\\y
+! sort: open failed: 'nox\\y': No such file or directory
+exit 2
+$ --files0-from=x\\y
+given write x\\y b\na\n
+! sort: cannot read: 'b'$'\\n''a'$'\\n': No such file or directory
+exit 2
+$ nox\\y
+! sort: cannot read: 'nox\\y': No such file or directory
+exit 2
+$ -c nox\\y
+! sort: open failed: 'nox\\y': No such file or directory
+exit 2
+$ -m nox\\y
+! sort: cannot read: 'nox\\y': No such file or directory
+exit 2
+$ -o dir/x\\y/z f
+given write x\\y b\na\n
+! sort: open failed: 'dir/x\\y/z': No such file or directory
+exit 2
+$ -o x\\y/z f
+given write x\\y b\na\n
+! sort: open failed: 'x\\y/z': Not a directory
+exit 2
+$ -k x\\y f
+given write x\\y b\na\n
+! sort: invalid number at field start: invalid count at start of 'x\\\\y'
+exit 2
+$ -k1x\\y f
+! sort: stray character in field spec: invalid field specification '1x\\\\y'
+exit 2
+$ -k1.x\\y f
+! sort: invalid number after '.': invalid count at start of 'x\\\\y'
+exit 2
+$ -k1,x\\y f
+! sort: invalid number after ',': invalid count at start of 'x\\\\y'
+exit 2
+$ -t x\\y f
+given write x\\y b\na\n
+! sort: multi-character tab 'x\\\\y'
+exit 2
+$ -S x\\y f
+given write x\\y b\na\n
+! sort: invalid -S argument 'x\\y'
+exit 2
+$ -S 1x\\y f
+! sort: invalid suffix in -S argument '1x\\y'
+exit 2
+$ --batch-size=x\\y f
+given write x\\y b\na\n
+! sort: invalid --batch-size argument 'x\\y'
+exit 2
+$ --batch-size=1x\\y f
+! sort: invalid suffix in --batch-size argument '1x\\y'
+exit 2
+$ --parallel=x\\y f
+given write x\\y b\na\n
+! sort: invalid --parallel argument 'x\\y'
+exit 2
+$ --parallel=1x\\y f
+! sort: invalid suffix in --parallel argument '1x\\y'
+exit 2
+$ --sort=x\\y f
+given write x\\y b\na\n
+! sort: invalid argument 'x\\\\y' for '--sort'
+! Valid arguments are:
+!   - 'general-numeric'
+!   - 'human-numeric'
+!   - 'month'
+!   - 'numeric'
+!   - 'random'
+!   - 'version'
+! Try 'sort --help' for more information.
+exit 1
+$ --check=x\\y f
+given write x\\y b\na\n
+! sort: invalid argument 'x\\\\y' for '--check'
+! Valid arguments are:
+!   - 'quiet', 'silent'
+!   - 'diagnose-first'
+! Try 'sort --help' for more information.
+exit 1
+$ --x\\y f
+! sort: unrecognized option '--x\\y'
+! Try 'sort --help' for more information.
+exit 2
+$ --reverse=x\\y f
+given write x\\y b\na\n
+! sort: option '--reverse' doesn't allow an argument
+! Try 'sort --help' for more information.
+exit 2
+$ --random-source=nox\\y -R f
+! sort: open failed: 'nox\\y': No such file or directory
+exit 2
+$ --random-source=x\\y -R f
+given write x\\y b\na\n
+! sort: 'x\\\\y': end of file
+exit 2
+$ +1 -2x\\y f
+! sort: stray character in field spec: invalid field specification '-2x\\\\y'
+exit 2
+$ -c a\nb
+given write a\nb b\na\n
+! sort: a
+! b:2: disorder: a
+exit 1
+$ -c \xc3\xa9
+given write \xc3\xa9 b\na\n
+! sort: \xc3\xa9:2: disorder: a
+exit 1
+$ -c a\sb
+given write a\sb b\na\n
+! sort: a b:2: disorder: a
+exit 1
+$ -c f a:b
+! sort: extra operand 'a:b' not allowed with -c
+exit 2
+$ -c f a\sb
+! sort: extra operand 'a b' not allowed with -c
+exit 2
+$ -c f ""
+! sort: extra operand '' not allowed with -c
+exit 2
+$ -c f a\nb
+! sort: extra operand 'a'$'\\n''b' not allowed with -c
+exit 2
+$ -c f it's\s"
+! sort: extra operand 'it'\\''s "' not allowed with -c
+exit 2
+$ --files0-from=names a\sb
+! sort: extra operand 'a b'
+! file operands cannot be combined with --files0-from
+! Try 'sort --help' for more information.
+exit 2
+$ -c f -
+! sort: extra operand '-' not allowed with -c
+exit 2
+$ -c
+in b\na\n
+! sort: -:2: disorder: a
+exit 1
+$ -c -
+in b\na\n
+! sort: -:2: disorder: a
+exit 1
+$ --files0-from=it's
+given write it's ""
+! sort: no input from "it's"
+exit 2
+$ --files0-from=it's
+given mkdir it's
+! sort: cannot read file names from "it's"
+exit 2
+$ --files0-from=x\\y
+given write x\\y ""
+! sort: no input from 'x\\y'
+exit 2
+$ --files0-from=x\\y
+given mkdir x\\y
+! sort: cannot read file names from 'x\\y'
 exit 2

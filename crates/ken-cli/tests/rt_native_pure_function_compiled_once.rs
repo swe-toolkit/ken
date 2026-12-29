@@ -680,6 +680,19 @@ fn tips (t : Rose) : Int = match t {
   MkRose k kids ↦ match kids {
     Nil ↦ k;
     Cons x rest ↦ add_int (recursive result for x) (recursive result for rest) } }
+fn size (t : Rose) : Int = match t {
+  MkRose _ kids ↦ match kids {
+    Nil ↦ (1 : Int);
+    Cons x rest ↦ add_int (recursive result for x) (recursive result for rest) } }
+fn raised (d : Int) (t : Rose) : Int = match t {
+  MkRose k kids ↦ match kids {
+    Nil ↦ add_int k d;
+    Cons x rest ↦ add_int (recursive result for x) (recursive result for rest) } }
+data Roses = MkRoses Rose Rose
+data Held = MkHeld ((x : Int) × Int)
+fn hold (b : Bool) (d : Int) : Held =
+  match b { True ↦ MkHeld (d, (1 : Int)); False ↦ MkHeld ((2 : Int), d) }
+fn within (h : Held) : Int = match h { MkHeld q ↦ add_int (q.1) (q.2) }
 fn rose (n : Int) (k : Nat) : Rose = match k {
   Zero ↦ MkRose n (Nil Rose);
   Suc less ↦ MkRose n (Cons Rose (rose (add_int n (1 : Int)) less) (Nil Rose)) }
@@ -1137,9 +1150,7 @@ fn a_chain_over_a_fold_of_a_constant_tree_is_written_out() {
     program.ends(&[("ab", Exit("", "", 75)), ("abcd", Exit("", "", 28))]);
 }
 
-/// The number only labels the tree, and its fold stays. `f0` folds what is made
-/// from both of its parameters, so that a constant for one still leaves less: it is
-/// written out in `f1`, and no further.
+/// The number only labels the tree, and its fold stays.
 #[test]
 fn a_chain_that_hands_a_number_to_a_fold_is_kept() {
     let functions = doubled(
@@ -1149,7 +1160,131 @@ fn a_chain_that_hands_a_number_to_a_fold_is_kept() {
         ["(3 : Int)", "(4 : Int)"],
     );
     let program = Program::new(exits(&functions, "f6 (3 : Int) n"));
-    keeps(&program, 1..=6);
-    assert!(!program.declares("f0"));
+    keeps(&program, 0..=6);
     program.ends(&[("ab", Exit("", "", 115)), ("abcd", Exit("", "", 28))]);
+}
+
+/// `doubled`, called with `constants` for the parameters before `n`, keeps all its
+/// functions, and answers `two` for `n` = 2.
+#[track_caller]
+fn stays(links: usize, parameter: &str, special: &str, given: &str, constants: &str, two: i32) {
+    let functions = doubled(links, parameter, special, [given; 2]);
+    let program = Program::new(exits(&functions, &format!("f{links} {constants} n")));
+    keeps(&program, 0..=links);
+    program.ends(&[("ab", Exit("", "", two)), ("abcd", Exit("", "", 28))]);
+}
+
+/// The fold is over a tree made from two parameters. A constant for one of them leaves
+/// the same fold over a tree of the other. Written out, the code would double with
+/// each link.
+#[test]
+fn a_chain_over_a_fold_of_two_parameters_is_kept() {
+    for (links, two) in [(4, 79), (6, 115)] {
+        let special = "tips (rose m (depth n))";
+        stays(links, "m : Int", special, "m", "(3 : Int)", two);
+    }
+}
+
+/// The same where the constant is a flag that chooses the tree.
+#[test]
+fn a_chain_over_a_fold_of_a_chosen_tree_is_kept() {
+    let special = "tips (match s { Plain ↦ rose n (depth n); \
+                   Double ↦ rose (add_int n (1 : Int)) (depth n) })";
+    stays(6, "s : Style", special, "s", "Double", 115);
+    let special = "tips (match s { Plain ↦ rose n (depth n); Double ↦ rose m (depth n) })";
+    let parameters = "s : Style) (m : Int";
+    stays(4, parameters, special, "s m", "Plain (3 : Int)", 77);
+}
+
+/// The same where the match uses one more parameter: as an argument of the fold, or in
+/// its arms, where the caller has another variable for it.
+#[test]
+fn a_chain_over_a_match_that_uses_a_parameter_beside_its_tree_is_kept() {
+    let special = "raised n (match s { Plain ↦ rose n (depth n); Double ↦ MkRose n (Nil Rose) })";
+    stays(6, "s : Style", special, "s", "Plain", 117);
+    let special = "within (hold (match s { Plain ↦ leq_int n (3 : Int); \
+                   Double ↦ leq_int n (4 : Int) }) d)";
+    stays(2, "d : Int) (s : Style", special, "d s", "n Plain", 39);
+}
+
+/// One of two folds is gone here, and no parameter needs less than before: a flag
+/// drops the fold with its arm, or one tree of a record is a constant. Native code
+/// takes both folds, so that nothing is won.
+#[test]
+fn a_chain_that_loses_one_of_two_folds_is_kept() {
+    let armed = doubled(
+        6,
+        "s : Style) (t : Rose",
+        "match s { Plain ↦ tips t; Double ↦ size t }",
+        ["s t"; 2],
+    );
+    let recorded = doubled(
+        6,
+        "p : Roses",
+        "match p { MkRoses a b ↦ add_int (tips a) (size b) }",
+        ["p"; 2],
+    );
+    for (functions, call, two) in [
+        (armed, format!("f6 Plain {TREE} n"), 113),
+        (
+            recorded,
+            format!("f6 (MkRoses (MkRose (3 : Int) (Nil Rose)) {TREE}) n"),
+            113,
+        ),
+    ] {
+        let program = Program::new(exits(&functions, &call));
+        keeps(&program, 0..=6);
+        program.ends(&[("ab", Exit("", "", two)), ("abcd", Exit("", "", 28))]);
+    }
+}
+
+/// `f0` answers `special` for `n` = 2. It is written out at `call`, which then answers
+/// `two`.
+#[track_caller]
+fn goes(parameter: &str, special: &str, call: &str, two: i32) {
+    let small = "\
+fn left (t : Tree) : Int = match t { Leaf k ↦ k; Node k one _ ↦ add_int k (left one) }
+fn grown (n : Int) (k : Nat) : Tree = match k {
+  Zero ↦ Leaf n; Suc less ↦ Node n (grown n less) (Nil Tree) }
+data Fu = Ab Int | Cd (Int → Int)
+fn number (f : Fu) : Int = match f { Ab x ↦ x; Cd _ ↦ (4 : Int) }
+";
+    let functions = KINDS.to_string() + SUM + HEAVY + small + &chooses("f0", parameter, special);
+    let program = Program::new(exits(&functions, call));
+    assert!(!program.declares("f0"), "{special}");
+    program.ends(&[("ab", Exit("", "", two)), ("abcd", Exit("", "", 28))]);
+}
+
+/// Native code refuses `heavy` over a tree of the run, and the flag decides it. The
+/// other fold stays. It may look at the same parameters and at the same family, and
+/// does not stand for the first.
+#[test]
+fn a_function_is_written_out_for_the_fold_that_is_gone() {
+    let decided = format!("heavy (match s {{ Plain ↦ {STATED}; Double ↦ Leaf n }})");
+    let same_parameters = format!(
+        "tips (match s {{ Plain ↦ {TREE}; Double ↦ rose (add_int n (1 : Int)) (depth n) }})"
+    );
+    let same_family = "left (match s { Plain ↦ grown n (depth n); Double ↦ Leaf n })";
+    for (other, two) in [
+        (format!("tips {TREE}"), 8),
+        (same_parameters, 8),
+        (same_family.to_string(), 7),
+    ] {
+        let special = format!("add_int ({decided}) ({other})");
+        goes("s : Style", &special, "f0 Plain n", two);
+    }
+}
+
+/// The match that is gone may answer a function, beside another on the same family, or
+/// go with its arm.
+#[test]
+fn a_function_is_written_out_for_a_chosen_function_or_a_dropped_arm() {
+    let chosen = "add_int (sum (match (match s { Plain ↦ leq_int n (3 : Int); Double ↦ True }) { \
+                  True ↦ (λx. add_int x n); False ↦ (λx. x) }) (Suc (Suc Zero)) n) \
+                  (number (match leq_int n (2 : Int) { True ↦ Ab n; False ↦ Ab (2 : Int) }))";
+    goes("s : Style", chosen, "f0 Double n", 11);
+    let dropped =
+        "match s { Plain ↦ heavy (grown m (depth n)); Double ↦ left (grown n (depth n)) }";
+    let call = "f0 Double (add_int n n) n";
+    goes("s : Style) (m : Int", dropped, call, 4);
 }

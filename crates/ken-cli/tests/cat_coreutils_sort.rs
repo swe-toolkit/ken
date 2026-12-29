@@ -787,6 +787,21 @@ fn old_keys_match_gnu() {
     check_group("old_keys_match_gnu", "old keys");
 }
 
+/// Promise class: normative compatibility vector. The old forms: `-y`, `-o` after an operand
+/// with POSIXLY_CORRECT, and `+N` with a newer _POSIX2_VERSION, where only one with an end, or
+/// after such a one, is a key.
+#[test]
+fn old_forms_match_gnu() {
+    check_group("old_forms_match_gnu", "old forms");
+}
+
+/// Promise class: normative compatibility vector. Each message that quotes a name or a value,
+/// with one that has an apostrophe and one that has a backslash.
+#[test]
+fn quoted_names_match_gnu() {
+    check_group("quoted_names_match_gnu", "quoted names");
+}
+
 /// AC-1. Promise class: normative compatibility vector. The numbers of `-k`, `-S`,
 /// `--parallel` and `--batch-size`, up to those that do not fit in 64 bits.
 #[test]

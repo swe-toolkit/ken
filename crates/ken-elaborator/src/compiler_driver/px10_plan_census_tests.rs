@@ -641,8 +641,10 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
             // 1001/1036). RT-CONSOLE-STANDARD-INPUT-METADATA: +8, as above
             // (was 1022/1057). RT-FS-MAKE-A-LINK: +20, as above (was
             // 1030/1065). RT-FS-CREATE-PRIVATE-ENTRY: +1, as above (was
-            // 1050/1085).
-            &[(ReturnFold, 1051, 12), (ReturnedVisSettlement, 1051, 1086)],
+            // 1050/1085). LANG-NATIVE-LET-CONSTRUCTOR-FIELD-REPEATED: the path
+            // `bytes_encode "/bin/true"`, a field of the spawn plan, gets one
+            // `let` in front and one name behind the exit (was 1051/1086).
+            &[(ReturnFold, 1052, 12), (ReturnedVisSettlement, 1052, 1088)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });

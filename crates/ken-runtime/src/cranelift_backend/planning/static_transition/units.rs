@@ -1077,6 +1077,47 @@ mod tests {
         );
     }
 
+    /// RT-NATIVE-MANY-LETS-IN-FRONT-OF-A-VALUE: a result may stand behind any number
+    /// of `Let`s and nested `If`s. An imported value behind them is still refused.
+    ///
+    /// Promise class: **durable invariant**. MEASURED: the planner's answer for 66
+    /// of each. CLAIMED: how deep a result stands changes no answer. GAP: a
+    /// closure's captures take the same walk and have no row of their own.
+    #[test]
+    fn a_result_behind_many_lets_and_ifs_is_judged_by_what_it_is() {
+        let truth = || RuntimeExpr::Value(RuntimeValue::Bool(true));
+        let behind_lets = |result| {
+            (0..66).fold(result, |body, _| RuntimeExpr::Let {
+                value: Box::new(truth()),
+                body: Box::new(body),
+            })
+        };
+        let behind_ifs = |result| {
+            (0..66).fold(result, |inner, _| RuntimeExpr::If {
+                scrutinee: Box::new(truth()),
+                then_expr: Box::new(truth()),
+                else_expr: Box::new(inner),
+            })
+        };
+        let imported = || RuntimeExpr::ImportedDeclarationRef {
+            symbol: "decl:other::thing".to_string(),
+            dependency: "other".to_string(),
+            dependency_semantic_hash: "hash".to_string(),
+        };
+        for (accepted, refused) in [
+            (behind_lets(truth()), behind_lets(imported())),
+            (behind_ifs(truth()), behind_ifs(imported())),
+        ] {
+            plan_static_transition_graph(&accepted, &BTreeMap::new())
+                .expect("a value of this module is accepted");
+            let refusal = plan_static_transition_graph(&refused, &BTreeMap::new())
+                .err()
+                .expect("an imported value is refused");
+            let refusal = format!("{refusal:?}");
+            assert!(refusal.contains("ImportedDeclarationRef"), "{refusal}");
+        }
+    }
+
     /// D5(b)'s ruled positive control: the exact runtime-IR shape produced when
     /// checked-Ken erasure captures an enclosing imported binding is
     /// representable at the closure boundary.
