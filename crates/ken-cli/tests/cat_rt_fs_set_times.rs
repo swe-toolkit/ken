@@ -741,6 +741,8 @@ fn each_operation_makes_one_call_and_leaves_now_to_the_kernel() {
             command = Command::new(&shell);
             command.args(["-c", "\"$@\"; exit $?", "ken"]).arg(artifact);
         }
+        // `ken` sets the times of a saved module that it uses, which is no call of the program.
+        command.env("KEN_MODULE_CACHE", "off");
         command.env("LD_PRELOAD", &library);
         let seen = perform(lane, command, folder, &steps);
         assert_eq!(seen.lines().collect::<Vec<_>>(), expected, "{lane}");
