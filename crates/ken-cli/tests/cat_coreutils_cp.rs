@@ -110,7 +110,7 @@ const LINKS: [(&str, &str); 16] = [
     ("loop", "loop"),
     ("r", "lr"),
     ("../a", "k/l"),
-    ("/dev/null", "away"),
+    ("../else/f", "away"),
     ("../d", "g/d"),
     ("o", "lo"),
     ("y/i", "li"),
@@ -203,7 +203,9 @@ enum Stdout {
 }
 
 /// One run in a folder of its own: its arguments, mask and environment, and what
-/// it must print, return and change.
+/// it must print, return and change. An `@` stands for the path of a second folder of the
+/// test, which holds a file `f` and which no run may change.
+#[derive(Clone)]
 struct Row {
     args: Vec<String>,
     mask: libc::mode_t,
@@ -219,6 +221,17 @@ struct Row {
     stdout: Vec<String>,
     stderr: Vec<String>,
     changes: Vec<String>,
+}
+
+impl Row {
+    fn placed(&self, other: &Path) -> Row {
+        let place = |text: &String| text.replace('@', other.to_str().unwrap());
+        Row {
+            args: self.args.iter().map(place).collect(),
+            stderr: self.stderr.iter().map(place).collect(),
+            ..self.clone()
+        }
+    }
 }
 
 fn sorted<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<String> {
@@ -365,13 +378,19 @@ fn differing_rows(name: &str, rows: &[Row], program: Program) -> Vec<String> {
     let mut longest = Duration::ZERO;
     for row in rows {
         let begun = Instant::now();
-        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let place = tempfile::tempdir_in("/tmp").unwrap();
+        let (dir, other) = (place.path().join("w"), place.path().join("else"));
         let out = tempfile::tempdir_in("/tmp").unwrap();
-        fill(dir.path());
-        let before = left(dir.path());
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("f"), "E\n").unwrap();
+        let other_before = left(&other);
+        std::fs::create_dir(&dir).unwrap();
+        fill(&dir);
+        let row = &row.placed(&other);
+        let before = left(&dir);
         let lease = row
             .b_is_leased
-            .then(|| open_refusals::lease(&dir.path().join("b")));
+            .then(|| open_refusals::lease(&dir.join("b")));
         let at = |name: &str| out.path().join(name);
         // The child may not be able to create its answer.
         for name in ["code", "error"] {
@@ -400,7 +419,7 @@ fn differing_rows(name: &str, rows: &[Row], program: Program) -> Vec<String> {
         assert!(child >= 0, "fork: {}", std::io::Error::last_os_error());
         if child == 0 {
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run_row(program, row, dir.path(), streams)
+                run_row(program, row, &dir, streams)
             }));
             let (name, text) = match ran {
                 Ok(Ok(code)) => ("code", code.to_string()),
@@ -439,11 +458,16 @@ fn differing_rows(name: &str, rows: &[Row], program: Program) -> Vec<String> {
         if row.stdout_is == Stdout::Kept {
             compare("stdout", sorted(read("stdout").lines()), &row.stdout);
         }
-        compare("changes", changes(&before, &left(dir.path())), &row.changes);
+        compare("changes", changes(&before, &left(&dir)), &row.changes);
+        compare(
+            "outside",
+            changes(&other_before, &left(&other)),
+            &Vec::new(),
+        );
         if !wrong.is_empty() {
             failures.push(format!("{args:?} {:o}\n  {}", row.mask, wrong.join("\n  ")));
         }
-        open_up(dir.path());
+        open_up(&dir);
     }
     eprintln!(
         "{name}: {} rows: {:?}, the longest {longest:?} (watchdog {ROW:?})",
@@ -1686,7 +1710,65 @@ fn refusals_match_gnu() {
 /// stop the rest).
 #[test]
 fn trees_are_copied_as_by_gnu() {
+    let again: &[&str] = &["warning: source file 'l' specified more than once"];
     let table: &[Case] = &[
+        // A link is copied as a link.
+        ("-r l n", "", &[], &["n -> a"]),
+        ("-r a l e", "", &[], &["e/a 644 A\n", "e/l -> a"]),
+        ("-r l a", "", &["'l' and 'a' are the same file"], &[]),
+        ("-r ld n", "", &[], &["n -> d"]),
+        ("-r k n", "", &[], &["n 755/", "n/f 644 1\n", "n/l -> ../a"]),
+        ("-rn l e", "", &[], &["e/l -> a"]),
+        (
+            "-rn k n",
+            "",
+            &[],
+            &["n 755/", "n/f 644 1\n", "n/l -> ../a"],
+        ),
+        ("-r l l e", "", again, &["e/l -> a"]),
+        ("-rn l l e", "", again, &["e/l -> a"]),
+        // The way to the copy leaves the source by a link: `c/up` leads to `y`.
+        (
+            "-r c c/up",
+            "",
+            &[],
+            &[
+                "y/c 755/",
+                "y/c/i 644 C\n",
+                "y/c/in -> s",
+                "y/c/s 755/",
+                "y/c/s/j 644 J\n",
+                "y/c/up -> ../y",
+            ],
+        ),
+        (
+            "-r c c/up/n",
+            "",
+            &[],
+            &[
+                "y/n 755/",
+                "y/n/i 644 C\n",
+                "y/n/in -> s",
+                "y/n/s 755/",
+                "y/n/s/j 644 J\n",
+                "y/n/up -> ../y",
+            ],
+        ),
+        // Two links are on the way: `g/c` leads to `c`, and `up` out of it. The last
+        // one counts.
+        (
+            "-r c g/c/up/n",
+            "",
+            &[],
+            &[
+                "y/n 755/",
+                "y/n/i 644 C\n",
+                "y/n/in -> s",
+                "y/n/s 755/",
+                "y/n/s/j 644 J\n",
+                "y/n/up -> ../y",
+            ],
+        ),
         // `li` leads to `y/i`, and one folder of `u` may not be read.
         (
             "-r u li",
@@ -2207,31 +2289,20 @@ fn lost_lines_match_gnu() {
 #[test]
 fn each_divergence_is_as_stated() {
     let of = |args: &str, why: &[&str], changes: &[&str]| row(&words(args), "", why, changes);
-    let link = |name: &str| format!("not copying symbolic link '{name}'");
     let pipe = "not copying special file 'ff'";
     let again = |name: &str| format!("warning: source file '{name}' specified more than once");
     let inside =
         |from: &str, to: &str| format!("cannot copy a directory, '{from}', into itself, '{to}'");
     let denied = |name: &str| format!("cannot stat '{name}': Capability denied");
     let mut rows = vec![
-        // GNU makes a link.
-        of("-r l n", &[&link("l")], &[]),
-        of("-r a l e", &[&link("l")], &["e/a 644 A\n"]),
-        of("-r l a", &[&link("l")], &[]),
-        of("-r ld n", &[&link("ld")], &[]),
-        of("-r k n", &[&link("k/l")], &["n 755/", "n/f 644 1\n"]),
         // GNU makes a pipe.
         of("-r ff n", &[pipe], &[]),
         of("-r ff a e", &[pipe], &["e/a 644 A\n"]),
-        // With -n too, where the name is free. GNU makes the link and the pipe with -r,
-        // and reads the pipe without it.
-        of("-rn l e", &[&link("l")], &[]),
+        // With -n too, where the name is free. GNU makes the pipe with -r, and reads it
+        // without it.
         of("-rn ff e", &[pipe], &[]),
         of("-n ff e", &[pipe], &[]),
-        of("-rn k n", &[&link("k/l")], &["n 755/", "n/f 644 1\n"]),
-        // GNU makes one of each, and gives the same warning.
-        of("-r l l e", &[&link("l"), &again("l")], &[]),
-        of("-rn l l e", &[&link("l"), &again("l")], &[]),
+        // GNU makes one, and gives the same warning.
         of("-r ff ff e", &[pipe, &again("ff")], &[]),
         // GNU reads the pipe, and writes to it.
         of("ff n", &[pipe], &[]),
@@ -2266,29 +2337,10 @@ fn each_divergence_is_as_stated() {
         // GNU copies a part and says `will not create hard link 'c/in/n/s/n' to
         // directory 'c/in/n'`.
         of("-r c c/in/n", &[&inside("c", "c/in/n")], &[]),
-        // The way leaves the source by a link. GNU makes the two links as well, and
-        // says nothing about them.
-        of(
-            "-r c c/up",
-            &[&link("c/in"), &link("c/up")],
-            &["y/c 755/", "y/c/i 644 C\n", "y/c/s 755/", "y/c/s/j 644 J\n"],
-        ),
-        of(
-            "-r c c/up/n",
-            &[&link("c/in"), &link("c/up")],
-            &["y/n 755/", "y/n/i 644 C\n", "y/n/s 755/", "y/n/s/j 644 J\n"],
-        ),
-        // Two links are on the way: `g/c` leads to `c`, and `up` out of it. The last
-        // one counts.
-        of(
-            "-r c g/c/up/n",
-            &[&link("c/in"), &link("c/up")],
-            &["y/n 755/", "y/n/i 644 C\n", "y/n/s 755/", "y/n/s/j 644 J\n"],
-        ),
         of("-r y g/c/up/n", &[&inside("y", "g/c/up/n")], &[]),
         // GNU follows them.
-        of("/dev/null n", &[&denied("/dev/null")], &[]),
-        of("a /n", &["cannot stat '/n': Capability denied"], &[]),
+        of("@/f n", &[&denied("@/f")], &[]),
+        of("a @/n", &[&denied("@/n")], &[]),
         of("d/../a n", &[&denied("d/../a")], &[]),
         of("away n", &[&denied("away")], &[]),
         of("a away", &[&denied("away")], &[]),
@@ -2303,24 +2355,10 @@ fn each_divergence_is_as_stated() {
             ..of("x n", &[], &["n 255 ?"])
         },
     ];
-    // GNU takes them all, and prints its own text for the last two.
-    for option in [
-        "-a", "-b", "-d", "-i", "-l", "-p", "-s", "-u", "-x", "-H", "-L", "-P", "-S", "-Z",
-    ] {
-        let why = format!("invalid option -- '{}'", &option[1..]);
-        rows.push(misuse(&format!("{option} a n"), &why));
-    }
-    for option in [
-        "--archive",
-        "--recursive",
-        "--force",
-        "--target-directory=e",
-        "--help",
-        "--version",
-    ] {
-        let why = format!("unrecognized option '{option}'");
-        rows.push(misuse(&format!("{option} a n"), &why));
-    }
+    // GNU prints its own text.
+    let mut version = of("--version", &[], &[]);
+    version.stdout = vec!["cp (Ken examples)".into()];
+    rows.push(version);
     // GNU ends by SIGPIPE.
     let mut gone = of("-v a n", &["write error: Broken pipe"], &["n 644 A\n"]);
     gone.stdout_is = Stdout::Gone;
@@ -2489,6 +2527,104 @@ fn a_copy_has_its_mode_before_its_first_octet() {
     assert_eq!((mode("new"), mode("old")), (0o600, 0o640));
 }
 
+/// APP-COREUTILS-CP-LINKS-AND-ATTRIBUTES AC-3. Promise class: durable invariant.
+///
+/// MEASURED: with `-a`, the modes of the new folder and of the new file at each write, seen
+/// from below the tool, and the modes at the end; and the modes that are left when every
+/// write fails. The sources have rights for others, and one has the set-user-ID bit.
+/// CLAIMED: only the owner can go into a new folder while it is filled, a file has the
+/// permissions of its source before its first octet and the set-user-ID bit after the last
+/// one, and a copy that fails has no right that its source lacks. THE GAP: a run that is
+/// killed is not seen; the folder is then left for its owner only, as at each write here.
+#[test]
+fn nothing_is_open_to_more_people_than_its_source() {
+    const MODES: &str = r#"
+ssize_t pwrite64(int fd, const void *buf, size_t count, off64_t offset) {
+  static ssize_t (*next)(int, const void *, size_t, off64_t) = 0;
+  if (!next) next = dlsym(RTLD_NEXT, "pwrite64");
+  struct stat file, folder;
+  fstat(fd, &file);
+  stat("n", &folder);
+  FILE *log = fopen("LOG", "a");
+  fprintf(log, "%o in %o\n", file.st_mode & 07777, folder.st_mode & 07777);
+  fclose(log);
+  if (FAILS) { errno = ENOSPC; return -1; }
+  return next(fd, buf, count, offset);
+}
+"#;
+    let kept = tempfile::tempdir_in("/tmp").unwrap();
+    let log = kept.path().join("log");
+    for fails in [false, true] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("t")).unwrap();
+        let entries = [("t/f", 0o604), ("t/su", 0o4711), ("t", 0o755)];
+        for (name, mode) in entries {
+            if name != "t" {
+                std::fs::write(root.join(name), name).unwrap();
+            }
+            std::fs::set_permissions(root.join(name), PermissionsExt::from_mode(mode)).unwrap();
+        }
+        let library = MODES
+            .replace("LOG", log.to_str().unwrap())
+            .replace("FAILS", if fails { "1" } else { "0" });
+        let ran = ken_run(root, &["-a", "t", "n"], Some(&library), "");
+        let mut modes: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        modes.sort();
+        assert_eq!(modes, ["604 in 700", "711 in 700"]);
+        std::fs::remove_file(&log).unwrap();
+        for (name, source) in entries {
+            let copy = std::fs::metadata(root.join(name.replacen('t', "n", 1))).unwrap();
+            let mode = copy.mode() & 0o7777;
+            assert_eq!(mode & !source, 0, "{name}: {mode:o}, fails: {fails}");
+            assert!(fails || mode == source, "{name}: {mode:o}");
+        }
+        let why = |name: &str| format!("cp: error writing 'n/{name}': No space left on device");
+        let expected = match fails {
+            true => vec![why("f"), why("su")],
+            false => Vec::new(),
+        };
+        assert_eq!(sorted(ran.stderr.lines()), expected);
+        assert_eq!(ran.code, Some(fails.into()));
+    }
+}
+
+/// APP-COREUTILS-CP-LINKS-AND-ATTRIBUTES. Promise class: durable invariant.
+///
+/// MEASURED: the message, the exit code and all files when a second file `z` takes the
+/// name of the copy after its octets and its times. CLAIMED: the set-user-ID bit is given
+/// only while the name leads to the copy. THE GAP: a swap between that look and the change
+/// of the mode; the tool finds it out afterwards, from the file that it holds.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_special_bit_does_not_go_to_another_file() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    for (name, mode) in [("s", 0o4711), ("z", 0o755)] {
+        std::fs::write(root.join(name), name).unwrap();
+        std::fs::set_permissions(root.join(name), PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let library = name_swap::functions("", r#"if (sets_times) swap("n", "z");"#);
+    let ran = ken_run(root, &["-p", "s", "n"], Some(&library), "");
+    assert_eq!(
+        (ran.code, ran.stderr.as_str()),
+        (
+            Some(1),
+            "cp: skipping file 'n', as it was replaced while being copied\n"
+        )
+    );
+    // `n` is the file that was `z`.
+    let found: Vec<String> = left(root)
+        .into_iter()
+        .map(|(name, what)| format!("{name} {what}"))
+        .collect();
+    assert_eq!(found, ["n 755 z", "s 4711 s", "z 711 s"]);
+}
+
 /// RT-FS-METADATA-OF-AN-OPEN-FILE AC-4. Promise class: durable invariant.
 ///
 /// MEASURED: the exit code, the message and all files, when a second file `z`
@@ -2507,7 +2643,7 @@ fn a_file_that_was_replaced_is_not_read_or_written() {
     let around_mode = [made, mode_given].concat();
     let old_opened = r#"if (opens("old", O_WRONLY)) swap("old", "z");"#;
     let source_opened = r#"if (opens("s", O_RDONLY)) swap("s", "z");"#;
-    let (s, old, z) = (("s", 0o600, "S"), ("old", 0o644, "O"), ("z", 0o644, "Z"));
+    let (s, old, z) = (("s", 0o640, "S"), ("old", 0o644, "O"), ("z", 0o644, "Z"));
     for (before, after, name, skipped, left) in [
         // Between the making of the copy and its mode: `z` gets the mode, and the
         // new file is open to others.
@@ -2516,7 +2652,7 @@ fn a_file_that_was_replaced_is_not_read_or_written() {
             made,
             "n",
             "n",
-            vec![("n", 0o600, "Z"), old, s, ("z", 0o644, "")],
+            vec![("n", 0o640, "Z"), old, s, ("z", 0o644, "")],
         ),
         // After the mode, which the new file has.
         (
@@ -2524,7 +2660,7 @@ fn a_file_that_was_replaced_is_not_read_or_written() {
             mode_given,
             "n",
             "n",
-            vec![("n", 0o644, "Z"), old, s, ("z", 0o600, "")],
+            vec![("n", 0o644, "Z"), old, s, ("z", 0o640, "")],
         ),
         // Only while the mode is given. The name leads to the new file again.
         (
@@ -2532,7 +2668,7 @@ fn a_file_that_was_replaced_is_not_read_or_written() {
             &around_mode,
             "n",
             "n",
-            vec![("n", 0o644, ""), old, s, ("z", 0o600, "Z")],
+            vec![("n", 0o644, ""), old, s, ("z", 0o640, "Z")],
         ),
         // Only while the file is opened. Its name leads to it again.
         (old_opened, old_opened, "old", "old", vec![old, s, z]),
@@ -2603,8 +2739,9 @@ fn a_mode_is_not_given_through_a_link_in_the_place_of_the_copy() {
     ] {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let root = dir.path();
-        // `aim` has another mode than the source, and than a new entry.
-        for (name, mode) in [("s", 0o700), ("aim", 0o750)] {
+        // `aim` has another mode than the source, and than a new entry. The group may
+        // read the source, so the copy is not private from the start and needs a change.
+        for (name, mode) in [("s", 0o740), ("aim", 0o750)] {
             let path = root.join(name);
             if directory {
                 std::fs::create_dir(&path).unwrap();

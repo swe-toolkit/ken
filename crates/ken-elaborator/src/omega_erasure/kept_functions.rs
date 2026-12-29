@@ -720,6 +720,18 @@ pub(super) fn storable(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[Glob
     need_of_type(env, ctx, ty, &mut Around::default(), absent, Asked::Inside) != Need::Constant
 }
 
+/// Those arguments of `family` that are types. Another can be a number, and asking about
+/// it as a type would compute it.
+pub(super) fn type_arguments<'t>(
+    family: &'t InductiveDecl,
+    args: &'t [Term],
+) -> impl Iterator<Item = &'t Term> {
+    let given = family.params.iter().zip(args);
+    given
+        .filter(|(param, _)| matches!(param, Term::Type(_) | Term::Omega(_)))
+        .map(|(_, arg)| arg)
+}
+
 /// Whether a proof may stand in a field of a value of `ty`, however deep. `within` are
 /// the families around `ty`, whose own fields are being asked about already.
 pub(super) fn holds_proof(
@@ -746,11 +758,7 @@ pub(super) fn holds_proof(
         },
         _ => return false,
     };
-    let parameters = &args[..family.params.len().min(args.len())];
-    if parameters
-        .iter()
-        .any(|arg| holds_proof(env, ctx, arg, within))
-    {
+    if type_arguments(family, &args).any(|arg| holds_proof(env, ctx, arg, within)) {
         return true;
     }
     if within.contains(&family.id) {
@@ -890,8 +898,14 @@ fn need_of_type(
         }
         *left -= nodes;
     } else {
-        for arg in given {
-            need = need.max(part(ctx, arg, around));
+        for (param, arg) in family.params.iter().zip(given) {
+            // A number is no type. It is not computed to find that out.
+            let is_type = matches!(param, Term::Type(_) | Term::Omega(_));
+            need = need.max(if is_type || matches!(arg, Term::Var(_)) {
+                part(ctx, arg, around)
+            } else {
+                Need::Constant
+            });
         }
         if need == Need::Constant || around.families.iter().any(|(outer, ..)| *outer == id) {
             return need;

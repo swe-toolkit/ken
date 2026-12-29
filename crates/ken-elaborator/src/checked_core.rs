@@ -3821,6 +3821,7 @@ fn decode_supported_body_term_after_tag(
         }
         "lam" => BodyChildren::Lambda(decode_body_lambda_header(
             cursor,
+            semantic,
             owner,
             type_context,
             expected_type,
@@ -4098,13 +4099,14 @@ fn erased_binder(plan: Option<&ErasureDecodeContext<'_>>, node_id: Option<u32>) 
 #[inline(never)]
 fn decode_body_lambda_header(
     cursor: &mut CanonicalCursor<'_>,
+    semantic: &CheckedCoreSemanticInputs,
     owner: &StableSymbol,
     type_context: &[Vec<u8>],
     expected_type: Option<&[u8]>,
 ) -> Result<BodyLambdaHeader, CheckedCoreBodyViewError> {
     let parameter_type = decode_body_canonical_term(cursor, owner)?;
     let body_expected = expected_type
-        .map(canonical_pi_codomain)
+        .map(|ty| function_answer_type(semantic, ty))
         .transpose()
         .map_err(|reason| malformed_body(owner, reason))?
         .flatten();
@@ -5179,6 +5181,64 @@ fn decode_supported_dictionary_construction(
     ))
 }
 
+/// The answer type of the function type that `ty` is, or that a name with its
+/// arguments stands for, as in `def Handler = Int → Hidden`. `None` if `ty` needs
+/// another step than putting in such a name.
+fn function_answer_type(
+    semantic: &CheckedCoreSemanticInputs,
+    ty: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
+    // No checked type has a cycle of names; a limit ends one all the same.
+    const NAMES: usize = 1 << 10;
+    let mut current = std::borrow::Cow::Borrowed(ty);
+    for _ in 0..NAMES {
+        if let Some(answer) = canonical_pi_codomain(&current)? {
+            return Ok(Some(answer));
+        }
+        let Some(unfolded) = unfold_type_name(semantic, &current)? else {
+            return Ok(None);
+        };
+        current = std::borrow::Cow::Owned(unfolded);
+    }
+    Ok(None)
+}
+
+/// A transparent constant at the head of a type, unfolded once, with its arguments
+/// put in. An argument that its body does not bind stays applied to it.
+fn unfold_type_name(
+    semantic: &CheckedCoreSemanticInputs,
+    ty: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
+    let Some(spine) = checked_head_spine(ty)? else {
+        return Ok(None);
+    };
+    if spine.head != "const" {
+        return Ok(None);
+    }
+    let Some((level_params, _)) = delivered_declaration_signature(semantic, &spine.symbol)? else {
+        return Ok(None);
+    };
+    let Some(body) = delivered_transparent_body(semantic, &spine.symbol)? else {
+        return Ok(None);
+    };
+    let levels = spine.level_arguments(level_params)?;
+    let mut body = rewrite_canonical_term(&body, CanonicalTypeEdit::Levels(&levels))?;
+    for argument in &spine.arguments {
+        let mut cursor = CanonicalCursor::new(&body);
+        body = if cursor.read_tag_ref()? == "lam" {
+            skip_term(&mut cursor)?; // domain
+            rewrite_canonical_term(&body[cursor.pos..], CanonicalTypeEdit::Substitute(argument))?
+        } else {
+            let mut applied = CanonicalSink::new();
+            applied.str("app");
+            applied.bytes.extend_from_slice(&body);
+            applied.bytes.extend_from_slice(argument);
+            applied.bytes
+        };
+    }
+    Ok(Some(body))
+}
+
 fn canonical_pi_codomain(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let mut cursor = CanonicalCursor::new(bytes);
     if cursor.read_tag()?.as_str() != "pi" {
@@ -6199,13 +6259,33 @@ fn canonical_pi_domain(ty: &[u8]) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(capture_canonical_term(&mut cursor)?))
 }
 
-/// The checked type of a head with its arguments, or `None` if no declaration of the
-/// package gives it.
-fn applied_type(
-    semantic: &CheckedCoreSemanticInputs,
-    function: &[u8],
-) -> Result<Option<Vec<u8>>, String> {
-    let mut cursor = CanonicalCursor::new(function);
+/// A constant or a constructor with the arguments that it is applied to.
+struct CheckedHeadSpine<'a> {
+    head: &'a str,
+    symbol: StableSymbol,
+    levels: Vec<&'a [u8]>,
+    arguments: Vec<&'a [u8]>,
+}
+
+impl<'a> CheckedHeadSpine<'a> {
+    /// The levels at this head, by the level parameters of its declaration.
+    fn level_arguments(&self, params: Vec<u64>) -> Result<BTreeMap<u64, &'a [u8]>, String> {
+        if params.len() != self.levels.len() {
+            return Err(format!(
+                "checked head {} has mismatched level arity",
+                self.symbol
+            ));
+        }
+        Ok(params
+            .into_iter()
+            .zip(self.levels.iter().copied())
+            .collect())
+    }
+}
+
+/// `None` if the head of `term` is neither a constant nor a constructor.
+fn checked_head_spine(term: &[u8]) -> Result<Option<CheckedHeadSpine<'_>>, String> {
+    let mut cursor = CanonicalCursor::new(term);
     let mut arity = 0;
     let head = loop {
         match cursor.read_tag_ref()? {
@@ -6218,33 +6298,47 @@ fn applied_type(
     }
     let symbol = decode_stable_symbol(&mut cursor)?;
     let levels = capture_level_arguments(&mut cursor)?;
-    let signature = match (head, &symbol.namespace) {
+    let mut arguments = Vec::with_capacity(arity);
+    for _ in 0..arity {
+        let start = cursor.pos;
+        skip_term(&mut cursor)?;
+        arguments.push(&term[start..cursor.pos]);
+    }
+    if cursor.remaining() != 0 {
+        return Err("application spine has trailing bytes".into());
+    }
+    Ok(Some(CheckedHeadSpine {
+        head,
+        symbol,
+        levels,
+        arguments,
+    }))
+}
+
+/// The checked type of a head with its arguments, or `None` if no declaration of the
+/// package gives it.
+fn applied_type(
+    semantic: &CheckedCoreSemanticInputs,
+    function: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
+    let Some(spine) = checked_head_spine(function)? else {
+        return Ok(None);
+    };
+    let signature = match (spine.head, &spine.symbol.namespace) {
         // An operation too: a library's function takes a pair like any other.
         ("const", SymbolNamespace::Declaration | SymbolNamespace::Primitive) => {
-            delivered_declaration_signature(semantic, &symbol)?
+            delivered_declaration_signature(semantic, &spine.symbol)?
         }
         ("constructor_ref", SymbolNamespace::Constructor) => {
-            delivered_constructor_signature(semantic, &symbol)?
+            delivered_constructor_signature(semantic, &spine.symbol)?
         }
         _ => None,
     };
     let Some((level_params, ty)) = signature else {
         return Ok(None);
     };
-    if level_params.len() != levels.len() {
-        return Err(format!("checked head {symbol} has mismatched level arity"));
-    }
-    let levels = level_params.into_iter().zip(levels).collect();
-    let mut args = Vec::with_capacity(arity);
-    for _ in 0..arity {
-        let start = cursor.pos;
-        skip_term(&mut cursor)?;
-        args.push(&function[start..cursor.pos]);
-    }
-    if cursor.remaining() != 0 {
-        return Err("application spine has trailing bytes".into());
-    }
-    canonical_applied_type(&ty, &levels, &args)
+    let levels = spine.level_arguments(level_params)?;
+    canonical_applied_type(&ty, &levels, &spine.arguments)
 }
 
 fn capture_level_arguments<'a>(cursor: &mut CanonicalCursor<'a>) -> Result<Vec<&'a [u8]>, String> {
@@ -7659,12 +7753,61 @@ mod tests {
         );
     }
 
+    /// Durable invariant: the answer of the function type that `Name a` stands for keeps
+    /// the caller's variable `a` out of the function's own binder, and has the levels at
+    /// `Name` in the place of its parameters. A name for a sort gives no answer.
+    /// Source: `spec/10-kernel/11-syntax.md` §§2, 5 and `12-universes.md` §4.
+    #[test]
+    fn the_answer_of_a_named_function_type_has_the_names_arguments_and_levels() {
+        let names = [decl_symbol("Name"), decl_symbol("Sort")];
+        let table = table_many(&[
+            (GlobalId(1), names[0].clone()),
+            (GlobalId(2), names[1].clone()),
+        ]);
+        let bytes = |term: &Term| canonical_term_bytes(term, &table).unwrap();
+        let at = |level: u32| Term::ty(Level::Var(LevelVar(level)));
+        let answer = |own: Term, given: u32| Term::sigma(at(given), own);
+        // Name := \a. (_ : Type p7) → (_ : Type p7) × a, where `a` is behind two binders.
+        let function = Term::pi(at(7), answer(Term::var(2), 7));
+        let mut semantic = CheckedCoreSemanticInputs::default();
+        for (id, body, ty) in [
+            (1, Term::lam(at(7), function), Term::pi(at(7), at(7))),
+            (2, at(7), at(7)),
+        ] {
+            let decl = Decl::Transparent {
+                id: GlobalId(id),
+                level_params: vec![LevelVar(7)],
+                ty,
+                body,
+            };
+            let symbol = names[id as usize - 1].clone();
+            semantic.symbols.insert(symbol.clone());
+            semantic
+                .declarations
+                .insert(symbol, canonical_decl_bytes(&decl, &table).unwrap());
+        }
+        let named = |id: u32| Term::Const {
+            id: GlobalId(id),
+            level_args: vec![Level::Var(LevelVar(11))],
+        };
+        let applied = Term::App(Box::new(named(1)), Box::new(Term::var(1)));
+        assert_eq!(
+            function_answer_type(&semantic, &bytes(&applied)).unwrap(),
+            Some(bytes(&answer(Term::var(3), 11))),
+        );
+        assert_eq!(
+            function_answer_type(&semantic, &bytes(&named(2))).unwrap(),
+            None
+        );
+    }
+
     /// A transparent `C1` whose body is `const C1` is a cycle no checked
-    /// package contains. Both type-head helpers must refuse it (None) rather
+    /// package contains. The type-head helpers must refuse it (None) rather
     /// than loop: the alias walk on its repeated bare symbol, the weak-head
-    /// machine on its repeated bare symbol. `K := \a. K a`, applied, has no
-    /// bare-symbol key: the step fuel bounds it, and it must end Undecided (a
-    /// named refusal) rather than loop.
+    /// machine on its repeated bare symbol, the walk to a function's answer by
+    /// its limit. `K := \a. K a`, applied, has no bare-symbol key: the step
+    /// fuel bounds it, and it must end Undecided (a named refusal) rather than
+    /// loop; the walk to a function's answer refuses it by the same limit.
     /// Each call runs on a worker with a deadline, so a hang fails the test.
     #[test]
     fn type_head_helpers_refuse_a_transparent_cycle() {
@@ -7734,11 +7877,22 @@ mod tests {
                     .is_none()
             }),
         );
+        let bare_copy = bare.clone();
         let (s, kp, term) = (semantic.clone(), keep.clone(), bare);
         within_deadline(
             "weak head of C1 := C1",
             Box::new(move || checked_type_whnf_head(&s, &term, &kp).unwrap().is_none()),
         );
+        for (label, term) in [
+            ("function behind C1 := C1", bare_copy),
+            ("function behind K Type with K := \\a. K a", applied.clone()),
+        ] {
+            let s = semantic.clone();
+            within_deadline(
+                label,
+                Box::new(move || function_answer_type(&s, &term).unwrap().is_none()),
+            );
+        }
         let (s, kp, term) = (semantic, keep, applied);
         within_deadline(
             "weak head of K Type with K := \\a. K a",

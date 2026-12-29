@@ -1,5 +1,7 @@
 //! LANG-NATIVE-LIBRARY-RECORDS-AND-TYPE-NAMES: a program names the records and the other
 //! types of a separately compiled library, and reads a field by its name.
+//! LANG-NATIVE-LIBRARY-EXPORT-TYPE-NAMED-AS-A-FUNCTION: also if the type of the export that
+//! answers the record is a name for a function type.
 //!
 //! **Source.** `spec/40-runtime/49-library-artifact-contract.md` sections 2.2, 2.3, 3, 6
 //! and 7.2, and `33-declarations.md` sections 2 and 4.
@@ -180,6 +182,75 @@ fn symbol(components: &[&str]) -> Vec<u8> {
     out.extend((components.len() as u64).to_be_bytes());
     components.iter().for_each(|part| put(&mut out, part));
     out
+}
+
+/// LANG-NATIVE-LIBRARY-EXPORT-TYPE-NAMED-AS-A-FUNCTION, AC-1 and AC-3. An export whose
+/// type is a name for a function type that answers a record or a pair: a name, a name for
+/// a name, one with a parameter, one with two in the other order, one that stands for
+/// another without its argument; and a name that is itself the answer, of a function type
+/// or of a `fn`. The program's own `M` has the fields of the library's in another order.
+#[test]
+fn an_exports_type_is_a_name_for_a_function_type() {
+    let library = "pub record M { a : Int, b : Int }
+pub record Three { x : Int, y : Int, z : Int }
+pub def Handler = Int → M
+pub def Again = Handler
+pub def Pairs = Int → ((_ : Int) × Int)
+pub def Threes = Int → Three
+pub const To (a : Type) : Type = Int → a
+pub const Swap (b : Type) (a : Type) : Type = a → b
+pub const Bare : Type → Type = To
+
+pub fn hide (n : Int) : M = { a = n, b = (2 : Int) }
+pub const direct : Handler = hide
+pub const lambda : Handler = λn. hide n
+pub const again : Again = λn. hide n
+pub const pairs : Pairs = λn. (n, (3 : Int))
+pub const threes : Threes = λn. { x = n, y = (4 : Int), z = (1 : Int) }
+pub const with_one : To M = λn. hide n
+pub const with_two : Swap M Int = λn. hide n
+pub const bare : Bare M = λn. hide n
+pub const nested : To (To M) = λa b. { a = a, b = b }
+pub const turned : Int → Handler = λa b. { a = b, b = a }
+pub fn named (a : Int) : Handler = λb. { a = a, b = b }
+";
+    let parts = [
+        ("direct", "(two (direct n).a (direct n).b)"),
+        ("lambda", "(two (lambda (next n)).a (lambda (next n)).b)"),
+        ("again", "(two (again n).a (again n).b)"),
+        ("pairs", "(two (pairs n).1 (pairs n).2)"),
+        (
+            "threes",
+            "(two (two (threes n).x (threes n).y) (threes n).z)",
+        ),
+        ("with_one", "(two (with_one n).a (with_one n).b)"),
+        ("with_two", "(two (with_two n).a (with_two n).b)"),
+        ("bare", "(two (bare n).a (bare n).b)"),
+        ("nested", "(two (nested n 7).a (nested n 7).b)"),
+        ("turned", "(two (turned n 7).a (turned n 7).b)"),
+        ("named", "(two (named n 8).a (named n 8).b)"),
+    ];
+    let exports = parts.map(|(export, _)| export);
+    let answer = parts.iter().fold(
+        "(two (own n).a (own n).b)".to_string(),
+        |left, (_, part)| format!("(add_int (mul_int {left} (1000 : Int)) {part})"),
+    );
+    let program = format!(
+        "import L ({})
+
+record M {{ b : Int, a : Int }}
+fn own (n : Int) : M = {{ b = (6 : Int), a = n }}
+fn next (n : Int) : Int = add_int n (1 : Int)
+fn two (left : Int) (right : Int) : Int = add_int (mul_int left (10 : Int)) right
+fn answer (n : Int) : Int = {answer}
+",
+        exports.join(", ")
+    );
+    let rows: &[(&[&str], &str)] = &[
+        (&["5"], "56052062052053541052052052057075058\n"),
+        (&["1"], "16012022012013141012012012017071018\n"),
+    ];
+    all_answer(library, &exports, &program, rows);
 }
 
 /// AC-3. As from source, a program reads the fields of a record that it cannot name, and

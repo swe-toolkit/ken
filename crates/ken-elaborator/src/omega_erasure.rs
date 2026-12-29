@@ -14,10 +14,13 @@ use ken_kernel::{
     Level, PrimReduction, Term,
 };
 
+mod kept_choice;
 mod kept_functions;
+pub(crate) use kept_choice::ChoiceFamilies;
 pub(crate) use kept_functions::kept_functions;
+use kept_choice::KeptChoice;
 use kept_functions::{
-    holds_proof, is_constant, needs, storable, KeptFunction, KeptFunctions, Needs,
+    holds_proof, is_constant, needs, storable, type_arguments, KeptFunction, KeptFunctions, Needs,
 };
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the
@@ -501,6 +504,10 @@ pub(crate) struct ClassifyMemo {
     steps: Option<usize>,
     /// Whether this is a measurement.
     measuring: bool,
+    /// Whether the normal form is only asked what it reads (`kept_choice`). A choice
+    /// between functions is then written at each use, so that no such question is
+    /// asked inside another: the time would double with each choice inside a choice.
+    asking: bool,
     /// The innermost [`Self::attempt`] that is running.
     attempt: Option<Attempt>,
 }
@@ -558,6 +565,16 @@ impl ClassifyMemo {
         }
     }
 
+    /// For [`kept_choice`], which asks what a term below `depth` binders reads.
+    fn asking(depth: usize) -> Self {
+        Self {
+            scoped: vec![HashMap::new(); depth + 1],
+            scoped_levels: vec![HashMap::new(); depth + 1],
+            asking: true,
+            ..Self::default()
+        }
+    }
+
     /// Takes one step. Answers `false` if none is left.
     fn step(&mut self) -> bool {
         match &mut self.steps {
@@ -595,6 +612,7 @@ impl ClassifyMemo {
             scoped: vec![HashMap::new(); origin.len() + 1],
             scoped_levels: vec![HashMap::new(); origin.len() + 1],
             measuring: self.measuring,
+            asking: self.asking,
             steps: Some(limit),
             attempt: Some(Attempt {
                 needs: function.needs.clone(),
@@ -860,6 +878,10 @@ pub(crate) struct KeptWork {
     once: bool,
     /// The functions that are compiled once. A call of one can be written out.
     kept: KeptFunctions,
+    /// What a choice between functions is kept in.
+    choice: Option<ChoiceFamilies>,
+    /// The definitions that stay folded: those that answer a type.
+    folds: BTreeSet<GlobalId>,
 }
 
 impl KeptWork {
@@ -888,6 +910,7 @@ impl KeptWork {
             })
             .collect();
         Self {
+            folds: folds.clone(),
             faults,
             calls,
             callees,
@@ -899,6 +922,13 @@ impl KeptWork {
 
     pub(crate) fn with_kept_functions(self, kept: KeptFunctions) -> Self {
         Self { kept, ..self }
+    }
+
+    pub(crate) fn with_choice(self, families: ChoiceFamilies) -> Self {
+        Self {
+            choice: Some(families),
+            ..self
+        }
     }
 
     /// Prepare to normalize the body of `id`: its cycle is every definition
@@ -1613,12 +1643,19 @@ struct StrictHead<'a> {
     work: &'a KeptWork,
     /// [`KeptWork::once`], or off where no binding may stand.
     once: bool,
+    /// Whether a choice between functions is kept as data.
+    choices: bool,
 }
 
 /// A kept binding: its type and value, each scoped under the ones before it.
 struct Kept {
     ty: Term,
     val: Term,
+    /// `val` as the program wrote it, before it was reduced. A type around the binding can
+    /// name the value too, and spells it like this, so this is what the scope defines the
+    /// variable as: compared with `val`, the kernel would compute both. Whatever moves `ty`
+    /// and `val` to another scope moves this too.
+    written: Term,
     /// Kept only so that the value is not computed again. It cannot fault, so it
     /// may also run later, or not at all.
     only_once: bool,
@@ -1816,7 +1853,12 @@ impl StrictHead<'_> {
             let (val, body) = if again && self.runs_when_applied(ctx, &ty) {
                 let depth = ctx.len();
                 let val = self.reduce(ctx, &mut kept, &val);
-                (val, shift(&body, (ctx.len() - depth) as i64, 1))
+                let by = (ctx.len() - depth) as i64;
+                let body = shift(&body, by, 1);
+                if let Some(choice) = self.keep_choice(ctx, &val, &weaken(&ty, by)) {
+                    return self.enter_choice(ctx, kept, choice, &weaken(&ty, by), &body);
+                }
+                (val, body)
             } else {
                 (val, body)
             };
@@ -1825,6 +1867,11 @@ impl StrictHead<'_> {
         }
         let depth = ctx.len();
         let mut v = self.reduce(ctx, &mut kept, &val);
+        let here = weaken(&ty, (ctx.len() - depth) as i64);
+        if let Some(choice) = self.keep_choice(ctx, &v, &here) {
+            let body = shift(&body, (ctx.len() - depth) as i64, 1);
+            return self.enter_choice(ctx, kept, choice, &here, &body);
+        }
         for (wanted, set) in [(runs, &self.work.faults), (shares, &self.work.calls)] {
             if wanted {
                 let ty_v = weaken(&ty, (ctx.len() - depth) as i64);
@@ -1851,7 +1898,7 @@ impl StrictHead<'_> {
                     let (bindings, head) = self.drop_single_uses(bindings, head);
                     ctx.truncate(start);
                     for binding in &bindings {
-                        ctx.bind(self.checked, &binding.ty, &binding.val);
+                        ctx.bind(self.checked, &binding.ty, &binding.written);
                     }
                     kept.extend(bindings);
                     return (kept, head);
@@ -1864,7 +1911,8 @@ impl StrictHead<'_> {
         }
         let only_once = !faults && !shares;
         let at = ctx.len();
-        ctx.bind(self.checked, &ty, &v);
+        let written = weaken(&val, by);
+        ctx.bind(self.checked, &ty, &written);
         let (more, head) = self.head(ctx, &body);
         // The first and only thing the body runs is this value: running it in
         // place keeps the order, and lets a computation of host type stay
@@ -1879,13 +1927,15 @@ impl StrictHead<'_> {
         if only_once && !self.used_again(&more, &head) {
             ctx.truncate(at);
             let put_back = |t: &Term, i: usize| subst_var(t, i, &weaken(&v, i as i64));
+            let in_type = |t: &Term, i: usize| subst_var(t, i, &weaken(&written, i as i64));
             for (i, later) in more.into_iter().enumerate() {
                 let later = Kept {
-                    ty: put_back(&later.ty, i),
+                    ty: in_type(&later.ty, i),
                     val: put_back(&later.val, i),
+                    written: in_type(&later.written, i),
                     ..later
                 };
-                ctx.bind(self.checked, &later.ty, &later.val);
+                ctx.bind(self.checked, &later.ty, &later.written);
                 kept.push(later);
             }
             return (kept, put_back(&head, last));
@@ -1893,11 +1943,35 @@ impl StrictHead<'_> {
         kept.push(Kept {
             ty,
             val: v,
+            written,
             only_once,
             for_arms: false,
         });
         kept.extend(more);
         (kept, head)
+    }
+
+    /// Reduce `body` with its variable 0 bound to the value of `choice`, of type `ty`.
+    fn enter_choice(
+        &self,
+        ctx: &mut Scope,
+        kept: Vec<Kept>,
+        choice: KeptChoice,
+        ty: &Term,
+        body: &Term,
+    ) -> (Vec<Kept>, Term) {
+        // The decision stands around the value.
+        let body = shift(body, 1, 1);
+        let body = if choice.opened {
+            Term::Let {
+                ty: Box::new(weaken(ty, 1)),
+                val: Box::new(choice.value),
+                body: Box::new(body),
+            }
+        } else {
+            subst0(&body, &choice.value)
+        };
+        self.enter(ctx, kept, choice.decision, choice.decision_ty, body)
     }
 
     /// Bind what the fields of `v : ty`, a constructor or a pair, still compute,
@@ -1919,7 +1993,22 @@ impl StrictHead<'_> {
             let second = self.share_field(ctx, kept, &weaken(b, by), Some(second_ty));
             return Term::pair(weaken(&first, (ctx.len() - at) as i64), second);
         }
-        let (head, args) = peel_app(&v);
+        self.share_arguments(ctx, kept, &v)
+    }
+
+    /// [`Self::share_fields`] for the arguments that the function `v` was given already,
+    /// if it is a call that waits for more. They would run again at each call.
+    fn share_given(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, v: Term) -> Term {
+        let waits = matches!(v, Term::App(..)) && application_arguments(self.env, &v).1;
+        if !waits || matches!(application_head(&v), Term::Constructor { .. }) {
+            return v;
+        }
+        self.share_arguments(ctx, kept, &v)
+    }
+
+    fn share_arguments(&self, ctx: &mut Scope, kept: &mut Vec<Kept>, v: &Term) -> Term {
+        let depth = ctx.len();
+        let (head, args) = peel_app(v);
         let mut shared = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let mut a = weaken(a, (ctx.len() - depth) as i64);
@@ -1974,13 +2063,31 @@ impl StrictHead<'_> {
             }
             return self.share_fields(ctx, kept, v, &ty);
         }
+        if let Some(choice) = self.keep_choice(ctx, &v, &ty) {
+            ctx.bind(self.checked, &choice.decision_ty, &choice.decision);
+            kept.push(Kept {
+                ty: choice.decision_ty,
+                written: choice.decision.clone(),
+                val: choice.decision,
+                only_once: true,
+                for_arms: false,
+            });
+            return if choice.opened {
+                self.share_fields(ctx, kept, choice.value, &weaken(&ty, 1))
+            } else {
+                choice.value
+            };
+        }
+        let v = if data { v } else { self.share_given(ctx, kept, v) };
         if !data || !storable(self.checked, ctx, &ty, &self.work.kept.absent) {
             return if ctx.len() > depth { v } else { a.clone() };
         }
-        ctx.bind(self.checked, &ty, &v);
+        let written = weaken(a, (ctx.len() - depth) as i64);
+        ctx.bind(self.checked, &ty, &written);
         kept.push(Kept {
             ty,
             val: v,
+            written,
             only_once: true,
             for_arms: false,
         });
@@ -2184,13 +2291,16 @@ impl StrictHead<'_> {
                 let ty = infer_node(self.checked, ctx, &a).ok();
                 if let Some(ty) = ty.filter(|ty| self.bindable(ctx, ty)) {
                     let at = ctx.len();
+                    let given = a.clone();
                     a = self.reduce(ctx, kept, &a);
                     if computed(self.env, &a) && runs_free(ctx, &a) {
-                        let ty = weaken(&ty, (ctx.len() - at) as i64);
-                        ctx.bind(self.checked, &ty, &a);
+                        let by = (ctx.len() - at) as i64;
+                        let (ty, written) = (weaken(&ty, by), weaken(&given, by));
+                        ctx.bind(self.checked, &ty, &written);
                         kept.push(Kept {
                             ty,
                             val: a,
+                            written,
                             only_once: true,
                             for_arms: true,
                         });
@@ -2411,10 +2521,12 @@ impl StrictHead<'_> {
         if !set.evaluation_reaches(self.env, ctx.len(), &v) || (sharing && builds_value(self.env, &v)) {
             return v;
         }
-        ctx.bind(self.checked, &ty, &v);
+        let written = weaken(a, (ctx.len() - depth) as i64);
+        ctx.bind(self.checked, &ty, &written);
         kept.push(Kept {
             ty,
             val: v,
+            written,
             only_once: false,
             for_arms: false,
         });
@@ -2468,10 +2580,13 @@ impl StrictHead<'_> {
             // `kept` holds the later bindings, outermost first.
             if first.only_once && !first.for_arms && !self.used_again(&kept, &head) {
                 let put_back = |t: &Term, i: usize| subst_var(t, i, &weaken(&first.val, i as i64));
+                let in_type =
+                    |t: &Term, i: usize| subst_var(t, i, &weaken(&first.written, i as i64));
                 head = put_back(&head, kept.len());
                 for (i, later) in kept.iter_mut().enumerate() {
-                    later.ty = put_back(&later.ty, i);
+                    later.ty = in_type(&later.ty, i);
                     later.val = put_back(&later.val, i);
+                    later.written = in_type(&later.written, i);
                 }
             } else {
                 kept.insert(0, first);
@@ -2792,6 +2907,67 @@ fn runtime_uses(t: &Term, i: usize) -> usize {
     }
 }
 
+/// Whether running `t` reads variable `i`. Unlike [`runtime_uses`] this leaves out what
+/// erasure drops from the arguments of a constructor or a constant.
+fn reads(env: &GlobalEnv, t: &Term, i: usize) -> bool {
+    match t {
+        Term::Var(j) => *j == i,
+        Term::Lam(_, x) => reads(env, x, i + 1),
+        Term::App(..) => {
+            let (args, _) = application_arguments(env, t);
+            let head = application_head(t);
+            let read: Vec<_> = args.iter().map(|a| reads(env, a, i)).collect();
+            let called = reads(env, head, i);
+            if called || !read.contains(&true) {
+                return called;
+            }
+            let erased = erased_arguments(env, head, args.len());
+            read.into_iter().zip(erased).any(|(r, e)| r && !e)
+        }
+        Term::Pair(a, b) => reads(env, a, i) || reads(env, b, i),
+        Term::Ascript(x, _)
+        | Term::Cast(_, _, _, x)
+        | Term::J(_, x, _)
+        | Term::Proj1(x)
+        | Term::Proj2(x)
+        | Term::QuotClass(x)
+        | Term::TruncProj(x) => reads(env, x, i),
+        Term::Let { val, body, .. } => reads(env, val, i) || reads(env, body, i + 1),
+        Term::Elim { methods, scrut, .. } => {
+            reads(env, scrut, i) || methods.iter().any(|m| reads(env, m, i))
+        }
+        Term::QuotElim { method, scrut, .. } => reads(env, method, i) || reads(env, scrut, i),
+        _ => false,
+    }
+}
+
+/// Which of the first `count` arguments of `head` erasure drops: the parameters of a
+/// constructor, types and proofs. Only a constructor and a constant declare that.
+fn erased_arguments(env: &GlobalEnv, head: &Term, count: usize) -> Vec<bool> {
+    let (parameters, mut ty) = match head {
+        Term::Constructor { id, .. } => (
+            env.constructor(*id).map_or(0, |(ind, _)| ind.params.len()),
+            infer_node(env, &Context::new(), head).ok(),
+        ),
+        Term::Const { .. } => (0, infer_node(env, &Context::new(), head).ok()),
+        _ => (0, None),
+    };
+    let mut ctx = Context::new();
+    (0..count)
+        .map(|k| {
+            let Some(Term::Pi(domain, rest)) = ty.take() else {
+                return k < parameters;
+            };
+            let erased = k < parameters
+                || matches!(*domain, Term::Type(_) | Term::Omega(_))
+                || is_omega_classified(env, &ctx, &domain).unwrap_or(false);
+            ctx.push(*domain);
+            ty = Some(*rest);
+            erased
+        })
+        .collect()
+}
+
 /// Adds the free variables of `t` that occur outside types, motives and equations.
 fn runtime_variables(t: &Term, bound: usize, found: &mut BTreeSet<usize>) {
     match t {
@@ -2863,17 +3039,26 @@ fn keep_bindings(
     work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
-    let Some(Kept { ty, val, .. }) = bindings.pop_front() else {
+    let Some(first) = bindings.pop_front() else {
         return normalize_components(env, checked, ctx, head.clone(), folds, work, memo);
     };
-    let normal = normalize_components(env, checked, ctx, val.clone(), folds, work, memo);
+    let Kept {
+        ty, val, written, ..
+    } = first;
     // The body's types spell the value as it was. After `apply_in_arms` the
     // kernel no longer equates the two.
     let body = memo.under_scope(
         ctx,
-        |ctx| ctx.bind(checked, &ty, &val),
+        |ctx| ctx.bind(checked, &ty, &written),
         |ctx, memo| keep_bindings(env, checked, ctx, bindings, head, folds, work, memo),
     );
+    // Only now is every projection of a constructor taken that seemed to read the value.
+    // It cannot fault, so it goes if nothing that runs reads it. Native code may not even
+    // have a form for it.
+    if first.only_once && !reads(checked, &body, 0) {
+        return subst0(&body, &written);
+    }
+    let normal = normalize_components(env, checked, ctx, val, folds, work, memo);
     Term::Let {
         ty: Box::new(ty),
         val: Box::new(normal),
@@ -2971,11 +3156,13 @@ fn normalize_in(
         memo.in_type = false;
         return normal;
     }
+    let choices = !memo.asking;
     let strict = |once: bool| StrictHead {
         env,
         checked,
         work,
         once,
+        choices,
     };
     let head = |ctx: &mut Scope, once: bool| {
         let depth = ctx.len();

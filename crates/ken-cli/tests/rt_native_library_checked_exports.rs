@@ -78,6 +78,46 @@ fn kept (n : Int) : Int = let k : Int = add_int n (4 : Int) in L.twice (λx. add
     );
 }
 
+/// LANG-NATIVE-LIBRARY-EXPORT-TYPE-NAMED-AS-A-FUNCTION. The answer or the whole type is a
+/// name for a function type that answers a record or a pair, where the program compiles
+/// the export: with a type parameter outside the name, in it, and bound by it; and for a
+/// function that takes one.
+#[test]
+fn a_program_compiles_an_export_whose_type_is_a_name_for_a_function_type() {
+    let library = "pub record M { a : Int, b : Int }
+pub def Handler = Int → M
+pub const To (a : Type) : Type = Int → a
+pub const Double : Type 1 = (a : Type) → a → ((_ : a) × a)
+pub def Taker = (Int → Int) → M
+
+pub fn hide (n : Int) : M = { a = n, b = (2 : Int) }
+pub fn outside (a : Type) (x : a) : Handler = λn. hide n
+pub fn beside (a : Type) (x : a) : To ((_ : a) × Int) = λn. (x, n)
+pub const double : Double = λa x. (x, x)
+pub const taken : Taker = λf. { a = f (3 : Int), b = f (4 : Int) }
+";
+    let exports = ["outside", "beside", "double", "taken"];
+    let program = "import L (outside, beside, double, taken)
+
+record M { b : Int, a : Int }
+fn own (n : Int) : M = { b = (6 : Int), a = n }
+fn two (left : Int) (right : Int) : Int = add_int (mul_int left (10 : Int)) right
+fn more (left : Int) (right : Int) : Int = add_int (mul_int left (100 : Int)) right
+fn plus_n (n : Int) (k : Int) : Int = add_int k n
+fn answer (n : Int) : Int = more (more (more (more
+  (two (own n).a (own n).b)
+  (two (outside String \"x\" n).a (outside String \"x\" n).b))
+  (two (beside Int n (7 : Int)).1 (beside Int n (7 : Int)).2))
+  (two (double Int n).1 (double Int n).2))
+  (two (taken (plus_n n)).a (taken (plus_n n)).b)
+";
+    let rows: &[(&[&str], &str)] = &[(&["5"], "5652575589\n"), (&["1"], "1612171145\n")];
+    let (_, built) = both_answer(&[("L", library, &exports)], &[], program, rows);
+    let companion = built[0].companion();
+    assert!(companion.exports.is_empty());
+    assert_eq!(companion.checked.len(), exports.len());
+}
+
 /// AC-2 and section 7.1. The plain export stays in the archive, also for a generic one that
 /// calls it: with another adapter in its place both answers move.
 #[test]

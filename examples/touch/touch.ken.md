@@ -1814,6 +1814,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   `..` fail with `Capability denied`, also if they lead back inside, and so does a
   path that a link leads outside. With `-c` this holds for a missing file too, where
   GNU is silent.
+- **A link to a file whose text ends in a slash,** such as `s -> f/`. The message is
+  `cannot touch 's': Not a directory`, and GNU's begins with `setting times of`. Both
+  exit with 1 and change nothing.
 - **A pipe whose reader has gone,** for `--help` and `--version`. GNU is ended by
   SIGPIPE without a word. `ken` ignores that signal, so the tool reports `write
   error: Broken pipe` and exits 1, as GNU does where SIGPIPE is ignored.

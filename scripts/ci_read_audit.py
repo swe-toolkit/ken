@@ -541,7 +541,7 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
     # Opaque entries without a prior group witness, in record order. Each may
     # still be discharged by its own fatal-signal reap (see the "killed" arm).
     # pid -> (entry line, group, group records since, signals delivered before, TIDs in exec,
-    #         senders of a SIGKILL to the group, those of them that returned 0)
+    #         senders of a SIGKILL to the group, those of them whose signal is known to be sent)
     undischarged = {}
 
     def opaque_error(line, source, group, tid):
@@ -583,11 +583,12 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                         del undischarged[pid]
                         discharged[pid] = "killed"
                     # SIGKILL has no delivery stop. Its witness is the sender:
-                    # a kill of this process was in flight at the entry and
-                    # returned 0 before the entry ended (see "??? resumed") and
-                    # before this reap, and the group shows only that end and
-                    # SIGKILL reaps in between. The kernel skips a call whose
-                    # entry stop a fatal signal ends.
+                    # a kill of this process was in flight at the entry and,
+                    # before the entry ended, returned 0 or, sent by the
+                    # process itself, did not return (see "??? resumed"). All
+                    # that is before this reap, and the group shows only that
+                    # end and SIGKILL reaps in between. The kernel skips a call
+                    # whose entry stop a fatal signal ends.
                     elif (args == "SIGKILL" and sent
                             and all(seen in {("killed", args), ("??? resumed", "")} for seen in since)):
                         del undischarged[pid]
@@ -616,11 +617,19 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                     # it may have run. A kill that returns later proves nothing.
                     entry[-2].clear()
                 continue
-            if syscall == "kill" and result == "0":
-                for *_, senders, sent in undischarged.values():
-                    if pid in senders:
+            if syscall == "kill" and result in {"0", "?"}:
+                for _, entry_group, since, *_, senders, sent in undischarged.values():
+                    # A sender that kills its own process gets no result. It
+                    # died inside the call, and SIGKILL ends a process as a
+                    # whole, so it was pending for the entry as well. The
+                    # record of this call, which the loop above has just put
+                    # last, is then no sign that the process still ran.
+                    own = group == entry_group
+                    if pid in senders and own == (result == "?"):
                         senders.discard(pid)
                         sent.add(pid)
+                        if own:
+                            since.pop()
             if syscall in EXECS and result == "0" and group is not None:
                 # A successful exec kills every other thread of its group
                 # before it returns, the same kill exit_group makes. Discharge
