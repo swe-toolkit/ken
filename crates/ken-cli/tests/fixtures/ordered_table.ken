@@ -1,0 +1,117 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Core.Classes.LawfulClasses (Ord, Ord_instance_List, ord_leq_at)
+
+import Data.Binary.BytesJoin (bytes_join)
+
+import Data.Collections.OrderedTable
+  (OrderedTable, delete, depth, empty, insert, lookup, size, to_list)
+
+import Data.Numeric.Nat.Arithmetic (nat_to_int)
+
+import Protocol.Encoding.Varint (Octet, Ord_instance_Octet, from_host)
+
+const Key : Type = List Octet
+
+const order : Ord Key = Ord_instance_List Octet Ord_instance_Octet
+
+const Table : Type = OrderedTable Key Bytes (ord_leq_at Key order)
+
+data State = MkState Table (List Bytes)
+
+-- `+key` stores the argument itself under the key, `-key` deletes the key, `?key`
+-- asks for it, and `!` asks for the size, the depth and all values in order.
+fn step (state : State) (argument : Bytes) : State =
+  match state {
+    MkState table told ↦
+      match bytes_to_list argument {
+        Nil ↦ state;
+        Cons what rest ↦
+          let key =
+            from_host rest
+          in
+            match eq_int (uint8_to_int what) (43 : Int) {
+              True ↦ MkState (insert Key Bytes order key argument table) told;
+              False ↦
+                match eq_int (uint8_to_int what) (45 : Int) {
+                  True ↦ MkState (delete Key Bytes order key table) told;
+                  False ↦
+                    match eq_int (uint8_to_int what) (63 : Int) {
+                      True ↦
+                        MkState
+                          table
+                          (Cons Bytes (answer (lookup Key Bytes order key table)) told);
+                      False ↦ MkState table (Cons Bytes (whole table) told)
+                    }
+                }
+            }
+      }
+  }
+
+fn answer (found : Option Bytes) : Bytes =
+  match found {
+    None ↦ text "none";
+    Some value ↦ value
+  }
+
+fn text (words : String) : Bytes = bytes_encode words
+
+fn number (n : Nat) : Bytes = bytes_encode (list_char_to_string (render_decimal (nat_to_int n)))
+
+fn whole (table : Table) : Bytes =
+  bytes_concat
+    (number (size Key Bytes order table))
+    (bytes_concat
+      (text " ")
+      (bytes_concat
+        (number (depth Key Bytes order table))
+        (bytes_join (values (to_list Key Bytes order table)))))
+
+fn values (entries : List (Pair Key Bytes)) : List Bytes =
+  match entries {
+    Nil ↦ Nil Bytes;
+    Cons entry rest ↦
+      Cons Bytes (bytes_concat (text " ") (pair_snd Key Bytes entry)) (values rest)
+  }
+
+fn run (state : State) (arguments : List Bytes) : State =
+  match arguments {
+    Nil ↦ state;
+    Cons argument rest ↦ run (step state argument) rest
+  }
+
+fn lines (told : List Bytes) (after : List Bytes) : List Bytes =
+  match told {
+    Nil ↦ after;
+    Cons line rest ↦ lines rest (Cons Bytes line (Cons Bytes (text "\n") after))
+  }
+
+fn output (state : State) : Bytes =
+  match state {
+    MkState _ told ↦ bytes_join (lines told (Nil Bytes))
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      host_bind
+        APartial
+        (Result IOError Unit)
+        ExitCode
+        (host_console
+          APartial
+          (Result IOError Unit)
+          (write
+            ConsoleStream.Stdout
+            (output (run (MkState (empty Key Bytes order) (Nil Bytes)) arguments))))
+        (λ_. host_pure APartial ExitCode ExitCode.Success)
+  }
