@@ -457,8 +457,13 @@ fn changes(
 }
 
 /// Whether the changes are the expected ones. GNU reads some sources twice, so that it
-/// finds an access time of its own making. The tool may have the time from before.
-fn agree(found: &[String], expected: &[String]) -> bool {
+/// finds an access time of its own making. The tool may have the time from before: that of
+/// an entry in `old` of the same kind and with the same modification time.
+fn agree(found: &[String], expected: &[String], old: &BTreeMap<Vec<u8>, Entry>) -> bool {
+    let from_before = |kind: &str, accessed: &str, modified: &str| {
+        old.values()
+            .any(|entry| entry.kind == kind && entry.times == [time(accessed), time(modified)])
+    };
     let one = |(found, expected): (&String, &String)| {
         let found: Vec<&str> = found.split(' ').collect();
         let expected: Vec<&str> = expected.split(' ').collect();
@@ -469,6 +474,7 @@ fn agree(found: &[String], expected: &[String]) -> bool {
                 && found.len() == expected.len()
                 && found[..last - 1] == expected[..last - 1]
                 && found[last] == expected[last]
+                && from_before(found[1], found[last - 1], found[last])
     };
     found.len() == expected.len() && found.iter().zip(expected).all(one)
 }
@@ -738,7 +744,8 @@ fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
     };
     let (output, errors) = (lines(&seen.output), lines(&seen.errors));
     let texts_right = output == sorted(&row.output) && errors == sorted(&row.errors);
-    if texts_right && agree(&found, &expected) && outside_kept && seen.exit == Ok(row.exit) {
+    if texts_right && agree(&found, &expected, &before) && outside_kept && seen.exit == Ok(row.exit)
+    {
         return None;
     }
     let args: Vec<String> = row.args.iter().map(|arg| escaped(arg)).collect();

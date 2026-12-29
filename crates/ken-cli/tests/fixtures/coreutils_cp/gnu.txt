@@ -129,6 +129,9 @@ exit 1
 $ -T b ld
 ! cp: cannot overwrite directory 'ld' with non-directory 'b'
 exit 1
+$ a dang/.
+! cp: cannot create regular file 'dang/.': No such file or directory
+exit 1
 == copied links
 $ -P la b
 made link b a now now
@@ -544,6 +547,12 @@ $ -P la b/
 exit 1
 $ -P la ld/
 made link d/la a now now
+$ -P la dang/.
+! cp: cannot create symbolic link 'dang/.': No such file or directory
+exit 1
+$ -P la n/.
+! cp: cannot create symbolic link 'n/.': No such file or directory
+exit 1
 == followed links
 $ -rH ld/ n
 made dir n 700 now now
@@ -1711,6 +1720,19 @@ made same a p
 $ -rl --no-preserve=all st n
 given dir st 1755 60.000000000 60.000000000
 made dir n 1755 now now
+$ -l d/hx dang/.
+! cp: cannot create hard link 'dang/.' to 'd/hx': No such file or directory
+exit 1
+$ -l a n/.
+! cp: cannot create hard link 'n/.' to 'a': No such file or directory
+exit 1
+$ -l a loop/.
+given link loop loop 60.000000000
+! cp: cannot stat 'loop/.': Too many levels of symbolic links
+exit 1
+$ -lf a b
+given file .cp~ old 600 60.000000000 60.000000000
+made same b a
 == symbolic links
 $ -s a n
 made link n a now now
@@ -2075,6 +2097,18 @@ given same e/ha a
 ! cp: e/ha: can make relative symbolic links only in current directory
 gone e/ha
 exit 1
+$ -s a dang/.
+! cp: cannot create symbolic link 'dang/.' to 'a': No such file or directory
+exit 1
+$ -s a n/.
+! cp: cannot create symbolic link 'n/.' to 'a': No such file or directory
+exit 1
+$ -s a dang/
+! cp: cannot create symbolic link 'dang/' to 'a': File exists
+exit 1
+$ -sf a b
+given file .cp~ old 600 60.000000000 60.000000000
+made link b a now now
 == attributes
 $ --preserve=mode a n
 made file n aaa 640 now now
@@ -2955,6 +2989,9 @@ made dir e/st 1755 60.000000000 60.000000000
 $ -a --no-preserve=mode st/. e
 given dir st 1700 60.000000000 60.000000000
 now dir e 755 60.000000000 60.000000000
+$ -a la dang/.
+! cp: cannot create symbolic link 'dang/.': No such file or directory
+exit 1
 == options
 $ --link a n
 made same n a
@@ -3509,4 +3546,14 @@ made file n/hx xx 600 now now
 made dir n/s 755 now now
 made file n/s/y yy 644 now now
 made file n/x xx 600 now now
+exit 1
+$ -lf a b
+given file .cp~ old 600 60.000000000 60.000000000
+given fault rename 1
+! cp: cannot create hard link 'b' to 'a': Operation not permitted
+exit 1
+$ -sf a b
+given file .cp~ old 600 60.000000000 60.000000000
+given fault rename 1
+! cp: cannot create symbolic link 'b' to 'a': Operation not permitted
 exit 1

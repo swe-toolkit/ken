@@ -120,9 +120,11 @@ import Capability.Filesystem.Path.Resolve
 
 import Capability.Process.Environment (environment_value)
 
-import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.Process.Exit (host_bind, host_console, host_entropy, host_fs, host_pure)
 
 import Capability.System.Buffer (BufferHandle)
+
+import Capability.System.Entropy (random_bytes)
 
 import Capability.System.ErrorText
   (LostOutput,
@@ -169,7 +171,7 @@ import Core.Logic.Transport (cong)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (filter, list_append, reverse)
+import Data.Collections.Derived (filter, list_append, map, reverse)
 
 import Data.Filesystem.Metadata
   (metadata_accessed,
@@ -252,10 +254,16 @@ record Task {
 What the copies need, and what they leave:
 
 ```ken
--- What every copy needs. `pwd` is the path of the working directory, and `into`
--- says that the copies go into a directory that was named.
+-- The path of the working directory, and a name for a link that is not in its place
+-- yet.
+record Site {
+  working : Bytes, spare : Bytes
+}
+
+-- What every copy needs. `into` says that the copies go into a directory that was
+-- named.
 record Tools {
-  cap : Cap AFull, pwd : Bytes, manner : Manner, into : Bool, chunk : BufferHandle, limit : Nat
+  cap : Cap AFull, site : Site, manner : Manner, into : Bool, chunk : BufferHandle, limit : Nat
 }
 
 -- Where a source went, which file it is, how it was named, and whether it is a
@@ -286,7 +294,7 @@ wrong option or the text of `--help`, and then two choices that cannot be met.
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
     : HostIO AFull ExitCode
-    visits [FS, Console] =
+    visits [FS, Console, Entropy] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
@@ -902,7 +910,7 @@ data Target = IntoDirectory Bytes | OntoName Bytes
 proc cp_settled
       (cap : Cap AFull) (working : Bytes) (settings : Settings)
     : HostIO AFull ExitCode
-    visits [FS, Console] =
+    visits [FS, Console, Entropy] =
   let go : Target → List Bytes → HostIO AFull ExitCode =
     cp_buffered cap working settings.manner
   in
@@ -928,7 +936,7 @@ proc cp_onto_last
       (last : Bytes)
       (sources : List Bytes)
     : HostIO AFull ExitCode
-    visits [FS, Console] =
+    visits [FS, Console, Entropy] =
   match sources {
     Nil ↦
       complain
@@ -979,7 +987,7 @@ proc cp_into
       (directory : Bytes)
       (sources : List Bytes)
     : HostIO AFull ExitCode
-    visits [FS, Console] =
+    visits [FS, Console, Entropy] =
   host_bind
     AFull
     (Result IOError Entry)
@@ -1007,12 +1015,14 @@ fn is_found_directory (found : Result IOError Entry) : Bool =
   }
 ```
 
-One buffer serves every copy. The limit on the depth of a tree is built once here,
-because the interpreter builds a constant again at each use.
+One buffer serves every copy, and one [spare name](#links): a run makes one link at a
+time. The name is random, so that two runs in one directory do not take each other's.
+The limit on the depth of a tree is built once here, because the interpreter builds a
+constant again at each use.
 
 ```ken
 fn tools_for
-      (cap : Cap AFull) (pwd : Bytes) (manner : Manner) (target : Target) (chunk : BufferHandle)
+      (cap : Cap AFull) (site : Site) (manner : Manner) (target : Target) (chunk : BufferHandle)
     : Tools =
   let into : Bool =
     match target {
@@ -1020,7 +1030,7 @@ fn tools_for
       OntoName _ ↦ False
     }
   in
-    {cap = cap, pwd = pwd, manner = manner, into = into, chunk = chunk, limit = deepest}
+    {cap = cap, site = site, manner = manner, into = into, chunk = chunk, limit = deepest}
 
 proc cp_buffered
       (cap : Cap AFull)
@@ -1028,6 +1038,21 @@ proc cp_buffered
       (manner : Manner)
       (target : Target)
       (sources : List Bytes)
+    : HostIO AFull ExitCode
+    visits [FS, Console, Entropy] =
+  host_bind
+    AFull
+    (Result IOError Bytes)
+    ExitCode
+    (spare_name manner)
+    (λnamed.
+      match named {
+        Err cause ↦ complain (bytes_concat b"cannot get a random name: " (io_error_text cause));
+        Ok spare ↦ cp_at cap {working = working, spare = spare} manner target sources
+      })
+
+proc cp_at
+      (cap : Cap AFull) (site : Site) (manner : Manner) (target : Target) (sources : List Bytes)
     : HostIO AFull ExitCode
     visits [FS, Console] =
   host_bind
@@ -1041,7 +1066,7 @@ proc cp_buffered
       chunk_capacity
       (λbuffer.
         let tools : Tools =
-          tools_for cap working manner target buffer
+          tools_for cap site manner target buffer
         in
           host_bind
             AFull
@@ -1072,6 +1097,36 @@ proc cp_buffered
               }
           }
       })
+
+-- Only `-f` with `-l` or `-s` needs the name.
+proc spare_name (manner : Manner) : HostIO AFull (Result IOError Bytes) visits [Entropy] =
+  match bool_and manner.existing.forced (bool_or manner.what.hard manner.what.symbolic) {
+    False ↦ host_pure AFull (Result IOError Bytes) (Ok IOError Bytes b"");
+    True ↦
+      host_bind
+        AFull
+        (Result IOError Bytes)
+        (Result IOError Bytes)
+        (host_entropy AFull (Result IOError Bytes) (random_bytes 16))
+        (λgiven.
+          host_pure
+            AFull
+            (Result IOError Bytes)
+            (match given {
+              Err cause ↦ Err IOError Bytes cause;
+              Ok octets ↦
+                Ok
+                  IOError
+                  Bytes
+                  (bytes_concat
+                    b".cp-"
+                    (list_to_bytes (map UInt8 UInt8 letter_for (bytes_to_list octets))))
+            }))
+  }
+
+-- One of the letters from `a` to `p`.
+fn letter_for (octet : UInt8) : UInt8 =
+  int_to_uint8_raw (add_int 97 (mod_int (uint8_to_int octet) 16))
 ```
 
 ## One source
@@ -1965,7 +2020,14 @@ proc make_new
             AFull
             (Option Bytes)
             Progress
-            (make_link tools task task.name)
+            (match names_itself task.name {
+              True ↦
+                host_pure
+                  AFull
+                  (Option Bytes)
+                  (Some Bytes (cannot_link tools.manner task IOError.NotFound));
+              False ↦ make_link tools task task.name
+            })
             (λproblem. after_link tools task problem announced))
   }
 
@@ -2359,7 +2421,7 @@ proc path_behind
     AFull
     Answer
     (Result Bytes Bytes)
-    (resolve AFull (job_in AFull tools.cap LastMayMiss tools.pwd) Follow path)
+    (resolve AFull (job_in AFull tools.cap LastMayMiss tools.site.working) Follow path)
     (λanswer.
       host_pure
         AFull
@@ -2369,7 +2431,7 @@ proc path_behind
           CannotTell ↦ Err Bytes Bytes (cannot_stat path IOError.CapabilityDenied);
           Resolved place _ ↦
             match path_between
-              (reverse Name (travel (Nil Name) (steps_of tools.pwd)))
+              (reverse Name (travel (Nil Name) (steps_of tools.site.working)))
               (reverse Name place) {
               Some found ↦ Ok Bytes Bytes found;
               None ↦ Err Bytes Bytes (cannot_stat path IOError.CapabilityDenied)
@@ -2430,9 +2492,8 @@ proc after_link
 
 With `-f` the link is made under a spare name in the same directory and then
 renamed over the old entry. So at no moment is the name missing, and if the link
-cannot be made, the old entry is still there. The spare name is `.cp~`, or the same
-with more tildes if that is taken: the host makes a link only under a free name. A
-run that is killed between the two steps can leave it behind.
+cannot be made, the old entry is still there. The spare name is `.cp-` and 16 random
+letters. A run that is killed between the two steps can leave it behind.
 
 A rename does nothing if both names are hard links to one file already. Another
 process can have made them so meanwhile, and then the spare name is removed.
@@ -2452,57 +2513,36 @@ proc supplant
         AFull
         (Option Bytes)
         Progress
-        (through_spare tools task sixty_four (inside (parent_of task.name) b".cp~"))
+        (through_spare tools task (inside (parent_of task.name) tools.site.spare))
         (λproblem. after_link tools task problem announced))
 
 proc through_spare
-      (tools : Tools) (task : Task) (tries : Nat) (spare : Bytes)
+      (tools : Tools) (task : Task) (spare : Bytes)
     : HostIO AFull (Option Bytes)
     visits [FS] =
   host_bind
     AFull
-    (Result IOError Entry)
     (Option Bytes)
-    (look tools.cap spare)
-    (λfound.
-      match found {
-        Ok _ ↦
-          match tries {
-            Suc fewer ↦ through_spare tools task fewer (bytes_concat spare b"~");
-            Zero ↦
-              host_pure
-                AFull
-                (Option Bytes)
-                (Some Bytes (cannot_link tools.manner task IOError.AlreadyExists))
-          };
-        Err _ ↦
+    (Option Bytes)
+    (make_link tools task spare)
+    (λproblem.
+      match problem {
+        Some _ ↦ host_pure AFull (Option Bytes) problem;
+        None ↦
           host_bind
             AFull
             (Option Bytes)
             (Option Bytes)
-            (make_link tools task spare)
-            (λproblem.
-              match problem {
-                Some _ ↦ host_pure AFull (Option Bytes) problem;
-                None ↦
-                  host_bind
-                    AFull
-                    (Option Bytes)
-                    (Option Bytes)
-                    (told_failure
-                      (cannot_link tools.manner task)
-                      (rename_file AFull tools.cap spare task.name))
-                    (λfailure.
-                      host_bind
-                        AFull
-                        (Result FileError Unit)
-                        (Option Bytes)
-                        (host_fs
-                          AFull
-                          (Result FileError Unit)
-                          (remove_file AFull tools.cap spare))
-                        (λ_. host_pure AFull (Option Bytes) failure))
-              })
+            (told_failure
+              (cannot_link tools.manner task)
+              (rename_file AFull tools.cap spare task.name))
+            (λfailure.
+              host_bind
+                AFull
+                (Result FileError Unit)
+                (Option Bytes)
+                (host_fs AFull (Result FileError Unit) (remove_file AFull tools.cap spare))
+                (λ_. host_pure AFull (Option Bytes) failure))
       })
 ```
 
@@ -4524,7 +4564,9 @@ it says otherwise:
   for './.': Invalid argument` and exits with 1, unless the two have the same mode.
 - **The access time of a directory** below SOURCE can be later than with GNU, if
   times are kept and a link is on the way to the copy: the tool has then [looked
-  through the source](#a-directory-in-itself) before the copying.
+  through the source](#a-directory-in-itself) before the copying. The same is true of
+  a link that is a SOURCE, if a file has the name of its copy, since the tool looks
+  where the link leads. No row has the second case.
 - **A directory that may be listed but not searched.** No entry in it can be
   examined, and each is reported. GNU has the inode numbers from the listing and
   goes by them. Ken's directory entry has none, so the messages come in the order
