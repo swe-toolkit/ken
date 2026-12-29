@@ -181,6 +181,8 @@ import Data.Numeric.Nat.Arithmetic (add, mul, nat_to_int)
 
 import Data.Numeric.Nat.Order (leq_nat_weaken_right, lt_nat)
 
+import Data.Text.ByteDump (byte_hex)
+
 import Data.Text.HumanSize (HumanIec, HumanScale, HumanSi, human_size)
 
 import Data.Text.OperandQuote (quote_operand_byte, quote_operand_bytes)
@@ -2115,8 +2117,8 @@ fn two_formats (usual : Bytes) (recent : Bytes) : Result Ending Times =
       Nil ↦ Ok Ending Times (MkTimes for_most for_recent)
     }
 
--- `now` and `nanos` count nanoseconds since 1970, and `days` has the day of `nanos`. A time that the calendar does not reach is
--- printed as its number of seconds.
+-- `now` and `nanos` count nanoseconds since 1970, and `days` has the day of `nanos`. A time
+-- that the calendar does not reach is printed as its number of seconds.
 fn time_text (times : Times) (days : List Day) (now : Int) (nanos : Int) : Bytes =
   match times {
     NoTimes ↦ b"";
@@ -5213,49 +5215,7 @@ theorem turned_over_counts
             Nat
             (count t same one (list_append t first (list_concat t rest)))
             (add (count t same one first) (count t same one (list_concat t rest)))
-            (append_counts t same one first (list_concat t rest))))
-  }
-
-theorem append_counts
-      (t : Type) (same : t → t → Bool) (one : t) (first : List t) (later : List t)
-    : Equal Nat
-        (count t same one (list_append t first later))
-        (add (count t same one first) (count t same one later)) =
-  match first {
-    Nil ↦
-      sym
-        Nat
-        (add Zero (count t same one later))
-        (count t same one later)
-        ((proof zero_l for add) (count t same one later));
-    Cons item rest ↦
-      trans
-        Nat
-        (one_more_if (same one item) (count t same one (list_append t rest later)))
-        (one_more_if (same one item) (add (count t same one rest) (count t same one later)))
-        (add (one_more_if (same one item) (count t same one rest)) (count t same one later))
-        (cong
-          Nat
-          Nat
-          (count t same one (list_append t rest later))
-          (add (count t same one rest) (count t same one later))
-          (one_more_if (same one item))
-          (append_counts t same one rest later))
-        (one_more_in_a_sum (same one item) (count t same one rest) (count t same one later))
-  }
-
-fn one_more_if (counts : Bool) (number : Nat) : Nat =
-  match counts {
-    True ↦ Suc number;
-    False ↦ number
-  }
-
-theorem one_more_in_a_sum
-      (counts : Bool) (a : Nat) (b : Nat)
-    : Equal Nat (one_more_if counts (add a b)) (add (one_more_if counts a) b) =
-  match counts {
-    True ↦ sym Nat (add (Suc a) b) (Suc (add a b)) ((proof suc_l for add) a b);
-    False ↦ Refl
+            ((proof count for list_append) t same one first (list_concat t rest))))
   }
 
 theorem onto_each_counts
@@ -5339,7 +5299,12 @@ theorem one_onto_one
           (count t same one (Cons t first list))
           (count t same one (list_concat t (onto_each t rest more))))
         (add (add in_list in_first) (add in_rest in_more))
-        (append_counts t same one (Cons t first list) (list_concat t (onto_each t rest more)))
+        ((proof count for list_append)
+          t
+          same
+          one
+          (Cons t first list)
+          (list_concat t (onto_each t rest more)))
         (both_sums
           (count t same one (Cons t first list))
           (add in_list in_first)
@@ -5367,7 +5332,7 @@ theorem one_onto_one
             (count t same one (list_append t list (list_concat t more)))
             (add in_list in_more)
             (count_cons t same one first rest)
-            (append_counts t same one list (list_concat t more)))))
+            ((proof count for list_append) t same one list (list_concat t more)))))
 
 theorem both_sums
       (a : Nat) (a2 : Nat) (b : Nat) (b2 : Nat) (left : Equal Nat a a2) (right : Equal Nat b b2)
@@ -7038,18 +7003,10 @@ fn percent_encoded (path : Bytes) : Bytes =
   bytes_join (map UInt8 Bytes percent_octet (bytes_to_list path))
 
 fn percent_octet (octet : UInt8) : Bytes =
-  let code : Int =
-    uint8_to_int octet
-  in
-    match stands_for_itself code {
-      True ↦ list_to_bytes (Cons UInt8 octet (Nil UInt8));
-      False ↦
-        list_to_bytes
-          (Cons UInt8 (37 : UInt8)
-          (Cons UInt8 (hex_digit (div_int code 16))
-          (Cons UInt8 (hex_digit (mod_int code 16))
-          (Nil UInt8))))
-    }
+  match stands_for_itself (uint8_to_int octet) {
+    True ↦ list_to_bytes (Cons UInt8 octet (Nil UInt8));
+    False ↦ list_to_bytes (Cons UInt8 (37 : UInt8) (byte_hex octet))
+  }
 
 fn stands_for_itself (code : Int) : Bool =
   in_ranges
@@ -7061,13 +7018,6 @@ fn stands_for_itself (code : Int) : Bool =
     (Cons Range (MkRange 126 126)
     (Nil Range)))))))
     code
-
-fn hex_digit (value : Int) : UInt8 =
-  int_to_uint8_raw
-    (match leq_int value 9 {
-      True ↦ add_int value 48;
-      False ↦ add_int value 87
-    })
 
 -- The name as a link. If quotes line up in the listing, the link begins after the first quote
 -- and ends before the last one.
