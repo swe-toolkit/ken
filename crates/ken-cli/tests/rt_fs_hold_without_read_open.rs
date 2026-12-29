@@ -395,7 +395,7 @@ fn change_mode_holds_an_entry_without_reading_it() {
             0o600,
         ),
         ("shut/f", "PermissionDenied PermissionDenied", "shut", 0),
-        (".", "KDirectory InvalidInput", ".", 0o700),
+        (".", "KDirectory done", ".", 0o644),
     ];
     let jobs: Vec<_> = LANES
         .iter()
@@ -432,9 +432,11 @@ fn change_mode_holds_an_entry_without_reading_it() {
         }
         let found = program.run(lane, root, &[path]);
         let mut wrong = differs(format!("{lane:?} {path}"), found, expected.into());
+        // Without the last `.`, which cannot be looked up in a root of mode 644.
+        let entry_path: PathBuf = root.join(entry).components().collect();
         wrong.extend(differs(
             format!("{lane:?} {path}, mode of {entry}"),
-            format!("{:o}", mode_of(&root.join(entry))),
+            format!("{:o}", mode_of(&entry_path)),
             format!("{mode:o}"),
         ));
         wrong
@@ -590,7 +592,7 @@ fn a_program_starts_in_a_directory_it_can_only_hold() {
     // The parent's mode, the directory's, the path and the answer.
     let rows = [
         ("755", "311", "f", Some("KFile done")),
-        ("755", "311", ".", Some("KDirectory InvalidInput")),
+        ("755", "311", ".", Some("KDirectory done")),
         ("755", "444", "f", Some(denied)),
         ("755", "000", "f", Some(denied)),
         ("000", "755", "f", Some("KFile done")),

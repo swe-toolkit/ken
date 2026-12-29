@@ -4888,15 +4888,18 @@ fn resolve_error(cause: ken_host::FileErrorCauseV1) -> ResolveError {
 /// What an operation gets from the grant's root, or from a followed link that
 /// led back to it. Metadata describes the held root itself. A read or a
 /// listing reopens it read-only with `O_DIRECTORY`, as the native lane does,
-/// so it shares no offset with the held handle. Of the changes to an entry the
-/// root takes only new times, which lock nobody out of it.
+/// so it shares no offset with the held handle. A new mode and new times are
+/// set on the held root itself, which a program can therefore open again after
+/// it has closed it.
 #[cfg(target_os = "linux")]
 fn root_resolution(
     root: &RootedHandle,
     op: FsOpKind,
 ) -> Result<Resolution<RootedHandle>, ResolveError> {
     match op {
-        FsOpKind::Metadata | FsOpKind::SetTimes => Ok(Resolution::Existing(root.clone())),
+        FsOpKind::Metadata | FsOpKind::ChangeMode | FsOpKind::SetTimes => {
+            Ok(Resolution::Existing(root.clone()))
+        }
         FsOpKind::Read | FsOpKind::Enumerate => reopened(root),
         _ => Err(ResolveError::Io(io::ErrorKind::InvalidInput.into())),
     }
@@ -6260,7 +6263,11 @@ impl HostHandler for CaptureHost {
             ken_host::ResolvedV1::Held { is_root: true, .. }
                 if !matches!(
                     op,
-                    FsOpKind::Metadata | FsOpKind::Read | FsOpKind::Enumerate | FsOpKind::SetTimes
+                    FsOpKind::Metadata
+                        | FsOpKind::Read
+                        | FsOpKind::Enumerate
+                        | FsOpKind::ChangeMode
+                        | FsOpKind::SetTimes
                 ) =>
             {
                 return Err(ResolveError::Io(io::ErrorKind::InvalidInput.into()));
@@ -15281,9 +15288,10 @@ mod trailing_slash_directory_leaf_tests {
     ///   list exactly the scope's entries `d`, `e`, `one`, `x`, `y`.
     /// - FsOpen Read and Metadata of each spelling acquire a handle.
     /// - Removing, creating, renaming to or from, opening for write,
-    ///   changing the mode of, writing and appending to each spelling is
-    ///   Io(InvalidInput), and the scope's bytes and the root's mode are
-    ///   unchanged.
+    ///   writing and appending to each spelling is Io(InvalidInput), and the
+    ///   scope's bytes and the root's mode are unchanged.
+    /// - Setting the times and changing the mode of each spelling act on the
+    ///   root. The mode is then set back.
     fn root_target_rows(
         directory: &Path,
         dispatch: &mut dyn FnMut(
@@ -15391,9 +15399,8 @@ mod trailing_slash_directory_leaf_tests {
         }
         let invalid = io(ken_host::IoErrorIdentityV1::InvalidInput);
         // `scope_bytes` records no permissions, so the root's mode is
-        // compared on its own: a change-mode that reached the root would
-        // otherwise leave the bytes equal.
-        let root_mode = || std::fs::metadata(directory).unwrap().permissions().mode();
+        // compared on its own.
+        let root_mode = || std::fs::metadata(directory).unwrap().permissions().mode() & 0o7777;
         let mode_before = root_mode();
         let before = scope_bytes(directory);
         for path in ROOT_SPELLINGS {
@@ -15455,14 +15462,6 @@ mod trailing_slash_directory_leaf_tests {
                 ));
             }
             rows.push((
-                HostOpV1::FsChangeMode,
-                CanonicalRequestV1::FsChangeMode {
-                    path: path.to_vec(),
-                    mode: 0o700,
-                    entry: false,
-                },
-            ));
-            rows.push((
                 HostOpV1::FsWriteFile,
                 CanonicalRequestV1::FsWriteFile {
                     path: path.to_vec(),
@@ -15484,7 +15483,7 @@ mod trailing_slash_directory_leaf_tests {
                 }
             }
         }
-        // The one change that the root takes: no time locks anyone out of it.
+        // The root is held, so its times and its mode change under each spelling.
         for (path, entry) in ROOT_SPELLINGS
             .into_iter()
             .zip([false, true].into_iter().cycle())
@@ -15521,6 +15520,29 @@ mod trailing_slash_directory_leaf_tests {
                 "an entry row changed the root's mode: {mode_before:o} -> {mode_after:o}"
             ));
         }
+        // Each row has a mode of its own, and none closes the root to its owner.
+        let spellings = ROOT_SPELLINGS
+            .into_iter()
+            .flat_map(|path| [(path, false), (path, true)]);
+        for ((path, entry), mode) in spellings.zip(0o700..) {
+            let request = CanonicalRequestV1::FsChangeMode {
+                path: path.to_vec(),
+                mode,
+                entry,
+            };
+            let outcome = dispatch(
+                HostOpV1::FsChangeMode,
+                ResourceInputsV1::None,
+                request.clone(),
+            )
+            .outcome;
+            let found = root_mode();
+            if file_error_cause(&outcome).is_some() || found != u32::from(mode) {
+                wrong.push(format!("{request:?}: {outcome:?}, {found:o}"));
+            }
+        }
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(mode_before))
+            .unwrap();
         wrong
     }
 
@@ -15533,13 +15555,13 @@ mod trailing_slash_directory_leaf_tests {
     /// grant, every `root_target_rows` row holds for the spellings `""`,
     /// `.`, `./` and `././`: metadata is the scope's own directory, a
     /// directory open lists exactly its entries, a read-only open acquires
-    /// a handle, and every remove, create, rename, write open, change-mode,
-    /// write and append is Io(InvalidInput) with the scope's bytes and the
-    /// root's mode unchanged; both ways to set times succeed and give the
-    /// root the time.
+    /// a handle, and every remove, create, rename, write open, write and
+    /// append is Io(InvalidInput) with the scope's bytes and the root's mode
+    /// unchanged; both ways to set times and both ways to change a mode
+    /// succeed and give the root the time and the mode.
     /// CLAIMED: the interpreter lane resolves a target with no named
-    /// component to the grant's root for read-only operations and for its
-    /// times only.
+    /// component to the grant's root for read-only operations and for a
+    /// change of its times or its mode only.
     /// THE GAP: no Ken program is evaluated; FsReadFile on the root is not
     /// a row.
     #[test]

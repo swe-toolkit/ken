@@ -1308,7 +1308,6 @@ impl HostEffectBackendV1 for ProcessHost {
     ) -> Result<(), FileErrorCauseV1> {
         let last = LastLinkV1::of_change(entry);
         let held = match Self::target(grant, path, last)? {
-            // The working root as well: no time locks anyone out of it.
             ScopedTarget::Held(held) | ScopedTarget::Root(held) => held,
             ScopedTarget::Leaf(target) => {
                 let request = Self::metadata_request(&target);
@@ -1337,11 +1336,10 @@ impl HostEffectBackendV1 for ProcessHost {
         let last = LastLinkV1::of_change(entry);
         let target = match Self::target(grant, path, last)? {
             ScopedTarget::Leaf(target) => target,
-            ScopedTarget::Held(held) => {
+            // A program that closes its own root can open it again: the root is
+            // held, so naming it looks nothing up.
+            ScopedTarget::Held(held) | ScopedTarget::Root(held) => {
                 return crate::change_mode(&held, mode).map_err(host_error);
-            }
-            ScopedTarget::Root(_) => {
-                return Err(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
             }
         };
         let request = Self::metadata_request(&target);
@@ -6282,9 +6280,10 @@ mod tests {
     ///   list exactly the scope's entries `d`, `e`, `one`, `x`, `y`.
     /// - FsOpen Read and Metadata of each spelling acquire a handle.
     /// - Removing, creating, renaming to or from, opening for write,
-    ///   changing the mode of, writing and appending to each spelling is
-    ///   Io(InvalidInput), and the scope's bytes and the root's mode are
-    ///   unchanged.
+    ///   writing and appending to each spelling is Io(InvalidInput), and the
+    ///   scope's bytes and the root's mode are unchanged.
+    /// - Setting the times and changing the mode of each spelling act on the
+    ///   root. The mode is then set back.
     #[cfg(target_os = "linux")]
     fn root_target_rows(
         directory: &std::path::Path,
@@ -6386,9 +6385,8 @@ mod tests {
         }
         let invalid = Some(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
         // `scope_bytes` records no permissions, so the root's mode is
-        // compared on its own: a change-mode that reached the root would
-        // otherwise leave the bytes equal.
-        let root_mode = || std::fs::metadata(directory).unwrap().permissions().mode();
+        // compared on its own.
+        let root_mode = || std::fs::metadata(directory).unwrap().permissions().mode() & 0o7777;
         let mode_before = root_mode();
         let before = scope_bytes(directory);
         for path in ROOT_SPELLINGS {
@@ -6420,14 +6418,6 @@ mod tests {
                 ));
             }
             rows.push((
-                HostOpV1::FsChangeMode,
-                CanonicalRequestV1::FsChangeMode {
-                    path: path.to_vec(),
-                    mode: 0o700,
-                    entry: false,
-                },
-            ));
-            rows.push((
                 HostOpV1::FsWriteFile,
                 CanonicalRequestV1::FsWriteFile {
                     path: path.to_vec(),
@@ -6449,7 +6439,7 @@ mod tests {
                 }
             }
         }
-        // The one change that the root takes: no time locks anyone out of it.
+        // The root is held, so its times and its mode change under each spelling.
         for (path, entry) in ROOT_SPELLINGS
             .into_iter()
             .zip([false, true].into_iter().cycle())
@@ -6486,6 +6476,29 @@ mod tests {
                 "an entry row changed the root's mode: {mode_before:o} -> {mode_after:o}"
             ));
         }
+        // Each row has a mode of its own, and none closes the root to its owner.
+        let spellings = ROOT_SPELLINGS
+            .into_iter()
+            .flat_map(|path| [(path, false), (path, true)]);
+        for ((path, entry), mode) in spellings.zip(0o700..) {
+            let request = CanonicalRequestV1::FsChangeMode {
+                path: path.to_vec(),
+                mode,
+                entry,
+            };
+            let outcome = dispatch(
+                HostOpV1::FsChangeMode,
+                ResourceInputsV1::None,
+                request.clone(),
+            )
+            .outcome;
+            let found = root_mode();
+            if file_error_cause(&outcome).is_some() || found != u32::from(mode) {
+                wrong.push(format!("{request:?}: {outcome:?}, {found:o}"));
+            }
+        }
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(mode_before))
+            .unwrap();
         wrong
     }
 
@@ -6498,11 +6511,12 @@ mod tests {
     /// spellings `""`, `.`, `./` and `././`: metadata is the scope's own
     /// directory, a directory open lists exactly its entries, a read-only
     /// open acquires a handle, and every remove, create, rename, write
-    /// open, change-mode, write and append is Io(InvalidInput) with the
-    /// scope's bytes and the root's mode unchanged; both ways to set times
-    /// succeed and give the root the time.
+    /// open, write and append is Io(InvalidInput) with the scope's bytes and
+    /// the root's mode unchanged; both ways to set times and both ways to
+    /// change a mode succeed and give the root the time and the mode.
     /// CLAIMED: the native lane resolves a target with no named component
-    /// to the grant's root for read-only operations and for its times only.
+    /// to the grant's root for read-only operations and for a change of its
+    /// times or its mode only.
     /// THE GAP: the raw wire decode before the dispatcher and a generated
     /// artifact are not exercised; FsReadFile on the root is not a row.
     #[cfg(target_os = "linux")]

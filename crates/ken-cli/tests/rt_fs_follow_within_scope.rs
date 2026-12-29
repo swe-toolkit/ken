@@ -1433,11 +1433,11 @@ proc perform (cap : Cap AFull) (path : Bytes)
 /// Promise class: durable invariant (ADR 0017 §4 step 4; spec 38 §1.12).
 ///
 /// MEASURED: in both lanes, `change_mode` through each link and every mode in
-/// the tree afterwards. CLAIMED: the target changes, never the link, and a
-/// link back to the root cannot change the granted directory. THE GAP: none
-/// known.
+/// the tree afterwards. CLAIMED: the target changes, never the link. THE GAP:
+/// `entries` does not hold the root's own mode, so the link back to it has its
+/// rows in `rt_fs_change_mode_of_the_entry`.
 #[test]
-fn a_mode_change_goes_through_a_link_but_never_to_the_root() {
+fn a_mode_change_goes_through_a_link() {
     both_lanes(
         "chmod",
         ASKS,
@@ -1446,7 +1446,6 @@ fn a_mode_change_goes_through_a_link_but_never_to_the_root() {
             ("in_scope", "done", Some(("root/f", "file 700"))),
             ("dirlink", "done", Some(("root/d", "directory 700"))),
             ("d/sub/above", "done", Some(("root/d", "directory 700"))),
-            ("self", "InvalidInput", None),
             ("dangling", "NotFound", None),
             ("out", "CapabilityDenied", None),
         ],

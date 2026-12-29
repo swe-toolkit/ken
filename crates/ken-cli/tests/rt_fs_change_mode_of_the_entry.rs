@@ -1,7 +1,7 @@
-//! RT-FS-CHANGE-MODE-OF-THE-ENTRY: what a last `/.` asks for, and that
-//! `change_entry_mode` never follows a last link. One Ken program performs every
-//! row, as `ken run` and as a native artifact, each in its own
-//! child process under a deadline.
+//! RT-FS-CHANGE-MODE-OF-THE-ENTRY and RT-FS-CHANGE-MODE-OF-THE-ROOT: what a last
+//! `/.` asks for, that `change_entry_mode` never follows a last link, and that both
+//! changes act on the root. One Ken program performs every row, as `ken run` and as
+//! a native artifact, each in its own child process under a deadline.
 #![cfg(target_os = "linux")]
 
 use std::os::unix::fs::{symlink, PermissionsExt};
@@ -19,12 +19,15 @@ const RESOURCE_PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709
 /// Arguments are pairs of an operation and a path, and each pair prints a line.
 /// `cd` opens a directory, `set` changes the mode to 711, `read` reads a file,
 /// `append` appends an octet, `inspect` opens for metadata and `describe` asks for
-/// it by name. `entry` changes the mode of the entry itself to 711. Each name has its
-/// own length. `POLICY` stands for what is done with links.
+/// it by name. `entry` changes the mode of the entry itself to 711. `close_all` changes
+/// the mode to 0, `set_a_time` sets both times to now, and `which_mode_` tells 711 and 0
+/// from any other mode. Each name has its own length. `POLICY` stands for what is done
+/// with links, and `AFull` for the authority.
 const PROGRAM: &str = r#"program capabilities FS AFull POLICY
 import Capability.Console.Text (write)
 import Capability.Filesystem.Authority
-  (append_file, change_entry_mode, change_mode, file_metadata, read_bytes, withDirectory)
+  (append_file, change_entry_mode, change_mode, file_metadata, read_bytes, set_times,
+   withDirectory)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 import Capability.System.Resource
   (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withResource)
@@ -73,6 +76,17 @@ proc set (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
     (host_fs AFull (Result FileError Unit) (change_mode AFull cap path (457 : Int)))
     (\outcome. host_pure AFull String (unit_text outcome))
 
+proc close (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
+  host_bind AFull (Result FileError Unit) String
+    (host_fs AFull (Result FileError Unit) (change_mode AFull cap path (0 : Int)))
+    (\outcome. host_pure AFull String (unit_text outcome))
+
+proc stamp (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
+  host_bind AFull (Result FileError Unit) String
+    (host_fs AFull (Result FileError Unit)
+      (set_times AFull cap path FileTime.Now FileTime.Now))
+    (\outcome. host_pure AFull String (unit_text outcome))
+
 proc set_entry (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
   host_bind AFull (Result FileError Unit) String
     (host_fs AFull (Result FileError Unit) (change_entry_mode AFull cap path (457 : Int)))
@@ -95,6 +109,29 @@ proc describe (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS]
     (\outcome. host_pure AFull String
       (match outcome { Err failure |-> failure_text failure; Ok _ |-> "done\n" }))
 
+fn mode_of (metadata : FileMetadata) : Option Int =
+  match metadata {
+    FileMetadata.MkFileMetadata _ _ mode _ _ _ _ _ _ _ _ _ _ _ _ _ _ |-> mode
+  }
+
+fn mode_text (mode : Option Int) : String =
+  match mode {
+    None |-> "none\n";
+    Some number |-> match eq_int number (457 : Int) {
+      True |-> "711\n";
+      False |-> match eq_int number (0 : Int) { True |-> "0\n"; False |-> "another\n" }
+    }
+  }
+
+proc which (cap : Cap AFull) (path : Bytes) : HostIO AFull String visits [FS] =
+  host_bind AFull (Result FileError FileMetadata) String
+    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+    (\outcome. host_pure AFull String
+      (match outcome {
+        Err failure |-> failure_text failure;
+        Ok metadata |-> mode_text (mode_of metadata)
+      }))
+
 proc act (cap : Cap AFull) (operation : Int) (path : Bytes)
   : HostIO AFull String visits [FS] =
   match eq_int operation (2 : Int) {
@@ -109,7 +146,16 @@ proc act (cap : Cap AFull) (operation : Int) (path : Bytes)
             True |-> append cap path;
             False |-> match eq_int operation (7 : Int) {
               True |-> inspect cap path;
-              False |-> describe cap path
+              False |-> match eq_int operation (8 : Int) {
+                True |-> describe cap path;
+                False |-> match eq_int operation (9 : Int) {
+                  True |-> close cap path;
+                  False |-> match eq_int operation (10 : Int) {
+                    True |-> stamp cap path;
+                    False |-> which cap path
+                  }
+                }
+              }
             }
           }
         }
@@ -140,18 +186,21 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
   }
 "#;
 
-/// The program, checked and built once for each policy.
+/// The program, checked and built once for each policy and authority.
 struct Program {
     _build: tempfile::TempDir,
     source: PathBuf,
     artifact: PathBuf,
 }
 
-fn build(policy: &str) -> Program {
+fn build(authority: &str, policy: &str) -> Program {
     // Inside the checkout, so the program resolves the catalog.
     let build = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let source = build.path().join("paths.ken");
-    std::fs::write(&source, PROGRAM.replace("POLICY", policy)).unwrap();
+    let program = PROGRAM
+        .replace("AFull", authority)
+        .replace("POLICY", policy);
+    std::fs::write(&source, program).unwrap();
     let profile = build.path().join("profile.json");
     std::fs::write(&profile, RESOURCE_PROFILE).unwrap();
     let built = Command::new(env!("CARGO_BIN_EXE_ken"))
@@ -168,11 +217,14 @@ fn build(policy: &str) -> Program {
     }
 }
 
-/// Each lane's command, to which a test adds its rows.
+/// Each lane's command, to which a test adds its rows. The grant is full.
 fn lanes(follows: bool) -> [(&'static str, Command); 2] {
     static BUILT: [OnceLock<Program>; 2] = [OnceLock::new(), OnceLock::new()];
     let policy = if follows { "FollowWithinScope" } else { "" };
-    let program = BUILT[usize::from(follows)].get_or_init(|| build(policy));
+    commands(BUILT[usize::from(follows)].get_or_init(|| build("AFull", policy)))
+}
+
+fn commands(program: &Program) -> [(&'static str, Command); 2] {
     let mut interpreted = Command::new(env!("CARGO_BIN_EXE_ken"));
     interpreted.arg("run").arg(&program.source).arg("--");
     [
@@ -324,8 +376,7 @@ fn a_last_dot_needs_the_right_to_search() {
                 .collect()
         }
         // The rows of `d/` change every mode, so they come second.
-        let mut again = Command::new(command.get_program());
-        again.args(command.get_args());
+        let again = fresh(&command);
         check(lane, command, root, &borrowed(&dotted));
         assert_eq!(
             modes(root),
@@ -393,9 +444,7 @@ fn only_the_entry_itself_changes_its_mode() {
             };
             let seen = || NAMES.map(|name| mode_of(root, name));
             let run = |rows: &[(&str, &str)]| {
-                let mut again = Command::new(command.get_program());
-                again.args(command.get_args());
-                check(lane, again, root, rows);
+                check(lane, fresh(&command), root, rows);
             };
             reset(0o700);
             // Nothing here changes anything.
@@ -412,7 +461,6 @@ fn only_the_entry_itself_changes_its_mode() {
                 ("entry missing", "NotFound"),
                 ("entry closed/.", "PermissionDenied"),
                 ("entry closed/file", "PermissionDenied"),
-                ("entry .", "InvalidInput"),
             ]);
             assert_eq!(
                 seen(),
@@ -452,5 +500,193 @@ fn only_the_entry_itself_changes_its_mode() {
                 "{lane}, follows {follows}"
             );
         }
+    }
+}
+
+/// A folder in a new folder, to be the root of a run. Dropping it opens the root
+/// first, so that a test which fails leaves nothing that cannot be removed.
+struct Root {
+    scratch: tempfile::TempDir,
+}
+
+impl Root {
+    /// The root is open, and holds a file, a folder, and two links back to the root.
+    fn new() -> Root {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = Root { scratch };
+        std::fs::create_dir(root.path()).unwrap();
+        std::fs::create_dir(root.path().join("folder")).unwrap();
+        std::fs::write(root.path().join("file"), "before").unwrap();
+        for (target, link) in [(".", "self"), ("..", "folder/up")] {
+            symlink(target, root.path().join(link)).unwrap();
+        }
+        root.open();
+        root
+    }
+
+    fn path(&self) -> PathBuf {
+        self.scratch.path().join("root")
+    }
+
+    fn open(&self) {
+        std::fs::set_permissions(self.path(), PermissionsExt::from_mode(0o755)).unwrap();
+    }
+
+    fn mode(&self) -> u32 {
+        mode_of(self.scratch.path(), "root")
+    }
+}
+
+impl Drop for Root {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(self.path(), PermissionsExt::from_mode(0o700));
+    }
+}
+
+/// `command` again, without the rows that a run adds to it.
+fn fresh(command: &Command) -> Command {
+    let mut again = Command::new(command.get_program());
+    again.args(command.get_args());
+    again
+}
+
+/// RT-FS-CHANGE-MODE-OF-THE-ROOT AC-1. Promise class: durable invariant (spec 38
+/// §1.12).
+///
+/// MEASURED: in both lanes and under both policies, for each spelling of the root and
+/// for two links back to it, what `change_mode` and `change_entry_mode` answer, the
+/// mode that the program then reads, and the mode that the test reads after the run;
+/// the same for a grant that lacks the right to change a mode. CLAIMED: the root is
+/// changed as any other entry is, a link to it is put to the policy, and the right is
+/// asked for. THE GAP: two modes stand for all; `root_target_rows` in `ken-host` and
+/// in `ken-interp` has others.
+#[test]
+fn the_root_changes_its_mode() {
+    // Each change is undone before the next, so each is seen by itself.
+    let mut spellings = vec![("which_mode_ .".to_owned(), "another")];
+    for change in ["set", "entry"] {
+        for name in ["", ".", "./.", "./"] {
+            spellings.push((format!("{change} {name}"), "done"));
+            spellings.push(("which_mode_ .".to_owned(), "711"));
+            spellings.push((format!("close_all {name}"), "done"));
+            spellings.push(("which_mode_ .".to_owned(), "0"));
+        }
+    }
+    spellings.push(("entry .".to_owned(), "done"));
+    let spellings: Vec<_> = spellings
+        .iter()
+        .map(|(row, answer)| (&**row, *answer))
+        .collect();
+    let mut runs = Vec::new();
+    for (lane, command) in lanes(true) {
+        runs.push((lane, fresh(&command), spellings.clone(), 0o711));
+        for (entry, set) in [
+            ("entry self", "set self"),
+            ("entry folder/up", "set folder/up"),
+        ] {
+            let rows = vec![
+                (entry, "Unsupported"),
+                ("which_mode_ .", "another"),
+                (set, "done"),
+                ("which_mode_ .", "711"),
+            ];
+            runs.push((lane, fresh(&command), rows, 0o711));
+        }
+    }
+    for (lane, command) in lanes(false) {
+        runs.push((lane, fresh(&command), spellings.clone(), 0o711));
+        let rows = vec![
+            ("entry self", "Unsupported"),
+            ("entry folder/up", "Unsupported"),
+            ("set self", "CapabilityDenied"),
+            ("set folder/up", "CapabilityDenied"),
+        ];
+        runs.push((lane, command, rows, 0o755));
+    }
+    let partial = build("APartial", "FollowWithinScope");
+    for (lane, command) in commands(&partial) {
+        let refused = ["set .", "set ./.", "set self", "entry .", "close_all ."];
+        let mut rows = refused.map(|row| (row, "CapabilityDenied")).to_vec();
+        rows.push(("which_mode_ .", "another"));
+        runs.push((lane, command, rows, 0o755));
+    }
+    for (lane, command, rows, mode) in runs {
+        let root = Root::new();
+        check(lane, command, &root.path(), &rows);
+        assert_eq!(root.mode(), mode, "{lane}: {rows:?}");
+    }
+}
+
+/// RT-FS-CHANGE-MODE-OF-THE-ROOT AC-2. Promise class: durable invariant (POSIX: a name
+/// is looked up in a directory that may be searched; spec 38 §1.12: the root is held).
+///
+/// MEASURED: in both lanes, after a program has closed its own root, what each
+/// operation answers for a file, a folder, a missing name, two links back to the root
+/// and four spellings of the root; and that the program can open the root again. The
+/// kernel is asked for the same names after the run. CLAIMED: a closed root refuses
+/// every name in it, and the holder can always undo that. THE GAP: the operations that
+/// make, remove or move an entry have no row.
+#[test]
+fn a_root_that_its_program_closes_refuses_every_name() {
+    const REFUSED: &str = "PermissionDenied";
+    const NAMES: [&str; 5] = ["file", "folder", "missing", "self", "folder/up"];
+    let mut rows = vec![("close_all .".to_owned(), "done")];
+    for name in NAMES {
+        for operation in [
+            "describe",
+            "inspect",
+            "cd",
+            "read",
+            "append",
+            "set",
+            "entry",
+            "set_a_time",
+        ] {
+            rows.push((format!("{operation} {name}"), REFUSED));
+        }
+    }
+    for name in ["", ".", "./.", "./"] {
+        for (operation, answer) in [
+            ("describe", "done"),
+            ("inspect", "done"),
+            ("cd", REFUSED),
+            ("read", REFUSED),
+            ("append", "InvalidInput"),
+            ("set_a_time", "done"),
+            ("which_mode_", "0"),
+        ] {
+            rows.push((format!("{operation} {name}"), answer));
+        }
+    }
+    for (row, answer) in [
+        ("set .", "done"),
+        ("read file", "done"),
+        ("append file", "done"),
+        // Through a link the root can be closed, and not opened again.
+        ("close_all self", "done"),
+        ("set self", REFUSED),
+        ("entry .", "done"),
+        ("describe folder", "done"),
+        ("close_all .", "done"),
+    ] {
+        rows.push((row.to_owned(), answer));
+    }
+    let rows: Vec<_> = rows.iter().map(|(row, answer)| (&**row, *answer)).collect();
+    for (lane, command) in lanes(true) {
+        let root = Root::new();
+        check(lane, command, &root.path(), &rows);
+        assert_eq!(root.mode(), 0, "{lane}");
+        // Without this a run as root would be refused nothing.
+        for name in NAMES {
+            let asked = std::fs::symlink_metadata(root.path().join(name)).map(drop);
+            assert_eq!(
+                asked.map_err(|error| error.kind()),
+                Err(std::io::ErrorKind::PermissionDenied),
+                "precondition: a closed root hides {name}"
+            );
+        }
+        root.open();
+        let file = std::fs::read_to_string(root.path().join("file")).unwrap();
+        assert_eq!(file, "beforex", "{lane}");
     }
 }
