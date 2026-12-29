@@ -5,14 +5,13 @@
 //! (`A`, `b`, `.h` and a directory `d` holding `x`) and an empty directory
 //! `e`. The stdout and stderr constants are recorded from GNU coreutils 9.7
 //! `ls` with `LC_ALL=C`, stdout not a terminal, on the same fixture and
-//! argv, not computed from the tool, with two exceptions, both divergences
-//! that `ls.ken.md` states: options exit 2 with the usage line, where GNU
-//! accepts them, and `x/.` is treated as `x`. The multi-batch listing is built
-//! in Rust; it is the sorted names, as GNU prints them.
+//! argv, not computed from the tool. The multi-batch listing is built in Rust;
+//! it is the sorted names, as GNU prints them. The rows for the options are in
+//! `cat_coreutils_ls_options.rs`.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -20,8 +19,6 @@ use std::time::{Duration, Instant};
 // One run took about 8 s locally, checking included, and the 1100-entry
 // listing about 27 s. A shared CI runner gets four times that.
 const RUN: Duration = Duration::from_secs(120);
-
-const USAGE: &[u8] = b"usage: ls [FILE]...\n";
 
 fn source() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/ls/ls.ken.md")
@@ -434,12 +431,36 @@ fn option_spellings_match_gnu() {
     );
 }
 
-/// The tool's own rows: GNU accepts these options.
+/// The rows of `cat_coreutils_ls_options.rs` state what the system says of a file. Here the
+/// real system says it. Promise class: durable invariant. MEASURED: one line of `ls -lnis` with
+/// the time in seconds, and the total, against the attributes that `std::fs` reads. CLAIMED:
+/// each column shows the attribute of its name.
 #[test]
-fn options_exit_2_with_usage() {
-    for args in [&["-a"][..], &["lsd", "-l"], &["-1", "lsd"], &["--all"]] {
-        check(&run(args), args, 2, b"", USAGE);
-    }
+fn a_long_listing_describes_the_real_files() {
+    let expected = std::cell::RefCell::new(String::new());
+    let args = ["-lnis", "--time-style=+%s", "one"];
+    let ran = run_in(
+        &args,
+        |root| {
+            let folder = root.join("one");
+            std::fs::create_dir(&folder).unwrap();
+            let path = folder.join("f");
+            std::fs::write(&path, vec![b'x'; 12345]).unwrap();
+            std::fs::hard_link(&path, root.join("another_name")).unwrap();
+            std::fs::set_permissions(&path, PermissionsExt::from_mode(0o4751)).unwrap();
+            let seen = path.metadata().unwrap();
+            let blocks = seen.blocks().div_ceil(2);
+            *expected.borrow_mut() = format!(
+                "total {blocks}\n{} {blocks} -rwsr-x--x 2 {} {} 12345 {} f\n",
+                seen.ino(),
+                seen.uid(),
+                seen.gid(),
+                seen.mtime(),
+            );
+        },
+        false,
+    );
+    check(&ran, &args, 0, expected.borrow().as_bytes(), b"");
 }
 
 /// Promise class: normative compatibility vector; GNU's message and exit
