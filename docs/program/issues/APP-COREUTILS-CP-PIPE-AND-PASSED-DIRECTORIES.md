@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-PIPE-AND-PASSED-DIRECTORIES
 title: "cp -al refuses to put a named pipe in the place of a file, and cp --parents --preserve=mode leaves new directories at mode 700 after an error"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2

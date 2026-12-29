@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-LETS-THAT-USE-EACH-OTHER]
-blocks: [LANG-NATIVE-FUNCTION-IN-ONE-CONSTRUCTOR-DATA-IN-ANOTHER]
+blocks: [LANG-NATIVE-CONSTRUCTOR-VALUES-THAT-USE-EACH-OTHER, LANG-NATIVE-FUNCTION-IN-ONE-CONSTRUCTOR-DATA-IN-ANOTHER]
 github: null
 origin: "Architect evt_da6xhbzj15ra and evt_7m0c4aa99j4h1; language-implementer evt_185anhsxfpab5, 2026-12-29. Repeated by the Steward. Steward-framed 2026-12-29. L1b."
 ---

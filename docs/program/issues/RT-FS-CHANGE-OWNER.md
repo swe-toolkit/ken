@@ -1,7 +1,7 @@
 ---
 id: RT-FS-CHANGE-OWNER
 title: "A Ken program can read the owner and the group of a file and cannot set them: chown and chgrp cannot be written, and cp -p loses the group"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
