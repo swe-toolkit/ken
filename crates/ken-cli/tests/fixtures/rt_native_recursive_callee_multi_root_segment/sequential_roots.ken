@@ -13,10 +13,9 @@ fn count (xs : List Bytes) : Nat =
     Cons _x r ↦ Suc (count r)
   }
 
--- Two root oriented matches in sequence in one body: one under the action of
--- the outer `host_bind`, one under its continuation. No checked case split
--- separates them, so one dynamic invocation would run both, and the recursive
--- call to `loop` must still be refused.
+-- Two calls of `loop` in sequence in one body: one under the action of the outer
+-- `host_bind`, one under its continuation. `thaw` chooses between plain steps,
+-- which are performed where they stand, so neither leaves an oriented match.
 proc loop
       (buffer : BufferHandle) (n : Nat) (acc : UInt8)
     : HostIO AFull (ResourceBodyResult Unit UInt8)

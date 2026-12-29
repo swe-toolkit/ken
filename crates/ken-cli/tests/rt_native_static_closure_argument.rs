@@ -14,6 +14,10 @@ const FIXTURE_INPUTS: &[(&str, &str)] = &[
         "native_recursive_marker_two_arm/px11-payload.bin",
     ),
     (
+        "r36_flow_bracket_chosen_read_continuation.ken",
+        "native_recursive_marker_two_arm/px11-payload.bin",
+    ),
+    (
         "r33_flow_member_from_an_outer_scope_reads.ken",
         "native_recursive_marker_two_arm/px11-payload.bin",
     ),
@@ -359,8 +363,7 @@ fn r24_hostio_continuation_flow_matches_interpreter() {
 // Durable parity row, the readRange shape: a recursive proc inside a
 // resource bracket re-enters itself from a performed `readAt` continuation
 // with a replaced continuation argument, and the arrival member runs after
-// the bracket's reads. Two emissions reach the member bodies through one
-// identical retained-body target.
+// the bracket's reads.
 #[test]
 fn r25_flow_through_a_bracketed_read_continuation_matches_interpreter() {
     check_row("r25_flow_bracket_read_continuation.ken", 41, None);
@@ -373,17 +376,27 @@ fn r25_flow_through_a_bracketed_read_continuation_matches_interpreter() {
     assert_chain_then_arrival("r25", &trace);
 }
 
-// Durable refusal on a real graph. r25's retained-body walk holds graph
-// claims, and two of them name one body through an identical target, which
-// the duplicate-claim gate admits. Injecting a claim for that body with a
-// different target (the existing DuplicateTargetClaim control) must still be
-// refused: admitting identical targets does not admit a choice between
-// distinct ones.
+// Durable parity row. As r25, but the read is chosen by a nested pattern, so the
+// choice stays data. Several emissions then reach the member bodies, each through
+// one identical retained-body target, and the duplicate-claim gate admits them.
 #[test]
-fn r25_conflicting_retained_body_target_refuses() {
+fn r36_flow_through_a_chosen_read_matches_interpreter() {
+    check_row(CHOSEN_READ, 41, None);
+}
+
+const CHOSEN_READ: &str = "r36_flow_bracket_chosen_read_continuation.ken";
+
+// Durable refusal on a real graph. The program of the row above, whose graph
+// claims name one body more than once through an identical target. Injecting a
+// claim for that body with a different target (the existing
+// DuplicateTargetClaim control) must still be refused: admitting identical
+// targets does not admit a choice between distinct ones.
+#[test]
+fn r36_conflicting_retained_body_target_refuses() {
     let source = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/native_static_closure/r25_flow_bracket_read_continuation.ken"),
+            .join("tests/fixtures/native_static_closure")
+            .join(CHOSEN_READ),
     )
     .unwrap();
     let build = tempfile::tempdir().unwrap();
@@ -394,7 +407,7 @@ fn r25_conflicting_retained_body_target_refuses() {
                 &source,
                 ken_cli::SourceFormat::Ken,
                 &[Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
-                "r25_conflicting_retained_body_target",
+                "r36_conflicting_retained_body_target",
                 build.path(),
                 ken_runtime::boundary_resource_profile::starter_smoke_profile(),
             )

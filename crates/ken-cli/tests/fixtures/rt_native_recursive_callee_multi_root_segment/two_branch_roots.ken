@@ -19,12 +19,9 @@ fn empty (xs : List Bytes) : Bool =
     Cons _x _r ↦ False
   }
 
--- Each arm of the Bool match holds its own root oriented match: the `match
--- answer` under the continuation of `thaw`, whose branches call `loop`. The
--- two roots open two segments, and each recursive call alternates the arm.
--- A call made from the True arm passes 40, one from the False arm passes 60,
--- and a Zero arm returns the accumulator, so the exit status names the arm
--- the last recursive call entered.
+-- Each recursive call alternates the arm. A call made from the True arm passes
+-- 40, one from the False arm passes 60, and a Zero arm returns the accumulator,
+-- so the exit status names the arm the last recursive call entered.
 proc loop
       (buffer : BufferHandle) (flag : Bool) (n : Nat) (acc : UInt8)
     : HostIO AFull (ResourceBodyResult Unit UInt8)
@@ -63,7 +60,7 @@ proc loop
   }
 
 -- No further argument starts in the True arm with n = 2; two more start in the
--- False arm with n = 4. Either way the recursive calls pass through both roots.
+-- False arm with n = 4. Either way the recursive calls pass through both arms.
 proc main
       (input : ProcessInput) (_caps : ProgramCaps AFull)
     : HostIO AFull ExitCode

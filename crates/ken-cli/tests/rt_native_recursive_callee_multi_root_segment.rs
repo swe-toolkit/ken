@@ -6,7 +6,9 @@
 //! marker, the row lists every root segment of the callee as a checked
 //! alternative, and more than one alternative is admitted only when the roots
 //! sit in different case branches of one checked `match`. Two roots in sequence
-//! in one body are still refused with `oriented_segment_split`.
+//! in one body are refused with `oriented_segment_split`. A host operation that
+//! is performed where it stands leaves no root, so two of those in sequence build
+//! (since RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND).
 //!
 //! THE GAP, stated for every row here: these programs reach planning, plan
 //! validation and native emission, but no same-SCC invocation in them is
@@ -89,36 +91,75 @@ fn assert_parity(name: &str, args: &[&str], expected: i32) {
     );
 }
 
-/// Promise class: durable invariant. MEASURED: `two_branch_roots` started in
+/// The same recursion twice. In the second program a nested pattern chooses the
+/// operation, so the choice stays data and each arm holds a root oriented match.
+/// In the first one the operation is performed where it stands.
+const BRANCH_ROOTS: [&str; 2] = ["two_branch_roots", "two_chosen_branch_roots"];
+
+/// Promise class: durable invariant. MEASURED: both programs started in
 /// the True arm with n = 2 native-builds, and native and `ken run` both exit
 /// 60: the call from the True arm enters the False arm's root, whose call
 /// enters the True arm, which returns the 60 the False arm passed. CLAIMED: a
 /// recursive call to a callee with one root segment per arm of a Bool match
-/// lowers natively with interpreter parity. At the base the build refused
-/// `oriented_segment_split`; restoring the single-segment requirement reddens
-/// this row by that name.
+/// lowers natively with interpreter parity. Requiring a single segment reddens
+/// this row at the second program, with `oriented_segment_split`.
 #[test]
 fn branch_split_callee_parity_ending_in_the_first_arm() {
-    assert_parity("two_branch_roots", &["argv0"], 60);
+    for name in BRANCH_ROOTS {
+        assert_parity(name, &["argv0"], 60);
+    }
 }
 
-/// Promise class: durable invariant. MEASURED: the same program started in the
+/// Promise class: durable invariant. MEASURED: the same programs started in the
 /// False arm with n = 4 exits 40 in both lanes: the calls alternate the arms
 /// and the last one, made from the True arm, enters the False arm.
 #[test]
 fn branch_split_callee_parity_ending_in_the_second_arm() {
-    assert_parity("two_branch_roots", &["argv0", "b", "c"], 40);
+    for name in BRANCH_ROOTS {
+        assert_parity(name, &["argv0", "b", "c"], 40);
+    }
+}
+
+/// Promise class: durable invariant. MEASURED: `sequential_roots` calls itself
+/// under the action and under the continuation of one `host_bind`, each time
+/// after a `thaw`; native and `ken run` agree for zero, one and three turns.
+/// CLAIMED: the second call runs after the first has ended, with its own value.
+/// THE GAP: `thaw` shows nothing outside, so the order is measured by the row
+/// below.
+#[test]
+fn two_calls_in_sequence_build_and_match_the_interpreter() {
+    for (args, expected) in [
+        (&["argv0"][..], 7),
+        (&["argv0", "b"], 60),
+        (&["argv0", "b", "c", "d"], 60),
+    ] {
+        assert_parity("sequential_roots", args, expected);
+    }
+}
+
+/// Promise class: durable invariant. MEASURED: the same program with a write in
+/// the last call, which names the value it was given. With two turns the output
+/// is `40 60 40 60`, in both lanes. CLAIMED: every call runs once, the first one
+/// of a turn before the second.
+#[test]
+fn two_calls_in_sequence_run_in_order() {
+    let work = tempfile::tempdir().unwrap();
+    let args = ["argv0", "b", "c"];
+    assert_parity("sequential_calls_that_write", &args, 60);
+    let interp = interpret("sequential_calls_that_write", work.path(), &args);
+    assert_eq!(interp.stdout, b"40 60 40 60 ");
 }
 
 /// Promise class: durable invariant. MEASURED: two root oriented matches in
 /// sequence in one body (under the action and under the continuation of one
 /// `host_bind`) are refused with `oriented_segment_split` and nothing is
-/// written, while `ken run` exits 60. CLAIMED: the planner admits more than one
-/// root only when a checked case split separates every pair. Making that test
-/// always succeed stops this refusal.
+/// written, while `ken run` exits 60. In each, a nested pattern chooses the
+/// operation, so the choice stays data and has a root. CLAIMED: the planner
+/// admits more than one root only when a checked case split separates every pair.
+/// Making that test always succeed stops this refusal.
 #[test]
-fn sequential_roots_still_refuse_oriented_segment_split() {
-    let name = "sequential_roots";
+fn sequential_chosen_roots_refuse_oriented_segment_split() {
+    let name = "sequential_chosen_roots";
     let work = tempfile::tempdir().unwrap();
     let (build, build_dir) = native_build(name, work.path());
     let stderr = String::from_utf8_lossy(&build.stderr);
