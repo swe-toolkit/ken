@@ -14,8 +14,8 @@
 #include <string.h>
 #include <unistd.h>
 
-/* A user is found by both spellings of the name. `groups` ends with NONE. Without it a user
-   has the own group and a hundred more. */
+/* A user is found by both spellings of the name. `groups` has the own group first and ends
+   with NONE. Without it a user has a hundred more. */
 #define NONE 77777
 struct user { const char *asked, *name; unsigned number, group; unsigned groups[8]; };
 static const struct user users[] = {
@@ -110,19 +110,22 @@ struct group *getgrgid(gid_t number) {
   return result;
 }
 
-int getgrouplist(const char *name, gid_t own, gid_t *list, int *count) {
-  int room = *count, all = 0;
+/* As the C library does: the given group first, and then the others that the user is in,
+   without the given one. */
+int getgrouplist(const char *name, gid_t given, gid_t *list, int *count) {
+  int room = *count, all = 1;
   const struct user *one = users;
+  if (room > 0) list[0] = given;
   while (one->asked && strcmp(one->name, name)) one++;
-  if (!one->asked) {
-    if (room > 0) list[0] = own;
-    all = 1;
-  } else if (one->groups[1] == 0) {
+  if (one->asked && one->groups[1] == 0) {
     for (; all < 101; all++)
-      if (all < room) list[all] = all ? 9000 - all : own;
-  } else {
-    for (; one->groups[all] != NONE; all++)
-      if (all < room) list[all] = one->groups[all];
+      if (all < room) list[all] = 9000 - all;
+  } else if (one->asked) {
+    for (const unsigned *group = one->groups + 1; *group != NONE; group++) {
+      if (*group == given) continue;
+      if (all < room) list[all] = *group;
+      all++;
+    }
   }
   *count = all;
   return all > room ? -1 : all;

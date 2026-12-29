@@ -193,7 +193,7 @@ pub fn accounts(folder: &Path) -> PathBuf {
 
 /// Whether this process runs behind the library. If it does not, this starts the test of
 /// this name again in one that does, and waits for it to pass.
-fn is_behind_accounts(test: &str) -> bool {
+pub fn is_behind_accounts(test: &str) -> bool {
     if std::env::var_os(BEHIND_ACCOUNTS).is_some() {
         return true;
     }

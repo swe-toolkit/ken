@@ -9,7 +9,9 @@
 #[path = "support/stated_accounts.rs"]
 mod stated_accounts;
 
-use stated_accounts::{accounts, check_groups, check_rows, ken_run, Out, Row};
+use std::ffi::CString;
+
+use stated_accounts::{accounts, check_groups, check_rows, is_behind_accounts, ken_run, Out, Row};
 
 const FIXTURE: &str = include_str!("fixtures/coreutils_id/gnu.txt");
 
@@ -92,6 +94,45 @@ fn a_failing_database_is_reported_as_stated() {
     check_rows("a_failing_database_is_reported_as_stated", &rows);
 }
 
+/// ID-OF-USERS-THAT-SHARE-A-NUMBER AC-1. Promise class: normative compatibility vector.
+/// MEASURED: what the stated `getgrouplist` gives for a user with the own group, with another
+/// one that the user is in and with one that the user is not in, for an unknown name, and
+/// with too little room. The answers are those of glibc 2.41 with the same users and groups
+/// in its files. CLAIMED: so GNU, when it was recorded here, got the groups that it gets on
+/// a system. THE GAP: another C library, and accounts that do not come from files.
+#[test]
+fn the_stated_groups_are_those_of_the_c_library() {
+    if !is_behind_accounts("the_stated_groups_are_those_of_the_c_library") {
+        return;
+    }
+    let calls: [(&str, u32, &[u32]); 9] = [
+        ("toor", 27, &[27, 998]),
+        // GNU asks for `toor` with the group of `root`.
+        ("toor", 0, &[0, 998]),
+        ("root", 0, &[0]),
+        ("ann", 1000, &[1000, 27, 998, 100]),
+        ("ann", 998, &[998, 27, 100]),
+        ("ann", 12345, &[12345, 27, 998, 100]),
+        ("twice", 100, &[100, 998, 998, 998, 27, 27]),
+        ("nosuch", 27, &[27]),
+        ("nosuch", 12345, &[12345]),
+    ];
+    for (user, group, expected) in calls {
+        let name = CString::new(user).unwrap();
+        for room in 0..=expected.len() {
+            let mut list = vec![4242; expected.len()];
+            let mut count = room as libc::c_int;
+            // SAFETY: the name ends in a zero byte, and `list` has room for `count` numbers.
+            let returned =
+                unsafe { libc::getgrouplist(name.as_ptr(), group, list.as_mut_ptr(), &mut count) };
+            let whole = expected.len() as libc::c_int;
+            let answer = if room < expected.len() { -1 } else { whole };
+            assert_eq!((returned, count), (answer, whole), "{user} {group}: {room}");
+            assert_eq!(list[..room], expected[..room], "{user} {group}: {room}");
+        }
+    }
+}
+
 /// Promise class: normative compatibility vector, for what the tool itself says. The page
 /// states each of these differences from GNU.
 #[test]
@@ -104,6 +145,11 @@ fn each_divergence_is_as_stated() {
     let rows = [
         row("id --version").prints("id (Ken examples)"),
         row("id ann --ver -x").prints("id (Ken examples)"),
+        // `toor` has the number of `root`, and GNU takes the group of `root` for the own one:
+        // `groups=0(root),998(docker)`, `27 0 998` and `sudo root docker`.
+        row("id toor").prints("uid=0(root) gid=27(sudo) groups=27(sudo),998(docker)"),
+        row("id -G toor").prints("27 998"),
+        row("id -Gn toor").prints("sudo docker"),
         // GNU gives the reason only if no user was looked up before.
         row("id -u ann \"\"").prints("1000").fails(nobody),
         // GNU writes `users `, then the message, then `5555 sudo`.
