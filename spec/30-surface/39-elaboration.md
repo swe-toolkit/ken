@@ -102,7 +102,7 @@ The loader proceeds as follows:
    Bottom, BufferSpan, Char, ChildExit, ConsoleOp, ConsoleStream,
    Coproduct, CreatePolicy, Deadline, Decimal, DirEntry, DirectoryHandle,
    DirectoryProgress, Equal, ExitCode, FileError, FileKind, FileMetadata,
-   FileOperation, HostIO, IOError, ITree,
+   FileOperation, FileTime, HostIO, IOError, ITree,
    Instant, List, MappingProt, MonotonicInstant, Nat, Nonblocking,
    Option, Pair, ProcessIdentity, ProcessInput, Prod,
    ProgramCaps, Prop, Proved, ReadProgress, ReadResult, ResourceError,
@@ -110,7 +110,7 @@ The loader proceeds as follows:
    SystemNames, SystemProcessors, Top, TransferCount,
    Unit, Utf8Error, WriteProgress, console_resp, eqChar, itree_bind,
    resp_coproduct, resp_state, run_state, state_get, state_put}`
-   (`30-taxonomy §4`; `33 §3.3`). These sixty-one checked identities
+   (`30-taxonomy §4`; `33 §3.3`). These sixty-two checked identities
    are ambiently nameable in source; not all are types. `Top`
    and `Bottom` are proposition constants, `Proved` is a proof binding,
    `HostIO` is a type-level function, and `console_resp`, `eqChar`,
@@ -153,7 +153,7 @@ The loader proceeds as follows:
    spelling do not enter B. `ConsoleOp` is scoped as four exact paths:
    `ConsoleOp.Read`, `ConsoleOp.Write`, `ConsoleOp.Flush`, and
    `ConsoleOp.IsTerminal`; their bare cases do not enter B. Scoped
-   constructors do not increase the sixty-one-name count. `DirectoryHandle`
+   constructors do not increase the sixty-two-name count. `DirectoryHandle`
    keeps its constructor private under either spelling; the cases of
    `DirectoryProgress` resolve only as `DirectoryProgress.DirectoryEntries`
    and `DirectoryProgress.DirectoryEnd` (§38 §1.14). `IOError`'s
@@ -162,7 +162,9 @@ The loader proceeds as follows:
    public constructor paths are `IOError.C`, `CreatePolicy.CreateNew` /
    `CreatePolicy.CreateOrTruncate` / `CreatePolicy.CreateOrKeep` /
    `CreatePolicy.CreateNewPrivate`, and the twelve current `ResourceError.C`
-   paths, never their bare names.
+   paths, never their bare names. `FileTime` exposes only the exact
+   `FileTime.Unchanged`, `FileTime.Now`, and `FileTime.At` paths, never
+   the bare leaves.
    The successor `ResourceError.Revoked` (§38 §1.3.1) is not a current
    checked constructor and does not enlarge this family. `BufferSpan` and
    `TransferCount` are scoped; `PrivateBufferSpan` and
@@ -181,9 +183,10 @@ The loader proceeds as follows:
    `FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`,
    `FileKind.KFile`/`FileKind.KDirectory`/`FileKind.KSymlink`/
    `FileKind.KOther`/`FileKind.KFifo`/`FileKind.KSocket`/
-   `FileKind.KBlockDevice`/`FileKind.KCharDevice` and the thirteen exact
+   `FileKind.KBlockDevice`/`FileKind.KCharDevice` and the fourteen exact
    checked path-operation cases of `FileOperation` as `FileOperation.Op*`
-   paths (§38 §1.12). The additional scoped State carrier resolves `StateOp.Get` and
+   paths, including `FileOperation.OpSetTimes` (§38 §1.12). The additional
+   scoped State carrier resolves `StateOp.Get` and
    `StateOp.Put` at its exact checked constructor IDs; the `State s`
    effect label does not name this carrier as a second type. None
    reserves a bare case name. `Char`, `HostIO`, transparent `Pair`,
@@ -211,7 +214,7 @@ The loader proceeds as follows:
    program, with an identical `trusted_base()` delta.
 
 Installing a floor member or Pair companion is a resolution operation over
-declarations that already exist. The loader reuses all sixty-one exact
+declarations that already exist. The loader reuses all sixty-two exact
 checked prelude-floor identities, including `Top` and `Bottom` as
 proposition constants, `Proved`'s proof-term identity, the registered
 `eqChar` comparator ID, the three prior State-operation IDs, and the

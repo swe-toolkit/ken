@@ -371,6 +371,8 @@ pub enum FsCapabilityOperation {
     /// Give an entry a second name. The name passes on both the reading and the
     /// writing of the file, so the maker must hold both rights.
     CreateHardLink,
+    /// Set the access and the modification time of an entry.
+    SetTimes,
 }
 
 impl FsCapabilityOperation {
@@ -387,7 +389,7 @@ impl FsCapabilityOperation {
             Self::RemoveFile | Self::RemoveDirectory => RightSet::DELETE,
             Self::RenameSource | Self::RenameDestination => RightSet::WRITE.union(RightSet::DELETE),
             Self::ChangeMode => RightSet::CHANGE_MODE,
-            Self::SetLength | Self::Sync | Self::WriteExisting => RightSet::WRITE,
+            Self::SetLength | Self::Sync | Self::WriteExisting | Self::SetTimes => RightSet::WRITE,
             Self::Spawn => RightSet::EXECUTE,
         }
     }

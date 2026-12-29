@@ -7,15 +7,16 @@ use ken_elaborator::modules::PRELUDE_FLOOR_NAMES;
 use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{GlobalId, Term};
 
-const ADMITTED: [&str; 6] = [
+const ADMITTED: [&str; 7] = [
     "BufferSpan",
     "CreatePolicy",
     "FileError",
+    "FileTime",
     "IOError",
     "ResourceError",
     "TransferCount",
 ];
-const SCOPED: [&str; 3] = ["CreatePolicy", "IOError", "ResourceError"];
+const SCOPED: [&str; 4] = ["CreatePolicy", "FileTime", "IOError", "ResourceError"];
 const PRIVATE: [&str; 2] = ["BufferSpan", "TransferCount"];
 const MODES: [&str; 3] = ["strict-roots", "default-roots", "file"];
 
@@ -132,6 +133,7 @@ fn admitted_fs_families_retain_checked_parents_and_private_visibility() {
                 "CreateNewPrivate",
             ],
         ),
+        ("FileTime", &["Unchanged", "Now", "At"]),
         (
             "ResourceError",
             &[
@@ -205,6 +207,7 @@ fn fs_resource_source_resolves_checked_types_and_qualified_cases() {
     let source = "const io : IOError = IOError.NotFound\n\
                   const policy : CreatePolicy = CreatePolicy.CreateNew\n\
                   const error : ResourceError = ResourceError.Closed\n\
+                  const time : FileTime = FileTime.Now\n\
                   fn file_id (x : FileError) : FileError = x\n\
                   fn span_id (x : BufferSpan) : BufferSpan = x\n\
                   fn count_id (x : TransferCount) : TransferCount = x";
@@ -215,6 +218,7 @@ fn fs_resource_source_resolves_checked_types_and_qualified_cases() {
             ("io", "IOError"),
             ("policy", "CreatePolicy"),
             ("error", "ResourceError"),
+            ("time", "FileTime"),
             ("file_id", "FileError"),
             ("span_id", "BufferSpan"),
             ("count_id", "TransferCount"),
@@ -231,6 +235,7 @@ fn fs_resource_source_resolves_checked_types_and_qualified_cases() {
             ("io", "IOError.NotFound"),
             ("policy", "CreatePolicy.CreateNew"),
             ("error", "ResourceError.Closed"),
+            ("time", "FileTime.Now"),
         ] {
             let id = env.globals[&format!("{prefix}{name}")];
             let (_, body) = env.env.transparent_body(id).expect("checked source body");
@@ -264,6 +269,7 @@ fn scoped_fs_constructors_refuse_bare_source_in_every_mode() {
                 "CreatePolicy",
                 "const x : CreatePolicy = CreateNew",
             ),
+            ("Now", "FileTime", "const x : FileTime = Now"),
             (
                 "Closed",
                 "ResourceError",

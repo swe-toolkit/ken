@@ -336,7 +336,7 @@ impl ModuleState {
 /// identity inventory has one source of truth. Its signature arm is independently
 /// derived from every primitive declaration type by the realization controls;
 /// Internally provisioned members have separate exact-ID witnesses.
-pub const PRELUDE_FLOOR_NAMES: [&str; 61] = [
+pub const PRELUDE_FLOOR_NAMES: [&str; 62] = [
     "Auth",
     "Bool",
     "Bottom",
@@ -358,6 +358,7 @@ pub const PRELUDE_FLOOR_NAMES: [&str; 61] = [
     "FileKind",
     "FileMetadata",
     "FileOperation",
+    "FileTime",
     "HostIO",
     "IOError",
     "ITree",
@@ -403,7 +404,7 @@ pub const PRELUDE_FLOOR_NAMES: [&str; 61] = [
 /// Each checked package identity has exactly one explicit-import home. The
 /// pre-source ID is bound only in that home's scope, then published by its
 /// ordinary `export`; it does not become an ambient floor binding.
-pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 259] = [
+pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 261] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -494,6 +495,8 @@ pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 259] = [
     ("Capability.Filesystem.Authority", "read_link"),
     ("Capability.Filesystem.Authority", "create_symbolic_link"),
     ("Capability.Filesystem.Authority", "create_hard_link"),
+    ("Capability.Filesystem.Authority", "set_entry_times"),
+    ("Capability.Filesystem.Authority", "set_times"),
     ("Capability.System.Buffer", "freeze"),
     ("Capability.System.Buffer", "thaw"),
     ("Capability.System.Buffer", "BufferWindow"),
@@ -3096,29 +3099,56 @@ fn elaborate_unit(
     })
 }
 
-/// A data type or a constructor that a library makes public.
+/// A type or a constructor that a library makes public.
 pub(crate) struct PublicType {
     pub(crate) name: String,
     pub(crate) id: ken_kernel::GlobalId,
-    pub(crate) family: ken_kernel::GlobalId,
-    /// All constructors of `family` by the names that its source gives them. Which of
-    /// them a program may name is decided by the unit's public names.
-    pub(crate) constructors: HashMap<String, ken_kernel::GlobalId>,
+    /// For a data type or a constructor, the data type and all its constructors by the
+    /// names that its source gives them. Which of them a program may name is decided by
+    /// the unit's public names.
+    pub(crate) family: Option<(ken_kernel::GlobalId, HashMap<String, ken_kernel::GlobalId>)>,
+}
+
+/// A record of a library, public or not. A program that has a value of it reads its
+/// fields by their names.
+pub(crate) struct LibraryRecord {
+    /// As in a build from source.
+    pub(crate) name: String,
+    pub(crate) id: ken_kernel::GlobalId,
+    pub(crate) field_names: Vec<String>,
+    pub(crate) field_types: Vec<ken_kernel::Term>,
+}
+
+/// What a separately compiled library brings into the environment of a program.
+#[derive(Default)]
+pub(crate) struct LibraryUnit {
+    /// Checked declarations with the fixities that an import from source brings along
+    /// (`33 §6`).
+    pub(crate) exports: Vec<(String, ken_kernel::GlobalId, crate::ast::Fixity)>,
+    /// What else an import can name.
+    pub(crate) types: Vec<PublicType>,
+    pub(crate) records: Vec<LibraryRecord>,
+    /// The names of all constructors as in a build from source, for messages.
+    pub(crate) constructor_names: Vec<(ken_kernel::GlobalId, String)>,
+    /// All declarations of the library, by which a report knows whose they are.
+    pub(crate) results: Vec<crate::elab::ElabResult>,
 }
 
 /// Put a separately compiled library in the place of the file unit `module`. Its
 /// exports are the unit's public names; an import finds a loaded unit and looks for
-/// no source. `exports` are checked declarations of `elab` with the fixities that an
-/// import from source brings along (`33 §6`), `types` what else an import can name, and
-/// `results` stands for all
-/// declarations of the library, by which a report knows whose they are.
+/// no source.
 pub(crate) fn install_library_unit(
     elab: &mut ElabEnv,
     module: &str,
-    exports: &[(String, ken_kernel::GlobalId, crate::ast::Fixity)],
-    types: &[PublicType],
-    results: Vec<crate::elab::ElabResult>,
+    unit: LibraryUnit,
 ) -> Result<(), ElabError> {
+    let LibraryUnit {
+        exports,
+        types,
+        records,
+        constructor_names,
+        results,
+    } = unit;
     let owner = ModuleUnitOwner::File(module.to_string());
     let span = Span::zero();
     if elab.module_state.loaded_units.contains_key(module) {
@@ -3133,31 +3163,41 @@ pub(crate) fn install_library_unit(
         .require_module_path_available(module, &owner, &span)?;
     let mut table = HashMap::new();
     let mut ids = HashMap::new();
-    for (name, id, fixity) in exports {
+    let without_effects = |elab: &mut ElabEnv, canonical: &str, id| {
+        let none = crate::effects::RowType::empty();
+        elab.effect_rows.insert(canonical.to_string(), none.clone());
+        elab.effect_rows_by_id.insert(id, none);
+    };
+    for (name, id, fixity) in &exports {
         let canonical = format!("{module}.{name}");
         elab.globals.insert(canonical.clone(), *id);
         elab.fixities.insert(*id, *fixity);
-        elab.effect_rows
-            .insert(canonical.clone(), crate::effects::RowType::empty());
-        elab.effect_rows_by_id
-            .insert(*id, crate::effects::RowType::empty());
+        without_effects(elab, &canonical, *id);
         table.insert(name.clone(), canonical);
         ids.insert(name.clone(), *id);
     }
-    for PublicType {
-        name,
-        id,
-        family,
-        constructors,
-    } in types
-    {
+    for PublicType { name, id, family } in types {
         let canonical = format!("{module}.{name}");
-        elab.globals.insert(canonical.clone(), *id);
+        elab.globals.insert(canonical.clone(), id);
+        match family {
+            Some((family, constructors)) => {
+                let members = &mut elab.module_state.constructor_members;
+                members.insert(family, constructors);
+            }
+            None => without_effects(elab, &canonical, id),
+        }
         table.insert(name.clone(), canonical);
-        ids.insert(name.clone(), *id);
-        let members = &mut elab.module_state.constructor_members;
-        members.insert(*family, constructors.clone());
+        ids.insert(name, id);
     }
+    for record in records {
+        elab.class_env.register_record(
+            record.name,
+            record.id,
+            record.field_names,
+            record.field_types,
+        );
+    }
+    elab.class_env.library_constructors.extend(constructor_names);
     let member_ids: ProviderExportIds = HashMap::from([(module.to_string(), ids)]);
     let scope = elab.module_state.fresh_root_scope();
     let state = &mut elab.module_state;

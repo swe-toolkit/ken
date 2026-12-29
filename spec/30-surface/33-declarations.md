@@ -520,7 +520,7 @@ is a **surface error** (`24`) — it never reaches the kernel:
   BufferSpan, Char, ChildExit, ConsoleOp, ConsoleStream, Coproduct,
   CreatePolicy, Deadline, Decimal, DirEntry, DirectoryHandle,
   DirectoryProgress, Equal, ExitCode, FileError, FileKind, FileMetadata,
-  FileOperation, HostIO, IOError, ITree, Instant, List, MappingProt,
+  FileOperation, FileTime, HostIO, IOError, ITree, Instant, List, MappingProt,
   MonotonicInstant, Nat, Nonblocking, Option, Pair, ProcessIdentity,
   ProcessInput, Prod,
   ProgramCaps, Prop, Proved, ReadProgress, ReadResult, ResourceError, ResourceKind,
@@ -528,11 +528,12 @@ is a **surface error** (`24`) — it never reaches the kernel:
   SystemProcessors, Top, TransferCount, Unit,
   Utf8Error, WriteProgress, console_resp, eqChar, itree_bind,
   resp_coproduct, resp_state, run_state, state_get, state_put}`.
-  This floor subset contains sixty-one exact identities: the historical
+  This floor subset contains sixty-two exact identities: the historical
   Increment 3a fifty-one (the prior forty-seven plus `ConsoleOp`,
   `console_resp`, `itree_bind` and `resp_coproduct`), `Decimal`, `SocketAddress`,
   the two scoped directory types, the two scoped monotonic clock types,
-  `Nonblocking`, and the three scoped host-fact types (`30-taxonomy §4`).
+  `Nonblocking`, the three scoped host-fact types, and `FileTime`
+  (`30-taxonomy §4`).
   `DirectoryHandle`
   keeps its constructor private; `DirectoryProgress` exposes only qualified
   cases (§38 §1.14). This is the ambiently nameable checked-identity roster,
@@ -584,12 +585,11 @@ is a **surface error** (`24`) — it never reaches the kernel:
   `FileError` is unscoped: `MkFileError` remains bare and reserved with
   its exact parent. `ReadResult`, `FileKind`, `FileMetadata`, `DirEntry`
   and `FileOperation` are scoped complete families: their public cases
-  use `T.C` only, never a bare reservation. `FileOperation` has thirteen
-  exact checked path-operation cases (§38 §1.12), with
-  `OpCreateSymbolicLink` and `OpCreateHardLink` appended in that order
-  after `OpReadLink`. The eleven prior cases keep their checked identities,
-  native stable-symbol leaves and runtime IDs. The six retired leaves have
-  no stable symbol or runtime ID.
+  use `T.C` only, never a bare reservation. `FileOperation` has fourteen
+  exact checked path-operation cases (§38 §1.12), with `OpSetTimes`
+  appended after `OpCreateHardLink`. The thirteen prior cases keep their
+  checked identities, native stable-symbol leaves and runtime IDs; the six
+  retired leaves have no stable symbol or runtime ID.
   `ConsoleOp` is scoped as the complete
   `ConsoleOp.Read`, `ConsoleOp.Write`, `ConsoleOp.Flush` and
   `ConsoleOp.IsTerminal` family; no bare case joins B. `StateOp` is
@@ -604,9 +604,11 @@ is a **surface error** (`24`) — it never reaches the kernel:
   four-case family: `CreatePolicy.CreateNew`,
   `CreatePolicy.CreateOrTruncate`, `CreatePolicy.CreateOrKeep`, and
   `CreatePolicy.CreateNewPrivate` resolve to their exact checked IDs, not as
-  bare names in B. `ResourceError`
-  is scoped as a complete twelve-case family: its public constructors
-  resolve only as `ResourceError.C`, with no bare error name in B.
+  bare names in B. `FileTime` is scoped: `FileTime.Unchanged`,
+  `FileTime.Now`, and `FileTime.At` resolve to their exact checked IDs;
+  their bare leaves do not enter B. `ResourceError` is scoped as a complete
+  twelve-case family: its public constructors resolve only as
+  `ResourceError.C`, with no bare error name in B.
   `BufferSpan` and `TransferCount` are scoped, but `PrivateBufferSpan`
   and `PrivateTransferCount` remain constructor-private: neither bare
   names nor qualified `T.C` paths expose them to source. The five

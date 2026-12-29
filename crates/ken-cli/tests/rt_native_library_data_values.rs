@@ -804,6 +804,12 @@ fn a_library_of_the_old_profile_is_refused() {
     old.head[version] = 2;
     library.rewrite(&old);
     second_refused(&library, &["invalid companion", "version 2"]);
+
+    // Version 3 had no field table.
+    let mut old = built.clone();
+    old.head[version] = 3;
+    library.rewrite(&old);
+    second_refused(&library, &["invalid companion", "version 3"]);
 }
 
 /// §6, step 4, for the type table. Every companion is expected by the request, and all
@@ -821,9 +827,9 @@ fn a_type_table_that_is_not_true_is_refused() {
     for (name, symbol, reason) in [
         ("Turn", turn.clone(), "stands twice"),
         ("next", turn.clone(), "stands twice"),
-        ("Zzz", symbol_of("decl", &["source", "Other"]), "no data type or constructor"),
-        ("Zzz", symbol_of("decl", &["source", "next"]), "no data type or constructor"),
-        ("Zzz", symbol_of("decl", &["prelude", "Bool"]), "no data type or constructor"),
+        ("Zzz", symbol_of("decl", &["source", "Other"]), "no type or constructor"),
+        ("Zzz", symbol_of("decl", &["source", "next"]), "no type or constructor"),
+        ("Zzz", symbol_of("decl", &["prelude", "Bool"]), "no type or constructor"),
     ] {
         let mut companion = built.clone();
         companion.types.push((name.to_string(), symbol));

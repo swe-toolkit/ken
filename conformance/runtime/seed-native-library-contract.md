@@ -2,7 +2,7 @@
 
 Format: `../README.md`.
 Spec: Chapter 49 §§1–7.4 and Chapter 47 §1 at exact tip
-`4d2139d0e93420c2917d75a255f52554dde436e5`.
+`d236bebab47b4cf64d944f18cf6d7008f69a6ddb`.
 Original Chapter 49 seed: Spec child `4e11de0e8dbb43e03daeba75d1a84953795efcef`;
 fixity amendment at `8d3a0e1e05892bb0b67d81879c7a72e72c8c8181`.
 Architect rulings: `evt_5c692qvnre7wb`, `evt_6tv2n9r6bnjnm`,
@@ -10,11 +10,12 @@ Architect rulings: `evt_5c692qvnre7wb`, `evt_6tv2n9r6bnjnm`,
 
 Scope: §49 AC-1, the companion-pin, saved-export, archive-digest, and trust
 refusals from §7.2, AC-3's trust lanes, and fixity and version cases below.
-The version, `Float → Int` shape, and applied-pair rows are covered by
-`seed-native-library-data-values.md`. These are Stage 2 observations
-required by the Stage 1 contract. The companion is
-`KenNativeLibraryCompanion` version 3 with library profile
-`ken-library-static-v1`; name scheme v1 and saved-export format v0 remain
+The v5 transition and second-table `Float → Int`, applied-pair, and
+function-field rows are covered by `seed-native-library-data-values.md` and
+`seed-native-library-generic-and-higher-order-exports.md`. These are Stage 2
+observations required by the Stage 1 contract. The companion is
+`KenNativeLibraryCompanion` version 5 with library profile
+`ken-library-static-v1`; name scheme 2 and saved-export format v0 remain
 unchanged. These cases do not make §48 profile 1's executable native status
 `available`.
 
@@ -32,7 +33,7 @@ landing is claimed.
 
 - spec: §49 §§3, 4, 6, 7.1.
 - promise class: durable invariant.
-- given: L provides a valid version-3 companion using
+- given: L provides a valid version-5 companion using
   `ken-library-static-v1`, its listed saved-export files, and a Linux static
   archive for the same bound target ABI, exporting
   `f : Int → Int` with meaning `f(x) = x + 1`. C is defined to return the
@@ -137,7 +138,7 @@ an implementation-specific diagnostic code, message, or span.
 
 - spec: §49 §§6, 7.3.
 - promise class: durable invariant.
-- given: C consumes the valid version-3 companion/archive pair from the
+- given: C consumes the valid version-5 companion/archive pair from the
   AC-1 fixture and emits its trust report.
 - expect: the report distinguishes:
   - checked package facts: C's consumer-re-admitted saved closure and its
@@ -156,10 +157,10 @@ an implementation-specific diagnostic code, message, or span.
 - evidence: specified by §49; Stage 2 behavior is not executed on this
   base.
 
-## Fixity in version-3 companions
+## Fixity in version-5 companions
 
-The companion version is 3 and the library profile is
-`ken-library-static-v1`. The native-name scheme is v1 and the saved-export
+The companion version is 5 and the library profile is
+`ken-library-static-v1`. The native-name scheme is 2 and the saved-export
 format remains v0. These cases are contract expectations, not reports of
 conformance execution.
 
@@ -211,7 +212,7 @@ conformance execution.
   independent pin match; keep the other old-version fields valid.
 - expect: refuse at step 1 as an invalid companion/profile. Do not infer a
   default fixity or fall back to version 0.
-- why: version 0 has no export fixity slot and is not accepted by version 3.
+- why: version 0 has no export fixity slot and is not accepted by version 5.
 
 ### runtime/native-library/version-zero-companion-with-fixity-refused
 
@@ -224,22 +225,22 @@ conformance execution.
   does not make version 0 admissible.
 - why: the version check is not bypassed by a field from a later format.
 
-### runtime/native-library/version-two-missing-fixity-refused
+### runtime/native-library/version-five-missing-fixity-refused
 
 - promise class: durable invariant.
 - spec: §49 §§2, 2.2, 6.
-- given: supply a version-3 companion with one export entry missing its
+- given: supply a version-5 companion with one export entry missing its
   required fixity. Recompute its envelope hash and request pin for the
   supplied fields; keep all other fields valid.
 - expect: refuse at step 1 as an invalid required field.
-- why: every version-3 export entry carries a fixity, including entries whose
+- why: every version-5 export entry carries a fixity, including entries whose
   source declaration uses the default.
 
 ### runtime/native-library/fixity-precedence-out-of-range-refused
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: supply a version-3 companion with a numeric precedence of 10 in one
+- given: supply a version-5 companion with a numeric precedence of 10 in one
   export's fixity field. Recompute the companion hash and matching request
   pin; keep other fields valid.
 - expect: refuse at step 1 as an invalid field.
@@ -249,7 +250,7 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: supply a version-3 companion whose export fixity word is `infixx`.
+- given: supply a version-5 companion whose export fixity word is `infixx`.
   Recompute the companion hash and matching request pin; keep other fields
   valid.
 - expect: refuse at step 1 as an invalid field.
@@ -259,7 +260,7 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: start from an accepted version-3 companion and its matching pin.
+- given: start from an accepted version-5 companion and its matching pin.
   Change one valid export fixity, recompute the companion hash, but retain
   the old request pin. Keep the archive and saved exports unchanged.
 - expect: refuse at step 2 as a companion mismatch.
@@ -270,7 +271,7 @@ conformance execution.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6; §33 §6.
-- given: start from an accepted version-3 fixture with a library operator.
+- given: start from an accepted version-5 fixture with a library operator.
   Change its valid companion fixity, recompute the companion hash, and supply
   a matching new request pin. Keep the archive, saved exports, profile, and
   native name unchanged. Use a consumer expression whose result differs

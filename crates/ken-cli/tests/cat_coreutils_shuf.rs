@@ -779,13 +779,18 @@ fn replaced_urandom(dir: &Path, source: &Path) -> PathBuf {
             "int {name}(const char *path, int flags, ...) {{\n\
              static int (*next)(const char *, int, ...) = 0;\n\
              if (!next) next = dlsym(RTLD_NEXT, \"{name}\");\n\
-             va_list rest; va_start(rest, flags); int mode = va_arg(rest, int); va_end(rest);\n\
              if (!strcmp(path, \"/dev/urandom\")) path = \"{instead}\";\n\
+             // Only a call that can make a file has a mode.\n\
+             if (!(flags & O_CREAT) && (flags & O_TMPFILE) != O_TMPFILE)\n\
+             return next(path, flags);\n\
+             va_list rest; va_start(rest, flags); mode_t mode = va_arg(rest, mode_t);\n\
+             va_end(rest);\n\
              return next(path, flags, mode);\n}}\n"
         )
     };
     let source = format!(
-        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <stdarg.h>\n#include <string.h>\n{}{}",
+        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <fcntl.h>\n\
+         #include <stdarg.h>\n#include <string.h>\n{}{}",
         one("open"),
         one("open64")
     );

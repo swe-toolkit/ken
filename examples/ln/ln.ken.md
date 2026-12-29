@@ -2041,10 +2041,14 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   to itself, and its contents would be gone. GNU looks there and refuses only in
   that case. An old link is replaced all the same, and so is a file if TARGET, seen
   from the directory of the new link, leads to a place inside.
-- **`-sf` with a TARGET that is the old entry itself only as seen from the directory of
-  the new link,** as in `ln -sf ../d/x d`. The file stays, with GNU's `are the same
-  file`. From the working directory GNU finds no such file, and replaces this one by a
-  link that leads to itself.
+- **`-sf` with a TARGET that leads out of the working directory and is the old entry
+  itself as seen from the directory of the new link,** as in `ln -sf ../d/x d`. The
+  file stays, with GNU's `are the same file`. From the working directory GNU finds no
+  such file, and replaces this one by a link that leads to itself.
+
+  **For a TARGET that stays inside, the tool does the same as GNU, and the file is
+  lost.** With a file `d/x`, `ln -sf x d` puts a link to itself in its place, and its
+  contents are gone. There is no message, and the exit code is 0.
 - **`-sf` with an absolute TARGET, or one through `..`, whose directory is given by
   a link,** as in `ln -sf "$PWD/ld/x" d/x` where `ld` leads to `d`. The file stays,
   with GNU's `are the same file`. If the file has a second name, GNU replaces this
@@ -2065,7 +2069,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 
 - **No native build was seen.** `ken native-build` was stopped after 40 minutes,
   with no program and no refusal, on a loaded machine and with a compiler that was
-  not optimized. `realpath` and `readlink`, which use the same resolver, are refused.
+  not optimized. `realpath` and `readlink`, which use the same resolver, both build.
   The tool runs under `ken run` and makes no native claim.
 - **The host does not hold a directory open** for the names in it. With that, all
   links of a run would go into one directory, whatever takes its name.

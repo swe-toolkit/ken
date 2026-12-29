@@ -108,6 +108,7 @@ pub struct NativeProcessSymbols {
     pub process_identity: RuntimeSymbol,
     pub file_operation_create_symbolic_link: RuntimeSymbol,
     pub file_operation_create_hard_link: RuntimeSymbol,
+    pub file_operation_set_times: RuntimeSymbol,
 }
 
 impl NativeProcessSymbols {
@@ -246,6 +247,7 @@ impl NativeProcessSymbols {
                 "ctor:prelude::FileOperation::OpCreateSymbolicLink".to_string(),
             file_operation_create_hard_link: "ctor:prelude::FileOperation::OpCreateHardLink"
                 .to_string(),
+            file_operation_set_times: "ctor:prelude::FileOperation::OpSetTimes".to_string(),
         }
     }
 }

@@ -10987,6 +10987,24 @@ fn create_policy_tag(value: &Lowered) -> Option<i64> {
         None
     }
 }
+/// The wire kind of a known `FileTime`. The reader of the seat checks its field.
+fn file_time_kind(value: &Lowered) -> Option<i64> {
+    let Lowered::Constructor { constructor, .. } = value else {
+        return None;
+    };
+    if constructor.ends_with("::FileTime::Unchanged") {
+        Some(0)
+    } else if constructor.ends_with("::FileTime::Now") {
+        Some(1)
+    } else if constructor.ends_with("::FileTime::At") {
+        Some(FILE_TIME_AT)
+    } else {
+        None
+    }
+}
+/// The kind of a given time, whose nanoseconds stand in the words after it. One more
+/// says that they have more than two limbs.
+const FILE_TIME_AT: i64 = 2;
 fn mapping_protection_tag(value: &Lowered) -> Option<i64> {
     let Lowered::Constructor {
         constructor, args, ..

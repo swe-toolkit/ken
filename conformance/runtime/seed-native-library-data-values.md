@@ -2,26 +2,24 @@
 
 Format: `../README.md`.
 Spec: Chapter 49 §§2–7.4, Chapter 47 §1, and Chapter 46 §1.3 at exact
-text tip `4d2139d0e93420c2917d75a255f52554dde436e`.
+text tip `d236bebab47b4cf64d944f18cf6d7008f69a6ddb`.
 
 ## Scope and evidence boundary
 
-This seed covers Chapter 49 §7.4 data values, §4.1 applied-pair shape
-refusal, §4.2 erasure, the `Float` shape and version refusals, constructor
-identity and order, canonical type and companion inputs, and native-name
-scheme 1. The companion version is 3; it selects `ken-library-static-v1`.
-Versions 0, 1 and 2 are refused. The saved-export format remains v0.
+This seed covers Chapter 49 §7.4 data values, second-table `Float` and
+applied-pair exports, §4.2 erasure, version refusals, constructor identity
+and order, canonical type and companion inputs, and native-name scheme 2.
+The companion version is 5; it selects `ken-library-static-v1`. Versions
+0 through 4 are refused. The saved-export format remains v0.
 
-The companion-version expectations follow the Architect's exact approved
-version-3 passages in `evt_71788y6w27qv7`. The applied-pair expectation
-follows ruling `evt_7ed7pfhr1dwc9`. These are contract expectations, not
-conformance-run results. CV ran no suite tests or official conformance runner.
-Focused `native-build` probes on
-runtime candidate `d6ae56079` refused applied `Two Int` and wrapped `Mine`
-with E0075; the bare `PairInt` and applied non-pair `Same Int` controls built.
-The ruling's `def Two (a : Type)` shorthand did not parse, so the seed uses a
-checked `const` type-level function instead. E0075 is not the profile-specific
-refusal and is not pinned by these cases.
+The companion-version expectations follow Chapter 49 at the exact tip
+above and Architect approvals `evt_7dbyssz5crmnx` and
+`evt_19c8eakqdmpj7`. The v5 second-table behavior follows ruling
+`evt_76dsgfq2q9f9b`. These are contract expectations; targeted program
+runs for second-table shapes are recorded in
+`seed-native-library-generic-and-higher-order-exports.md`.
+The earlier v4 prototype's E0075 applied-pair refusal is not a v5
+expectation: those shapes now go through the second export table.
 
 Value observations compare accepted calls with the corresponding
 single-graph build from source. Admission-only cases assert only the stated
@@ -34,29 +32,36 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2, 6.
-- given: independently pin each well-formed companion. Use one v3 companion
-  selecting `ken-library-static-v1`, one v0 companion, one v1 companion, and
-  one v2 companion; each companion hash and its request pin agree, and every
-  other field is internally consistent for its stated version.
-- expect: the v3 companion passes step 1. The v0, v1 and v2 companions are
-  refused at step 1 as invalid companion/profile. None falls back to source
-  or a prior companion interpretation.
+- given: independently pin each well-formed companion. Use one v5 companion
+  selecting `ken-library-static-v1` and one each of v0, v1, v2, v3, and v4.
+  Each companion hash and its request pin agree; every other field is
+  internally consistent for its stated version.
+- expect: the v5 companion passes step 1. The v0 through v4 companions are
+  refused at step 1 as invalid companion/profile. No old version falls back
+  to source or to a prior companion interpretation.
 - why: the data-value contract has one current companion version, distinct
-  from its unchanged name-scheme version. A matching pin does not make an old
+  from name-scheme version 2. A matching pin does not make an old
   version admissible; changing these version values requires a spec revision.
 
-### runtime/native-library/data-values-float-export-refused
+### runtime/native-library/data-values-float-export-is-compiled-in-consumer
 
-- promise class: normative compatibility vector.
+- promise class: durable invariant.
 - spec: §49 §§4.1, 6, 7.2.
-- given: start with an accepted v3 fixture for an `Int → Int` export. Use a
-  corresponding v3 fixture whose checked export shape is `Float → Int`;
-  regenerate its companion, archive, hashes, and request pin; all checks
-  other than shape admission are valid.
-- expect: the `Int → Int` control is accepted. The `Float → Int` export is
-  refused at step 4 as an unsupported shape before linking.
-- why: `Float` is outside the profile's admitted type set. The control
-  distinguishes this shape refusal from rejecting all exports.
+- given: L exports `add_one : Int → Int` in the first table and
+  `of_float : Int → Float → Int` in the second; `of_float` returns its
+  `Int` argument without using the `Float`. C calls `add_one 5` and
+  `of_float 8 1.5`. Compare with the same program built from L's source.
+  For the refusal,
+  move `of_float` into the first table with its saved-export digest,
+  claimed shape, derived name, and fixity; recompute the companion hash
+  and use it as the request pin.
+- expect: the valid second-table companion is accepted and both programs
+  agree (`add_one 5` is `6`; `of_float 8 1.5` is `8`). The malformed
+  first-table placement is refused at step 4 as an unsupported export
+  shape before linking.
+- why: `Float` is outside the first table's type set, but that alone does
+  not forbid compiling a body in the consumer. The positive second-table
+  case and the forged first-table refusal distinguish the two paths.
 
 ## Data-value observations
 
@@ -121,30 +126,39 @@ behavior beyond the stated Chapter 49 observations.
 - why: prelude types are shared identities; package identity is not added
   to their constructor identity.
 
-### runtime/native-library/data-values-function-field-producer-refused
+### runtime/native-library/data-values-function-field-is-compiled-in-consumer
 
 - promise class: durable invariant.
-- spec: §49 §§4.1, 7.4.
-- given: in one library, try to export a function using an admitted family
-  with an `Int` field, and a corresponding function using a family whose
-  field is a function.
-- expect: the `Int`-field export is accepted. The producer refuses the
-  function-field export.
-- why: the positive control distinguishes the shape refusal from a blanket
-  producer refusal; function fields are outside the admitted closure.
+- spec: §49 §§2.3, 4.1, 6, 7.4.
+- given: L exports `drive` over public data family `Machine a`, whose
+  constructor has a function-valued field, and `apply` over public record
+  `Ops`, whose `op` field has type `Int → Int`. C constructs `Machine`
+  and `Ops` values locally and calls both exports. Compare with the same
+  program built against L's source.
+- expect: `drive` and `apply` are in the second table with no native names.
+  Their data-family and record names are available through the type and
+  field tables. Both builds succeed and return the same values; no
+  `Machine` or `Ops` value crosses the archive boundary.
+- why: a function field excludes an export from the first table, not
+  from the second. The consumer compiles the checked bodies locally.
 
-### runtime/native-library/data-values-function-field-consumer-refused
+### runtime/native-library/data-values-function-field-in-first-table-refused
 
 - promise class: durable invariant.
-- spec: §49 §§4.1, 6, 7.4.
-- given: start with a valid companion for an export whose family has an
-  `Int` field; keep its archive and pin valid as the control. Then present a
-  well-formed, pinned companion whose re-admitted export uses a family with
-  a function-valued field, keeping earlier checks valid.
-- expect: the control is accepted. The consumer refuses the function-field
-  shape at step 4 before linking.
-- why: the accepted control distinguishes shape checking from blanket
-  consumer refusal; the failure is not a linker result.
+- spec: §49 §§4.1, 6, 7.2, 7.4.
+- given: start with an accepted first-table `f : F → Int`, where public
+  data family `F` has an `Int` constructor field. For the refusal, keep
+  the first-table entry and replace its saved export with a well-formed
+  file for the same root whose re-admitted `F` has a function-valued
+  constructor field. Update the saved-export digest, companion hash, and
+  request pin; keep table order, type/field tables, archive, and preceding
+  checks valid.
+- expect: the `Int`-field control is accepted. The forged first-table
+  placement is refused at step 4 as an unsupported export shape before
+  linking.
+- why: the consumer checks first-table shapes even when the companion's
+  hash and pin agree; the same callable can be compiled from a valid
+  second-table entry instead.
 
 ### runtime/native-library/data-values-borrowed-process-list-bytes
 
@@ -278,26 +292,26 @@ behavior beyond the stated Chapter 49 observations.
 
 ## Canonical identity and type-shape inputs
 
-### runtime/native-library/data-values-native-name-scheme-v1
+### runtime/native-library/data-values-native-name-scheme-v2
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2, 3, 6.
-- given: use a fixed v3 library fixture with one `Int → Int` export. Derive
+- given: use a fixed v5 library fixture with one `Int → Int` export. Derive
   the expected native name independently from §3's complete preimage,
-  including name-scheme version 1 and profile `ken-library-static-v1`. For
-  the negative, replace only the recorded name with scheme 0 and recompute
-  the companion hash and request pin.
+  including name-scheme version 2, profile `ken-library-static-v1`, and the
+  whole field-table digest. For the negative, replace only the recorded name
+  with scheme 1, then recompute the companion hash and request pin.
 - expect: the recorded name is `ken_lib_v1_` plus 64 lowercase hex digits;
-  the consumer accepts the independently derived name. The pinned scheme-0
+  the consumer accepts the independently derived name. The pinned scheme-1
   variant is refused at step 6 as an export-binding mismatch.
-- why: companion version 3, profile version 1, and name-scheme version 1
+- why: companion version 5, profile version 1, and name-scheme version 2
   identify different parts of the contract.
 
 ### runtime/native-library/data-values-type-table-canonical-order
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2.2, 6.
-- given: construct a malformed v3 companion with two type-table entries
+- given: construct a malformed v5 companion with two type-table entries
   sharing one public name but carrying distinct saved symbols. Use the
   canonical hash and pin computed after sorting by public-name bytes, then
   by the byte order of canonical symbol encodings. Present the entries in
@@ -362,7 +376,7 @@ behavior beyond the stated Chapter 49 observations.
 
 - promise class: durable invariant.
 - spec: §49 §3.1; §46 §1.3.
-- given: build two v3 versions of one package with the same exported
+- given: build two v5 versions of one package with the same exported
   `Vec Int n` type and saved family declarations, but different function
   bodies. One body reaches an additional helper not reachable from `Vec`.
   Derive each type string from the family reach; keep each companion and pin
@@ -373,38 +387,38 @@ behavior beyond the stated Chapter 49 observations.
 
 ## Applied pair names
 
-### runtime/native-library/data-values-applied-pair-name-refused
+### runtime/native-library/data-values-applied-pair-name-is-compiled-here
 
 - promise class: durable invariant.
-- spec: §49 §§4.1, 6; §33 §1; §32 §3.
-- given: define transparent type-level constants
-  `const Two : (a : Type) → Type = λ a. (_ : a) × a` and
-  `const Same : (a : Type) → Type = λ a. a`, a bare alias
-  `def Mine = Two Int`, and a bare pair alias
-  `def PairInt = (_ : Int) × Int`. In separate v3 provider fixtures, export
-  functions with the same pair body `(n, n)` for `Two Int`, `Mine`, and
-  `PairInt`; also export `same (n : Int) : Same Int = n`. Keep all other
-  profile and ABI conditions valid. For consumer checks, supply corresponding
-  structurally valid, pinned v3 companion/archive/saved-export fixtures with
-  consistent hashes, symbols, and ABI bindings; the applied-name exports are
-  supplied as saved-export inputs, not emitted by the provider.
-- expect: both provider and consumer accept the `PairInt` and `Same Int`
-  controls. The provider refuses `Two Int` and `Mine` before emitting a
-  linkable library. The consumer refuses those applied-pair shapes at step 4
-  before linking. Do not pin a diagnostic code, message, or span.
-- why: the pair and its `Int` parts are unchanged; only the unfolding path
-  includes an applied name. `Mine` tests a bare wrapper around the applied
-  step, while `Same Int` shows that applied non-pair types remain admitted.
-  The separate proof-second row remains admitted.
+- spec: §49 §§2.3, 4.1, 6; §33 §1; §32 §3.
+- given: define transparent type-level constant
+  `const Two (a : Type) : Type = (_ : a) × a`, alias `def Mine = Two Int`,
+  the bare pair alias `def PairInt = (_ : Int) × Int`, and
+  `const Same (a : Type) : Type = a`. A library exports a function with
+  type `Mine → Int` that returns the first pair field, a function with
+  shape `Int → PairInt` that returns `(n, n)`, and
+  `same : Int → Same Int` with body `n`. The corresponding
+  consumer uses `Mine` and `PairInt` values and calls all three functions.
+  For `n = 5`, both source and library calls to `Mine → Int` return `5`.
+  Compare with the same program built against the library's source. Keep
+  the version-5 companion, hashes, and pin valid.
+- expect: the `Int → PairInt` and `Int → Same Int` functions are in
+  the first table. The `Mine → Int` function is in the second table with
+  no native name. Both source and library builds succeed; `Mine → Int`
+  returns `5` for the `Mine` pair value `(5, 5)`. `Mine` is available
+  to the consumer from the second-table root.
+- why: a pair behind an applied type-level name is not a first-table
+  shape, but a body with no producer refusal can be compiled from its
+  saved export in the consumer. `PairInt` remains an admitted first-table
+  control.
 
 ## Provenance
 
 Clean-room provenance is first-party: the Steward's frame
-`docs/program/issues/SPEC-NATIVE-LIBRARY-DATA-VALUES.md`, version-2 text
-`07905719c872c5770be5e39e0c7ea685baa2c1ab` on approved fixity base
-`067b22652f76cbf4e900c7505a9760c878416cf0`, Architect rulings
-`evt_6tv2n9r6bnjnm`, `evt_34w5wz2d3cph6`, and `evt_7ed7pfhr1dwc9`, and
-applied-pair text tip `9498fcf143a2f5134b51ab06efc2962692301097`. Original
-seed commit `b6de816a03d86bc8e9802cdae9c6e8f758f5afd2` replays unchanged in
-`079`; this review adds canonical-input and applied-pair cases. No external
-references, `local/refs`, or copyleft material were consulted.
+`docs/program/issues/SPEC-NATIVE-LIBRARY-DATA-VALUES.md`, earlier data-value
+ruling `evt_34w5wz2d3cph6`, applied-pair ruling `evt_7ed7pfhr1dwc9`, and the
+v5 Chapter 49 text at exact tip
+`d236bebab47b4cf64d944f18cf6d7008f69a6ddb`. The v5 second-table outcomes
+follow the generic-export ruling `evt_76dsgfq2q9f9b`. The v4 applied-pair
+refusal is superseded by this text. No external references, `local/refs`, or
+copyleft material were consulted.

@@ -6,7 +6,7 @@
 //! names and the types of their fields, because it covers the payload of every
 //! declaration that the family reaches.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ken_kernel::inductive::{iota_reduct_in, peel_app};
 use ken_kernel::subst::{subst0, subst_levels};
@@ -15,9 +15,9 @@ use ken_runtime::{LibraryCarrier, LibraryExportShape, LibraryType};
 use sha2::{Digest, Sha256};
 
 use super::native_library::hex;
-use crate::checked_core::CanonicalSink;
+use crate::checked_core::{CanonicalSink, StableSymbol};
 use crate::omega_erasure::{has_free_var, is_omega_classified};
-use crate::saved_export::{DeclaredNames, SavedExportError};
+use crate::saved_export::{collect_heads, uses, DeclaredNames, SavedExportError};
 use crate::ElabEnv;
 
 const SHAPE_KIND: &str = "KenLibraryTypeShape";
@@ -31,8 +31,6 @@ pub(super) struct ExportType {
     pub(super) arguments: Vec<Term>,
     /// Under all arguments.
     pub(super) result: Term,
-    /// The data families that the shape names.
-    pub(super) families: BTreeSet<GlobalId>,
 }
 
 impl ExportType {
@@ -82,16 +80,65 @@ pub(super) fn export_type(
         arguments: shapes.iter().map(crossing).collect::<Result<_, _>>()?,
         result: crossing(&result)?,
     };
-    let mut families = BTreeSet::new();
-    for shape in shapes.iter().chain([&result]) {
-        shape.families(&mut families);
-    }
     Ok(ExportType {
         shape,
         arguments,
         result: ty,
-        families,
     })
+}
+
+/// Where a class stands in the type of an export, for a message. A program that imports a
+/// library has neither its classes nor their instances.
+pub(super) fn class_in_type(env: &ElabEnv, ty: &Term) -> Option<String> {
+    let mut context = Context::new();
+    let mut ty = ty.clone();
+    while let Term::Pi(domain, codomain) = whnf(&env.env, &context, &ty) {
+        if holds_class(env, &domain) {
+            let position = context.len() + 1;
+            return Some(format!("argument {position} is or holds a class"));
+        }
+        context.push(*domain);
+        ty = *codomain;
+    }
+    holds_class(env, &ty).then(|| "its result is or holds a class".to_string())
+}
+
+/// Whether a class stands in `ty` or in a type that it reaches. A function that a type
+/// mentions, in an index or in a proposition, may use a class in its body.
+fn holds_class(env: &ElabEnv, ty: &Term) -> bool {
+    let mut open = BTreeSet::new();
+    collect_heads(&env.env, ty, &mut open);
+    let mut seen = BTreeSet::new();
+    while let Some(id) = open.pop_first() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if env.class_env.class_by_id(id).is_some() {
+            return true;
+        }
+        if is_type(env, id) {
+            open.extend(uses(&env.env, id, false));
+        }
+    }
+    false
+}
+
+/// The declarations that the types of `exports` reach (section 2.3), by their saved
+/// symbols. It starts from each type as its declaration has it, so a name for the whole
+/// type of a function is among them.
+pub(super) fn reached_from_types(
+    env: &ElabEnv,
+    names: &DeclaredNames,
+    exports: impl IntoIterator<Item = GlobalId>,
+) -> Result<BTreeMap<StableSymbol, GlobalId>, SavedExportError> {
+    let mut heads = BTreeSet::new();
+    for export in exports {
+        let ty = env.env.const_type(export).map(|(_, ty)| ty);
+        let ty = ty.expect("an export is a declaration");
+        collect_heads(&env.env, &ty, &mut heads);
+    }
+    let reached = names.reached(&env.env, heads)?.into_iter();
+    Ok(reached.map(|(symbol, (id, _))| (symbol, id)).collect())
 }
 
 /// What of a type its string says.
@@ -457,7 +504,15 @@ fn ends_in_sort(env: &ElabEnv, context: &Context, kind: &Term) -> bool {
     }
 }
 
-/// A public name of a data type or a constructor, for the companion's type table.
-pub(super) fn is_data(env: &ElabEnv, id: GlobalId) -> bool {
-    matches!(env.env.lookup(id), Some(Decl::Inductive(_))) || env.env.constructor(id).is_some()
+/// Whether `id` is a type, or gives one for its parameters. It may be a class.
+pub(super) fn is_type(env: &ElabEnv, id: GlobalId) -> bool {
+    let empty = Context::new();
+    let kind = env.env.const_type(id).map(|(_, kind)| kind);
+    let is_kind = |kind: Term| ends_in_sort(env, &empty, &whnf(&env.env, &empty, &kind));
+    env.env.inductive(id).is_some() || kind.is_some_and(is_kind)
+}
+
+/// A type that a definition with a body gives, such as a record.
+pub(super) fn is_type_definition(env: &ElabEnv, id: GlobalId) -> bool {
+    matches!(env.env.lookup(id), Some(Decl::Transparent { .. })) && is_type(env, id)
 }

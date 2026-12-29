@@ -211,6 +211,15 @@ impl HostHandler for ScriptedHost {
             .fs_create_hard_link_at(from_parent, from_leaf, to_parent, to_leaf, directory_leaf)
     }
 
+    fn fs_set_times_at(
+        &mut self,
+        handle: &Self::Handle,
+        accessed: ken_host::FileTimeV1,
+        modified: ken_host::FileTimeV1,
+    ) -> io::Result<()> {
+        self.posix.fs_set_times_at(handle, accessed, modified)
+    }
+
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()> {
         self.posix.fs_change_mode_at(handle, mode)
     }
@@ -432,6 +441,7 @@ fn request_paths(request: &Request) -> [Option<&[u8]>; 2] {
         | Request::FsCreateDirectory { path, .. }
         | Request::FsRemoveFile { path }
         | Request::FsRemoveDirectory { path, .. }
+        | Request::FsSetTimes { path, .. }
         | Request::FsChangeMode { path, .. }
         | Request::FsOpen { path, .. } => [Some(path), None],
         Request::FsRename {
@@ -465,6 +475,7 @@ fn is_mutation(event: &EffectEvent) -> bool {
             | Op::FsRemoveFile
             | Op::FsRemoveDirectory
             | Op::FsRename
+            | Op::FsSetTimes
             | Op::FsChangeMode
             | Op::FsWriteAt
             | Op::FsSetLength

@@ -10,9 +10,10 @@ measurement is claimed.
 
 The Increment 3a census in §30 §4 is 96 home rows: 81 at its base, less
 17 retired `FileOperation` rows, plus 32 new H names. This seed also pins the
-three FS link-operation homes. With those rows the census is 99 home rows,
-with 35 added H names: 27 ordinary-home names in the import case below and
-eight `Data.Numeric.FixedWidth` names in the range case.
+three FS link-operation homes and the two timestamp setter homes. With those
+rows the census is 101 home rows, with 37 added H names: 29 ordinary-home
+names in the import case below and eight `Data.Numeric.FixedWidth` names in
+the range case.
 
 ### surface/modules/catalog-package-homes-preserve-checked-identities
 
@@ -301,6 +302,8 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   | `FS` | `Capability.Filesystem.Authority`; `fs_type_probe` from `strict-package-home-imports-are-required` |
   | `read_bytes` | `Capability.Filesystem.Authority`; `read-bytes-untracked-is-type-error`, retaining `FS` |
   | `write_file` | `Capability.Filesystem.Authority`; token-bearing `cap-op-with-token-accepted` |
+  | `set_times` | `Capability.Filesystem.Authority`; `export set_times` |
+  | `set_entry_times` | `Capability.Filesystem.Authority`; `export set_entry_times` |
   | `BufferWindow` | `Capability.System.Buffer`; `fn window_id (x : BufferWindow) : BufferWindow = x` |
   | `MkBufferWindow` | `Capability.System.Buffer`; `const window_probe : BufferWindow = MkBufferWindow 1 2`, retaining `BufferWindow` |
   | `write_all_exact_prefix_prop` | `Capability.System.IO`; `io_subject_probe` from `strict-package-home-imports-are-required` |
@@ -449,7 +452,7 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   identity and complete constructor family are fixed by the spec
 - spec: `30-taxonomy §4`; `33 §3.3`; `38 §1.12`
 - given: before loading catalog source, snapshot the pre-source `GlobalId` of
-  `FileOperation` and each of its thirteen constructor identities. In a
+  `FileOperation` and each of its fourteen constructor identities. In a
   fresh Strict-roots client with no `Capability.System.Error` import, use the
   exact type and complete qualified family:
 
@@ -468,11 +471,12 @@ eight `Data.Numeric.FixedWidth` names in the range case.
       FileOperation.OpChangeMode ↦ True;
       FileOperation.OpReadLink ↦ True;
       FileOperation.OpCreateSymbolicLink ↦ False;
-      FileOperation.OpCreateHardLink ↦ False
+      FileOperation.OpCreateHardLink ↦ False;
+      FileOperation.OpSetTimes ↦ False
     }
   ```
 
-  For each of the thirteen constructors `C`, make a separate pair of
+  For each of the fourteen constructors `C`, make a separate pair of
   Strict clients with no imports. The positive expression is
   `const operation : FileOperation = FileOperation.C`; its paired negative
   changes only the right-hand side to bare `C`.
@@ -493,14 +497,14 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   further import pair. The accepted client uses `FileOperation` without
   importing it. Its paired client adds only
   `import Capability.System.Error (FileOperation, OpReadFile)`.
-- measured: resolution of the type and thirteen constructor paths
+- measured: resolution of the type and fourteen constructor paths
   against the pre-source snapshots; acceptance or refusal of each paired
   source client; and the public export set of `Capability.System.Error` for
   this family.
 - claimed: `FileOperation` is an always-present scoped floor family, not a
-  package home. The ten earlier path-operation cases retain their IDs, and
-  `OpReadLink`, `OpCreateSymbolicLink`, and `OpCreateHardLink` are appended in
-  that order under the same parent. No bare case is reserved
+  package home. The thirteen prior path-operation cases retain their IDs.
+  `OpCreateSymbolicLink` and `OpCreateHardLink` follow `OpReadLink` in that
+  order, and `OpSetTimes` follows `OpCreateHardLink`. No bare case is reserved
   or resolved to that family.
   All six retired qualified handle cases are unbound, with no stable symbol
   or runtime ID. `Capability.System.Error` no longer exports or homes the
@@ -510,8 +514,8 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   could mimic the scoped-name or retired-home refusal; each positive keeps the
   source body fixed and changes only the constructor or import under test.
 - expect (AC-1; authored, unexecuted): the no-import exhaustive match over
-  all thirteen cases accepts and every measured ID equals its pre-source
-  snapshot. All thirteen qualified `FileOperation.C` clients accept; their bare
+  all fourteen cases accepts and every measured ID equals its pre-source
+  snapshot. All fourteen qualified `FileOperation.C` clients accept; their bare
   `C` pairs refuse with
   `UnboundName` naming `C`. Each retired `FileOperation.C` construct refuses
   with `UnboundName { name: "FileOperation.C" }`; changing only `C` to
@@ -520,7 +524,7 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   refuses at import resolution; its no-import control accepts. No prior
   path-operation constructor ID, parent, or native artifact leaf changes,
   and retired leaves have no stable symbol or runtime ID.
-- controls: the complete thirteen-case match and each qualified-constructor client
+- controls: the complete fourteen-case match and each qualified-constructor client
   are positive controls for their paired bare-name refusals. Each
   `OpChangeMode` client controls its retired-case refusal. The local-name
   declaration controls the replacement refusal. The no-import client is the
@@ -557,6 +561,23 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   returns `Idempotent`.
 - why: creating an entry changes what a later call observes; reading link text
   does not change the entry.
+
+### surface/modules/file-operation-set-times-is-nonidempotent
+
+- promise class: **normative compatibility vector** — the timestamp setter
+  has the exact operation classification specified in §1.12
+- spec: `38 §1.12`; `30-taxonomy §4`
+- given: explicitly import `FilesystemOp`, `operation_idempotence`,
+  `Idempotent`, and `NonIdempotent` from `Capability.System.Error`.
+  Classify `FilesystemOp FileOperation.OpSetTimes` and
+  `FilesystemOp FileOperation.OpChangeMode`.
+- expect: `OpSetTimes` returns `NonIdempotent`; `OpChangeMode` returns
+  `Idempotent`.
+- controls: The existing `OpChangeMode` result is the positive control for
+  the idempotent classification; the file-write and link-creation cases
+  remain non-idempotent controls.
+- why: `set_times` includes `FileTime.Now`, so retrying the operation may
+  choose a different time even when the path and operands are unchanged.
 
 ### surface/modules/inc3a-added-scoped-floor-families
 
@@ -742,6 +763,8 @@ eight `Data.Numeric.FixedWidth` names in the range case.
   | `read_link` | `Capability.Filesystem.Authority` |
   | `create_symbolic_link` | `Capability.Filesystem.Authority` |
   | `create_hard_link` | `Capability.Filesystem.Authority` |
+  | `set_times` | `Capability.Filesystem.Authority` |
+  | `set_entry_times` | `Capability.Filesystem.Authority` |
   | `remove_directory` | `Capability.Filesystem.Authority` |
   | `remove_file` | `Capability.Filesystem.Authority` |
   | `rename_file` | `Capability.Filesystem.Authority` |

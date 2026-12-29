@@ -6711,6 +6711,127 @@ fn narrow_carried_int_u64_reads_spilled_small_or_refuses_its_sign() {
     }
 }
 
+/// Promise class: durable invariant.
+///
+/// MEASURED: one compiled body makes an integer from a sign and limbs at run
+/// time and reads it twice, as a native pair and as a carried word: integers of
+/// one, two and three limbs of either sign, inside and outside the immediate
+/// field, with the ends of each. CLAIMED: both readings are the exact sign and
+/// magnitude up to two limbs, and all zero beyond. THE GAP: that a longer table is
+/// not read is the shape of the emitted code, which no value shows; no host call
+/// takes the four words here.
+#[test]
+fn a_two_limb_int_is_read_exactly_in_either_phase() {
+    use crate::boundary_value::{BOUNDARY_IMMEDIATE_INT_MAX, BOUNDARY_IMMEDIATE_INT_MIN};
+
+    let fixture = ac_c7_ctor("Alpha");
+    let (plan, origin) = planned_root_occurrence(&fixture);
+    let seed_env =
+        NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
+    let (_module, code) =
+        ac_c7_try_compile_edge_with_operands(&seed_env, plan, 4, |compiler, builder, operands| {
+            let [output, sign, len, source] = operands else {
+                panic!("the rig passes four words");
+            };
+            let boundary_arena = compiler.function_local.boundary_arena.unwrap();
+            let pointer_type = builder.func.dfg.value_type(boundary_arena);
+            let flags = MemFlags::trusted();
+            let binding = crate::boundary_value::ARENA_NATIVE_INT;
+            let arena = builder
+                .ins()
+                .load(pointer_type, flags, boundary_arena, binding);
+            compiler.function_local.native_int_arena = Some(arena);
+            let pair = builder.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                16,
+                3,
+            ));
+            let pair_address = builder.ins().stack_addr(pointer_type, pair, 0);
+            let intern = compiler.function_local.native_int_intern.unwrap();
+            let call = builder
+                .ins()
+                .call(intern, &[arena, *sign, *source, *len, pair_address]);
+            Lowering::require_i64(builder, builder.inst_results(call)[0], 0);
+            let marker = builder.ins().stack_load(types::I64, pair, 0);
+            let value = builder.ins().stack_load(types::I64, pair, 8);
+            compiler
+                .function_local
+                .native_int_tags
+                .insert(value, marker);
+            let native = Lowered::Int { value, known: None };
+            let carried = compiler.transfer_into_carrier(builder, origin, &native)?;
+            for (at, operand) in [
+                (0, LoweringOperand::Specialized(native)),
+                (4, LoweringOperand::Carried(carried)),
+            ] {
+                let read = compiler.read_two_limb_int(builder, &operand, "the integer")?;
+                let words = [read.fits, read.negative, read.low, read.high];
+                for (index, word) in words.into_iter().enumerate() {
+                    let offset = 8 * (at + index as i32);
+                    builder.ins().store(flags, word, *output, offset);
+                }
+            }
+            Ok(carried.word)
+        })
+        .expect("both readers emit");
+    // SAFETY: the rig's signature is (arena, four words) -> word, and the module
+    // that owns the code is alive.
+    let run: extern "C" fn(*const u64, *mut u64, u64, u64, *const u64) -> i64 =
+        unsafe { std::mem::transmute(code) };
+    let read = |negative: bool, limbs: &[u64]| {
+        let native = crate::native_int::NativeIntArenaV1::default();
+        let mut store = crate::boundary_value::BoundaryValueStore::new();
+        let (_arena, base) = b2f_d9_bind_wide_arena(&mut store, &native);
+        let mut output = [u64::MAX; 8];
+        let word = run(
+            base,
+            output.as_mut_ptr(),
+            u64::from(negative),
+            limbs.len() as u64,
+            limbs.as_ptr(),
+        );
+        (
+            crate::boundary_value::BoundaryWord(word as u64).tag(),
+            output,
+        )
+    };
+
+    let immediate = Some(BoundaryTag::ImmediateInt);
+    let stored = Some(BoundaryTag::PersistentGround);
+    let most = BOUNDARY_IMMEDIATE_INT_MAX as u64;
+    let least = BOUNDARY_IMMEDIATE_INT_MIN.unsigned_abs();
+    for (negative, limbs, tag) in [
+        (false, &[0][..], immediate),
+        (false, &[1], immediate),
+        (true, &[1], immediate),
+        (false, &[most], immediate),
+        (true, &[least], immediate),
+        (false, &[most + 1], stored),
+        (true, &[least + 1], stored),
+        (false, &[i64::MAX as u64], stored),
+        (true, &[1 << 63], stored),
+        (false, &[1 << 63], stored),
+        (true, &[u64::MAX], stored),
+        (false, &[1_000_000_000, 1], stored),
+        (true, &[1_000_000_000, 1], stored),
+        (false, &[0, 1 << 63], stored),
+        (true, &[u64::MAX, u64::MAX], stored),
+        (false, &[1_000_000_000, 0, 1], stored),
+        (true, &[1_000_000_000, 0, 1], stored),
+    ] {
+        let expected = match limbs {
+            [low] => [1, u64::from(negative), *low, 0],
+            [low, high] => [1, u64::from(negative), *low, *high],
+            _ => [0; 4],
+        };
+        let (found, output) = read(negative, limbs);
+        let shown = format!("negative {negative}, limbs {limbs:?}");
+        assert_eq!(found, tag, "how it is carried: {shown}");
+        assert_eq!(output[..4], expected, "the native pair: {shown}");
+        assert_eq!(output[4..], expected, "the carried word: {shown}");
+    }
+}
+
 /// `(arena, payload) -> boundary word` — the dispatch, compiled once.
 ///
 /// ⚠ The `Lowered::Int` is built over the function's own **block parameter**,

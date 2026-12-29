@@ -469,6 +469,10 @@ same write and create rights as `CreatePolicy.CreateNew`, in both
 `create_private_directory` requires the same authority and rights as
 `create_directory`. Neither private creation grants additional authority.
 
+`set_times` and `set_entry_times` (§38 §1.12) require `AFull` and the write
+right (`WRITE`), not the change-mode right. `FileTime.Now` does not add a
+`Clock` effect or a clock authority demand.
+
 ```ken
 -- No ambient authority: a no-cap/no-row fn is inert by its type.
 fn classify (x : Record) : Tag = …

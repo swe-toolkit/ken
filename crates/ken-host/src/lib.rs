@@ -35,6 +35,7 @@ mod effect_wire;
 mod environment_v1;
 #[cfg(target_os = "linux")]
 mod facility_v1;
+mod file_time_v1;
 #[cfg(target_os = "linux")]
 mod look_v1;
 mod mapping_v1;
@@ -60,6 +61,7 @@ pub use abi_v1::{
 };
 pub use capability::*;
 pub use effect_v1::*;
+pub use file_time_v1::FileTimeV1;
 #[cfg(target_os = "linux")]
 pub use net_v1::{
     DatagramReceivedV1, DatagramSocketV1, SocketAddressV1, SocketFamilyV1, StreamOptionV1,
@@ -734,6 +736,38 @@ mod linux {
             fs::CWD,
             crate::facility_v1::proc_self_fd_path(&*handle.0)?,
             Mode::from_bits_retain(u32::from(mode)),
+            AtFlags::empty(),
+        )
+        .map_err(io::Error::from)
+    }
+
+    /// Sets both times in one call, by way of `/proc/self/fd` as `change_mode`
+    /// does. That entry leads to the held object, and so also to a held link.
+    pub(super) fn set_times(
+        handle: &Handle,
+        accessed: FileTimeV1,
+        modified: FileTimeV1,
+    ) -> io::Result<()> {
+        let asked = |time| {
+            let (tv_sec, tv_nsec) = match time {
+                FileTimeV1::Unchanged => (0, fs::UTIME_OMIT),
+                FileTimeV1::Now => (0, fs::UTIME_NOW),
+                FileTimeV1::At {
+                    seconds,
+                    nanoseconds,
+                } => (seconds, nanoseconds.into()),
+                FileTimeV1::OutOfRange => return Err(io::ErrorKind::InvalidInput.into()),
+            };
+            Ok::<_, io::Error>(fs::Timespec { tv_sec, tv_nsec })
+        };
+        let times = fs::Timestamps {
+            last_access: asked(accessed)?,
+            last_modification: asked(modified)?,
+        };
+        fs::utimensat(
+            fs::CWD,
+            crate::facility_v1::proc_self_fd_path(&*handle.0)?,
+            &times,
             AtFlags::empty(),
         )
         .map_err(io::Error::from)
@@ -1719,6 +1753,25 @@ pub fn write_new(handle: &RootedHandle, bytes: &[u8]) -> HostResult<()> {
     }
 }
 
+/// Sets the access and the modification time of the held entry, also if that is a
+/// link. The host's clock gives the time for `FileTimeV1::Now`.
+pub fn set_times(
+    handle: &RootedHandle,
+    accessed: FileTimeV1,
+    modified: FileTimeV1,
+) -> HostResult<()> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::set_times(&handle.inner, accessed, modified).map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (handle, accessed, modified);
+        unsupported()
+    }
+}
+
 /// Changes only permission/set-id/sticky bits on an already-authorized handle.
 pub fn change_mode(handle: &RootedHandle, mode: u16) -> HostResult<()> {
     assert_current_target_abi()?;
@@ -2202,7 +2255,7 @@ mod tests {
         // trips `parse_probe`'s "duplicate probe fact". Those pre-existing gates
         // are the real first line for duplicates; this anchor is not, and does
         // not claim to be.
-        const EXPECTED_ABI_FACT_NAMES: [&str; 49] = [
+        const EXPECTED_ABI_FACT_NAMES: [&str; 50] = [
             "POINTER_WIDTH",
             "POINTER_ALIGNMENT",
             "C_CHAR_WIDTH",
@@ -2246,6 +2299,7 @@ mod tests {
             "SYS_SYMLINKAT",
             "SYS_LINKAT",
             "SYS_FCHMODAT",
+            "SYS_UTIMENSAT",
             "SYS_STATX",
             "SYS_GETDENTS64",
             "SYS_MMAP",

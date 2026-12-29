@@ -676,6 +676,18 @@ Required coverage areas:
   postulates, declassify authorities, primitive assumptions, reachable
   `trusted_base_delta` entries, and whether each entry affects runtime meaning.
 
+The emitter records the field names and their order in a
+`CheckedFieldNamesV1` entry in `semantic.metadata`, using the metadata key
+and encoding conventions of `CheckedRuntimeSymbolsV1`. The entry has one
+row per admitted record or class: its stable symbol, the kind `record` or
+`class`, and its field names in field order. The field types are already in
+the declaration's checked payload and are not repeated here. Sort the rows
+by the octets of their stable symbols, not by local declaration order.
+This entry participates in `core_semantic_hash`. Omit it when there are no
+records or classes; this change leaves the hash of such a package unchanged.
+The entry does not populate the record/Sigma or class/instance lowering
+metadata and does not change saved modules or version-0 saved exports.
+
 Lowerability status is explicit and semantic:
 
 - `supported` means the checked metadata is sufficient for the selected
@@ -734,6 +746,12 @@ the stored payload and the shorter payload cannot be read as the longer
 one. It does not state the value, so an equal `core_semantic_hash` of two
 such packages does not show that their literals are equal. An emitter
 writes only the longer form.
+
+Version 0 also covers earlier packages without `CheckedFieldNamesV1`.
+Their stored fingerprints can be checked, but the packages without that
+entry do not state the field names of their records and classes. Equal
+`core_semantic_hash` values for such packages do not establish equality of
+field names or their order.
 
 **Bump** the major version or use a new kind when the fingerprint type
 changes or an annotation would acquire semantic force. Also bump when a

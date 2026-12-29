@@ -372,6 +372,7 @@ fn primitive_signature_inventory_is_executable_and_closed() {
             "Equal",
             "ExitCode",
             "FileError",
+            "FileTime",
             "HostIO",
             "IOError",
             "ITree",

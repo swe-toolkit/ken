@@ -281,6 +281,11 @@ canonical_runtime_roles! {
     op_fs_create_symbolic_link => "CreateSymbolicLink",
     op_fs_create_hard_link => "CreateHardLink",
     create_new_private => "CreateNewPrivate",
+    file_operation_set_times => "OpSetTimes",
+    op_fs_set_times => "SetTimes",
+    file_time_unchanged => "Unchanged",
+    file_time_now => "Now",
+    file_time_at => "At",
 }
 
 /// A zeroed placeholder `PreludeEnv` for `ElabEnv` construction. `GlobalId(0)`
@@ -1176,7 +1181,7 @@ fn register_prelude_inductives(elab: &mut ElabEnv) -> Result<(), ElabError> {
     )
     .map_err(|e| ElabError::Internal(format!("prelude IOError failed: {}", e)))?;
     elab.elaborate_decl(
-        "data FileOperation = OpReadFile | OpWriteFile | OpAppendFile | OpMetadata | OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpRename | OpChangeMode | OpReadLink | OpCreateSymbolicLink | OpCreateHardLink",
+        "data FileOperation = OpReadFile | OpWriteFile | OpAppendFile | OpMetadata | OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpRename | OpChangeMode | OpReadLink | OpCreateSymbolicLink | OpCreateHardLink | OpSetTimes",
     )
     .map_err(|e| ElabError::Internal(format!("prelude FileOperation failed: {}", e)))?;
     elab.elaborate_decl("data FileError = MkFileError FileOperation (Option Bytes) IOError")
@@ -1189,6 +1194,8 @@ fn register_prelude_inductives(elab: &mut ElabEnv) -> Result<(), ElabError> {
         .map_err(|e| ElabError::Internal(format!("prelude DirEntry failed: {}", e)))?;
     elab.elaborate_decl("data CreatePolicy = CreateNew | CreateOrTruncate | CreateOrKeep | CreateNewPrivate")
         .map_err(|e| ElabError::Internal(format!("prelude CreatePolicy failed: {}", e)))?;
+    elab.elaborate_decl("data FileTime = Unchanged | Now | At Instant")
+        .map_err(|e| ElabError::Internal(format!("prelude FileTime failed: {}", e)))?;
 
     // `ITree (E:Type) (Resp:E->Type) (R:Type)` — the LIFTED, effect-generic
     // interaction tree (State-effect-build, VAL2 #10 / OQ-C·C2, `36 §4.5.6`).
@@ -2590,6 +2597,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     let socket_shutdown_t = Term::indformer(elab.globals["SocketShutdown"], vec![]);
     let stream_option_t = Term::indformer(elab.globals["StreamOption"], vec![]);
     let uint16_t = Term::const_(elab.globals["UInt16"], vec![]);
+    let file_time_t = Term::indformer(elab.globals["FileTime"], vec![]);
     let socket_target_t = Term::indformer(elab.globals["SocketTarget"], vec![]);
     let mapping_prot_t = elab
         .globals
@@ -2716,7 +2724,11 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![resource_socket_datagram_t.clone()]),
                 // PX11-SOCKET-OPTION-FAMILIES, after the datagram four.
                 named(vec![cap_a(), socket_address_t.clone()]),
-                named(vec![resource_socket_stream_t.clone(), stream_option_t.clone(), bool_t]),
+                named(vec![
+                    resource_socket_stream_t.clone(),
+                    stream_option_t.clone(),
+                    bool_t.clone(),
+                ]),
                 named(vec![resource_socket_stream_t.clone(), stream_option_t]),
                 // PX11-INJECTED-RESOLVER: the capability, the name, and the
                 // port as SocketAddress carries it (UInt16).
@@ -2756,6 +2768,15 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![cap_a(), bytes_t.clone(), bytes_t.clone()]),
                 // `CreateHardLink`: the capability and the two paths.
                 named(vec![cap_a(), bytes_t.clone(), bytes_t.clone()]),
+                // `SetTimes`: the path, the access and the modification time, and
+                // whether a final link is itself the entry.
+                named(vec![
+                    cap_a(),
+                    bytes_t.clone(),
+                    file_time_t.clone(),
+                    file_time_t,
+                    bool_t,
+                ]),
             ]
         },
     })
@@ -2846,6 +2867,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateFsOpenStandardStream",
         "CreateSymbolicLink",
         "CreateHardLink",
+        "SetTimes",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -3091,7 +3113,8 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateSystemIdentity |-> Result IOError ProcessIdentity; \
            PrivateFsOpenStandardStream stream |-> Result IOError (Resource ResourceKind.FsHandle); \
            CreateSymbolicLink cap text path |-> Result FileError Unit; \
-           CreateHardLink cap existing path |-> Result FileError Unit \
+           CreateHardLink cap existing path |-> Result FileError Unit; \
+           SetTimes cap path accessed modified entry |-> Result FileError Unit \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3203,6 +3226,19 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
     )
     .map_err(|e| ElabError::Internal(format!("prelude change_mode failed: {}", e)))?;
+    elab.elaborate_decl(
+        "proc set_times (a : Auth) (cap : Cap a) (path : Bytes) (accessed : FileTime) (modified : FileTime) : FS a (Result FileError Unit) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (SetTimes a cap path accessed modified False) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude set_times failed: {}", e)))?;
+    // `set_times` for the entry itself: a final link gets the times.
+    elab.elaborate_decl(
+        "proc set_entry_times (a : Auth) (cap : Cap a) (path : Bytes) (accessed : FileTime) (modified : FileTime) : FS a (Result FileError Unit) visits [FS] = \
+         Vis (FSOp a) (fs_resp a) (Result FileError Unit) (SetTimes a cap path accessed modified True) \
+           (\\r. Ret (FSOp a) (fs_resp a) (Result FileError Unit) r)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude set_entry_times failed: {}", e)))?;
     // `change_mode` for the entry itself: a final link is refused, not followed.
     elab.elaborate_decl(
         "proc change_entry_mode (a : Auth) (cap : Cap a) (path : Bytes) (mode : Int) : FS a (Result FileError Unit) visits [FS] = \
@@ -4285,6 +4321,7 @@ pub fn register_prelude(elab: &mut ElabEnv) -> Result<PreludeEnv, ElabError> {
         "ProcessIdentity",
         "IOError",
         "CreatePolicy",
+        "FileTime",
         "ResourceError",
         "ReadProgress",
         "Nonblocking",

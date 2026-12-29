@@ -1,0 +1,4 @@
+crates/ken-cli/tests/cat_coreutils_mktemp.rs	catalog/packages/	ken-cli::cat_coreutils_mktemp
+crates/ken-cli/tests/cat_coreutils_mktemp.rs	examples/mktemp/mktemp.ken.md	ken-cli::cat_coreutils_mktemp
+crates/ken-cli/tests/cat_coreutils_mktemp.rs	membership:examples	ken-cli::cat_coreutils_mktemp
+crates/ken-cli/tests/cat_coreutils_mktemp.rs	membership:examples/mktemp	ken-cli::cat_coreutils_mktemp

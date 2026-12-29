@@ -3,7 +3,7 @@
 Format: `../../README.md`. These cases pin the general internal-provision arm,
 the historical ten-type Pair slice and its first compiler-origin member
 (`30 §4`, `33 §3.3`, `34 §"Canonical non-dependent pair floor family"`,
-`39 §2.0`). Pair is one member of the current 61-name
+`39 §2.0`). Pair is one member of the current 62-name
 floor-identity roster; this seed's Pair-specific evidence does not establish
 the rest of that roster.
 They supersede this seed's former exact-nine, bare-name rejection, and future
@@ -20,7 +20,7 @@ The Pair floor required by the acceptance rows below was realized by
 `LANG-MOD-CANONICAL-PAIR-PACKAGE` and joined the then-current fifteen-name
 floor at `0a94e80dc11c1fab00d6b0b14addb55b0a47192e`. These rows describe Pair
 behavior; they do not independently establish the other members of the current
-61-name roster. The Pair landing authorizes no package, alias, registry, or
+62-name roster. The Pair landing authorizes no package, alias, registry, or
 ambient fallback. The representation-only transparent-Sigma controls continue
 to execute and remain evidence for the unchanged kernel behavior.
 
@@ -73,7 +73,7 @@ to execute and remain evidence for the unchanged kernel behavior.
 - why: Pair acceptance must be attributable to the closed floor, not to cached
   globals or a hidden import leak.
 
-## AC2 — derive the exact 61-name floor-identity roster and Pair companions
+## AC2 — derive the exact 62-name floor-identity roster and Pair companions
 
 ### surface/taxonomy/prelude-internal-provision-inventory-is-executable-and-closed
 
@@ -86,7 +86,7 @@ to execute and remain evidence for the unchanged kernel behavior.
   the configured floor-identity roster as their union. Derive companion
   bindings separately from the admitted type contract and checked identity
   references. Record the declaration kind and pre-source `GlobalId` for each
-  member and every constructor id/parent in the 61-name target, including the
+  member and every constructor id/parent in the 62-name target, including the
   complete scoped-family closure and the exact `Nonblocking.Completed` and
   `Nonblocking.WouldBlock` ids and parents. For `SocketAddress`, record the
   parents of `PrivateSocketIPv4`, `PrivateSocketIPv6`, and `PrivateSocketUnix`;
@@ -98,15 +98,16 @@ to execute and remain evidence for the unchanged kernel behavior.
   exact floor-identity membership is the order-insensitive set
   `{Auth, Bool, Bottom, BufferSpan, Char, ChildExit, ConsoleOp,
   ConsoleStream, Coproduct, CreatePolicy, Decimal, DirEntry, Equal, ExitCode,
-  FileError, FileKind, FileMetadata, FileOperation, HostIO, IOError, ITree,
+  FileError, FileKind, FileMetadata, FileOperation, FileTime, HostIO,
+  IOError, ITree,
   Instant, List, MappingProt, Nat, Nonblocking, Option, Pair, ProcessInput,
   Prod, ProgramCaps, Prop, Proved, ReadProgress, ReadResult, ResourceError,
   ResourceKind, ResourceOpenMode, Result, SocketAddress, StateOp, Top,
   TransferCount, Unit, Utf8Error, WriteProgress, console_resp, eqChar, itree_bind,
   resp_coproduct, resp_state, run_state, state_get, state_put,
   DirectoryHandle, DirectoryProgress, MonotonicInstant, Deadline,
-  SystemNames, SystemProcessors, ProcessIdentity}`. These are 61 floor
-  identities: 8 signature and 53 internal-provision identities. The
+  SystemNames, SystemProcessors, ProcessIdentity}`. These are 62 floor
+  identities: 8 signature and 54 internal-provision identities. The
   roster includes non-types such as `Top`,
   `Bottom`, `Proved`, `HostIO`, and `eqChar`. `Nonblocking` is internally
   provisioned for the five Inc A Net operation results (`38 §1.13.4`); Stream
@@ -117,8 +118,10 @@ to execute and remain evidence for the unchanged kernel behavior.
   identities. The exact scoped constructor closure also contains the complete
   `ReadProgress`, `WriteProgress`, `ResourceOpenMode`, `MappingProt`,
   `ChildExit`, `ReadResult`, `FileMetadata`, `FileKind`, `DirEntry`,
-  `FileOperation`, `StateOp`, `ConsoleOp`, `DirectoryProgress`, and
-  `SocketAddress` representation families, plus
+  `FileOperation`, `FileTime`, `StateOp`, `ConsoleOp`, `DirectoryProgress`,
+  and `SocketAddress` representation families, including the appended
+  `FileOperation.OpSetTimes` case and the complete qualified
+  `FileTime.Unchanged`, `FileTime.Now`, and `FileTime.At` family, plus
   `MonotonicInstant.MkMonotonicInstant`, `Deadline.MkDeadline`,
   `SystemNames.MkSystemNames`, `SystemProcessors.MkSystemProcessors`, and
   `ProcessIdentity.MkProcessIdentity`. The complete
@@ -402,9 +405,9 @@ to execute and remain evidence for the unchanged kernel behavior.
 
 ## Consistency and realization boundary
 
-- The current floor-identity roster is the exact 61-name roster in
+- The current floor-identity roster is the exact 62-name roster in
   `minimality.md`; not all roster members are type formers. Its
-  internal-provision arm has 53 identities. Pair's companion bindings remain
+  internal-provision arm has 54 identities. Pair's companion bindings remain
   exactly
   `{mk_pair, pair_fst, pair_snd}`.
 - The four names reuse one compiler-installed transparent declaration family.

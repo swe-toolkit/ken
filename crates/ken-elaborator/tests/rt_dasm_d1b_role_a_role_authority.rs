@@ -113,13 +113,14 @@ data ShadowResource = ResourceKindMismatch | BufferLimit | AllocationFailed | In
 data ShadowResourceOpen = ResourceRead | ResourceMetadata | ResourceWriteCreate | ResourceWriteExisting
 data ShadowMappingProtection = ReadOnly | ReadWrite
 data ShadowCreatePolicy = CreateNew | CreateOrTruncate | CreateOrKeep | CreateNewPrivate
+data ShadowFileTime = Unchanged | Now | At
 data ShadowProgress = ReadSome | ReadEof | Wrote
 data ShadowFileOps =
   MkFileError | OpReadFile | OpWriteFile | OpChangeMode | OpAppendFile | OpMetadata | OpRename |
   OpReadDirectory | OpCreateDirectory | OpRemoveFile | OpRemoveDirectory | OpReadLink |
-  OpCreateSymbolicLink | OpCreateHardLink
+  OpCreateSymbolicLink | OpCreateHardLink | OpSetTimes
 data ShadowMetadata = MkFileMetadata | MkDirEntry | KFile | KDirectory | KSymlink | KOther | KFifo | KSocket | KBlockDevice | KCharDevice
-data ShadowOps = Read | Write | Flush | IsTerminal | WallNow | MonotonicNow | SleepUntil | RandomBytes | ReadFile | WriteFile | AppendFile | Metadata | CreateDirectory | RemoveFile | RemoveDirectory | Rename | ChangeMode | ReadLink | CreateSymbolicLink | CreateHardLink
+data ShadowOps = Read | Write | Flush | IsTerminal | WallNow | MonotonicNow | SleepUntil | RandomBytes | ReadFile | WriteFile | AppendFile | Metadata | CreateDirectory | RemoveFile | RemoveDirectory | Rename | ChangeMode | ReadLink | CreateSymbolicLink | CreateHardLink | SetTimes
 
 const two : Nat = Suc (Suc Zero)
 "#;
@@ -181,6 +182,9 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowCreatePolicy", "CreateOrTruncate"),
     ("ShadowCreatePolicy", "CreateOrKeep"),
     ("ShadowCreatePolicy", "CreateNewPrivate"),
+    ("ShadowFileTime", "Unchanged"),
+    ("ShadowFileTime", "Now"),
+    ("ShadowFileTime", "At"),
     ("ShadowProgress", "ReadSome"),
     ("ShadowProgress", "ReadEof"),
     ("ShadowProgress", "Wrote"),
@@ -198,6 +202,7 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowFileOps", "OpReadLink"),
     ("ShadowFileOps", "OpCreateSymbolicLink"),
     ("ShadowFileOps", "OpCreateHardLink"),
+    ("ShadowFileOps", "OpSetTimes"),
     ("ShadowMetadata", "MkFileMetadata"),
     ("ShadowMetadata", "MkDirEntry"),
     ("ShadowMetadata", "KFile"),
@@ -228,6 +233,7 @@ const SHADOWED_ROLES: &[(&str, &str)] = &[
     ("ShadowOps", "ReadLink"),
     ("ShadowOps", "CreateSymbolicLink"),
     ("ShadowOps", "CreateHardLink"),
+    ("ShadowOps", "SetTimes"),
 ];
 
 fn compile_shadowing_package() -> Result<(), CompilerDriverError> {

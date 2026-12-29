@@ -37,7 +37,7 @@ use super::{
 use crate::ast::{DefKeyword, Fixity};
 use crate::classes::{ClassInfo, ClassKind, InstanceHeadKey, InstanceInfo, InstanceResolution};
 use crate::effects::RowType;
-use crate::elab::ElabResult;
+use crate::elab::{sigma_chain_fields, ElabResult};
 use crate::error::Span;
 use crate::resolve::RType;
 use crate::saved_export::{closed_in, collect_heads, literal_octets, telescopes_closed, uses};
@@ -932,29 +932,20 @@ impl Checked {
     /// is the same without the parameter.
     fn named_fields(&mut self, elab: &ElabEnv, fields: &NamedFields) -> Result<(), String> {
         let other = || format!("{:?} is not the type of these fields", fields.type_id);
-        let (Some((_, mut ty)), Some((_, mut body))) = (
+        let (Some((_, ty)), Some((_, body))) = (
             elab.env.const_type(fields.type_id),
             elab.env.transparent_body(fields.type_id),
         ) else {
             return Err(other());
         };
-        let mut param_kind = None;
-        if fields.param.is_some() {
-            let (Term::Pi(_, sort), Term::Lam(kind, chain)) = (ty, body) else {
-                return Err(other());
-            };
-            (ty, body) = (*sort, *chain);
-            param_kind = Some(*kind);
-        }
-        let mut field_types = Vec::new();
-        while let Term::Sigma(field, rest) = body {
-            field_types.push(*field);
-            body = *rest;
-        }
-        let nil = Term::const_(elab.class_env.record_nil_id, Vec::new());
-        if body != nil || field_types.len() != fields.field_names.len() {
-            return Err(other());
-        }
+        let (ty, body, param_kind) = match (&fields.param, ty, body) {
+            (None, ty, body) => (ty, body, None),
+            (Some(_), Term::Pi(_, sort), Term::Lam(kind, chain)) => (*sort, *chain, Some(*kind)),
+            _ => return Err(other()),
+        };
+        let field_types = sigma_chain_fields(&body, elab.class_env.record_nil_id)
+            .filter(|types| types.len() == fields.field_names.len())
+            .ok_or_else(other)?;
         match &fields.purities {
             None => {
                 self.records.insert(fields.type_id, field_types);

@@ -1012,6 +1012,12 @@ $ -sf .. g
 ~ g ..
 $ -s <W>/f n
 ~ n <W>/f
+$ -sf x d
+~ d/x x
+$ -sf x d/x
+~ d/x x
+$ -sf ./x d/x
+~ d/x ./x
 == refusals
 $ -s f g/x
 ! ln: failed to create symbolic link 'g/x': Not a directory

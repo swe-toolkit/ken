@@ -257,7 +257,8 @@ pub fn operation_idempotence (operation : Operation) : Idempotence =
         FileOperation.OpChangeMode ↦ Idempotent;
         FileOperation.OpReadLink ↦ Idempotent;
         FileOperation.OpCreateSymbolicLink ↦ NonIdempotent;
-        FileOperation.OpCreateHardLink ↦ NonIdempotent
+        FileOperation.OpCreateHardLink ↦ NonIdempotent;
+        FileOperation.OpSetTimes ↦ NonIdempotent
       };
     ProcessOp process_operation ↦
       match process_operation {

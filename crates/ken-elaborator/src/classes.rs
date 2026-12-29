@@ -247,6 +247,10 @@ pub struct ClassEnv {
     pub implicit_single_provider: bool,
     /// Distinct source packages which registered instances in this closure.
     pub source_instance_packages: std::collections::HashSet<String>,
+    /// The names of the constructors of compiled libraries as in a build from source,
+    /// for messages alone. By identity and not among the globals: a library and the
+    /// program can each have a module of one name.
+    pub(crate) library_constructors: HashMap<GlobalId, String>,
 }
 
 impl ClassEnv {
@@ -265,6 +269,8 @@ impl ClassEnv {
         });
         self.global_modules.retain(|id, _| !removed.contains(id));
         self.direct_use_instances.retain(|id| !removed.contains(id));
+        self.library_constructors
+            .retain(|id, _| !removed.contains(id));
     }
 
     /// Whether the unit that is being elaborated may use this instance
@@ -370,6 +376,7 @@ impl ClassEnv {
             direct_use_instances: std::collections::HashSet::new(),
             implicit_single_provider: false,
             source_instance_packages: std::collections::HashSet::new(),
+            library_constructors: HashMap::new(),
         }
     }
     /// Create a sentinel `ClassEnv` for non-class elaboration paths. Its
@@ -391,6 +398,7 @@ impl ClassEnv {
             direct_use_instances: std::collections::HashSet::new(),
             implicit_single_provider: false,
             source_instance_packages: std::collections::HashSet::new(),
+            library_constructors: HashMap::new(),
         }
     }
 
@@ -423,6 +431,7 @@ pub(crate) fn tables(classes: &ClassEnv) -> Vec<(&'static str, Vec<String>)> {
         direct_use_instances,
         implicit_single_provider,
         source_instance_packages,
+        library_constructors,
     } = classes;
     fn sorted(rows: impl Iterator<Item = String>) -> Vec<String> {
         let mut rows: Vec<String> = rows.collect();
@@ -449,6 +458,10 @@ pub(crate) fn tables(classes: &ClassEnv) -> Vec<(&'static str, Vec<String>)> {
         (
             "packages with instances",
             sorted(source_instance_packages.iter().cloned()),
+        ),
+        (
+            "constructors of libraries",
+            sorted(library_constructors.iter().map(|e| format!("{e:?}"))),
         ),
         ("current module", vec![format!("{current_module}")]),
         (

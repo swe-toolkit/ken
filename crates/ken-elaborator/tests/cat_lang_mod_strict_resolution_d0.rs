@@ -70,6 +70,7 @@ fn closed_floor_and_kernel_vocabulary_are_buildable_from_roots() {
             "FileKind",
             "FileMetadata",
             "FileOperation",
+            "FileTime",
             "HostIO",
             "IOError",
             "ITree",

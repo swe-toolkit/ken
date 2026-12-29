@@ -621,6 +621,7 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::FsRename
         | ken_host::HostOpV1::FsCreateSymbolicLink
         | ken_host::HostOpV1::FsCreateHardLink
+        | ken_host::HostOpV1::FsSetTimes
         | ken_host::HostOpV1::FsChangeMode
         | ken_host::HostOpV1::FsOpen
         | ken_host::HostOpV1::FsHandleMetadata
@@ -751,6 +752,7 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::FsRename => "FsRename",
         ken_host::HostOpV1::FsCreateSymbolicLink => "FsCreateSymbolicLink",
         ken_host::HostOpV1::FsCreateHardLink => "FsCreateHardLink",
+        ken_host::HostOpV1::FsSetTimes => "FsSetTimes",
         ken_host::HostOpV1::FsChangeMode => "FsChangeMode",
         ken_host::HostOpV1::FsOpen => "FsOpen",
         ken_host::HostOpV1::FsHandleMetadata => "FsHandleMetadata",
@@ -2581,6 +2583,7 @@ proc second (_value : Unit)
                 0x031a,
                 "FsCreateHardLink",
             ),
+            (ken_host::HostOpV1::FsSetTimes, 0x031b, "FsSetTimes"),
             (ken_host::HostOpV1::FsChangeMode, 0x030a, "FsChangeMode"),
             (ken_host::HostOpV1::FsOpen, 0x030b, "FsOpen"),
             (

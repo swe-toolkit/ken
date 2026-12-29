@@ -14897,7 +14897,9 @@ fn ctor_name(cx: &ElabCtx, id: GlobalId) -> String {
     cx.globals
         .iter()
         .find(|(_, &candidate)| candidate == id)
-        .map(|(name, _)| name.clone())
+        .map(|(name, _)| name)
+        .or_else(|| cx.class_env?.library_constructors.get(&id))
+        .cloned()
         .unwrap_or_else(|| format!("<ctor_{:?}>", id))
 }
 
@@ -21457,6 +21459,17 @@ fn build_sigma_chain(field_types: &[Term], record_nil_id: GlobalId) -> Term {
     acc
 }
 
+/// The field types of the chain that [`build_sigma_chain`] makes, or `None` for another
+/// term.
+pub(crate) fn sigma_chain_fields(mut chain: &Term, record_nil_id: GlobalId) -> Option<Vec<Term>> {
+    let mut field_types = Vec::new();
+    while let Term::Sigma(field, rest) = chain {
+        field_types.push((**field).clone());
+        chain = rest;
+    }
+    (*chain == Term::const_(record_nil_id, vec![])).then_some(field_types)
+}
+
 /// Pair chain value for field values `[v1, v2, …, vn]`.
 /// Chain: `Pair(v1, Pair(v2, …Pair(vn, record_nil_val)…))`.
 fn build_pair_chain(field_vals: &[Term], record_nil_val_id: GlobalId) -> Term {
@@ -23602,7 +23615,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         EntropyRandomBytes => RowSummand::Entropy,
         FsReadFile | FsWriteFile | FsAppendFile | FsMetadata | FsOpenDirectory | FsReadDirectoryBatch
         | FsCreateDirectory | FsRemoveFile | FsRemoveDirectory | FsRename | FsChangeMode | FsReadLink
-        | FsOpenStandardStream | FsCreateSymbolicLink | FsCreateHardLink
+        | FsOpenStandardStream | FsCreateSymbolicLink | FsCreateHardLink | FsSetTimes
         | FsOpen | FsHandleMetadata | FsReadAt | FsWriteAt | FsSetLength | FsSync
         | ResourceRelease
         | BufferAllocate | BufferFreeze | MappingAllocate | MappingReadView

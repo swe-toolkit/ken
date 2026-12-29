@@ -19,6 +19,9 @@ struct FsEnv {
     append_file: ken_kernel::GlobalId,
     change_mode: ken_kernel::GlobalId,
     change_entry_mode: ken_kernel::GlobalId,
+    set_times: ken_kernel::GlobalId,
+    set_entry_times: ken_kernel::GlobalId,
+    file_time_now: ken_kernel::GlobalId,
     file_metadata: ken_kernel::GlobalId,
     read_link: ken_kernel::GlobalId,
     remove_file: ken_kernel::GlobalId,
@@ -44,6 +47,9 @@ fn fs_env() -> FsEnv {
         append_file: get("append_file"),
         change_mode: get("change_mode"),
         change_entry_mode: get("change_entry_mode"),
+        set_times: get("set_times"),
+        set_entry_times: get("set_entry_times"),
+        file_time_now: get("FileTime.Now"),
         file_metadata: get("file_metadata"),
         read_link: get("read_link"),
         remove_file: get("remove_file"),
@@ -66,6 +72,9 @@ enum DriverOp<'a> {
     Append(&'a [u8]),
     ChangeMode(i64),
     ChangeEntryMode(i64),
+    /// Both times to now.
+    SetTimes,
+    SetEntryTimes,
     Metadata,
     ReadLink,
     RemoveFile,
@@ -89,6 +98,8 @@ fn drive(
         DriverOp::Append(_) => env.append_file,
         DriverOp::ChangeMode(_) => env.change_mode,
         DriverOp::ChangeEntryMode(_) => env.change_entry_mode,
+        DriverOp::SetTimes => env.set_times,
+        DriverOp::SetEntryTimes => env.set_entry_times,
         DriverOp::Metadata => env.file_metadata,
         DriverOp::ReadLink => env.read_link,
         DriverOp::RemoveFile => env.remove_file,
@@ -144,6 +155,12 @@ fn drive(
         tree = ken_interp::apply(tree, bytes, &env.elab.env, &mut store);
     } else if let DriverOp::ChangeMode(mode) | DriverOp::ChangeEntryMode(mode) = op {
         tree = ken_interp::apply(tree, EvalVal::Int(mode), &env.elab.env, &mut store);
+    } else if let DriverOp::SetTimes | DriverOp::SetEntryTimes = op {
+        let now = ken_kernel::Term::constructor(env.file_time_now, vec![]);
+        for _ in 0..2 {
+            let now = ken_interp::eval(&[], &now, &env.elab.env, &mut store);
+            tree = ken_interp::apply(tree, now, &env.elab.env, &mut store);
+        }
     }
     ken_interp::run_io(
         tree,
@@ -880,6 +897,67 @@ fn a_mode_change_of_the_entry_refuses_a_link_in_the_model() {
         let change = DriverOp::ChangeEntryMode(0o600);
         assert_ok(&env, &drive(&env, &mut host, &cap, b"file", change));
         assert_eq!(host.fs_mode(b"dir/file"), Some(0o600), "{policy:?}");
+    }
+}
+
+/// Promise class: durable invariant (spec 38 §1.12).
+///
+/// MEASURED: on the in-memory host and under both policies, with the write right alone,
+/// what reaches the host when `set_times` and `set_entry_times` name a link, a file and
+/// the root, and the refusal of a grant with every other right. CLAIMED: this host takes
+/// a link as the real one does: it is put to the policy, or is itself the entry. THE GAP:
+/// a virtual entry has no times; the real hosts have their rows in `cat_rt_fs_set_times`.
+#[test]
+fn times_of_a_link_and_of_the_root_in_the_model() {
+    let env = fs_env();
+    for (policy, followed) in [
+        (SymlinkPolicy::NoFollow, None),
+        (SymlinkPolicy::FollowWithinScope, Some(&b"dir/file"[..])),
+    ] {
+        let mut host = CaptureHost::new(Vec::new());
+        host.insert_file(b"dir/file".to_vec(), b"old".to_vec());
+        host.insert_symlink(b"dir/link".to_vec(), b"file".to_vec());
+        let cap = host
+            .mint_scoped_fs_cap(AUTH_FULL, b"dir", RightSet::WRITE, policy)
+            .unwrap();
+        let mut reached = Vec::new();
+        for (path, op, changed) in [
+            (&b"link"[..], DriverOp::SetTimes, followed),
+            (b"link", DriverOp::SetEntryTimes, Some(&b"dir/link"[..])),
+            (b"file", DriverOp::SetTimes, Some(b"dir/file")),
+            (b"file", DriverOp::SetEntryTimes, Some(b"dir/file")),
+            (b".", DriverOp::SetTimes, Some(b"dir")),
+            (b".", DriverOp::SetEntryTimes, Some(b"dir")),
+        ] {
+            let answer = drive(&env, &mut host, &cap, path, op);
+            if let Some(changed) = changed {
+                assert_ok(&env, &answer);
+                reached.push(ken_interp::FsTrace::SetTimes {
+                    path: changed.to_vec(),
+                    accessed: ken_host::FileTimeV1::Now,
+                    modified: ken_host::FileTimeV1::Now,
+                });
+            } else {
+                assert_err(&env, &answer);
+            }
+            assert_eq!(host.fs_trace(), reached, "{policy:?}");
+        }
+        let rights = RightSet::from_bits(RightSet::ALL.bits() & !RightSet::WRITE.bits());
+        let cap = host
+            .mint_scoped_fs_cap(AUTH_FULL, b"dir", rights, policy)
+            .unwrap();
+        assert_err(
+            &env,
+            &drive(&env, &mut host, &cap, b"file", DriverOp::SetTimes),
+        );
+        assert!(matches!(
+            host.fs_denials().last(),
+            Some(CapabilityDenied::RightNotHeld {
+                op: FsOpKind::SetTimes,
+                ..
+            })
+        ));
+        assert_eq!(host.fs_trace(), reached, "{policy:?}");
     }
 }
 

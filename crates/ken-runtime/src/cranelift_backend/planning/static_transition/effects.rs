@@ -256,6 +256,9 @@ enum EffectSeatConstructorRole {
     CreateOrTruncate,
     CreateOrKeep,
     CreateNewPrivate,
+    FileTimeUnchanged,
+    FileTimeNow,
+    FileTimeAt,
     ResourceRead,
     ResourceMetadata,
     ResourceWriteCreate,
@@ -292,6 +295,9 @@ impl EffectSeatConstructorRole {
             Self::CreateOrTruncate => "::CreatePolicy::CreateOrTruncate",
             Self::CreateOrKeep => "::CreatePolicy::CreateOrKeep",
             Self::CreateNewPrivate => "::CreatePolicy::CreateNewPrivate",
+            Self::FileTimeUnchanged => "::FileTime::Unchanged",
+            Self::FileTimeNow => "::FileTime::Now",
+            Self::FileTimeAt => "::FileTime::At",
             Self::ResourceRead => "::ResourceOpenMode::ResourceRead",
             Self::ResourceMetadata => "::ResourceOpenMode::ResourceMetadata",
             Self::ResourceWriteCreate => "::ResourceOpenMode::ResourceWriteCreate",
@@ -518,7 +524,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 82] = [
+    [ken_host::HostOpV1; 83] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -574,6 +580,7 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::FsRename,
     ken_host::HostOpV1::FsCreateSymbolicLink,
     ken_host::HostOpV1::FsCreateHardLink,
+    ken_host::HostOpV1::FsSetTimes,
     ken_host::HostOpV1::FsChangeMode,
     ken_host::HostOpV1::FsOpen,
     ken_host::HostOpV1::FsOpenStandardStream,
@@ -640,6 +647,7 @@ fn host_effect_seat_contract(
                 | Op::FsRename
                 | Op::FsCreateSymbolicLink
                 | Op::FsCreateHardLink
+                | Op::FsSetTimes
                 | Op::FsChangeMode
                 | Op::FsOpen
                 | Op::ProcessPlanOpen
@@ -812,16 +820,17 @@ fn host_effect_seat_contract(
         | (Op::FsRename, 0)
         | (Op::FsCreateSymbolicLink, 1)
         | (Op::FsCreateHardLink, 0)
+        | (Op::FsSetTimes, 0)
         | (Op::FsChangeMode, 0)
         | (Op::FsOpen, 0) => Some(bytes),
         // The `recursive` flag. A carried `Bool` has no constructor identity.
         (Op::FsRemoveDirectory, 0) => Some(carried_bool),
         // The `entry` flag, a `Bool` as well.
-        (Op::FsChangeMode, 2) => Some(carried_bool),
+        (Op::FsChangeMode, 2) | (Op::FsSetTimes, 3) => Some(carried_bool),
         // The `private` flag, likewise.
         (Op::FsCreateDirectory, 1) => Some(carried_bool),
         (Op::FsRemoveDirectory, 1) => Some(bytes),
-        (Op::FsWriteFile, 1) | (Op::FsOpen, 1) => Some(tag),
+        (Op::FsWriteFile, 1) | (Op::FsOpen, 1) | (Op::FsSetTimes, 1 | 2) => Some(tag),
         // RT-EXACTINT-CARRIED-ENTROPY-COUNT: a bracket body reaches the mode
         // carried. The positioned reader preserves the existing range check.
         (Op::FsChangeMode, 1) => Some(carried_exact_int),
@@ -957,6 +966,7 @@ fn host_effect_seat_contract(
             | Op::FsChangeMode
             | Op::FsCreateSymbolicLink
             | Op::FsCreateHardLink
+            | Op::FsSetTimes
             | Op::FsOpen
             | Op::FsOpenStandardStream
             | Op::FsReadDirectoryBatch
@@ -1400,6 +1410,18 @@ impl<'src> StaticTransitionPlan<'src> {
                 (Role::CreateOrKeep, 2),
                 (Role::CreateNewPrivate, 3),
             ])?,
+            (Op::FsSetTimes, EffectSeatSlot::Argument(1 | 2)) => {
+                let mut paths = roots(&[(Role::FileTimeUnchanged, 0), (Role::FileTimeNow, 1)])?;
+                if let Some(identity) = identity(Role::FileTimeAt)? {
+                    // The reader of the seat checks the `Instant` in it.
+                    paths.push(Root {
+                        identity,
+                        field_count: 1,
+                        wire_tag: 2,
+                    });
+                }
+                paths
+            }
             (Op::FsOpen, EffectSeatSlot::Argument(1)) => {
                 let mut paths = roots(&[
                     (Role::ResourceRead, 0),
