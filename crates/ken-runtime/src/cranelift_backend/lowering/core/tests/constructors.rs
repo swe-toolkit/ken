@@ -33,17 +33,15 @@ use crate::cranelift_backend::artifact::native_isa_for_lowering_tests as native_
 use crate::cranelift_backend::artifact::native_platform_target_name_for_lowering_tests as native_platform_target_name;
 use crate::fnv1a_64;
 
-/// Promise class: normative compatibility vector for the N0002 capacity
-/// family. A value-flow producer at depths 0, 63, and 64 compiles; depths 65
-/// and 66 reach the bounded planner walk and refuse as capacity, not as a
-/// compiler-defect invariant. No text of the refusal is part of the oracle.
-/// The whole compile at depths 64/65 overflows a stated 4 MiB test thread but
-/// passes at 8 MiB; 16 MiB provisions at least twice that measured passing
-/// threshold, independently of the ambient RUST_MIN_STACK/test-harness stack.
+/// Promise class: durable invariant. The number of `Let`s in front of a value is
+/// no limit: a value behind 0, 64, 65 and 66 of them compiles whole.
+/// The compile at depth 64 or 65 overflows a stated 4 MiB test thread but passes at
+/// 8 MiB; 16 MiB provisions twice that measured passing threshold, independently of
+/// the ambient RUST_MIN_STACK/test-harness stack.
 #[test]
-fn value_flow_producer_first_excess_is_capacity() {
+fn a_value_behind_many_lets_compiles() {
     std::thread::Builder::new()
-        .name("ncause-depth".to_string())
+        .name("many-lets".to_string())
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
             let nested_lets = |depth| {
@@ -57,7 +55,7 @@ fn value_flow_producer_first_excess_is_capacity() {
             let compile = |depth| {
                 compile_expr_into_module(
                     new_jit_module().expect("JIT module constructs"),
-                    "ncause_bounded_producer_let",
+                    "value_behind_many_lets",
                     Linkage::Local,
                     &nested_lets(depth),
                     &NativeSeedEnvironment::empty(
@@ -71,24 +69,10 @@ fn value_flow_producer_first_excess_is_capacity() {
                     None,
                 )
             };
-            for depth in [0, 63, 64] {
+            for depth in [0, 64, 65, 66] {
                 compile(depth).unwrap_or_else(|error| {
-                    panic!("value-flow depth {depth} must fit the planner bound: {error:?}")
+                    panic!("a value behind {depth} lets is refused: {error:?}")
                 });
-            }
-            for depth in [65, 66] {
-                let error = match compile(depth) {
-                    Err(error) => error,
-                    Ok(_) => panic!("value-flow depth {depth} must refuse before emission"),
-                };
-                assert_eq!(error.code().as_str(), "N0002", "depth {depth}: {error:?}");
-                assert!(matches!(
-                    error,
-                    CraneliftBackendError::Unsupported(UnsupportedLowering {
-                        cause: LoweringCause::Capacity,
-                        ..
-                    })
-                ));
             }
         })
         .expect("start stated-stack test thread")
