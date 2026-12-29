@@ -97,7 +97,8 @@ fn a_failing_database_is_reported_as_stated() {
 /// ID-OF-USERS-THAT-SHARE-A-NUMBER AC-1. Promise class: normative compatibility vector.
 /// MEASURED: what the stated `getgrouplist` gives for a user with the own group, with another
 /// one that the user is in and with one that the user is not in, for an unknown name, and
-/// with too little room. The answers are those of glibc 2.41 with the same users and groups
+/// with too little room, just enough, and more; and that nothing is written past the room or
+/// past the last group. The answers are those of glibc 2.41 with the same users and groups
 /// in its files. CLAIMED: so GNU, when it was recorded here, got the groups that it gets on
 /// a system. THE GAP: another C library, and accounts that do not come from files.
 #[test]
@@ -119,8 +120,9 @@ fn the_stated_groups_are_those_of_the_c_library() {
     ];
     for (user, group, expected) in calls {
         let name = CString::new(user).unwrap();
-        for room in 0..=expected.len() {
-            let mut list = vec![4242; expected.len()];
+        for room in 0..=expected.len() + 1 {
+            // One slot more than the call is told of, to see a write past the room.
+            let mut list = vec![4242; room + 1];
             let mut count = room as libc::c_int;
             // SAFETY: the name ends in a zero byte, and `list` has room for `count` numbers.
             let returned =
@@ -128,7 +130,12 @@ fn the_stated_groups_are_those_of_the_c_library() {
             let whole = expected.len() as libc::c_int;
             let answer = if room < expected.len() { -1 } else { whole };
             assert_eq!((returned, count), (answer, whole), "{user} {group}: {room}");
-            assert_eq!(list[..room], expected[..room], "{user} {group}: {room}");
+            let (given, rest) = list.split_at(room.min(expected.len()));
+            assert_eq!(given, &expected[..given.len()], "{user} {group}: {room}");
+            assert!(
+                rest.iter().all(|slot| *slot == 4242),
+                "{user} {group}: {room}: {rest:?}"
+            );
         }
     }
 }
