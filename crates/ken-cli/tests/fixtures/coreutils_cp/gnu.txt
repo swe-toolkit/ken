@@ -733,10 +733,10 @@ made file e/b bbbbb 755 91.000000002 200.000000000
 made same e/lb e/b
 $ -aH ld d e
 made dir e/d 700 now/97.000000008 140.000000000
-made link e/d/dang none now/1798530159.979084370 60.000000000
+made link e/d/dang none now/60.000000000 60.000000000
 made file e/d/hx xx 600 101.000000011 110.000000000
-made link e/d/ls s now/1798530159.979074265 60.000000000
-made link e/d/lx x now/1798530159.979063607 60.000000000
+made link e/d/ls s now/60.000000000 60.000000000
+made link e/d/lx x now/60.000000000 60.000000000
 made dir e/d/s 755 now/99.000000010 140.000000000
 made file e/d/s/y yy 644 now/102.000000012 120.000000000
 made same e/d/x e/d/hx
@@ -2929,7 +2929,7 @@ $ -a la d2/la e
 given dir d2 755 60.000000000 60.000000000
 given same d2/la b
 ! cp: will not copy 'd2/la' through just-created symlink 'e/la'
-made link e/la a now/1798530160.159516985 60.000000000
+made link e/la a now/60.000000000 60.000000000
 exit 1
 $ -a b d2/c e
 given dir d2 755 60.000000000 60.000000000
