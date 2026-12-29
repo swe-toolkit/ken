@@ -111,6 +111,8 @@ export StatusOk, StatusBadRequest, StatusNotFound, StatusConflict,
 pub fn status_code (s : ReplyStatus) : Nat
 pub fn refusal_status (why : Refusal) : ReplyStatus
 pub fn reply_fields_ok (fs : List Field) : Prop
+pub const json_fields : List Field
+pub theorem json_fields_ok : reply_fields_ok json_fields
 pub fn status_reply
       (s : ReplyStatus) (fs : List Field) (ok : reply_fields_ok fs)
       (body : List Octet) : List Octet
@@ -305,6 +307,8 @@ new runtime validation or a restriction on supplied `content-length`
 fields. A caller may prove one closed field list with `(Proved, Proved)`
 and reuse that proof for every status and body. The package supplies
 the status and empty-reason proofs; it does not export those helpers.
+`json_fields` is the one field `Content-Type: application/json`, and
+`json_fields_ok` is its proof.
 
 #### Status-reply completion law
 

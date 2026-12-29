@@ -1481,52 +1481,42 @@ mod branched_scrutinee_unit_body_observer_tests {
     }
 }
 
-pub(in crate::cranelift_backend) fn agreeing_recursive_body_unit<Unit>(
-    declared_units: impl IntoIterator<Item = Unit>,
-) -> Result<Option<Unit>, CraneliftBackendError>
-where
-    Unit: Copy + Eq + std::fmt::Debug,
-{
-    let mut declared_units = declared_units.into_iter();
-    let Some(expected) = declared_units.next() else {
-        return Ok(None);
-    };
-    for unit in declared_units {
-        if expected != unit {
-            return Err(unsupported(LoweringCause::PlannerInvariant,
-                "ComputationalMatch",
-                format!(
-                    "plain Match branches declare different recursive body units: \
-                     {expected:?} versus {unit:?}"
-                ),
-            ));
+/// What the arms of a source declare as the next step at one recursive position.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::cranelift_backend) enum DeclaredBodies<Unit> {
+    /// No arm builds the constructor, or one arm's body cannot be named here.
+    None,
+    One(Unit),
+    /// Arms go on with different bodies. The issued slot tells them apart.
+    Several(Vec<Unit>),
+}
+
+/// The distinct bodies among `units`, in the order of the arms.
+pub(in crate::cranelift_backend) fn declared_bodies<Unit: Eq>(
+    units: impl IntoIterator<Item = Unit>,
+) -> DeclaredBodies<Unit> {
+    let mut distinct = Vec::new();
+    for unit in units {
+        if !distinct.contains(&unit) {
+            distinct.push(unit);
         }
     }
-    Ok(Some(expected))
+    match distinct.len() {
+        0 => DeclaredBodies::None,
+        1 => DeclaredBodies::One(distinct.remove(0)),
+        _ => DeclaredBodies::Several(distinct),
+    }
 }
 
 #[cfg(test)]
 mod branched_scrutinee_unit_body_port_tests {
-    use super::agreeing_recursive_body_unit;
-    use crate::cranelift_backend::surface::{CraneliftBackendError, UnsupportedLowering};
+    use super::{declared_bodies, DeclaredBodies};
 
     #[test]
-    fn plain_match_declared_body_units_refuse_disagreement_and_the_mutation_discriminates() {
-        let matching = agreeing_recursive_body_unit([41_u8, 41]);
-        assert_eq!(matching.expect("matching arms must agree"), Some(41));
-
-        let disagreement = agreeing_recursive_body_unit([41_u8, 42])
-            .expect_err("mutating one reachable arm unit must refuse");
-        match disagreement {
-            CraneliftBackendError::Unsupported(UnsupportedLowering { construct, reason, .. }) => {
-                assert_eq!(construct, "ComputationalMatch");
-                assert_eq!(
-                    reason,
-                    "plain Match branches declare different recursive body units: 41 versus 42"
-                );
-            }
-            other => panic!("expected the plain-Match disagreement refusal, got {other:?}"),
-        }
+    fn plain_match_declared_bodies_are_none_one_or_several() {
+        assert_eq!(declared_bodies([41_u8; 0]), DeclaredBodies::None);
+        assert_eq!(declared_bodies([41_u8, 41]), DeclaredBodies::One(41));
+        assert_eq!(declared_bodies([41_u8, 42, 41]), DeclaredBodies::Several(vec![41, 42]));
     }
 }
 
@@ -17020,12 +17010,15 @@ impl<'a> Lowering<'a> {
             ));
         };
         let scrutinee = self.child_occurrence(eliminator_origin_at, 0, scrutinee)?;
-        let selected = self.resolve_recursive_unit_body(
+        let several = match self.resolve_recursive_unit_body(
             scrutinee.parent(), position, selected_constructor,
-        )?;
-        if let Some(body) = selected {
-            return Ok(Some(RecursiveUnitBodySelection::Exact(body)));
-        }
+        )? {
+            DeclaredBodies::One(body) => {
+                return Ok(Some(RecursiveUnitBodySelection::Exact(body)));
+            }
+            DeclaredBodies::None => None,
+            DeclaredBodies::Several(bodies) => Some(bodies),
+        };
         // A carried scrutinee is not a literal source Construct, so the
         // source-only fast path cannot name its lexical body. A planner-issued
         // slot declares R for every member of its exact flow, including any
@@ -17045,6 +17038,26 @@ impl<'a> Lowering<'a> {
         if let Some(slot) = slot {
             if slot.flow != candidates {
                 return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "the gate's candidate flow changed after slot issuance"));
+            }
+        }
+        // Arms that go on with different bodies are told apart by the label that
+        // the slot gives each of them, so the slot must hold every one. No program
+        // is known to be refused here: a choice whose arms declare bodies follows a
+        // stored step, each arm captures at least that step's answer, and a slot is
+        // issued for every step that captures.
+        if let Some(bodies) = several {
+            let held = match slot {
+                Some(slot) => self.static_transition_plan.continuation_units()?.into_iter()
+                    .filter(|unit| slot.flow.contains(&unit.id()))
+                    .map(|unit| unit.worker_body_origin())
+                    .collect(),
+                None => Vec::new(),
+            };
+            if bodies.iter().any(|body| !held.contains(body)) {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "ComputationalMatch",
+                    format!("plain Match branches declare different recursive body units: {bodies:?}"),
+                ));
             }
         }
         // A residual may replace the Active descent only when the source
@@ -17117,6 +17130,12 @@ impl<'a> Lowering<'a> {
     /// satisfiable at all; before that, every capture-bearing closure was
     /// word-only and the predicate below was false for the whole population.
     ///
+    /// It only decides whether the body gets a name early. The two numbers that it
+    /// compares count different runs: the closure's captures, and the inputs handed
+    /// on to the generated context. They can be equal by coincidence, and that gives
+    /// no wrong value: the call takes the two as separate runs and refuses if either
+    /// has the wrong length (`gather_cannot_serve` in `calls.rs`).
+    ///
     /// ⛔ **STRICTLY-JUSTIFIED, FAIL-CLOSED, AND NEVER A RELAXATION.** A capture
     /// set is admitted only when the generated context owning this body declares
     /// a claim for EVERY capture and every one of those claims is resolvable —
@@ -17151,10 +17170,7 @@ impl<'a> Lowering<'a> {
         }
         let claims = context.captures()?;
         if claims.len() != captures {
-            // ⛔ Cardinality is part of the predicate, not a detail. A plan that
-            // covers only some captures cannot supply the rest, and admitting on
-            // a partial plan is exactly the unsound accept this gate exists to
-            // prevent.
+            // Without a name the body is reached through its issued slot.
             return Ok(false);
         }
         // The same planner-issued field schema governs the construction,
@@ -17173,18 +17189,16 @@ impl<'a> Lowering<'a> {
         source_origin_at: SourceParent,
         position: usize,
         selected_constructor: &RuntimeSymbol,
-    ) -> Result<Option<StaticOriginId>, CraneliftBackendError> {
+    ) -> Result<DeclaredBodies<StaticOriginId>, CraneliftBackendError> {
         let source_origin = source_origin_at.static_origin;
         let source = self.retained_body_occurrence(source_origin)?;
         let RuntimeExpr::Construct { constructor, args } = source.expr else {
             // A `Let` ends the search. `pending_source_leaves` in the planner
-            // ends there too, and the two must agree on which arms they read:
-            // arms that declare different units are refused below unless the
-            // planner has prepared them.
+            // ends there too, and the two must agree on which arms they read.
             if let RuntimeExpr::Match { cases, .. } = source.expr {
                 #[cfg(any(test, feature = "px8-ds-test-support"))]
                 if BRANCHED_SCRUTINEE_UNIT_BODY_SKIP_MATCH_BRANCH_ENTRY.with(std::cell::Cell::get) {
-                    return Ok(None);
+                    return Ok(DeclaredBodies::None);
                 }
                 #[cfg(any(test, feature = "px8-ds-test-support"))]
                 record_branched_scrutinee_unit_body_match_branch_entered();
@@ -17211,34 +17225,34 @@ impl<'a> Lowering<'a> {
                         // does construct the selected constructor must carry the
                         // position (`RT-RECURSIVE-POSITION-ARM-ARITY`'s rule).
                         if recursive_position_construct_argument(args, position, true)?.is_none() {
-                            return Ok(None);
+                            return Ok(DeclaredBodies::None);
                         }
                     }
-                    let Some(unit) = self.resolve_recursive_unit_body(
+                    match self.resolve_recursive_unit_body(
                         body.parent(),
                         position,
                         selected_constructor,
-                    )?
-                    else {
-                        return Ok(None);
-                    };
-                    declared_units.push(unit);
+                    )? {
+                        DeclaredBodies::None => return Ok(DeclaredBodies::None),
+                        DeclaredBodies::One(unit) => declared_units.push(unit),
+                        DeclaredBodies::Several(units) => declared_units.extend(units),
+                    }
                 }
-                return agreeing_recursive_body_unit(declared_units);
+                return Ok(declared_bodies(declared_units));
             }
             #[cfg(any(test, feature = "px8-ds-test-support"))]
             record_branched_scrutinee_unit_body_route1(source_origin, source.expr);
-            return Ok(None);
+            return Ok(DeclaredBodies::None);
         };
         // `D1` for a direct source. A literal Construct of another constructor
         // cannot produce the child the selected case eliminates, so that case
         // has no unit here: the Match arm's answer for an empty bucket, never a
         // projection of the other constructor's argument.
         if constructor != selected_constructor {
-            return Ok(None);
+            return Ok(DeclaredBodies::None);
         }
         let Some(argument) = recursive_position_construct_argument(args, position, false)? else {
-            return Ok(None);
+            return Ok(DeclaredBodies::None);
         };
         let argument = self.child_occurrence(source_origin_at, position, argument)?;
         match argument.expr {
@@ -17248,7 +17262,7 @@ impl<'a> Lowering<'a> {
             // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
             // closure body is its own declared unit, named by origin only and never
             // derived as an occurrence of this body.
-            RuntimeExpr::LexicalClosure { captures, .. } if captures.is_empty() => Ok(Some(
+            RuntimeExpr::LexicalClosure { captures, .. } if captures.is_empty() => Ok(DeclaredBodies::One(
                 self.static_transition_plan.child_static_origin(argument.static_origin, 0)?,
             )),
             // ⭐⭐ `RT-CAPTURE-PROJECTION-GROW` `D3` — captures all
@@ -17266,9 +17280,9 @@ impl<'a> Lowering<'a> {
                     )?
                 } =>
             {
-                Ok(Some(self.static_transition_plan.child_static_origin(argument.static_origin, 0)?))
+                Ok(DeclaredBodies::One(self.static_transition_plan.child_static_origin(argument.static_origin, 0)?))
             }
-            RuntimeExpr::Closure { .. } => Ok(Some(
+            RuntimeExpr::Closure { .. } => Ok(DeclaredBodies::One(
                 // CAPACITY step 7f, B1 (Architect `evt_3vt29wag8pf85`): the
                 // closure body is its own declared unit, named by origin only and never
                 // derived as an occurrence of this body.
@@ -17295,7 +17309,7 @@ impl<'a> Lowering<'a> {
             | RuntimeExpr::CheckedSubcontinuationFrame { .. }
             | RuntimeExpr::CheckedRecursiveInvocation { .. }
             | RuntimeExpr::CheckedComputationalIHSlots { .. }
-            | RuntimeExpr::CheckedComputationalIHInvocation { .. } => Ok(None),
+            | RuntimeExpr::CheckedComputationalIHInvocation { .. } => Ok(DeclaredBodies::None),
         }
     }
 

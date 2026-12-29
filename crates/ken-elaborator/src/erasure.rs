@@ -3832,8 +3832,9 @@ impl NativeLoweringPlanCollector {
     /// True iff lowering the host computation `term` in direct style reaches
     /// a registered Finalizer: the static Effect route refuses one. Follows
     /// the places that lowering goes on to: a `let`'s body, a `Vis`'s
-    /// continuation and a match's arms. A match's own scrutinee is not such a
-    /// place; it chooses its route itself.
+    /// continuation and a match's arms. A match's own scrutinee chooses its
+    /// route itself and is not followed, except in a left-nested bind, which
+    /// lowers it in direct style.
     fn ends_in_a_release(
         &self,
         owner: &StableSymbol,
@@ -3844,10 +3845,13 @@ impl NativeLoweringPlanCollector {
             CheckedCoreBodyTerm::Lambda { body, .. } | CheckedCoreBodyTerm::Let { body, .. } => {
                 self.ends_in_a_release(owner, body, spine)
             }
-            CheckedCoreBodyTerm::Match(view) => view
-                .branches
-                .iter()
-                .any(|branch| self.ends_in_a_release(owner, &branch.method, spine)),
+            CheckedCoreBodyTerm::Match(view) => {
+                view.branches
+                    .iter()
+                    .any(|branch| self.ends_in_a_release(owner, &branch.method, spine))
+                    || direct_left_nested_bind_ret(view, owner, spine, self).is_some()
+                        && self.ends_in_a_release(owner, &view.scrutinee, spine)
+            }
             _ => {
                 let Some((constructor, args)) = constructor_application_spine(term) else {
                     return false;
@@ -7017,6 +7021,23 @@ fn left_nested_bind_ret_branch(
     ret
 }
 
+/// The Ret branch of a bind whose scrutinee is itself a bind and is lowered in
+/// direct style, inside its region. `lower_checked_host_match` takes this route,
+/// and `ends_in_a_release` follows it.
+fn direct_left_nested_bind_ret(
+    view: &checked_core::CheckedCoreMatchView,
+    owner: &StableSymbol,
+    spine: &CheckedHostSpineV1,
+    plans: &NativeLoweringPlanCollector,
+) -> Option<usize> {
+    let CheckedCoreBodyTerm::Match(inner) = &*view.scrutinee else { return None };
+    if inner.family_symbol != view.family_symbol {
+        return None;
+    }
+    left_nested_bind_ret_branch(view, spine)
+        .filter(|_| !plans.splits_region(owner, &view.scrutinee))
+}
+
 fn lower_checked_host_computation(
     term: &CheckedCoreBodyTerm,
     declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
@@ -7928,14 +7949,7 @@ fn lower_checked_host_match(
     // outside its acquire. A whole region in the scrutinee reroutes; its
     // Acquire then takes the static acquire route.
     let left_nested_ret = match native_plans.as_deref() {
-        Some(plans)
-            if computational
-                && matches!(&*view.scrutinee,
-                    CheckedCoreBodyTerm::Match(inner) if inner.family_symbol == view.family_symbol) =>
-        {
-            left_nested_bind_ret_branch(view, spine)
-                .filter(|_| !plans.splits_region(&owner, &view.scrutinee))
-        }
+        Some(plans) if computational => direct_left_nested_bind_ret(view, &owner, spine, plans),
         _ => None,
     };
     // A scrutinee that splits a region stays on the data route, which cannot

@@ -32,7 +32,7 @@ import Protocol.Http1.Message
    read_body_over_allowance, render_response_content_length,
    ReplyStatus, StatusOk, StatusBadRequest, StatusNotFound, StatusConflict,
    StatusContentTooLarge, StatusHeaderFieldsTooLarge, StatusInternalError,
-   status_code, refusal_status, reply_fields_ok, status_reply)
+   status_code, refusal_status, reply_fields_ok, status_reply, json_fields, json_fields_ok)
 import Protocol.Encoding.Varint (Octet, MkOctet)
 import Data.Numeric.Nat.Arithmetic (add)
 import Data.Numeric.Nat.Order (lt_nat)
@@ -221,7 +221,10 @@ fn same_ground(nat: &CheckedNatIds, lhs: &EvalVal, rhs: &EvalVal) -> bool {
     if let (Some((a, xs)), Some((b, ys))) = (ctor_view(lhs, Some(nat)), ctor_view(rhs, Some(nat))) {
         return a == b
             && xs.len() == ys.len()
-            && xs.iter().zip(ys.iter()).all(|(x, y)| same_ground(nat, x, y));
+            && xs
+                .iter()
+                .zip(ys.iter())
+                .all(|(x, y)| same_ground(nat, x, y));
     }
     match (lhs, rhs) {
         (EvalVal::IndFormerVal { id: a }, EvalVal::IndFormerVal { id: b }) => a == b,
@@ -492,7 +495,8 @@ fn response_length_depends_on_the_serialized_body_octet_count() {
 /// sets spec 75 states, so a roster edit must update these rows.
 /// MEASURED: each roster status and each refusal, with no fields and no
 /// body, renders exactly `HTTP/1.1 <code> \r\nContent-Length: 0\r\n\r\n`;
-/// the spec's two-field example renders exactly; `(Proved, Proved)` is
+/// the spec's two-field example and a reply with `json_fields` render
+/// exactly; `(Proved, Proved)` is
 /// refused as field evidence for the transfer-coding, bad-name and
 /// leading-space variants of that same field list. `client_status_reply`
 /// (in COMPLETION_CLIENTS) checks the defining equation for open terms.
@@ -558,6 +562,18 @@ fn status_replies_follow_the_roster_and_refusal_tables() {
                 wire(b"{}")
             ),
             &wire(b"HTTP/1.1 200 \r\nX-Tag: v\r\nContent-Length: 2\r\n\r\n{}"),
+        );
+        row(
+            env,
+            "json_reply",
+            "List Octet",
+            &format!(
+                "status_reply StatusOk json_fields json_fields_ok {}",
+                wire(b"{}")
+            ),
+            &wire(
+                b"HTTP/1.1 200 \r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+            ),
         );
         for (name, first, second) in [
             (

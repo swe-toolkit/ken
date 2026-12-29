@@ -551,6 +551,9 @@ claim with no conformance case is a claim no one can rely on
   named `§7` deferrals (`delete`, balance, the proof-relevant permutation law).
   **Red-until-built** — the build's acceptance target; companion supersession
   reconcile in `surface/collections/seed-collections.md`.
+- `stdlib/collections/seed-ordered-table.md` — `Data.Collections.OrderedTable`
+  `update` feeds `Some` for a present key and `None` for an absent key; both
+  paths instantiate `updated_is_inserted` and pin ordered `to_list` results.
 - `stdlib/time-and-events/seed-trace-merge-singletons-sort.md` — AC-2's
   equal-time, different-payload singleton tie: first-event-first values and
   both public equations accept; the fresh-prefix swapped insertion equation

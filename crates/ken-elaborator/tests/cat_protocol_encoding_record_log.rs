@@ -593,3 +593,115 @@ fn seed_record_log_short_checksum_body_stops() {
     let elapsed = recover_row(&mut env, "short checksum body", &log, &[], 0);
     eprintln!("row record-log-short-checksum-body-stops: {elapsed:?} (interpreter)");
 }
+
+/// The two sizes of the cost row, in tens of records of five octets.
+const COST_RECORDS: (usize, usize) = (12, 48);
+
+/// Rounds of the cost row: at least the first number, and more only while the
+/// ratio is too high, up to the second.
+const COST_ROUNDS: (usize, usize) = (3, 5);
+
+/// The limit on the ratio of the two times.
+const COST_RATIO: f64 = 6.0;
+
+/// The processor time that this thread has used. Time in which another process
+/// has the processor does not count, as it would on a wall clock.
+fn thread_time() -> Duration {
+    #[repr(C)]
+    struct Timespec {
+        seconds: i64,
+        nanoseconds: std::ffi::c_long,
+    }
+    extern "C" {
+        fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
+    }
+    /// The number of this clock on Linux.
+    const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
+    let mut time = Timespec {
+        seconds: 0,
+        nanoseconds: 0,
+    };
+    // SAFETY: `time` is writable and has the layout of the C library's `timespec`
+    // on a 64-bit Linux.
+    let status = unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut time) };
+    assert_eq!(status, 0, "the clock of this thread can be read");
+    Duration::new(
+        u64::try_from(time.seconds).expect("a thread's time is not negative"),
+        u32::try_from(time.nanoseconds).expect("a part of a second fits"),
+    )
+}
+
+/// The time to recover a log of `tens` times ten empty payloads, from a fresh store.
+/// The offset that recovery answers is checked after the clock stops.
+fn recovery_time(env: &mut ElabEnv, tens: usize) -> Duration {
+    let (tens, ten, octets) = (nat(tens), nat(10), 5 * 10 * tens as u64);
+    let source = format!("(offset (recover (repeated (mul {tens} {ten}) (Nil Octet))) : Nat)");
+    let (observed, _) = env
+        .elaborate_expr("cost", &source)
+        .expect("the row elaborates");
+    let globals = &env.env;
+    let prelude = &env.prelude_env;
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("recovery cost".to_owned())
+            .stack_size(EVAL_STACK_BYTES)
+            .spawn_scoped(scope, move || {
+                let mut store = EvalStore::for_prelude(prelude);
+                let start = thread_time();
+                let offset = eval(&[], &observed, globals, &mut store);
+                let elapsed = thread_time() - start;
+                let expected = store.checked_nat_ids().unwrap().value(octets);
+                assert_eq!(format!("{offset:?}"), format!("{expected:?}"));
+                elapsed
+            })
+            .expect("start interpreter evaluation")
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// APP-KV-SERVICE-STARTS-FROM-A-LONG-LOG AC-1. Promise class: durable invariant:
+/// any recovery whose work for one record does not grow with the log keeps it
+/// green.
+///
+/// MEASURED: recovery of 120 and of 480 empty records gives the offsets 600 and
+/// 2,400, and the fastest run of the second takes less than six times the
+/// processor time of the fastest of the first. The two run in turn, three rounds
+/// at least and five at most. CLAIMED: recovery takes time in proportion to the
+/// log: the ratio is 3.8. With an offset that is added so that each record walks
+/// the whole rest of the log (`add size valid` in `accept`) it is 8.6.
+/// THE GAP: a ratio of processor times at one pair of sizes, not a count of steps.
+/// Many short records and not few long ones, because a walk over the offset costs
+/// records times octets.
+#[test]
+fn the_cost_of_recovery_grows_with_the_log() {
+    let mut env = package();
+    env.elaborate_file(&format!(
+        "import Data.Numeric.Nat.Arithmetic (mul)\n\
+         fn repeated (n : Nat) (log : List Octet) : List Octet =\n\
+           match n {{ Zero ↦ log; Suc m ↦ repeated m (list_append Octet {} log) }}\n\
+         fn offset (found : Recovery) : Nat = match found {{ Recovered _ valid ↦ valid }}",
+        wire(R1)
+    ))
+    .expect("the helpers elaborate");
+    let (few, many) = COST_RECORDS;
+    let (least, most) = COST_ROUNDS;
+    let (mut fastest_few, mut fastest_many) = (Duration::MAX, Duration::MAX);
+    let mut ratio = f64::MAX;
+    for round in 1..=most {
+        fastest_few = fastest_few.min(recovery_time(&mut env, few));
+        fastest_many = fastest_many.min(recovery_time(&mut env, many));
+        ratio = fastest_many.as_secs_f64() / fastest_few.as_secs_f64();
+        eprintln!(
+            "recovery cost: round {round}, {few}0 records {fastest_few:?}, {many}0 records \
+             {fastest_many:?}, ratio {ratio:.2}"
+        );
+        if round >= least && ratio < COST_RATIO {
+            break;
+        }
+    }
+    assert!(
+        ratio < COST_RATIO,
+        "four times the records took {ratio:.2} times as long"
+    );
+}

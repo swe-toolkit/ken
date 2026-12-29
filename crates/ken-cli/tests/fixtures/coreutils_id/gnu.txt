@@ -381,9 +381,6 @@ exit 0
 $ id -G cyd
 out 4999\n
 exit 0
-$ id toor
-out uid=0(root) gid=27(sudo) groups=27(sudo),998(docker)\n
-exit 0
 $ id -u toor
 out 0\n
 exit 0
@@ -393,11 +390,8 @@ exit 0
 $ id -g toor
 out 27\n
 exit 0
-$ id -G toor
-out 27 998\n
-exit 0
 $ id twice
-out uid=3005(twice) gid=100(users) groups=100(users),998(docker),100(users),998(docker),998(docker),27(sudo),27(sudo)\n
+out uid=3005(twice) gid=100(users) groups=100(users),998(docker),998(docker),998(docker),27(sudo),27(sudo)\n
 exit 0
 $ id -G twice
 out 100 998 998 998 27 27\n

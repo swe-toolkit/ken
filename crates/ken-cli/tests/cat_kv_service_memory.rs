@@ -939,16 +939,11 @@ proc main
 #[test]
 fn a_replay_of_ascending_keys_keeps_the_store_shallow() {
     let source = fs::read_to_string(example()).unwrap();
-    // Everything before the first `proc`, without the proof about the fields of a
-    // reply and the functions that build one: that proof alone takes almost half
-    // of the time that the service takes to load.
+    // Everything before the first `proc`.
     let (pure, _) = source
         .split_once("\nproc ")
         .expect("the service has a `proc`");
     let (capabilities, rest) = pure.split_once('\n').unwrap();
-    let items = rest.split("\n\n");
-    let kept = items.filter(|item| !item.contains("json_fields_ok") && !item.contains("reply ("));
-    let rest = kept.collect::<Vec<_>>().join("\n\n");
     // `ken run` finds the catalog from the program's own ancestors.
     let work = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let program = work.path().join("ascending.ken");

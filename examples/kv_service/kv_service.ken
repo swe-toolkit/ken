@@ -45,10 +45,10 @@ import Core.Logic.Transport (cong, trans)
 
 import Data.Collections.Derived (list_append)
 
-import Data.Collections.List (length)
+import Data.Collections.List (length, list_concat, reverse_onto)
 
 import Data.Collections.OrderedTable
-  (OrderedTable, empty as empty_table, insert, lookup as table_lookup)
+  (OrderedTable, empty as empty_table, lookup as table_lookup, update)
 
 import Data.Filesystem.Metadata (metadata_size)
 
@@ -91,9 +91,7 @@ import Protocol.Encoding.Varint
   (Octet, Ord_instance_Octet, from_host, octet_eq, octet_value, to_host)
 
 import Protocol.Http1.Message
-  (Field,
-    MkField,
-    Request,
+  (Request,
     MkRequest,
     Refusal,
     MkAllowance,
@@ -105,7 +103,8 @@ import Protocol.Http1.Message
     StatusConflict,
     StatusInternalError,
     refusal_status,
-    reply_fields_ok,
+    json_fields,
+    json_fields_ok,
     status_reply)
 
 import Protocol.Http1.Route (Route, MkRoute, Matched, NotAllowed, NoRoute, lookup)
@@ -124,12 +123,6 @@ const replace_key : Wire = visible_text "replace" Proved
 const value_key : Wire = visible_text "value" Proved
 
 const version_key : Wire = visible_text "version" Proved
-
-const content_type : Wire = visible_text "Content-Type" Proved
-
-const json_media_type : Wire = visible_text "application/json" Proved
-
-const json_fields : List Field = Cons Field (MkField content_type json_media_type) (Nil Field)
 
 const n1 : Nat = Suc Zero
 
@@ -156,9 +149,6 @@ const n512 : Nat = add n256 n256
 const body_allowance : Nat = add n512 n512
 
 const allowance : Allowance = MkAllowance head_allowance body_allowance
-
--- One proof for the fixed field list serves every status and body.
-theorem json_fields_ok : reply_fields_ok json_fields = (Proved, Proved)
 
 fn reply (status : ReplyStatus) (body : Wire) : Wire =
   status_reply status json_fields json_fields_ok body
@@ -256,9 +246,6 @@ const no_entries : Store = empty_table Wire Entry key_order
 fn find_key (key : Wire) (entries : Store) : Option Entry =
   table_lookup Wire Entry key_order key entries
 
-fn set_key (key : Wire) (updated : Entry) (entries : Store) : Store =
-  insert Wire Entry key_order key updated entries
-
 -- Every response body is an object with an optional `version` and then an
 -- optional `value`. The encoder writes the present members in that order
 -- and omits an absent one, so a refusal's body is `{}`.
@@ -283,14 +270,19 @@ fn get_key (key : Wire) (entries : Store) : Answer =
       Respond StatusOk (response_body (Present (natural_value version)) (Present value))
   }
 
-fn current_version (key : Wire) (entries : Store) : Nat =
-  match find_key key entries {
+fn current_version (key : Wire) (entries : Store) : Nat = version_of (find_key key entries)
+
+fn version_of (found : Option Entry) : Nat =
+  match found {
     None ↦ Zero;
     Some (MkEntry version _) ↦ version
   }
 
 fn apply_write (key : Wire) (value : JsonText) (entries : Store) : Store =
-  set_key key (MkEntry (Suc (current_version key entries)) value) entries
+  update Wire Entry key_order key (next_entry value) entries
+
+fn next_entry (value : JsonText) (was : Option Entry) : Entry =
+  MkEntry (Suc (version_of was)) value
 
 fn put_key (key : Wire) (wire : Wire) (entries : Store) : Answer =
   match read_put wire {
@@ -566,23 +558,26 @@ const log_capacity : Int = 2048
 const ReadLog : Type = ResourceBodyResult Unit Wire
 
 proc log_chunk
-      (buffer : BufferHandle) (offset : Int) (log : Wire) (span : BufferSpan)
-    : HostIO AFull (Result Unit Wire)
+      (buffer : BufferHandle) (offset : Int) (later_first : List Wire) (span : BufferSpan)
+    : HostIO AFull (Result Unit (List Wire))
     visits [FS] =
   host_bind
     AFull
     (Result ResourceError Bytes)
-    (Result Unit Wire)
+    (Result Unit (List Wire))
     (freeze AFull buffer span)
     (λfrozen.
       match frozen {
-        Err _ ↦ host_pure AFull (Result Unit Wire) (Err Unit Wire MkUnit);
+        Err _ ↦ host_pure AFull (Result Unit (List Wire)) (Err Unit (List Wire) MkUnit);
         Ok bytes ↦
           host_pure
             AFull
-            (Result Unit Wire)
-            (Ok Unit Wire (list_append Octet log (from_host (bytes_to_list bytes))))
+            (Result Unit (List Wire))
+            (Ok Unit (List Wire) (Cons Wire (from_host (bytes_to_list bytes)) later_first))
       })
+
+fn joined_windows (later_first : List Wire) : Wire =
+  list_concat Octet (reverse_onto Wire later_first (Nil Wire))
 
 -- An early EOF keeps the octets read, as reading to EOF did. readRange reads
 -- the log one `log_capacity` window at a time, so the buffer does not limit
@@ -594,17 +589,17 @@ proc read_log
     visits [FS] =
   host_bind
     AFull
-    (Result (ReadRangeError Wire Unit) (ReadRangeEnd Wire))
+    (Result (ReadRangeError (List Wire) Unit) (ReadRangeEnd (List Wire)))
     ReadLog
-    (readRange AFull Unit Wire file buffer (0 : Int) size empty (log_chunk buffer))
+    (readRange AFull Unit (List Wire) file buffer (0 : Int) size (Nil Wire) (log_chunk buffer))
     (λread.
       host_pure
         AFull
         ReadLog
         (match read {
           Err _ ↦ ResourceBodyErr Unit Wire MkUnit;
-          Ok (ReadRangeComplete log) ↦ ResourceBodyOk Unit Wire log;
-          Ok (ReadRangeEof _ log) ↦ ResourceBodyOk Unit Wire log;
+          Ok (ReadRangeComplete windows) ↦ ResourceBodyOk Unit Wire (joined_windows windows);
+          Ok (ReadRangeEof _ windows) ↦ ResourceBodyOk Unit Wire (joined_windows windows);
           Ok (ReadRangeShort _ _) ↦ ResourceBodyErr Unit Wire MkUnit
         }))
 

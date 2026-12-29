@@ -52,14 +52,20 @@ fn trusted(env: &ElabEnv) -> BTreeSet<GlobalId> {
 /// Every declaration that states a fact or an operation without a checked
 /// body: an `Opaque` constant (axiom, postulate, opaque hole) or a
 /// `Primitive`. Taken from the whole environment, not from the trusted base,
-/// so a package-local postulate is in the population too.
+/// so a package-local postulate is in the population too. The kernel's `Top`,
+/// its sole inhabitant `tt` (the surface `Proved`) and `Bottom` are excluded by
+/// their checked identities, as in the record log's test: the kernel declares
+/// them as fixed vocabulary, outside the trusted base. The proof that the
+/// checksum by four bits is the one by bits closes finite cases with `Proved`.
 fn unchecked(env: &GlobalEnv) -> BTreeSet<GlobalId> {
+    let vocabulary = [env.top_id(), env.tt_id(), env.bottom_id()];
     env.declarations()
         .iter()
         .filter_map(|declaration| match declaration {
             Decl::Opaque { id, .. } | Decl::Primitive { id, .. } => Some(*id),
             _ => None,
         })
+        .filter(|id| !vocabulary.contains(id))
         .collect()
 }
 

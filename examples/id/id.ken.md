@@ -690,6 +690,11 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 - **Groups that cannot be read.** `id ann` then says `failed to get groups for
   user` and prints no line. GNU prints a line with those groups that the C
   library still knows, often the user's own group alone, and exits with 0.
+- **Two users with one number.** The groups are those of the user that was named.
+  GNU looks the user up again by number, and that gives the first one with it. The
+  group of that one then counts as the user's own. So if `root` and `toor` are both
+  user 0, GNU lists the group of `root` for `toor`, who need not be in it, and
+  `groups=` lacks the group that `gid=` names.
 - **The numbers of the process** come from one call. If the system refuses the
   list of groups, `id -u` fails too, although it needs no group. GNU prints the
   user.
@@ -710,7 +715,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
 ## Authoring findings
 
 - **The tool builds natively.** `ken native-build` took 19 s with an optimized
-  compiler. The program gives GNU's output, messages and exit code for all 299
+  compiler. The program gives GNU's output, messages and exit code for all 297
   recorded command lines of this tool's test. The rows of the test itself run it
   under `ken run` only.
 - **A line is a list of pieces**, and only one procedure reads them. So the

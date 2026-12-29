@@ -41,8 +41,10 @@ The order is part of the type. A table built with one order cannot be searched
 with another.
 
 Each operation takes the order as a dictionary `d : Ord k`. `insert` replaces
-the value when the key is present. `delete` leaves the table as it is when the
-key is absent. `to_list` gives the entries with ascending keys. `size` counts
+the value when the key is present. `update` computes the new value from the one
+that the key had, or from `None`, and walks the tree once where a look-up and an
+insertion would walk it twice. `delete` leaves the table as it is when the key is
+absent. `to_list` gives the entries with ascending keys. `size` counts
 the entries, and `depth` counts the levels of the tree. All operations return
 new values and leave their arguments usable.
 
@@ -87,6 +89,31 @@ pub fn insert
         (ord_leq_at k d)
         (settled k v (put k v (λa b. d.leq a b) key val tree))
         (put_valid k v d key val tree valid)
+  }
+
+pub fn update
+      (k : Type)
+      (v : Type)
+      (d : Ord k)
+      (key : k)
+      (change : Option v → v)
+      (t : OrderedTable k v (ord_leq_at k d))
+    : OrderedTable k v (ord_leq_at k d) =
+  match t {
+    MkOrderedTable tree valid ↦
+      MkOrderedTable
+        k
+        v
+        (ord_leq_at k d)
+        (settled k v (alter k v (λa b. d.leq a b) key change tree))
+        (J
+          (λs _. Valid k v (ord_leq_at k d) (settled k v s))
+          (put_valid k v d key (change (search k v (ord_leq_at k d) key tree)) tree valid)
+          (sym
+            (Resized k v)
+            (alter k v (ord_leq_at k d) key change tree)
+            (put k v (ord_leq_at k d) key (change (search k v (ord_leq_at k d) key tree)) tree)
+            (alter_is_put k v (ord_leq_at k d) key change tree)))
   }
 
 pub fn delete
@@ -332,6 +359,7 @@ fn lower_right
 ### Insertion and removal
 
 `put` goes down to the place of the key and rebuilds the nodes on the way back.
+`alter` does the same with a value that it computes when it is there.
 `remove` does the same, and at the node to be removed `glue` closes the gap: it
 takes the first entry of the right side and puts it in the middle.
 
@@ -346,6 +374,24 @@ fn put
         Lt ↦ raise_left k v m (put k v leq key val l) k2 v2 r;
         Eq ↦ Low k v (Node k v m l key val r);
         Gt ↦ raise_right k v m l k2 v2 (put k v leq key val r)
+      }
+  }
+
+fn alter
+      (k : Type)
+      (v : Type)
+      (leq : k → k → Bool)
+      (key : k)
+      (change : Option v → v)
+      (t : Tree k v)
+    : Resized k v =
+  match t {
+    Leaf ↦ High k v (Node k v Level (Leaf k v) key (change (None v)) (Leaf k v));
+    Node m l k2 v2 r ↦
+      match side k leq key k2 {
+        Lt ↦ raise_left k v m (alter k v leq key change l) k2 v2 r;
+        Eq ↦ Low k v (Node k v m l key (change (Some v v2)) r);
+        Gt ↦ raise_right k v m l k2 v2 (alter k v leq key change r)
       }
   }
 
@@ -564,8 +610,9 @@ pub fn half (n : Nat) : Nat =
 ```
 
 An empty table answers `None`. After `insert`, the key has the new value and
-every other key has its old answer. After `delete`, the key is missing and
-every other key has its old answer.
+every other key has its old answer. `update` is `insert` with the value that
+`change` gives for the look-up, so these laws hold for it as well. After
+`delete`, the key is missing and every other key has its old answer.
 
 ```ken
 pub proof missing for empty
@@ -626,6 +673,39 @@ pub theorem lookup_not_inserted
             (search k v (ord_leq_at k d) other tree)
             (lookup_in k v d other (entries k v tree))
             (search_entries k v d other tree valid.1)))
+  }
+
+pub theorem updated_is_inserted
+      (k : Type)
+      (v : Type)
+      (d : Ord k)
+      (key : k)
+      (change : Option v → v)
+      (t : OrderedTable k v (ord_leq_at k d))
+    : Equal
+        (OrderedTable k v (ord_leq_at k d))
+        (update k v d key change t)
+        (insert k v d key (change (lookup k v d key t)) t) =
+  match t {
+    MkOrderedTable tree valid ↦
+      let
+        now = alter k v (ord_leq_at k d) key change tree;
+        val = change (search k v (ord_leq_at k d) key tree);
+        then_put = put k v (ord_leq_at k d) key val tree;
+        same = alter_is_put k v (ord_leq_at k d) key change tree
+      in
+        same_tree
+          k
+          v
+          (ord_leq_at k d)
+          (settled k v now)
+          (settled k v then_put)
+          (cong (Resized k v) (Tree k v) now then_put (settled k v) same)
+          (J
+            (λs _. Valid k v (ord_leq_at k d) (settled k v s))
+            (put_valid k v d key val tree valid)
+            (sym (Resized k v) now then_put same))
+          (put_valid k v d key val tree valid)
   }
 
 pub theorem lookup_deleted
@@ -3852,8 +3932,143 @@ theorem tall_wide
 ### 4.7 From the tree to the table
 
 The last lemmas put the parts together for the laws of section 4.1.
+`alter_is_put` says that `alter` computes the same tree as `put` with the changed
+value: at each node both go to the same side. `same_tree` joins two tables that
+have equal trees; their evidence does not count, because two proofs of one
+proposition are equal.
 
 ```ken
+theorem alter_case
+      (k : Type)
+      (v : Type)
+      (leq : k → k → Bool)
+      (key : k)
+      (change : Option v → v)
+      (m : Mark)
+      (l : Tree k v)
+      (k2 : k)
+      (v2 : v)
+      (r : Tree k v)
+      (left : Equal
+        (Resized k v)
+        (alter k v leq key change l)
+        (put k v leq key (change (search k v leq key l)) l))
+      (right : Equal
+        (Resized k v)
+        (alter k v leq key change r)
+        (put k v leq key (change (search k v leq key r)) r))
+      (o : OrdResult)
+    : Equal
+        (Resized k v)
+        (put_node
+          k
+          v
+          m
+          l
+          k2
+          v2
+          r
+          key
+          (change (Some v v2))
+          (alter k v leq key change l)
+          (alter k v leq key change r)
+          o)
+        (put_node
+          k
+          v
+          m
+          l
+          k2
+          v2
+          r
+          key
+          (change (search_case v v2 (search k v leq key l) (search k v leq key r) o))
+          (put
+            k
+            v
+            leq
+            key
+            (change (search_case v v2 (search k v leq key l) (search k v leq key r) o))
+            l)
+          (put
+            k
+            v
+            leq
+            key
+            (change (search_case v v2 (search k v leq key l) (search k v leq key r) o))
+            r)
+          o) =
+  match o {
+    Lt ↦
+      cong
+        (Resized k v)
+        (Resized k v)
+        (alter k v leq key change l)
+        (put k v leq key (change (search k v leq key l)) l)
+        (λs. raise_left k v m s k2 v2 r)
+        left;
+    Eq ↦ Refl;
+    Gt ↦
+      cong
+        (Resized k v)
+        (Resized k v)
+        (alter k v leq key change r)
+        (put k v leq key (change (search k v leq key r)) r)
+        (λs. raise_right k v m l k2 v2 s)
+        right
+  }
+
+theorem alter_is_put
+      (k : Type)
+      (v : Type)
+      (leq : k → k → Bool)
+      (key : k)
+      (change : Option v → v)
+      (t : Tree k v)
+    : Equal
+        (Resized k v)
+        (alter k v leq key change t)
+        (put k v leq key (change (search k v leq key t)) t) =
+  match t {
+    Leaf ↦ Refl;
+    Node m l k2 v2 r ↦
+      alter_case
+        k
+        v
+        leq
+        key
+        change
+        m
+        l
+        k2
+        v2
+        r
+        (alter_is_put k v leq key change l)
+        (alter_is_put k v leq key change r)
+        (side k leq key k2)
+  }
+
+theorem same_tree
+      (k : Type)
+      (v : Type)
+      (leq : k → k → Bool)
+      (a : Tree k v)
+      (b : Tree k v)
+      (same : Equal (Tree k v) a b)
+    : (x : Valid k v leq a)
+      → (y : Valid k v leq b)
+      → Equal (OrderedTable k v leq) (MkOrderedTable k v leq a x) (MkOrderedTable k v leq b y) =
+  J
+    (λt _.
+      (x : Valid k v leq a)
+        → (y : Valid k v leq t)
+        → Equal
+        (OrderedTable k v leq)
+        (MkOrderedTable k v leq a x)
+        (MkOrderedTable k v leq t y))
+    (λx y. Refl)
+    same
+
 theorem above_next
       (k : Type) (v : Type) (d : Ord k) (key : k) (rest : Entries k v)
     : Above k v (ord_leq_at k d) key rest → NextAfter k v d key rest =
@@ -3982,13 +4197,14 @@ that needs a table imports this one.
 **Contract.** `spec/50-stdlib/52-map.md` names the operations.
 
 **Public names.** The type `OrderedTable`, the operations `empty`, `insert`,
-`delete`, `lookup`, `to_list`, `size` and `depth`, and these laws:
+`update`, `delete`, `lookup`, `to_list`, `size` and `depth`, and these laws:
 
 | Law | Statement |
 |---|---|
 | `empty::missing` | an empty table has no entry |
 | `lookup_inserted` | the key just inserted has the new value |
 | `lookup_not_inserted` | an insertion changes no other key |
+| `updated_is_inserted` | an update is the insertion of the changed value |
 | `lookup_deleted` | the key just deleted is missing |
 | `lookup_not_deleted` | a removal changes no other key |
 | `to_list::ascending` | the entries are strictly ascending |
