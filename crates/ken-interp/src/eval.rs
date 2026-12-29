@@ -9744,11 +9744,16 @@ fn fs_dispatch<H: HostHandler>(
         &request,
     )
     .map_err(|_| ());
-    // PX8-SPAN-PROV: a successful `readAt` mints its `BufferSpan` bound to the
-    // buffer operand's acquisition (the request seat). Retain that token so the
-    // reifier can copy it into the span's constructor-private origin field.
+    // PX8-SPAN-PROV: a successful `readAt` or `thaw` mints its `BufferSpan` bound
+    // to the buffer operand's acquisition (the request seat). Retain that token so
+    // the reifier can copy it into the span's constructor-private origin field.
     let span_origin = match resource_inputs {
         ken_host::ResourceInputsV1::FileBuffer { buffer, .. } => Some(buffer),
+        ken_host::ResourceInputsV1::Target(buffer)
+            if operation == ken_host::HostOpV1::BufferThaw =>
+        {
+            Some(buffer)
+        }
         _ => None,
     };
     let reply = reply.and_then(|reply| {
@@ -9792,6 +9797,23 @@ fn buffer_nat_value(value: u64, fs: &FSIds, store: &mut EvalStore) -> Result<Eva
         result = make_ctor(fs.suc_id, vec![result], store);
     }
     Ok(result)
+}
+
+/// The span of `length` octets from `start` in the buffer acquired as `origin`.
+fn buffer_span_value(
+    origin: ken_host::ResourceTokenV1,
+    start: u64,
+    length: u64,
+    fs: &FSIds,
+    store: &mut EvalStore,
+) -> Result<EvalVal, ()> {
+    let budget = buffer_nat_value(length, fs, store)?;
+    let fields = vec![
+        EvalVal::ResourceToken(origin),
+        EvalVal::BigInt(BigInt::from(start)),
+        budget,
+    ];
+    Ok(make_ctor(fs.private_buffer_span_id, fields, store))
 }
 
 /// Interp's own private entry gate over the shared classifier
@@ -9914,9 +9936,14 @@ fn reify_host_reply_v1(
         Outcome::Success(Reply::EventCount(count)) if matches!(nonblocking, Some(6 | 7)) => {
             EvalVal::from(count as i128)
         }
-        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Unit) => {
-            make_ctor(ids.unit_id, vec![], store)
-        }
+        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Unit) => match request {
+            // The host admitted this request, so the span is the request's.
+            Request::BufferThaw { start, bytes } => {
+                let length = u64::try_from(bytes.len()).map_err(|_| ())?;
+                buffer_span_value(span_origin.ok_or(())?, *start, length, fs, store)?
+            }
+            _ => make_ctor(ids.unit_id, vec![], store),
+        },
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Bytes(bytes)) => {
             EvalVal::Bytes(bytes)
         }
@@ -10078,17 +10105,8 @@ fn reify_host_reply_v1(
                 } => {
                     // Shape correlation and `effective_request <= raw length`
                     // are enforced up front by `validate_transfer_request_bound`.
-                    let budget = buffer_nat_value(span.length(), fs, store)?;
                     let origin = span_origin.ok_or(())?;
-                    let span = make_ctor(
-                        fs.private_buffer_span_id,
-                        vec![
-                            EvalVal::ResourceToken(origin),
-                            EvalVal::BigInt(BigInt::from(span.start())),
-                            budget,
-                        ],
-                        store,
-                    );
+                    let span = buffer_span_value(origin, span.start(), span.length(), fs, store)?;
                     let count = transferred.get();
                     let effective = transferred.effective_request();
                     let predecessor = buffer_nat_value(count.checked_sub(1).ok_or(())?, fs, store)?;
@@ -10212,20 +10230,11 @@ fn reify_host_reply_v1(
                 // `effective_request <= raw length` bound are now enforced
                 // once, up front, by `validate_transfer_request_bound`
                 // (BUDGET-EXHAUST, dec_7kcbc14ybndbq) — not re-derived here.
-                let budget = buffer_nat_value(span.length(), fs, store)?;
                 // PX8-SPAN-PROV: bind the minted span to the buffer acquisition
                 // used by this `readAt` (the request seat). `ReadSome` only
                 // arises from `FsReadAt`, so `span_origin` is always present.
                 let origin = span_origin.ok_or(())?;
-                let span = make_ctor(
-                    fs.private_buffer_span_id,
-                    vec![
-                        EvalVal::ResourceToken(origin),
-                        EvalVal::BigInt(BigInt::from(span.start())),
-                        budget,
-                    ],
-                    store,
-                );
+                let span = buffer_span_value(origin, span.start(), span.length(), fs, store)?;
                 let count = transferred.get();
                 let effective = transferred.effective_request();
                 let predecessor = buffer_nat_value(count.checked_sub(1).ok_or(())?, fs, store)?;
