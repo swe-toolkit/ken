@@ -2,7 +2,7 @@
 
 Format: `../README.md`.
 Spec: Chapters 33 §3.3; 36 §§1.1, 1.4; 46 §§3.1, 3.2, 5.1, 7; and
-49 §§2–3, 4.1, 6, 7.2 at exact tip `51ec9a071ecef28ab05560b9d7dd0c382550819a`.
+49 §§2–3, 4.1, 6, 7.2 at exact tip `d236bebab47b4cf64d944f18cf6d7008f69a6ddb`.
 
 These are contract expectations. No product tests, native-library build,
 official conformance runner, or CI run was done for this seed.
@@ -268,7 +268,7 @@ official conformance runner, or CI run was done for this seed.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2.1, 2.2, 3.
-- given: use a version-4 companion with two reached records whose stable
+- given: use a version-5 companion with two reached records whose stable
   symbols sort in the opposite order from their source declarations. Derive
   the field-table bytes and the native-name preimage independently.
 - expect: the field table begins with its `u64be` entry count and entries
@@ -284,7 +284,7 @@ official conformance runner, or CI run was done for this seed.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2.1, 2.2, 3, 6, 7.2.
-- given: start from an accepted version-4 fixture with reached records
+- given: start from an accepted version-5 fixture with reached records
   `Point { x : Int, y : Int }` and `Meter { value : Int }`. Keep the
   archive and saved exports fixed. For each mutation below, recompute the
   companion hash and use it as the request pin; keep earlier checks valid.
@@ -304,7 +304,7 @@ official conformance runner, or CI run was done for this seed.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6, 7.2.
-- given: start from a valid version-4 companion and pin. For each row,
+- given: start from a valid version-5 companion and pin. For each row,
   make only the stated field-table change, recompute the companion hash,
   and use that value as the pin. Keep preceding checks valid.
 - expect: each independent fixture refuses at step 4:

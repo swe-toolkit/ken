@@ -1,0 +1,285 @@
+# Generic and higher-order native-library export cases
+
+Format: `../README.md`.
+Spec: Chapter 49 §§1–7.4; Chapter 46 §1.3; Chapter 33 §§1, 4, 6 at
+exact tip `d236bebab47b4cf64d944f18cf6d7008f69a6ddb`.
+Architect ruling: `evt_76dsgfq2q9f9b`; four-change review delta:
+`evt_45vjd76fcsb62`.
+
+This seed covers companion version 5, exports compiled in the consumer,
+second-table ordering and cross-table identity, name reach from either
+export table, the §7 observations, and the named producer refusals. The
+saved-export format remains v0 and the native-name scheme remains 2.
+
+The nonempty-level-parameter producer refusal is unpinned here. No source
+input to the library builder reaches that state: 32's written levels are
+naturals, and the source declaration path admits definitions with an empty
+level-parameter list. An explicit `Type 1` or a type parameter is not a
+witness for a nonempty `level_params` list. The separate §6 step-4 consumer
+check is included below as a hand-constructed saved-export case; it has no
+source-level producer program.
+
+## AC-1: a consumer compiles the second-table bodies
+
+### runtime/native-library/generic-and-higher-order-exports-run
+
+- promise class: durable invariant.
+- spec: §49 §§2.2, 2.3, 4.1, 6, 7.1.
+- given: L exports first-table `inc : Int → Int` and second-table
+  `second (a : Type) (n : Int) (x : a) (y : a) : a`,
+  `count (a : Type) (xs : List a) : Int`, `twice (f : Int → Int)
+  (n : Int) : Int`, and `over (a : Type) (f : a → Int) (x : a) : Int`.
+  `second` returns `y`, `count` returns the list length, `twice` applies
+  `f` twice, and `over` returns `inc (f x)`. C uses these at `Int`,
+  `String`, a record type, `List`, and a function type; it calls `twice`
+  with a local lambda and compares with the same program built against L's
+  source.
+- expect: `inc` is in the first export table; the other four are in the
+  second, with saved-export digests and fixities but no native names. For
+  inputs `5` and `9223372036854775808`, the library build returns the same
+  outputs as the corresponding single-graph source build.
+- why: generic and higher-order exports can be compiled from their checked
+  saved bodies, while an admitted plain export stays linked from the
+  archive.
+
+### runtime/native-library/generic-body-calls-linked-first-table-export
+
+- promise class: discriminating.
+- spec: §49 §§3, 6, 7.1.
+- given: L exports first-table `inc (n : Int) : Int = n + 1` and
+  second-table `over (a : Type) (f : a → Int) (x : a) : Int =
+  inc (f x)`. C returns
+  `add_int (mul_int (inc n) (1000 : Int)) (over Int (λx. x) n)` for
+  input `5`, both with the library and with L's source. In an isolated
+  relink control, replace only the library adapter behind `inc` with one
+  that returns `n + 2`; keep C's object and runtime support unchanged.
+- expect: the ordinary linked and source builds return `6006`. The
+  relink control returns `7007`.
+- why: the body compiled in C must call the linked first-table adapter.
+  A local copy of `inc` or an ignored linked call would leave the control
+  at `6006`.
+
+### runtime/native-library/other-second-table-export-kinds-run
+
+- promise class: durable invariant.
+- spec: §49 §§2.2, 2.3, 4.1, 6, 7.3, 7.4.
+- given: L exports `limit : Int`, `known : List Int`, theorem `same`,
+  `sure` with an ordinary proof argument, `wrap` over `F : Type → Type`,
+  `holds` with `P : Int → Prop`, `drive` over data family `Machine a`
+  with a function-valued field, `apply` over record `Ops` with a
+  function-valued field, `left` over applied pair `Two a`, `of_float`
+  with a `Float` argument, and infixr `<!>` with a higher-order type. C
+  uses each in one `answer` program, constructing `Machine` and `Ops`
+  values locally. `limit` is `9`; `known` is the one-element list `[4]`;
+  `same` proves reflexivity; `sure` returns its `Int` argument; `wrap` applies
+  its type-level function; `holds` returns its argument after the predicate
+  proof; `drive` and `apply` call their function fields; `left` projects the
+  first pair field; `of_float` ignores its `Float`; `<!>` applies its first
+  argument. Compare linked and single-graph builds for inputs `5`
+  and `9223372036854775808`.
+- expect: each export is in the second table and has no native name. For
+  inputs `5` and `9223372036854775808`, the library build returns the same
+  outputs as the corresponding single-graph source build. The record and
+  data-family values are constructed in C; no value of a second-table
+  export crosses the archive boundary.
+- why: constants, theorems, proof arguments, type-level functions, and
+  higher-order shapes are compiled from re-admitted bodies when the first
+  table cannot state their callable shapes. A function field is likewise
+  not a first-table shape, but it is not by itself a producer refusal.
+
+### runtime/native-library/second-table-record-reaches-names-and-fields
+
+- promise class: durable invariant.
+- spec: §49 §§2.2, 2.3, 4.1, 6, 7.4.
+- given: L declares public record `Point { x : Int, y : Int }` and
+  exports only second-table `pick (a : Type) (f : Point → a) (n : Int) : a`,
+  whose body applies `f` to a constructed `Point`. C imports `Point` and
+  `pick`, constructs a `Point`, projects both fields, and also applies
+  the export to a locally constructed `Point`. Compare with the
+  single-graph source build.
+- expect: the type table contains `Point`; the field table contains its
+  ordered names `x`, `y`. Both programs build and the linked output matches
+  the single-graph source output.
+- why: `Point` is reached only from the second-table export's declared
+  type. Starting type- and field-table reach only from first-table roots
+  would make the consumer's name or field use fail.
+
+### runtime/native-library/helper-modules-stay-package-local
+
+- promise class: durable invariant.
+- spec: §49 §§2.3, 4.1, 6, 7.4; §33 §§3, 4.
+- given: L, M, and C each define a module named `Util`. Each module has
+  a different `step` function and a data family whose constructor order
+  differs from the other two. Each `step` adds its module's own constant.
+  L and M export generic functions that use their own `Util`; C also uses
+  its own module. Build both libraries and
+  compare the linked program with the corresponding source build.
+- expect: every side retains its own `Util` declarations and constructor
+  order. For each input, the linked program's output matches the
+  corresponding single-graph source build.
+- why: consumer-compiled bodies use the declaration identities in their
+  saved closures, not a same-spelled module from another package.
+
+## Companion version 5 and second-table validation
+
+### runtime/native-library/second-table-order-is-canonical-symbol-bytes
+
+- promise class: normative compatibility vector.
+- spec: §49 §§2, 2.2, 6, 7.2; §46 §5.1.
+- given: construct a valid version-5 companion with first-table `inc` and
+  second-table exports `zz` and `aaa`. Their stable symbols have the same
+  prefix and final components of lengths two and three bytes. Derive the
+  companion hash from the table encoded in the order of their
+  `canonical_symbol_bytes`; use that digest as the request pin. For the
+  refusal, exchange only the two second-table entries, recompute the
+  companion hash, and use the new digest as the request pin. Keep both
+  saved exports, their digests, fixities, archive, and all other fields
+  unchanged.
+- expect: the valid table orders `zz` before `aaa`, although their
+  printed names order `aaa` before `zz`. Its pinned consumer build is
+  accepted. The exchanged table is refused at step 1 specifically for
+  violating the second-table `canonical_symbol_bytes` order; its
+  recomputed hash and request pin match, so the refusal is not a stale
+  hash or pin mismatch.
+- why: the byte-encoded component length precedes its content in the
+  canonical symbol encoding. Unequal-length final components distinguish
+  that order from sorting the printed symbols.
+
+### runtime/native-library/second-table-symbols-are-unique-across-tables
+
+- promise class: durable invariant.
+- spec: §49 §§2.2, 6.
+- given: start from an accepted version-5 companion with `inc` in the
+  first table and a distinct second-table export. For the refusal, add
+  the same `inc` symbol and public name to the second table, preserve
+  canonical table ordering, recompute `companion_hash`, and pin the new
+  digest. Keep every saved-export file and digest valid.
+- expect: the control is accepted. The duplicate is refused at step 1
+  for cross-table symbol or public-name duplication, not for a stale
+  hash, pin, or saved-export digest.
+- why: an export has one table placement; duplicating it cannot turn a
+  first-table native binding into a second-table compiled body.
+
+### runtime/native-library/first-table-shape-in-second-table-refused
+
+- promise class: durable invariant.
+- spec: §49 §§2.2, 4.1, 6, 7.2.
+- given: start from an accepted version-5 companion with `inc : Int → Int`
+  in the first table and matching saved export, archive, hash, and pin.
+  For the refusal, move `inc` to the second table, keep its saved export
+  and digest, recompute `companion_hash`, and use that digest as the
+  request pin. Keep second-table order canonical and every other check
+  valid.
+- expect: the original companion is accepted and its program returns
+  the linked result. The moved entry is refused at step 4 as an
+  unsupported export shape because `Int → Int` is admitted by the first
+  table. The valid new hash and pin ensure this is not a step-1 refusal.
+- why: the second table is not an alternate way to omit a native name
+  from an otherwise admitted shape.
+
+### runtime/native-library/consumer-rejects-level-polymorphic-second-entry
+
+- promise class: durable invariant.
+- spec: §49 §§4.1, 6; §46 §1.3; §12 §4.
+- given: L exports first-table `inc : Int → Int` and second-table
+  `zz (a : Type) (n : Int) (x : a) : Int`. Hand-construct two valid
+  saved exports for `zz` with identical checked body and type; one has
+  empty `level_params`, the other a nonempty list. For each, update the
+  saved-export digest, companion hash, and request pin. C calls
+  `zz Int (inc n) n`.
+- expect: the empty-level control passes step 4 and the program runs. The
+  nonempty-level entry is refused at step 4 as an unsupported export shape.
+- why: the consumer's rule is explicit even though the source producer
+  has no input that creates nonempty level parameters. This case tests
+  the consumer boundary, not producer source syntax.
+
+## Producer refusals by name
+
+### runtime/native-library/producer-refusals-have-positive-controls
+
+- promise class: durable invariant.
+- spec: §49 §§4.1, 6; §33 §§1, 4; §36 §§1.1, 1.4.
+- given: use a fresh library fixture for each requested export. Pair
+  each refused export with a positive control that removes just its
+  refusal condition and whose source and library consumer program
+  builds. Cover these declared reasons:
+  - A declaration with no body, such as a public data family requested
+    as a callable export; the control exports a function with a body
+    that returns a value of that family.
+  - A function with effects of its own; the control has a
+    `Console`-row function argument in its type but no effects of its own.
+  - A function with a `requires` clause; the control has the same
+    callable body without that clause.
+  - A function whose result is a type; the control returns an ordinary
+    value from the same type-parameterized inputs.
+  - A class in an argument type, a class reached through a field of an
+    argument type, and a class in the result type; the control is a
+    type-parameterized export whose body calls a private constrained
+    function, so the class occurs only in its body and not its declared
+    type.
+- expect: each ineligible export is refused under its named reason:
+  `it has no body`, `it has effects`, "it has a `requires` clause", `its
+  result is a type`, `argument N is or holds a class`, or `its result is or
+  holds a class`.
+  Each positive control builds and its program answers as the source
+  build. The row-in-type control is placed in the second table and is
+  not refused for `it has effects`; only effects of the export itself
+  trigger that reason.
+- why: a second-table body is useful only when the saved declaration
+  contains enough information for the consumer to compile the same
+  source-visible function.
+
+## Trust report
+
+### runtime/native-library/trust-report-distinguishes-linked-and-compiled
+
+- promise class: durable invariant.
+- spec: §49 §§6, 7.3.
+- given: build a program with one first-table export and one used
+  second-table export. Read its consumer trust report.
+- expect: the checked-package facts lane gives one line per export:
+  the first-table export is `linked from the library`, and the
+  second-table export is `compiled here from its checked body`. The
+  tested native behavior lane includes the linked export, not the
+  locally compiled second-table body.
+- why: successful admission does not promote a consumer-compiled body
+  into the tested native behavior lane.
+
+## Producer input gap
+
+The §4.1 producer refusal `it is polymorphic` for a nonempty
+`level_params` list has no source-level witness at this profile. The
+source grammar spells numeric levels, not level variables; the source
+producer admits definitions with an empty level-parameter list. The
+case above for a hand-built saved export exercises only the consumer's
+step-4 check. No producer refusal result is claimed for this unreachable
+source state.
+
+## Provenance
+
+First-party provenance is Chapter 49 at exact tip
+`d236bebab47b4cf64d944f18cf6d7008f69a6ddb`, the Architect ruling
+`evt_76dsgfq2q9f9b`, and the exact four-change child approval
+`evt_45vjd76fcsb62`. No external references, `local/refs`, or copyleft
+material were consulted.
+
+CV ran targeted local program tests at runtime code tip `f7215dc8b`:
+`rt_native_library_checked_exports` passed 7 named tests. The named emitter
+case
+`an_export_of_another_shape_is_refused_and_nothing_is_written`
+passed 1/1; the data-values case
+`a_program_refuses_a_shape_that_no_library_has` passed 1/1. The selected
+test functions are unchanged at base `6fe995c52`; its only delta in the
+checked-exports test file removes the unselected catalog-module test. The
+emitter and data-values test files are unchanged. These are product-test
+runs, not an official conformance-runner result, CI, publication, or landing
+claim. CV did not run the hand-constructed nonempty-level consumer case; it
+has no source program.
+
+Checks: 4 fired: no source-level input reaches nonempty `level_params`; the
+producer row is left unpinned. 6 fired: the `answer` fixture has exactly
+11 second-table exports, all named and used. 8 fired: the exchanged-order
+case recomputes the companion hash and pin; the refusal names the ordering
+failure and the valid table is emitted in canonical order. 9 fired: `zz`
+and `aaa` share their symbol prefix but have unequal-length final
+components, reversing printed and canonical-byte order.
