@@ -676,6 +676,8 @@ pub(super) enum SynthesizedArgument {
     },
     /// A resource token this invocation's host reply minted.
     ReplyMintedResource(Lowered),
+    /// The capability at the directory of such a token.
+    ReplyMintedCapability(Lowered),
     /// A referent produced by the host reply and copied into persistent storage.
     /// This is neither a scalar nor an effect-seat operand.
     HostResponseReferent {
@@ -744,7 +746,8 @@ impl SynthesizedArgument {
             Self::Scalar(value) | Self::Nested(value) | Self::Dynamic(value) => Ok(value),
             Self::SiteOperand { value, .. }
             | Self::HostResponseReferent { value, .. }
-            | Self::ReplyMintedResource(value) => Ok(value),
+            | Self::ReplyMintedResource(value)
+            | Self::ReplyMintedCapability(value) => Ok(value),
             Self::WorkerCaptureOperand { .. }
             | Self::CheckedIhEntryInput { .. }
             | Self::WorkerRunWord { .. } => Err(unsupported(LoweringCause::PlannerInvariant,
@@ -762,7 +765,8 @@ impl SynthesizedArgument {
             }
             Self::SiteOperand { value, .. }
             | Self::HostResponseReferent { value, .. }
-            | Self::ReplyMintedResource(value) => lowered_value_kind(value),
+            | Self::ReplyMintedResource(value)
+            | Self::ReplyMintedCapability(value) => lowered_value_kind(value),
             Self::WorkerCaptureOperand { value, .. }
             | Self::CheckedIhEntryInput { value, .. }
             | Self::WorkerRunWord { value, .. } => match value {
@@ -3988,6 +3992,10 @@ impl<'a> Lowering<'a> {
                     (
                         SynthesizedAggregateNode::ReplyMintedResource,
                         SynthesizedArgument::ReplyMintedResource(Lowered::ResourceToken { .. }),
+                    )
+                    | (
+                        SynthesizedAggregateNode::ReplyMintedCapability,
+                        SynthesizedArgument::ReplyMintedCapability(Lowered::CapabilityToken { .. }),
                     ) => true,
                     // The reply-generated referent has its own source and its
                     // own exact persistent disposition. It never consults the

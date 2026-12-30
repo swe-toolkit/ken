@@ -766,6 +766,7 @@ fn native_process_symbols_from_record(
         file_operation_change_owner: spine.file_operation_change_owner.clone(),
         user_account: spine.user_account.clone(),
         group_account: spine.group_account.clone(),
+        private_directory_grant: spine.private_directory_grant.clone(),
     }
 }
 

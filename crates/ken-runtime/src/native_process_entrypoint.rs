@@ -112,6 +112,7 @@ pub struct NativeProcessSymbols {
     pub file_operation_change_owner: RuntimeSymbol,
     pub user_account: RuntimeSymbol,
     pub group_account: RuntimeSymbol,
+    pub private_directory_grant: RuntimeSymbol,
 }
 
 impl NativeProcessSymbols {
@@ -254,6 +255,8 @@ impl NativeProcessSymbols {
             file_operation_change_owner: "ctor:prelude::FileOperation::OpChangeOwner".to_string(),
             user_account: "ctor:prelude::UserAccount::MkUserAccount".to_string(),
             group_account: "ctor:prelude::GroupAccount::MkGroupAccount".to_string(),
+            private_directory_grant: "ctor:prelude::DirectoryGrant::PrivateDirectoryGrant"
+                .to_string(),
         }
     }
 }

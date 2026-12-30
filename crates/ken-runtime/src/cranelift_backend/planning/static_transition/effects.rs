@@ -524,7 +524,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 89] = [
+    [ken_host::HostOpV1; 90] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -583,6 +583,7 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::FsCreateHardLink,
     ken_host::HostOpV1::FsSetTimes,
     ken_host::HostOpV1::FsChangeOwner,
+    ken_host::HostOpV1::FsEnterDirectory,
     ken_host::HostOpV1::FsChangeMode,
     ken_host::HostOpV1::FsOpen,
     ken_host::HostOpV1::FsOpenStandardStream,
@@ -655,6 +656,7 @@ fn host_effect_seat_contract(
                 | Op::FsCreateHardLink
                 | Op::FsSetTimes
                 | Op::FsChangeOwner
+                | Op::FsEnterDirectory
                 | Op::FsChangeMode
                 | Op::FsOpen
                 | Op::ProcessPlanOpen
@@ -839,12 +841,15 @@ fn host_effect_seat_contract(
         | (Op::FsCreateHardLink, 0)
         | (Op::FsSetTimes, 0)
         | (Op::FsChangeOwner, 0)
+        | (Op::FsEnterDirectory, 0)
         | (Op::FsChangeMode, 0)
         | (Op::FsOpen, 0) => Some(bytes),
         // The `recursive` flag. A carried `Bool` has no constructor identity.
         (Op::FsRemoveDirectory, 0) => Some(carried_bool),
         // The `entry` flag, a `Bool` as well.
-        (Op::FsChangeMode, 2) | (Op::FsSetTimes | Op::FsChangeOwner, 3) => Some(carried_bool),
+        (Op::FsEnterDirectory, 1)
+        | (Op::FsChangeMode, 2)
+        | (Op::FsSetTimes | Op::FsChangeOwner, 3) => Some(carried_bool),
         // The `private` flag, likewise.
         (Op::FsCreateDirectory, 1) => Some(carried_bool),
         (Op::FsRemoveDirectory, 1) => Some(bytes),
@@ -990,6 +995,7 @@ fn host_effect_seat_contract(
             | Op::FsCreateHardLink
             | Op::FsSetTimes
             | Op::FsChangeOwner
+            | Op::FsEnterDirectory
             | Op::FsOpen
             | Op::FsOpenStandardStream
             | Op::FsReadDirectoryBatch

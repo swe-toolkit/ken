@@ -214,6 +214,32 @@ fn directory_acquisition_and_wrapper_are_not_source_resolvable() {
     }
 }
 
+/// Promise class: durable invariant (spec 38 §1.14.3, 62 §3.3).
+///
+/// MEASURED: through both source entries, no bare or qualified name reaches the
+/// operation that opens a directory for a capability, the pair that it answers with,
+/// that pair's constructor, or the procedure that takes the pair apart. CLAIMED: a
+/// program gets the inner capability from the two brackets alone, and never the
+/// resource beside it. THE GAP: that no other operation answers with a capability is
+/// the kernel's own list of `FSOp`, not looked at here.
+#[test]
+fn the_directory_grant_and_its_operation_are_not_source_resolvable() {
+    for entry in [Entry::Decl, Entry::File] {
+        for spelling in [
+            "PrivateFsEnterDirectory",
+            "FSOp.PrivateFsEnterDirectory",
+            "DirectoryGrant",
+            "PrivateDirectoryGrant",
+            "DirectoryGrant.PrivateDirectoryGrant",
+            "private_with_capability_after_open",
+            "Capability.Filesystem.Authority.PrivateDirectoryGrant",
+            "Capability.Filesystem.Authority.private_with_capability_after_open",
+        ] {
+            assert_missing(entry, &format!("let exposed = {spelling}"), spelling);
+        }
+    }
+}
+
 /// Promise class: durable invariant (spec 33 §3.3).
 /// The same untyped-reference form as the six private-constructor probes
 /// accepts a reachable constructor through both source entries. If this form

@@ -229,6 +229,7 @@ fn member_fd(owner: &ResourceOwnerV1) -> Option<BorrowedFd<'_>> {
         ResourceOwnerV1::SignalClaim(owner) => Some(owner.as_fd()),
         ResourceOwnerV1::FsHandle(_)
         | ResourceOwnerV1::Directory { .. }
+        | ResourceOwnerV1::DirectoryGrant(_)
         | ResourceOwnerV1::Buffer(_)
         | ResourceOwnerV1::Mapping(_)
         | ResourceOwnerV1::SpawnPlan(_)

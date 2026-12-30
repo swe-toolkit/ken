@@ -208,6 +208,11 @@ fn put_request(
             put_bytes(out, path)?;
         }
         CanonicalRequestV1::FsReadDirectoryBatch => put_u8(out, 51),
+        CanonicalRequestV1::FsEnterDirectory { path, entry } => {
+            put_u8(out, 94);
+            put_bytes(out, path)?;
+            put_u8(out, u8::from(*entry));
+        }
         CanonicalRequestV1::FsReadLink { path } => {
             put_u8(out, 80);
             put_bytes(out, path)?;
@@ -1192,6 +1197,10 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         // Request tag 9 retired with the whole-directory operation.
         50 => CanonicalRequestV1::FsOpenDirectory { path: cursor.bytes()? },
         51 => CanonicalRequestV1::FsReadDirectoryBatch,
+        94 => CanonicalRequestV1::FsEnterDirectory {
+            path: cursor.bytes()?,
+            entry: get_bool(cursor)?,
+        },
         80 => CanonicalRequestV1::FsReadLink { path: cursor.bytes()? },
         85 => CanonicalRequestV1::FsCreateSymbolicLink {
             text: cursor.bytes()?,
@@ -3026,6 +3035,35 @@ mod tests {
                 position: 0,
             };
             assert!(get_file_time(&mut cursor).is_err(), "{time:?}");
+        }
+    }
+
+    /// Promise class: normative compatibility vector. MEASURED: a request for a
+    /// capability at a directory has its own wire tag, with the path and the flag after it;
+    /// both flags come back, and a third one and a missing one are rejected. CLAIMED: an
+    /// observed request keeps its path and its form at the canonical wire boundary. THE
+    /// GAP: the codec opens no directory.
+    #[test]
+    fn requests_for_a_directory_capability_round_trip() {
+        let start = [94, 1, 0, 0, 0, 0, 0, 0, 0, b'd'];
+        for entry in [false, true] {
+            let request = CanonicalRequestV1::FsEnterDirectory {
+                path: b"d".to_vec(),
+                entry,
+            };
+            let mut encoded = Vec::new();
+            put_request(&mut encoded, &request).unwrap();
+            assert_eq!(encoded, [&start[..], &[u8::from(entry)]].concat());
+            let mut cursor = Cursor {
+                bytes: &encoded,
+                position: 0,
+            };
+            assert_eq!(get_request(&mut cursor), Ok(request));
+            assert_eq!(cursor.position, encoded.len());
+        }
+        for bytes in [&start[..], &[&start[..], &[2]].concat()] {
+            let mut cursor = Cursor { bytes, position: 0 };
+            assert_eq!(get_request(&mut cursor), Err(EffectTraceWireError));
         }
     }
 

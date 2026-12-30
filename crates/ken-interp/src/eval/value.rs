@@ -384,6 +384,7 @@ fn push_value<'v>(stack: &mut Vec<Task<'v>>, value: &'v EvalVal, pretty: bool) {
         EvalVal::Float(x) => push_tuple(stack, "Float", Leaf(x), pretty),
         EvalVal::Float32(x) => push_tuple(stack, "Float32", Leaf(x), pretty),
         EvalVal::Cap(x) => push_tuple(stack, "Cap", Leaf(x), pretty),
+        EvalVal::DirectoryCap(x) => push_tuple(stack, "DirectoryCap", Leaf(x), pretty),
         EvalVal::ResourceToken(x) => push_tuple(stack, "ResourceToken", Leaf(x), pretty),
         EvalVal::Ctor { id, args } => push_struct(
             stack,

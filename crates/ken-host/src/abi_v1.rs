@@ -14,8 +14,8 @@ use crate::revocation_v1::RevocationDomain;
 use crate::{
     AUTH_FULL, AUTH_NONE, AUTH_PARTIAL, CanonicalOutcomeV1, CanonicalReplyV1, CanonicalRequestV1,
     Cap, CapabilityGrantV1, CapabilityTableV1, CapabilityTokenV1, ConsoleStreamV1, CreatePolicyV1,
-    EffectEvent, FileErrorCauseV1, FsHandle, FsRootSpec, HostEffectBackendV1, HostOpV1,
-    HeldTreeV1, IoErrorIdentityV1, LastLinkV1, LeafSuffixV1, OpenRequest, PathComponent,
+    EffectEvent, FileErrorCauseV1, FsHandle, FsIdentity, FsRootSpec, HostEffectBackendV1,
+    HostOpV1, HeldTreeV1, IoErrorIdentityV1, LastLinkV1, LeafSuffixV1, OpenRequest, PathComponent,
     ResolvedV1, RootPath, RootedHandle, SymlinkPolicy, dispatch_host_op_v1,
 };
 
@@ -233,6 +233,13 @@ struct FsCreateDirectoryRequestV1 {
     capability: u64,
     path: SliceV1,
     private: u64,
+}
+
+#[repr(C)]
+struct FsEnterDirectoryRequestV1 {
+    capability: u64,
+    path: SliceV1,
+    entry: u64,
 }
 
 #[repr(C)]
@@ -1038,6 +1045,30 @@ impl ProcessHost {
     }
 }
 
+/// Hold the directory that `path` names under `grant`, to be the root of a
+/// capability (spec 38 §1.14.3). It is held as the grant's own root is, so the
+/// directory needs no permission. Both executors enter one here.
+pub fn enter_directory_v1(
+    grant: &CapabilityGrantV1,
+    path: &[u8],
+    entry: bool,
+) -> Result<(FsHandle, FsIdentity), FileErrorCauseV1> {
+    let held = match ProcessHost::target(grant, path, LastLinkV1::of_change(entry))? {
+        ScopedTarget::Root(held) | ScopedTarget::Held(held) => held,
+        // Anything but a directory is `NotDirectory`, a link that the walk left
+        // alone or that appeared after it included.
+        ScopedTarget::Leaf(ScopedLeaf { parent, leaf, .. }) => {
+            crate::open_at(&parent, &leaf, OpenRequest::MetadataDirectory).map_err(host_error)?
+        }
+    };
+    let identity = crate::metadata(&held).map_err(host_error)?.identity;
+    let identity = FsIdentity::Posix {
+        device: identity.device,
+        inode: identity.inode,
+    };
+    Ok((FsHandle::Posix(held), identity))
+}
+
 impl HostEffectBackendV1 for ProcessHost {
     fn console_read(
         &mut self,
@@ -1267,6 +1298,15 @@ impl HostEffectBackendV1 for ProcessHost {
             }
         }
         .map_err(host_error)
+    }
+
+    fn fs_enter_directory(
+        &mut self,
+        grant: &CapabilityGrantV1,
+        path: &[u8],
+        entry: bool,
+    ) -> Result<(FsHandle, FsIdentity), FileErrorCauseV1> {
+        enter_directory_v1(grant, path, entry)
     }
 
     fn fs_create_directory(
@@ -2912,6 +2952,31 @@ unsafe fn decode_native_request_v1(
                 },
             )
         }
+        HostOpV1::FsEnterDirectory
+            if request_size == std::mem::size_of::<FsEnterDirectoryRequestV1>() =>
+        {
+            if !request.cast::<FsEnterDirectoryRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*(request.cast::<FsEnterDirectoryRequestV1>()) };
+            // Before the path, as for `FsCreateDirectory`.
+            let entry = match wire.entry {
+                0 => false,
+                1 => true,
+                _ => return Err(-1),
+            };
+            let Some(path) = (unsafe { borrowed_slice(&wire.path) }) else {
+                return Err(-1);
+            };
+            (
+                Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
+                crate::ResourceInputsV1::None,
+                CanonicalRequestV1::FsEnterDirectory {
+                    path: path.to_vec(),
+                    entry,
+                },
+            )
+        }
         HostOpV1::FsCreateDirectory
             if request_size == std::mem::size_of::<FsCreateDirectoryRequestV1>() =>
         {
@@ -3971,6 +4036,10 @@ unsafe fn decode_native_request_v1(
 #[path = "abi_v1/px11_inc1_tests.rs"]
 mod px11_inc1_tests;
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "abi_v1/directory_grant_tests.rs"]
+mod directory_grant_tests;
+
 /// The single private V1 dispatch symbol linked into produced executables.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ken_host_dispatch_v1(
@@ -4331,6 +4400,7 @@ mod tests {
         size_align!("FsAppendFileRequestV1", FsAppendFileRequestV1);
         size_align!("FsPathRequestV1", FsPathRequestV1);
         size_align!("FsCreateDirectoryRequestV1", FsCreateDirectoryRequestV1);
+        size_align!("FsEnterDirectoryRequestV1", FsEnterDirectoryRequestV1);
         size_align!("FsRecursivePathRequestV1", FsRecursivePathRequestV1);
         size_align!("FsRenameRequestV1", FsRenameRequestV1);
         size_align!("FileTimeWireV1", FileTimeWireV1);
@@ -4424,6 +4494,9 @@ mod tests {
         offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, accessed);
         offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, modified);
         offset!("FsSetTimesRequestV1", FsSetTimesRequestV1, entry);
+        offset!("FsEnterDirectoryRequestV1", FsEnterDirectoryRequestV1, capability);
+        offset!("FsEnterDirectoryRequestV1", FsEnterDirectoryRequestV1, path);
+        offset!("FsEnterDirectoryRequestV1", FsEnterDirectoryRequestV1, entry);
         offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, capability);
         offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, path);
         offset!("FsChangeOwnerRequestV1", FsChangeOwnerRequestV1, owner);

@@ -521,6 +521,63 @@ fn directory_acquire_uses_the_checked_static_bracket_marker() {
     ), "wrong deletion refusal: {error:?}");
 }
 
+/// Promise class: durable invariant (38 §1.14.3).
+///
+/// MEASURED: the regions of a program with both capability brackets, one inside the other,
+/// and the refusal when neither acquisition gets its marker. CLAIMED: the resource inside the
+/// answer of `FsEnterDirectory` is what the bracket releases, so a body that does not come to
+/// its end leaves no directory open. THE GAP: nothing is run; `cat_rt_fs_enter_directory` in
+/// `ken-cli` counts what is left open.
+#[test]
+fn a_capability_bracket_binds_the_resource_in_its_answer() {
+    const SOURCE: &str = "program capabilities FS AFull\n\
+         import Capability.Filesystem.Authority (withCapabilityAt, withEntryCapabilityAt)\n\
+         import Capability.Process.Exit (host_bind, host_pure)\n\
+         import Capability.System.Resource\n\
+           (ResourceBodyErr, ResourceBodyResult, ResourceBracketResult)\n\
+         proc inside (cap : Cap AFull) : HostIO AFull (ResourceBodyResult Unit Unit)\n\
+           visits [FS] =\n\
+           host_bind AFull (Result FileError (ResourceBracketResult Unit Unit))\n\
+             (ResourceBodyResult Unit Unit)\n\
+             (withEntryCapabilityAt AFull Unit Unit cap (bytes_encode \"b\")\n\
+               (\\_. host_pure AFull (ResourceBodyResult Unit Unit)\n\
+                 (ResourceBodyErr Unit Unit MkUnit)))\n\
+             (\\_. host_pure AFull (ResourceBodyResult Unit Unit)\n\
+               (ResourceBodyErr Unit Unit MkUnit))\n\
+         proc main (_input : ProcessInput) (caps : ProgramCaps AFull)\n\
+           : HostIO AFull ExitCode visits [FS] =\n\
+           match caps { ProgramCaps.MkProgramCaps cap |->\n\
+             host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode\n\
+               (withCapabilityAt AFull Unit Unit cap (bytes_encode \"a\") inside)\n\
+               (\\_. host_pure AFull ExitCode ExitCode.Success) }\n";
+    let prepare = || {
+        crate::compiler_driver::prepare_native_program_sources(
+            "directory-capability",
+            vec![bracket_native_source(SOURCE)],
+        )
+    };
+    let prepared = prepare().expect("the checked capability brackets prepare");
+    let regions = prepared.bracket_regions();
+    assert_eq!(regions.len(), 2);
+    for region in regions {
+        let operations = &prepared.bracket_host_spine_for_test().operations;
+        assert_eq!(
+            operations.get(&region.acquire_constructor),
+            Some(&ken_host::HostOpV1::FsEnterDirectory),
+        );
+    }
+    OMIT_STATIC_ACQUIRE_MARK.with(|flag| flag.set(true));
+    let result = prepare();
+    OMIT_STATIC_ACQUIRE_MARK.with(|flag| flag.set(false));
+    let error = result.expect_err("omitting the acquire marks must refuse");
+    assert!(matches!(
+        &error,
+        crate::compiler_driver::NativeProgramBuildError::Erasure(
+            ErasureError::ExpressionLowering { lane, .. }
+        ) if *lane == "checked_bracket_acquire_without_marker"
+    ), "wrong deletion refusal: {error:?}");
+}
+
 /// Promise class: durable counterexample to ordinal matching. This uses the
 /// actual nested source, not a manufactured pair: preserving both marker and
 /// region counts while swapping their binder payloads must still be refused.

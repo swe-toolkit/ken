@@ -3724,6 +3724,9 @@ fn normalize_native_closure(
         (method == 0 && family.constructors.len() == 2 && family.constructors[1].id == would_block)
             .then_some(family.id)
     });
+    let directory_grant_id = normalization_env
+        .constructor(env.prelude_env.private_directory_grant_id)
+        .and_then(|(family, _)| (family.constructors.len() == 1).then_some(family.id));
     let mut bodies: Vec<_> = env
         .env
         .decls()
@@ -3883,6 +3886,7 @@ fn normalize_native_closure(
                 env.prelude_env.resource_id,
                 ok_method,
                 nonblocking_id,
+                directory_grant_id,
             )
             .map_err(NativeProgramBuildError::Driver)?,
         );
@@ -4216,6 +4220,7 @@ fn emit_native_program_preparation(
                 file_operation_change_owner: host_spine.file_operation_change_owner.to_string(),
                 user_account: host_spine.user_account.to_string(),
                 group_account: host_spine.group_account.to_string(),
+                private_directory_grant: host_spine.private_directory_grant.to_string(),
                 resource_kind_symbols: host_spine.resource_kind_symbols.clone().map(|symbol| symbol.to_string()),
                 io_errors: host_spine
                     .io_errors
@@ -5473,6 +5478,7 @@ fn checked_host_operation_pairs(
         (roles.op_fs_change_owner, ken_host::HostOpV1::FsChangeOwner),
         (prelude.private_fs_open_id, ken_host::HostOpV1::FsOpen),
         (prelude.private_fs_open_directory_id, ken_host::HostOpV1::FsOpenDirectory),
+        (prelude.private_fs_enter_directory_id, ken_host::HostOpV1::FsEnterDirectory),
         (prelude.private_fs_read_directory_batch_id, ken_host::HostOpV1::FsReadDirectoryBatch),
         (prelude.private_fs_set_length_id, ken_host::HostOpV1::FsSetLength),
         (prelude.private_fs_sync_id, ken_host::HostOpV1::FsSync),
@@ -5724,6 +5730,7 @@ fn checked_host_spine_v1(
         file_operation_change_owner: resolve_id(roles.file_operation_change_owner)?,
         user_account: resolve_id(roles.user_account)?,
         group_account: resolve_id(roles.group_account)?,
+        private_directory_grant: resolve_id(prelude.private_directory_grant_id)?,
         process_take_pipe_write_constructor: resolve_id(prelude.px10_op_ids[3])?,
         // Order is the contract — the roster documents it at the capture site.
         io_errors: [
@@ -6077,6 +6084,8 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         &spine.group_account,
         // The operation that changes an owner appends after them.
         &spine.file_operation_change_owner,
+        // The answer of the directory bracket appends after it.
+        &spine.private_directory_grant,
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());

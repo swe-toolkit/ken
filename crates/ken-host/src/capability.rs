@@ -356,6 +356,25 @@ impl Cap {
     pub fn scope(&self) -> &FsScope {
         &self.scope
     }
+    /// The capability at a directory that was opened under this one (spec 38
+    /// §1.14.3). Nothing else makes one capability from another at run time. It
+    /// belongs to the same mint, and each part is at most that of `self`: the
+    /// rights without `EXECUTE`, no link is followed, and no Net or resolver
+    /// grant.
+    pub(crate) fn at_directory(&self, root: FsHandle, identity: FsIdentity) -> Self {
+        Self {
+            authority: self.authority,
+            mint: Arc::clone(&self.mint),
+            scope: self.scope.child(
+                self.scope.rights.intersect(RightSet::ALL),
+                root,
+                identity,
+                SymlinkPolicy::NoFollow,
+            ),
+            net: NetScopeV1::default(),
+            resolver: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
