@@ -207,7 +207,9 @@ fn answer (n : Int) : Int = add_int (r n) (ranked Int Rank_instance_Int n)
     has(&error, &["E0093", "decl:T::r", reason]);
 }
 
-/// The same with two libraries, and a program that knows nothing of the module.
+/// The same with two libraries, and a program that knows nothing of the module. The instance
+/// has one name in both, so the comparison of declarations refuses it, and not the one for
+/// two instances.
 #[test]
 fn two_libraries_with_two_versions_of_an_instance_are_refused() {
     let again = USES_RANK.replace(" r ", " s ");
@@ -365,8 +367,63 @@ fn answer (n : Int) : Int = add_int (r n) (kept Int Fact_instance_Int n)
     answers(&there, program, &[built.pinned()], "6\n16\n");
 }
 
-/// Section 6, step 4. Two libraries bring an instance for one type from two modules: in
-/// one version it stands with the class, in the other with the type.
+/// Section 6, step 4, and the seed `two-library-instance-conflict`. Each library brings an
+/// instance of its own for one class and one type. Both have the class from `Some.Rank` and
+/// the type from `Some.Kind`, and the two instances have two names, so no other comparison
+/// refuses the second one. The control is two libraries with the one instance: a declaration
+/// that is shared is no second one.
+#[test]
+fn two_libraries_with_two_instances_for_one_type_are_refused() {
+    let class = "pub class Rank a { rank : a → Int }
+pub fn of (a : Type) (d : Rank a) (x : a) : Int = d.rank x
+";
+    let kind = "pub data Kind = One | Two\nexport One, Two\n";
+    let instance = |head: &str, one: u32| {
+        format!(
+            "instance Rank {head} {{ rank = λk. match k {{ One ↦ ({one} : Int); Two ↦ (2 : Int) }} }}\n"
+        )
+    };
+    // The class's module calls the type by a second name, which names its instance.
+    let with_class = format!(
+        "import Some.Kind (Kind, One, Two)\n{class}pub def Weight = Kind\n{}",
+        instance("Weight", 10)
+    );
+    let with_type = format!("import Some.Rank (Rank)\n{kind}{}", instance("Kind", 200));
+    let beside_the_class = [("Some/Kind", kind), ("Some/Rank", &*with_class)];
+    let beside_the_type = [("Some/Kind", &*with_type), ("Some/Rank", class)];
+    let library = |module: &str, function: &str, home: &str, name: &str, modules: &[_]| {
+        let text = format!(
+            "import Some.Kind (Kind, One)
+import Some.Rank (of)
+import {home} (Rank_instance_{name})
+pub fn {function} (n : Int) : Int = add_int n (of Kind Rank_instance_{name} One)
+"
+        );
+        Library::new(module, &text, &[function], modules)
+    };
+    let program = "import A (a)
+import B (b)
+fn answer (n : Int) : Int = add_int (a n) (b n)
+";
+    let first = library("A", "a", "Some.Rank", "Weight", &beside_the_class);
+    let same = library("B", "b", "Some.Rank", "Weight", &beside_the_class);
+    let pins = [first.pinned(), same.pinned()];
+    answers(&Folder::new(&[]), program, &pins, "26\n36\n");
+
+    let other = library("B", "b", "Some.Kind", "Kind", &beside_the_type);
+    let error = refusal(
+        &Folder::new(&[]),
+        program,
+        &[first.pinned(), other.pinned()],
+    );
+    let reason = "B brings the instance Some.Rank.Rank Kind of the module Some.Kind, and there \
+                  is the one of the module Some.Rank";
+    has(&error, &["E0093", reason]);
+}
+
+/// Section 6, step 4. One instance in two modules: in one version it stands with the class,
+/// in the other with the type. It has one name in both, so the comparison of the modules
+/// refuses it, and not the one for two instances.
 #[test]
 fn two_libraries_with_an_instance_from_two_modules_are_refused() {
     let class = "pub class Rank a { rank : a → Int }
