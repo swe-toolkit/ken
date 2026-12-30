@@ -260,6 +260,10 @@ claim with no conformance case is a claim no one can rely on
   and group order; full, fresh user/group account records, raw name octets,
   no-lookup key refusals, ordered group lists and database limits; exact
   `EPERM` mapping and the `System` effect-row boundary.
+- `surface/ffi-io/seed-host-niceness.md` — RT-HOST-NICENESS `38 §§1.11.5,
+  1.17`, `62 §§1, 4`: read/change effect rows and authority, host error
+  mapping, numeric clipping and sign discrimination, and per-thread child
+  inheritance and non-retroactivity.
 - `surface/ffi-io/seed-nonblocking-socket.md` — PX12 Inc A `38 §1.13.4`:
   receive, accept and datagram outcomes; stream and datagram send backpressure;
   stream EOF and datagram bounds for zero windows; blocking-socket behavior;
