@@ -2,14 +2,18 @@
 
 Format: `../README.md`.
 Spec: Chapter 49 §§1–7.4; Chapter 46 §1.3; Chapter 33 §§1, 4, 6 at
-exact tip `d236bebab47b4cf64d944f18cf6d7008f69a6ddb`.
-Architect ruling: `evt_76dsgfq2q9f9b`; four-change review delta:
-`evt_45vjd76fcsb62`.
+exact tip `52a2bb8ce7fe3db3b50908a4362a5ab073c38816`.
+Architect rulings: `evt_76dsgfq2q9f9b` and `evt_2v992m3g4ewy`; four-change
+review delta: `evt_45vjd76fcsb62`.
 
-This seed covers companion version 5, exports compiled in the consumer,
+This seed covers companion version 6, exports compiled in the consumer,
 second-table ordering and cross-table identity, name reach from either
-export table, the §7 observations, and the named producer refusals. The
-saved-export format remains v0 and the native-name scheme remains 2.
+export table, effect-row metadata, the §7 observations, and the named
+producer refusals. Valid v6 fixtures include complete `effects` entries
+for exports and reached declarations unless a case changes them. The
+saved-export format remains v0 and the native-name scheme remains 2. Earlier
+product tests recorded below do not exercise v6 declaration-table behavior;
+no v6 execution result is claimed.
 
 The nonempty-level-parameter producer refusal is unpinned here. No source
 input to the library builder reaches that state: 32's written levels are
@@ -123,13 +127,13 @@ source-level producer program.
 - why: consumer-compiled bodies use the declaration identities in their
   saved closures, not a same-spelled module from another package.
 
-## Companion version 5 and second-table validation
+## Companion version 6 and second-table validation
 
 ### runtime/native-library/second-table-order-is-canonical-symbol-bytes
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2, 2.2, 6, 7.2; §46 §5.1.
-- given: construct a valid version-5 companion with first-table `inc` and
+- given: construct a valid version-6 companion with first-table `inc` and
   second-table exports `zz` and `aaa`. Their stable symbols have the same
   prefix and final components of lengths two and three bytes. Derive the
   companion hash from the table encoded in the order of their
@@ -152,7 +156,7 @@ source-level producer program.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6.
-- given: start from an accepted version-5 companion with `inc` in the
+- given: start from an accepted version-6 companion with `inc` in the
   first table and a distinct second-table export. For the refusal, add
   the same `inc` symbol and public name to the second table, preserve
   canonical table ordering, recompute `companion_hash`, and pin the new
@@ -167,7 +171,7 @@ source-level producer program.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 4.1, 6, 7.2.
-- given: start from an accepted version-5 companion with `inc : Int → Int`
+- given: start from an accepted version-6 companion with `inc : Int → Int`
   in the first table and matching saved export, archive, hash, and pin.
   For the refusal, move `inc` to the second table, keep its saved export
   and digest, recompute `companion_hash`, and use that digest as the
@@ -209,8 +213,12 @@ source-level producer program.
   - A declaration with no body, such as a public data family requested
     as a callable export; the control exports a function with a body
     that returns a value of that family.
-  - A function with effects of its own; the control has a
-    `Console`-row function argument in its type but no effects of its own.
+  - The source-pure `big` export whose body reaches `Console` through its
+    dictionary while its stated own row omits `Console`; the control gives
+    `big` a `Console` own row. A `wide` control states a strict superset of
+    its reached effects.
+  - A function with a `Console`-row function argument in its type and no
+    own effects; its second-table placement is due to shape, not the row.
   - A function with a `requires` clause; the control has the same
     callable body without that clause.
   - A function whose result is a type; the control returns an ordinary
@@ -221,16 +229,30 @@ source-level producer program.
     function, so the class occurs only in its body and not its declared
     type.
 - expect: each ineligible export is refused under its named reason:
-  `it has no body`, `it has effects`, "it has a `requires` clause", `its
-  result is a type`, `argument N is or holds a class`, or `its result is or
-  holds a class`.
-  Each positive control builds and its program answers as the source
-  build. The row-in-type control is placed in the second table and is
-  not refused for `it has effects`; only effects of the export itself
-  trigger that reason.
+  `it has no body`, "it has a `requires` clause", `its result is a type`,
+  `argument N is or holds a class`, or `its result is or holds a class`.
+  The `big` fixture with an omitted reached effect is refused before the
+  companion is written, with the message naming the export and effect. Its
+  complete-row control and the `wide` control build. Other positive controls
+  build and their programs answer as the source build. The row-in-type
+  function is in the second table because of its callable shape; it does not
+  trigger an own-row refusal.
 - why: a second-table body is useful only when the saved declaration
   contains enough information for the consumer to compile the same
   source-visible function.
+
+### runtime/native-library/producer-row-variable-refused
+
+- promise class: durable invariant.
+- spec: §49 §2.2; §36 §§1.5.1–1.5.2.
+- given: L exports row-polymorphic `traverse` with argument
+  `(f : a →[e] b)`, input `(xs : List a)`, result `List b`, and row
+  `visits [e]`. The same implicit `e` occurs in the argument and declared
+  row.
+- expect: the producer refuses before writing a v6 companion because the
+  `effects` entry would contain row variable `e`. No v6 companion is emitted.
+- why: the declaration-table encoding records concrete effect labels, not
+  a row variable.
 
 ## Trust report
 
@@ -261,10 +283,10 @@ source state.
 ## Provenance
 
 First-party provenance is Chapter 49 at exact tip
-`d236bebab47b4cf64d944f18cf6d7008f69a6ddb`, the Architect ruling
-`evt_76dsgfq2q9f9b`, and the exact four-change child approval
-`evt_45vjd76fcsb62`. No external references, `local/refs`, or copyleft
-material were consulted.
+`52a2bb8ce7fe3db3b50908a4362a5ab073c38816`, the generic-export ruling
+`evt_76dsgfq2q9f9b`, its four-change child approval `evt_45vjd76fcsb62`,
+and the v6 effects ruling `evt_2v992m3g4ewy`. No external references,
+`local/refs`, or copyleft material were consulted.
 
 CV ran targeted local program tests at runtime code tip `f7215dc8b`:
 `rt_native_library_checked_exports` passed 7 named tests. The named emitter

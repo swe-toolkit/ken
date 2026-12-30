@@ -2,10 +2,12 @@
 
 Format: `../README.md`.
 Spec: Chapters 33 §3.3; 36 §§1.1, 1.4; 46 §§3.1, 3.2, 5.1, 7; and
-49 §§2–3, 4.1, 6, 7.2 at exact tip `d236bebab47b4cf64d944f18cf6d7008f69a6ddb`.
+49 §§2–3, 4.1, 6, 7.2 at exact tip `52a2bb8ce7fe3db3b50908a4362a5ab073c38816`.
 
-These are contract expectations. No product tests, native-library build,
-official conformance runner, or CI run was done for this seed.
+These are contract expectations. Every valid v6 fixture carries the
+complete declaration table required by §49 §§2.2–2.3, except where a case
+explicitly mutates it. No product tests, native-library build, official
+conformance runner, or CI run was done for this seed.
 
 ## Type names and field access
 
@@ -111,10 +113,10 @@ official conformance runner, or CI run was done for this seed.
 - why: public-name omission is reported without changing the build result
   or confusing a reached class with a record available to the consumer.
 
-### runtime/native-library/records-effect-row-types-are-excluded
+### runtime/native-library/records-effect-row-types-are-listed-with-metadata
 
 - promise class: durable invariant.
-- spec: §49 §§2.3, 4.1, 6; §36 §§1.1, 1.4.
+- spec: §49 §§2.2, 2.3, 4.1, 6; §36 §§1.1, 1.4.
 - given: make three pairs of otherwise identical checked-package fixtures,
   with matching package identities and stable declaration symbols. Vary only
   one function type's latent row: in public `Box`'s constructor `MkBox`,
@@ -122,43 +124,41 @@ official conformance runner, or CI run was done for this seed.
   of these types, private pure helpers have signatures
   `never_X : X → Int → Int` and `past_X : (X → Int → Int) → Int → Int`.
   An exported result index uses `At (past_X never_X n)`; no export takes or
-  returns `X`.
-  Keep `Run`'s field names, count, and order fixed.
-- expect: all six provider builds succeed. Each empty-row fixture includes
-  its reached type name; the data
-  family also includes its exported constructor. Each non-empty-row fixture
-  omits its type name, and the data family's constructor is omitted too.
-  The field table still lists the reached record in both fixtures with the
-  same ordered fields. The producer reports one stderr line and one returned
-  omission entry for each omitted public type name, including the data type,
-  record, and type definition, but does not report the constructor separately.
-  Literal reason spelling and line order are not pinned; standard output is
-  unchanged.
-- why: the saved export does not state the row. Publishing these names would
-  lead the consumer to treat the type's functions as pure; field-name
-  registration remains governed by the independent field-table rule.
+  returns `X`. Keep `Run`'s field names, count, and order fixed. All fixtures
+  have valid v6 declaration entries for their exports and reached types.
+- expect: all six provider builds succeed. Each reached public type name is
+  in the type table whether its carried row is empty or nonempty; the data
+  family also contributes its exported constructor. For each nonempty-row
+  fixture, the declaration table preserves the carried `Console` row under
+  the checked declaration identity. The field table lists the reached record
+  in both fixtures with the same ordered fields. No row-bearing type is
+  reported as omitted; standard output is unchanged.
+- why: effect-row types are eligible for the type table because v6 binds
+  their carried rows in the declaration table; field-name registration
+  remains an independent contract.
 
-### runtime/native-library/records-effect-row-import-does-not-become-pure
+### runtime/native-library/records-effect-row-import-preserves-effects
 
 - promise class: discriminating.
-- spec: §49 §§2.3, 4.1; §33 §3.3; §36 §§1.1, 1.4.
+- spec: §49 §§2.2, 2.3, 4.1, 6; §33 §3.3; §36 §§1.1, 1.4.
 - given: L has public type definition `Act`, naming
   `Int →[Console] Int`, and public `Box` with constructor `MkBox` carrying
   that function type. For each `X` in `{Act, Box}`, reach the name only
   through private pure helpers `never_X : X → Int → Int` and
   `past_X : (X → Int → Int) → Int → Int`, used by an exported result index
-  `At (past_X never_X n)`; no export takes or returns `Act` or `Box`. Compare
-  builds with L's source and compiled library: one pure function takes
-  `k : Act` and applies it; another takes `b : Box`, matches `MkBox k`, and
-  applies `k`. Keep an empty-row version of each fixture as a positive
-  control.
-- expect: both effectful source programs refuse by effect escape. The
-  library-consumer programs refuse at name resolution with `UnboundName`;
-  they must not treat the omitted names' functions as pure. Both empty-row
-  controls build from source and from the library with matching behavior.
-- why: the name table must not erase a latent effect that the saved export
-  cannot state. Including the effectful names makes the library-only program
-  falsely build where the source program refuses.
+  `At (past_X never_X n)`; no export takes or returns `Act` or `Box`. The
+  v6 declaration table has the complete `effects` population, including
+  each carried `Console` row. Compare builds with L's source and compiled
+  library: one pure function takes `k : Act` and applies it; another takes
+  `b : Box`, matches `MkBox k`, and applies `k`. Keep an empty-row version
+  of each fixture as a positive control.
+- expect: the type table includes `Act`, `Box`, and `MkBox`; the declaration
+  table preserves their carried effects. Both effectful source programs and
+  library-consumer programs refuse the pure call by effect escape, not
+  `UnboundName`. Both empty-row controls build from source and from the
+  library with matching behavior.
+- why: the type table publishes row-bearing declarations only with the v6
+  metadata that keeps their carried effect from becoming pure.
 
 ### runtime/native-library/effect-row-type-argument-keeps-wrapper-name
 
@@ -174,8 +174,9 @@ official conformance runner, or CI run was done for this seed.
   refuse the effectful pure call by effect escape, but both accept the
   empty-row control. The library does not treat the effectful type argument
   as pure.
-- why: the exclusion applies to a declaration that carries a row, not to
-  every type family instantiated with a row-bearing argument.
+- why: `Wrap` itself has no carried effect row, and an effectful type
+  argument does not remove its name. The consumer still sees the argument's
+  row and refuses a pure call that uses it.
 
 ## Checked field names and package identity
 
@@ -268,7 +269,7 @@ official conformance runner, or CI run was done for this seed.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2.1, 2.2, 3.
-- given: use a version-5 companion with two reached records whose stable
+- given: use a version-6 companion with two reached records whose stable
   symbols sort in the opposite order from their source declarations. Derive
   the field-table bytes and the native-name preimage independently.
 - expect: the field table begins with its `u64be` entry count and entries
@@ -284,7 +285,7 @@ official conformance runner, or CI run was done for this seed.
 
 - promise class: normative compatibility vector.
 - spec: §49 §§2.1, 2.2, 3, 6, 7.2.
-- given: start from an accepted version-5 fixture with reached records
+- given: start from an accepted version-6 fixture with reached records
   `Point { x : Int, y : Int }` and `Meter { value : Int }`. Keep the
   archive and saved exports fixed. For each mutation below, recompute the
   companion hash and use it as the request pin; keep earlier checks valid.
@@ -304,7 +305,7 @@ official conformance runner, or CI run was done for this seed.
 
 - promise class: durable invariant.
 - spec: §49 §§2.2, 6, 7.2.
-- given: start from a valid version-5 companion and pin. For each row,
+- given: start from a valid version-6 companion and pin. For each row,
   make only the stated field-table change, recompute the companion hash,
   and use that value as the pin. Keep preceding checks valid.
 - expect: each independent fixture refuses at step 4:
@@ -342,9 +343,9 @@ First-party provenance is the frame
 `docs/program/issues/LANG-NATIVE-LIBRARY-RECORDS-AND-TYPE-NAMES.md` at
 `622b0699e7bf66506087b7a315ece4906371566d`, the complete AC-0 ruling
 `evt_7dbyssz5crmnx`, the class-exclusion refinement `evt_19c8eakqdmpj7`,
-the effect-row ruling `evt_2mqa4dhjyhztv`, and the exact specification tip
-above. No external references, `local/refs`, or copyleft material were
-consulted.
+the effect-row ruling `evt_2mqa4dhjyhztv`, the v6 declaration-table
+ruling `evt_2v992m3g4ewy`, and the exact specification tip above. No
+external references, `local/refs`, or copyleft material were consulted.
 
 Checks: 4 fired: row-bearing names enter only through the `At` result
 index, not an export argument or result; `Wrap` is reached through the

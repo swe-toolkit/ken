@@ -4,6 +4,8 @@ import Capability.Console.Text (print_line)
 
 import Capability.Process.Exit (host_program)
 
+import Data.Numeric.Nat.Arithmetic (half)
+
 -- Rosetta Code: Hailstone sequence
 -- https://rosettacode.org/wiki/Hailstone_sequence
 --
@@ -23,19 +25,6 @@ fn natAdd (a : Nat) (b : Nat) : Nat =
   match a {
     Zero ↦ b;
     Suc m ↦ Suc (natAdd m b)
-  }
-
--- half n = n/2 (only meaningful when n is even; caller checks first).
--- SCT: `m2` is a strict sub-term of `n` (two Suc-peels deep, same
--- double-nested-match-then-recurse shape as this corpus's own `natSub`).
-fn half (n : Nat) : Nat =
-  match n {
-    Zero ↦ Zero;
-    Suc m ↦
-      match m {
-        Zero ↦ Zero;
-        Suc m2 ↦ Suc (half m2)
-      }
   }
 
 fn isEven (n : Nat) : Bool =

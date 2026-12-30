@@ -322,6 +322,22 @@ pub fn factorial (n : Nat) : Nat =
     Suc k ↦ mul (Suc k) (factorial k)
   }
 
+pub fn two_to (n : Nat) : Nat =
+  match n {
+    Zero ↦ Suc Zero;
+    Suc b ↦ add (two_to b) (two_to b)
+  }
+
+pub fn half (n : Nat) : Nat =
+  match n {
+    Zero ↦ Zero;
+    Suc b ↦
+      match b {
+        Zero ↦ Zero;
+        Suc c ↦ Suc (half c)
+      }
+  }
+
 theorem suc_injective (a : Nat) (b : Nat) (h : Equal Nat (Suc a) (Suc b)) : Equal Nat a b =
   cong Nat Nat (Suc a) (Suc b) pred_nat h
 
@@ -381,7 +397,8 @@ this package adds no axiom for it.
 
 `add` and `mul` recurse on their second argument. The third value-producing
 definition, `factorial`, recurses on its argument and uses `mul` in the
-successor case. The checked laws of `add` and `mul` carry exactly the
+successor case. `two_to n` is the `n`th power of two, and `half n` is half of
+`n`, rounded down. The checked laws of `add` and `mul` carry exactly the
 structural recursion they need and are discoverable as members of `add::…`
 or `mul::…`.
 The zero-sum inversion laws split on the second summand: a `Suc` summand
@@ -409,6 +426,10 @@ The operations remain ordinary values and reduce on concrete naturals.
 const add_two_three : Nat = add (Suc (Suc Zero)) (Suc (Suc (Suc Zero)))
 
 const mul_two_three : Nat = mul (Suc (Suc Zero)) (Suc (Suc (Suc Zero)))
+
+const two_cubed : Nat = two_to (Suc (Suc (Suc Zero)))
+
+const half_of_five : Nat = half (Suc (Suc (Suc (Suc (Suc Zero)))))
 
 const three_as_int : Int = nat_to_int (Suc (Suc (Suc Zero)))
 ```

@@ -80,9 +80,9 @@ import Capability.System.Resource
     withResource)
 
 import Core.Classes.LawfulClasses
-  (IsTrue, and_true, bool_and, bool_eq, bool_not, bool_or, bytes_deceq_eq)
+  (DecEq_instance_UInt8, IsTrue, and_true, bool_and, bool_eq, bool_not, bool_or, bytes_deceq_eq)
 
-import Data.Collections.Derived (reverse)
+import Data.Collections.Derived (contains, reverse)
 
 import Data.Filesystem.Metadata (metadata_kind, metadata_mode)
 
@@ -315,7 +315,8 @@ fn letters (options : Options) (argument : Bytes) (cluster : List UInt8) : Lette
             102 ↦ letters (MkOptions walk report True mode) argument more;
             118 ↦ letters (MkOptions walk Everything hush mode) argument more;
             _ ↦
-              match is_in letter (bytes_to_list b"ugoa+=,rwxXst01234567") {
+              match contains UInt8 DecEq_instance_UInt8 letter
+                (bytes_to_list b"ugoa+=,rwxXst01234567") {
                 False ↦ BadLetter letter;
                 True ↦
                   Flags
@@ -332,13 +333,6 @@ fn letters (options : Options) (argument : Bytes) (cluster : List UInt8) : Lette
               }
           }
       }
-  }
-
-fn is_in (octet : UInt8) (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons first rest ↦
-      bool_or (eq_int (uint8_to_int first) (uint8_to_int octet)) (is_in octet rest)
   }
 ```
 

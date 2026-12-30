@@ -38,8 +38,9 @@ The contract is spec §78,
 ### Membership, translation and deletion
 
 `byte_member set b` is true exactly when some byte of `set` compares equal to
-`b`. Every byte comparison in this package is
-`eq_int (uint8_to_int x) (uint8_to_int y)`, written at its site.
+`b`: it is `contains` of `Data.Collections.Derived` with the set first. Every
+other byte comparison in this package is written at its site as
+`eq_int (uint8_to_int x) (uint8_to_int y)`.
 
 `translate_byte set1 set2 b` returns `b` when `b` is absent from `set1` or
 `set2` is empty. Otherwise it takes the position of the last occurrence of
@@ -53,17 +54,14 @@ same position, so the last occurrence wins. Once `set2` runs out, the target
 is `fill`, the last byte of `set2`.
 
 ```ken
-import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or)
+import Core.Classes.LawfulClasses (DecEq_instance_UInt8, IsTrue, bool_and, bool_not, bool_or)
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Collections.Derived (filter, list_append, map)
+import Data.Collections.Derived (contains, filter, list_append, map)
 
 pub fn byte_member (set : List UInt8) (b : UInt8) : Bool =
-  match set {
-    Nil ↦ False;
-    Cons x rest ↦ bool_or (eq_int (uint8_to_int x) (uint8_to_int b)) (byte_member rest b)
-  }
+  contains UInt8 DecEq_instance_UInt8 b set
 
 pub fn translate_byte (set1 : List UInt8) (set2 : List UInt8) (b : UInt8) : UInt8 =
   match set2 {

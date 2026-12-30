@@ -23415,6 +23415,7 @@ pub(crate) fn elaborate_space_decl(
         elab.globals.insert(qualified_name.clone(), operation_id);
         elab.effect_rows
             .insert(qualified_name.clone(), declared_row.clone());
+        elab.effect_rows_by_id.insert(operation_id, declared_row.clone());
         results.push(ElabResult {
             postulate_ids: Vec::new(),
             name: qualified_name,

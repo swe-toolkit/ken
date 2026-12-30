@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use ken_runtime::LibraryExportShape;
 use sha2::{Digest, Sha256};
 
+use super::library_effects::{described, encode_effects, library_effects, EffectTable};
 use super::library_types::{
     class_in_type, export_type, is_type, is_type_definition, reached_from_types, ExportType,
 };
@@ -26,7 +27,7 @@ use crate::saved_export::{
 };
 
 pub(super) const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
-pub(super) const COMPANION_VERSION: u64 = 5;
+pub(super) const COMPANION_VERSION: u64 = 6;
 const COMPANION_SPEC_REF: &str = "spec/40-runtime/49-library-artifact-contract.md";
 const NAME_KIND: &str = "KenNativeLibraryExportName";
 const NAME_VERSION: u64 = 2;
@@ -72,6 +73,9 @@ pub struct NativeLibraryCompanion {
     /// meet, public or not, and the names of its fields in their order. By the octets of
     /// the symbol.
     pub records: Vec<(StableSymbol, Vec<String>)>,
+    /// The declaration table (section 2.2): the effects of each export and of each
+    /// declaration that a program can meet in its type. By the octets of the symbol.
+    pub effects: Vec<(StableSymbol, DeclaredEffects)>,
     pub native_archive_digest: [u8; 32],
     pub runtime_support_abi_identity: String,
     pub target_abi_identity: [u8; 32],
@@ -104,6 +108,7 @@ impl NativeLibraryCompanion {
         }
         encode_types(&self.types, &mut out);
         encode_records(&self.records, &mut out);
+        encode_effects(&self.effects, &mut out);
         out.raw(&self.native_archive_digest);
         out.str(&self.runtime_support_abi_identity);
         out.raw(&self.target_abi_identity);
@@ -238,7 +243,6 @@ pub struct UnnamedType {
 pub enum UnnamedReason {
     Class,
     NotReached,
-    Effects,
     Assumed,
 }
 
@@ -247,7 +251,6 @@ impl fmt::Display for UnnamedType {
         let reason = match self.reason {
             UnnamedReason::Class => "a class does not cross the boundary of a library",
             UnnamedReason::NotReached => "no export has it in its type",
-            UnnamedReason::Effects => "it holds a function with effects",
             UnnamedReason::Assumed => "it is assumed and has no definition",
         };
         write!(f, "{}: {reason}", self.name)
@@ -281,6 +284,7 @@ pub fn build_native_library(
         records,
         unnamed: unnamed_types,
     } = program_names(&library, &names, &roots).map_err(unnamed)?;
+    let effects = stated_effects(&library, &names, &roots)?;
     let records_digest = records_digest(&records);
     let ElaboratedNativeProgramV1 {
         env,
@@ -432,6 +436,7 @@ pub fn build_native_library(
         checked_exports,
         types,
         records,
+        effects,
         native_archive_digest: Sha256::digest(&archive).into(),
         runtime_support_abi_identity: runtime_support_abi_identity(),
         target_abi_identity: ken_runtime::NATIVE_TARGET_ABI_MANIFEST_HASH,
@@ -542,9 +547,6 @@ fn program_names(
             UnnamedReason::Class
         } else if !ids.contains(&ty) {
             UnnamedReason::NotReached
-        } else if env.type_carried_rows_by_id.contains_key(&ty) {
-            // An import could not tell its caller of them.
-            UnnamedReason::Effects
         } else if env.env.inductive(ty).is_none() && !is_type_definition(env, ty) {
             UnnamedReason::Assumed
         } else {
@@ -568,6 +570,22 @@ fn program_names(
         types: types.into_iter().collect(),
         records,
         unnamed: unnamed.into_values().collect(),
+    })
+}
+
+fn stated_effects(
+    library: &ElaboratedNativeProgramV1,
+    names: &DeclaredNames,
+    roots: &[LibraryRoot],
+) -> Result<EffectTable, NativeProgramBuildError> {
+    let env = &library.env;
+    let exports = roots.iter().map(|root| root.id).collect::<Vec<_>>();
+    let described = described(env, names, &exports).map_err(unnamed)?;
+    library_effects(env, names, &exports, described).map_err(|(symbol, reason)| {
+        NativeProgramBuildError::LibraryExport {
+            name: symbol.components.last().cloned().unwrap_or_default(),
+            reason,
+        }
     })
 }
 
@@ -638,13 +656,6 @@ fn library_roots(
         if !level_params.is_empty() {
             return Err(refuse(name, "it is polymorphic".into()));
         }
-        if env
-            .effect_rows_by_id
-            .get(id)
-            .is_some_and(|row| !row.row_vars().is_empty() || !row.concrete_effects().is_empty())
-        {
-            return Err(refuse(name, "it has effects".into()));
-        }
         // A call of it gives rise to a proof obligation, which the saved export does not say.
         if env.preconditions.contains_key(id) {
             return Err(refuse(name, "it has a `requires` clause".into()));
@@ -685,7 +696,7 @@ fn eta_long(ty: &ExportType, body: &Term) -> Term {
 }
 
 /// The runtime program of one export: the way of an ordinary target, since a
-/// pure function has no host root.
+/// function whose values cross has no host root.
 fn erase_library_export(
     manifest: &CompilerManifest,
     name: &str,

@@ -65,7 +65,7 @@ import Data.Collections.Derived
 
 import Data.Collections.List (length)
 
-import Data.Numeric.Nat.Arithmetic (add)
+import Data.Numeric.Nat.Arithmetic (add, half)
 
 pub fn merge_sort (a : Type) (le : a → a → Bool) (xs : List a) : List a =
   merge_sort_fuel a le (length a xs) xs
@@ -114,16 +114,6 @@ fn merge_sort_fuel (a : Type) (le : a → a → Bool) (fuel : Nat) (xs : List a)
                   f
                   (drop a (half (length a (Cons a x (Cons a y yt)))) (Cons a x (Cons a y yt))))
           }
-      }
-  }
-
-fn half (n : Nat) : Nat =
-  match n {
-    Zero ↦ Zero;
-    Suc m ↦
-      match m {
-        Zero ↦ Zero;
-        Suc k ↦ Suc (half k)
       }
   }
 
@@ -1421,8 +1411,7 @@ theorem merge_sort_reject_right_first
 ```
 
 **Local helpers.** `Derived` exports `take` but keeps its `drop` and the
-take-drop decomposition private, and the catalog has no public halving
-function on `Nat`. This package therefore defines `half`, `drop` and
+take-drop decomposition private. This package therefore defines `drop` and
 `take_drop` privately. The step lemmas restate single unfolding steps of this
 package's `merge` and of `Derived.insert`; no public export provides them.
 
@@ -1454,7 +1443,7 @@ package's `merge` and of `Derived.insert`; no public export provides them.
 4. **Derivation path.** `merge` and `merge_into` are structural recursions on
    built-in `List`. `merge_sort` adds fuel, `length` from
    `Data.Collections.List`, `take` and `sort` from `Data.Collections.Derived`,
-   and the private `half` and `drop`. The proofs use `Derived`'s `insert`,
+   `half` from `Data.Numeric.Nat.Arithmetic`, and the private `drop`. The proofs use `Derived`'s `insert`,
    `is_sorted`, `starts_after`, `count` and `Perm` with their public bridges,
    `add` from `Data.Numeric.Nat.Arithmetic`, and `cong`, `sym` and `trans` from
    `Core.Logic.Transport`.

@@ -76,7 +76,7 @@ import Data.Numeric.Nat.Order (leq_nat_weaken_right, min, sub)
 import Core.Logic.Compare (list_compare, list_eq)
 
 import Core.Classes.LawfulClasses
-  (IsTrue, bool_and, bool_or, bool_leq, bool_false_of_not_true, leq_nat, leqChar)
+  (DecEq, IsTrue, bool_and, bool_or, bool_leq, bool_false_of_not_true, leq_nat, leqChar)
 
 import Core.Logic.And (And as Conj)
 
@@ -158,12 +158,22 @@ The structural `is_sorted` predicate uses that same Ω conjunction for
 adjacent elements and recurses on the tail; empty and singleton lists are
 vacuously sorted. Its checked definition adds no trusted-base entry.
 
+`list_elem` states that an element is in a list. `contains` decides it, for a
+type with a lawful equality. It goes through the list from the front and stops at
+the first equal element.
+
 ```ken
 pub fn list_elem (a : Type) (x : a) (xs : List a) : Omega =
   match xs {
     Nil ↦ Bottom;
     Cons y rest ↦ ‖ Or (Equal a x y) (list_elem a x rest) ‖
   }
+
+-- The equality is written out, `λy. λz. d.eq y z`, because the native compiler
+-- takes a function as an argument only if it can see its body.
+
+pub fn contains (a : Type) (d : DecEq a) (x : a) (xs : List a) : Bool =
+  mem a (λy. λz. d.eq y z) x xs
 
 pub theorem list_elem_head (a : Type) (x : a) (rest : List a) : list_elem a x (Cons a x rest) =
   trunc_intro (Inl (Equal a x x) (list_elem a x rest) Refl)
@@ -6026,8 +6036,8 @@ reference implementation.
 1. **Spec / WP.** `spec/30-surface/37-strings-collections.md §2.4/§2.5/
    §2.5.1/§4.1`; WP `L3-strings-surface` (this package, slice 2/2);
    `L3-strings-roundtrip` (slice 1, the native round trip this rides).
-2. **Public API.** Operations: `bytes_nat_length`, `concat_map`, `count`,
-   `eq_from_ord`, `filter`, `length`, `list_append`, `list_concat`, `list_all`,
+2. **Public API.** Operations: `bytes_nat_length`, `concat_map`, `contains`,
+   `count`, `eq_from_ord`, `filter`, `length`, `list_append`, `list_concat`, `list_all`,
    `map`, `nth`, `reverse`, `reverse_onto`, `take`, `zip`.
    Attached proofs: `list_append::assoc`, `list_append::left_unit`,
    `list_append::right_unit`, `list_append::length`, `list_append::count`,

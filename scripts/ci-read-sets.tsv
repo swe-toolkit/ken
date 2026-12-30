@@ -102,6 +102,7 @@ crates/ken-cli/tests/lang_checked_ih_body_view_cause.rs	catalog/packages/	ken-cl
 crates/ken-cli/tests/lang_cli_resolution_report.rs	catalog/packages/	ken-cli::lang_cli_resolution_report
 crates/ken-cli/tests/lang_effect_row_cell_scrutinee_carried_row.rs	catalog/packages/	ken-cli::lang_effect_row_cell_scrutinee_carried_row
 crates/ken-cli/tests/lang_effect_row_closure_body.rs	catalog/packages/	ken-cli::lang_effect_row_closure_body
+crates/ken-cli/tests/lang_effect_row_imported_group.rs	catalog/packages/	ken-cli::lang_effect_row_imported_group
 crates/ken-cli/tests/lang_effect_row_let_bound_scrutinee_latent.rs	catalog/packages/	ken-cli::lang_effect_row_let_bound_scrutinee_latent
 crates/ken-cli/tests/lang_effect_row_local_latent.rs	catalog/packages/	ken-cli::lang_effect_row_local_latent
 crates/ken-cli/tests/lang_effect_row_match_binder_latent.rs	catalog/packages/	ken-cli::lang_effect_row_match_binder_latent

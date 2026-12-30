@@ -62,7 +62,7 @@ import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Collections.Derived (list_append)
 
-import Data.Numeric.Nat.Arithmetic (add)
+import Data.Numeric.Nat.Arithmetic (add, half, two_to)
 
 import Data.Numeric.Nat.Order (max, leq_nat_add_mono)
 
@@ -555,7 +555,8 @@ replaces an entry.
 `lookup_in` is the plain look-up in a list of entries: it reads the whole list
 and answers with the first entry of the key. `Ascending` says that each entry
 of a list comes strictly before the next one. The law about `depth` uses
-`two_to n`, the power of two, and `half n`, which rounds down.
+`two_to n`, the power of two, and `half n`, which rounds down, both of
+`Data.Numeric.Nat.Arithmetic`.
 
 ```ken
 pub fn lookup_in (k : Type) (v : Type) (d : Ord k) (key : k) (xs : List (Pair k v)) : Option v =
@@ -590,22 +591,6 @@ pub fn Ascending (k : Type) (v : Type) (d : Ord k) (xs : List (Pair k v)) : Prop
   match xs {
     Nil ↦ Top;
     Cons e rest ↦ And (NextAfter k v d (pair_fst k v e) rest) (Ascending k v d rest)
-  }
-
-pub fn two_to (n : Nat) : Nat =
-  match n {
-    Zero ↦ Suc Zero;
-    Suc b ↦ add (two_to b) (two_to b)
-  }
-
-pub fn half (n : Nat) : Nat =
-  match n {
-    Zero ↦ Zero;
-    Suc b ↦
-      match b {
-        Zero ↦ Zero;
-        Suc c ↦ Suc (half c)
-      }
   }
 ```
 
@@ -4211,9 +4196,8 @@ that needs a table imports this one.
 | `lookup_listed` | a look-up agrees with the list of entries |
 | `depth::logarithmic` | `2^(half depth)` is at most `size + 1` |
 
-`lookup_in`, `Ascending`, `NextAfter`, `two_to` and `half` are public because the
-laws are stated with them. The tree, its constructors and `MkOrderedTable` are
-private.
+`lookup_in`, `Ascending` and `NextAfter` are public because the laws are stated
+with them. The tree, its constructors and `MkOrderedTable` are private.
 
 **Source map.**
 

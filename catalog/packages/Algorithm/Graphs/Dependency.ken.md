@@ -46,7 +46,15 @@ import Data.Collections.Derived (is_sorted)
 import Data.Collections.Derived as DC
 
 import Data.Collections.Derived
-  (list_append, filter, list_elem, list_elem_head, list_elem_later, list_elem_transport)
+  (contains,
+    list_append,
+    filter,
+    list_elem,
+    list_elem_head,
+    list_elem_later,
+    list_elem_transport)
+
+export contains
 
 import Core.Logic.Or (Or, Inl, Inr)
 
@@ -829,12 +837,6 @@ pub theorem graph_union_reachable_reverse_swap
         (d.eq s)
         (λa. λb. Refl)))
     (graph_union_reachable_comm q fq (graph_reverse q g) g t (d.eq s))
-
-pub fn contains (q : Type) (d : DecEq q) (x : q) (xs : List q) : Bool =
-  match xs {
-    Nil ↦ False;
-    Cons y ys ↦ bool_or (d.eq x y) (contains q d x ys)
-  }
 
 pub fn before (q : Type) (d : DecEq q) (x : q) (y : q) (xs : List q) : Bool =
   match xs {
@@ -3807,15 +3809,16 @@ swap on a one-way chain.
 The public API exports six data families (`Graph`, `Walk`, `Cycle`,
 `ReachWitness`, `TopoOrder`, `OrderOrCycle`) and eight
 constructors (`MkGraph`, `WalkHere`, `WalkStep`, `MkCycle`, `MkReach`,
-`MkTopoOrder`, `HasOrder`, `HasCycle`). Its twenty-four functions are `edge`,
+`MkTopoOrder`, `HasOrder`, `HasCycle`). Its twenty-three functions are `edge`,
 `walk_append`, `graph_reachable`, `graph_find_walk`, `target_or`,
 `target_never`, `target_always`, `graph_reverse`, `walk_reverse`, `graph_union`,
-`graph_union_edge_cases`, `contains`, `before`, `no_duplicates`, `all_vertices`,
+`graph_union_edge_cases`, `before`, `no_duplicates`, `all_vertices`,
 `all_edges_forward`,
 `ordered_vertices`, `topo_order_edge_antitone`, `topo_order_reverse`,
 `topo_order_union`, `dependency_order_or_cycle`, `order_found`,
 `graph_from_successors`, and `successors_append`. Its one public constant is
-`graph_edgeless`. Forty-eight kernel-checked theorems expose the laws, including
+`graph_edgeless`, and it passes on `contains` of `Data.Collections.Derived`.
+Forty-eight kernel-checked theorems expose the laws, including
 `dependency_finds_order`, `dependency_finds_cycle`,
 `dependency_finds_order_edgeless`, the appended-list edge
 equation, `topo_order_reverse_vertices`, `topo_order_union_vertices`,

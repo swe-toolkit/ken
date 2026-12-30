@@ -68,11 +68,12 @@ import Capability.System.ErrorText
     io_error_text,
     write_error_text)
 
-import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or, bytes_deceq_eq)
+import Core.Classes.LawfulClasses
+  (DecEq_instance_Bytes, bool_and, bool_not, bool_or, bytes_deceq_eq)
 
 import Data.Binary.BytesJoin (bytes_join)
 
-import Data.Collections.Derived (filter, reverse)
+import Data.Collections.Derived (contains, filter, reverse)
 
 import Data.Sums.Combinators (is_some)
 
@@ -781,7 +782,7 @@ fn replacement_problem
                         b" with non-directory "
                         (shell_escape_always_bytes source)));
                 False ↦
-                  match is_member (base_name source) moved {
+                  match contains Bytes DecEq_instance_Bytes (base_name source) moved {
                     False ↦ None Bytes;
                     True ↦
                       Some
@@ -830,16 +831,6 @@ fn same_file (left : Entry) (right : Entry) : Bool =
                     (bool_and (eq_int left_major right_major) (eq_int left_minor right_minor))
               }
           }
-      }
-  }
-
-fn is_member (name : Bytes) (names : List Bytes) : Bool =
-  match names {
-    Nil ↦ False;
-    Cons first rest ↦
-      match bytes_deceq_eq first name {
-        True ↦ True;
-        False ↦ is_member name rest
       }
   }
 ```

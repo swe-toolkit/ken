@@ -102,7 +102,7 @@ struct Part {
 }
 
 /// Whether `t` mentions one of the `count` variables from `from` on.
-fn mentions_any(t: &Term, from: usize, count: usize) -> bool {
+pub(super) fn mentions_any(t: &Term, from: usize, count: usize) -> bool {
     count > 0 && shift(t, 1, from) != shift(t, 1, from + count)
 }
 

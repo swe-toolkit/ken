@@ -1,9 +1,9 @@
-//! APP-COREUTILS-LS-LONG-AND-ORDER: `examples/ls/ls.ken.md`, checked and run with the options
-//! that choose, order and describe entries.
+//! APP-COREUTILS-LS-LONG-AND-ORDER and APP-COREUTILS-LS-COLUMNS: `examples/ls/ls.ken.md`,
+//! checked and run with its options.
 //!
-//! `fixtures/coreutils_ls/gnu.txt` has trees, commands, and what GNU coreutils 9.7 `ls` gave
-//! for them with `LC_ALL=C` and `TZ=UTC`. No test runs an `ls` program. The tests named
-//! `*_as_stated` pin the tool's own answers and say what GNU does.
+//! `fixtures/coreutils_ls/gnu.txt` and `layout.txt` have trees, commands, and what GNU coreutils
+//! 9.7 `ls` gave for them with `LC_ALL=C` and `TZ=UTC`. No test runs an `ls` program. The tests
+//! named `*_as_stated` pin the tool's own answers and say what GNU does.
 //!
 //! What a test cannot set, it states: owners, inode numbers, blocks, the size of a directory,
 //! three of the four times, devices, and the time of the clock. `files.c` is a library that
@@ -19,8 +19,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{File, Permissions};
-use std::io::Write;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{symlink, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixListener;
@@ -40,6 +40,12 @@ const ROW: Duration = Duration::from_secs(150);
 const STACK: usize = 256 * 1024 * 1024;
 
 const GNU: &str = include_str!("fixtures/coreutils_ls/gnu.txt");
+const GNU_LAYOUT: &str = include_str!("fixtures/coreutils_ls/layout.txt");
+
+/// All recorded rows.
+fn recorded() -> Vec<Row> {
+    [rows_in(GNU), rows_in(GNU_LAYOUT)].concat()
+}
 
 /// Set in a process that runs behind the libraries.
 const BEHIND: &str = "TEST_BEHIND_STATED_FILES";
@@ -67,6 +73,8 @@ enum Out {
     /// A pipe that nobody reads.
     Gone,
     Closed,
+    /// A new terminal of so many columns and lines, or of none that it knows of.
+    Terminal(u16, u16),
 }
 
 /// A command line, its surroundings, and what must come of it.
@@ -83,6 +91,8 @@ struct Row {
     fault: &'static str,
     /// The kinds of accounts that cannot be looked up, as `accounts.c` names them.
     broken: &'static str,
+    /// The folder of the tree in which the program starts.
+    from: Vec<u8>,
     /// Whether the lines may come in any order, since the file system decides it.
     any_order: bool,
     stdout: Out,
@@ -103,6 +113,7 @@ impl Row {
             now: NOW.to_owned(),
             fault: "",
             broken: "",
+            from: Vec::new(),
             any_order: false,
             stdout: Out::Apart,
             output: Vec::new(),
@@ -118,6 +129,12 @@ impl Row {
                 ("order", "any") => row.any_order = true,
                 ("streams", "one") => row.stdout = Out::WithErrors,
                 ("stdout", "full") => row.stdout = Out::Full,
+                ("stdout", "tty") => row.stdout = Out::Terminal(0, 0),
+                ("stdout", size) => {
+                    let (columns, lines) = size.split_once('x').expect("COLUMNSxLINES");
+                    row.stdout = Out::Terminal(columns.parse().unwrap(), lines.parse().unwrap());
+                }
+                ("from", folder) => row.from = unescaped(folder),
                 ("unset", name) => drop(row.environment.remove(name)),
                 (name, value) => {
                     let value = unescaped(value);
@@ -268,6 +285,41 @@ impl Place {
         self.outer.path().join("w")
     }
 
+    /// Where the program starts, without links.
+    fn start(&self, row: &Row) -> PathBuf {
+        let start = self.inner().join(OsStr::from_bytes(&row.from));
+        start.canonicalize().unwrap()
+    }
+
+    /// The output with words in the place of what differs from run to run: `HOST` for the
+    /// name of this machine after `file://`, then `DIR` for the tree, and `TOP` for the
+    /// folder above it.
+    fn with_words(&self, output: &[u8]) -> Vec<u8> {
+        let tree = self.inner().canonicalize().unwrap();
+        let machine = [b"file://", &machine_name()[..]].concat();
+        let below = |path: &Path| [&machine[..], path.as_os_str().as_bytes()].concat();
+        let words = [
+            (below(&tree), &b"file://HOST/DIR"[..]),
+            (below(tree.parent().unwrap()), b"file://HOST/TOP"),
+            (machine.clone(), b"file://HOST"),
+        ];
+        let mut shown = Vec::new();
+        let mut rest = output;
+        while let Some(first) = rest.first() {
+            match words.iter().find(|(text, _)| rest.starts_with(text)) {
+                Some((text, word)) => {
+                    shown.extend(*word);
+                    rest = &rest[text.len()..];
+                }
+                None => {
+                    shown.push(*first);
+                    rest = &rest[1..];
+                }
+            }
+        }
+        shown
+    }
+
     /// Makes what a line of the tree names, always in `w`.
     fn make(&mut self, line: &str, stated: &mut Vec<Stated>) {
         let is_value = |word: &&str| {
@@ -347,6 +399,50 @@ impl Place {
             values: values.collect(),
         });
     }
+}
+
+/// The name of this machine, as the system has it.
+fn machine_name() -> Vec<u8> {
+    // SAFETY: `utsname` is plain octets, for which zeros are valid, and `uname` fills it.
+    let names = unsafe {
+        let mut names: libc::utsname = std::mem::zeroed();
+        assert_eq!(libc::uname(&mut names), 0);
+        names
+    };
+    let name = names.nodename.iter().map(|octet| *octet as u8);
+    name.take_while(|octet| *octet != 0).collect()
+}
+
+/// Both ends of a new terminal of this size, which passes every octet on as it is.
+fn terminal(columns: u16, lines: u16) -> (OwnedFd, OwnedFd) {
+    let mut ends = [0; 2];
+    let size = libc::winsize {
+        ws_row: lines,
+        ws_col: columns,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: `openpty` writes two descriptors, reads the attributes and the size, and takes
+    // null for the name. `cfmakeraw` changes attributes for which zeros are valid.
+    let made = unsafe {
+        let mut attributes: libc::termios = std::mem::zeroed();
+        libc::cfmakeraw(&mut attributes);
+        let (first, second) = (&mut ends[0] as *mut _, &mut ends[1] as *mut _);
+        libc::openpty(first, second, std::ptr::null_mut(), &attributes, &size)
+    };
+    assert_eq!(made, 0, "openpty: {}", std::io::Error::last_os_error());
+    // SAFETY: both descriptors are new and owned by nothing else.
+    unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) }
+}
+
+/// What comes out of a terminal until nobody holds its other end, which reads as an error.
+fn all_from(screen: OwnedFd) -> Vec<u8> {
+    let mut screen = File::from(screen);
+    let (mut output, mut some) = (Vec::new(), [0; 4096]);
+    while let Ok(count @ 1..) = screen.read(&mut some) {
+        output.extend_from_slice(&some[..count]);
+    }
+    output
 }
 
 impl Drop for Place {
@@ -516,7 +612,8 @@ fn run_row(
         // SAFETY: nothing in this child uses descriptor 1 but the program.
         unsafe { libc::close(1) };
     }
-    std::env::set_current_dir(place.inner()).map_err(|error| error.to_string())?;
+    let start = place.start(row);
+    std::env::set_current_dir(&start).map_err(|error| error.to_string())?;
     // The libraries read these when the program asks.
     let outer = place.outer.path();
     std::env::set_var("STATED_FILES", outer.join("table"));
@@ -535,7 +632,7 @@ fn run_row(
         results,
         &row.args,
         &environment,
-        place.inner().as_os_str().as_bytes(),
+        start.as_os_str().as_bytes(),
         &mut ken_interp::PosixHost::new(),
     )
     .map_err(|error| format!("run error: {error:?}"))?;
@@ -554,6 +651,8 @@ struct Seen {
     output: Vec<u8>,
     errors: Vec<u8>,
     requests: String,
+    /// The processor time of the child.
+    took: Duration,
 }
 
 /// Runs the program once for `row` in a new place.
@@ -570,6 +669,7 @@ fn run_in(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
     // in the child, which has only this thread and may take them again.
     let mut out_lock = std::io::stdout().lock();
     let err_lock = std::io::stderr().lock();
+    let mut screen = None;
     let streams = [
         File::open("/dev/null").unwrap(),
         match row.stdout {
@@ -579,6 +679,11 @@ fn run_in(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
             Out::Gone => File::from(OwnedFd::from(std::io::pipe().unwrap().1)),
             // The child closes it.
             Out::Closed => File::options().write(true).open("/dev/null").unwrap(),
+            Out::Terminal(columns, lines) => {
+                let (reading, writing) = terminal(columns, lines);
+                screen = Some(reading);
+                File::from(writing)
+            }
         },
         File::create(at("stderr")).unwrap(),
     ];
@@ -604,33 +709,44 @@ fn run_in(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
     }
     drop(streams);
     drop((out_lock, err_lock));
-    wait_for(child, ROW);
+    // The terminal holds only a few thousand octets, so it is read while the child runs.
+    let screen = screen.map(|screen| std::thread::spawn(|| all_from(screen)));
+    let took = wait_for(child, ROW);
+    let screen = screen.map(|output| output.join().unwrap());
     let read = |name: &str| std::fs::read(at(name)).unwrap_or_default();
     let code = String::from_utf8(read("code")).unwrap().parse();
     let requests = std::fs::read_to_string(place.outer.path().join("log"));
     Seen {
         exit: code.map_err(|_| String::from_utf8_lossy(&read("failure")).into_owned()),
-        output: read("stdout"),
+        output: place.with_words(&screen.unwrap_or_else(|| read("stdout"))),
         errors: read("stderr"),
         requests: requests.unwrap_or_default(),
+        took,
     }
 }
 
-/// Waits for the child, and kills it after `limit`.
-fn wait_for(child: libc::pid_t, limit: Duration) {
+/// Waits for the child, kills it after `limit`, and gives its processor time.
+fn wait_for(child: libc::pid_t, limit: Duration) -> Duration {
     let started = Instant::now();
     let mut status: libc::c_int = 0;
     loop {
-        // SAFETY: `child` is this process's own child and is waited for only here;
-        // `status` is a valid out-pointer.
-        let waited = unsafe { libc::waitpid(child, &mut status, libc::WNOHANG) };
+        // SAFETY: `child` is this process's own child and is waited for only here; `status` and
+        // `usage` are valid out-pointers, and zeros are a valid `rusage`.
+        let (waited, usage) = unsafe {
+            let mut usage: libc::rusage = std::mem::zeroed();
+            let waited = libc::wait4(child, &mut status, libc::WNOHANG, &mut usage);
+            (waited, usage)
+        };
         if waited == child {
-            return;
+            let time = |time: libc::timeval| {
+                Duration::from_secs(time.tv_sec as u64) + Duration::from_micros(time.tv_usec as u64)
+            };
+            return time(usage.ru_utime) + time(usage.ru_stime);
         }
         let error = std::io::Error::last_os_error();
         assert!(
             waited == 0 || error.kind() == std::io::ErrorKind::Interrupted,
-            "waitpid: {error}"
+            "wait4: {error}"
         );
         if started.elapsed() > limit {
             // SAFETY: the child has not been reaped, so the id is still its own.
@@ -720,7 +836,7 @@ fn with_program(name: &str, work: impl FnOnce(&mut Option<Program>) + Send) {
 
 /// Checks the rows of this group of the fixture.
 fn check_group(name: &str, group: &str) {
-    let rows = rows_in(GNU).into_iter();
+    let rows = recorded().into_iter();
     let rows: Vec<Row> = rows.filter(|row| row.group == group).collect();
     check_rows(name, &rows);
 }
@@ -753,18 +869,43 @@ rows_of_gnu! {
     times_match_gnu: "times";
     operands_and_failures_match_gnu: "operands";
     wrong_words_match_gnu: "words";
+    the_measured_commands_of_part_two_match_gnu: "frame";
+    columns_match_gnu: "columns";
+    columns_of_described_names_match_gnu: "described columns";
+    tabs_match_gnu: "tabs";
+    widths_match_gnu: "widths";
+    layouts_match_gnu: "layouts";
+    names_in_columns_match_gnu: "names in columns";
+    security_contexts_match_gnu: "security contexts";
+    places_for_emacs_match_gnu: "places";
+    usual_colours_match_gnu: "usual colours";
+    colours_of_links_match_gnu: "colours of links";
+    colours_by_mode_match_gnu: "colours by mode";
+    colours_by_ending_match_gnu: "endings";
+    colour_settings_match_gnu: "LS_COLORS";
+    clearing_the_line_matches_gnu: "clearing the line";
+    colours_out_of_sight_match_gnu: "colours out of sight";
+    hyperlinks_match_gnu: "hyperlinks";
+    terminals_match_gnu: "terminal";
 }
 
 /// Promise class: durable invariant of this file. MEASURED: the groups of the fixture and those
 /// that the tests above take. CLAIMED: every recorded row belongs to a test.
 #[test]
 fn every_recorded_row_belongs_to_a_test() {
-    let recorded: BTreeSet<&str> = rows_in(GNU).iter().map(|row| row.group).collect();
+    let recorded: BTreeSet<&str> = recorded().iter().map(|row| row.group).collect();
     assert_eq!(recorded, GROUPS.iter().copied().collect());
 }
 
 /// The length and the FNV-1a hash of what GNU printed for `ls -l` of 1,100 such files.
 const RECORDED_LISTING: (usize, u64) = (51_711, 0xbf5f_150b_30cc_3d26);
+
+/// The FNV-1a hash.
+fn fnv(octets: &[u8]) -> u64 {
+    octets.iter().fold(0xcbf2_9ce4_8422_2325, |hash, octet| {
+        (hash ^ u64::from(*octet)).wrapping_mul(0x100_0000_01b3)
+    })
+}
 
 /// The tree that `fill` makes, as `ls -l` shows it.
 fn many_lines(count: usize) -> String {
@@ -818,11 +959,7 @@ fn a_long_listing_of_1100_files_asks_once_for_each_owner() {
         requests
     };
     let expected = many_lines(1100);
-    let hash = expected
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, octet| {
-            (hash ^ u64::from(octet)).wrapping_mul(0x100_0000_01b3)
-        });
+    let hash = fnv(expected.as_bytes());
     assert_eq!((expected.len(), hash), RECORDED_LISTING);
 
     let name = "a_long_listing_of_1100_files_asks_once_for_each_owner";
@@ -915,28 +1052,6 @@ fn each_divergence_is_as_stated() {
     ];
     let tree = tree.map(str::to_owned);
     let row = |line| Row::new("divergences", &tree, line);
-    let mut rows = Vec::new();
-    // GNU takes all of these. They are for another package.
-    for (option, name) in [
-        ("-C", "-C"),
-        ("-x", "-x"),
-        ("-m", "-m"),
-        ("-D", "-D"),
-        ("-Z", "-Z"),
-        ("-lC", "-C"),
-        ("--dired", "--dired"),
-        ("--context", "--context"),
-        ("--color", "--color"),
-        ("--color=never", "--color"),
-        ("--hyperlink=auto", "--hyperlink"),
-        ("--format=commas", "--format=commas"),
-        ("--format=across", "--format=across"),
-        ("--format=horizontal", "--format=horizontal"),
-        ("--format=vert", "--format=vert"),
-    ] {
-        let line: &'static str = String::leak(format!("ls {option} a"));
-        rows.push(row(line).fails(2, &format!("option '{name}' is not supported")));
-    }
     let above = "d????????? ? ?   ?      ?            ? ..";
     let here = "drwxr-xr-x 3 ann ann 4096 Nov 14  2023 .";
     let file = "-rw-r--r-- 1 ann ann   30 Jan  1  1970 a";
@@ -944,7 +1059,7 @@ fn each_divergence_is_as_stated() {
     let last = "-rw-r--r-- 1 ann ann    0 Dec 31  1969 z";
     let links = "lrwxrwxrwx 1 ann ann    4 Nov 14  2023 far -> /etc\n\
                  lrwxrwxrwx 1 ann ann    8 Nov 14  2023 out -> ../table";
-    rows.extend([
+    let mut rows = vec![
         // GNU knows the folder above. `z` has no octets and so no blocks.
         row("ls -la").prints(&format!(
             "total 12\n{here}\n{above}\n{file}\n{below}\n{links}\n{last}"
@@ -988,7 +1103,7 @@ fn each_divergence_is_as_stated() {
         row("ls -l --time-style=+%G a").fails(2, "unsupported directive '%G'"),
         row("ls -l --time-style=+%Y\\n%q a").fails(2, "unsupported directive '%q'"),
         row("ls -l --time-style=+%1048577d a").fails(2, "field too wide in directive '%1048577d'"),
-    ]);
+    ];
     let years = [
         "dir . 755 1700000000",
         "file a x 644 253402300800 c=99999999999999",
@@ -1011,4 +1126,78 @@ fn each_divergence_is_as_stated() {
         ),
     ]);
     check_rows("each_divergence_is_as_stated", &rows);
+}
+
+/// Promise class: transition sentinel for the divergences of columns, colours and hyperlinks that
+/// the page states. Each row says what GNU does. What GNU prints for a file with a capability,
+/// or on a system with security contexts, was not measured.
+#[test]
+fn each_divergence_of_the_layout_is_as_stated() {
+    let tree = [
+        "dir . 755 1700000000",
+        "file a hello 644 1700000000",
+        "dir d 755 1700000000",
+        "link far /etc 1700000000",
+        "link in d/../a 1700000000",
+        "link out ../table 1700000000",
+        "file run x 755 1700000000",
+    ];
+    let tree = tree.map(str::to_owned);
+    let row = |line| Row::new("divergences of the layout", &tree, line);
+    let address =
+        |path: &str, name: &str| format!("\x1b]8;;file://HOST/DIR/{path}\x07{name}\x1b]8;;\x07");
+    let link = "lrwxrwxrwx 1 ann ann";
+    let endless = ["dir . 755 1700000000", "link e e/x 1700000000"].map(str::to_owned);
+    let rows = [
+        // The terminal has 100 columns, and GNU fills these with one line.
+        row("stdout=100x30 COLUMNS=12 ls").prints("a  far\tout\nd  in\trun"),
+        // It has 12, and GNU prints what is above.
+        row("stdout=12x30 ls").prints("a  d  far  in  out  run"),
+        // GNU asks for the capabilities of `run`, which has none.
+        row("LS_COLORS=ca=32:ex=0 ls --color run").prints("run"),
+        // GNU sees a folder behind `far`, and the file that it is behind `out`.
+        row("LS_COLORS=or=31:mi=35 ls -ld --color far in out").prints(&format!(
+            "{link} 4 Nov 14  2023 \x1b[0m\x1b[01;36mfar\x1b[0m -> /etc\n\
+             {link} 6 Nov 14  2023 \x1b[01;36min\x1b[0m -> d/../a\n\
+             {link} 8 Nov 14  2023 \x1b[01;36mout\x1b[0m -> ../table"
+        )),
+        row("LS_COLORS=ln=target:or=31:fi=32 ls -d --color far in out")
+            .prints("far\n\x1b[0m\x1b[32min\x1b[0m\nout"),
+        // GNU has an address for each: `/etc`, and `table` in the folder above.
+        row("ls --hyperlink -d far in out").prints(&format!("far\n{}\nout", address("a", "in"))),
+        row("ls --hyperlink -ld far in").prints(&format!(
+            "{link} 4 Nov 14  2023 far -> /etc\n{link} 6 Nov 14  2023 {} -> {}",
+            address("a", "in"),
+            address("a", "d/../a")
+        )),
+        // GNU does not end.
+        Row::new("a link into itself", &endless, "ls --hyperlink").prints("e"),
+    ];
+    check_rows("each_divergence_of_the_layout_is_as_stated", &rows);
+}
+
+/// The length and the FNV-1a hash of what GNU printed for `ls -C` of 1,100 files `f0000` to
+/// `f1099`, with 80 columns.
+const RECORDED_COLUMNS: (usize, u64) = (7_500, 0x47e6_6b8e_5ac6_24db);
+
+/// Promise class: normative compatibility vector for the output, durable invariant for the time.
+/// MEASURED: the output of `ls -C` for 1,100 files, and its processor time and that of `ls -1`,
+/// without the checking of the tool. CLAIMED: finding the number of columns does not take as
+/// long as the rest. THE GAP: a line of thousands of columns takes longer, since more numbers
+/// are tried.
+#[test]
+fn columns_of_1100_names_take_less_than_twice_the_time_of_lines() {
+    let tree = ["dir . 755 1700000000", "fill f 1100"].map(str::to_owned);
+    let name = "columns_of_1100_names_take_less_than_twice_the_time_of_lines";
+    with_program(name, |program| {
+        let mut measured = |line| {
+            let seen = run(program, &Row::new("many", &tree, line));
+            assert_eq!((seen.exit, &seen.errors[..]), (Ok(0), &b""[..]), "{line}");
+            (seen.took, seen.output)
+        };
+        let ((lines, _), (columns, output)) = (measured("ls -1"), measured("ls -C"));
+        eprintln!("1100 names: {lines:?} in lines, {columns:?} in columns");
+        assert_eq!((output.len(), fnv(&output)), RECORDED_COLUMNS);
+        assert!(columns < 2 * lines, "{columns:?} against {lines:?}");
+    });
 }

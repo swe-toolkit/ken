@@ -88,7 +88,9 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (leq_nat)
+import Core.Classes.LawfulClasses (DecEq_instance_UInt8, leq_nat)
+
+import Data.Collections.Derived (contains)
 
 import Data.Numeric.Binary (BinNat, BinOf, BinZero, bin_of_digits, bin_width, nat_of_bin)
 
@@ -371,7 +373,7 @@ fn from_invalid (value : List UInt8) : List UInt8 =
       match is_digit c {
         True ↦ from_invalid rest;
         False ↦
-          match one_of c (bytes_to_list (t ", \t/+")) {
+          match contains UInt8 DecEq_instance_UInt8 c (bytes_to_list (t ", \t/+")) {
             True ↦ from_invalid rest;
             False ↦ value
           }
@@ -397,16 +399,6 @@ fn is_digit (c : UInt8) : Bool =
   match leq_int (48 : Int) (uint8_to_int c) {
     False ↦ False;
     True ↦ leq_int (uint8_to_int c) (57 : Int)
-  }
-
-fn one_of (c : UInt8) (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons octet rest ↦
-      match is_byte (uint8_to_int octet) c {
-        True ↦ True;
-        False ↦ one_of c rest
-      }
   }
 
 const default_size : BinNat = bin_of_digits (bytes_to_list (t "8"))

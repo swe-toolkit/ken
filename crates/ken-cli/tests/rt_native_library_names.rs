@@ -482,12 +482,10 @@ pub fn f (n : Int) : Int = n
     assert_ne!(name(&class(as_first), "f"), name(&class(exchanged), "f"));
 }
 
-/// §2.3: a type that holds a function with effects has no name in the program, and
-/// neither has its constructor. The program would take the function for pure; from source
-/// it is refused for the effect. The names of a record's fields stay in the field table:
-/// no value of such a record can cross.
+/// §2.3: a type that holds a function with effects has its name in the program, and the
+/// program that calls the function without the effect is refused as from source.
 #[test]
-fn a_type_with_effects_has_no_name() {
+fn a_type_with_effects_has_its_name_and_its_effects() {
     let library = "pub def Act = Int ->[Console] Int
 pub data Box = MkBox (Int ->[Console] Int)
 export MkBox
@@ -506,17 +504,16 @@ pub fn ran (n : Int) : At (beside unrun n) = MkAt (beside unrun n) n
     let built = Library::new("L", library, &["act", "box", "ran"], &[]);
     let companion = built.companion();
     let types = companion.types.iter().map(|(name, _)| name.as_str());
-    assert_eq!(types.collect::<Vec<_>>(), ["At"]);
+    assert_eq!(types.collect::<Vec<_>>(), ["Act", "At", "Box", "MkBox", "Run"]);
     let run = (symbol(&["source", "Run"]), vec!["go".to_string()]);
     assert_eq!(companion.records, [run]);
-    for (imports, function, name) in [
-        ("Act", "(k : Act) (n : Int) : Int = k n", "L.Act"),
+    for (imports, function) in [
+        ("Act", "(k : Act) (n : Int) : Int = k n"),
         (
             "Box, MkBox",
             "(b : Box) (n : Int) : Int = match b { MkBox k ↦ k n }",
-            "L.Box",
         ),
-        ("Run", "(r : Run) (n : Int) : Int = r.go n", "L.Run"),
+        ("Run", "(r : Run) (n : Int) : Int = r.go n"),
     ] {
         let program = format!(
             "import L ({imports})\n\nfn hidden {function}\nfn answer (n : Int) : Int = n\n"
@@ -524,10 +521,7 @@ pub fn ran (n : Int) : At (beside unrun n) = MkAt (beside unrun n) n
         let from_source = refusal(&Folder::new(&[("L", library)]), &program, &[]);
         assert!(from_source.contains("E0038") && from_source.contains("effect escape"));
         let linked = refusal(&Folder::new(&[]), &program, &[built.pinned()]);
-        assert!(
-            linked.contains("E0012") && linked.contains(name),
-            "{linked}"
-        );
+        assert_eq!(linked, from_source);
     }
 }
 
@@ -561,7 +555,6 @@ pub fn act (n : Int) : At (past never n) = MkAt (past never n) n
     assert!(built.status.success(), "{built:?}");
     let unreached = "no export has it in its type";
     let expected = [
-        ("Act", "it holds a function with effects"),
         ("Apart", unreached),
         ("Far", unreached),
         ("Step", unreached),
@@ -577,6 +570,6 @@ pub fn act (n : Int) : At (past never n) = MkAt (past never n) n
     assert_eq!(String::from_utf8(built.stdout).unwrap().lines().count(), 5);
     let companion = Companion::read(&std::fs::read(folder.path("lib/L.kenlib")).unwrap());
     let types = companion.types.iter().map(|(name, _)| name.as_str());
-    assert_eq!(types.collect::<Vec<_>>(), ["At"]);
+    assert_eq!(types.collect::<Vec<_>>(), ["Act", "At"]);
     assert!(companion.records.is_empty());
 }

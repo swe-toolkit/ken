@@ -373,7 +373,7 @@ impl Companion {
         let mut reader = Reader(fields);
         assert_eq!(
             (reader.text().as_str(), reader.number()),
-            ("KenNativeLibraryCompanion", 5)
+            ("KenNativeLibraryCompanion", 6)
         );
         reader.text();
         assert_eq!(
@@ -425,6 +425,17 @@ impl Companion {
             .collect::<Vec<_>>();
         assert!(records.windows(2).all(|two| two[0] < two[1]));
         let field_table = Sha256::digest(&before[..before.len() - reader.0.len()]);
+        let declarations = (0..reader.number())
+            .map(|_| {
+                let symbol = reader.symbol("decl");
+                assert_eq!(reader.text(), "effects");
+                let length = reader.number() as usize;
+                reader.raw(length);
+                symbol
+            })
+            .collect::<Vec<_>>();
+        assert!(declarations.windows(2).all(|two| two[0] < two[1]));
+        assert!(declarations.len() >= exports.len());
         let archive_digest = reader.raw(32).to_vec();
         let support = reader.text();
         let digest = support.strip_prefix("ken-runtime-support-abi-v0:").unwrap();
@@ -1189,14 +1200,6 @@ fn made (n : Int) : C Int = C_instance_Int\npub fn f (a : Type) (n : Int) : C In
     }
     refused("pub data F = MkF Int", &["F"], "it has no body");
     refused(SUCCESSOR, &["f", "f"], "it is named twice");
-    refused(
-        "pub proc f (n : Int) : ITree ConsoleOp console_resp (Result IOError Unit) visits [Console] =
-  ITree.Vis ConsoleOp console_resp (Result IOError Unit)
-    (ConsoleOp.Write ConsoleStream.Stdout b\"x\")
-    (λreply. ITree.Ret ConsoleOp console_resp (Result IOError Unit) reply)",
-        &["f"],
-        "it has effects",
-    );
     // Under the workspace, so that the program finds the catalog.
     let program = source_in(
         tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap(),

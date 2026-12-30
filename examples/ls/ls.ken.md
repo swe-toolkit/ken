@@ -1,18 +1,17 @@
 # `ls`: list directory contents
 
-`ls [OPTION]... [FILE]...` prints what GNU `ls` 9.7 prints when standard output
-is not a terminal, `LC_ALL=C` is set and the zone is UTC. Each FILE is a file or
-a directory under the working directory. Run it from the directory whose
-contents it may see:
+`ls [OPTION]... [FILE]...` prints what GNU `ls` 9.7 prints when `LC_ALL=C` is
+set and the zone is UTC. Each FILE is a file or a directory under the working
+directory. Run it from the directory whose contents it may see:
 
 ```sh
 ken run examples/ls/ls.ken.md -- [OPTION]... [FILE]...
 ```
 
-Every entry has its own line. The options choose the entries, put them in order
-and describe them, and `--help` lists them. Columns and colours are not here
-yet: `-C`, `-x`, `-m`, `--color` and a few more are [refused by
-name](#divergences-from-gnu-ls).
+On a terminal the names stand in columns, and those that a shell would not take
+as they are get quotes. Anywhere else every entry has its own line, with its
+name as it is. The options choose the entries, put them in order, describe them
+and lay them out, and `--help` lists them.
 
 FILEs that are no directories come first, then each directory with the names in
 it. With more than one FILE, a directory's listing goes under a `NAME:` header,
@@ -33,11 +32,15 @@ lists the working directory.
 10. [Looking at an entry](#looking-at-an-entry)
 11. [Order](#order)
 12. [Lines](#lines)
-13. [Owners](#owners)
-14. [Names](#names)
-15. [Output and exit codes](#output-and-exit-codes)
-16. [Divergences from GNU ls](#divergences-from-gnu-ls)
-17. [Authoring findings](#authoring-findings)
+13. [Columns](#columns)
+14. [Owners](#owners)
+15. [Names](#names)
+16. [Colours](#colours)
+17. [Hyperlinks](#hyperlinks)
+18. [What `-D` adds](#what--d-adds)
+19. [Output and exit codes](#output-and-exit-codes)
+20. [Divergences from GNU ls](#divergences-from-gnu-ls)
+21. [Authoring findings](#authoring-findings)
 
 ## The program
 
@@ -47,8 +50,8 @@ there is followed, and opening a directory for reading needs `Enumerate`, which
 `APartial` holds. The names of users and groups come from the system, and the
 clock tells which files are recent.
 
-`main` reads the options, then what the environment says, and ends the run at
-the first thing that it cannot accept.
+`main` asks whether standard output is a terminal, reads the options, then what
+the environment says, and ends the run at the first thing that it cannot accept.
 
 ```ken
 program capabilities FS APartial FollowWithinScope
@@ -57,14 +60,24 @@ import Algorithm.Sorting.Comparators (Total, Transitive, by_key, then_by, turned
 
 import Algorithm.Sorting.MergeSort (merge_sort, merge_sort_agrees)
 
-import Capability.Console.Text (write)
+import Capability.Console.Text (is_terminal, write)
 
 import Capability.Filesystem.Authority (file_metadata, read_link, withDirectory)
 
 import Capability.Filesystem.Path.Posix (MkPath, path_render)
 
 import Capability.Filesystem.Path.Resolve
-  (AllPresent, Answer, CannotTell, Fails, Follow, Name, Resolved, job_in, resolve, segments_of)
+  (AllPresent,
+    Answer,
+    AnyMayMiss,
+    CannotTell,
+    Fails,
+    Follow,
+    Name,
+    Resolved,
+    job_in,
+    resolve,
+    segments_of)
 
 import Capability.Parsing.Numeric (render_decimal)
 
@@ -106,6 +119,8 @@ import Capability.System.ErrorText
     resource_io_error,
     write_error_text)
 
+import Capability.System.Host (names_node, system_names)
+
 import Capability.System.IO
   (DirectoryExceeded,
     DirectoryListed,
@@ -128,16 +143,16 @@ import Capability.System.Resource
 import Capability.Time.WallClock (wall_now)
 
 import Core.Classes.LawfulClasses
-  (IsTrue, bool_and, bool_not, bool_or, bytes_deceq_eq, bytes_ord_leq)
+  (IsTrue, bool_and, bool_not, bool_or, bytes_deceq_eq, bytes_ord_leq, leq_nat)
 
 import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Binary.BytesJoin (bytes_join)
 
 import Data.Collections.Derived
-  (Perm, count, filter, is_sorted, list_append, map, reverse, sort)
+  (Perm, concat_map, count, count_cons, filter, is_sorted, list_append, map, reverse, sort)
 
-import Data.Collections.List (length)
+import Data.Collections.List (length, list_concat)
 
 import Data.Filesystem.Metadata
   (metadata_accessed,
@@ -162,7 +177,11 @@ import Data.Filesystem.ModeText
 
 import Data.Numeric.Binary (int_to_bin)
 
-import Data.Numeric.Nat.Arithmetic (add, mul)
+import Data.Numeric.Nat.Arithmetic (add, mul, nat_to_int)
+
+import Data.Numeric.Nat.Order (leq_nat_weaken_right, lt_nat)
+
+import Data.Text.ByteDump (byte_hex)
 
 import Data.Text.HumanSize (HumanIec, HumanScale, HumanSi, human_size)
 
@@ -196,17 +215,38 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv environment _ ↦
-          match asked_for environment argv {
-            Err ending ↦ end_early ending;
-            Ok how ↦
-              host_bind
-                APartial
-                Run
-                ExitCode
-                (warn (warnings_of how) fresh_run)
-                (λrun. list_operands cap how run)
-          }
+        MkProcessInput argv environment directory ↦
+          host_bind
+            APartial
+            Bool
+            ExitCode
+            (host_console APartial Bool (is_terminal ConsoleStream.Stdout))
+            (λterminal.
+              match asked_for terminal environment argv {
+                Err refused ↦
+                  match refused {
+                    MkRefused warnings ending ↦
+                      host_bind
+                        APartial
+                        Run
+                        ExitCode
+                        (warn warnings fresh_run)
+                        (λ_. end_early ending)
+                  };
+                Ok how ↦
+                  host_bind
+                    APartial
+                    Run
+                    ExitCode
+                    (warn (warnings_of how) (first_run (page_of how)))
+                    (λrun.
+                      host_bind
+                        APartial
+                        How
+                        ExitCode
+                        (with_addresses directory how)
+                        (λready. list_operands cap ready run))
+              })
       }
   }
 ```
@@ -229,9 +269,9 @@ data Key = ByName | ByTime | BySize | ByVersion | ByExtension | ByWidth | AsList
 
 data Stamp = Written | LastRead | Changed | Made
 
--- What stands before a name. `Long` is the long format. Without it only `Inode` and `Blocks`
--- count.
-data Column = Long | Owner | Group | Author | Numeric | Inode | Blocks
+-- What stands before a name. `Long` is the long format, as `settled` finds it. Without it only
+-- `Inode`, `Blocks` and `Context` count.
+data Column = Long | Owner | Group | Author | Numeric | Inode | Blocks | Context
 
 -- What follows a name: nothing, `/` for a directory, or a sign for its kind, for `AllMarks`
 -- also `*` for a program.
@@ -244,9 +284,17 @@ data Quoting =
   | ShellEscape
   | ShellEscapeAlways
   | CStyle
+  | CLocale
   | CIfNeeded
   | Escape
   | LocaleStyle
+
+-- How names share lines: one on each, one on each in the long format, in columns that are
+-- filled downwards or across, or one after the other with commas.
+data Layout = OneEach | InLong | Downwards | Across | WithCommas
+
+-- When the tool does what suits a terminal.
+data When = Always | Never | OnTerminal
 
 -- A size is counted in units of so many octets, with this after the number, or written with
 -- the power that fits it.
@@ -263,9 +311,24 @@ data ChoiceChange =
 
 data SortingChange = OrderedBy Key | ByStamp Stamp | Backwards | DirectoriesFirst
 
-data NamingChange = MarkedWith Mark | QuotedWith Quoting | ControlsHidden Bool | EndedByZero
+data NamingChange =
+  MarkedWith Mark
+  | MarkedWhen When
+  | QuotedWith Quoting
+  | ControlsHidden Bool
+  | EndedByZero
 
 data SizingChange = SizedIn SizeUnit | InKibibytes | TimesLike Bytes
+
+-- `OneEachUnlessLong` leaves the long format as it is.
+data PrintingChange =
+  LaidOut Layout
+  | OneEachUnlessLong
+  | AsWideAs Int
+  | WithTabsOf Int
+  | ColouredWhen When
+  | LinkedWhen When
+  | ForDired
 
 data Change =
   OfChoice ChoiceChange
@@ -273,6 +336,7 @@ data Change =
   | OfColumn Column Bool
   | OfNaming NamingChange
   | OfSizing SizingChange
+  | OfPrinting PrintingChange
 
 -- The dots, the patterns of -I and of --hide, which links are followed if an option says it,
 -- -R and -d.
@@ -282,25 +346,30 @@ data Choice = MkChoice Dots (List Bytes) (List Bytes) (Option LinkRule) Bool Boo
 data Sorting = MkSorting (Option Key) (Option Stamp) Bool Bool
 
 -- Whether each column is there, in the order of `Column`.
-data Columns = MkColumns Bool Bool Bool Bool Bool Bool Bool
+data Columns = MkColumns Bool Bool Bool Bool Bool Bool Bool Bool
 
--- The mark, the quoting if an option says it, whether control octets are hidden, and what ends
+-- The mark, the quoting and whether control octets are hidden, if options say it, and what ends
 -- a line.
-data Naming = MkNaming Mark (Option Quoting) Bool Bytes
+data Naming = MkNaming Mark (Option Quoting) (Option Bool) Bytes
 
 -- The unit and the style of the times if an option says them, and -k.
 data Sizing = MkSizing (Option SizeUnit) Bool (Option Bytes)
 
--- The operands are held newest first.
-data Settings = MkSettings Choice Sorting Columns Naming Sizing (List Bytes)
+-- Whether standard output is a terminal; the layout, the width of a line and the distance of
+-- the tabs, if options say them; and whether there are colours, hyperlinks and the lines of -D.
+data Printing = MkPrinting Bool (Option Layout) (Option Int) (Option Int) Bool Bool Bool
 
-const no_settings : Settings =
+-- The operands are held newest first.
+data Settings = MkSettings Choice Sorting Columns Naming Sizing Printing (List Bytes)
+
+fn no_settings (terminal : Bool) : Settings =
   MkSettings
     (MkChoice NoDots (Nil Bytes) (Nil Bytes) (None LinkRule) False False)
     (MkSorting (None Key) (None Stamp) False False)
-    (MkColumns False True True False False False False)
-    (MkNaming NoMark (None Quoting) False b"\n")
+    (MkColumns False True True False False False False False)
+    (MkNaming NoMark (None Quoting) (None Bool) b"\n")
     (MkSizing (None SizeUnit) False (None Bytes))
+    (MkPrinting terminal (None Layout) (None Int) (None Int) False False False)
     (Nil Bytes)
 
 fn all_changed (seen : Settings) (changes : List Change) : Settings =
@@ -311,12 +380,26 @@ fn all_changed (seen : Settings) (changes : List Change) : Settings =
 
 fn changed (seen : Settings) (change : Change) : Settings =
   match seen {
-    MkSettings choice sorting columns naming sizing operands ↦
+    MkSettings choice sorting columns naming sizing printing operands ↦
       match change {
         OfChoice made ↦
-          MkSettings (choice_changed choice made) sorting columns naming sizing operands;
+          MkSettings
+            (choice_changed choice made)
+            sorting
+            columns
+            naming
+            sizing
+            printing
+            operands;
         OfSorting made ↦
-          MkSettings choice (sorting_changed sorting made) columns naming sizing operands;
+          MkSettings
+            choice
+            (sorting_changed sorting made)
+            columns
+            naming
+            sizing
+            printing
+            operands;
         OfColumn column shown ↦
           MkSettings
             choice
@@ -324,11 +407,35 @@ fn changed (seen : Settings) (change : Change) : Settings =
             (column_changed columns column shown)
             naming
             sizing
+            printing
             operands;
         OfNaming made ↦
-          MkSettings choice sorting columns (naming_changed naming made) sizing operands;
+          MkSettings
+            choice
+            sorting
+            columns
+            (naming_changed (to_terminal printing) naming made)
+            sizing
+            printing
+            operands;
         OfSizing made ↦
-          MkSettings choice sorting columns naming (sizing_changed sizing made) operands
+          MkSettings
+            choice
+            sorting
+            columns
+            naming
+            (sizing_changed sizing made)
+            printing
+            operands;
+        OfPrinting made ↦
+          MkSettings
+            choice
+            sorting
+            columns
+            naming
+            sizing
+            (printing_changed printing made)
+            operands
       }
   }
 
@@ -361,27 +468,40 @@ fn sorting_changed (sorting : Sorting) (made : SortingChange) : Sorting =
 
 fn column_changed (columns : Columns) (column : Column) (shown : Bool) : Columns =
   match columns {
-    MkColumns long owner group author numeric inode blocks ↦
+    MkColumns long owner group author numeric inode blocks context ↦
       match column {
-        Long ↦ MkColumns shown owner group author numeric inode blocks;
-        Owner ↦ MkColumns long shown group author numeric inode blocks;
-        Group ↦ MkColumns long owner shown author numeric inode blocks;
-        Author ↦ MkColumns long owner group shown numeric inode blocks;
-        Numeric ↦ MkColumns long owner group author shown inode blocks;
-        Inode ↦ MkColumns long owner group author numeric shown blocks;
-        Blocks ↦ MkColumns long owner group author numeric inode shown
+        Long ↦ MkColumns shown owner group author numeric inode blocks context;
+        Owner ↦ MkColumns long shown group author numeric inode blocks context;
+        Group ↦ MkColumns long owner shown author numeric inode blocks context;
+        Author ↦ MkColumns long owner group shown numeric inode blocks context;
+        Numeric ↦ MkColumns long owner group author shown inode blocks context;
+        Inode ↦ MkColumns long owner group author numeric shown blocks context;
+        Blocks ↦ MkColumns long owner group author numeric inode shown context;
+        Context ↦ MkColumns long owner group author numeric inode blocks shown
       }
   }
 
-fn naming_changed (naming : Naming) (made : NamingChange) : Naming =
+fn naming_changed (terminal : Bool) (naming : Naming) (made : NamingChange) : Naming =
   match naming {
     MkNaming mark quoting hidden line_end ↦
       match made {
         MarkedWith now ↦ MkNaming now quoting hidden line_end;
+        MarkedWhen when ↦
+          match is_time_for terminal when {
+            True ↦ MkNaming AllMarks quoting hidden line_end;
+            False ↦ naming
+          };
         QuotedWith now ↦ MkNaming mark (Some Quoting now) hidden line_end;
-        ControlsHidden now ↦ MkNaming mark quoting now line_end;
+        ControlsHidden now ↦ MkNaming mark quoting (Some Bool now) line_end;
         EndedByZero ↦ MkNaming mark quoting hidden b"\0"
       }
+  }
+
+fn is_time_for (terminal : Bool) (when : When) : Bool =
+  match when {
+    Always ↦ True;
+    Never ↦ False;
+    OnTerminal ↦ terminal
   }
 
 fn sizing_changed (sizing : Sizing) (made : SizingChange) : Sizing =
@@ -394,9 +514,58 @@ fn sizing_changed (sizing : Sizing) (made : SizingChange) : Sizing =
       }
   }
 
+fn printing_changed (printing : Printing) (made : PrintingChange) : Printing =
+  match printing {
+    MkPrinting terminal layout width tabs coloured linked dired ↦
+      match made {
+        LaidOut now ↦ MkPrinting terminal (Some Layout now) width tabs coloured linked dired;
+        OneEachUnlessLong ↦
+          MkPrinting
+            terminal
+            (Some
+              Layout
+              (match asks_for_long layout {
+                True ↦ InLong;
+                False ↦ OneEach
+              }))
+            width
+            tabs
+            coloured
+            linked
+            dired;
+        AsWideAs now ↦ MkPrinting terminal layout (Some Int now) tabs coloured linked dired;
+        WithTabsOf now ↦ MkPrinting terminal layout width (Some Int now) coloured linked dired;
+        ColouredWhen when ↦
+          MkPrinting terminal layout width tabs (is_time_for terminal when) linked dired;
+        LinkedWhen when ↦
+          MkPrinting terminal layout width tabs coloured (is_time_for terminal when) dired;
+        ForDired ↦ MkPrinting terminal (Some Layout InLong) width tabs coloured False True
+      }
+  }
+
+fn asks_for_long (layout : Option Layout) : Bool =
+  match layout {
+    None ↦ False;
+    Some asked ↦ is_long asked
+  }
+
+fn is_long (layout : Layout) : Bool =
+  match layout {
+    InLong ↦ True;
+    OneEach ↦ False;
+    Downwards ↦ False;
+    Across ↦ False;
+    WithCommas ↦ False
+  }
+
+fn to_terminal (printing : Printing) : Bool =
+  match printing {
+    MkPrinting terminal _ _ _ _ _ _ ↦ terminal
+  }
+
 fn shows (column : Column) (columns : Columns) : Bool =
   match columns {
-    MkColumns long owner group author numeric inode blocks ↦
+    MkColumns long owner group author numeric inode blocks context ↦
       match column {
         Long ↦ long;
         Owner ↦ owner;
@@ -404,7 +573,8 @@ fn shows (column : Column) (columns : Columns) : Bool =
         Author ↦ author;
         Numeric ↦ numeric;
         Inode ↦ inode;
-        Blocks ↦ blocks
+        Blocks ↦ blocks;
+        Context ↦ context
       }
   }
 ```
@@ -420,6 +590,8 @@ data Meaning =
   | TakesUnit
   | TakesMark
   | TakesMarkWhen
+  | TakesColourWhen
+  | TakesLinkWhen
   | TakesFormat
   | TakesPattern Bool
   | TakesQuoting
@@ -428,7 +600,6 @@ data Meaning =
   | TakesTimeStyle
   | TakesWidth
   | TakesTabSize
-  | NotYet
   | Tells Bytes
 
 fn after_option (seen : Settings) (given : Given (Named Meaning)) : Result Ending Settings =
@@ -452,8 +623,8 @@ fn after_option (seen : Settings) (given : Given (Named Meaning)) : Result Endin
 
 fn with_operand (seen : Settings) (operand : Bytes) : Settings =
   match seen {
-    MkSettings choice sorting columns naming sizing operands ↦
-      MkSettings choice sorting columns naming sizing (Cons Bytes operand operands)
+    MkSettings choice sorting columns naming sizing printing operands ↦
+      MkSettings choice sorting columns naming sizing printing (Cons Bytes operand operands)
   }
 
 fn after_meaning
@@ -461,16 +632,13 @@ fn after_meaning
     : Result Ending Settings =
   match meaning {
     Does changes ↦ Ok Ending Settings (all_changed seen changes);
-    NotYet ↦ Err Ending Settings (not_supported option);
     Tells text ↦ Err Ending Settings (OwnText text);
-    TakesMarkWhen ↦
-      match value {
-        None ↦ Ok Ending Settings (changed seen (OfNaming (MarkedWith AllMarks)));
-        Some given ↦ by_word seen marks_when b"--classify" given
-      };
+    TakesMarkWhen ↦ by_when seen option (λwhen. OfNaming (MarkedWhen when)) value;
+    TakesColourWhen ↦ by_when seen option (λwhen. OfPrinting (ColouredWhen when)) value;
+    TakesLinkWhen ↦ by_when seen option (λwhen. OfPrinting (LinkedWhen when)) value;
     TakesUnit ↦ with_unit seen (or_empty value);
     TakesMark ↦ by_word seen marks b"--indicator-style" (or_empty value);
-    TakesFormat ↦ with_format seen (or_empty value);
+    TakesFormat ↦ by_word seen formats b"--format" (or_empty value);
     TakesPattern hides ↦
       Ok
         Ending
@@ -490,9 +658,6 @@ fn after_meaning
     TakesTabSize ↦ with_tab_size seen (or_empty value)
   }
 
-fn not_supported (option : Bytes) : Ending =
-  Refusal (bytes_concat b"option '" (bytes_concat option b"' is not supported"))
-
 -- These options have a value whenever `after_meaning` sees them.
 fn or_empty (value : Option Bytes) : Bytes =
   match value {
@@ -510,7 +675,9 @@ fn two (first : Change) (second : Change) : List Change = Cons Change first (one
 
 fn does (changes : List Change) : Option Meaning = Some Meaning (Does changes)
 
-const in_long : Change = OfColumn Long True
+fn laid_out (layout : Layout) : Change = OfPrinting (LaidOut layout)
+
+const in_long : Change = laid_out InLong
 
 fn letter_meaning (letter : UInt8) : Option Meaning =
   match letter {
@@ -522,10 +689,10 @@ fn letter_meaning (letter : UInt8) : Option Meaning =
     66 ↦ does ignores_backups;
     -- c and C
     99 ↦ does (one (OfSorting (ByStamp Changed)));
-    67 ↦ Some Meaning NotYet;
+    67 ↦ does (one (laid_out Downwards));
     -- d and D
     100 ↦ does (one (OfChoice AsThemselves));
-    68 ↦ Some Meaning NotYet;
+    68 ↦ does (one (OfPrinting ForDired));
     -- f and F
     102 ↦ does (two (OfChoice (ListDots AllDots)) (OfSorting (OrderedBy AsListed)));
     70 ↦ does (one (OfNaming (MarkedWith AllMarks)));
@@ -543,7 +710,7 @@ fn letter_meaning (letter : UInt8) : Option Meaning =
     108 ↦ does (one in_long);
     76 ↦ does (one (OfChoice (Following AllLinks)));
     -- m, n and N
-    109 ↦ Some Meaning NotYet;
+    109 ↦ does (one (laid_out WithCommas));
     110 ↦ does (two in_long (OfColumn Numeric True));
     78 ↦ does (one (OfNaming (QuotedWith Literal)));
     -- o and p
@@ -567,11 +734,11 @@ fn letter_meaning (letter : UInt8) : Option Meaning =
     -- v, w, x and X
     118 ↦ does (one (OfSorting (OrderedBy ByVersion)));
     119 ↦ Some Meaning TakesWidth;
-    120 ↦ Some Meaning NotYet;
+    120 ↦ does (one (laid_out Across));
     88 ↦ does (one (OfSorting (OrderedBy ByExtension)));
-    -- Z and 1. One entry on a line is all that there is, so `-1` changes nothing.
-    90 ↦ Some Meaning NotYet;
-    49 ↦ does (Nil Change);
+    -- Z and 1
+    90 ↦ does (one (OfColumn Context True));
+    49 ↦ does (one (OfPrinting OneEachUnlessLong));
     _ ↦ None Meaning
   }
 
@@ -606,7 +773,7 @@ const long_names : List (ValuedName (Named Meaning)) =
     (switch b"--all" (one (OfChoice (ListDots AllDots))))
     (Cons (ValuedName (Named Meaning)) (switch b"--escape" (quoted Escape))
     (Cons (ValuedName (Named Meaning)) (switch b"--directory" (one (OfChoice AsThemselves)))
-    (Cons (ValuedName (Named Meaning)) (long NoValue b"--dired" NotYet)
+    (Cons (ValuedName (Named Meaning)) (switch b"--dired" (one (OfPrinting ForDired)))
     (Cons
       (ValuedName (Named Meaning))
       (switch b"--full-time" (two in_long (OfSizing (TimesLike b"full-iso"))))
@@ -664,21 +831,22 @@ const long_names : List (ValuedName (Named Meaning)) =
     (Cons (ValuedName (Named Meaning)) (long MustTake b"--time" TakesStamp)
     (Cons (ValuedName (Named Meaning)) (long MustTake b"--time-style" TakesTimeStyle)
     (Cons (ValuedName (Named Meaning)) (switch b"--zero" ends_with_zero)
-    (Cons (ValuedName (Named Meaning)) (long MayTake b"--color" NotYet)
-    (Cons (ValuedName (Named Meaning)) (long MayTake b"--hyperlink" NotYet)
+    (Cons (ValuedName (Named Meaning)) (long MayTake b"--color" TakesColourWhen)
+    (Cons (ValuedName (Named Meaning)) (long MayTake b"--hyperlink" TakesLinkWhen)
     (Cons (ValuedName (Named Meaning)) (long MustTake b"--block-size" TakesUnit)
-    (Cons (ValuedName (Named Meaning)) (long NoValue b"--context" NotYet)
+    (Cons (ValuedName (Named Meaning)) (switch b"--context" (one (OfColumn Context True)))
     (Cons (ValuedName (Named Meaning)) (switch b"--author" (one (OfColumn Author True)))
     (Cons (ValuedName (Named Meaning)) (long NoValue b"--help" (Tells help_text))
     (Cons (ValuedName (Named Meaning)) (long NoValue b"--version" (Tells version_text))
     (Nil (ValuedName (Named Meaning))))))))))))))))))))))))))))))))))))))))))))))
 
--- With --zero the names are printed as they are, unless a later option says otherwise.
+-- With --zero there are no columns and no colours, and names are printed as they are, unless a
+-- later option says otherwise.
 const ends_with_zero : List Change =
-  Cons
-    Change
-    (OfNaming EndedByZero)
-    (two (OfNaming (QuotedWith Literal)) (OfNaming (ControlsHidden False)))
+  Cons Change (OfNaming EndedByZero)
+  (Cons Change (OfPrinting OneEachUnlessLong)
+  (Cons Change (OfPrinting (ColouredWhen Never))
+  (two (OfNaming (QuotedWith Literal)) (OfNaming (ControlsHidden False)))))
 ```
 
 ### Words
@@ -828,7 +996,7 @@ const quotings : List WordLine =
   (Cons WordLine (word b"c-maybe" (quoted CIfNeeded))
   (Cons WordLine (word b"escape" (quoted Escape))
   (Cons WordLine (word b"locale" (quoted LocaleStyle))
-  (Cons WordLine (word b"clocale" (quoted CStyle))
+  (Cons WordLine (word b"clocale" (quoted CLocale))
   (Nil WordLine))))))))))
 
 fn marked (mark : Mark) : List Change = one (OfNaming (MarkedWith mark))
@@ -841,50 +1009,49 @@ const marks : List WordLine =
   (Nil WordLine))))
 ```
 
-`--classify=auto` asks for marks only on a terminal. There is none, so it
-changes nothing, and neither does `never`.
+`--classify`, `--color` and `--hyperlink` take a WHEN, and without one they mean
+`always`. `auto` asks whether standard output is a terminal.
 
 ```ken
-const marks_when : List WordLine =
+fn when_words (asks : When → Change) : List WordLine =
   Cons
     WordLine
     (MkWordLine
       (Cons Bytes b"always" (Cons Bytes b"yes" (Cons Bytes b"force" (Nil Bytes))))
-      (marked AllMarks))
-    (Cons
-      WordLine
-      (MkWordLine
-        (Cons Bytes b"never" (Cons Bytes b"no" (Cons Bytes b"none" (Nil Bytes))))
-        (Nil Change))
-    (Cons
-      WordLine
-      (MkWordLine
-        (Cons Bytes b"auto" (Cons Bytes b"tty" (Cons Bytes b"if-tty" (Nil Bytes))))
-        (Nil Change))
-    (Nil WordLine)))
+      (one (asks Always)))
+  (Cons
+    WordLine
+    (MkWordLine
+      (Cons Bytes b"never" (Cons Bytes b"no" (Cons Bytes b"none" (Nil Bytes))))
+      (one (asks Never)))
+  (Cons
+    WordLine
+    (MkWordLine
+      (Cons Bytes b"auto" (Cons Bytes b"tty" (Cons Bytes b"if-tty" (Nil Bytes))))
+      (one (asks OnTerminal)))
+  (Nil WordLine)))
 
--- A format without a change is not supported.
+fn by_when
+      (seen : Settings) (option : Bytes) (asks : When → Change) (value : Option Bytes)
+    : Result Ending Settings =
+  match value {
+    None ↦ Ok Ending Settings (changed seen (asks Always));
+    Some given ↦ by_word seen (when_words asks) option given
+  }
+
 const formats : List WordLine =
   Cons
     WordLine
     (MkWordLine (Cons Bytes b"verbose" (Cons Bytes b"long" (Nil Bytes))) (one in_long))
-  (Cons WordLine (word b"commas" (Nil Change))
+  (Cons WordLine (word b"commas" (one (laid_out WithCommas)))
   (Cons
     WordLine
-    (MkWordLine (Cons Bytes b"horizontal" (Cons Bytes b"across" (Nil Bytes))) (Nil Change))
-  (Cons WordLine (word b"vertical" (Nil Change))
-  (Cons WordLine (word b"single-column" (one (OfColumn Long False)))
+    (MkWordLine
+      (Cons Bytes b"horizontal" (Cons Bytes b"across" (Nil Bytes)))
+      (one (laid_out Across)))
+  (Cons WordLine (word b"vertical" (one (laid_out Downwards)))
+  (Cons WordLine (word b"single-column" (one (laid_out OneEach)))
   (Nil WordLine)))))
-
-fn with_format (seen : Settings) (given : Bytes) : Result Ending Settings =
-  match changes_of formats b"--format" given {
-    Err ending ↦ Err Ending Settings ending;
-    Ok changes ↦
-      match changes {
-        Nil ↦ Err Ending Settings (not_supported (bytes_concat b"--format=" given));
-        Cons _ _ ↦ Ok Ending Settings (all_changed seen changes)
-      }
-  }
 ```
 
 ### Help
@@ -893,7 +1060,7 @@ fn with_format (seen : Settings) (given : Bytes) : Result Ending Settings =
 const help_text : Bytes =
   bytes_join
     (Cons Bytes b"usage: ls [OPTION]... [FILE]...\n"
-    (Cons Bytes b"List each FILE, or the working directory, with one entry on a line.\n"
+    (Cons Bytes b"List each FILE, or the working directory.\n"
     (Cons Bytes b"\n"
     (Cons Bytes b"Which entries:\n"
     (Cons Bytes b"  -a, --all                   also names that begin with a dot\n"
@@ -935,6 +1102,7 @@ const help_text : Bytes =
       Bytes
       b"  -n, --numeric-uid-gid       the same as -l, with numbers for owner and group\n"
     (Cons Bytes b"      --author                with -l, also the author, who is the owner\n"
+    (Cons Bytes b"  -Z, --context               the security context, which is always ?\n"
     (Cons Bytes b"  -i, --inode                 the inode number\n"
     (Cons Bytes b"  -s, --size                  the blocks that are allocated\n"
     (Cons Bytes b"  -h, --human-readable        sizes such as 1.5K\n"
@@ -967,17 +1135,26 @@ const help_text : Bytes =
     (Cons Bytes b"                              or clocale\n"
     (Cons Bytes b"      --zero                  end each line with a zero octet\n"
     (Cons Bytes b"\n"
-    (Cons Bytes b"  -1                          one entry on a line, which is always so\n"
-    (Cons Bytes b"  -w, --width=COLS            checked, and without effect\n"
-    (Cons Bytes b"  -T, --tabsize=COLS          checked, and without effect\n"
+    (Cons Bytes b"Layout:\n"
+    (Cons Bytes b"  -1                          one entry on a line\n"
+    (Cons Bytes b"  -C                          in columns, downwards; so on a terminal\n"
+    (Cons Bytes b"  -x                          in columns, across\n"
+    (Cons Bytes b"  -m                          one after the other, with commas\n"
+    (Cons Bytes b"      --format=WORD           long, verbose, commas, across, horizontal,\n"
+    (Cons Bytes b"                              vertical or single-column\n"
+    (Cons Bytes b"  -w, --width=COLS            the width of a line, 0 for no end\n"
+    (Cons Bytes b"  -T, --tabsize=COLS          the distance of the tabs, 0 for none\n"
+    (Cons Bytes b"\n"
+    (Cons Bytes b"For terminals and programs:\n"
+    (Cons Bytes b"      --color[=WHEN]          colours, as LS_COLORS says\n"
+    (Cons Bytes b"      --hyperlink[=WHEN]      each name as a link to its file\n"
+    (Cons Bytes b"  -D, --dired                 with -l, also where the names are, for Emacs\n"
+    (Cons Bytes b"WHEN is always, auto or never, and always if it is left out.\n"
+    (Cons Bytes b"\n"
     (Cons Bytes b"      --help                  print this text\n"
     (Cons Bytes b"      --version               print the tool's name\n"
-    (Cons Bytes b"\n"
-    (Cons
-      Bytes
-      b"Columns, colours and links for a terminal are not supported: -C, -x, -m, -D, -Z,\n"
-    (Cons Bytes b"--color and --hyperlink.\n"
-    (Nil Bytes))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+    (Nil
+      Bytes)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
 const version_text : Bytes = b"ls (Ken coreutils)\n"
 ```
@@ -992,14 +1169,29 @@ before anything is looked at.
 - **The order.** `-u`, `-c` and `--time` without `-l` ask for an order by that
   time, unless another order is asked for. With `-l` they only say which time is
   shown.
-- **The quoting.** `QUOTING_STYLE` counts if no option says it. A value that is
-  no style gets a warning, and the run goes on.
-- **Sizes and times** have [their](#sizes) [own rules](#times).
+- **The layout.** Without an option, a terminal gets columns and anything else
+  one name on a line.
+- **The quoting.** `QUOTING_STYLE` counts if no option says it. After that,
+  names for a terminal are quoted for a shell, and octets that cannot be printed
+  are hidden there.
+- **The width of a line** comes from `-w`, or else from `COLUMNS`, and is 80 if
+  neither says it. The host cannot ask a [terminal](#divergences-from-gnu-ls)
+  how wide it is. 0 means a line without an end, and so does a number of more
+  than 63 bits.
+- **The tabs** stand 8 apart, or as `-T` or `TABSIZE` says. 0 means that there
+  are none. There are none beside colours either.
+- **`-D`** needs the long format and no hyperlinks. An option after it that says
+  otherwise turns it off. With `--zero` it is an error.
+- **Sizes and times** have [their](#sizes) [own rules](#times), and so have
+  [colours](#colours).
+
+A value in the environment that is no good gets a warning, and the run goes on.
+It gets none if the listing has no use for it.
 
 ```ken
 -- All that the listing needs to know. First, whether the listing of a directory begins with its
 -- name, and at the end the operands and the warnings.
-data How = MkHow Bool Choice LinkRule Order Columns Look Shown (List Bytes) (List Bytes)
+data How = MkHow Bool Choice LinkRule Order Columns Look Shown Page (List Bytes) (List Bytes)
 
 -- The key, the time that counts, -r, and --group-directories-first.
 data Order = MkOrder Key Stamp Bool Bool
@@ -1011,38 +1203,212 @@ data Look = MkLook Mark Quoting Bool Bytes
 -- The unit of blocks, that of sizes, and the formats of times.
 data Shown = MkShown SizeUnit SizeUnit Times
 
+-- The layout, the width of a line and the distance of the tabs, the colours, what a hyperlink
+-- begins with, and whether the lines of -D follow. A width or distance of 0 means none.
+data Page = MkPage Layout Int Int (Option Colours) Addressing Bool
+
+-- Warnings, and why the run ends after them.
+data Refused = MkRefused (List Bytes) Ending
+
+-- A number, and the warnings about where it comes from.
+data Heard = MkHeard Int (List Bytes)
+
 const Environment : Type = List (Prod Bytes Bytes)
 
-fn asked_for (environment : Environment) (argv : List Bytes) : Result Ending How =
+fn asked_for
+      (terminal : Bool) (environment : Environment) (argv : List Bytes)
+    : Result Refused How =
   match read_valued_arguments
     (Named Meaning)
     Settings b"ls" long_names letter_takes
     (first_operand_ends environment)
-    after_option no_settings argv {
-    Err ending ↦ Err Ending How ending;
+    after_option
+    (no_settings terminal)
+    argv {
+    Err ending ↦ Err Refused How (MkRefused (Nil Bytes) ending);
     Ok settings ↦ settled environment settings
   }
 
-fn settled (environment : Environment) (settings : Settings) : Result Ending How =
+fn settled (environment : Environment) (settings : Settings) : Result Refused How =
   match settings {
-    MkSettings choice sorting columns naming sizing operands ↦
-      match times_for environment (shows Long columns) sizing {
-        Err ending ↦ Err Ending How ending;
-        Ok times ↦
-          Ok
-            Ending
-            How
-            (MkHow
-              (bool_or (recursive choice) (more_than_one operands))
-              choice
-              (links_for choice columns naming)
-              (order_for sorting columns)
-              columns
-              (look_for environment naming)
-              (MkShown (block_unit environment sizing) (size_unit environment sizing) times)
-              (or_here operands)
-              (warnings_for environment naming))
+    MkSettings choice sorting asked_columns naming sizing printing operands ↦
+      let
+        layout : Layout = layout_for printing;
+        columns : Columns = column_changed asked_columns Long (is_long layout);
+        width : Heard = width_for environment printing layout;
+        tabs : Heard = tabs_for environment printing layout;
+        warnings : List Bytes = list_append Bytes (heard_warnings width) (heard_warnings tabs);
+        more_warnings : List Bytes =
+          list_append Bytes warnings (quoting_warnings environment naming)
+      in
+        match bool_and (writes_places printing layout) (ends_with_nothing naming) {
+          True ↦
+            Err
+              Refused
+              How
+              (MkRefused warnings (Refusal b"--dired and --zero are incompatible"));
+          False ↦
+            match times_for environment (shows Long columns) sizing {
+              Err ending ↦ Err Refused How (MkRefused more_warnings ending);
+              Ok times ↦
+                match colours_for environment printing {
+                  MkColouring colours last_warnings ↦
+                    Ok
+                      Refused
+                      How
+                      (MkHow
+                        (bool_or (recursive choice) (more_than_one operands))
+                        choice
+                        (links_for choice columns naming)
+                        (order_for sorting columns)
+                        columns
+                        (look_for (to_terminal printing) environment naming)
+                        (MkShown
+                          (block_unit environment sizing)
+                          (size_unit environment sizing)
+                          times)
+                        (MkPage
+                          layout
+                          (heard_number width)
+                          (tabs_beside colours (heard_number tabs))
+                          colours
+                          (match has_links printing {
+                            True ↦ ToFiles b"" b"";
+                            False ↦ NoAddresses
+                          })
+                          (writes_places printing layout))
+                        (or_here operands)
+                        (list_append Bytes more_warnings last_warnings))
+                }
+            }
+        }
+  }
+
+fn layout_for (printing : Printing) : Layout =
+  match printing {
+    MkPrinting terminal asked _ _ _ _ _ ↦
+      match asked {
+        Some layout ↦ layout;
+        None ↦
+          match terminal {
+            True ↦ Downwards;
+            False ↦ OneEach
+          }
       }
+  }
+
+-- Whether names share a line, so that its width counts.
+fn shares_lines (layout : Layout) : Bool =
+  match layout {
+    Downwards ↦ True;
+    Across ↦ True;
+    WithCommas ↦ True;
+    OneEach ↦ False;
+    InLong ↦ False
+  }
+
+fn width_for (environment : Environment) (printing : Printing) (layout : Layout) : Heard =
+  match printing {
+    MkPrinting _ _ asked _ coloured _ _ ↦
+      match asked {
+        Some width ↦ MkHeard (width_or_none width) (Nil Bytes);
+        None ↦
+          match bool_or coloured (shares_lines layout) {
+            False ↦ MkHeard 80 (Nil Bytes);
+            True ↦
+              match environment_value b"COLUMNS" environment {
+                None ↦ MkHeard 80 (Nil Bytes);
+                Some text ↦
+                  match text {
+                    b"" ↦ MkHeard 80 (Nil Bytes);
+                    _ ↦
+                      match whole_number text {
+                        Some width ↦ MkHeard (width_or_none width) (Nil Bytes);
+                        None ↦ not_heard 80 b"width in environment variable COLUMNS" text
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+fn width_or_none (width : Int) : Int =
+  match leq_int width 9223372036854775807 {
+    True ↦ width;
+    False ↦ 0
+  }
+
+fn tabs_for (environment : Environment) (printing : Printing) (layout : Layout) : Heard =
+  match printing {
+    MkPrinting _ _ _ asked _ _ _ ↦
+      match asked {
+        Some distance ↦ MkHeard distance (Nil Bytes);
+        None ↦
+          match shares_lines layout {
+            False ↦ MkHeard 8 (Nil Bytes);
+            True ↦
+              match environment_value b"TABSIZE" environment {
+                None ↦ MkHeard 8 (Nil Bytes);
+                Some text ↦
+                  match distance_in text {
+                    Some distance ↦ MkHeard distance (Nil Bytes);
+                    None ↦ not_heard 8 b"tab size in environment variable TABSIZE" text
+                  }
+              }
+          }
+      }
+  }
+
+fn distance_in (text : Bytes) : Option Int =
+  match whole_number text {
+    None ↦ None Int;
+    Some distance ↦
+      match leq_int distance 18446744073709551615 {
+        True ↦ Some Int distance;
+        False ↦ None Int
+      }
+  }
+
+fn not_heard (usual : Int) (what : Bytes) (text : Bytes) : Heard =
+  MkHeard
+    usual
+    (Cons
+      Bytes
+      (bytes_concat
+        b"ignoring invalid "
+        (bytes_concat what (bytes_concat b": " (quote_operand_bytes text))))
+      (Nil Bytes))
+
+fn heard_number (heard : Heard) : Int =
+  match heard {
+    MkHeard number _ ↦ number
+  }
+
+fn heard_warnings (heard : Heard) : List Bytes =
+  match heard {
+    MkHeard _ warnings ↦ warnings
+  }
+
+fn tabs_beside (colours : Option Colours) (distance : Int) : Int =
+  match colours {
+    None ↦ distance;
+    Some _ ↦ 0
+  }
+
+fn writes_places (printing : Printing) (layout : Layout) : Bool =
+  match printing {
+    MkPrinting _ _ _ _ _ linked dired ↦
+      bool_and dired (bool_and (is_long layout) (bool_not linked))
+  }
+
+fn has_links (printing : Printing) : Bool =
+  match printing {
+    MkPrinting _ _ _ _ _ linked _ ↦ linked
+  }
+
+fn ends_with_nothing (naming : Naming) : Bool =
+  match naming {
+    MkNaming _ _ _ line_end ↦ bytes_deceq_eq line_end b"\0"
   }
 
 fn more_than_one (operands : List Bytes) : Bool =
@@ -1116,7 +1482,7 @@ fn order_for (sorting : Sorting) (columns : Columns) : Order =
         directories_first
   }
 
-fn look_for (environment : Environment) (naming : Naming) : Look =
+fn look_for (terminal : Bool) (environment : Environment) (naming : Naming) : Look =
   match naming {
     MkNaming mark quoting hidden line_end ↦
       MkLook
@@ -1125,19 +1491,28 @@ fn look_for (environment : Environment) (naming : Naming) : Look =
           Some style ↦ style;
           None ↦
             match environment_value b"QUOTING_STYLE" environment {
-              None ↦ Literal;
-              Some word ↦ quoting_named word
+              None ↦ usual_quoting terminal;
+              Some word ↦ quoting_named (usual_quoting terminal) word
             }
         })
-        hidden
+        (match hidden {
+          Some asked ↦ asked;
+          None ↦ terminal
+        })
         line_end
   }
 
-fn quoting_named (given : Bytes) : Quoting =
+fn usual_quoting (terminal : Bool) : Quoting =
+  match terminal {
+    True ↦ ShellEscape;
+    False ↦ Literal
+  }
+
+fn quoting_named (usual : Quoting) (given : Bytes) : Quoting =
   match naming_changed_by (fitting_changes quotings given) {
     MkNaming _ quoting _ _ ↦
       match quoting {
-        None ↦ Literal;
+        None ↦ usual;
         Some style ↦ style
       }
   }
@@ -1154,11 +1529,11 @@ fn fitting_changes (words : List WordLine) (given : Bytes) : List Change =
   }
 
 fn naming_changed_by (changes : List Change) : Naming =
-  match all_changed no_settings changes {
-    MkSettings _ _ _ naming _ _ ↦ naming
+  match all_changed (no_settings False) changes {
+    MkSettings _ _ _ naming _ _ _ ↦ naming
   }
 
-fn warnings_for (environment : Environment) (naming : Naming) : List Bytes =
+fn quoting_warnings (environment : Environment) (naming : Naming) : List Bytes =
   match naming {
     MkNaming _ quoting _ _ ↦
       match quoting {
@@ -1185,8 +1560,7 @@ fn warnings_for (environment : Environment) (naming : Naming) : List Bytes =
 ### Numbers in options
 
 A number may begin with blanks and a `+`. As in C, `0x` begins a hexadecimal
-number and another `0` an octal one. `--width` and `--tabsize` are checked and
-then have no effect, since every entry has its own line.
+number and another `0` an octal one.
 
 ```ken
 -- A number and what follows it.
@@ -1309,7 +1683,7 @@ fn whole_number (text : Bytes) : Option Int =
 
 fn with_width (seen : Settings) (given : Bytes) : Result Ending Settings =
   match whole_number given {
-    Some _ ↦ Ok Ending Settings seen;
+    Some width ↦ Ok Ending Settings (changed seen (OfPrinting (AsWideAs width)));
     None ↦
       Err
         Ending
@@ -1325,7 +1699,7 @@ fn with_tab_size (seen : Settings) (given : Bytes) : Result Ending Settings =
       None ↦ Err Ending Settings (Refusal problem);
       Some value ↦
         match leq_int value 9223372036854775807 {
-          True ↦ Ok Ending Settings seen;
+          True ↦ Ok Ending Settings (changed seen (OfPrinting (WithTabsOf value)));
           False ↦
             Err
               Ending
@@ -1743,8 +2117,8 @@ fn two_formats (usual : Bytes) (recent : Bytes) : Result Ending Times =
       Nil ↦ Ok Ending Times (MkTimes for_most for_recent)
     }
 
--- `now` and `nanos` count nanoseconds since 1970, and `days` has the day of `nanos`. A time that the calendar does not reach is
--- printed as its number of seconds.
+-- `now` and `nanos` count nanoseconds since 1970, and `days` has the day of `nanos`. A time
+-- that the calendar does not reach is printed as its number of seconds.
 fn time_text (times : Times) (days : List Day) (now : Int) (nanos : Int) : Bytes =
   match times {
     NoTimes ↦ b"";
@@ -2284,7 +2658,13 @@ proc look_at_operands
         (look_at_operand cap how operand)
         (λlooked.
           match looked {
-            Ok entry ↦ look_at_operands cap how rest (Cons Entry entry newest) run;
+            Ok entry ↦
+              host_bind
+                APartial
+                Entry
+                Looked
+                (with_address cap how entry)
+                (λready. look_at_operands cap how rest (Cons Entry ready newest) run);
             Err reason ↦
               host_bind
                 APartial
@@ -2394,7 +2774,7 @@ proc list_found
         Run
         ExitCode
         (print_entries how (operands_of how) entries entries run)
-        (λlater. finish later);
+        (λlater. finish how later);
     False ↦
       let
         files : List Entry = filter Entry is_no_directory entries;
@@ -2411,7 +2791,7 @@ proc list_found
               Run
               ExitCode
               (list_directories cap how deepest GivenOne directories later)
-              (λend. finish end))
+              (λend. finish how end))
   }
 
 -- A blank line stands between the files and the directories, also if none of these can be
@@ -2610,7 +2990,7 @@ proc list_read
       APartial
       Run
       Run
-      (put_header how path run)
+      (put_header how directory run)
       (λafter_header.
         host_bind
           APartial
@@ -2779,10 +3159,13 @@ itself only if more is needed, and so does the tool: an entry of a directory
 that may be read but not searched is listed with `ls`, and is an error with `ls
 -l`.
 
-- `-l`, `-s`, `-i` and an order by time or size look at every entry.
+- `-l`, `-s`, `-i`, `-Z`, `--hyperlink` and an order by time or size look at
+  every entry.
 - `-F` looks at files, to see whether they are programs.
 - `-L` looks through links if the kind of what they lead to matters.
 - `--group-directories-first` looks at links.
+- `--color` looks at files, directories and links, but only at those kinds that
+  can get [more than one colour](#colours).
 
 An entry that cannot be looked at is reported and still has its line, with a `?`
 for each thing that is not known.
@@ -2795,50 +3178,65 @@ If a link is on the way, that takes a look at the path, by
 
 ```ken
 -- An entry: its name and its path, its kind, what is known of it, what it leads to if it is a
--- link, its rank in the order, and where its `..` is.
-data Entry = MkEntry Bytes Bytes FileKind (Option FileMetadata) Target (List Int) Parent
+-- link, its rank in the order, where its `..` is, and the address of its hyperlink.
+data Entry =
+  MkEntry Bytes Bytes FileKind (Option FileMetadata) Target (List Int) Parent (Option Bytes)
 
--- The text of a link, and the kind of what it leads to. Each is looked up only if the listing
--- shows it.
-data Target = MkTarget (Option Bytes) (Option FileMetadata)
+-- The text of a link, and what it leads to. Each is looked up only if the listing shows it.
+data Target = MkTarget (Option Bytes) Behind
+
+-- `OutOfSight` is outside the working directory. `NotFound` is also what nobody looked for.
+data Behind = Leads FileMetadata | NotFound | OutOfSight
 
 data Parent = AboveScope | ParentAt Bytes | NotKnown
 
-const no_target : Target = MkTarget (None Bytes) (None FileMetadata)
+const no_target : Target = MkTarget (None Bytes) NotFound
+
+fn behind_facts (behind : Behind) : Option FileMetadata =
+  match behind {
+    Leads facts ↦ Some FileMetadata facts;
+    NotFound ↦ None FileMetadata;
+    OutOfSight ↦ None FileMetadata
+  }
 
 fn entry_name (entry : Entry) : Bytes =
   match entry {
-    MkEntry name _ _ _ _ _ _ ↦ name
+    MkEntry name _ _ _ _ _ _ _ ↦ name
   }
 
 fn entry_path (entry : Entry) : Bytes =
   match entry {
-    MkEntry _ path _ _ _ _ _ ↦ path
+    MkEntry _ path _ _ _ _ _ _ ↦ path
   }
 
 fn entry_kind (entry : Entry) : FileKind =
   match entry {
-    MkEntry _ _ kind _ _ _ _ ↦ kind
+    MkEntry _ _ kind _ _ _ _ _ ↦ kind
   }
 
 fn entry_facts (entry : Entry) : Option FileMetadata =
   match entry {
-    MkEntry _ _ _ facts _ _ _ ↦ facts
+    MkEntry _ _ _ facts _ _ _ _ ↦ facts
   }
 
 fn entry_target (entry : Entry) : Target =
   match entry {
-    MkEntry _ _ _ _ target _ _ ↦ target
+    MkEntry _ _ _ _ target _ _ _ ↦ target
   }
 
 fn entry_rank (entry : Entry) : List Int =
   match entry {
-    MkEntry _ _ _ _ _ rank _ ↦ rank
+    MkEntry _ _ _ _ _ rank _ _ ↦ rank
   }
 
 fn parent_known (entry : Entry) : Parent =
   match entry {
-    MkEntry _ _ _ _ _ _ parent ↦ parent
+    MkEntry _ _ _ _ _ _ parent _ ↦ parent
+  }
+
+fn entry_address (entry : Entry) : Option Bytes =
+  match entry {
+    MkEntry _ _ _ _ _ _ _ address ↦ address
   }
 
 fn entry_is_directory (entry : Entry) : Bool = is_directory (entry_kind entry)
@@ -2878,18 +3276,20 @@ fn must_look (how : How) (kind : FileKind) : Bool =
     True ↦ True;
     False ↦
       match kind {
-        FileKind.KFile ↦ marks_every_kind how;
+        FileKind.KFile ↦ bool_or (marks_every_kind how) (has_colour how tells_files_apart);
         FileKind.KSymlink ↦
           bool_or
-            (groups_directories how)
+            (bool_or (groups_directories how) (has_colour how looks_behind_links))
             (bool_and
               (follows_all how)
-              (bool_or (marks_something how) (recursive (choice_of how))));
+              (bool_or
+                (has_colour how (λ_. True))
+                (bool_or (marks_something how) (recursive (choice_of how)))));
         FileKind.KOther ↦
           bool_or
-            (marks_something how)
+            (bool_or (marks_something how) (has_colour how (λ_. True)))
             (bool_or (groups_directories how) (recursive (choice_of how)));
-        FileKind.KDirectory ↦ False;
+        FileKind.KDirectory ↦ has_colour how tells_directories_apart;
         FileKind.KFifo ↦ False;
         FileKind.KSocket ↦ False;
         FileKind.KBlockDevice ↦ False;
@@ -2902,7 +3302,9 @@ fn looks_at_all (how : How) : Bool =
     columns_of how
   in
     bool_or
-      (bool_or (shows Long columns) (bool_or (shows Blocks columns) (shows Inode columns)))
+      (bool_or
+        (bool_or (shows Long columns) (bool_or (shows Blocks columns) (shows Inode columns)))
+        (bool_or (shows Context columns) (gives_addresses how)))
       (match order_of how {
         MkOrder key _ _ _ ↦
           match key {
@@ -2938,24 +3340,15 @@ proc look_at_entries
             (look_at_entry cap how directory parent name kind)
             (λsight.
               match sight {
-                MkSight entry problem ↦
-                  match problem {
-                    None ↦
-                      look_at_entries
-                        cap
-                        how
-                        directory
-                        parent
-                        rest
-                        (Cons Entry entry newest)
-                        run;
-                    Some message ↦
-                      host_bind
-                        APartial
-                        Run
-                        Looked
-                        (complain minor message run)
-                        (λlater.
+                MkSight seen problem ↦
+                  host_bind
+                    APartial
+                    Entry
+                    Looked
+                    (with_address cap how seen)
+                    (λentry.
+                      match problem {
+                        None ↦
                           look_at_entries
                             cap
                             how
@@ -2963,8 +3356,23 @@ proc look_at_entries
                             parent
                             rest
                             (Cons Entry entry newest)
-                            later)
-                  }
+                            run;
+                        Some message ↦
+                          host_bind
+                            APartial
+                            Run
+                            Looked
+                            (complain minor message run)
+                            (λlater.
+                              look_at_entries
+                                cap
+                                how
+                                directory
+                                parent
+                                rest
+                                (Cons Entry entry newest)
+                                later)
+                      })
               })
       }
   }
@@ -3042,6 +3450,7 @@ fn unseen
     no_target
     (rank how name (None FileMetadata))
     parent
+    (None Bytes)
 
 data Glance = Hidden | Failed IOError | Seen FileMetadata
 
@@ -3165,7 +3574,7 @@ proc described
         host_pure
           APartial
           Entry
-          (MkEntry name path kind known no_target (rank how name known) parent);
+          (MkEntry name path kind known no_target (rank how name known) parent (None Bytes));
       True ↦
         host_bind
           APartial
@@ -3175,7 +3584,7 @@ proc described
           (λtext.
             host_bind
               APartial
-              (Option FileMetadata)
+              Behind
               Entry
               (behind_if_needed cap how path)
               (λbehind.
@@ -3189,7 +3598,8 @@ proc described
                     known
                     (MkTarget text behind)
                     (rank how name known)
-                    parent)))
+                    parent
+                    (None Bytes))))
     }
 
 proc text_if_shown
@@ -3216,26 +3626,38 @@ proc text_if_shown
 
 proc behind_if_needed
       (cap : Cap APartial) (how : How) (path : Bytes)
-    : HostIO APartial (Option FileMetadata)
+    : HostIO APartial Behind
     visits [FS] =
   match bool_or
-    (groups_directories how)
-    (bool_and (shows Long (columns_of how)) (marks_kinds how)) {
-    False ↦ host_pure APartial (Option FileMetadata) (None FileMetadata);
+    (bool_or (groups_directories how) (has_colour how looks_behind_links))
+    (bool_and
+      (shows Long (columns_of how))
+      (bool_or (marks_kinds how) (has_colour how colours_what_is_missing))) {
+    False ↦ host_pure APartial Behind NotFound;
     True ↦
       host_bind
         APartial
         (Result IOError FileMetadata)
-        (Option FileMetadata)
+        Behind
         (look_through cap path)
         (λseen.
           host_pure
             APartial
-            (Option FileMetadata)
+            Behind
             (match seen {
-              Err _ ↦ None FileMetadata;
-              Ok facts ↦ Some FileMetadata facts
+              Ok facts ↦ Leads facts;
+              Err reason ↦
+                match is_out_of_sight reason {
+                  True ↦ OutOfSight;
+                  False ↦ NotFound
+                }
             }))
+  }
+
+fn is_out_of_sight (reason : IOError) : Bool =
+  match io_error_errno reason {
+    Some _ ↦ False;
+    None ↦ bytes_deceq_eq (io_error_text reason) (io_error_text IOError.CapabilityDenied)
   }
 
 -- The entry itself, also if it is a link.
@@ -3351,9 +3773,9 @@ compared as versions are, number by number.
 | `-X` | the octets from the last dot on | names without a dot |
 | `--sort=width` | the number of printable octets | the narrowest |
 
-In the long format a name that gets [a space before it](#names) for the quotes
-of another is wider by that space. This is known only when all names are, so
-`with_spaces` adds it to the ranks then.
+In the long format and in columns, a name that gets [a space before it](#names)
+for the quotes of another is wider by that space. This is known only when all
+names are, so `with_spaces` adds it to the ranks then.
 
 Entries of the same rank are in the order of their names. An entry that could
 not be looked at counts as empty and of 1970. `-r` turns all of this round, but
@@ -3407,7 +3829,7 @@ fn is_by_width (how : How) : Bool =
 
 fn wider_if_unquoted (how : How) (entry : Entry) : Entry =
   match entry {
-    MkEntry name path kind facts target _ parent ↦
+    MkEntry name path kind facts target _ parent address ↦
       let text : Text =
         written how False name
       in
@@ -3423,6 +3845,7 @@ fn wider_if_unquoted (how : How) (entry : Entry) : Entry =
               False ↦ add_int (width_of (text_octets text)) 1
             }))
           parent
+          address
   }
 
 fn single (number : Int) : List Int = Cons Int number (Nil Int)
@@ -3492,7 +3915,7 @@ fn group_of (directories_first : Bool) (entry : Entry) : List Int =
 fn leads_to_directory (entry : Entry) : Bool =
   match entry_target entry {
     MkTarget _ behind ↦
-      match behind {
+      match behind_facts behind {
         Some facts ↦ is_directory (metadata_kind facts);
         None ↦ entry_is_directory entry
       }
@@ -3525,8 +3948,8 @@ fn is_sorted_at_all (order : Order) : Bool =
 **No entry is lost and none is listed twice,** in any order and with any
 options. `nothing_lost` says it: count the entries that are equal to a given
 one, by whatever measure of equality. The count is the same before and after.
-[Each of these entries has one line](#lines), since the lines are a `map` over
-them.
+[Each of these entries is one item](#lines), since the items are a `map` over
+them, and [columns lose no item](#columns).
 
 The proof needs that `before` is total and transitive. Both follow from the
 parts of the order: ranks are compared as version keys, and names as octets.
@@ -3653,11 +4076,18 @@ theorem in_sequence
 
 ## Lines
 
-With `-l`, `-s` or `-i` each line begins with cells: inode, blocks, mode, links,
-owner, group, author, size. A cell is as wide as the widest of its column, and a
-number stands on the right. The time and the name come after the cells and have
-no fixed width. The files among the operands are printed without the
-directories, but the directories count for the width of the columns.
+With `-l`, `-s`, `-i` or `-Z` cells stand before each name: inode, blocks, mode,
+links, owner, group, author, security context, size. A cell is as wide as the
+widest of its column, and a number stands on the right. With `-m` a cell is only
+as wide as it has to be. The time and the name come after the cells and have no
+fixed width. The files among the operands are printed without the directories,
+but the directories count for the width of the columns.
+
+The tool cannot ask for a security context, so `-Z` prints a `?` for each entry.
+GNU does so too on a system without contexts.
+
+What is printed is a list of parts, so that `-D` can [count the text without its
+colours and find the names](#what--d-adds).
 
 ```ken
 data Cell = OnLeft Bytes | OnRight Bytes
@@ -3667,6 +4097,19 @@ fn cell_text (cell : Cell) : Bytes =
     OnLeft text ↦ text;
     OnRight text ↦ text
   }
+
+-- Text, a sequence that changes the colour, the name of an entry, or a name in a header.
+data Part = Plain Bytes | Ink Bytes | NameHere Bytes | HeaderHere Bytes
+
+fn part_text (part : Part) : Bytes =
+  match part {
+    Plain text ↦ text;
+    Ink text ↦ text;
+    NameHere text ↦ text;
+    HeaderHere text ↦ text
+  }
+
+fn just (part : Part) : List Part = Cons Part part (Nil Part)
 
 -- Prints `entries`. The columns are as wide as `measured` needs them, and `names` decides
 -- whether there is a space before names without quotes.
@@ -3679,7 +4122,7 @@ proc print_entries
     : HostIO APartial Run
     visits [System, Clock, Console] =
   match shows Long (columns_of how) {
-    False ↦ put (listing_text how no_names 0 False measured entries) run;
+    False ↦ put_parts (listing how no_names 0 (some_quoted how names) measured entries) run;
     True ↦
       host_bind
         APartial
@@ -3695,8 +4138,8 @@ proc print_entries
             (λat.
               match at {
                 Instant.MkInstant now ↦
-                  put
-                    (listing_text
+                  put_parts
+                    (listing
                       how
                       (known_names knowing)
                       now
@@ -3707,21 +4150,30 @@ proc print_entries
               }))
   }
 
-fn listing_text
+fn listing
       (how : How)
       (known : Known)
       (now : Int)
       (aligned : Bool)
       (measured : List Entry)
       (entries : List Entry)
-    : Bytes =
+    : List Part =
   let
     devices : Devices = device_widths measured;
     rows : List (List Cell) = map Entry (List Cell) (cells how known devices) measured;
-    widths : List Int = column_widths rows;
+    widths : List Int = widths_in (layout_of how) (column_widths rows);
     days : List Day = all_days (times_shown how entries) (Nil Day)
   in
-    bytes_join (map Entry Bytes (line how known now days devices widths aligned) entries)
+    arranged how (map Entry Item (item how known now days devices widths aligned) entries)
+
+fn widths_in (layout : Layout) (widths : List Int) : List Int =
+  match layout {
+    WithCommas ↦ map Int Int (λ_. 0) widths;
+    OneEach ↦ widths;
+    InLong ↦ widths;
+    Downwards ↦ widths;
+    Across ↦ widths
+  }
 
 fn times_shown (how : How) (entries : List Entry) : List Int =
   match shows Long (columns_of how) {
@@ -3746,7 +4198,12 @@ fn shown_stamp (how : How) (facts : Option FileMetadata) : Option Int =
       }
   }
 
-fn line
+-- One entry of a listing: its cells, the space for the quotes of others, the entry, its name as
+-- it is written, the column where GNU has the name begin if each item has a line, and how many
+-- columns all of it takes. Only layouts that share lines need the last.
+data Item = MkItem Bytes Bytes Entry Text Int Int
+
+fn item
       (how : How)
       (known : Known)
       (now : Int)
@@ -3755,15 +4212,104 @@ fn line
       (widths : List Int)
       (aligned : Bool)
       (entry : Entry)
-    : Bytes =
-  bytes_join
-    (list_append
-      Bytes
-      (padded widths (cells how known devices entry))
-      (list_append
-        Bytes
-        (time_and_space how now days entry)
-        (name_and_marks how aligned entry)))
+    : Item =
+  let
+    text : Text = written how False (entry_name entry);
+    time : Bytes = bytes_join (time_and_space how now days entry);
+    before : Bytes =
+      bytes_concat (bytes_join (padded widths (cells how known devices entry))) time;
+    since_size : Int = add_int (add_int (last_of widths) 1) (bytes_length time);
+    room : Bytes = room_for_quotes aligned text
+  in
+    MkItem
+      before
+      room
+      entry
+      text
+      (match shows Long (columns_of how) {
+        False ↦ 0;
+        True ↦
+          match shows_whose (columns_of how) {
+            True ↦ since_size;
+            False ↦ bytes_length before
+          }
+      })
+      (match shares_lines (layout_of how) {
+        False ↦ 0;
+        True ↦
+          add_int
+            (bytes_length (bytes_concat before room))
+            (add_int
+              (width_of (text_octets text))
+              (bytes_length (sign (mark_of how) (entry_kind entry) (entry_facts entry))))
+      })
+
+fn room_for_quotes (aligned : Bool) (text : Text) : Bytes =
+  match bool_and aligned (bool_not (is_quoted text)) {
+    True ↦ b" ";
+    False ↦ b""
+  }
+
+fn shows_whose (columns : Columns) : Bool =
+  bool_or
+    (bool_or (shows Owner columns) (shows Group columns))
+    (bool_or (shows Author columns) (shows Context columns))
+
+fn last_of (widths : List Int) : Int =
+  match widths {
+    Nil ↦ 0;
+    Cons first rest ↦
+      match rest {
+        Nil ↦ first;
+        Cons _ _ ↦ last_of rest
+      }
+  }
+
+fn item_width (item : Item) : Int =
+  match item {
+    MkItem _ _ _ _ _ width ↦ width
+  }
+
+fn own_start (item : Item) : Int =
+  match item {
+    MkItem _ _ _ _ start _ ↦ start
+  }
+
+-- An item that begins in this column of the line. For GNU the space for quotes belongs to a
+-- name, and it counts one for a target too, though it prints none there.
+fn item_parts (how : How) (from : Int) (item : Item) : List Part =
+  match item {
+    MkItem before room entry text _ _ ↦
+      let
+        octets : Int = bytes_length (bytes_concat room (text_octets text));
+        aligned : Bool =
+          bool_and (lines_names_up how) (bool_or (is_quoted text) (bytes_deceq_eq room b" "))
+      in
+        list_append
+          Part
+          (normal_colour how)
+          (Cons
+            Part
+            (Plain
+              (bytes_join
+                (Cons Bytes (indentation how)
+                (Cons Bytes before
+                (Cons Bytes room
+                (Nil Bytes))))))
+            (list_append
+              Part
+              (in_colour
+                how
+                from
+                octets
+                (entry_paint how entry)
+                (NameHere
+                  (linked
+                    (entry_address entry)
+                    (bool_and aligned (is_quoted text))
+                    (text_octets text))))
+              (target_or_mark how (add_int (add_int from octets) 4) aligned entry)))
+  }
 
 fn column_widths (rows : List (List Cell)) : List Int =
   match rows {
@@ -3813,11 +4359,13 @@ fn padded (widths : List Int) (cells : List Cell) : List Bytes =
 fn on_the_right (width : Int) (text : Bytes) : Bytes =
   bytes_concat (spaces (sub_int width (bytes_length text))) text
 
--- So many spaces, or none if the number is not positive. Each level doubles the text, and 16
--- are enough for every cell.
-fn spaces (count : Int) : Bytes = doubled_spaces batch_doublings b" " count
+fn spaces (count : Int) : Bytes = repeated b" " count
 
-fn doubled_spaces (levels : Nat) (text : Bytes) (count : Int) : Bytes =
+-- The text so many times, or none if the number is not positive. Each level doubles the text,
+-- and 16 are enough for every cell and every gap.
+fn repeated (text : Bytes) (count : Int) : Bytes = doubled batch_doublings text count
+
+fn doubled (levels : Nat) (text : Bytes) (count : Int) : Bytes =
   match levels {
     Zero ↦ b"";
     Suc fewer ↦
@@ -3829,7 +4377,7 @@ fn doubled_spaces (levels : Nat) (text : Bytes) (count : Int) : Bytes =
               0 ↦ b"";
               _ ↦ text
             })
-            (doubled_spaces fewer (bytes_concat text text) (div_int count 2))
+            (doubled fewer (bytes_concat text text) (div_int count 2))
       }
   }
 ```
@@ -3851,10 +4399,12 @@ fn cells (how : How) (known : Known) (devices : Devices) (entry : Entry) : List 
             (shows Blocks columns)
             (OnRight (amount_or_mark blocks (blocks_of facts)))
             (match shows Long columns {
-              False ↦ Nil Cell;
+              False ↦ if_shown (shows Context columns) no_context (Nil Cell);
               True ↦ long_cells columns known devices sizes entry facts
             }))
     }
+
+const no_context : Cell = OnRight b"?"
 
 fn if_shown (shown : Bool) (cell : Cell) (rest : List Cell) : List Cell =
   match shown {
@@ -3885,7 +4435,10 @@ fn long_cells
         (if_shown
           (shows Author columns)
           owner
-          (Cons Cell (OnRight (size_text sizes devices facts)) (Nil Cell))))))
+          (if_shown
+            (shows Context columns)
+            no_context
+            (Cons Cell (OnRight (size_text sizes devices facts)) (Nil Cell)))))))
 
 fn number_or_mark (number : Option Int) : Bytes =
   match number {
@@ -4044,7 +4597,7 @@ proc put_total
         MkShown blocks _ _ ↦
           put
             (bytes_concat
-              b"total "
+              (bytes_concat (indentation how) b"total ")
               (bytes_concat (amount blocks (mul_int (all_blocks entries) 512)) (line_end how)))
             run
       }
@@ -4059,6 +4612,770 @@ fn all_blocks (entries : List Entry) : Int =
         Some blocks ↦ add_int blocks (all_blocks rest)
       }
   }
+```
+
+## Columns
+
+`-C` fills columns downwards and `-x` across. In both, a column is as wide as
+its widest item and the two spaces after it, and never less than 3. The last
+column needs no spaces after it, but it counts at least 3 as well.
+
+The tool takes the greatest number of columns that is allowed. No more are tried
+than there are names, nor more than a third of the width, rounded up. A number
+is allowed in two cases: every column counts 3, or together they count less than
+the width.
+
+**That is not the same as "it fits".** `-w 4` prints `a  bcd`, which is wider,
+and `-w 16` prints `a b c dd e` in three columns, although 14 are enough for all
+five. GNU does the same.
+
+`-m` puts names one after the other and begins a new line where the next one and
+its comma would not fit. A width of 0 means one line for all, without tabs and
+without the space for quotes.
+
+```ken
+fn arranged (how : How) (items : List Item) : List Part =
+  match layout_of how {
+    OneEach ↦ one_by_one how items;
+    InLong ↦ one_by_one how items;
+    WithCommas ↦ in_a_row how 0 items;
+    Downwards ↦ in_columns_or_a_row how True items;
+    Across ↦ in_columns_or_a_row how False items
+  }
+
+fn one_by_one (how : How) (items : List Item) : List Part =
+  match items {
+    Nil ↦ Nil Part;
+    Cons first rest ↦
+      list_append
+        Part
+        (item_parts how (own_start first) first)
+        (Cons Part (Plain (line_end how)) (one_by_one how rest))
+  }
+
+-- The first item begins in this column of the line.
+fn in_a_row (how : How) (from : Int) (items : List Item) : List Part =
+  match items {
+    Nil ↦ Nil Part;
+    Cons first rest ↦
+      let after : Int =
+        add_int from (item_width first)
+      in
+        list_append
+          Part
+          (item_parts how from first)
+          (match rest {
+            Nil ↦ just (Plain (line_end how));
+            Cons next _ ↦
+              match goes_on (line_width how) (add_int after (add_int (item_width next) 2)) {
+                True ↦ Cons Part (Plain b", ") (in_a_row how (add_int after 2) rest);
+                False ↦
+                  Cons Part (Plain (bytes_concat b"," (line_end how))) (in_a_row how 0 rest)
+              }
+          })
+  }
+
+fn goes_on (width : Int) (needed : Int) : Bool =
+  match width {
+    0 ↦ True;
+    _ ↦ leq_int (add_int needed 1) width
+  }
+
+fn in_columns_or_a_row (how : How) (down : Bool) (items : List Item) : List Part =
+  match has_an_end (line_width how) {
+    False ↦ line_with_gaps how (Nil Int) 0 items;
+    True ↦ in_columns how down items
+  }
+
+fn in_columns (how : How) (down : Bool) (items : List Item) : List Part =
+  let
+    widths : List Int = map Item Int item_width items;
+    count : Int = nat_to_int (columns_for down (line_width how) widths);
+    sizes : List Int = column_sizes (columns_in Int down count widths)
+  in
+    concat_map (List Item) Part (line_with_gaps how sizes 0) (lines_in Item down count items)
+
+-- The items of a line and the gaps between them. Without sizes a gap is two spaces.
+fn line_with_gaps (how : How) (sizes : List Int) (from : Int) (items : List Item) : List Part =
+  match items {
+    Nil ↦ Nil Part;
+    Cons first rest ↦
+      list_append
+        Part
+        (item_parts how from first)
+        (match rest {
+          Nil ↦ just (Plain (line_end how));
+          Cons _ _ ↦
+            match sizes {
+              Nil ↦ Cons Part (Plain b"  ") (line_with_gaps how sizes 0 rest);
+              Cons size more ↦
+                let next : Int =
+                  add_int from size
+                in
+                  Cons
+                    Part
+                    (Plain (gap (tab_distance how) (add_int from (item_width first)) next))
+                    (line_with_gaps how more next rest)
+            }
+        })
+  }
+```
+
+A gap has as many tabs as fit, and spaces after them. There is a tab only if it
+reaches further than one space would, and with tabs 1 apart the last step is a
+space.
+
+```ken
+fn gap (tabs : Int) (from : Int) (to : Int) : Bytes =
+  match tabs {
+    0 ↦ spaces (sub_int to from);
+    1 ↦ bytes_concat (repeated b"\t" (sub_int (sub_int to from) 1)) b" ";
+    _ ↦
+      match leq_int (add_int (div_int (add_int from 1) tabs) 1) (div_int to tabs) {
+        False ↦ spaces (sub_int to from);
+        True ↦
+          bytes_concat
+            (repeated b"\t" (sub_int (div_int to tabs) (div_int from tabs)))
+            (spaces (mod_int to tabs))
+      }
+  }
+```
+
+The items of `-C` are cut into columns, and turning these over gives the lines.
+For `-x` it is the other way round.
+
+```ken
+fn columns_in (t : Type) (down : Bool) (count : Int) (items : List t) : List (List t) =
+  match down {
+    True ↦ groups t (rows_for count (nat_to_int (length t items))) items;
+    False ↦ turned_over t (groups t count items)
+  }
+
+fn lines_in (t : Type) (down : Bool) (count : Int) (items : List t) : List (List t) =
+  match down {
+    True ↦ turned_over t (groups t (rows_for count (nat_to_int (length t items))) items);
+    False ↦ groups t count items
+  }
+
+fn rows_for (count : Int) (items : Int) : Int = div_int (sub_int (add_int items count) 1) count
+
+-- The items in groups of this size. The last group may be smaller.
+fn groups (t : Type) (size : Int) (items : List t) : List (List t) =
+  match items {
+    Nil ↦ Nil (List t);
+    Cons _ _ ↦ groups_from t size size items
+  }
+
+-- The first group still has room for `left` items.
+fn groups_from (t : Type) (size : Int) (left : Int) (items : List t) : List (List t) =
+  match items {
+    Nil ↦ Cons (List t) (Nil t) (Nil (List t));
+    Cons first rest ↦
+      match leq_int left 0 {
+        True ↦
+          Cons (List t) (Nil t) (into_first t first (groups_from t size (sub_int size 1) rest));
+        False ↦ into_first t first (groups_from t size (sub_int left 1) rest)
+      }
+  }
+
+fn into_first (t : Type) (item : t) (lists : List (List t)) : List (List t) =
+  match lists {
+    Nil ↦ Cons (List t) (Cons t item (Nil t)) lists;
+    Cons first rest ↦ Cons (List t) (Cons t item first) rest
+  }
+
+fn turned_over (t : Type) (lists : List (List t)) : List (List t) =
+  match lists {
+    Nil ↦ Nil (List t);
+    Cons first rest ↦ onto_each t first (turned_over t rest)
+  }
+
+-- The first item onto the first list, the second onto the second, and so on.
+fn onto_each (t : Type) (items : List t) (lists : List (List t)) : List (List t) =
+  match items {
+    Nil ↦ lists;
+    Cons first rest ↦
+      match lists {
+        Nil ↦ Cons (List t) (Cons t first (Nil t)) (onto_each t rest lists);
+        Cons list more ↦ Cons (List t) (Cons t first list) (onto_each t rest more)
+      }
+  }
+```
+
+How many columns there are:
+
+```ken
+fn columns_for (down : Bool) (width : Int) (widths : List Int) : Nat =
+  at_least_one (greatest (may_be_used down width widths) (most_tried width widths))
+
+fn at_least_one (count : Nat) : Nat =
+  match count {
+    Zero ↦ Suc Zero;
+    Suc _ ↦ count
+  }
+
+-- The greatest number up to `most` that passes, or 0.
+fn greatest (passes : Nat → Bool) (most : Nat) : Nat =
+  match most {
+    Zero ↦ Zero;
+    Suc fewer ↦
+      match passes most {
+        True ↦ most;
+        False ↦ greatest passes fewer
+      }
+  }
+
+-- The number of names, or a third of the width, rounded up, if that is less.
+fn most_tried (width : Int) (widths : List Int) : Nat =
+  match widths {
+    Nil ↦ Zero;
+    Cons _ rest ↦
+      match leq_int width 0 {
+        True ↦ Zero;
+        False ↦ Suc (most_tried (sub_int width 3) rest)
+      }
+  }
+
+fn may_be_used (down : Bool) (width : Int) (widths : List Int) (count : Nat) : Bool =
+  is_narrow_enough width (column_sizes (columns_in Int down (nat_to_int count) widths))
+
+fn is_narrow_enough (width : Int) (sizes : List Int) : Bool =
+  bool_or (are_all_least sizes) (leq_int (add_int (total_of sizes) 1) width)
+
+fn are_all_least (sizes : List Int) : Bool =
+  match sizes {
+    Nil ↦ True;
+    Cons first rest ↦ bool_and (leq_int first 3) (are_all_least rest)
+  }
+
+fn total_of (sizes : List Int) : Int =
+  match sizes {
+    Nil ↦ 0;
+    Cons first rest ↦ add_int first (total_of rest)
+  }
+
+-- What each column counts, from the widths of its items.
+fn column_sizes (columns : List (List Int)) : List Int =
+  match columns {
+    Nil ↦ Nil Int;
+    Cons first rest ↦
+      let widest : Int =
+        greatest_of first
+      in
+        match rest {
+          Nil ↦ Cons Int (larger 3 widest) (Nil Int);
+          Cons _ _ ↦ Cons Int (larger 3 (add_int widest 2)) (column_sizes rest)
+        }
+  }
+
+fn greatest_of (widths : List Int) : Int =
+  match widths {
+    Nil ↦ 0;
+    Cons first rest ↦ larger first (greatest_of rest)
+  }
+```
+
+**The number of columns is the greatest that is allowed.** `columns_are_allowed`
+says that it is allowed or 1, `columns_are_tried` that it is one of those that
+are tried or 1, and `no_more_are_allowed` that no greater one of these is
+allowed.
+
+```ken
+theorem columns_are_allowed
+      (down : Bool) (width : Int) (widths : List Int)
+    : IsTrue
+        (bool_or
+          (is_one (columns_for down width widths))
+          (may_be_used down width widths (columns_for down width widths))) =
+  one_or_passes
+    (may_be_used down width widths)
+    (greatest (may_be_used down width widths) (most_tried width widths))
+    (greatest_passes (may_be_used down width widths) (most_tried width widths))
+
+theorem columns_are_tried
+      (down : Bool) (width : Int) (widths : List Int)
+    : IsTrue
+        (bool_or
+          (is_one (columns_for down width widths))
+          (leq_nat (columns_for down width widths) (most_tried width widths))) =
+  one_or_passes
+    (λcount. leq_nat count (most_tried width widths))
+    (greatest (may_be_used down width widths) (most_tried width widths))
+    (tried_or_none
+      (greatest (may_be_used down width widths) (most_tried width widths))
+      (most_tried width widths)
+      (greatest_is_tried (may_be_used down width widths) (most_tried width widths)))
+
+theorem no_more_are_allowed
+      (down : Bool)
+      (width : Int)
+      (widths : List Int)
+      (more : Nat)
+      (above : IsTrue (lt_nat (columns_for down width widths) more))
+      (tried : IsTrue (leq_nat more (most_tried width widths)))
+    : Equal Bool (may_be_used down width widths more) False =
+  none_greater_passes
+    (may_be_used down width widths)
+    (most_tried width widths)
+    more
+    (more_than_one_is_more
+      (greatest (may_be_used down width widths) (most_tried width widths))
+      more
+      above)
+    tried
+
+fn is_one (count : Nat) : Bool =
+  match count {
+    Zero ↦ False;
+    Suc before ↦ is_none before
+  }
+
+fn is_none (count : Nat) : Bool =
+  match count {
+    Zero ↦ True;
+    Suc _ ↦ False
+  }
+
+theorem greatest_passes
+      (passes : Nat → Bool) (most : Nat)
+    : IsTrue (bool_or (is_none (greatest passes most)) (passes (greatest passes most))) =
+  match most {
+    Zero ↦ Proved;
+    Suc fewer ↦
+      this_or_below
+        passes
+        fewer
+        (greatest passes fewer)
+        (passes (Suc fewer))
+        Refl
+        (greatest_passes passes fewer)
+  }
+
+theorem this_or_below
+      (passes : Nat → Bool) (fewer : Nat) (below : Nat) (answer : Bool)
+    : Equal Bool (passes (Suc fewer)) answer
+      → IsTrue (bool_or (is_none below) (passes below))
+      → IsTrue
+        (bool_or
+          (is_none (if_passes answer (Suc fewer) below))
+          (passes (if_passes answer (Suc fewer) below))) =
+  match answer {
+    True ↦ λsame. λ_. same;
+    False ↦ λ_. λearlier. earlier
+  }
+
+fn if_passes (answer : Bool) (this : Nat) (below : Nat) : Nat =
+  match answer {
+    True ↦ this;
+    False ↦ below
+  }
+
+theorem none_greater_passes
+      (passes : Nat → Bool) (most : Nat)
+    : (more : Nat)
+      → IsTrue (lt_nat (greatest passes most) more)
+      → IsTrue (leq_nat more most)
+      → Equal Bool (passes more) False =
+  match most {
+    Zero ↦ λmore. λabove. λwithin. absurd (never_both Zero more above within);
+    Suc fewer ↦
+      none_greater_here
+        passes
+        fewer
+        (greatest passes fewer)
+        (passes (Suc fewer))
+        Refl
+        (none_greater_passes passes fewer)
+  }
+
+theorem none_greater_here
+      (passes : Nat → Bool) (fewer : Nat) (below : Nat) (answer : Bool)
+    : Equal Bool (passes (Suc fewer)) answer
+      → ((more : Nat)
+          → IsTrue
+          (lt_nat below more)
+          → IsTrue
+          (leq_nat more fewer)
+          → Equal
+          Bool
+          (passes more)
+          False)
+      → (more : Nat)
+      → IsTrue (lt_nat (if_passes answer (Suc fewer) below) more)
+      → IsTrue (leq_nat more (Suc fewer))
+      → Equal Bool (passes more) False =
+  match answer {
+    True ↦ λ_. λ_. λmore. λabove. λwithin. absurd (never_both (Suc fewer) more above within);
+    False ↦
+      λsame.
+        λearlier.
+          λmore.
+            λabove. λwithin. last_or_before passes more fewer within same (earlier more above)
+  }
+
+theorem last_or_before
+      (passes : Nat → Bool) (more : Nat) (fewer : Nat)
+    : IsTrue (leq_nat more (Suc fewer))
+      → Equal Bool (passes (Suc fewer)) False
+      → (IsTrue (leq_nat more fewer) → Equal Bool (passes more) False)
+      → Equal Bool (passes more) False =
+  match more {
+    Zero ↦ λ_. λ_. λbefore. before Proved;
+    Suc more2 ↦
+      match fewer {
+        Zero ↦
+          match more2 {
+            Zero ↦ λ_. λlast. λ_. last;
+            Suc _ ↦ λwithin. λ_. λ_. absurd within
+          };
+        Suc fewer2 ↦ last_or_before (λn. passes (Suc n)) more2 fewer2
+      }
+  }
+
+theorem never_both (a : Nat) (b : Nat) : IsTrue (lt_nat a b) → IsTrue (leq_nat b a) → Bottom =
+  match b {
+    Zero ↦ λabove. λ_. absurd above;
+    Suc b2 ↦
+      match a {
+        Zero ↦ λ_. λwithin. absurd within;
+        Suc a2 ↦ never_both a2 b2
+      }
+  }
+
+theorem greatest_is_tried
+      (passes : Nat → Bool) (most : Nat)
+    : IsTrue (leq_nat (greatest passes most) most) =
+  match most {
+    Zero ↦ Proved;
+    Suc fewer ↦
+      match passes (Suc fewer) {
+        True ↦ (proof refl for leq_nat) fewer;
+        False ↦
+          leq_nat_weaken_right (greatest passes fewer) fewer (greatest_is_tried passes fewer)
+      }
+  }
+
+theorem tried_or_none
+      (found : Nat) (most : Nat)
+    : IsTrue (leq_nat found most) → IsTrue (bool_or (is_none found) (leq_nat found most)) =
+  match found {
+    Zero ↦ λ_. Proved;
+    Suc _ ↦ λwithin. within
+  }
+
+theorem one_or_passes
+      (passes : Nat → Bool) (found : Nat)
+    : IsTrue (bool_or (is_none found) (passes found))
+      → IsTrue (bool_or (is_one (at_least_one found)) (passes (at_least_one found))) =
+  match found {
+    Zero ↦ λ_. Proved;
+    Suc before ↦
+      match before {
+        Zero ↦ λ_. Proved;
+        Suc _ ↦ λpassed. passed
+      }
+  }
+
+theorem more_than_one_is_more
+      (found : Nat) (more : Nat)
+    : IsTrue (lt_nat (at_least_one found) more) → IsTrue (lt_nat found more) =
+  match found {
+    Zero ↦
+      match more {
+        Zero ↦ λabove. above;
+        Suc _ ↦ λ_. Proved
+      };
+    Suc _ ↦ λabove. above
+  }
+```
+
+**No name is lost in the columns, and none is printed twice.** The lines hold
+the same items as the listing: `lines_lose_nothing` counts them, by whatever
+measure of equality. Cutting the items into groups keeps even their order.
+Turning the groups over changes only the order.
+
+```ken
+theorem lines_lose_nothing
+      (t : Type) (down : Bool) (columns : Int) (items : List t) (same : t → t → Bool)
+    : Perm t same items (list_concat t (lines_in t down columns items)) =
+  match down {
+    False ↦
+      λone.
+        cong
+          (List t)
+          Nat
+          items
+          (list_concat t (groups t columns items))
+          (count t same one)
+          (sym
+            (List t)
+            (list_concat t (groups t columns items))
+            items
+            (groups_in_order t columns items));
+    True ↦
+      let size : Int =
+        rows_for columns (nat_to_int (length t items))
+      in
+        λone.
+          sym
+            Nat
+            (count t same one (list_concat t (turned_over t (groups t size items))))
+            (count t same one items)
+            (trans
+              Nat
+              (count t same one (list_concat t (turned_over t (groups t size items))))
+              (count t same one (list_concat t (groups t size items)))
+              (count t same one items)
+              (turned_over_counts t same one (groups t size items))
+              (cong
+                (List t)
+                Nat
+                (list_concat t (groups t size items))
+                items
+                (count t same one)
+                (groups_in_order t size items)))
+  }
+
+theorem groups_in_order
+      (t : Type) (size : Int) (items : List t)
+    : Equal (List t) (list_concat t (groups t size items)) items =
+  match items {
+    Nil ↦ Proved;
+    Cons first rest ↦ groups_from_in_order t size size (Cons t first rest)
+  }
+
+theorem groups_from_in_order
+      (t : Type) (size : Int) (left : Int) (items : List t)
+    : Equal (List t) (list_concat t (groups_from t size left items)) items =
+  match items {
+    Nil ↦ Proved;
+    Cons first rest ↦
+      match leq_int left 0 {
+        True ↦
+          first_goes_first
+            t
+            first
+            rest
+            (groups_from t size (sub_int size 1) rest)
+            (groups_from_in_order t size (sub_int size 1) rest);
+        False ↦
+          first_goes_first
+            t
+            first
+            rest
+            (groups_from t size (sub_int left 1) rest)
+            (groups_from_in_order t size (sub_int left 1) rest)
+      }
+  }
+
+theorem first_goes_first
+      (t : Type) (first : t) (rest : List t) (lists : List (List t))
+    : Equal (List t) (list_concat t lists) rest
+      → Equal (List t) (list_concat t (into_first t first lists)) (Cons t first rest) =
+  match lists {
+    Nil ↦ λsame. cong (List t) (List t) (Nil t) rest (Cons t first) same;
+    Cons list more ↦
+      λsame.
+        cong
+          (List t)
+          (List t)
+          (list_append t list (list_concat t more))
+          rest
+          (Cons t first)
+          same
+  }
+
+theorem turned_over_counts
+      (t : Type) (same : t → t → Bool) (one : t) (lists : List (List t))
+    : Equal Nat
+        (count t same one (list_concat t (turned_over t lists)))
+        (count t same one (list_concat t lists)) =
+  match lists {
+    Nil ↦ Proved;
+    Cons first rest ↦
+      trans
+        Nat
+        (count t same one (list_concat t (onto_each t first (turned_over t rest))))
+        (add (count t same one first) (count t same one (list_concat t (turned_over t rest))))
+        (count t same one (list_append t first (list_concat t rest)))
+        (onto_each_counts t same one first (turned_over t rest))
+        (trans
+          Nat
+          (add (count t same one first) (count t same one (list_concat t (turned_over t rest))))
+          (add (count t same one first) (count t same one (list_concat t rest)))
+          (count t same one (list_append t first (list_concat t rest)))
+          (cong
+            Nat
+            Nat
+            (count t same one (list_concat t (turned_over t rest)))
+            (count t same one (list_concat t rest))
+            (add (count t same one first))
+            (turned_over_counts t same one rest))
+          (sym
+            Nat
+            (count t same one (list_append t first (list_concat t rest)))
+            (add (count t same one first) (count t same one (list_concat t rest)))
+            ((proof count for list_append) t same one first (list_concat t rest))))
+  }
+
+theorem onto_each_counts
+      (t : Type) (same : t → t → Bool) (one : t) (items : List t)
+    : (lists : List (List t))
+      → Equal Nat
+        (count t same one (list_concat t (onto_each t items lists)))
+        (add (count t same one items) (count t same one (list_concat t lists))) =
+  match items {
+    Nil ↦
+      λlists.
+        sym
+          Nat
+          (add Zero (count t same one (list_concat t lists)))
+          (count t same one (list_concat t lists))
+          ((proof zero_l for add) (count t same one (list_concat t lists)));
+    Cons first rest ↦
+      λlists.
+        match lists {
+          Nil ↦
+            one_onto_one
+              t
+              same
+              one
+              first
+              rest
+              (Nil t)
+              (Nil (List t))
+              (onto_each_counts t same one rest (Nil (List t)));
+          Cons list more ↦
+            one_onto_one t same one first rest list more (onto_each_counts t same one rest more)
+        }
+  }
+
+theorem one_onto_one
+      (t : Type)
+      (same : t → t → Bool)
+      (one : t)
+      (first : t)
+      (rest : List t)
+      (list : List t)
+      (more : List (List t))
+      (later : Equal
+        Nat
+        (count t same one (list_concat t (onto_each t rest more)))
+        (add (count t same one rest) (count t same one (list_concat t more))))
+    : Equal Nat
+        (count
+          t
+          same
+          one
+          (list_append t (Cons t first list) (list_concat t (onto_each t rest more))))
+        (add
+          (count t same one (Cons t first rest))
+          (count t same one (list_append t list (list_concat t more)))) =
+  let
+    in_first : Nat = count t same one (Cons t first (Nil t));
+    in_rest : Nat = count t same one rest;
+    in_list : Nat = count t same one list;
+    in_more : Nat = count t same one (list_concat t more)
+  in
+    trans
+      Nat
+      (count
+        t
+        same
+        one
+        (list_append t (Cons t first list) (list_concat t (onto_each t rest more))))
+      (add (add in_list in_first) (add in_rest in_more))
+      (add
+        (count t same one (Cons t first rest))
+        (count t same one (list_append t list (list_concat t more))))
+      (trans
+        Nat
+        (count
+          t
+          same
+          one
+          (list_append t (Cons t first list) (list_concat t (onto_each t rest more))))
+        (add
+          (count t same one (Cons t first list))
+          (count t same one (list_concat t (onto_each t rest more))))
+        (add (add in_list in_first) (add in_rest in_more))
+        ((proof count for list_append)
+          t
+          same
+          one
+          (Cons t first list)
+          (list_concat t (onto_each t rest more)))
+        (both_sums
+          (count t same one (Cons t first list))
+          (add in_list in_first)
+          (count t same one (list_concat t (onto_each t rest more)))
+          (add in_rest in_more)
+          (count_cons t same one first list)
+          later))
+      (trans
+        Nat
+        (add (add in_list in_first) (add in_rest in_more))
+        (add (add in_rest in_first) (add in_list in_more))
+        (add
+          (count t same one (Cons t first rest))
+          (count t same one (list_append t list (list_concat t more))))
+        (outer_swapped in_list in_first in_rest in_more)
+        (sym
+          Nat
+          (add
+            (count t same one (Cons t first rest))
+            (count t same one (list_append t list (list_concat t more))))
+          (add (add in_rest in_first) (add in_list in_more))
+          (both_sums
+            (count t same one (Cons t first rest))
+            (add in_rest in_first)
+            (count t same one (list_append t list (list_concat t more)))
+            (add in_list in_more)
+            (count_cons t same one first rest)
+            ((proof count for list_append) t same one list (list_concat t more)))))
+
+theorem both_sums
+      (a : Nat) (a2 : Nat) (b : Nat) (b2 : Nat) (left : Equal Nat a a2) (right : Equal Nat b b2)
+    : Equal Nat (add a b) (add a2 b2) =
+  trans
+    Nat
+    (add a b)
+    (add a2 b)
+    (add a2 b2)
+    (cong Nat Nat a a2 (λn. add n b) left)
+    (cong Nat Nat b b2 (add a2) right)
+
+theorem outer_swapped
+      (a : Nat) (b : Nat) (c : Nat) (d : Nat)
+    : Equal Nat (add (add a b) (add c d)) (add (add c b) (add a d)) =
+  match d {
+    Zero ↦ sum_reversed a b c;
+    Suc d2 ↦
+      cong
+        Nat
+        Nat
+        (add (add a b) (add c d2))
+        (add (add c b) (add a d2))
+        Suc
+        (outer_swapped a b c d2)
+  }
+
+theorem sum_reversed
+      (a : Nat) (b : Nat) (c : Nat)
+    : Equal Nat (add (add a b) c) (add (add c b) a) =
+  trans
+    Nat
+    (add (add a b) c)
+    (add c (add a b))
+    (add (add c b) a)
+    ((proof comm for add) (add a b) c)
+    (trans
+      Nat
+      (add c (add a b))
+      (add c (add b a))
+      (add (add c b) a)
+      (cong Nat Nat (add a b) (add b a) (add c) ((proof comm for add) a b))
+      ((proof assoc for add) c b a))
 ```
 
 ## Owners
@@ -4227,9 +5544,9 @@ each octet that cannot be printed, if the style has left any.
 In the header of a directory a `:` could be taken for the end of the name. So
 the styles with escapes write `\:` there, and the others quote the name for it.
 
-In the long format, names that need no quotes get a space before them if another
-name of the listing has quotes. So the names stand below each other. An operand
-that cannot be looked at counts for this too.
+In the long format and in columns, names that need no quotes get a space before
+them if another name of the listing has quotes. So the names stand below each
+other. An operand that cannot be looked at counts for this too.
 
 ```ken
 -- A name as it is printed, and whether it got quotes that another may not need.
@@ -4276,6 +5593,7 @@ fn in_style (quoting : Quoting) (is_header : Bool) (name : Bytes) : Text =
       Literal ↦ MkText name False;
       Escape ↦ MkText (escaped False (bool_not is_header) is_header octets) False;
       CStyle ↦ MkText (in_c_quotes is_header octets) False;
+      CLocale ↦ MkText (in_c_quotes is_header octets) False;
       LocaleStyle ↦ MkText (colons_escaped is_header (quote_operand_bytes name)) False;
       CIfNeeded ↦
         match bool_or (needs_c_quotes octets) (bool_and is_header (has_code 58 octets)) {
@@ -4397,50 +5715,52 @@ fn always_quoted (is_header : Bool) (octets : List UInt8) (text : Bytes) : Bytes
   colons_escaped (bool_and is_header (shell_escape_double octets)) text
 ```
 
-A mark says what kind of entry it is. After `->` it is that of the target, if it
-can be looked at. In the long format a link itself never has one.
+A mark says what kind of entry it is. After `->` it is that of the target, if
+the tool looks at it and can see it. For `-p` alone it does not look, but for a
+colour or for `--group-directories-first` it does. In the long format a link
+itself never has one.
 
 ```ken
-fn name_and_marks (how : How) (aligned : Bool) (entry : Entry) : List Bytes =
-  let
-    text : Text = written how False (entry_name entry);
-    mark : Mark = mark_of how
+-- What comes after a name. A target begins in this column of the line.
+fn target_or_mark (how : How) (from : Int) (aligned : Bool) (entry : Entry) : List Part =
+  let mark : Mark =
+    mark_of how
   in
-    Cons
-      Bytes
-      (match bool_and aligned (bool_not (is_quoted text)) {
-        True ↦ b" ";
-        False ↦ b""
-      })
-    (Cons Bytes (text_octets text)
-    (Cons Bytes (target_or_mark how mark entry)
-    (Cons Bytes (line_end how)
-    (Nil Bytes))))
-
-fn target_or_mark (how : How) (mark : Mark) (entry : Entry) : Bytes =
-  match entry_target entry {
-    MkTarget text behind ↦
-      match text {
-        None ↦
-          match bool_and (is_link (entry_kind entry)) (shows Long (columns_of how)) {
-            True ↦ b"";
-            False ↦ sign mark (entry_kind entry) (entry_facts entry)
-          };
-        Some target ↦
-          bytes_concat
-            b" -> "
-            (bytes_concat
-              (written_name how target)
-              (match behind {
-                None ↦ b"";
-                Some facts ↦
-                  match marks_kinds how {
-                    True ↦ sign mark (metadata_kind facts) behind;
-                    False ↦ b""
-                  }
-              }))
-      }
-  }
+    match entry_target entry {
+      MkTarget text behind ↦
+        match text {
+          None ↦
+            match bool_and (is_link (entry_kind entry)) (shows Long (columns_of how)) {
+              True ↦ Nil Part;
+              False ↦ just (Plain (sign mark (entry_kind entry) (entry_facts entry)))
+            };
+          Some target ↦
+            let shown : Text =
+              written how False target
+            in
+              Cons
+                Part
+                (Plain b" -> ")
+                (list_append
+                  Part
+                  (in_colour
+                    how
+                    from
+                    (bytes_length
+                      (bytes_concat (room_for_quotes aligned shown) (text_octets shown)))
+                    (target_paint how entry target behind)
+                    (Plain
+                      (linked
+                        (entry_address entry)
+                        (bool_and aligned (is_quoted shown))
+                        (text_octets shown))))
+                  (match behind_facts behind {
+                    None ↦ Nil Part;
+                    Some facts ↦
+                      just (Plain (sign mark (metadata_kind facts) (Some FileMetadata facts)))
+                  }))
+        }
+    }
 
 fn sign (mark : Mark) (kind : FileKind) (facts : Option FileMetadata) : Bytes =
   match mark {
@@ -4500,9 +5820,24 @@ fn may_run (triple : ModeTriple) : Bool =
 
 -- Whether names get a space for the quotes of others.
 fn some_quoted (how : How) (names : List Bytes) : Bool =
-  match shows Long (columns_of how) {
+  match lines_names_up how {
     False ↦ False;
     True ↦ any_quoted how names
+  }
+
+fn lines_names_up (how : How) : Bool =
+  match layout_of how {
+    InLong ↦ True;
+    Downwards ↦ has_an_end (line_width how);
+    Across ↦ has_an_end (line_width how);
+    OneEach ↦ False;
+    WithCommas ↦ False
+  }
+
+fn has_an_end (width : Int) : Bool =
+  match width {
+    0 ↦ False;
+    _ ↦ True
   }
 
 fn any_quoted (how : How) (names : List Bytes) : Bool =
@@ -4533,47 +5868,82 @@ The settings of a listing, one by one:
 ```ken
 fn choice_of (how : How) : Choice =
   match how {
-    MkHow _ choice _ _ _ _ _ _ _ ↦ choice
+    MkHow _ choice _ _ _ _ _ _ _ _ ↦ choice
   }
 
 fn links_of (how : How) : LinkRule =
   match how {
-    MkHow _ _ links _ _ _ _ _ _ ↦ links
+    MkHow _ _ links _ _ _ _ _ _ _ ↦ links
   }
 
 fn order_of (how : How) : Order =
   match how {
-    MkHow _ _ _ order _ _ _ _ _ ↦ order
+    MkHow _ _ _ order _ _ _ _ _ _ ↦ order
   }
 
 fn columns_of (how : How) : Columns =
   match how {
-    MkHow _ _ _ _ columns _ _ _ _ ↦ columns
+    MkHow _ _ _ _ columns _ _ _ _ _ ↦ columns
   }
 
 fn look_of (how : How) : Look =
   match how {
-    MkHow _ _ _ _ _ how_written _ _ _ ↦ how_written
+    MkHow _ _ _ _ _ how_written _ _ _ _ ↦ how_written
   }
 
 fn shown_of (how : How) : Shown =
   match how {
-    MkHow _ _ _ _ _ _ shown _ _ ↦ shown
+    MkHow _ _ _ _ _ _ shown _ _ _ ↦ shown
+  }
+
+fn page_of (how : How) : Page =
+  match how {
+    MkHow _ _ _ _ _ _ _ page _ _ ↦ page
   }
 
 fn operands_of (how : How) : List Bytes =
   match how {
-    MkHow _ _ _ _ _ _ _ operands _ ↦ operands
+    MkHow _ _ _ _ _ _ _ _ operands _ ↦ operands
   }
 
 fn warnings_of (how : How) : List Bytes =
   match how {
-    MkHow _ _ _ _ _ _ _ _ warnings ↦ warnings
+    MkHow _ _ _ _ _ _ _ _ _ warnings ↦ warnings
   }
 
 fn has_headers (how : How) : Bool =
   match how {
-    MkHow headers _ _ _ _ _ _ _ _ ↦ headers
+    MkHow headers _ _ _ _ _ _ _ _ _ ↦ headers
+  }
+
+fn layout_of (how : How) : Layout =
+  match page_of how {
+    MkPage layout _ _ _ _ _ ↦ layout
+  }
+
+fn line_width (how : How) : Int =
+  match page_of how {
+    MkPage _ width _ _ _ _ ↦ width
+  }
+
+fn tab_distance (how : How) : Int =
+  match page_of how {
+    MkPage _ _ tabs _ _ _ ↦ tabs
+  }
+
+fn colours_of (how : How) : Option Colours =
+  match page_of how {
+    MkPage _ _ _ colours _ _ ↦ colours
+  }
+
+fn addressing_of (how : How) : Addressing =
+  match page_of how {
+    MkPage _ _ _ _ addressing _ ↦ addressing
+  }
+
+fn has_places (how : How) : Bool =
+  match page_of how {
+    MkPage _ _ _ _ _ places ↦ places
   }
 
 fn follows_all (how : How) : Bool =
@@ -4624,6 +5994,1151 @@ fn marks_every_kind (how : How) : Bool =
   }
 ```
 
+## Colours
+
+With `--color` a name stands between two sequences for the terminal. The first
+sets its colour and the second takes it back. `LS_COLORS` says which colour goes
+with what. What it leaves out is as in this table:
+
+| Label | For | Usual colour |
+|---|---|---|
+| `di` | a directory | `01;34` |
+| `tw`, `ow` | one that others may write, with the sticky bit and without it | `30;42`, `34;42` |
+| `st` | one with only the sticky bit | `37;44` |
+| `ln` | a link, or `target`: the colour of what it leads to | `01;36` |
+| `or`, `mi` | a link that leads nowhere, and what is missing behind it | none |
+| `su`, `sg` | a file with a set-user bit, and one with a set-group bit | `37;41`, `30;43` |
+| `ex`, `mh` | a program, and a file with several names | `01;32`, none |
+| `*END` | another file whose name ends so | none |
+| `fi` | any other file | none |
+| `no` | text that has no colour of its own | none |
+| `pi`, `so` | a pipe, a socket | `33`, `01;35` |
+| `bd`, `cd` | a block device, a character device | `01;33` |
+| `lc`, `rc` | what stands before and after each number | `ESC[`, `m` |
+| `rs`, `ec` | the number that takes a colour back, and a text to use instead | `0`, none |
+| `cl` | what clears the rest of a line | `ESC[K` |
+
+- **An empty number, `0` and `00` are no colours.** A program with `ex=0` gets
+  the colour of a file, and `mh=0` is as if it were not there. But a directory
+  with `di=0` still has that sequence before its name.
+- **`do` and `ca` are known and never used.** `ca` is for files with
+  capabilities, and the host cannot ask for these.
+- **`cl` stands after a name that goes on in the next line of the terminal**, as
+  GNU reckons it. In the long format that is not where the name really stands:
+  if an owner, group, author or context is shown, GNU counts from the size on.
+- **There may be none.** `--color` has no effect if `LS_COLORS` and `COLORTERM`
+  are unset or empty and `TERM` is none of the [terminals
+  below](#reading-ls_colors). It has none either if `LS_COLORS` cannot be read,
+  and a warning says so.
+
+```ken
+-- No colour, or one: its sequence with both ends, and whether it is more than an empty one, `0`
+-- or `00`.
+data Paint = NoPaint | MkPaint Bytes Bool
+
+-- What takes a colour back, what ends that of `no`, the colour of `no`, what clears the rest of
+-- a line, and what is printed after the last listing.
+data Frame = MkFrame Bytes Bytes Paint Bytes Bytes
+
+-- Pipes, sockets, block devices, and character devices.
+data OfDevices = MkOfDevices Paint Paint Paint Paint
+
+-- Files with a set-user bit, with a set-group bit, programs, files with several names, and all
+-- others.
+data OfFiles = MkOfFiles Paint Paint Paint Paint Paint
+
+-- Directories that others may write, with the sticky bit and without it, those with only that
+-- bit, and all others.
+data OfDirectories = MkOfDirectories Paint Paint Paint Paint
+
+-- Whether links have the colour of their target, links, those that lead nowhere, and what is
+-- missing.
+data OfLinks = MkOfLinks Bool Paint Paint Paint
+
+-- An ending as it was given, the same in small letters, and its colour.
+data NameEnd = MkNameEnd Bytes Bytes Paint
+
+-- The endings are held newest first.
+data Colours = MkColours Frame OfDevices OfFiles OfDirectories OfLinks (List NameEnd)
+
+fn is_colour (paint : Paint) : Bool =
+  match paint {
+    NoPaint ↦ False;
+    MkPaint _ is_one ↦ is_one
+  }
+
+fn has_colour (how : How) (tells : Colours → Bool) : Bool =
+  match colours_of how {
+    None ↦ False;
+    Some colours ↦ tells colours
+  }
+
+-- Whether a file has to be looked at for its colour. An ending needs only the name, and GNU
+-- does not look for `mh` alone.
+fn tells_files_apart (colours : Colours) : Bool =
+  match colours {
+    MkColours _ _ files _ _ _ ↦
+      match files {
+        MkOfFiles set_user set_group executable _ _ ↦
+          bool_or (is_colour set_user) (bool_or (is_colour set_group) (is_colour executable))
+      }
+  }
+
+fn tells_directories_apart (colours : Colours) : Bool =
+  match colours {
+    MkColours _ _ _ directories _ _ ↦
+      match directories {
+        MkOfDirectories sticky_open open sticky _ ↦
+          bool_or (is_colour sticky_open) (bool_or (is_colour open) (is_colour sticky))
+      }
+  }
+
+fn looks_behind_links (colours : Colours) : Bool =
+  match colours {
+    MkColours _ _ _ _ links _ ↦
+      match links {
+        MkOfLinks as_target _ orphan _ ↦ bool_or as_target (is_colour orphan)
+      }
+  }
+
+fn colours_what_is_missing (colours : Colours) : Bool =
+  match colours {
+    MkColours _ _ _ _ links _ ↦
+      match links {
+        MkOfLinks _ _ _ missing ↦ is_colour missing
+      }
+  }
+```
+
+The colour of an entry:
+
+```ken
+fn entry_paint (how : How) (entry : Entry) : Paint =
+  match colours_of how {
+    None ↦ NoPaint;
+    Some colours ↦
+      match is_link (entry_kind entry) {
+        False ↦
+          paint_of
+            colours
+            (entry_name entry)
+            (entry_kind entry)
+            (entry_facts entry)
+            (has_several_names entry);
+        True ↦
+          match entry_target entry {
+            MkTarget _ behind ↦ link_paint colours entry behind
+          }
+      }
+  }
+
+fn link_paint (colours : Colours) (entry : Entry) (behind : Behind) : Paint =
+  match colours {
+    MkColours _ _ _ _ links _ ↦
+      match links {
+        MkOfLinks as_target link orphan _ ↦
+          match behind {
+            Leads facts ↦
+              match as_target {
+                True ↦
+                  paint_of
+                    colours
+                    (entry_name entry)
+                    (metadata_kind facts)
+                    (Some FileMetadata facts)
+                    (has_several_names entry);
+                False ↦ link
+              };
+            NotFound ↦
+              match bool_or as_target (is_colour orphan) {
+                True ↦ orphan;
+                False ↦ link
+              };
+            OutOfSight ↦
+              match as_target {
+                True ↦ NoPaint;
+                False ↦ link
+              }
+          }
+      }
+  }
+
+-- The colour of what stands after `->`.
+fn target_paint (how : How) (entry : Entry) (target : Bytes) (behind : Behind) : Paint =
+  match colours_of how {
+    None ↦ NoPaint;
+    Some colours ↦
+      match behind {
+        Leads facts ↦
+          paint_of
+            colours
+            target
+            (metadata_kind facts)
+            (Some FileMetadata facts)
+            (has_several_names entry);
+        OutOfSight ↦ NoPaint;
+        NotFound ↦
+          match colours {
+            MkColours _ _ _ _ links _ ↦
+              match links {
+                MkOfLinks _ _ orphan missing ↦
+                  match is_colour missing {
+                    True ↦ missing;
+                    False ↦ orphan
+                  }
+              }
+          }
+      }
+  }
+
+-- `several` says whether the entry itself has several names. GNU uses that of a link for its
+-- target too.
+fn paint_of
+      (colours : Colours)
+      (name : Bytes)
+      (kind : FileKind)
+      (facts : Option FileMetadata)
+      (several : Bool)
+    : Paint =
+  match colours {
+    MkColours _ devices files directories links ends ↦
+      match devices {
+        MkOfDevices pipe socket block character ↦
+          match kind {
+            FileKind.KFile ↦ file_paint files ends name facts several;
+            FileKind.KDirectory ↦ directory_paint directories facts;
+            FileKind.KFifo ↦ pipe;
+            FileKind.KSocket ↦ socket;
+            FileKind.KBlockDevice ↦ block;
+            FileKind.KCharDevice ↦ character;
+            FileKind.KSymlink ↦ NoPaint;
+            FileKind.KOther ↦ NoPaint
+          }
+      }
+  }
+
+fn directory_paint (directories : OfDirectories) (facts : Option FileMetadata) : Paint =
+  match directories {
+    MkOfDirectories sticky_open open sticky usual ↦
+      match bits_of facts {
+        None ↦ usual;
+        Some bits ↦
+          match bits {
+            MkModeBits special _ _ others ↦
+              let
+                is_sticky : Bool = may_run special;
+                is_open : Bool = may_write others
+              in
+                if_it_counts
+                  (bool_and is_sticky is_open)
+                  sticky_open
+                  (if_it_counts is_open open (if_it_counts is_sticky sticky usual))
+          }
+      }
+  }
+
+fn if_it_counts (applies : Bool) (paint : Paint) (otherwise : Paint) : Paint =
+  match bool_and applies (is_colour paint) {
+    True ↦ paint;
+    False ↦ otherwise
+  }
+
+fn may_write (triple : ModeTriple) : Bool =
+  match triple {
+    MkModeTriple _ write_too _ ↦ write_too
+  }
+
+fn may_read (triple : ModeTriple) : Bool =
+  match triple {
+    MkModeTriple read_too _ _ ↦ read_too
+  }
+
+-- An ending counts only for a file that has no colour from its mode or its names.
+fn file_paint
+      (files : OfFiles)
+      (ends : List NameEnd)
+      (name : Bytes)
+      (facts : Option FileMetadata)
+      (several : Bool)
+    : Paint =
+  match files {
+    MkOfFiles _ _ _ _ usual ↦
+      let special : Paint =
+        special_paint files facts several
+      in
+        match special {
+          MkPaint _ _ ↦ special;
+          NoPaint ↦
+            match ends {
+              Nil ↦ usual;
+              Cons _ _ ↦ end_paint usual ends ends name (in_small_letters name)
+            }
+        }
+  }
+
+fn special_paint (files : OfFiles) (facts : Option FileMetadata) (several : Bool) : Paint =
+  match files {
+    MkOfFiles set_user set_group executable linked_often _ ↦
+      match bits_of facts {
+        None ↦ NoPaint;
+        Some bits ↦
+          match bits {
+            MkModeBits special _ _ _ ↦
+              if_it_counts
+                (may_read special)
+                set_user
+                (if_it_counts
+                  (may_write special)
+                  set_group
+                  (if_it_counts
+                    (is_program facts)
+                    executable
+                    (if_it_counts several linked_often NoPaint)))
+          }
+      }
+  }
+
+fn has_several_names (entry : Entry) : Bool =
+  match links_of_file (entry_facts entry) {
+    None ↦ False;
+    Some links ↦ leq_int 2 links
+  }
+```
+
+Of the endings that fit a name the newest counts, and small and capital letters
+are the same. But if `LS_COLORS` has an ending in two spellings with two
+colours, each fits only names with its own spelling.
+
+```ken
+fn end_paint
+      (usual : Paint)
+      (all : List NameEnd)
+      (ends : List NameEnd)
+      (name : Bytes)
+      (small_name : Bytes)
+    : Paint =
+  match ends {
+    Nil ↦ usual;
+    Cons first rest ↦
+      match first {
+        MkNameEnd _ small paint ↦
+          match ends_with small small_name {
+            False ↦ end_paint usual all rest name small_name;
+            True ↦
+              match counts_for all False
+                (filter NameEnd (is_same_ending small) all)
+                first name {
+                True ↦ paint;
+                False ↦ end_paint usual all rest name small_name
+              }
+          }
+      }
+  }
+
+-- Whether an ending counts for a name that it fits but for the size of the letters. `spellings`
+-- has the same ending in every spelling, newest first. Each round takes the newest and goes on
+-- with those that it does not replace. `strict` says that there are several colours.
+fn counts_for
+      (rounds : List NameEnd)
+      (strict : Bool)
+      (spellings : List NameEnd)
+      (ending : NameEnd)
+      (name : Bytes)
+    : Bool =
+  match rounds {
+    Nil ↦ False;
+    Cons _ fewer ↦
+      match spellings {
+        Nil ↦ False;
+        Cons newest older ↦
+          let others : List NameEnd =
+            not_replaced newest older
+          in
+            match same_spelling newest ending {
+              False ↦ counts_for fewer True others ending name;
+              True ↦
+                bool_or
+                  (ends_with (spelling_of ending) name)
+                  (bool_and (bool_not strict) (bool_not (is_there NameEnd others)))
+            }
+      }
+  }
+
+fn spelling_of (ending : NameEnd) : Bytes =
+  match ending {
+    MkNameEnd spelling _ _ ↦ spelling
+  }
+
+-- The older spellings that keep a colour of their own. The first other one with the same colour
+-- ends it.
+fn not_replaced (newest : NameEnd) (older : List NameEnd) : List NameEnd =
+  match older {
+    Nil ↦ Nil NameEnd;
+    Cons first rest ↦
+      match same_spelling newest first {
+        True ↦ not_replaced newest rest;
+        False ↦
+          match same_colour newest first {
+            True ↦ Nil NameEnd;
+            False ↦ Cons NameEnd first (not_replaced newest rest)
+          }
+      }
+  }
+
+fn same_spelling (a : NameEnd) (b : NameEnd) : Bool =
+  bytes_deceq_eq (spelling_of a) (spelling_of b)
+
+fn same_colour (a : NameEnd) (b : NameEnd) : Bool =
+  match a {
+    MkNameEnd _ _ a_paint ↦
+      match b {
+        MkNameEnd _ _ b_paint ↦ bytes_deceq_eq (paint_text a_paint) (paint_text b_paint)
+      }
+  }
+
+fn paint_text (paint : Paint) : Bytes =
+  match paint {
+    NoPaint ↦ b"";
+    MkPaint text _ ↦ text
+  }
+
+fn is_same_ending (small : Bytes) (ending : NameEnd) : Bool =
+  match ending {
+    MkNameEnd _ other _ ↦ bytes_deceq_eq small other
+  }
+
+fn ends_with (end : Bytes) (whole : Bytes) : Bool =
+  let start : Int =
+    sub_int (bytes_length whole) (bytes_length end)
+  in
+    match leq_int 0 start {
+      False ↦ False;
+      True ↦
+        match bytes_slice whole start (bytes_length end) {
+          None ↦ False;
+          Some found ↦ bytes_deceq_eq found end
+        }
+    }
+
+fn in_small_letters (text : Bytes) : Bytes =
+  list_to_bytes (map UInt8 UInt8 small_letter (bytes_to_list text))
+
+fn small_letter (octet : UInt8) : UInt8 =
+  let code : Int =
+    uint8_to_int octet
+  in
+    match bool_and (leq_int 65 code) (leq_int code 90) {
+      False ↦ octet;
+      True ↦ int_to_uint8_raw (add_int code 32)
+    }
+```
+
+The colour of `no` begins each item. Before a name with a colour of its own it
+ends again.
+
+```ken
+fn normal_colour (how : How) : List Part =
+  match colours_of how {
+    None ↦ Nil Part;
+    Some colours ↦
+      match frame_of colours {
+        MkFrame _ _ normal _ _ ↦
+          match is_colour normal {
+            False ↦ Nil Part;
+            True ↦ just (Ink (paint_text normal))
+          }
+      }
+  }
+
+fn frame_of (colours : Colours) : Frame =
+  match colours {
+    MkColours frame _ _ _ _ _ ↦ frame
+  }
+
+-- A part in its colour. It begins in the column `from` and takes so many octets.
+fn in_colour (how : How) (from : Int) (octets : Int) (paint : Paint) (part : Part) : List Part =
+  match colours_of how {
+    None ↦ just part;
+    Some colours ↦
+      match frame_of colours {
+        MkFrame reset between normal clear _ ↦
+          let after : List Part =
+            Cons
+              Part
+              (Ink reset)
+              (match goes_past_the_end (line_width how) from octets {
+                False ↦ Nil Part;
+                True ↦ just (Ink clear)
+              })
+          in
+            match paint {
+              MkPaint text _ ↦
+                Cons
+                  Part
+                  (Ink
+                    (match is_colour normal {
+                      False ↦ text;
+                      True ↦ bytes_concat between text
+                    }))
+                (Cons Part part
+                after);
+              NoPaint ↦
+                match is_colour normal {
+                  False ↦ just part;
+                  True ↦ Cons Part part after
+                }
+            }
+      }
+  }
+
+-- Whether its first and its last octet stand in different lines of the terminal.
+fn goes_past_the_end (width : Int) (from : Int) (octets : Int) : Bool =
+  match width {
+    0 ↦ False;
+    _ ↦ bool_not (eq_int (div_int from width) (div_int (sub_int (add_int from octets) 1) width))
+  }
+```
+
+### Reading `LS_COLORS`
+
+The value is a list of settings with a `:` between them. Each is a label of two
+characters or `*` and the end of a name, and then `=` and a text. In the text
+and the end of a name these stand for other octets:
+
+| Written | Meaning |
+|---|---|
+| `\a \b \e \f \n \r \t \v` | the controls that C and terminals call so |
+| `\_`, `\?` | a space, and the octet 127 |
+| `\101`, `\x41` | the octet with that octal or hexadecimal number |
+| `^A` | the control octet |
+| `^?` | the octet 127 and a `?`, since GNU reads the `?` once more |
+| `\` and anything else | that itself |
+
+`read_settings` goes through the octets one by one. Its state says what has been
+read since the last `:`. One more `:` at the end closes the last setting.
+
+```ken
+-- What a setting gives: a text to a label, or to an ending.
+data Setting = ToLabel Bytes Bytes | ToEnding Bytes Bytes
+
+-- What the text that is being read is for.
+data Purpose = ForLabel Bytes | AnEnding | ForEnding Bytes
+
+-- What began and is not complete: nothing, `\`, `^`, or a number with its base.
+data Escaped = NothingOpen | AfterBackslash | AfterCaret | InNumber Int Int
+
+-- The octets of a text are held newest first.
+data Reader =
+  BeforeLabel
+  | InLabel UInt8
+  | AfterLabel Bytes
+  | InText Purpose (List UInt8) Escaped
+
+-- What an octet does. `Breaks` has the label to complain about, if there is one.
+data Step = Goes Reader | Sets Setting | Breaks (Option Bytes)
+
+-- The settings, newest first, in front of those that are there already.
+fn read_settings
+      (reader : Reader) (settings : List Setting) (octets : List UInt8)
+    : Result (Option Bytes) (List Setting) =
+  match octets {
+    Nil ↦
+      match reader {
+        BeforeLabel ↦ Ok (Option Bytes) (List Setting) settings;
+        InLabel _ ↦ Err (Option Bytes) (List Setting) (None Bytes);
+        AfterLabel _ ↦ Err (Option Bytes) (List Setting) (None Bytes);
+        InText purpose _ _ ↦ Err (Option Bytes) (List Setting) (label_of purpose)
+      };
+    Cons first rest ↦
+      match step_with reader first {
+        Goes next ↦ read_settings next settings rest;
+        Sets setting ↦ read_settings BeforeLabel (Cons Setting setting settings) rest;
+        Breaks label ↦ Err (Option Bytes) (List Setting) label
+      }
+  }
+
+fn label_of (purpose : Purpose) : Option Bytes =
+  match purpose {
+    ForLabel label ↦ Some Bytes label;
+    AnEnding ↦ None Bytes;
+    ForEnding _ ↦ None Bytes
+  }
+
+fn step_with (reader : Reader) (octet : UInt8) : Step =
+  match reader {
+    BeforeLabel ↦
+      match octet {
+        58 ↦ Goes BeforeLabel;
+        42 ↦ Goes (InText AnEnding (Nil UInt8) NothingOpen);
+        _ ↦ Goes (InLabel octet)
+      };
+    InLabel first ↦
+      Goes (AfterLabel (list_to_bytes (Cons UInt8 first (Cons UInt8 octet (Nil UInt8)))));
+    AfterLabel label ↦
+      match octet {
+        61 ↦
+          match is_label label {
+            True ↦ Goes (InText (ForLabel label) (Nil UInt8) NothingOpen);
+            False ↦ Breaks (Some Bytes label)
+          };
+        _ ↦ Breaks (None Bytes)
+      };
+    InText purpose newest escaped ↦
+      match escaped {
+        NothingOpen ↦ step_in_text purpose newest octet;
+        AfterBackslash ↦ after_escape purpose newest octet;
+        AfterCaret ↦
+          match octet {
+            63 ↦ goes_on_with purpose (Cons UInt8 (127 : UInt8) newest) octet;
+            _ ↦
+              match control_named octet {
+                None ↦ Breaks (label_of purpose);
+                Some control ↦ goes_on_with purpose newest control
+              }
+          };
+        InNumber base value ↦
+          match digit base octet {
+            Some next ↦
+              Goes
+                (InText
+                  purpose
+                  newest
+                  (InNumber base (mod_int (add_int (mul_int value base) next) 256)));
+            None ↦ step_in_text purpose (Cons UInt8 (int_to_uint8_raw value) newest) octet
+          }
+      }
+  }
+
+fn goes_on_with (purpose : Purpose) (newest : List UInt8) (octet : UInt8) : Step =
+  Goes (InText purpose (Cons UInt8 octet newest) NothingOpen)
+
+-- A `=` ends an ending. In a text it is like any other octet.
+fn step_in_text (purpose : Purpose) (newest : List UInt8) (octet : UInt8) : Step =
+  let text : Bytes =
+    list_to_bytes (reverse UInt8 newest)
+  in
+    match octet {
+      92 ↦ Goes (InText purpose newest AfterBackslash);
+      94 ↦ Goes (InText purpose newest AfterCaret);
+      58 ↦
+        match purpose {
+          ForLabel label ↦ Sets (ToLabel label text);
+          ForEnding ending ↦ Sets (ToEnding ending text);
+          AnEnding ↦ Breaks (None Bytes)
+        };
+      61 ↦
+        match purpose {
+          AnEnding ↦ Goes (InText (ForEnding text) (Nil UInt8) NothingOpen);
+          ForLabel _ ↦ goes_on_with purpose newest octet;
+          ForEnding _ ↦ goes_on_with purpose newest octet
+        };
+      _ ↦ goes_on_with purpose newest octet
+    }
+
+fn after_escape (purpose : Purpose) (newest : List UInt8) (octet : UInt8) : Step =
+  match octet {
+    120 ↦ Goes (InText purpose newest (InNumber 16 0));
+    88 ↦ Goes (InText purpose newest (InNumber 16 0));
+    _ ↦
+      match digit 8 octet {
+        Some value ↦ Goes (InText purpose newest (InNumber 8 value));
+        None ↦ goes_on_with purpose newest (escape_named octet)
+      }
+  }
+
+fn escape_named (letter : UInt8) : UInt8 =
+  match letter {
+    97 ↦ (7 : UInt8);
+    98 ↦ (8 : UInt8);
+    101 ↦ (27 : UInt8);
+    102 ↦ (12 : UInt8);
+    110 ↦ (10 : UInt8);
+    114 ↦ (13 : UInt8);
+    116 ↦ (9 : UInt8);
+    118 ↦ (11 : UInt8);
+    63 ↦ (127 : UInt8);
+    95 ↦ (32 : UInt8);
+    _ ↦ letter
+  }
+
+-- After a caret, from `@` to `~`.
+fn control_named (letter : UInt8) : Option UInt8 =
+  let code : Int =
+    uint8_to_int letter
+  in
+    match bool_and (leq_int 64 code) (leq_int code 126) {
+      True ↦ Some UInt8 (int_to_uint8_raw (mod_int code 32));
+      False ↦ None UInt8
+    }
+
+fn is_label (label : Bytes) : Bool = is_there Bytes (filter Bytes (bytes_deceq_eq label) labels)
+
+const labels : List Bytes =
+  Cons Bytes b"lc"
+  (Cons Bytes b"rc"
+  (Cons Bytes b"ec"
+  (Cons Bytes b"rs"
+  (Cons Bytes b"no"
+  (Cons Bytes b"fi"
+  (Cons Bytes b"di"
+  (Cons Bytes b"ln"
+  (Cons Bytes b"pi"
+  (Cons Bytes b"so"
+  (Cons Bytes b"bd"
+  (Cons Bytes b"cd"
+  (Cons Bytes b"mi"
+  (Cons Bytes b"or"
+  (Cons Bytes b"ex"
+  (Cons Bytes b"do"
+  (Cons Bytes b"su"
+  (Cons Bytes b"sg"
+  (Cons Bytes b"st"
+  (Cons Bytes b"ow"
+  (Cons Bytes b"tw"
+  (Cons Bytes b"ca"
+  (Cons Bytes b"mh"
+  (Cons Bytes b"cl"
+  (Nil Bytes))))))))))))))))))))))))
+```
+
+From the settings come the colours. The usual ones are older than all that
+`LS_COLORS` says.
+
+```ken
+-- The colours, if there are any, and the warnings about `LS_COLORS`.
+data Colouring = MkColouring (Option Colours) (List Bytes)
+
+fn colours_for (environment : Environment) (printing : Printing) : Colouring =
+  match printing {
+    MkPrinting _ _ _ _ coloured _ _ ↦
+      match coloured {
+        False ↦ MkColouring (None Colours) (Nil Bytes);
+        True ↦
+          let text : Bytes =
+            value_or_nothing b"LS_COLORS" environment
+          in
+            match text {
+              b"" ↦
+                MkColouring
+                  (match is_for_colours environment {
+                    True ↦ Some Colours (colours_from usual_settings);
+                    False ↦ None Colours
+                  })
+                  (Nil Bytes);
+              _ ↦ colours_in text
+            }
+      }
+  }
+
+fn value_or_nothing (name : Bytes) (environment : Environment) : Bytes =
+  or_empty (environment_value name environment)
+
+fn colours_in (text : Bytes) : Colouring =
+  match read_settings BeforeLabel usual_settings (bytes_to_list (bytes_concat text b":")) {
+    Ok settings ↦ MkColouring (Some Colours (colours_from settings)) (Nil Bytes);
+    Err wrong ↦
+      let unusable : Bytes =
+        b"unparsable value for LS_COLORS environment variable"
+      in
+        MkColouring
+          (None Colours)
+          (match wrong {
+            None ↦ Cons Bytes unusable (Nil Bytes);
+            Some label ↦
+              Cons Bytes (bytes_concat b"unrecognized prefix: " (quote_operand_bytes label))
+              (Cons Bytes unusable
+              (Nil Bytes))
+          })
+  }
+
+const usual_settings : List Setting =
+  Cons Setting (ToLabel b"lc" b"\x1b[")
+  (Cons Setting (ToLabel b"rc" b"m")
+  (Cons Setting (ToLabel b"rs" b"0")
+  (Cons Setting (ToLabel b"cl" b"\x1b[K")
+  (Cons Setting (ToLabel b"di" b"01;34")
+  (Cons Setting (ToLabel b"ln" b"01;36")
+  (Cons Setting (ToLabel b"pi" b"33")
+  (Cons Setting (ToLabel b"so" b"01;35")
+  (Cons Setting (ToLabel b"bd" b"01;33")
+  (Cons Setting (ToLabel b"cd" b"01;33")
+  (Cons Setting (ToLabel b"ex" b"01;32")
+  (Cons Setting (ToLabel b"su" b"37;41")
+  (Cons Setting (ToLabel b"sg" b"30;43")
+  (Cons Setting (ToLabel b"st" b"37;44")
+  (Cons Setting (ToLabel b"ow" b"34;42")
+  (Cons Setting (ToLabel b"tw" b"30;42")
+  (Nil Setting))))))))))))))))
+
+fn colours_from (settings : List Setting) : Colours =
+  let
+    left : Bytes = or_empty (text_for b"lc" settings);
+    right : Bytes = or_empty (text_for b"rc" settings);
+    paint : Bytes → Paint = λlabel. paint_with left right (text_for label settings)
+  in
+    MkColours
+      (MkFrame
+        (match text_for b"ec" settings {
+          Some text ↦ text;
+          None ↦ paint_text (paint b"rs")
+        })
+        (bytes_concat left right)
+        (paint b"no")
+        (or_empty (text_for b"cl" settings))
+        (match bytes_deceq_eq (bytes_concat left right) b"\x1b[m" {
+          True ↦ b"";
+          False ↦ bytes_concat left right
+        }))
+      (MkOfDevices (paint b"pi") (paint b"so") (paint b"bd") (paint b"cd"))
+      (MkOfFiles (paint b"su") (paint b"sg") (paint b"ex") (paint b"mh") (paint b"fi"))
+      (MkOfDirectories (paint b"tw") (paint b"ow") (paint b"st") (paint b"di"))
+      (MkOfLinks
+        (bytes_deceq_eq (or_empty (text_for b"ln" settings)) b"target")
+        (paint b"ln")
+        (paint b"or")
+        (paint b"mi"))
+      (ends_in left right settings)
+
+-- The newest text for a label.
+fn text_for (label : Bytes) (settings : List Setting) : Option Bytes =
+  match settings {
+    Nil ↦ None Bytes;
+    Cons first rest ↦
+      match first {
+        ToEnding _ _ ↦ text_for label rest;
+        ToLabel known text ↦
+          match bytes_deceq_eq known label {
+            True ↦ Some Bytes text;
+            False ↦ text_for label rest
+          }
+      }
+  }
+
+fn paint_with (left : Bytes) (right : Bytes) (number : Option Bytes) : Paint =
+  match number {
+    None ↦ NoPaint;
+    Some text ↦
+      MkPaint
+        (bytes_concat left (bytes_concat text right))
+        (match text {
+          b"" ↦ False;
+          b"0" ↦ False;
+          b"00" ↦ False;
+          _ ↦ True
+        })
+  }
+
+fn ends_in (left : Bytes) (right : Bytes) (settings : List Setting) : List NameEnd =
+  match settings {
+    Nil ↦ Nil NameEnd;
+    Cons first rest ↦
+      match first {
+        ToLabel _ _ ↦ ends_in left right rest;
+        ToEnding ending text ↦
+          Cons
+            NameEnd
+            (MkNameEnd
+              ending
+              (in_small_letters ending)
+              (paint_with left right (Some Bytes text)))
+            (ends_in left right rest)
+      }
+  }
+```
+
+These terminals are known to have colours. A name fits as a file name fits a
+[pattern](#patterns), and a `.` at its beginning is like any other octet. The
+list is the one that GNU's `dircolors --print-database` prints.
+
+```ken
+fn is_for_colours (environment : Environment) : Bool =
+  match value_or_nothing b"COLORTERM" environment {
+    b"" ↦
+      any_fits_whole coloured_terminals (bytes_to_list (value_or_nothing b"TERM" environment));
+    _ ↦ True
+  }
+
+fn any_fits_whole (patterns : List Bytes) (name : List UInt8) : Bool =
+  match patterns {
+    Nil ↦ False;
+    Cons first rest ↦
+      bool_or
+        (first_answer (ends_that_fit (read_pattern (bytes_to_list first)) name))
+        (any_fits_whole rest name)
+  }
+
+const coloured_terminals : List Bytes =
+  Cons Bytes b"Eterm"
+  (Cons Bytes b"ansi"
+  (Cons Bytes b"*color*"
+  (Cons Bytes b"con[0-9]*x[0-9]*"
+  (Cons Bytes b"cons25"
+  (Cons Bytes b"console"
+  (Cons Bytes b"cygwin"
+  (Cons Bytes b"*direct*"
+  (Cons Bytes b"dtterm"
+  (Cons Bytes b"gnome"
+  (Cons Bytes b"hurd"
+  (Cons Bytes b"jfbterm"
+  (Cons Bytes b"konsole"
+  (Cons Bytes b"kterm"
+  (Cons Bytes b"linux"
+  (Cons Bytes b"linux-c"
+  (Cons Bytes b"mlterm"
+  (Cons Bytes b"putty"
+  (Cons Bytes b"rxvt*"
+  (Cons Bytes b"screen*"
+  (Cons Bytes b"st"
+  (Cons Bytes b"terminator"
+  (Cons Bytes b"tmux*"
+  (Cons Bytes b"vt100"
+  (Cons Bytes b"vt220"
+  (Cons Bytes b"xterm*"
+  (Nil Bytes))))))))))))))))))))))))))
+```
+
+## Hyperlinks
+
+With `--hyperlink` a terminal that knows them takes one to the file. The name
+stands between `ESC]8;;ADDRESS` and `ESC]8;;`, each ended by the octet 7. The
+address is `file://`, the name of this machine, and the whole path of the entry
+without links, `.` and `..`, in which each octet but letters, digits, `-`, `.`,
+`_`, `~` and `/` is written as `%` and two digits. So the address of a link is
+that of its target, and the target has the same.
+
+`Capability.Filesystem.Path.Resolve` finds the path. A link that leaves the
+working directory has no address, since the tool cannot see where it leads.
+
+```ken
+-- What an address begins with, and the path of the working directory.
+data Addressing = NoAddresses | ToFiles Bytes Bytes
+
+fn gives_addresses (how : How) : Bool =
+  match addressing_of how {
+    NoAddresses ↦ False;
+    ToFiles _ _ ↦ True
+  }
+
+-- The settings with the machine and the working directory in them, if addresses are asked for.
+proc with_addresses (directory : Bytes) (how : How) : HostIO APartial How visits [System] =
+  match gives_addresses how {
+    False ↦ host_pure APartial How how;
+    True ↦
+      host_bind
+        APartial
+        (Result IOError SystemNames)
+        How
+        (system_names APartial)
+        (λanswer.
+          host_pure
+            APartial
+            How
+            (addressed
+              (ToFiles
+                (bytes_concat
+                  b"file://"
+                  (match answer {
+                    Err _ ↦ b"";
+                    Ok names ↦ names_node names
+                  }))
+                directory)
+              how))
+  }
+
+fn addressed (addressing : Addressing) (how : How) : How =
+  match how {
+    MkHow headers choice links order columns how_written shown page operands warnings ↦
+      match page {
+        MkPage layout width tabs colours _ places ↦
+          MkHow
+            headers
+            choice
+            links
+            order
+            columns
+            how_written
+            shown
+            (MkPage layout width tabs colours addressing places)
+            operands
+            warnings
+      }
+  }
+
+proc with_address
+      (cap : Cap APartial) (how : How) (entry : Entry)
+    : HostIO APartial Entry
+    visits [FS] =
+  match addressing_of how {
+    NoAddresses ↦ host_pure APartial Entry entry;
+    ToFiles machine directory ↦
+      host_bind
+        APartial
+        Answer
+        Entry
+        (resolve APartial (job_in APartial cap AnyMayMiss directory) Follow (entry_path entry))
+        (λanswer.
+          host_pure
+            APartial
+            Entry
+            (match answer {
+              Resolved names _ ↦
+                entry_at
+                  (bytes_concat
+                    machine
+                    (percent_encoded
+                      (path_render (MkPath True (segments_of (reverse Name names))))))
+                  entry;
+              Fails _ ↦ entry;
+              CannotTell ↦ entry
+            }))
+  }
+
+fn entry_at (address : Bytes) (entry : Entry) : Entry =
+  match entry {
+    MkEntry name path kind facts target rank parent _ ↦
+      MkEntry name path kind facts target rank parent (Some Bytes address)
+  }
+
+fn percent_encoded (path : Bytes) : Bytes =
+  bytes_join (map UInt8 Bytes percent_octet (bytes_to_list path))
+
+fn percent_octet (octet : UInt8) : Bytes =
+  match stands_for_itself (uint8_to_int octet) {
+    True ↦ list_to_bytes (Cons UInt8 octet (Nil UInt8));
+    False ↦ list_to_bytes (Cons UInt8 (37 : UInt8) (byte_hex octet))
+  }
+
+fn stands_for_itself (code : Int) : Bool =
+  in_ranges
+    (Cons Range small_letters
+    (Cons Range capitals
+    (Cons Range digits
+    (Cons Range (MkRange 45 47)
+    (Cons Range (MkRange 95 95)
+    (Cons Range (MkRange 126 126)
+    (Nil Range)))))))
+    code
+
+-- The name as a link. If quotes line up in the listing, the link begins after the first quote
+-- and ends before the last one.
+fn linked (address : Option Bytes) (inside_quotes : Bool) (text : Bytes) : Bytes =
+  match address {
+    None ↦ text;
+    Some there ↦
+      let
+        begin : Bytes = bytes_concat b"\x1b]8;;" (bytes_concat there b"\x07");
+        end : Bytes = b"\x1b]8;;\x07";
+        length_ : Int = bytes_length text
+      in
+        match inside_quotes {
+          False ↦ bytes_concat begin (bytes_concat text end);
+          True ↦
+            bytes_join
+              (Cons Bytes (slice_of text 0 1)
+              (Cons Bytes begin
+              (Cons Bytes (slice_of text 1 (sub_int length_ 2))
+              (Cons Bytes end
+              (Cons Bytes (slice_of text (sub_int length_ 1) 1)
+              (Nil Bytes))))))
+        }
+  }
+
+fn slice_of (text : Bytes) (from : Int) (count : Int) : Bytes =
+  or_empty (bytes_slice text from count)
+```
+
+## What `-D` adds
+
+`-D` is for a program that reads the listing, such as Emacs. It asks for the
+long format and indents its lines by two spaces. These lines follow after the
+last listing:
+
+- `//DIRED//` and where each name begins and ends, counted in octets from the
+  beginning of the output;
+- `//SUBDIRED//` and the same for the names in headers;
+- `//DIRED-OPTIONS//` and the style of quoting.
+
+The first two are left out if there is no such name. The sequences of colours
+are not counted, so with colours the numbers are too small. GNU does the same.
+
+```ken
+-- The octets so far, and the places of names and of names in headers, the last one first.
+data Places = MkPlaces Int (List Int) (List Int)
+
+fn indentation (how : How) : Bytes =
+  match has_places how {
+    True ↦ b"  ";
+    False ↦ b""
+  }
+
+fn places_after (places : Places) (parts : List Part) : Places =
+  match parts {
+    Nil ↦ places;
+    Cons first rest ↦
+      places_after
+        (match places {
+          MkPlaces so_far names headers ↦
+            let after : Int =
+              add_int so_far (bytes_length (part_text first))
+            in
+              match first {
+                Plain _ ↦ MkPlaces after names headers;
+                Ink _ ↦ places;
+                NameHere _ ↦ MkPlaces after (Cons Int after (Cons Int so_far names)) headers;
+                HeaderHere _ ↦ MkPlaces after names (Cons Int after (Cons Int so_far headers))
+              }
+        })
+        rest
+  }
+
+fn last_lines (how : How) (places : Places) : Bytes =
+  match places {
+    MkPlaces _ names headers ↦
+      bytes_join
+        (Cons Bytes (line_of_places b"//DIRED//" names)
+        (Cons Bytes (line_of_places b"//SUBDIRED//" headers)
+        (Cons Bytes b"//DIRED-OPTIONS// --quoting-style="
+        (Cons Bytes (name_of_style (style_of how))
+        (Cons Bytes b"\n"
+        (Nil Bytes))))))
+  }
+
+fn line_of_places (title : Bytes) (newest : List Int) : Bytes =
+  match newest {
+    Nil ↦ b"";
+    Cons _ _ ↦
+      bytes_join
+        (Cons
+          Bytes
+          title
+          (list_append
+            Bytes
+            (map Int Bytes after_a_space (reverse Int newest))
+            (Cons Bytes b"\n" (Nil Bytes))))
+  }
+
+fn after_a_space (number : Int) : Bytes = bytes_concat b" " (decimal number)
+
+fn style_of (how : How) : Quoting =
+  match look_of how {
+    MkLook _ quoting _ _ ↦ quoting
+  }
+
+fn name_of_style (style : Quoting) : Bytes =
+  match style {
+    Literal ↦ b"literal";
+    Shell ↦ b"shell";
+    ShellAlways ↦ b"shell-always";
+    ShellEscape ↦ b"shell-escape";
+    ShellEscapeAlways ↦ b"shell-escape-always";
+    CStyle ↦ b"c";
+    CLocale ↦ b"clocale";
+    CIfNeeded ↦ b"c-maybe";
+    Escape ↦ b"escape";
+    LocaleStyle ↦ b"locale"
+  }
+```
+
 ## Output and exit codes
 
 - **0:** everything was listed.
@@ -4634,7 +7149,9 @@ fn marks_every_kind (how : How) : Bool =
   was met again on the way down, an option was refused, or output was lost.
 
 The state of a run holds the worst that has happened, what became of the output,
-whether a directory was printed, and the names of the owners.
+whether a directory was printed, the names of the owners, and what printing has
+to remember. GNU takes a colour back before it uses the first one, and so does
+the tool.
 
 ```ken
 data Weight = MkWeight Int
@@ -4643,56 +7160,152 @@ const minor : Weight = MkWeight 1
 
 const serious : Weight = MkWeight 2
 
-data Run = MkRun Int LostOutput Bool Known
+data Run = MkRun Int LostOutput Bool Known Track
 
-const fresh_run : Run = MkRun 0 NoneLost False no_names
+-- The sequence that stands before the first colour, until there was one, and the places for -D.
+data Track = MkTrack (Option Bytes) (Option Places)
+
+const fresh_run : Run = MkRun 0 NoneLost False no_names (MkTrack (None Bytes) (None Places))
+
+fn first_run (page : Page) : Run =
+  match page {
+    MkPage _ _ _ colours _ places ↦
+      MkRun
+        0
+        NoneLost
+        False
+        no_names
+        (MkTrack
+          (match colours {
+            None ↦ None Bytes;
+            Some known ↦
+              match frame_of known {
+                MkFrame reset _ _ _ _ ↦ Some Bytes reset
+              }
+          })
+          (match places {
+            True ↦ Some Places (MkPlaces 0 (Nil Int) (Nil Int));
+            False ↦ None Places
+          }))
+  }
 
 fn known_names (run : Run) : Known =
   match run {
-    MkRun _ _ _ known ↦ known
+    MkRun _ _ _ known _ ↦ known
   }
 
 fn with_names (run : Run) (known : Known) : Run =
   match run {
-    MkRun worst lost printed _ ↦ MkRun worst lost printed known
+    MkRun worst lost printed _ track ↦ MkRun worst lost printed known track
   }
 
--- One write to standard output. The run goes on if it fails.
 proc put (text : Bytes) (run : Run) : HostIO APartial Run visits [Console] =
-  match text {
-    b"" ↦ host_pure APartial Run run;
-    _ ↦
-      host_bind
-        APartial
-        (Result IOError Unit)
-        Run
-        (host_console APartial (Result IOError Unit) (write ConsoleStream.Stdout text))
-        (λwritten.
-          host_pure
-            APartial
-            Run
-            (match run {
-              MkRun worst lost printed known ↦
-                MkRun worst (after_write written lost) printed known
-            }))
+  put_parts (just (Plain text)) run
+
+-- One write to standard output. The run goes on if it fails.
+proc put_parts (parts : List Part) (run : Run) : HostIO APartial Run visits [Console] =
+  match run {
+    MkRun worst lost printed known track ↦
+      match track {
+        MkTrack reset places ↦
+          let
+            inked : Option (List Part) = first_ink reset parts;
+            ready : List Part =
+              match inked {
+                None ↦ parts;
+                Some more ↦ more
+              };
+            next_track : Track =
+              MkTrack
+                (match inked {
+                  None ↦ reset;
+                  Some _ ↦ None Bytes
+                })
+                (match places {
+                  None ↦ places;
+                  Some so_far ↦ Some Places (places_after so_far parts)
+                });
+            text : Bytes = bytes_join (map Part Bytes part_text ready)
+          in
+            match text {
+              b"" ↦ host_pure APartial Run run;
+              _ ↦
+                host_bind
+                  APartial
+                  (Result IOError Unit)
+                  Run
+                  (host_console
+                    APartial
+                    (Result IOError Unit)
+                    (write ConsoleStream.Stdout text))
+                  (λwritten.
+                    host_pure
+                      APartial
+                      Run
+                      (MkRun worst (after_write written lost) printed known next_track))
+            }
+      }
+  }
+
+-- The parts with this sequence before the first colour, if there is one.
+fn first_ink (reset : Option Bytes) (parts : List Part) : Option (List Part) =
+  match reset {
+    None ↦ None (List Part);
+    Some text ↦ after_reset text parts
+  }
+
+fn after_reset (reset : Bytes) (parts : List Part) : Option (List Part) =
+  match parts {
+    Nil ↦ None (List Part);
+    Cons first rest ↦
+      match is_ink first {
+        True ↦ Some (List Part) (Cons Part (Ink reset) parts);
+        False ↦
+          match after_reset reset rest {
+            None ↦ None (List Part);
+            Some more ↦ Some (List Part) (Cons Part first more)
+          }
+      }
+  }
+
+fn is_ink (part : Part) : Bool =
+  match part {
+    Ink _ ↦ True;
+    Plain _ ↦ False;
+    NameHere _ ↦ False;
+    HeaderHere _ ↦ False
   }
 
 -- The header has a blank line before it if a directory was printed already.
-proc put_header (how : How) (path : Bytes) (run : Run) : HostIO APartial Run visits [Console] =
+proc put_header
+      (how : How) (directory : Entry) (run : Run)
+    : HostIO APartial Run
+    visits [Console] =
   match run {
-    MkRun worst lost printed known ↦
-      put
+    MkRun worst lost printed known track ↦
+      put_parts
         (match has_headers how {
-          False ↦ b"";
+          False ↦ Nil Part;
           True ↦
-            bytes_concat
-              (match printed {
-                True ↦ b"\n";
-                False ↦ b""
-              })
-              (bytes_concat (text_octets (written how True path)) b":\n")
+            Cons
+              Part
+              (Plain
+                (bytes_concat
+                  (match printed {
+                    True ↦ b"\n";
+                    False ↦ b""
+                  })
+                  (indentation how)))
+            (Cons
+              Part
+              (HeaderHere
+                (linked
+                  (entry_address directory)
+                  False
+                  (text_octets (written how True (entry_path directory)))))
+            (just (Plain b":\n")))
         })
-        (MkRun worst lost True known)
+        (MkRun worst lost True known track)
   }
 
 proc complain
@@ -4709,9 +7322,9 @@ proc complain
         APartial
         Run
         (match run {
-          MkRun worst lost printed known ↦
+          MkRun worst lost printed known track ↦
             match weight {
-              MkWeight code ↦ MkRun (larger worst code) (after_message lost) printed known
+              MkWeight code ↦ MkRun (larger worst code) (after_message lost) printed known track
             }
         }))
 
@@ -4739,9 +7352,44 @@ proc warn (warnings : List Bytes) (run : Run) : HostIO APartial Run visits [Cons
       host_bind APartial (Result IOError Unit) Run (say first) (λ_. warn rest run)
   }
 
-proc finish (run : Run) : HostIO APartial ExitCode visits [Console] =
+-- What comes after the last listing, and the exit code.
+proc finish (how : How) (run : Run) : HostIO APartial ExitCode visits [Console] =
   match run {
-    MkRun worst lost _ _ ↦
+    MkRun _ _ _ _ track ↦
+      match track {
+        MkTrack reset places ↦
+          host_bind
+            APartial
+            Run
+            ExitCode
+            (put
+              (bytes_concat
+                (match reset {
+                  Some _ ↦ b"";
+                  None ↦ last_sequence how
+                })
+                (match places {
+                  None ↦ b"";
+                  Some all ↦ last_lines how all
+                }))
+              run)
+            (λlater. close later)
+      }
+  }
+
+-- After a colour was used. It is empty unless `lc` or `rc` is not the usual one.
+fn last_sequence (how : How) : Bytes =
+  match colours_of how {
+    None ↦ b"";
+    Some colours ↦
+      match frame_of colours {
+        MkFrame _ _ _ _ last ↦ last
+      }
+  }
+
+proc close (run : Run) : HostIO APartial ExitCode visits [Console] =
+  match run {
+    MkRun worst lost _ _ _ ↦
       match write_error_text lost {
         None ↦ host_pure APartial ExitCode (code_for worst);
         Some problem ↦
@@ -4765,7 +7413,7 @@ proc end_early (ending : Ending) : HostIO APartial ExitCode visits [Console] =
   match ending {
     Refusal problem ↦ stop (ExitCode.Failure 2) problem;
     RefusalWith code problem ↦ stop code problem;
-    OwnText text ↦ host_bind APartial Run ExitCode (put text fresh_run) (λlater. finish later)
+    OwnText text ↦ host_bind APartial Run ExitCode (put text fresh_run) (λlater. close later)
   }
 
 proc stop (code : ExitCode) (message : Bytes) : HostIO APartial ExitCode visits [Console] =
@@ -4793,11 +7441,19 @@ fn already_listed (path : Bytes) : Bytes =
 
 Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 
-- **One entry on a line, always.** `-C`, `-x`, `-m`, the words `across`,
-  `horizontal`, `vertical` and `commas` of `--format`, `--color`, `--hyperlink`,
-  `-D` and `-Z` print `ls: option '-C' is not supported`, and the exit code is
-  2. If standard output is a terminal, GNU prints columns, quotes names and
-  hides control octets. The tool prints there what it prints to a file.
+- **The width of a terminal.** Without `-w` GNU asks the terminal first, and
+  `COLUMNS` counts only if the terminal does not know its width. The host cannot
+  ask, so for the tool `COLUMNS` counts, and otherwise 80. A shell knows the
+  width as `COLUMNS` but does not pass it on. `COLUMNS=$COLUMNS` before the
+  command does.
+- **`ca` in `LS_COLORS`** colours nothing. GNU asks for the capabilities of each
+  file then. What it prints for a file that has some was not measured.
+- **`-Z`** prints a `?` for each entry, as GNU does on a system without security
+  contexts. What GNU prints on one with contexts was not measured.
+- **`--hyperlink` of a link that leaves the working directory.** Such a name has
+  no hyperlink, and neither has the text after its `->`. GNU follows the link.
+- **`--hyperlink` of a link into itself,** such as `e -> e/x`. GNU does not come
+  to an end. The tool prints the name without a hyperlink.
 - **Only paths under the working directory.** The capability is scoped to the
   working directory, so an absolute path or a path through `..` is refused, and
   the tool prints `ls: cannot access NAME: Capability denied` and exits 2, where
@@ -4805,11 +7461,13 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 - **Links that leave the working directory.** An operand that is such a link is
   refused the same way when it is to be followed. With `-L` an entry that is one
   is reported and has `?` in the long format. With `-F` and `-l` its target has
-  no mark.
+  no mark. In colour such a link is like any other link, also if it leads
+  nowhere, and its target has no colour. With `ln=target` neither has one.
 - **`..` of the working directory.** It lies outside the capability. With `-la`
   its line is `d????????? ? ? ? ?            ? ..`, and its blocks are not in
   the total. There is no message, and the exit code is 0. In an order by time or
-  size it stands where a file of 1970 with no octets would.
+  size it stands where a file of 1970 with no octets would. Its colour is that
+  of a directory with a usual mode.
 - **Access control lists.** GNU prints a `+` after the mode of a file that has
   one. No value of the line depends on it, and the host has no way to ask for
   it, so the tool never prints one.
@@ -4848,29 +7506,35 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
   `ResourceOpenMode.ResourceMetadata` follows the link, and fails on one that
   leads through a file. The tool asks in this order.
 - **The width of the columns needs every entry first.** So a directory is held
-  whole. A directory of 1,100 files takes 17 s of processor time with `-l`,
-  under `ken run` with an optimized compiler, and 7 s without.
+  whole. Under `ken run` with an optimized compiler, a directory of 1,100 files
+  takes 8 s of processor time with one name on a line, 9 s in columns and 19 s
+  with `-l`.
+- **Both sides of `bool_and` are evaluated.** The test whether an ending counts
+  first stood beside the test whether it fits. With the 137 endings of
+  `dircolors` those 1,100 files took more than five minutes in colour. With one
+  `match` inside the other they take 22 s.
 - **A day of the calendar takes long, a time of day does not.** The first
   version asked for the date of each file and took 80 ms for each. Now each day
   is reckoned once, and `Data.Time.CivilDate` passes over whole years instead of
   counting days.
 - **There is no native program.** The version of this page without options was
-  built by `ken native-build`. This one is refused after 80 seconds:
+  built by `ken native-build`. This one is refused after two to three minutes:
 
   ```text
   error[E0079]: ken native-build: unsupported checked-core expression lowering for
   decl:native-program::main [host_computation_as_data]: the function passed at
-  checked path [1, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 18, 18, 18, 17, 1, 0, 11, 2]
-  performs a HostIO computation, but the callee keeps its answer as data; native code
-  cannot keep the computation as data
+  checked path [1, 1, 0, 1, 0, 3, 1, 1, 1, 0, 1, 0, 1, 0, 1, 0, 18, 18, 18, 17, 1,
+  0, 11, 2] performs a HostIO computation, but the callee keeps its answer as data;
+  native code cannot keep the computation as data
   ```
 
   The function is no procedure. It is one of those given to `map` that quote
-  octets, and quoting divides. With plain recursion in place of `map`, the next
-  refusal is in `Data.Time.TimeFormat`, for a computed number that is passed on.
-  Behind it is one in `Data.Text.PercentTemplate`, whose `span` takes a
-  function: `ClosureArgument: the argument at parameter 0 is not a static
-  lexical closure`.
+  octets, and quoting divides. Before there were columns, the page was tried
+  with plain recursion in place of `map`. The next refusal was in
+  `Data.Time.TimeFormat`, for a computed number that is passed on, and the one
+  behind it in `Data.Text.PercentTemplate`, whose `span` takes a function:
+  `ClosureArgument: the argument at parameter 0 is not a static lexical
+  closure`.
 - **Records are not used here.** They would suit the settings of this page, but
   a program with a record is refused by `ken native-build`, with `pair body has
   no package-owned expected record/Sigma type`.

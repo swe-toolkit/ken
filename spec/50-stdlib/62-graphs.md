@@ -800,8 +800,7 @@ delivery, official conformance, CI, publication, landing, or landed trust.
 
 `Algorithm.Graphs.Dependency` must export the following four public
 Transparent forms, in this order, immediately after
-`graph_reachable_graph_monotone` and before `contains`. Their checked
-signatures are:
+`graph_reachable_trans`. Their checked signatures are:
 
 ```ken
 pub fn graph_reverse (q : Type) (g : Graph q) : Graph q
@@ -879,7 +878,7 @@ candidate QA or a conformance-execution result.
 > landed-trust result.
 
 `Algorithm.Graphs.Dependency` must export one public Transparent law
-immediately after `graph_reachable_reverse` and before `contains`.
+immediately after `graph_reachable_reverse`.
 Its arguments follow §3's `walk_append`: a graph, start `s`, joining
 vertex `t`, end `u`, and the two walks in forward order. Its checked
 public type has no additional premise:
@@ -962,7 +961,7 @@ CV-authored seed, which remains unexecuted.
 
 `Algorithm.Graphs.Dependency` must export these two Transparent
 checked theorems, in this order, immediately after
-`walk_reverse_append` and before `contains`. Their public types are:
+`walk_reverse_append`. Their public types are:
 
 ```ken
 pub theorem graph_reverse_involutive
@@ -1280,8 +1279,8 @@ CV seed was authored, run as Ken or executed by the official runner.
 > the closed listed/unlisted edge observations.
 
 `Algorithm.Graphs.Dependency` must export one public checked operation
-and two public Transparent checked laws, after `contains_complete` at
-the end of its public block. Their public types are:
+and two public Transparent checked laws, after `contains_complete` and
+before `successors_append`. Their public types are:
 
 ```ken
 pub fn graph_from_successors
@@ -1335,7 +1334,7 @@ claim that the CV seed or official runner has executed.
 ### 15.1 Operation and six public declarations
 
 `Algorithm.Graphs.Dependency` exports `graph_union` immediately after
-`walk_reverse_involutive` and before `contains`, followed in one block
+`graph_reachable_reverse_swap`, followed in one block
 by the six declarations below. The operation uses the same vertex
 carrier as its operands: the edge from `s` to `t` is the Boolean
 `bool_or` of the two input edges. Its two inclusions and two
@@ -1471,7 +1470,7 @@ gates; none is established by this spec text or by scratch D0.
 
 `Algorithm.Graphs.Dependency` must export one public Transparent
 checked theorem immediately after `graph_union_reachable_right` and
-before `contains`, at the end of the §15 union block. Its exact
+before `graph_union_reachable_assoc`. Its exact
 public name, argument order and type are:
 
 ```ken
@@ -1557,8 +1556,8 @@ conformance.
 > conformance, CI, publication, landing or landed trust.
 
 `Algorithm.Graphs.Dependency` must export one public Transparent
-checked theorem immediately after `graph_union_reachable_comm` and
-before `contains`. Its exact name, binder order and result type are:
+checked theorem immediately after `graph_union_reachable_comm`.
+Its exact name, binder order and result type are:
 
 ```ken
 pub theorem graph_union_reachable_assoc
@@ -1851,9 +1850,10 @@ proof inducts on the **written** first list; `Nil` closes by
 `cong` and regroups `bool_or` with private `bool_or_regroup`.
 The True regrouping arm uses `Proved` because the equality reduces
 past the Eq shape; the False arm and the Nil case use `Refl`.
-Neither helper becomes a Derived law: `contains` is owned by
-Dependency and Derived does not export a Boolean-membership
-operation. No §§1–19 operation or law type changes.
+Both helpers remain private to `Algorithm.Graphs.Dependency`.
+`Data.Collections.Derived` defines the Boolean list-membership operation
+`contains`, which Dependency re-exports. No §§1–19 operation or law type
+changes.
 
 Pointwise edge equality lets clients derive a reachability
 consequence from §7's `graph_reachable_graph_monotone` in both
@@ -2001,7 +2001,7 @@ from one that wrongly asks for forwardness over the whole union.
 
 `Algorithm.Graphs.Dependency` must export these Transparent checked
 public declarations in the order shown, immediately after
-`graph_union_reachable_idem` and before `contains`:
+`graph_union_reachable_idem`:
 
 ```ken
 pub const graph_edgeless (q : Type) : Graph q = MkGraph q (λs. λt. False)
@@ -2101,7 +2101,7 @@ and one public constant. No §§1–23 operation or law type changes.
 
 `Algorithm.Graphs.Dependency` must export this public Transparent
 checked theorem in the §2 fence, immediately after
-`graph_reachable_edgeless` and before `contains`:
+`graph_reachable_edgeless`:
 
 ```ken
 pub theorem graph_union_reachable_edgeless
@@ -2279,7 +2279,7 @@ changes.
 
 `Algorithm.Graphs.Dependency` must export the flat Transparent theorem
 below in its §2 fence, directly after `graph_union_reachable_edgeless`
-(§25) and before `contains`.
+(§25).
 
 ```ken
 pub theorem graph_union_reachable_reverse_swap

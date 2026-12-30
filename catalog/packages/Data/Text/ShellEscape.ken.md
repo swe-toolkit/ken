@@ -22,9 +22,9 @@ name, whether it needs it or not.
 ## Definition
 
 ```ken
-import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or)
+import Core.Classes.LawfulClasses (DecEq_instance_UInt8, IsTrue, bool_and, bool_not, bool_or)
 
-import Data.Collections.Derived (list_append)
+import Data.Collections.Derived (contains, list_append)
 
 import Data.Text.OperandQuote (quote_operand_byte)
 
@@ -143,8 +143,7 @@ fn double_unsafe (b : UInt8) : Bool =
 
 fn is_tick (b : UInt8) : Bool = eq_int (uint8_to_int b) tick_code
 
-fn one_of (b : UInt8) (set : List UInt8) : Bool =
-  any_byte (λmember. eq_int (uint8_to_int b) (uint8_to_int member)) set
+fn one_of (b : UInt8) (set : List UInt8) : Bool = contains UInt8 DecEq_instance_UInt8 b set
 
 fn any_byte (accept : UInt8 → Bool) (xs : List UInt8) : Bool =
   match xs {
