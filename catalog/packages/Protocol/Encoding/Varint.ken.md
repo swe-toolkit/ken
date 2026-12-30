@@ -89,9 +89,15 @@ lemma.
 
 `instance Ord Octet` compares the bits of two octets from bit 7 down to bit 0,
 as one compares binary numbers. Its four laws are proved from the bits, without
-the axioms that an order through `octet_value` would inherit from `Int`. With
-the instance for lists, octet strings are ordered too, and can be the keys of a
-`Data.Collections.OrderedTable`.
+the axioms that an order through `octet_value` would inherit from `Int`.
+
+`octets_order` is the order of octet strings, and the one to take for the keys
+of a `Data.Collections.OrderedTable`: the first octet that differs decides, and
+a string stands before its extensions. `octets_order_agrees` says that it
+decides every pair as the instance for lists does. It is the faster of the two,
+because it passes over equal octets with `octet_eq` and asks for the order of
+only one pair of octets. A table is tied to the order that it was made with, so
+a client uses one of the two throughout.
 
 The public declarations lead the source: `Octet`, `VarintResult`,
 `octet_value`, the adapters `from_host`, `to_host` and `octet_of_code` with
@@ -100,8 +106,10 @@ their private step `remainder`, then `octet_eq`, `encode`, `decode`, then
 `encode_decode`, `incomplete_prefix`, `octet_eq_self`, `octet_eq_sound`,
 `octets_eq_self` and `octets_eq_sound`, then `VarintBounded`,
 `decode_within` and its laws `decode_within_agrees`,
-`decode_within_refuses` and `decode_within_fits`. `instance Ord Octet` stands
-at the end of the source, after its comparison `octet_leq` and its lemmas.
+`decode_within_refuses` and `decode_within_fits`. The two orders stand at the
+end of the source: `instance Ord Octet` after its comparison `octet_leq` and its
+lemmas, then `octets_order` and `octets_order_agrees` in front of their own
+steps.
 The private code follows: the bit helpers `push_bit` and `bit_int` behind
 `octet_value`, then a canonical binary carrier (`BinPos`,
 `BinNat`) with no leading zero bits, the reader result `Step`, the
@@ -111,18 +119,23 @@ lemmas come last: the codec's, ending with the strict-prefix predicate
 `final_last` and its three lemmas, then the capped reader's, then the bit
 lemmas behind the single-octet laws, and `cons_eq` behind
 `octets_eq_sound`. The package imports `Core.Logic.Transport`,
-`Core.Logic.Conjunction`'s `And`,
-`Core.Logic.Compare`'s `list_eq`, `Data.Collections.Derived`'s
-`list_append`, `Data.Numeric.FixedWidth`'s `intToUInt8` and
-`Core.Classes.LawfulClasses`' `Ord`, `IsTrue`, `leq_nat`, `bool_eq`,
-`bool_and`, `bool_or` and `and_cases`.
+`Core.Logic.Conjunction`'s `And`, `Core.Logic.Compare`'s `list_eq`,
+`list_compare` and `pair_compare_result_of`, `Core.Logic.OrdResult`'s
+`OrdResult` with its constructors and `ord_result_leq`,
+`Data.Collections.Derived`'s `list_append`, `Data.Numeric.FixedWidth`'s
+`intToUInt8` and `Core.Classes.LawfulClasses`' `Ord`, `ord_leq_at`, the
+instance for lists, `IsTrue`, `leq_nat`, `bool_eq`, `bool_and`, `bool_or` and
+`and_cases`.
 
 ```ken
-import Core.Classes.LawfulClasses (IsTrue, Ord, and_cases, bool_and, bool_eq, bool_or, leq_nat)
+import Core.Classes.LawfulClasses
+  (IsTrue, Ord, Ord_instance_List, and_cases, bool_and, bool_eq, bool_or, leq_nat, ord_leq_at)
 
-import Core.Logic.Compare (list_eq)
+import Core.Logic.Compare (list_compare, list_eq, pair_compare_result_of)
 
 import Core.Logic.Conjunction (And)
+
+import Core.Logic.OrdResult (OrdResult, Lt, Eq, Gt, ord_result_leq)
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -1871,6 +1884,222 @@ instance Ord Octet {
   trans = octet_leq_trans;
   total = octet_leq_total
 }
+
+pub const octets_order : Ord (List Octet) =
+  ord_with_leq (List Octet) list_order octets_leq octets_leq_agrees
+
+pub theorem octets_order_agrees
+      (xs : List Octet) (ys : List Octet)
+    : Equal Bool
+        (ord_leq_at (List Octet) octets_order xs ys)
+        (ord_leq_at (List Octet) (Ord_instance_List Octet Ord_instance_Octet) xs ys) =
+  octets_leq_agrees xs ys
+
+fn octets_leq (xs : List Octet) (ys : List Octet) : Bool =
+  match xs {
+    Nil ↦ True;
+    Cons x xs2 ↦
+      match ys {
+        Nil ↦ False;
+        Cons y ys2 ↦
+          match octet_eq x y {
+            True ↦ octets_leq xs2 ys2;
+            False ↦ octet_leq x y
+          }
+      }
+  }
+
+fn verdict (forward : Bool) (back : Bool) : OrdResult =
+  match forward {
+    True ↦
+      match back {
+        True ↦ Eq;
+        False ↦ Lt
+      };
+    False ↦ Gt
+  }
+
+fn by_eq (same : Bool) (tail : Bool) (forward : Bool) : Bool =
+  match same {
+    True ↦ tail;
+    False ↦ forward
+  }
+
+theorem head_agrees
+      (tail : Bool)
+      (compared : OrdResult)
+      (rest : Equal Bool tail (ord_result_leq compared))
+      (same : Bool)
+      (forward : Bool)
+      (back : Bool)
+    : (IsTrue same → And (IsTrue forward) (IsTrue back))
+      → (IsTrue forward → IsTrue back → IsTrue same)
+      → Equal Bool
+        (by_eq same tail forward)
+        (ord_result_leq (pair_compare_result_of compared (verdict forward back))) =
+  match same {
+    True ↦
+      match forward {
+        True ↦
+          match back {
+            True ↦ λ_ _. rest;
+            False ↦ λhit _. absurd ((hit Proved).2)
+          };
+        False ↦ λhit _. absurd ((hit Proved).1)
+      };
+    False ↦
+      match forward {
+        True ↦
+          match back {
+            True ↦ λ_ miss. absurd (miss Proved Proved);
+            False ↦ λ_ _. Proved
+          };
+        False ↦ λ_ _. Proved
+      }
+  }
+
+fn compared (x : Octet) (y : Octet) : OrdResult = verdict (octet_leq x y) (octet_leq y x)
+
+theorem octet_leq_of_equal
+      (x : Octet) (y : Octet) (same : Equal Octet x y)
+    : And (IsTrue (octet_leq x y)) (IsTrue (octet_leq y x)) =
+  J
+    (λz _. And (IsTrue (octet_leq x z)) (IsTrue (octet_leq z x)))
+    (octet_leq_refl x, octet_leq_refl x)
+    same
+
+const list_order : Ord (List Octet) = Ord_instance_List Octet Ord_instance_Octet
+
+theorem octets_leq_agrees
+      (xs : List Octet)
+    : (ys : List Octet)
+      → Equal Bool (octets_leq xs ys) (ord_leq_at (List Octet) list_order xs ys) =
+  match xs {
+    Nil ↦
+      λys.
+        match ys {
+          Nil ↦ Proved;
+          Cons _ _ ↦ Proved
+        };
+    Cons x xs2 ↦
+      λys.
+        match ys {
+          Nil ↦ Proved;
+          Cons y ys2 ↦
+            head_agrees
+              (octets_leq xs2 ys2)
+              (list_compare Octet compared xs2 ys2)
+              (octets_leq_agrees xs2 ys2)
+              (octet_eq x y)
+              (octet_leq x y)
+              (octet_leq y x)
+              (λhit. octet_leq_of_equal x y (octet_eq_sound x y hit))
+              (λthere back.
+                J
+                  (λz _. IsTrue (octet_eq x z))
+                  (octet_eq_self x)
+                  (octet_leq_antisym x y there back))
+        }
+  }
+
+fn ord_with_leq
+      (a : Type)
+      (d : Ord a)
+      (leq : a → a → Bool)
+      (agrees : (x : a) → (y : a) → Equal Bool (leq x y) (ord_leq_at a d x y))
+    : Ord a =
+  let
+    reflexive = moved_refl a d leq agrees;
+    antisymmetric = moved_antisym a d leq agrees;
+    transitive = moved_trans a d leq agrees;
+    either = moved_total a d leq agrees
+  in
+    {leq = leq, refl = reflexive, antisym = antisymmetric, trans = transitive, total = either}
+
+theorem to_leq
+      (a : Type)
+      (d : Ord a)
+      (leq : a → a → Bool)
+      (agrees : (x : a) → (y : a) → Equal Bool (leq x y) (ord_leq_at a d x y))
+      (x : a)
+      (y : a)
+      (below : IsTrue (ord_leq_at a d x y))
+    : IsTrue (leq x y) =
+  trans Bool (leq x y) (ord_leq_at a d x y) True (agrees x y) below
+
+theorem from_leq
+      (a : Type)
+      (d : Ord a)
+      (leq : a → a → Bool)
+      (agrees : (x : a) → (y : a) → Equal Bool (leq x y) (ord_leq_at a d x y))
+      (x : a)
+      (y : a)
+      (below : IsTrue (leq x y))
+    : IsTrue (ord_leq_at a d x y) =
+  trans
+    Bool
+    (ord_leq_at a d x y)
+    (leq x y)
+    True
+    (sym Bool (leq x y) (ord_leq_at a d x y) (agrees x y))
+    below
+
+theorem moved_refl
+      (a : Type)
+      (d : Ord a)
+      (leq : a → a → Bool)
+      (agrees : (x : a) → (y : a) → Equal Bool (leq x y) (ord_leq_at a d x y))
+      (x : a)
+    : IsTrue (leq x x) =
+  to_leq a d leq agrees x x (d.refl x)
+
+theorem moved_antisym
+      (a : Type)
+      (d : Ord a)
+      (leq : a → a → Bool)
+      (agrees : (x : a) → (y : a) → Equal Bool (leq x y) (ord_leq_at a d x y))
+      (x : a)
+      (y : a)
+      (there : IsTrue (leq x y))
+      (back : IsTrue (leq y x))
+    : Equal a x y =
+  d.antisym x y (from_leq a d leq agrees x y there) (from_leq a d leq agrees y x back)
+
+theorem moved_trans
+      (a : Type)
+      (d : Ord a)
+      (leq : a → a → Bool)
+      (agrees : (x : a) → (y : a) → Equal Bool (leq x y) (ord_leq_at a d x y))
+      (x : a)
+      (y : a)
+      (z : a)
+      (first : IsTrue (leq x y))
+      (second : IsTrue (leq y z))
+    : IsTrue (leq x z) =
+  to_leq
+    a
+    d
+    leq
+    agrees
+    x
+    z
+    (d.trans x y z (from_leq a d leq agrees x y first) (from_leq a d leq agrees y z second))
+
+theorem moved_total
+      (a : Type)
+      (d : Ord a)
+      (leq : a → a → Bool)
+      (agrees : (x : a) → (y : a) → Equal Bool (leq x y) (ord_leq_at a d x y))
+      (x : a)
+      (y : a)
+    : IsTrue (bool_or (leq x y) (leq y x)) =
+  J
+    (λforward _. IsTrue (bool_or forward (leq y x)))
+    (J
+      (λback _. IsTrue (bool_or (ord_leq_at a d x y) back))
+      (d.total x y)
+      (sym Bool (leq y x) (ord_leq_at a d y x) (agrees y x)))
+    (sym Bool (leq x y) (ord_leq_at a d x y) (agrees x y))
 ```
 
 ## 3. Using it
@@ -1977,6 +2206,16 @@ the order is proved once for such a step, from the same law for the lower bits,
 and is then applied eight times. For antisymmetry the step gives the equation of
 its two bits, and `octet_build` joins the eight equations.
 
+`octets_leq_agrees` follows two octet strings to the first place where they
+differ. The instance for lists asks there whether each octet is at most the
+other and makes an `OrdResult` of the two answers, `verdict`. `head_agrees`
+goes through the answers that the three tests on a pair of octets can give. Two
+of the combinations cannot happen: equal octets are at most each other
+(`octet_leq_of_equal`), and octets that are at most each other are equal, by
+antisymmetry. In all others the two orders give the same `Bool`. `ord_with_leq`
+then carries the four laws of the instance for lists over to `octets_leq`,
+because each speaks only about those answers.
+
 ## 5. Design notes
 
 The structural octet keeps the digit and the continuation flag visible to
@@ -2007,6 +2246,13 @@ size of a refused length. That is an algorithmic argument, not a checked
 complexity, time or stack guarantee; a CLI test observes it once in
 the interpreter.
 
+The instance for lists would do as the order of octet strings, and costs more.
+For each pair of octets up to the first difference it asks for the order in both
+directions, and makes an `OrdResult` of the two answers. Keys often begin alike,
+and then most of these pairs are equal. `octets_order` is for octets alone: the
+same step for every element type would take the equality and the order as
+functions, and in a compiled program that was slower.
+
 ## 6. References
 
 - **Ken specification** —
@@ -2022,14 +2268,17 @@ the interpreter.
 - **Comparison provider** —
   [Structural comparison](../../Core/Logic/Compare.ken.md)
   — `list_eq`, the list comparison the two list-level laws are stated
-  with.
+  with, and `list_compare` and `pair_compare_result_of`, with which the proof
+  of `octets_order_agrees` writes out the order of lists. The answers of both
+  are those of [`OrdResult`](../../Core/Logic/OrdResult.ken.md).
 - **Narrowing provider** —
   [Fixed-width integers](../../Data/Numeric/FixedWidth.ken.md)
   — `intToUInt8`, the checked narrowing behind `to_host`.
 - **Order and Boolean provider** —
   [Lawful classes](../../Core/Classes/LawfulClasses.ken.md)
-  — `leq_nat`, the order test the capped laws compare the cap with, and
-  `bool_eq`, `bool_and` and `and_cases` behind `octet_eq` and its laws.
+  — `leq_nat`, the order test the capped laws compare the cap with,
+  `bool_eq`, `bool_and` and `and_cases` behind `octet_eq` and its laws, and
+  `Ord` with its instance for lists.
 
 ## 7. Trust & derivation
 
@@ -2037,13 +2286,13 @@ the interpreter.
    `VarintValue`, `VarintIncomplete` and `VarintMalformed`,
    `VarintBounded` with `VarintWithin` and `VarintOverCap`, the octet
    reader `octet_value`, the host-byte adapters `from_host`, `to_host`
-   and `octet_of_code`, the octet comparison `octet_eq`, the order
-   `instance Ord Octet`, the three
-   operations `encode`, `decode` and `decode_within`, and ten checked
+   and `octet_of_code`, the octet comparison `octet_eq`, the orders
+   `instance Ord Octet` and `octets_order`, the three
+   operations `encode`, `decode` and `decode_within`, and eleven checked
    laws: `decode_encode`, `encode_decode`, `incomplete_prefix`,
    `octet_eq_self`, `octet_eq_sound`, `octets_eq_self`, `octets_eq_sound`,
-   `decode_within_agrees`,
-   `decode_within_refuses` and `decode_within_fits`.
+   `decode_within_agrees`, `decode_within_refuses`, `decode_within_fits`
+   and `octets_order_agrees`.
 2. **Derivation.** `Bool`, `Nat` and `List` are existing carriers. The
    private binary carrier, reader, writer and capped comparison are
    structural recursion; the proofs use `cong`, `sym`, `trans`, `J` and
@@ -2056,14 +2305,15 @@ the interpreter.
    `octet_eq` is a conjunction of eight `bool_eq` tests, and its laws use
    `and_cases`, `sym`, `J` and `absurd`.
    `octet_leq` is eight nested case splits, and its laws are case splits
-   on the bits.
+   on the bits. `octets_leq` is structural recursion on both lists, and the
+   laws of `octets_order` are those of the instance for lists, carried over
+   with `trans`, `sym` and `J`.
    The list-level laws are structural recursion on the left list over
    `list_eq`, using `cong`, `sym`, `J` and `absurd`.
-3. **Trusted-base delta.** Zero: all ten laws and the four of the
-   instance have checked proof bodies,
-   and the package adds no `Axiom`, postulate, primitive or foreign
-   operation. Inherited trust from the prelude and the providers
-   stays distinct from local trust.
+3. **Trusted-base delta.** Zero: all eleven laws and the four of each
+   order have checked proof bodies, and the package adds no `Axiom`,
+   postulate, primitive or foreign operation. Inherited trust from the
+   prelude and the providers stays distinct from local trust.
 4. **Validation.** The
    [varint seed](../../../../conformance/stdlib/protocol-encoding/seed-varint.md)
    states the four vectors, the two nullary outcomes and their refused
@@ -2086,5 +2336,8 @@ the interpreter.
    and their refused twins. The `cat_protocol_encoding_bounded_decode`
    CLI test runs the timed pair in the interpreter: the capped read of
    the ten-octet 2^63 length prints its refusal within the deadline, and
-   the uncapped decode-and-compare prints nothing by then. Neither test is
-   official conformance-runner execution or CI.
+   the uncapped decode-and-compare prints nothing by then. The
+   `cat_ordered_table_runs` CLI test runs a table with `octets_order`, and
+   compares pairs of keys by both orders, in the interpreter and as a
+   compiled program. None of these tests is official conformance-runner
+   execution or CI.

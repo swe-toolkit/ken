@@ -15,7 +15,8 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 
 /// The arguments of the program: `+key` stores itself under the key, `=key` adds a `=` to
 /// the value of the key or stores itself if there is none, `-key` deletes the key, `?key`
-/// asks for it, and `!` asks for the size, the depth and all values in order.
+/// asks for it, `<one,other` asks both orders of octet lists whether the first key is at most
+/// the second, and `!` asks for the size, the depth and all values in order.
 struct Script {
     arguments: Vec<Vec<u8>>,
     /// The table as it is after the arguments so far.
@@ -29,6 +30,12 @@ enum Answer {
 }
 
 impl Script {
+    fn compare(&mut self, one: &[u8], other: &[u8]) {
+        let answer: &[u8] = if one <= other { b"++" } else { b"--" };
+        self.answers.push(Answer::Line(answer.to_vec()));
+        self.arguments.push([b"<", one, b",", other].concat());
+    }
+
     fn ask(&mut self, what: u8, key: &[u8]) {
         let argument = [&[what], key].concat();
         match what {
@@ -155,6 +162,19 @@ fn script() -> Script {
         script.ask(what, pool[next(pool.len())]);
     }
     script.ask(b'!', b"");
+    // One empty, one the beginning of the other, both equal, and a first difference that has
+    // 127 on one side and 128 on the other, in front of octets that differ the other way.
+    let pairs: [(&[u8], &[u8]); 5] = [
+        (b"", b"a"),
+        (b"a", b"ab"),
+        (b"", b""),
+        (b"ab", b"ab"),
+        (b"a\x7f\xff", b"a\x80\x01"),
+    ];
+    for (one, other) in pairs {
+        script.compare(one, other);
+        script.compare(other, one);
+    }
     script
 }
 
@@ -169,11 +189,13 @@ fn arguments(script: &Script) -> impl Iterator<Item = &OsStr> {
         .map(|argument| OsStr::from_bytes(argument))
 }
 
-/// Durable invariant (spec 52 §3). MEASURED: 506 operations and the answers to them under
-/// `ken run`, held against `BTreeMap` with the keys as lists of octets. CLAIMED: a table does
-/// what a map does, lists its entries by the order of their octets, and stays as shallow as
-/// proved, for keys that arrive in order as well. THE GAP: one script; the laws are proved in
-/// the package for all.
+/// Durable invariant (spec 52 §3). MEASURED: some 500 operations and the answers to them under
+/// `ken run`, held against `BTreeMap` with the keys as lists of octets; and five pairs of keys,
+/// both ways round, that `octets_order` and the instance for lists compare as Rust does.
+/// CLAIMED: a table does what a map does, lists its entries by the order of their octets, and
+/// stays as shallow as proved, for keys that arrive in order as well; the two orders are the
+/// same when they run. THE GAP: one script; the laws of the table, and that the two orders
+/// agree, are proved in the packages for all.
 #[test]
 fn a_table_is_a_map_under_ken_run() {
     let script = script();

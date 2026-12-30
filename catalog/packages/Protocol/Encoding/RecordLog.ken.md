@@ -46,7 +46,8 @@ that stores the log.
 The package builds on the frame and CRC-32 packages and on Varint's octet
 type and its shared `octet_eq` comparison. It uses `list_eq` with
 `octet_eq` to compare checksums, `list_append` and `length` for octet
-lists, `add` for offsets, and the transport lemmas in its proofs.
+lists, `reverse_onto` for the list of payloads, `add` for offsets, and the
+transport lemmas in its proofs.
 
 ```ken
 import Core.Logic.Compare (list_eq)
@@ -55,7 +56,7 @@ import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Collections.Derived (list_append)
 
-import Data.Collections.List (length)
+import Data.Collections.List (length, reverse_onto)
 
 import Data.Numeric.Nat.Arithmetic (add)
 
@@ -119,31 +120,47 @@ payload octets. An empty payload is stored as `04 00 00 00 00`.
 
 ### Recovering the valid prefix
 
-`recover` reads the log from its first octet. `recover_from` reads one
-record per step and is given one step for every octet of the log. Every
-record occupies at least one octet, so the steps never run out before the
-octets do. When no record can be read, or no step is left, the result is
-`stopped`: no records at offset zero. Otherwise `accept` puts the payload in
-front of the records read after it and adds the frame's length to their
-offset, so `valid` counts every accepted record's length prefix, checksum
-and payload. The length is the second argument of `add`, which takes as many
-steps as that argument says: the sum costs the length of one record and not
-that of the log.
+`recover` reads the log from its first octet, in a loop. Each step of
+`recover_onto` reads one record, puts the payload in front of those read
+before it and adds the frame's length to the offset, so `valid` counts
+every accepted record's length prefix, checksum and payload. The loop is
+given one step for every octet of the log. Every record occupies at least
+one octet, so the steps never run out before the octets do. When no record
+can be read, or no step is left, `recovered_onto` puts the payloads into
+the order of the log. What follows them is `stopped`: no records and no
+octets.
+
+Nothing waits for the rest of the log, so a step leaves its payload behind
+and no more. The length is the second argument of `add`, which takes as
+many steps as that argument says: the sum costs the length of one record
+and not that of the log.
 
 ```ken
-pub fn recover (log : List Octet) : Recovery = recover_from (length Octet log) log
+pub fn recover (log : List Octet) : Recovery =
+  recover_onto (length Octet log) log (Nil (List Octet)) Zero
 
-const stopped : Recovery = Recovered (Nil (List Octet)) Zero
-
-fn recover_from (fuel : Nat) (input : List Octet) : Recovery =
+fn recover_onto
+      (fuel : Nat) (input : List Octet) (latest_first : List (List Octet)) (valid : Nat)
+    : Recovery =
   match fuel {
-    Zero ↦ stopped;
+    Zero ↦ recovered_onto latest_first valid stopped;
     Suc k ↦
       match read_record input {
-        Nothing ↦ stopped;
-        Record payload size rest ↦ accept size payload (recover_from k rest)
+        Nothing ↦ recovered_onto latest_first valid stopped;
+        Record payload size rest ↦
+          recover_onto k rest (Cons (List Octet) payload latest_first) (add valid size)
       }
   }
+
+fn recovered_onto
+      (latest_first : List (List Octet)) (valid : Nat) (later : Recovery)
+    : Recovery =
+  match later {
+    Recovered records more ↦
+      Recovered (reverse_onto (List Octet) latest_first records) (add more valid)
+  }
+
+const stopped : Recovery = Recovered (Nil (List Octet)) Zero
 ```
 
 `read_record` reads the record at the head of the input. Its answer is
@@ -204,11 +221,6 @@ fn check_record
     True ↦ Record payload size rest;
     False ↦ Nothing
   }
-
-fn accept (size : Nat) (payload : List Octet) (later : Recovery) : Recovery =
-  match later {
-    Recovered records valid ↦ Recovered (Cons (List Octet) payload records) (add valid size)
-  }
 ```
 
 ### The laws
@@ -266,6 +278,29 @@ pub theorem recover_torn_tail
 These private lemmas carry the two laws. A stored checksum always matches
 itself by Varint's `octets_eq_self`: `list_eq` with `octet_eq` is
 reflexive.
+
+`recover_from` and `accept` are there for the laws alone. They write the
+same recovery as a plain recursion, which an induction can follow: read a
+record, recover the rest of the log, then put the payload in front of what
+came back and add the frame's length to its offset. `recover` does not run
+them; the third group shows that it gives the same answer.
+
+```ken
+fn recover_from (fuel : Nat) (input : List Octet) : Recovery =
+  match fuel {
+    Zero ↦ stopped;
+    Suc k ↦
+      match read_record input {
+        Nothing ↦ stopped;
+        Record payload size rest ↦ accept size payload (recover_from k rest)
+      }
+  }
+
+fn accept (size : Nat) (payload : List Octet) (later : Recovery) : Recovery =
+  match later {
+    Recovered records valid ↦ Recovered (Cons (List Octet) payload records) (add valid size)
+  }
+```
 
 The first group reads one record. `split_checksum` shows that
 `read_body` splits a body `crc32_octets c ++ payload` into exactly those
@@ -482,10 +517,8 @@ theorem recover_records
 The second group supplies the steps. `recover` takes one step per octet,
 and `recover_records` needs the step count written as some spare amount
 plus one per record. `record_length` shows that an encoded record is at
-least one octet long, `log_fuel` writes the length of a log followed by
-any octets in that form, and `recover_prefix` puts the pieces together:
-recovery over a complete log followed by an incomplete frame returns the
-complete log's records and length.
+least one octet long, and `log_fuel` writes the length of a log followed by
+any octets in that form.
 
 ```ken
 theorem checksum_length
@@ -630,6 +663,114 @@ theorem log_fuel
               (cong Nat Nat size (Suc m) (λx. add x (add s n)) (record_length r)))
             (fuel_step m s n))
   }
+```
+
+The third group ties the loop to `recover_from`. `recover_onto_agrees`
+says it for a loop that has already read some records: it answers those
+records and, after them, what `recover_from` finds in the rest.
+`go_onto` is what the loop does with the answer of `read_record`, and
+`accept_onto` is the step: it makes no difference whether a payload joins
+the records before it or the ones after it. At the start there is nothing
+before, which gives `recover_agrees`. `recover_prefix` then puts the
+pieces together: recovery over a complete log followed by an incomplete
+frame returns the complete log's records and length.
+
+```ken
+fn go_onto (k : Nat) (read : Read) (latest_first : List (List Octet)) (valid : Nat) : Recovery =
+  match read {
+    Nothing ↦ recovered_onto latest_first valid stopped;
+    Record payload size rest ↦
+      recover_onto k rest (Cons (List Octet) payload latest_first) (add valid size)
+  }
+
+theorem accept_onto
+      (size : Nat)
+      (payload : List Octet)
+      (latest_first : List (List Octet))
+      (valid : Nat)
+      (later : Recovery)
+    : Equal Recovery
+        (recovered_onto (Cons (List Octet) payload latest_first) (add valid size) later)
+        (recovered_onto latest_first valid (accept size payload later)) =
+  match later {
+    Recovered records more ↦
+      cong
+        Nat
+        Recovery
+        (add more (add valid size))
+        (add (add more size) valid)
+        (Recovered (reverse_onto (List Octet) latest_first (Cons (List Octet) payload records)))
+        (trans
+          Nat
+          (add more (add valid size))
+          (add more (add size valid))
+          (add (add more size) valid)
+          (cong Nat Nat (add valid size) (add size valid) (add more) (add::comm valid size))
+          (add::assoc more size valid))
+  }
+
+theorem go_onto_agrees
+      (k : Nat)
+      (rest_agrees : (input : List Octet)
+        → (latest_first : List (List Octet))
+        → (valid : Nat)
+        → Equal
+        Recovery
+        (recover_onto k input latest_first valid)
+        (recovered_onto latest_first valid (recover_from k input)))
+      (latest_first : List (List Octet))
+      (valid : Nat)
+      (read : Read)
+    : Equal Recovery
+        (go_onto k read latest_first valid)
+        (recovered_onto latest_first valid (go_on k read)) =
+  match read {
+    Nothing ↦ Refl;
+    Record payload size rest ↦
+      trans
+        Recovery
+        (recover_onto k rest (Cons (List Octet) payload latest_first) (add valid size))
+        (recovered_onto
+          (Cons (List Octet) payload latest_first)
+          (add valid size)
+          (recover_from k rest))
+        (recovered_onto latest_first valid (accept size payload (recover_from k rest)))
+        (rest_agrees rest (Cons (List Octet) payload latest_first) (add valid size))
+        (accept_onto size payload latest_first valid (recover_from k rest))
+  }
+
+theorem recover_onto_agrees
+      (fuel : Nat)
+    : (input : List Octet)
+      → (latest_first : List (List Octet))
+      → (valid : Nat)
+      → Equal Recovery
+        (recover_onto fuel input latest_first valid)
+        (recovered_onto latest_first valid (recover_from fuel input)) =
+  match fuel {
+    Zero ↦ λinput latest_first valid. Refl;
+    Suc k ↦
+      λinput latest_first valid.
+        go_onto_agrees k (recover_onto_agrees k) latest_first valid (read_record input)
+  }
+
+theorem nothing_before
+      (later : Recovery)
+    : Equal Recovery (recovered_onto (Nil (List Octet)) Zero later) later =
+  match later {
+    Recovered records valid ↦ Refl
+  }
+
+theorem recover_agrees
+      (log : List Octet)
+    : Equal Recovery (recover log) (recover_from (length Octet log) log) =
+  trans
+    Recovery
+    (recover log)
+    (recovered_onto (Nil (List Octet)) Zero (recover_from (length Octet log) log))
+    (recover_from (length Octet log) log)
+    (recover_onto_agrees (length Octet log) log (Nil (List Octet)) Zero)
+    (nothing_before (recover_from (length Octet log) log))
 
 theorem recover_prefix
       (records : List (List Octet)) (t : List Octet)
@@ -647,13 +788,19 @@ theorem recover_prefix
         (recover log)
         (recover_from fuel log)
         (Recovered records (length Octet (encode_log records)))
-        (cong
-          Nat
+        (trans
           Recovery
-          (length Octet log)
-          fuel
-          (λn. recover_from n log)
-          (log_fuel t records))
+          (recover log)
+          (recover_from (length Octet log) log)
+          (recover_from fuel log)
+          (recover_agrees log)
+          (cong
+            Nat
+            Recovery
+            (length Octet log)
+            fuel
+            (λn. recover_from n log)
+            (log_fuel t records)))
         (recover_records (log_spare records t) t incomplete records)
 ```
 
@@ -738,8 +885,16 @@ frame's body and the remainder, `split_checksum` splits the body, and
 the comparison's result to `True` with `J`, using Varint's
 `octets_eq_self`, which holds for any octet list.
 
-`recover_prefix` meets `recover`'s step count, one per octet, with the
-form `recover_records` needs. `log_fuel` proves by induction that the
+`recover_onto_agrees` is proved by induction on the step count, for all
+records read before and every offset. When a record is read, the induction
+hypothesis speaks about the loop that counts this payload among the records
+read before, and `accept_onto` moves it to the ones after. The payloads
+agree by computation, because `reverse_onto` hands them over one at a time,
+and the two sums by `add::comm` and `add::assoc`.
+
+`recover_prefix` replaces `recover` by `recover_from` with
+`recover_agrees`, and meets the step count, one per octet, with the form
+`recover_records` needs. `log_fuel` proves by induction that the
 length of an encoded log followed by `t` is `log_spare` plus the number
 of records. Each step uses `record_length`, which shows that an encoded
 record's length is a successor: its body holds four checksum octets
@@ -773,11 +928,16 @@ an accepted record that frame is exactly `encode_record` of its payload,
 so `valid` matches the offsets in the laws; computing it from the frame
 avoids a second CRC-32 of each payload.
 
-`recover_from` takes one step per octet of the log. That count is
+`recover` takes one step per octet of the log. That count is
 generous, because every record is at least five octets long, but it is
 the bound that needs no reasoning about the format to see that recovery
 always ends. The fuel lemmas in [Proof steps](#proof-steps) are the cost
 of that choice.
+
+`recover` could be the recursion that the laws speak about. Each of its
+steps would then wait for the recovery of everything after it, and keep the
+rest of the log until that is done. The memory for a log would grow with
+all those rests; the loop needs that of the payloads.
 
 Reading one record and going on to the next are separate functions, joined
 by the plain value `Read`. The reader could instead take a function for the
@@ -810,11 +970,11 @@ definition.
 - **Collections providers** —
   [Derived collections](../../Data/Collections/Derived.ken.md)
   and [List length](../../Data/Collections/List.ken.md)
-  — `list_append` with its `assoc`, `length` and `right_unit` laws, and
-  `length`.
+  — `list_append` with its `assoc`, `length` and `right_unit` laws,
+  `length`, and `reverse_onto`.
 - **Arithmetic provider** —
   [Nat arithmetic](../../Data/Numeric/Nat/Arithmetic.ken.md)
-  — `add` with its `assoc` and `suc_l` laws.
+  — `add` with its `assoc`, `comm` and `suc_l` laws.
 - **Transport provider** —
   [Transport](../../Core/Logic/Transport.ken.md)
   — `cong`, `sym` and `trans`.

@@ -11,6 +11,16 @@ The log is created if absent. Reuse the log path on restart; do not share
 one log between concurrently running services. Choose a fresh socket path,
 or remove the old socket pathname after the previous process has stopped.
 
+The service also builds as a native program, which takes the same arguments.
+The build takes some minutes; the profile beside the source states how much
+storage the program may use:
+
+```sh
+mkdir kv_native
+ken native-build examples/kv_service/kv_service.ken kv_native examples/kv_service/native_profile.json
+kv_native/ken-starter "$PWD/kv.sock" kv.log
+```
+
 Wait for `serving`, then connect a Unix-stream client. A key is the nonempty
 path after `/kv/`, compared as raw bytes (no percent decoding). Query and
 fragment suffixes are not accepted. For example, `/kv/a` names key `a`.
@@ -90,11 +100,23 @@ it does not cover external log changes or loss of the log file itself.
 
 ## The table
 
-The service keeps its entries in a `Data.Collections.OrderedTable`, with the
-keys in the order of their octets. A look-up or a write compares the key with
-one key for each level of the table, and the number of levels grows with the
-logarithm of the number of keys, also when the keys arrive in order.
+The service keeps its entries in a `Data.Collections.OrderedTable`. A look-up or
+a write compares the key with one key for each level of the table, and the
+number of levels grows with the logarithm of the number of keys, also when the
+keys arrive in order.
+
+The table holds each key turned round, so its keys stand in the order of their
+octets read from the last to the first. Keys often begin alike, as `item-000123`
+and `item-000124` do, and a comparison ends at the first octet that differs.
+Nothing lists the keys; a client that wants them in order sorts them. Two laws
+in the source say that this changes no answer: `written_is_found`, that a write
+is found under its key, one version later; and `others_are_kept`, that it leaves
+every other key as it was.
 
 The service keeps the recovered log in memory during startup, and it replays
 the whole log. Both are deliberate limits: the time of a start grows with the
-length of the log, not only with the number of keys.
+length of the log, not only with the number of keys. A native start with the
+profile above, from 16,000 records of 18 octets, took 3.1 s of processor time
+and 435 MiB on a busy machine; one from 64,000 such records took 1.6 GiB. A
+native program that needs more storage than its profile states ends with exit 1
+and without a message.

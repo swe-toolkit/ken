@@ -25,7 +25,7 @@ const OCTET_LAWS: [&str; 2] = ["octet_eq_self", "octet_eq_sound"];
 /// `Core.Logic.Compare.list_eq` and `octet_eq`.
 const LIST_LAWS: [&str; 2] = ["octets_eq_self", "octets_eq_sound"];
 /// The client-visible surface, exactly (spec 73 §§1.1, 1.3 and 1.5).
-const PUBLIC: [&str; 27] = [
+const PUBLIC: [&str; 29] = [
     "Octet",
     "MkOctet",
     "VarintResult",
@@ -53,6 +53,8 @@ const PUBLIC: [&str; 27] = [
     "decode_within_agrees",
     "decode_within_refuses",
     "decode_within_fits",
+    "octets_order",
+    "octets_order_agrees",
 ];
 
 /// The order of octets, `instance Ord Octet`. Its global is named by the class
@@ -606,12 +608,19 @@ fn laws_are_owned_checked_and_trust_neutral() {
             after.len()
         );
 
-        for name in ["encode", "decode", "decode_within", "octet_eq"]
-            .into_iter()
-            .chain(LAWS)
-            .chain(OCTET_LAWS)
-            .chain(LIST_LAWS)
-            .chain(CAPPED_LAWS)
+        for name in [
+            "encode",
+            "decode",
+            "decode_within",
+            "octet_eq",
+            "octets_order",
+            "octets_order_agrees",
+        ]
+        .into_iter()
+        .chain(LAWS)
+        .chain(OCTET_LAWS)
+        .chain(LIST_LAWS)
+        .chain(CAPPED_LAWS)
         {
             body(&env, owned_id(&env, &owned, &format!("{VARINT}.{name}")));
         }
@@ -635,6 +644,9 @@ fn laws_are_owned_checked_and_trust_neutral() {
             ("octets_eq_self", "octet_eq_self"),
             ("octets_eq_sound", "octet_eq_sound"),
             ("octets_eq_sound", "cons_eq"),
+            ("octets_order", "octets_leq"),
+            ("octets_order", "octets_leq_agrees"),
+            ("octets_order_agrees", "octets_leq_agrees"),
         ] {
             assert!(
                 cites(
