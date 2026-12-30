@@ -29,7 +29,7 @@ const IN_ORDER: bool = false;
 const FIXTURES: [&str; 1] = [include_str!("fixtures/coreutils_chgrp/gnu.txt")];
 
 /// The groups of the fixture, each with its test.
-const GROUPS: [(&str, &str); 6] = [
+const GROUPS: [(&str, &str); 7] = [
     (
         "the_commands_of_the_frame_match_gnu",
         "commands of the frame",
@@ -42,6 +42,7 @@ const GROUPS: [(&str, &str); 6] = [
     ("closed_folders_match_gnu", "closed folders"),
     ("links_and_loops_match_gnu", "links and loops"),
     ("owners_of_links_match_gnu", "owners of links"),
+    ("answers_to_root_match_gnu", "as root"),
 ];
 
 fn check(test: &str) {
@@ -88,6 +89,13 @@ fn links_and_loops_match_gnu() {
 #[test]
 fn owners_of_links_match_gnu() {
     check("owners_of_links_match_gnu");
+}
+
+/// AC-3 of APP-COREUTILS-RUN-AS-ROOT. Promise class: normative compatibility vector. Root gives a
+/// file to any group, and hears of a change that the system refuses.
+#[test]
+fn answers_to_root_match_gnu() {
+    check("answers_to_root_match_gnu");
 }
 
 /// Promise class: durable invariant. A group without a test would never run.

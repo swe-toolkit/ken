@@ -56,7 +56,7 @@ whole text.
 directory.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

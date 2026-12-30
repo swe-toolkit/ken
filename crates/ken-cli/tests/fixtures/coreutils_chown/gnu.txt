@@ -1185,3 +1185,52 @@ given link r . 60.000000000
 ! chown: use --no-preserve-root to override this failsafe
 call f 1000 -
 exit 1
+== as root
+$ ann f
+given as root
+call f 1001 -
+$ ann:npm f g
+given as root
+call f 1001 999
+call g 1001 999
+$ 4321:8765 other
+given as root
+call hard 4321 8765
+$ -v root:root f
+given as root
+> changed ownership of 'f' from node:node to root:root
+call f 0 0
+$ ann: s
+given as root
+now file s x 755 60.000000000 60.000000000
+call s 1001 996
+$ -h a.b:996 l
+given as root
+call l 1002 996
+$ -Rv ann:python d
+given as root
+> changed ownership of 'd/ld' from node:node to ann:python
+> changed ownership of 'd/a' from node:node to ann:python
+> changed ownership of 'd/lo' from node:node to ann:python
+> changed ownership of 'd/sub/b' from node:node to ann:python
+> changed ownership of 'd/sub' from node:node to ann:python
+> changed ownership of 'd' from node:node to ann:python
+call d/ld 1001 996
+call d/a 1001 996
+call d/lo 1001 996
+call d/sub/b 1001 996
+call d/sub 1001 996
+call d 1001 996
+$ --from=1000:996 root f other
+given as root
+call hard 0 -
+$ ann f
+given owner f 1001 996
+given as root
+call f 1001 -
+$ ann f
+given as root
+given fails 1
+! chown: changing ownership of 'f': Operation not permitted
+refused f 1001 - 1
+exit 1

@@ -50,7 +50,7 @@ for a single FILE. With more of them it is ignored, and a message says that.
 This is no error.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

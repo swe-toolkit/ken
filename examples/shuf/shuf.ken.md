@@ -45,14 +45,15 @@ that is proved here for any numbers.
 
 The program declares `program capabilities FS AFull FollowWithinScope`: it reads
 FILE and creates or empties the file of `-o`, both under the working directory,
-also through a symbolic link that stays there. If `POSIXLY_CORRECT` is in the
-environment, even empty, the first operand ends the options.
+also through a symbolic link that stays there. `RootExecution Allow` lets root
+run it. If `POSIXLY_CORRECT` is in the environment, even empty, the first
+operand ends the options.
 
 FILE is read before the output is opened, so `shuf f -o f` works. With `-n 0`
 nothing is read, not even opened, but the output is.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.Dedup (dedup)
 

@@ -31,11 +31,11 @@ stays one line.
 
 The program declares `program capabilities FS APartial FollowWithinScope`: it
 opens files for reading under the working directory and nothing else. It follows
-a symbolic link that stays there. `main` collects the operands, then digests
-them in order.
+a symbolic link that stays there. `RootExecution Allow` lets root run it. `main`
+collects the operands, then digests them in order.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

@@ -60,7 +60,7 @@ DIR of `-t` is looked at first. GNU does that while it reads the options, so a
 missing DIR is reported before a wrong option that comes after it.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

@@ -46,12 +46,13 @@ The program writes files under the working directory and runs commands, so it
 declares `program capabilities FS AFull FollowWithinScope, Process`. It reads
 and writes through a symbolic link that stays there. A command that it runs is
 outside Ken's capability confinement; the declaration acknowledges that.
+`RootExecution Allow` lets root run it.
 
 `main` reads all the options, then opens the input, and only then makes the
 first piece.
 
 ```ken
-program capabilities FS AFull FollowWithinScope, Process
+program capabilities FS AFull FollowWithinScope, Process, RootExecution Allow
 
 import Capability.Console.Text (write)
 

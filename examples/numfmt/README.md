@@ -41,8 +41,8 @@ After `--` every argument is an operand, so `-- -5` names `-5` as an invalid
 number, while a bare `-5` is an option.
 
 The entrypoint declares `program capabilities FS APartial`, as the other
-example tools do, but reads no file. It uses the interpreter and makes no
-native parity claim.
+example tools do, but reads no file. `RootExecution Allow` lets root run
+it. It uses the interpreter and makes no native parity claim.
 
 **Divergences from GNU numfmt.** Measured against coreutils 9.7 under
 `LC_ALL=C`:

@@ -50,7 +50,7 @@ resolved next, by the same rules as a FILE, and a failure there ends the run. Ea
 FILE then gets its line or its message, and the run goes on with the next one.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

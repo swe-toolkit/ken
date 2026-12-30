@@ -57,7 +57,7 @@ give the time "now": that is left to the host, as
 [Which time to set](#which-time-to-set) explains.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

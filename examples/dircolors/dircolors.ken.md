@@ -38,11 +38,11 @@ shells, and all others are not. The last option for a shell wins.
 ## The program
 
 The program declares `program capabilities FS APartial FollowWithinScope`: it
-reads one file under the working directory. `main` reads the options and then
-decides on one job.
+reads one file under the working directory. `RootExecution Allow` lets root
+run it. `main` reads the options and then decides on one job.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Terminals (coloured_terminals)
 

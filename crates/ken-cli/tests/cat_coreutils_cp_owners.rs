@@ -27,7 +27,7 @@ const IN_ORDER: bool = false;
 const FIXTURES: [&str; 1] = [include_str!("fixtures/coreutils_cp/owners.txt")];
 
 /// The groups of the fixture, each with its test.
-const GROUPS: [(&str, &str); 4] = [
+const GROUPS: [(&str, &str); 5] = [
     (
         "the_commands_of_the_frame_match_gnu",
         "commands of the frame",
@@ -35,6 +35,7 @@ const GROUPS: [(&str, &str); 4] = [
     ("files_match_gnu", "files"),
     ("folders_and_links_match_gnu", "folders and links"),
     ("refusals_and_errors_match_gnu", "refusals and errors"),
+    ("answers_to_root_match_gnu", "as root"),
 ];
 
 fn check(test: &str) {
@@ -70,6 +71,14 @@ fn folders_and_links_match_gnu() {
 #[test]
 fn refusals_and_errors_match_gnu() {
     check("refusals_and_errors_match_gnu");
+}
+
+/// AC-4 of APP-COREUTILS-RUN-AS-ROOT. Promise class: normative compatibility vector. Root hears
+/// of an owner that the system refuses, where a user hears nothing, and is never asked about a
+/// file that cannot be written.
+#[test]
+fn answers_to_root_match_gnu() {
+    check("answers_to_root_match_gnu");
 }
 
 /// Promise class: durable invariant. A group without a test would never run.

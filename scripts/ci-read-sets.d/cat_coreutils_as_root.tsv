@@ -1,0 +1,3 @@
+crates/ken-cli/tests/cat_coreutils_as_root.rs	catalog/packages/	ken-cli::cat_coreutils_as_root
+crates/ken-cli/tests/cat_coreutils_as_root.rs	examples/	ken-cli::cat_coreutils_as_root
+crates/ken-cli/tests/cat_coreutils_as_root.rs	membership:examples	ken-cli::cat_coreutils_as_root

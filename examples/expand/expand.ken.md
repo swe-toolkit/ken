@@ -28,11 +28,11 @@ and writes the result.
 
 The program declares `program capabilities FS APartial FollowWithinScope`: it
 opens FILE for reading under the working directory and cannot write files. It
-follows a symbolic link that stays there. `main` reads the options, then expands
-the file.
+follows a symbolic link that stays there. `RootExecution Allow` lets root run
+it. `main` reads the options, then expands the file.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

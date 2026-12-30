@@ -44,11 +44,12 @@ unfinished last line carry over from each operand to the next.
 
 The program declares `program capabilities FS APartial FollowWithinScope`: it
 can read files under the working directory and cannot write them. It follows a
-symbolic link that stays there. `main` reads the arguments, then prints a text
-of its own, refuses the arguments, or writes the operands.
+symbolic link that stays there. `RootExecution Allow` lets root run it. `main`
+reads the arguments, then prints a text of its own, refuses the arguments, or
+writes the operands.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

@@ -32,15 +32,16 @@ error. `-v` prints a line on stdout for each directory made.
 
 The program declares `program capabilities FS AFull`, since making a
 directory is a write, and calls the prelude's `create_directory` through
-its checked wrapper in `Capability.Filesystem.Authority`. Paths are split
-by `Capability.Filesystem.Path.Posix`. The tool runs in the interpreter
-and makes no native parity claim.
+its checked wrapper in `Capability.Filesystem.Authority`. `RootExecution
+Allow` lets root run it. Paths are split by
+`Capability.Filesystem.Path.Posix`. The tool runs in the interpreter and
+makes no native parity claim.
 
 `main` reads the options and then makes the operands in order. A refused
 option or a missing operand ends the run before any directory is made.
 
 ```ken
-program capabilities FS AFull
+program capabilities FS AFull, RootExecution Allow
 
 import Capability.Console.Text (write)
 

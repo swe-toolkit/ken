@@ -488,3 +488,46 @@ made dir nd 755 now now
 made dir nd/x 755 now now
 call nd/x - 996
 call od - 996
+== as root
+$ f c
+given as root
+made file c x 755 now now
+$ -m 4750 -o ann -g python f c
+given as root
+made file c x 4750 now now
+call c 1001 996
+$ -d -m 6750 -o ann -g python nd
+given as root
+made dir nd 6750 now now
+call nd 1001 996
+$ -o ann f c
+given as root
+given fails 1
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c 1001 - 1
+exit 1
+$ -p -o ann f c
+given as root
+given fails 1
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 60.000000000 60.000000000
+refused c 1001 - 1
+exit 1
+$ -d -o ann nd
+given as root
+given fails 1
+! install: cannot change owner and permissions of 'nd': Operation not permitted
+made dir nd 700 now now
+refused nd 1001 - 1
+exit 1
+$ -Cv f c
+given file c x 755 60.000000000 60.000000000
+given owner c 0 0
+given as root
+$ -Cv f c
+given file c x 755 60.000000000 60.000000000
+given as root
+> removed 'c'
+> 'f' -> 'c'
+made file c x 755 now now

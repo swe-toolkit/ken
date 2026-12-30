@@ -48,12 +48,13 @@ ken run examples/uniq/uniq.ken.md -- [OPTION]... [INPUT [OUTPUT]]
 
 The program declares `program capabilities FS AFull FollowWithinScope`: it reads
 INPUT and creates or empties OUTPUT, both under the working directory, also
-through a symbolic link that stays there. Two names in the environment matter.
-If `POSIXLY_CORRECT` is there, even empty, the first operand ends the options.
-If `_POSIX2_VERSION` is a number from 200112 to 200808, `+N` is a file name.
+through a symbolic link that stays there. `RootExecution Allow` lets root run
+it. Two names in the environment matter. If `POSIXLY_CORRECT` is there, even
+empty, the first operand ends the options. If `_POSIX2_VERSION` is a number from
+200112 to 200808, `+N` is a file name.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

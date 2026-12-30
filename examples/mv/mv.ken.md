@@ -44,12 +44,12 @@ replacement is what was asked for.
 ## The entry point
 
 The program declares `program capabilities FS AFull`, since a rename is a write.
-Its two filesystem operations are `file_metadata` and `rename_file`. The
-environment matters for one name only: if `POSIXLY_CORRECT` is there, even
-empty, the first operand ends the options.
+`RootExecution Allow` lets root run it. Its two filesystem operations are
+`file_metadata` and `rename_file`. The environment matters for one name only: if
+`POSIXLY_CORRECT` is there, even empty, the first operand ends the options.
 
 ```ken
-program capabilities FS AFull
+program capabilities FS AFull, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -1268,7 +1268,7 @@ Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row:
   `--suffix` and `--update` are refused by name, before anything moves.
 - **No question.** Without `-f`, GNU asks before it replaces a file that it cannot
   write when standard input is a terminal. This tool never asks. It replaces the
-  file, as GNU does when standard input is not a terminal.
+  file, as GNU does when standard input is not a terminal, and for root.
 - **A pipe whose reader has gone.** Both make every move. GNU is then ended by
   SIGPIPE, without a word. `ken` ignores that signal, so the tool reports
   `write error: Broken pipe` and exits 1, as GNU does where SIGPIPE is ignored.

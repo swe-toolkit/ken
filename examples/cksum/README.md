@@ -39,8 +39,8 @@ from `Protocol.Encoding.Varint`.
 repeated. The entrypoint declares `program capabilities FS APartial
 FollowWithinScope`, so it can read with the supplied capability but cannot write
 files, and it follows a symbolic link that stays under the working directory. A
-link that leaves it is refused. It uses the interpreter and makes no native
-parity claim.
+link that leaves it is refused. `RootExecution Allow` lets root run it. It uses
+the interpreter and makes no native parity claim.
 
 It differs from GNU `cksum` in these ways:
 

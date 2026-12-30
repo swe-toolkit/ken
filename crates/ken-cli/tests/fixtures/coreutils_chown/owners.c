@@ -13,8 +13,9 @@
                     owner DEVICE INODE USER GROUP   who has this file. Without such a line it
                                                     is a new one, and belongs to who asks
                     as USER                         who asks, not 1000. 0 is the user 1000 with
-                                                    the right to change any file, since Ken
-                                                    does not run these tools as root
+                                                    the right to change any file, as a process
+                                                    with `CAP_CHOWN` has it
+                    as root                         root asks
                     fails ERRNO                     what every change gives
                     root                            `/` is the working directory
                     broken                          no account can be looked up
@@ -268,6 +269,7 @@ static void read_stated(const char *name) {
     struct owner one;
     if (sscanf(line, "owner %llu %llu %u %u", &one.device, &one.inode, &one.user, &one.group) == 4)
       *owner_of(one.device, one.inode) = one;
+    else if (!strcmp(line, "as root\n")) asker = asker_group = 0, may_do_all = 1;
     else if (sscanf(line, "as %u", &asker) == 1) {
       may_do_all = !asker;
       if (may_do_all) asker = 1000;

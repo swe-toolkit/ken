@@ -2497,3 +2497,40 @@ given owner l 1000 996
 > group of 'top/sub' retained as node
 > group of 'top' retained as node
 > group of 'l' retained as node
+== as root
+$ npm f
+given as root
+call f - 999
+$ 8765 other
+given as root
+call hard - 8765
+$ -v root f other
+given as root
+> changed group of 'f' from node to root
+> changed group of 'other' from python to root
+call f - 0
+call hard - 0
+$ -h b.c l
+given as root
+call l - 995
+$ -Rc npm d
+given owner d/a 1001 996
+given as root
+> changed group of 'd/ld' from node to npm
+> changed group of 'd/a' from python to npm
+> changed group of 'd/lo' from node to npm
+> changed group of 'd/sub/b' from node to npm
+> changed group of 'd/sub' from node to npm
+> changed group of 'd' from node to npm
+call d/ld - 999
+call d/a - 999
+call d/lo - 999
+call d/sub/b - 999
+call d/sub - 999
+call d - 999
+$ npm f
+given as root
+given fails 1
+! chgrp: changing group of 'f': Operation not permitted
+refused f - 999 1
+exit 1
