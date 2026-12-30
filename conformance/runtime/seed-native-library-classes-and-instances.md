@@ -2,9 +2,10 @@
 
 Format: `../README.md`.
 Spec: Chapter 49 §§2.2, 2.3, 4.1, 6, and 7.2 at exact Spec tip
-`7d270be4e4bf0b9cd84631377d6381181a37fa6e`; Chapter 33 §5.3.
-Architect rulings: `evt_79p35a9mm2x6c` and `evt_1bfc07wey9bva`.
-Spec-author handoff: `evt_ajxrvy3dktd9`.
+`9f32a6b628cfffc5f7f4570be2166960ec021077`; Chapter 33 §5.3.
+Architect rulings: `evt_79p35a9mm2x6c`, `evt_1bfc07wey9bva`, and
+`evt_4ek9yjhjecebv`.
+Spec-author handoffs: `evt_ajxrvy3dktd9` and `evt_6s3j05xbnjnza`.
 
 These are authored acceptance expectations, not execution evidence. The
 live companion version is 7; version refusal is in
@@ -236,15 +237,12 @@ landing is claimed.
 - given: Two libraries supply distinct structure instances for the same
   catalog class and head from two distinct file-module origins, with
   matching `module` entries. Supply both libraries in request order; these
-  are not library-owned automatic instances. In a separate control, keep
-  the first library and make a valid non-orphan program source declaration
-  the second instance. Also use a property class whose first instance is
-  already installed when a distinct instance with the same key arrives.
+  are not library-owned automatic instances. Also use a property class whose
+  first instance is already installed when a distinct instance with the same
+  key arrives.
 - expect: The second structure instance is refused at step 4, naming the
-  class, head, and both origins. When the program's source is the second
-  declaration, `E0048` explains the origin of the first instance. For the
-  property class, keep the already selected instance rather than refusing
-  or replacing it.
+  class, head, and both origins. For the property class, keep the already
+  selected instance rather than refusing or replacing it.
 - controls: Two declarations that reuse the same checked identity are not
   a second instance. For the property-class control, distinguishable
   observations identify the already selected instance.
@@ -485,9 +483,9 @@ unrelated admission or source check to fail.
 ## Provenance and evidence boundary
 
 The seed is grounded in Chapter 49 at exact Spec tip
-`7d270be4e4bf0b9cd84631377d6381181a37fa6e`, Architect rulings
-`evt_79p35a9mm2x6c` and `evt_1bfc07wey9bva`, and the first-party
-Spec-author and Spec-leader handoffs cited above. The conformance cases
-are authored expectations; no tests, builds, reference implementations,
-CI, or landing are claimed. No external references or `local/refs` were
-consulted.
+`9f32a6b628cfffc5f7f4570be2166960ec021077`, Architect rulings
+`evt_79p35a9mm2x6c`, `evt_1bfc07wey9bva`, and `evt_4ek9yjhjecebv`, and the
+first-party Spec-author and Spec-leader handoffs cited above. The conformance
+cases are authored expectations; no tests, builds, reference
+implementations, CI, or landing are claimed. No external references or
+`local/refs` were consulted.

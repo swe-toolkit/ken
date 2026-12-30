@@ -2,8 +2,8 @@
 
 Format: `../README.md`.
 Spec: Chapter 49 §§2.2, 2.3, 3.2, 6, and 7.4 at exact Spec tip
-`7d270be4e4bf0b9cd84631377d6381181a37fa6e`.
-Ruling: `evt_wmw3fcef35q8`.
+`9f32a6b628cfffc5f7f4570be2166960ec021077`.
+Rulings: `evt_wmw3fcef35q8` and Architect `evt_4ek9yjhjecebv`.
 
 These are authored expectations, not execution results. The fixtures compare
 accepted library calls with the corresponding single-graph source build.
@@ -183,16 +183,89 @@ Only Ken's first-party spec and catalog are used.
 - given: start from an accepted v7 fixture whose first-table and
   second-table exports each have declared types reaching file-module
   declarations; the second-table type also reaches a private declaration.
+  M loads each true declaring module, including `Data.Sums.Validation`.
   Keep one module entry per saved symbol even when both roots reach it.
   Make independent variants that omit the private declaration's module
   entry, add an entry for an unrelated declaration, shorten the path to
   `Data.Sums` when the declaring file module is `Data.Sums.Validation`, or
-  change it to a well-formed dotted path that is not a proper prefix of
-  its saved symbol. Recompute each hash and pin.
-- expect: the baseline is accepted. Each variant is refused at step 4
-  before linking as an invalid declaration table.
+  change a file-module data type or definition's path to a well-formed
+  dotted path that is not a proper prefix of its saved symbol. Recompute
+  each hash and pin.
+- expect: the baseline is accepted. An omitted or unrelated entry is
+  refused as an invalid population. The shortened prefix path is refused
+  at step 4 with both module origins named; the non-prefix data-type or
+  definition path is refused by the prefix rule.
 - why: every reached non-prelude declaration needs its exact declaring
-  file-module path; unrelated declarations and paths are not admitted.
+  file-module path. Only instances and proposition-typed declarations are
+  exempt from the prefix rule; unrelated declarations and other paths are
+  not admitted.
+
+### runtime/native-library/module-entry-instance-origin-is-not-symbol-prefix
+
+- spec: §49 §§2.3, 6, 7.4.
+- promise class: durable invariant.
+- given: In a valid v7 companion, `Algorithm.Searching.OrderedSearch`
+  declares `ListMembership` and its `Membership (ListMembership a)`
+  instance. The instance's saved symbol is under the class identity in
+  `Core.Classes.Membership`, while
+  its `module` entry names `Algorithm.Searching.OrderedSearch`. L exports
+  a function that calls the `Membership` method for `ListMembership Bool`,
+  resolving to this instance. M loads the file module, constructs a
+  `ListMembership Bool` value containing `[False, True]`, and asks
+  membership of `True` through L. Keep all other v7 entries valid and
+  complete, with matching hashes and pins.
+- expect: the library is admitted and the result is `True`, matching the
+  source build.
+- why: an instance entry may name the file module that declares the
+  instance even when that path is not a prefix of its class-derived symbol.
+
+### runtime/native-library/module-entry-proof-origin-is-not-symbol-prefix
+
+- spec: §49 §§2.3, 6, 7.4.
+- promise class: durable invariant.
+- given: In a valid v7 companion, L imports `Data.Collections.Derived`
+  and exports a public theorem whose proof uses attached proof
+  `list_append::assoc`. The proof's saved
+  symbol is under `Data.Collections.List.list_append`, but its declaration
+  and `module` entry path are `Data.Collections.Derived`. M loads that file
+  module and uses L's theorem in a proposition. Keep all other v7 entries
+  valid and complete, with matching hashes and pins.
+- expect: the library is admitted and the theorem is accepted, matching the
+  source build.
+- why: an attached proof has a proposition type and is named after its
+  subject; its declaring module path need not prefix the saved symbol.
+
+### runtime/native-library/module-entry-wrong-path-names-both-origins
+
+- spec: §49 §6; §49 §7.4.
+- promise class: durable invariant.
+- given: start from the accepted instance and attached-proof fixtures
+  above, and the `Kind` data-type fixture with `Kind` declared in
+  `Some.Kind`. In separate variants, change only the `module` entry path
+  for the instance to `Other.OrderedSearch`, the proof to `Other.Derived`,
+  or `Kind` to the prefix path `Some`. In each program, load the declaration
+  from its actual module and repin the changed companion.
+- expect: each variant is refused at step 4. The diagnostic names both
+  the module claimed by the library and the actual module already loaded
+  by the program.
+- why: the prefix exception does not authorize a declaration already
+  present under a different module identity.
+
+### runtime/native-library/module-entry-other-kind-data-type-stays-refused
+
+- spec: §49 §§2.3, 6, 7.4.
+- promise class: durable invariant.
+- given: L's saved closure reaches data type `Kind` from file module
+  `Some.Kind`; M loads `Some.Kind`. In a fresh v7 companion, change only
+  `Kind`'s `module` entry path to the well-formed path `Other.Kind`, then
+  recompute the hash and request pin.
+- expect: the variant is refused at step 4 because `Kind` is a data type
+  and `Other.Kind` is not its declaring module. The error says
+  `Kind: it is no declaration of the module Other.Kind`; the exception
+  does not apply.
+- controls: the unchanged `Some.Kind` path is accepted.
+- why: a data type remains subject to the proper-prefix rule, and a
+  wrong-path rejection must not be explained by broadening the exception.
 
 ### runtime/native-library/all-library-pins-before-module-reach
 
@@ -336,10 +409,22 @@ Only Ken's first-party spec and catalog are used.
 - why: the constructor identity preimage changes from package identity to
   module identity, so the runtime-support ABI advances to 2.
 
-Checks: 2 fired: module reuse reaches step 3; declaration octets and
-metadata have separate step-3 and step-4 discriminators. 5 fired: the
-`Validation` fixture has both its module entry and `effects` population;
-prelude names have prelude symbols, not exports. 6 fired: all 16 new §7.4
-rows have a case, plus module encoding, exact path and population, prelude
+## Mutation obligations
+
+These are authored mutation obligations, not executed mutant results.
+
+- Remove the prefix exceptions: the accepted instance and attached-proof
+  rows must refuse because their valid module paths are not symbol prefixes.
+- Apply the exception to every declaration kind: the `Other.Kind` data-type
+  row must fail because its expected no-declaration-of-`Other.Kind` diagnostic
+  no longer fires.
+
+Checks: 2 fired: module reuse reaches step 3; step-3 declaration identity
+and step-4 module-path and metadata refusals are separate. 5 fired: the
+`Validation` fixture has its module and `effects` entries; prelude names
+have prelude symbols; a module entry carries a path distinct from its saved
+symbol. 6 fired: all 16 new §7.4 rows have a case, plus module encoding,
+exact path and population, instance and attached-proof path exceptions,
+both-origin refusal, the `Other.Kind` data-type discriminator, prelude
 symbol refusal and aliases, all-library step ordering, kind-key ordering,
 export eligibility, literal/support identity, and ABI-version checks.
