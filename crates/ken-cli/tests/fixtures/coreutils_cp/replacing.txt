@@ -5656,3 +5656,645 @@ made file cur n 644 now now
 made link cur~ . now 60.000000000
 made file z zz 644 now now
 made file z~ o 444 60.000000000 60.000000000
+== a file onto itself through a link
+$ -s --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/f' and './f' are the same file
+exit 1
+$ --attributes-only --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/f' and './f' are the same file
+exit 1
+$ --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/f' and './f' are the same file
+exit 1
+$ -u --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/f' and './f' are the same file
+exit 1
+$ -r -s --remove-destination l/f l
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/f' and 'l/f' are the same file
+exit 1
+$ -r --remove-destination l/f l
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/f' and 'l/f' are the same file
+exit 1
+$ -l --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+$ -bs --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+made link f l/f now now
+made file f~ ff 600 60.000000000 60.000000000
+$ -v --remove-destination l/s/f s
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/s/f' and 's/f' are the same file
+exit 1
+$ -v --remove-destination cur/f s
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'cur/f' and 's/f' are the same file
+exit 1
+$ -v --remove-destination cur/f cur
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'cur/f' and 'cur/f' are the same file
+exit 1
+$ -s --remove-destination cur/f cur
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'cur/f' and 'cur/f' are the same file
+exit 1
+$ -T --remove-destination f l/f
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'f' and 'l/f' are the same file
+exit 1
+$ -sT --remove-destination f l/f
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'f' and 'l/f' are the same file
+exit 1
+$ --attributes-only -T --remove-destination f l/f
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'f' and 'l/f' are the same file
+exit 1
+$ --parents --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/f' and './l/f' are the same file
+exit 1
+$ --parents -s --remove-destination l/s/f l
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/s/f' and 'l/l/s/f' are the same file
+exit 1
+$ --parents --attributes-only --remove-destination cur/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'cur/f' and './cur/f' are the same file
+exit 1
+$ -v --remove-destination l/f cur/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+> removed './f'
+> 'cur/f' -> './f'
+! cp: 'l/f' and './f' are the same file
+made file f sf 644 now now
+exit 1
+$ -v --remove-destination cur/f l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+> removed './f'
+> 'cur/f' -> './f'
+! cp: 'l/f' and './f' are the same file
+made file f sf 644 now now
+exit 1
+$ -s --remove-destination l/f cur/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/f' and './f' are the same file
+made link f cur/f now now
+exit 1
+$ -n --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+$ -i --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/f' and './f' are the same file
+exit 1
+$ -a --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+! cp: 'l/f' and './f' are the same file
+exit 1
+$ -s --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+made link f l/f now now
+$ -r -s --remove-destination l/f l
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+made link f l/f now now
+$ -l --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+$ -u --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+$ -n --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+$ -i --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+! cp: overwrite './f'?\s\c
+exit 1
+$ --remove-destination l/g f
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+made file f ff 600 now now
+$ -s --remove-destination l/g f
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+made link f l/g now now
+$ -sT --remove-destination f l/g
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+made link g f now now
+$ --parents --remove-destination l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+! cp: 'l/f' and './l/f' are the same file
+exit 1
+$ --parents --remove-destination f l
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+! cp: 'f' and 'l/f' are the same file
+exit 1
+$ -s --parents --remove-destination f l
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+! cp: 'f' and 'l/f' are the same file
+exit 1
+$ -s --remove-destination f l
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+! cp: 'f' and 'l/f' are the same file
+exit 1
+$ --remove-destination l/s/f s
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same s/g s/f
+! cp: 'l/s/f' and 's/f' are the same file
+exit 1
+$ --remove-destination s/f cur
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same s/g s/f
+! cp: 's/f' and 'cur/f' are the same file
+exit 1
+$ --remove-destination l/f s/g
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same s/g f
+made file s/g ff 600 now now
+$ --remove-destination l/s/g f
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same s/g f
+made file f ff 600 now now
+$ -v --remove-destination cur/g f
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same s/g f
+> removed 'f'
+> 'cur/g' -> 'f'
+made file f ff 600 now now
+$ --attributes-only --remove-destination l/f s/g
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same s/g f
+made file s/g "" 600 now now
+$ --remove-destination l/f la
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given link la f 60.000000000
+made file la ff 600 now now
+$ -T --remove-destination f l/la
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given link la f 60.000000000
+made file la ff 600 now now
+$ -s --remove-destination l/f la
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given link la f 60.000000000
+made link la l/f now now
+$ --attributes-only --remove-destination l/f la
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given link la f 60.000000000
+made file la "" 600 now now
+$ -P --remove-destination l/la .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given link la f 60.000000000
+$ -rP --remove-destination l/la l
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given link la f 60.000000000
+$ -P --remove-destination la l
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given link la f 60.000000000
+! cp: 'la' and 'l/la' are the same file
+exit 1
+$ -P --parents --remove-destination la l
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given link la f 60.000000000
+! cp: 'la' and 'l/la' are the same file
+exit 1
+$ -dv --remove-destination g ke/f e
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same g f
+given dir e 755 60.000000000 60.000000000
+given link ke e 60.000000000
+given same e/f f
+> 'g' -> 'e/g'
+> removed 'e/f'
+> 'ke/f' -> 'e/f'
+made file e/f ff 600 now now
+made same e/g e/f
+$ -dv --remove-destination s/f s/g l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same s/g s/f
+> removed './f'
+> 's/f' -> './f'
+> 's/g' -> './g'
+! cp: will not overwrite just-created './f' with 'l/f'
+made file f sf 644 now now
+made same g f
+exit 1
+$ -v --remove-destination s/f s/g l/f .
+bare
+given file f ff 600 60.000000000 60.000000000
+given link l . 60.000000000
+given dir s 755 60.000000000 60.000000000
+given file s/f sf 644 60.000000000 60.000000000
+given link cur s 60.000000000
+given same s/g s/f
+> removed './f'
+> 's/f' -> './f'
+> 's/g' -> './g'
+! cp: 'l/f' and './f' are the same file
+made file f sf 644 now now
+made file g sf 644 now now
+exit 1
+$ -r --copy-contents --keep-directory-symlink s/d t
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given file o/n old 644 60.000000000 60.000000000
+given link t/d ../o 60.000000000
+now file o/n new 644 60.000000000 now
+$ -r --copy-contents --keep-directory-symlink --remove-destination s/d t
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given file o/n old 644 60.000000000 60.000000000
+given link t/d ../o 60.000000000
+! cp: cannot overwrite non-directory 't/d' with directory 's/d'
+exit 1
+$ -rT --copy-contents --keep-directory-symlink --remove-destination s/d t/d
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given file o/n old 644 60.000000000 60.000000000
+given link t/d ../o 60.000000000
+! cp: cannot overwrite non-directory 't/d' with directory 's/d'
+exit 1
+$ -r --copy-contents --keep-directory-symlink --remove-destination s/. t
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given file o/n old 644 60.000000000 60.000000000
+given link t/d ../o 60.000000000
+! cp: cannot overwrite non-directory 't/./d' with directory 's/./d'
+exit 1
+$ -rn --copy-contents --keep-directory-symlink --remove-destination s/d t
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given file o/n old 644 60.000000000 60.000000000
+given link t/d ../o 60.000000000
+! cp: cannot overwrite non-directory 't/d' with directory 's/d'
+exit 1
+$ -a --copy-contents --keep-directory-symlink --remove-destination s/d t
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given file o/n old 644 60.000000000 60.000000000
+given link t/d ../o 60.000000000
+! cp: cannot overwrite non-directory 't/d' with directory 's/d'
+exit 1
+$ -rL --copy-contents --keep-directory-symlink --remove-destination s/d t
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given file o/n old 644 60.000000000 60.000000000
+given link t/d ../o 60.000000000
+! cp: cannot overwrite non-directory 't/d' with directory 's/d'
+exit 1
+$ -rT --copy-contents --keep-directory-symlink --remove-destination o t/d
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given file o/n old 644 60.000000000 60.000000000
+given link t/d ../o 60.000000000
+! cp: cannot overwrite non-directory 't/d' with directory 'o'
+exit 1
+$ -r --copy-contents --keep-directory-symlink --remove-destination s/d/. t/d
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given file o/n old 644 60.000000000 60.000000000
+given link t/d ../o 60.000000000
+made file o/n new 644 now now
+$ -rb --copy-contents --keep-directory-symlink --remove-destination s/d t
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given dir o 755 60.000000000 60.000000000
+given file o/n old 644 60.000000000 60.000000000
+given link t/d ../o 60.000000000
+made dir t/d 755 now now
+made file t/d/n new 644 now now
+made link t/d~ ../o 60.000000000 60.000000000
+$ -r --copy-contents --keep-directory-symlink --remove-destination s/d t
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given link t/d none 60.000000000
+! cp: cannot overwrite non-directory 't/d' with directory 's/d'
+exit 1
+$ -r --copy-contents --keep-directory-symlink --remove-destination s/d t
+bare
+given dir s 755 60.000000000 60.000000000
+given dir s/d 755 60.000000000 60.000000000
+given file s/d/n new 644 60.000000000 60.000000000
+given dir t 755 60.000000000 60.000000000
+given link t/d d 60.000000000
+! cp: cannot overwrite non-directory 't/d' with directory 's/d'
+exit 1

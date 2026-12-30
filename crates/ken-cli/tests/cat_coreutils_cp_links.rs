@@ -195,6 +195,17 @@ fn a_link_to_the_folder_matches_gnu() {
     check_group("a_link_to_the_folder_matches_gnu", "a link to the folder");
 }
 
+/// CP-KEEPS-A-FILE-NAMED-THROUGH-A-LINK AC-1 to AC-3. Promise class: normative compatibility
+/// vector. The file is named through a link to a folder, and a new file would take its place.
+/// Then `--keep-directory-symlink` with `--remove-destination`.
+#[test]
+fn a_file_onto_itself_matches_gnu() {
+    check_group(
+        "a_file_onto_itself_matches_gnu",
+        "a file onto itself through a link",
+    );
+}
+
 /// Promise class: durable invariant of the comparison itself. MEASURED: which access times it
 /// takes for the folder `n/ls` of `-aL d n`, whose source is `d/s`. CLAIMED: only GNU's `now`
 /// and the time of that source. Three other folders have the same modification time.
@@ -514,6 +525,84 @@ fn a_link_to_the_folder_is_as_stated() {
             .changes("made file s/y yy 644 102.000000012 120.000000000"),
     );
     check_rows("a_link_to_the_folder_is_as_stated", &rows);
+}
+
+/// CP-KEEPS-A-FILE-NAMED-THROUGH-A-LINK AC-1. Promise class: normative compatibility vector,
+/// for what the tool itself says. MEASURED: a file that is named through a link to its folder
+/// and copied onto itself, where GNU removes or renames it before it looks for the source.
+/// CLAIMED: with two names the tool refuses and changes nothing, and with `-b` it makes the
+/// copy and the backup. THE GAP: GNU's answers are in the comments, as recorded.
+#[test]
+fn a_file_onto_itself_is_as_stated() {
+    let old = "60.000000000 60.000000000";
+    let one = |args: &str| {
+        Row::new("", args)
+            .given("bare")
+            .given(&format!("file f ff 600 {old}"))
+            .given("link l . 60.000000000")
+            .given(&format!("dir s 755 {old}"))
+            .given(&format!("file s/f sf 644 {old}"))
+            .given("link cur s 60.000000000")
+    };
+    let two = |args: &str| one(args).given("same g f");
+    let refused = |args: &str, source: &str, name: &str| {
+        two(args).fails(&format!("'{source}' and '{name}' are the same file"))
+    };
+    let below = |args: &str, name: &str| {
+        let row = one(args).given("same s/g s/f");
+        row.fails(&format!("'cur/f' and '{name}' are the same file"))
+    };
+    let question = "cp: overwrite './f'? cp: 'l/f' and './f' are the same file";
+    let mut asked = two("-i --remove-destination l/f .").answers("y\n");
+    asked.answer().errors.push(question.to_owned());
+    asked.answer().exit = 1;
+    let backup = |accessed: &str| format!("made file f~ ff 600 {accessed} 60.000000000");
+    // The copy is made first, so this file has been read.
+    let read = backup("now/60.000000000");
+    let rows = [
+        // GNU removes `f`, says `cannot open 'l/f' for reading`, and exits with 1.
+        refused("--remove-destination l/f .", "l/f", "./f"),
+        refused("-r --remove-destination l/f l", "l/f", "l/f"),
+        refused("--attributes-only --remove-destination l/f .", "l/f", "./f"),
+        refused("-a --remove-destination l/f .", "l/f", "./f"),
+        refused("-T --remove-destination f l/f", "f", "l/f"),
+        asked,
+        below("--remove-destination cur/f s", "s/f"),
+        below("--remove-destination cur/f cur", "cur/f"),
+        // GNU does the same with `l/f`. Then `g` is the only name, and it refuses `l/g`.
+        refused("--remove-destination l/f l/g .", "l/f", "./f")
+            .fails("'l/g' and './g' are the same file"),
+        // GNU does the same with `l/f`, and then makes the second copy.
+        refused("-v --remove-destination l/f cur/f .", "l/f", "./f")
+            .prints("'cur/f' -> './f'")
+            .prints("removed './f'")
+            .changes("made file f sf 644 now now"),
+        // GNU does the same with `ke/f`.
+        two("-v --remove-destination g ke/f e")
+            .given(&format!("dir e 755 {old}"))
+            .given("link ke e 60.000000000")
+            .given("same e/f f")
+            .prints("'g' -> 'e/g'")
+            .fails("'ke/f' and 'e/f' are the same file")
+            .changes("made file e/g ff 600 now now"),
+        // GNU says this of each entry in the folder.
+        one("-r --remove-destination l/s .").fails("'l/s' and './s' are the same file"),
+        one("-rs --remove-destination cur/. s").fails("'cur/.' and 's/.' are the same file"),
+        // GNU renames `f`, does not find `l/f`, gives `f` its name back, and exits with 1.
+        one("-b --remove-destination l/f .")
+            .changes("made file f ff 600 now now")
+            .changes(&read),
+        one("-b l/f .")
+            .changes("made file f ff 600 now now")
+            .changes(&read),
+        one("-b --attributes-only --remove-destination l/f .")
+            .changes("made file f \"\" 600 now now")
+            .changes(&backup("60.000000000")),
+        two("-b --remove-destination l/f .")
+            .changes("made file f ff 600 now now")
+            .changes("made same f~ g"),
+    ];
+    check_rows("a_file_onto_itself_is_as_stated", &rows);
 }
 
 /// Promise class: transition sentinel for the divergences in the tool's text that belong to

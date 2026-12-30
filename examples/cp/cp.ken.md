@@ -38,7 +38,7 @@ ken run examples/cp/cp.ken.md -- [OPTION]... -t DIRECTORY SOURCE...
 | `-x`, `--one-file-system` | do not enter a directory of another file system |
 | `--attributes-only` | copy no contents |
 | `--copy-contents` | accepted, but [a special file is refused](#divergences-from-gnu) |
-| `--keep-directory-symlink` | together with `--copy-contents`, fill the directory that a link in the way leads to |
+| `--keep-directory-symlink` | together with `--copy-contents` and without `--remove-destination`, fill the directory that a link in the way leads to |
 | `--sparse=WHEN` | accepted, and [does nothing](#divergences-from-gnu) |
 | `--reflink[=WHEN]` | `always`, or no word, [fails](#divergences-from-gnu); `auto` and `never` copy |
 | `-Z`, `--context[=CTX]` | nothing, as on a system without SELinux |
@@ -340,10 +340,9 @@ record Site {
   working : Bytes, spare : Bytes, named : Bytes, place : Bytes
 }
 
--- What every copy needs. `into` says that the copies go into a directory that was
--- named.
+-- What every copy needs.
 record Tools {
-  cap : Cap AFull, site : Site, manner : Manner, into : Bool, chunk : BufferHandle, limit : Nat
+  cap : Cap AFull, site : Site, manner : Manner, chunk : BufferHandle, limit : Nat
 }
 
 -- Where a source went, which file it is, how it was named, and whether it is a
@@ -996,7 +995,8 @@ const help_text : Bytes =
     (Cons
       Bytes
       b"      --keep-directory-symlink  with --copy-contents, fill the directory that\n"
-    (Cons Bytes b"                                a link in the way leads to\n"
+    (Cons Bytes b"                                a link in the way leads to; not with\n"
+    (Cons Bytes b"                                --remove-destination\n"
     (Cons Bytes b"      --sparse=WHEN           accepted, and does nothing\n"
     (Cons Bytes b"      --reflink[=WHEN]        always (the default): fail, since Ken cannot\n"
     (Cons
@@ -1013,7 +1013,7 @@ const help_text : Bytes =
       Bytes
       b"numbered backup already. VERSION_CONTROL and SIMPLE_BACKUP_SUFFIX can hold HOW\n"
     (Cons Bytes b"and SUFFIX.\n"
-    (Nil Bytes))))))))))))))))))))))))))))))))))))))))))))))))))
+    (Nil Bytes)))))))))))))))))))))))))))))))))))))))))))))))))))
 ```
 
 ## What to keep
@@ -1322,16 +1322,8 @@ not take each other's. The limit on the depth of a tree is built once here,
 because the interpreter builds a constant again at each use.
 
 ```ken
-fn tools_for
-      (cap : Cap AFull) (site : Site) (manner : Manner) (target : Target) (chunk : BufferHandle)
-    : Tools =
-  let into : Bool =
-    match target {
-      IntoDirectory _ ↦ True;
-      OntoName _ ↦ False
-    }
-  in
-    {cap = cap, site = site, manner = manner, into = into, chunk = chunk, limit = deepest}
+fn tools_for (cap : Cap AFull) (site : Site) (manner : Manner) (chunk : BufferHandle) : Tools =
+  {cap = cap, site = site, manner = manner, chunk = chunk, limit = deepest}
 
 proc cp_buffered
       (cap : Cap AFull)
@@ -1424,7 +1416,7 @@ proc cp_at
       chunk_capacity
       (λbuffer.
         let tools : Tools =
-          tools_for cap site manner target buffer
+          tools_for cap site manner buffer
         in
           host_bind
             AFull
@@ -1712,11 +1704,19 @@ proc share_directory
       (cap : Cap AFull) (path : Bytes) (look_at_other : HostIO AFull (Result IOError Entry))
     : HostIO AFull Bool
     visits [FS] =
+  find_one (holder cap path) look_at_other
+
+-- Whether both looks find the same entry.
+proc find_one
+      (look_at_one : HostIO AFull (Result IOError Entry))
+      (look_at_other : HostIO AFull (Result IOError Entry))
+    : HostIO AFull Bool
+    visits [FS] =
   host_bind
     AFull
     (Result IOError Entry)
     Bool
-    (holder cap path)
+    look_at_one
     (λfound.
       match found {
         Err _ ↦ host_pure AFull Bool False;
@@ -2699,6 +2699,15 @@ fn met_plan
   match meeting {
     OneFile ↦ DoNothing;
     OtherName ↦ DoNothing;
+    OneEntry ↦
+      match in_the_way task there progress {
+        Some problem ↦ Refuse problem;
+        None ↦
+          match earlier_copy manner task progress {
+            Some earlier ↦ Share True earlier;
+            None ↦ Refuse (are_same task.source task.name)
+          }
+      };
     Apart ↦
       match manner.existing.backup {
         NoBackup ↦
@@ -2870,18 +2879,25 @@ itself. But with `-b` and `--remove-destination` the copy is a new file, and onl
 way to the source must stay. So another name of the file, or a link to it, may be
 replaced, but not the name of the source, nor what it leads to if it is a link.
 
+One name can also be reached in two ways: with a link `l` to `.`, `l/f` is `f`. If
+the file has only one name, that is clear without another look. If it has more, the
+tool asks whether both ways end with the same name in the same directory. With `-s`
+it does not look through a link for that, as GNU does not. The new link then leads
+to itself, and the text stays under the other name.
+
 A copied link that has its own name again is refused, and so is one that would
 replace the file it leads to. But if the name is another hard link to the same
 link, nothing needs to be done. With `-b` nothing is lost in the last two cases,
 and the link takes the place. `-l` has nothing to do in each of these cases.
 
 ```ken
-data Meeting = Apart | OneFile | OtherName
+data Meeting = Apart | OneFile | OneEntry | OtherName
 
 fn is_one_file (meeting : Meeting) : Bool =
   match meeting {
     Apart ↦ False;
     OneFile ↦ True;
+    OneEntry ↦ False;
     OtherName ↦ False
   }
 
@@ -2897,6 +2913,8 @@ proc meet_entry
   let
     answer : Meeting → HostIO AFull Progress =
       λmeeting. go (standing_plan tools.manner task standing meeting progress);
+    found : HostIO AFull Meeting → HostIO AFull Progress =
+      λlook_there. host_bind AFull Meeting Progress look_there answer;
     one_unless : HostIO AFull Bool → Meeting → HostIO AFull Progress =
       λtest.
         λotherwise.
@@ -2920,7 +2938,7 @@ proc meet_entry
           SymbolicLinks ↦
             match bool_and same (replaces tools.manner) {
               False ↦ answer (one_file_if same);
-              True ↦ one_unless (is_needed tools task) Apart
+              True ↦ found (meet_reached tools task)
             };
           Copies ↦
             match bool_and
@@ -2930,7 +2948,7 @@ proc meet_entry
               True ↦
                 match replaces tools.manner {
                   False ↦ answer OneFile;
-                  True ↦ one_unless (is_needed tools task) Apart
+                  True ↦ found (meet_reached tools task)
                 }
             }
         };
@@ -2965,23 +2983,62 @@ fn one_file_if (same : Bool) : Meeting =
     False ↦ Apart
   }
 
--- Whether the way to the source needs the entry with the name of the copy, which is the
--- same file and not a link.
-proc is_needed (tools : Tools) (task : Task) : HostIO AFull Bool visits [FS] =
+-- What a new file in the place of the copy would do to the source. Both names lead to one
+-- file, and that of the copy is not a link.
+proc meet_reached (tools : Tools) (task : Task) : HostIO AFull Meeting visits [FS] =
   host_bind
     AFull
     (Result IOError Entry)
-    Bool
+    Meeting
     (look tools.cap task.source)
     (λfound.
       match found {
-        Err _ ↦ host_pure AFull Bool True;
+        Err _ ↦ host_pure AFull Meeting OneFile;
         Ok entry ↦
-          match is_link entry.kind {
-            True ↦ host_pure AFull Bool True;
-            False ↦ is_same_entry tools task
+          match bool_or
+            (is_link entry.kind)
+            (bool_not (bool_or (has_other_names entry) (makes_backup tools.manner))) {
+            True ↦ host_pure AFull Meeting OneFile;
+            False ↦
+              host_bind
+                AFull
+                Bool
+                Meeting
+                (is_same_entry tools task)
+                (λyes.
+                  match yes {
+                    True ↦ host_pure AFull Meeting OneFile;
+                    False ↦ meet_through_links tools task
+                  })
           }
       })
+
+-- The same if GNU takes the two for different names of the file. It does not see that a
+-- link leads to the same directory, removes the file, and then finds no source.
+proc meet_through_links (tools : Tools) (task : Task) : HostIO AFull Meeting visits [FS] =
+  match bool_and
+    (is_copied_file tools.manner task)
+    (bool_and
+      (bool_not (makes_backup tools.manner))
+      (bytes_deceq_eq (base_name task.source) (base_name task.name))) {
+    False ↦ host_pure AFull Meeting Apart;
+    True ↦
+      host_bind
+        AFull
+        Bool
+        Meeting
+        (find_one
+          (follow tools.cap (dir_name task.source))
+          (follow tools.cap (dir_name task.at)))
+        (λyes.
+          host_pure
+            AFull
+            Meeting
+            (match yes {
+              True ↦ OneEntry;
+              False ↦ Apart
+            }))
+  }
 
 -- Whether the copy would have the name of the source in the same directory. GNU
 -- looks through a link that was named as the directory of the copies, but not
@@ -2989,24 +3046,7 @@ proc is_needed (tools : Tools) (task : Task) : HostIO AFull Bool visits [FS] =
 proc is_same_entry (tools : Tools) (task : Task) : HostIO AFull Bool visits [FS] =
   match bytes_deceq_eq (base_name task.source) (base_name task.name) {
     False ↦ host_pure AFull Bool False;
-    True ↦
-      share_directory
-        tools.cap
-        task.source
-        (match is_in_directory tools task {
-          True ↦ follow tools.cap (dir_name task.at);
-          False ↦ holder tools.cap task.name
-        })
-  }
-
--- Whether that is the directory that was named. With `--parents` it is one below it.
-fn is_in_directory (tools : Tools) (task : Task) : Bool =
-  bool_and (bool_and tools.into (bool_not tools.manner.naming.parents)) (is_operand task.tree)
-
-fn is_operand (tree : Tree) : Bool =
-  match tree {
-    AsOperand ↦ True;
-    Below _ _ _ _ ↦ False
+    True ↦ share_directory tools.cap task.source (holder tools.cap task.at)
   }
 
 proc carry_out
@@ -5480,12 +5520,16 @@ fn over_link_plan (manner : Manner) (task : Task) (led : Result IOError Entry) :
     False ↦ RefuseDirectory (cannot_replace task)
   }
 
--- GNU 9.7 follows a link in the way to a directory only with both of these options.
+-- GNU 9.7 follows a link in the way to a directory only with both of these options, and not
+-- with `--remove-destination`.
 fn goes_through (manner : Manner) : Bool =
   match making manner {
     HardLinks ↦ False;
     SymbolicLinks ↦ False;
-    Copies ↦ bool_and manner.contents.special manner.contents.through
+    Copies ↦
+      bool_and
+        (bool_not manner.existing.removed)
+        (bool_and manner.contents.special manner.contents.through)
   }
 
 fn through_link_plan
@@ -6692,6 +6736,11 @@ it says otherwise:
   copy and not before, and only if it is true. If the old file cannot be removed,
   GNU does not print the line of the copy, and the tool does. The old and the new
   file need room on the disk at the same time.
+- **A file onto itself through a link.** With a link `l` to `.`, `cp
+  --remove-destination l/f .` says that `l/f` and `./f` are the same file. GNU says
+  that only if the file has no other name. Else it removes `f` and then finds no
+  source. With `-b` GNU never finds the source, and gives `f` its name back. Here `f`
+  is a copy then, and the old file is the backup.
 - **A link on the way to itself.** With a link `cur` to `.`, `cp -T
   --remove-destination f cur/cur` puts the copy in the place of `cur`, and so do
   `-l`, `-s` and a copied link. GNU removes the link first. Then `cur/cur` leads
