@@ -1618,8 +1618,9 @@ proc change_niceness (a : Auth) (cap : Cap a) (change : Int)
 ```
 
 It adds `change` to the niceness of the program and cuts the sum to -20 to
-19. Every `Int` is accepted. A child that is started afterwards begins
-with the new value; one that runs already keeps its own.
+19. Every `Int` is accepted. The system is asked each time, also for a
+change of 0. A child that is started afterwards begins with the new value;
+one that runs already keeps its own.
 
 It needs the EXECUTE right of a declared Process grant, as `withChild`
 does. Without it the answer is `Err (ResourceHostIO IOError.CapabilityDenied)`,
