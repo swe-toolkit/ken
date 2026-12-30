@@ -16,8 +16,7 @@ use crate::{
     Cap, CapabilityGrantV1, CapabilityTableV1, CapabilityTokenV1, ConsoleStreamV1, CreatePolicyV1,
     EffectEvent, FileErrorCauseV1, FsHandle, FsIdentity, FsRootSpec, HostEffectBackendV1,
     HostOpV1, HeldTreeV1, IoErrorIdentityV1, LastLinkV1, LeafSuffixV1, OpenRequest, OperandV1,
-    PathComponent,
-    ResolvedV1, RootPath, RootedHandle, SymlinkPolicy, dispatch_host_op_v1,
+    PathComponent, ResolvedV1, RootPath, RootedHandle, SymlinkPolicy, dispatch_host_op_v1,
 };
 
 mod reply_arena;

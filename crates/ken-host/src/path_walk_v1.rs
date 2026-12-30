@@ -1,6 +1,7 @@
 //! The one reading of an operand and the one walk to the entry that it names
-//! (ADR 0017 §4 step 4; spec 38 §1.12 and §1.12.1). The native lane, both interpreter opens and the interpreter's
-//! in-memory host run this loop, so a path cannot mean two things.
+//! (ADR 0017 §4 step 4; spec 38 §1.12 and §1.12.1). The native lane, both
+//! interpreter opens and the interpreter's in-memory host run this loop, so a path
+//! cannot mean two things.
 //!
 //! The walk never opens the entry itself. It returns the directory that holds
 //! the entry and the entry's name, and the caller opens that one name with
