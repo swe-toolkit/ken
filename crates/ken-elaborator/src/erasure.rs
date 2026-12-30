@@ -11504,6 +11504,7 @@ fn runtime_lifted_host_positions(
 ) -> Vec<ken_runtime::RuntimeLiftedHostPosition> {
     view.lifted_host_positions(branch).iter().map(|leaf| ken_runtime::RuntimeLiftedHostPosition {
         source_position: leaf.source_position,
+        child_path: leaf.child_path.iter().map(|part| part.runtime_field().to_string()).collect(),
         owner: owner.to_string(),
         host_match_ordinal: leaf.host_match_ordinal,
     }).collect()
@@ -15051,6 +15052,7 @@ mod px7l_tests {
         let leaf = checked_core::CheckedLiftedHostPosition {
             evidence_binder: 2,
             source_position: 1,
+            child_path: Vec::new(),
             host_match_ordinal: 0,
         };
         assert_eq!(enter(&split(3), &[leaf]), Err("match_branch_arity_mismatch"));

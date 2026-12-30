@@ -1188,6 +1188,7 @@ mod tests {
         node.argument_binders = 3;
         node.lifted_host_positions.push(crate::RuntimeLiftedHostPosition {
             source_position: 2,
+            child_path: Vec::new(),
             owner: "decl:fixture::bridge".to_string(),
             host_match_ordinal: 0,
         });

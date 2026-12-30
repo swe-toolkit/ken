@@ -3127,6 +3127,7 @@ mod tests {
                 recursive_positions: vec![1],
                 lifted_host_positions: vec![crate::RuntimeLiftedHostPosition {
                     source_position: 0,
+                    child_path: Vec::new(),
                     owner: "decl:fixture::container_fold".to_string(),
                     host_match_ordinal: 0,
                 }],

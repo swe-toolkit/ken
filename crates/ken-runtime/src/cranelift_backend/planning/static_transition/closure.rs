@@ -1324,6 +1324,20 @@ impl<'src> StaticTransitionPlan<'src> {
         self.semantic.project_field_identity(origin)
     }
 
+    /// The artifact-static identity of the field that step `step` reads on the way to
+    /// the child of lifted position `leaf` of case `case`. `cases` are those of the
+    /// match at `origin`.
+    pub(in crate::cranelift_backend) fn child_field_identity(
+        &self,
+        origin: StaticOriginId,
+        cases: &[crate::RuntimeComputationalMatchCase],
+        case: usize,
+        leaf: usize,
+        step: usize,
+    ) -> Result<FieldIdentity, CraneliftBackendError> {
+        self.semantic.child_field_identity(origin, cases, case, leaf, step)
+    }
+
     /// The artifact-static field identity of one field of a `Record` occurrence
     /// — the producer side of [`Self::project_field_identity`] (`D2`).
     pub(in crate::cranelift_backend) fn record_field_identity(
@@ -4020,6 +4034,70 @@ mod tests {
             "the field declared by a record and the field selected by a projection \
              over it have different artifact-static identities"
         );
+    }
+
+    /// Promise class: durable invariant. MEASURED: in a match of two cases with two
+    /// lifted positions each, whose ways to the child have one, two, one and three
+    /// steps with seven names, each step has the identity that a record gives the same
+    /// name. CLAIMED: a step is counted over the cases and positions before it. THE
+    /// GAP: no program tells this apart, because the names on every way are the two of
+    /// a pair.
+    #[test]
+    fn each_step_to_a_lifted_child_has_the_identity_of_its_own_field() {
+        let ways: [[&[&str]; 2]; 2] = [[&["a"], &["b", "c"]], [&["d"], &["e", "f", "g"]]];
+        let names = ["a", "b", "c", "d", "e", "f", "g"];
+        let cases: Vec<_> = ways
+            .iter()
+            .enumerate()
+            .map(|(case, ways)| crate::RuntimeComputationalMatchCase {
+                constructor: format!("ctor:fixture::Two::C{case}"),
+                argument_binders: 2,
+                recursive_positions: Vec::new(),
+                lifted_host_positions: ways
+                    .iter()
+                    .enumerate()
+                    .map(|(position, way)| crate::RuntimeLiftedHostPosition {
+                        source_position: position,
+                        child_path: way.iter().map(|name| name.to_string()).collect(),
+                        owner: "decl:fixture::two".to_string(),
+                        host_match_ordinal: 0,
+                    })
+                    .collect(),
+                body: super::super::tests::unit(),
+            })
+            .collect();
+        let expr = RuntimeExpr::Let {
+            value: Box::new(RuntimeExpr::Record {
+                fields: names
+                    .iter()
+                    .map(|name| (name.to_string(), super::super::tests::unit()))
+                    .collect(),
+            }),
+            body: Box::new(RuntimeExpr::ComputationalMatch {
+                scrutinee: Box::new(RuntimeExpr::Construct {
+                    constructor: "ctor:fixture::Two::C0".to_string(),
+                    args: vec![super::super::tests::unit(), super::super::tests::unit()],
+                }),
+                cases: cases.clone(),
+                default: super::super::tests::trap("two default"),
+            }),
+        };
+        let plan = plan_static_transition_graph(&expr, &BTreeMap::new()).unwrap();
+        let root = plan.root_static_origin().unwrap();
+        let record = plan.child_static_origin(root, 0).unwrap();
+        let matched = plan.child_static_origin(root, 1).unwrap();
+        for (case, ways) in ways.iter().enumerate() {
+            for (leaf, way) in ways.iter().enumerate() {
+                for (step, name) in way.iter().enumerate() {
+                    let field = names.iter().position(|known| known == name).unwrap();
+                    assert_eq!(
+                        plan.child_field_identity(matched, &cases, case, leaf, step).unwrap(),
+                        plan.record_field_identity(record, field).unwrap(),
+                        "case {case}, position {leaf}, step {step}"
+                    );
+                }
+            }
+        }
     }
 
     /// `RT-FNSPLIT-C1` `D1` — the capability refuses a wrong-kind or

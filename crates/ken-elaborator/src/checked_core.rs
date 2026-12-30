@@ -392,11 +392,29 @@ pub(crate) struct CheckedSupportElimination {
     pub lifted_host_positions: Vec<Vec<CheckedLiftedHostPosition>>,
 }
 
+/// One part of a pair: the runtime record field that holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PairPart {
+    First,
+    Second,
+}
+
+impl PairPart {
+    pub(crate) fn runtime_field(self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Second => "second",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CheckedLiftedHostPosition {
     /// Source method binder ordinal, before the kernel's own IH telescope.
     pub evidence_binder: usize,
     pub source_position: usize,
+    /// The parts to read from that field to the child. Empty where it is the child.
+    pub child_path: Vec<PairPart>,
     pub host_match_ordinal: u64,
 }
 
@@ -6941,6 +6959,105 @@ pub(crate) fn checked_stored_answer(
     Ok(Some(StoredAnswer::Of(current)))
 }
 
+/// The parts to read from a value of type `ty` to the child of the fold over
+/// `family` in it. `None` if that is not exactly one child behind pairs alone, or if
+/// the type does not tell. The kernel builds the evidence for the value by the same
+/// steps (`structured_lift_type`), so it is then the child's own result.
+pub(crate) fn path_to_only_child(
+    semantic: &CheckedCoreSemanticInputs,
+    ty: &[u8],
+    family: &StableSymbol,
+) -> Result<Option<Vec<PairPart>>, String> {
+    // No checked type has a cycle of names; a limit ends one all the same.
+    const STEPS: usize = 1 << 10;
+    let mut path = Vec::new();
+    let mut current = ty.to_vec();
+    for _ in 0..STEPS {
+        if matches!(
+            checked_type_whnf_head(semantic, &current, family)?,
+            Some(CheckedTypeWhnfHead::Symbol(head)) if head == *family
+        ) {
+            return Ok(Some(path));
+        }
+        let mut cursor = CanonicalCursor::new(&current);
+        if cursor.read_tag_ref()? != "sigma" {
+            match checked_head_spine(&current)? {
+                Some(spine) if !stored_under_own_names(semantic, &spine.symbol) => {}
+                _ => return Ok(None),
+            }
+            let Some(unfolded) = unfold_type_name(semantic, &current)? else {
+                return Ok(None);
+            };
+            current = unfolded;
+            continue;
+        }
+        let first = capture_canonical_term(&mut cursor)?;
+        let second = &current[cursor.pos..];
+        current = match (
+            mentions_family(semantic, &first, family)?,
+            mentions_family(semantic, second, family)?,
+        ) {
+            (true, false) => {
+                match delivered_sort_kind(semantic, second)? {
+                    // A pair with a proof behind it is stored as its first part.
+                    Some(SortKind::Omega) => {}
+                    Some(SortKind::Type) => path.push(PairPart::First),
+                    None => return Ok(None),
+                }
+                first
+            }
+            (false, true) => {
+                path.push(PairPart::Second);
+                // A type that depends on the value of the first part stays stuck.
+                let any = canonical_smallest_type();
+                rewrite_canonical_term(second, CanonicalTypeEdit::Substitute(&any))?
+            }
+            _ => return Ok(None),
+        };
+    }
+    Ok(None)
+}
+
+/// Whether the package holds an entry for `name` as a class or a record. No compiled
+/// program has one today: an instance is written as a pair. Where one has, its fields
+/// have names of their own, and there is no path.
+fn stored_under_own_names(semantic: &CheckedCoreSemanticInputs, name: &StableSymbol) -> bool {
+    semantic.record_sigma_metadata.contains_key(name)
+        || semantic
+            .class_instance_metadata
+            .iter()
+            .any(|(instance, meta)| instance == name || meta.class_symbol.as_ref() == Some(name))
+}
+
+/// Whether `family` stands in `term` or in a definition that it names, as the kernel's
+/// `occurs_delta` decides it.
+fn mentions_family(
+    semantic: &CheckedCoreSemanticInputs,
+    term: &[u8],
+    family: &StableSymbol,
+) -> Result<bool, String> {
+    let mut seen = BTreeSet::new();
+    let mut pending = vec![term.to_vec()];
+    while let Some(term) = pending.pop() {
+        let mut nodes = Vec::new();
+        collect_canonical_term_nodes(&mut CanonicalCursor::new(&term), &mut nodes)?;
+        for (offset, _, _) in nodes {
+            let mut cursor = CanonicalCursor::new(&term[offset..]);
+            match cursor.read_tag_ref()? {
+                "ind_former" if decode_stable_symbol(&mut cursor)? == *family => return Ok(true),
+                "const" => {
+                    let name = decode_stable_symbol(&mut cursor)?;
+                    if seen.insert(name.clone()) {
+                        pending.extend(delivered_transparent_body(semantic, &name)?);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// What a checked type's weak head is after unfolding transparent constants
 /// other than `keep`, bare or applied, and passing them their arguments.
 #[derive(Debug, PartialEq, Eq)]
@@ -7908,6 +8025,102 @@ mod tests {
                     == Some(CheckedTypeWhnfHead::Undecided)
             }),
         );
+    }
+
+    /// Promise class: durable invariant (`spec/10-kernel/14-inductive.md` §3.2).
+    /// MEASURED: for each type of a field, the parts to read to the child of a fold over
+    /// `T`, or none. CLAIMED: there is a way only to a single child behind pairs, and it
+    /// takes no step into a pair that is stored as its first part. A class is no pair if
+    /// its instances have fields with names of their own; no compiled package holds such
+    /// an instance, so its entry is put in by hand. THE GAP: a table of types.
+    #[test]
+    fn the_way_to_a_child_leads_through_pairs_to_the_only_one() {
+        use crate::compiler_driver::{
+            compile_ken_package_sources, CompilerManifest, CompilerSource, CompilerTargetKind,
+            TargetSelector,
+        };
+        use PairPart::{First, Second};
+
+        let types = [
+            ("T", Some(vec![])),
+            ("Same T", Some(vec![])),
+            ("(n : Int) × T", Some(vec![Second])),
+            ("(x : T) × Int", Some(vec![First])),
+            ("Pair Int T", Some(vec![Second])),
+            ("Labelled (Same T)", Some(vec![Second])),
+            ("(n : Int) × ((x : T) × Int)", Some(vec![Second, First])),
+            ("(xs : List Int) × T", Some(vec![Second])),
+            ("(c : Bool) × ((x : T) × Equal Bool c c)", Some(vec![Second])),
+            ("(c : Bool) × ((e : Equal Bool c c) × T)", Some(vec![Second, Second])),
+            ("Named T", Some(vec![Second])),
+            ("(n : Int) × Named T", Some(vec![Second, Second])),
+            ("Int", None),
+            ("(x : T) × T", None),
+            ("(xs : List T) × T", None),
+            ("(x : T) × Trees", None),
+            ("(n : Int) × List T", None),
+        ];
+        let mut source = String::from(
+            "data T = Leaf Int | Node (List T)
+class Named a { label : Int ; value : a }
+const Same (a : Type) : Type = a
+const Labelled (a : Type) : Type = (n : Int) × a
+const Trees : Type = List T
+fn target (n : Int) : Int = n
+",
+        );
+        for (index, (ty, _)) in types.iter().enumerate() {
+            source.push_str(&format!("const field{index} : Type = {ty}\n"));
+        }
+        let name = "way_to_a_child";
+        let declared = |leaf: &str| StableSymbol::declaration(name, &[], leaf);
+        let compiled = compile_ken_package_sources(
+            &CompilerManifest::new(name, Vec::new()),
+            vec![CompilerSource::new("src/main.ken", source)],
+            TargetSelector::StableSymbol {
+                package_identity: StableSymbol::new(SymbolNamespace::Module, vec![name.into()]),
+                symbol: declared("target"),
+                kind: CompilerTargetKind::Executable,
+            },
+        )
+        .expect("a checked package");
+        let mut semantic = compiled.package.artifact.semantic;
+        // As in a package for a native build, the prelude's declarations are in it too.
+        let env = crate::ElabEnv::new().expect("prelude");
+        let (symbols, table) =
+            crate::compiler_driver::stable_symbols_for_env(name, &env, false).unwrap();
+        for (id, symbol) in symbols {
+            if let Some(Ok(bytes)) = env.env.lookup(id).map(|decl| canonical_decl_bytes(decl, &table)) {
+                semantic.declarations.entry(symbol).or_insert(bytes);
+            }
+        }
+        let mut named = semantic.clone();
+        named.class_instance_metadata.insert(
+            declared("Named_instance_T"),
+            ClassInstanceMetadata {
+                kind: ClassInstanceKind::Dictionary,
+                class_symbol: Some(declared("Named")),
+                dictionary_symbol: None,
+                head_symbol: None,
+                field_order: Vec::new(),
+                runtime_fields: BTreeSet::new(),
+                law_fields: BTreeSet::new(),
+                lowerability: LowerabilityStatus::Supported,
+            },
+        );
+        let bytes = |index: usize| {
+            delivered_transparent_body(&semantic, &declared(&format!("field{index}")))
+                .unwrap()
+                .expect("a named type")
+        };
+        let family = declared("T");
+        for (index, (ty, way)) in types.iter().enumerate() {
+            let found = path_to_only_child(&semantic, &bytes(index), &family).unwrap();
+            assert_eq!(&found, way, "{ty}");
+            let way = way.as_ref().filter(|_| !ty.contains("Named"));
+            let found = path_to_only_child(&named, &bytes(index), &family).unwrap();
+            assert_eq!(found.as_ref(), way, "{ty}, instances under names of their own");
+        }
     }
 
     #[test]

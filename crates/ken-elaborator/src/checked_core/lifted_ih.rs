@@ -68,15 +68,6 @@ fn support_index(bytes: &[u8], semantic: &CheckedCoreSemanticInputs) -> Option<(
     Some((family, canonical_variable(&last)?))
 }
 
-// Whether a field of this type is a child of the fold over `family`. A type
-// that this cannot decide is none.
-fn is_child(field_type: &[u8], family: &StableSymbol, semantic: &CheckedCoreSemanticInputs) -> bool {
-    matches!(
-        checked_type_whnf_head(semantic, field_type, family),
-        Ok(Some(CheckedTypeWhnfHead::Symbol(head))) if head == *family
-    )
-}
-
 pub(crate) fn project_lifted_ih_uses(
     body: &mut CheckedCoreBodyTerm,
     semantic: &CheckedCoreSemanticInputs,
@@ -198,15 +189,17 @@ impl Projection<'_> {
                         let host = evidence.as_ref()
                             .and_then(|ev| ev.host.as_ref())
                             .ok_or_else(|| refusal(anchor))?;
-                        // Only a child has a result that the fold can compute. A
-                        // child inside a pair type is none; its evidence may
-                        // stand here as long as nothing uses it.
-                        if !is_child(&field_types[entry.source_position], &host.family, self.semantic) {
+                        // Only a child has a result that the fold can compute, the
+                        // field itself or one part of it. Other evidence may stand
+                        // here as long as nothing uses it.
+                        let Ok(Some(child_path)) = path_to_only_child(
+                            self.semantic, &field_types[entry.source_position], &host.family,
+                        ) else {
                             missing_evidence.push(ordinal);
                             self.scope.push(None);
                             method = body;
                             continue;
-                        }
+                        };
                         if original.recursive_positions.contains(&ordinal)
                             || !view.computational_recursive_hypotheses
                         {
@@ -215,6 +208,7 @@ impl Projection<'_> {
                         leaves.push(CheckedLiftedHostPosition {
                             evidence_binder: ordinal,
                             source_position: entry.source_position,
+                            child_path,
                             host_match_ordinal: host.match_ordinal,
                         });
                         self.scope.push(None);
