@@ -13,7 +13,8 @@ from ci_read_sets import (ROOTS, artifact_declarations, covers, executor_owners,
                           missing_reads, owners_for, read_inventory, valid_path, validate_consumer_membership,
                           validate_inventory)
 from ci_shard_lanes import binary_lane, test_lane
-from ci_workspace_duration_basis import PATH as DURATION_BASIS, read_workspace_durations
+from ci_workspace_duration_basis import (PATH as DURATION_BASIS, TESTS_AT_ONCE, read_extra_loads,
+                                          read_workspace_durations)
 
 z3 = importlib.import_module("ci-z3-relevant")
 projection = importlib.import_module("ci-strip-catalog")
@@ -50,41 +51,54 @@ def matrix(groups, catalog_unit):
              for i, (lane, name) in enumerate(
                  ((lane, name) for lane, name, count in groups for _ in range(count)), 1)]
     if catalog_unit:
-        catalog = [seat for seat in seats if seat["lane"] == "catalog"][-3:]
-        for part, seat in enumerate(catalog, 1):
-            seat["catalog_part"] = part
-            seat["catalog_parts"] = len(catalog)
+        # Each job with these few rows builds ken-elaborator again, so one job has them all.
+        seat = [seat for seat in seats if seat["lane"] == "catalog"][-1]
+        seat["catalog_part"] = seat["catalog_parts"] = 1
     return {"include": seats}
 
 
-def proportional_groups(totals):
+def balanced_groups(totals):
+    """Give each further job to the lane whose jobs have the most to do."""
     counts = dict.fromkeys(totals, 1)
     while sum(counts.values()) < WORKSPACE_SHARDS:
-        lane = max(counts, key=lambda lane: (totals[lane] / (counts[lane] + 1), lane))
+        lane = max(counts, key=lambda lane: (totals[lane] / counts[lane], lane))
         counts[lane] += 1
     return lane_groups(counts)
+
+
+def lane_extras(loads):
+    """What the steps beside the tests add to each lane of a full run."""
+    return {"language": loads["audit"].get("language", 0.0) + loads["doctests"],
+            "catalog": loads["audit"].get("catalog", 0.0) + loads["catalog_unit"]}
+
+
+def seat_extra(loads, seat):
+    """What the steps that only some jobs have add to this job."""
+    return (loads["catalog_unit"] if seat["catalog_part"] else 0.0) + (
+        loads["doctests"] if seat["lane"] == "language" and seat["shard"] == 1 else 0.0)
 
 
 def lane_groups(counts):
     return tuple((lane, "mixed", n) for lane, n in sorted(counts.items(), reverse=True))
 
 
-def allocate(weights, fixed, *, full=False):
+def allocate(weights, fixed, extras, *, full=False):
     """Per-lane rounded budget, then rank, not a wall-time forecast."""
     totals = {lane: sum(values) for lane, values in weights.items() if values}
     if not totals:
         return (), False, 0
+    whole = {lane: total + extras[lane] for lane, total in totals.items()}
     if full:
-        return proportional_groups(totals), False, 0
+        return balanced_groups(whole), False, 0
     counts = {lane: max(1, math.ceil(total / 1520)) for lane, total in totals.items()}
     while sum(counts.values()) > 10 - fixed:
         lane = max((lane for lane in counts if counts[lane] > 1),
                    key=lambda lane: (counts[lane], totals[lane], lane))
         counts[lane] -= 1
-    projected = max(380 + max(totals[lane] / (4 * n), max(weights[lane]))
+    projected = max(380 + max(totals[lane] / (TESTS_AT_ONCE * n), max(weights[lane]))
                     for lane, n in counts.items())
     fallback = projected > 2030
-    groups = proportional_groups(totals) if fallback else lane_groups(counts)
+    groups = balanced_groups(whole) if fallback else lane_groups(counts)
     return groups, fallback, projected
 
 
@@ -98,7 +112,7 @@ def full(root, reason, targets=None):
     weights, _ = measured_weights(targets, dict.fromkeys(targets, "all"), population)
     if set(weights) != {"language", "catalog"}:
         raise SystemExit("full workspace duration evidence must size both lanes")
-    groups, _, _ = allocate(weights, fixed=7, full=True)
+    groups, _, _ = allocate(weights, 7, lane_extras(read_extra_loads(root)), full=True)
     return {"mode": "full", "reason": reason, "targets": None, "pools": list(POOLS),
             "parity": True, "write": sorted(WRITE), "z3": True, "fallback": False,
             "matrix": matrix(groups, catalog_unit=True)}
@@ -227,6 +241,31 @@ def path_targets(paths, targets, closures, package_dirs, manifests, inventory, l
     return selected
 
 
+def planned_loads(root):
+    """Each job of a full run, with the seconds of its tests and of its other steps.
+
+    The tests are those that the basis measured.
+    """
+    planner = importlib.import_module("ci-duration-shard")
+    loads, selection = read_extra_loads(root), full(root, "planned loads")
+    seats = selection["matrix"]["include"]
+    lanes = collections.defaultdict(list)
+    durations = {}
+    for identity, observations in read_workspace_durations(root).items():
+        binary, name = identity.split(" ", 1)
+        lanes[test_lane(binary.rpartition("::")[2], (binary, name))].append((identity, binary, name))
+        durations[identity], = observations.values()
+    result = []
+    for lane, live in lanes.items():
+        own = [seat for seat in seats if seat["lane"] == lane]
+        bins = planner._plan_bins(live, durations, None, "sum-lpt", lane, selection=selection,
+                                  seat=own[0], extra=loads)
+        for seat in own:
+            result.append((seat, bins[seat["shard"] - 1][2],
+                           seat_extra(loads, seat) + loads["audit"].get(lane, 0.0) / len(own)))
+    return sorted(result, key=lambda row: row[0]["shard"])
+
+
 def timing_population(root):
     by_target = collections.defaultdict(list)
     for identity, observations in read_workspace_durations(root).items():
@@ -305,7 +344,8 @@ def classify(root, paths, metadata, *, verify_sources=True, base=None):
         weights, pools = measured_weights(targets, selected, population)
         if parity or write:
             pools.add("cli")
-        groups, fallback, projected = allocate(weights, 5 * parity + 2 * z3_relevant)
+        groups, fallback, projected = allocate(weights, 5 * parity + 2 * z3_relevant,
+                                               lane_extras(read_extra_loads(root)))
         return {"mode": mode, "reason": "selected targets", "targets": selected,
                 "pools": sorted(pools), "parity": parity, "write": write,
                 "z3": z3_relevant, "fallback": fallback, "scoped_rank_seconds": projected,

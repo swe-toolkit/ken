@@ -13,7 +13,7 @@ import sys
 import warnings
 
 import ci_workspace_timings
-from ci_workspace_duration_basis import read_workspace_durations
+from ci_workspace_duration_basis import read_extra_loads, read_workspace_durations
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
 from ci_shard_lanes import SHARD_LANES, SHARD_LANES_BY_MODE, binary_lane, has_catalog_module_rows, test_lane
 import ci_group_selection as scoped
@@ -549,8 +549,12 @@ def project_test_wall_seconds(test_sum_seconds, longest_test_seconds, model):
 
 
 def _plan_bins(live, durations, wall_model=None, objective="default", lane=None, mode="full",
-               selection=None, seat=None):
-    """Assign every live test once, using only the supplied training weights."""
+               selection=None, seat=None, extra=None):
+    """Assign every live test once, using only the supplied training weights.
+
+    `extra` holds the loads of the steps beside the tests. A job that has such a step gets
+    that much less of the tests, and the reported seconds stay those of the tests.
+    """
     if objective == "default":
         objective = "sum-lpt" if wall_model is None else "convex-test-wall"
     if objective not in WORKSPACE_OBJECTIVES:
@@ -568,12 +572,15 @@ def _plan_bins(live, durations, wall_model=None, objective="default", lane=None,
         slots = [other["shard"] - 1 for other in seats
                  if (other["lane"], other["pool"]) == (seat["lane"], seat["pool"])]
         count = len(seats)
+    busy = [0.0] * count
+    if extra is not None and selection is not None:
+        busy = [scoped.seat_extra(extra, other) for other in seats]
     bins = [(0.0, index, 0.0, 0.0, []) for index in range(count)]
     ordered = sorted(live, key=lambda row: (-durations[row[0]], row[0]))
     for rendered, binary_id, name in ordered:
         duration = durations[rendered]
         if objective == "sum-lpt":
-            index = min(slots, key=lambda i: (bins[i][2], i))
+            index = min(slots, key=lambda i: (bins[i][2] + busy[i], i))
         elif objective == "legacy-test-wall-lpt":
             index = min(
                 slots,
@@ -932,7 +939,8 @@ def main():
             RuntimeWarning,
             stacklevel=2,
         )
-    bins = _plan_bins(live, planned_durations, wall_model, objective, lane, mode, selection, seat)
+    extra = read_extra_loads(Path.cwd()) if selection is not None else None
+    bins = _plan_bins(live, planned_durations, wall_model, objective, lane, mode, selection, seat, extra)
 
     if output:
         os.makedirs(output, exist_ok=True)

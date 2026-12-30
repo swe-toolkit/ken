@@ -108,9 +108,10 @@ jobs:
   #
   # The full first wave is 13 workspace, 5 parity and 2 Z3 jobs. Scoped
   # first waves debit the parity/Z3 jobs actually scheduled. The px8f and
-  # tracker jobs wait for the first wave.
+  # tracker jobs take the places of the parity and Z3 jobs, which end long
+  # before the workspace jobs do (run 52761929604: 10 of 45 minutes).
   # The publisher checks the 20-job cap and start times after classification.
-  # Full mode uses the same proportional lane allocator as scoped fallback.
+  # Full mode uses the same lane allocator as scoped fallback.
   # The workspace planner uses the shared baseline weights, with medians for
   # unmeasured identities. Each seat has exactly one checkout lane.
   #
@@ -281,7 +282,9 @@ jobs:
           python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json --lane "$CI_SHARD_LANE"
           phase_timestamp project-filtered end
           phase_timestamp planner start
-          # The classifier and planner use the same pinned untraced weights.
+          # The classifier and planner use the same pinned weights, of the tests
+          # and of the other steps of a job. To take them from a newer run:
+          # scripts/ci_workspace_duration_basis.py refresh RUN
           # Run 46853851813 remains wall calibration only.
           python3 scripts/ci-duration-shard.py inventory.json \
             --objective sum-lpt --lane "$CI_SHARD_LANE" \
@@ -492,7 +495,7 @@ jobs:
   # of target test work, about 124s of avoidable compilation. The explicit
   # Build step remains workspace-wide to check `--locked` compilation.
   native-write-partition:
-    needs: [classify-paths, test-shard, native-rt-parity, z3-process-adapter]
+    needs: [classify-paths, native-rt-parity, z3-process-adapter]
     if: ${{ !cancelled() && needs.classify-paths.outputs.write == 'true' }}
     name: native-slow (px8f auxiliary controls)
     runs-on: ubuntu-latest
@@ -1016,7 +1019,7 @@ jobs:
           free -m
 
   issue-tracker:
-    needs: [classify-paths, test-shard, native-rt-parity, z3-process-adapter]
+    needs: [classify-paths, native-rt-parity, z3-process-adapter]
     if: ${{ !cancelled() && needs.classify-paths.result == 'success' }}
     name: work-item tracker and ignored-row sweep
     runs-on: ubuntu-latest
