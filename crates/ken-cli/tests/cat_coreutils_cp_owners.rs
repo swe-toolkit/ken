@@ -17,7 +17,7 @@ mod recorded_rows;
 use recorded_rows::stated_owners::{
     is_behind_owners, is_closed_when_it_changes_hands, no_right_is_lent,
 };
-use recorded_rows::{check_group, check_rights, check_rows, gnu_rows, Row};
+use recorded_rows::{check_group, check_rights, check_rows, gnu_rows, same_order_of_calls, Row};
 
 const TOOL: &str = "cp";
 
@@ -76,6 +76,58 @@ fn refusals_and_errors_match_gnu() {
 fn every_recorded_row_belongs_to_a_test() {
     let known = |group| GROUPS.iter().any(|(_, known)| *known == group);
     assert!(gnu_rows().iter().all(|row| known(row.group)));
+}
+
+/// AC-2. Promise class: durable invariant of the comparison itself. MEASURED: which exchanges of
+/// two calls it takes, in the order that GNU gave for `-a d e` and for `-a other hard od`.
+/// CLAIMED: only entries of one folder that was copied may change places, since the host lists
+/// them. THE GAP: an operand that is a folder, with a name like one of its own entries, counts
+/// as such an entry.
+#[test]
+fn the_order_of_the_calls_counts() {
+    let lines = |calls: &[&str]| -> Vec<String> {
+        let calls = calls.iter().map(|call| format!("call {call} 1000 996"));
+        calls.collect()
+    };
+    let tree = lines(&["e/sub/b", "e/sub", "e/lo", "e/ld", "e"]);
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &tree);
+    assert!(same(&["e/sub/b", "e/sub", "e/lo", "e/ld", "e"]));
+    assert!(same(&["e/ld", "e/lo", "e/sub/b", "e/sub", "e"]));
+    assert!(!same(&["e/sub", "e/sub/b", "e/lo", "e/ld", "e"]));
+    assert!(!same(&["e/sub/b", "e/sub", "e/lo", "e", "e/ld"]));
+    assert!(!same(&["e/sub/b", "e", "e/sub", "e/lo", "e/ld"]));
+
+    let operands = lines(&["od/other", "od/hard"]);
+    assert!(same_order_of_calls(&operands, &operands));
+    assert!(!same_order_of_calls(
+        &lines(&["od/hard", "od/other"]),
+        &operands
+    ));
+
+    let twice = ["refused c 1000 996 1", "refused c - 996 1"].map(str::to_owned);
+    let turned = [twice[1].clone(), twice[0].clone()];
+    assert!(same_order_of_calls(&twice, &twice) && !same_order_of_calls(&turned, &twice));
+}
+
+/// AC-2. Promise class: durable invariant. A row whose calls were recorded in the order of the
+/// alphabet would pass with a tool that has no order.
+#[test]
+fn some_recorded_calls_are_in_another_order_than_their_names() {
+    let mut rows = gnu_rows();
+    for row in &mut rows {
+        for answer in &mut row.answers {
+            answer
+                .changes
+                .retain(|line| !line.starts_with("made ") && !line.starts_with("now "));
+        }
+    }
+    let is_told = |row: &&Row| {
+        let calls = &row.answers[0].changes;
+        let mut sorted = calls.clone();
+        sorted.sort();
+        !same_order_of_calls(&sorted, calls)
+    };
+    assert!(rows.iter().filter(is_told).count() > 0);
 }
 
 fn row(args: &str) -> Row {

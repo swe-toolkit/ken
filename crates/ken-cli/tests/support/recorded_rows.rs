@@ -13,14 +13,14 @@
 //!
 //! A test of owners runs behind the library of `support/stated_owners.rs`, which states the
 //! accounts and who has each file. The changes of owners that a run has asked for are then
-//! among the lines that are compared.
+//! among the lines that are compared, and so is [their order](same_order_of_calls).
 //!
 //! A `ken run` of a tool spends most of its time checking it. So a row test checks the tool
 //! once, forks, and runs the checked program in one child for each row, on the real host, with
 //! the library function behind `ken run`.
 #![allow(dead_code)] // Each including test binary uses a subset.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CString, OsStr};
 use std::fs::{File, Permissions};
 use std::io::Write;
@@ -609,8 +609,52 @@ pub fn agree(found: &[String], expected: &[String]) -> bool {
     found.len() == expected.len() && found.iter().zip(expected).all(line)
 }
 
+/// Whether two runs that asked for the same changes of owners asked for them in the same order.
+///
+/// With `IN_ORDER` the order is the same throughout. Without it, two entries of one folder may
+/// change places, with all that is below them, if the folder itself changed hands: then the tool
+/// went through the folder, and took them in the order of the host. An entry never changes places
+/// with one below it, two calls for one entry never do, and neither do two operands.
+pub fn same_order_of_calls(found: &[String], expected: &[String]) -> bool {
+    fn calls(lines: &[String]) -> Vec<(&str, &str)> {
+        let words = lines.iter().map(|line| (line, line.split(' ')));
+        let calls = words.filter_map(|(line, mut words)| match words.next() {
+            Some("call" | "refused") => Some((words.next()?, line.as_str())),
+            _ => None,
+        });
+        calls.collect()
+    }
+    let (found, expected) = (calls(found), calls(expected));
+    if IN_ORDER {
+        return found == expected;
+    }
+    let names: BTreeSet<&str> = expected.iter().map(|(name, _)| *name).collect();
+    let is_free = |one: &str, other: &str| {
+        let parts = |name: &str| -> Vec<String> {
+            let parts = name.split('/').filter(|part| *part != ".");
+            parts.map(str::to_owned).collect()
+        };
+        let (one, other) = (parts(one), parts(other));
+        let shared = one.iter().zip(&other).take_while(|(a, b)| a == b).count();
+        let folder = match shared {
+            0 => ".".to_owned(),
+            _ => one[..shared].join("/"),
+        };
+        shared < one.len() && shared < other.len() && names.contains(folder.as_str())
+    };
+    let of_two = |calls: &[(&str, &str)], one: &str, other: &str| -> Vec<String> {
+        let calls = calls.iter().filter(|(name, _)| [one, other].contains(name));
+        calls.map(|(_, line)| line.to_string()).collect()
+    };
+    names.iter().all(|one| {
+        names.range::<&str, _>(*one..).all(|other| {
+            is_free(one, other) || of_two(&found, one, other) == of_two(&expected, one, other)
+        })
+    })
+}
+
 impl Answer {
-    /// Whether a run gave this answer.
+    /// Whether a run gave this answer. The order of its changes does not count here.
     pub fn takes(&self, gave: &Answer) -> bool {
         let sorted = |lines: &[String]| {
             let mut lines = lines.to_vec();
@@ -930,7 +974,18 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
         changes: found,
         exit: *seen.exit.as_ref().unwrap_or(&-1),
     };
-    if outside_kept && row.answers.iter().any(|answer| answer.takes(&gave)) {
+    // With these options a tool goes through a folder by a link to it. Then the calls do not show
+    // which entries it took in the order of the host.
+    let through_links = row.args.iter().any(|arg| {
+        let is_letters = arg.starts_with(b"-") && !arg.starts_with(b"--");
+        is_letters && arg.iter().any(|letter| b"LH".contains(letter))
+            || arg == b"--keep-directory-symlink"
+    });
+    let is_given = |answer: &Answer| {
+        answer.takes(&gave)
+            && (through_links || same_order_of_calls(&gave.changes, &answer.changes))
+    };
+    if outside_kept && row.answers.iter().any(is_given) {
         return None;
     }
     let args: Vec<String> = row.args.iter().map(|arg| escaped(arg)).collect();

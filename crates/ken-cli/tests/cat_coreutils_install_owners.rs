@@ -15,7 +15,7 @@
 mod recorded_rows;
 
 use recorded_rows::stated_owners::{is_behind_owners, no_right_is_lent};
-use recorded_rows::{check_group, check_rights, check_rows, gnu_rows, Row};
+use recorded_rows::{check_group, check_rights, check_rows, gnu_rows, same_order_of_calls, Row};
 
 const TOOL: &str = "install";
 
@@ -73,6 +73,35 @@ fn files_and_folders_match_gnu() {
 fn every_recorded_row_belongs_to_a_test() {
     let known = |group| GROUPS.iter().any(|(_, known)| *known == group);
     assert!(gnu_rows().iter().all(|row| known(row.group)));
+}
+
+/// AC-2. Promise class: durable invariant of the comparison itself. MEASURED: each recorded row
+/// with two calls that differ, against itself with these two exchanged. CLAIMED: the order in
+/// which `install` asks for the changes of owners counts. THE GAP: none known.
+#[test]
+fn the_order_of_the_calls_counts() {
+    let mut exchanged = 0;
+    for row in gnu_rows() {
+        for answer in &row.answers {
+            let is_call = |line: &String| line.starts_with("call ") || line.starts_with("refused ");
+            let calls: Vec<String> = answer
+                .changes
+                .iter()
+                .filter(|l| is_call(l))
+                .cloned()
+                .collect();
+            assert!(same_order_of_calls(&answer.changes, &calls));
+            for at in 1..calls.len() {
+                let mut turned = calls.clone();
+                turned.swap(at - 1, at);
+                if turned != calls {
+                    assert!(!same_order_of_calls(&turned, &calls), "{row:?}");
+                    exchanged += 1;
+                }
+            }
+        }
+    }
+    assert!(exchanged > 0);
 }
 
 fn row(args: &str) -> Row {
