@@ -499,6 +499,10 @@ claim with no conformance case is a claim no one can rely on
   three mutation obligations. Group 6 uses the 47 public function, procedure,
   constant, and theorem declarations of `Capability.System.IO`, including
   `write_all_count_fits`; it excludes the module-level export list.
+- `runtime/seed-native-library-uses-another-library.md` — Chapters 46 §1.3
+  and 49 library-on-library linkage: nine source-equivalence rows, single
+  definition with adapter control, dependency pins and pre-link refusals,
+  trust reporting, the archive-symbol unit row, and five mutations.
 - `runtime/evaluation/seed-j-endpoint-comparison.md` — `J` with stuck
   primitive and match endpoints: matching and differing operands, branches,
   and captures under a dependent motive, plus a regular-motive control
