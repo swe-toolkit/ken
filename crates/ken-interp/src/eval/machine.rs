@@ -1071,6 +1071,39 @@ fn reduce_primitive(
     prim_reduce_inner(symbol, args)
 }
 
+/// How `fam` recurs in the fields of `ctor`, a constructor of `family`, as the values of
+/// these fields are stored. The kernel's shape has a pair for each pair type; a pair
+/// whose second part is a proof is stored as its first part, and only the type tells
+/// the two apart. The count of the shapes is the kernel's: no proof holds a family.
+fn stored_shapes(
+    family: &ken_kernel::env::InductiveDecl,
+    ctor: &ken_kernel::ConstructorDecl,
+    fam: GlobalId,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Option<Vec<ken_kernel::inductive::RecursiveArgumentShape>> {
+    let count = family.params.len();
+    let shapes = recursive_shapes(globals, ctor, fam, count).ok()?;
+    if shapes.iter().any(|recursive| holds_pair(&recursive.shape)) {
+        if let Some(stored) = stored_constructor(family, ctor, globals, store) {
+            return recursive_shapes(globals, &stored, fam, count).ok();
+        }
+    }
+    Some(shapes)
+}
+
+fn holds_pair(shape: &RecursiveShape) -> bool {
+    match shape {
+        RecursiveShape::Direct { .. } => false,
+        RecursiveShape::Pi { body, .. } => holds_pair(body),
+        RecursiveShape::Sigma { .. } => true,
+        RecursiveShape::Former { arguments, .. } => arguments
+            .iter()
+            .filter_map(|argument| argument.shape.as_deref())
+            .any(holds_pair),
+    }
+}
+
 /// How `ctor` enters `method`: worked out once for a method inside a body that
 /// the store holds, and each time for any other. `None` if a recursive field of
 /// `ctor` has no shape.
@@ -1080,9 +1113,9 @@ fn reduce_primitive(
 /// no typing context is needed for it.
 fn arm_of(
     method: &TermRef<'_>,
+    family: &ken_kernel::env::InductiveDecl,
     ctor: &ken_kernel::ConstructorDecl,
     fam: GlobalId,
-    params: usize,
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) -> Option<Rc<Arm>> {
@@ -1094,8 +1127,7 @@ fn arm_of(
     {
         return arm.clone();
     }
-    let arm = recursive_shapes(globals, ctor, fam, params)
-        .ok()
+    let arm = stored_shapes(family, ctor, fam, globals, store)
         .map(|shapes| Rc::new(new_arm(term, ctor.args.len(), shapes, globals, store)));
     if method.shared_root().is_some_and(|root| store.owns(root)) {
         if let Some(scope) = store.scope_of(globals) {
@@ -1190,7 +1222,7 @@ fn elim_step<'a>(
                 return Ctl::Return(EvalVal::Neutral);
             }
             let method = cx.method(k);
-            let Some(arm) = arm_of(&method, ctor_decl, cx.fam, m, globals, store) else {
+            let Some(arm) = arm_of(&method, ind, ctor_decl, cx.fam, globals, store) else {
                 return Ctl::Return(EvalVal::Neutral);
             };
             let ihs = arm.results.iter().rev().map(|result| match result {
@@ -1399,6 +1431,7 @@ fn lift_step<'a>(
                 &source_args,
                 sort,
                 globals,
+                store,
             );
             former_step(
                 Box::new(FormerLift {
@@ -1456,6 +1489,7 @@ fn guest_shape(
     level_args: &[Level],
     arguments: &[ken_kernel::inductive::RecursiveFormerArgument],
     guest: GlobalId,
+    store: &mut EvalStore,
 ) -> Option<RecursiveShape> {
     let count = host.params.len();
     let params: Vec<_> = arguments
@@ -1463,14 +1497,23 @@ fn guest_shape(
         .iter()
         .map(|argument| argument.term.clone())
         .collect();
-    let field = subst_outer(constructor.args.get(position)?, count, &params, position);
-    let field = ken_kernel::env::ConstructorDecl {
-        args: vec![subst_levels(&field, &host.level_params, level_args)],
-        ..constructor.clone()
-    };
     let guest_params = globals.inductive(guest)?.params.len();
-    let mut shapes = recursive_shapes(globals, &field, guest, guest_params).ok()?;
-    Some(shapes.pop()?.shape)
+    let shape_in = |constructor: &ken_kernel::env::ConstructorDecl| {
+        let field = subst_outer(constructor.args.get(position)?, count, &params, position);
+        let field = ken_kernel::env::ConstructorDecl {
+            args: vec![subst_levels(&field, &host.level_params, level_args)],
+            ..constructor.clone()
+        };
+        let mut shapes = recursive_shapes(globals, &field, guest, guest_params).ok()?;
+        Some(shapes.pop()?.shape)
+    };
+    let shape = shape_in(constructor)?;
+    if holds_pair(&shape) {
+        if let Some(stored) = stored_constructor(host, constructor, globals, store) {
+            return shape_in(&stored);
+        }
+    }
+    Some(shape)
 }
 
 /// The `Former` lift's work, in the recursive evaluator's order. The first
@@ -1487,6 +1530,7 @@ fn former_plan(
     source_args: &[EvalVal],
     sort: AllSupportSort,
     globals: &GlobalEnv,
+    store: &mut EvalStore,
 ) -> Vec<FormerOp> {
     let mut ops = Vec::new();
     let constructor = &host.constructors[ordinal];
@@ -1508,8 +1552,7 @@ fn former_plan(
             ops.push(FormerOp::Abort);
             return ops;
         };
-        let Ok(host_recursive) = recursive_shapes(globals, constructor, former, host.params.len())
-        else {
+        let Some(host_recursive) = stored_shapes(host, constructor, former, globals, store) else {
             ops.push(FormerOp::Abort);
             return ops;
         };
@@ -1557,6 +1600,7 @@ fn former_plan(
                     level_args,
                     arguments,
                     guest,
+                    store,
                 ) {
                     Some(evidence) => Rc::new(evidence),
                     None => {
