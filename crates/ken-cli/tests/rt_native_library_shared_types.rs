@@ -523,7 +523,7 @@ fn answer (n : Int) : Int = good (MkOwn (Two n) n)\n";
                 more.symbol.push(b'e');
                 companion.declarations.insert(at + 1, more);
             },
-            [shape, "it has a module, and no export has it in its type"],
+            [shape, "it has a module, and no program can meet it"],
         ),
         (
             &to("Kind", trailing),

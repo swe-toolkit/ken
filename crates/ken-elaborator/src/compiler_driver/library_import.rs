@@ -20,6 +20,9 @@ use ken_runtime::LibraryFunctions;
 use sha2::{Digest, Sha256};
 
 use super::constructor_digests::{constructor_digest, Origin};
+use super::library_classes::{
+    register_classes, register_instances, stated_instances, Contained, Overlap,
+};
 use super::library_effects::{
     checked_declarations, described, read_fact, DeclarationTable, DeclaredFact,
 };
@@ -350,20 +353,28 @@ impl ImportedLibraries {
         }
     }
 
+    /// The last component of the name of `id`, and whose it is.
+    fn whose(
+        &self,
+        env: &ElabEnv,
+        globals: &BTreeMap<GlobalId, String>,
+        id: GlobalId,
+    ) -> Option<(String, String)> {
+        if let Some(declared) = self.declared.get(&id) {
+            return Some(declared.clone());
+        }
+        let name = globals.get(&id)?.rsplit('.').next()?;
+        let owner = match env.module_state.declaring_module(id) {
+            _ if env.prelude_env.pre_source_names.contains_key(&id) => "the prelude".into(),
+            Some(module) => format!("the module {module}"),
+            None => "this program".into(),
+        };
+        Some((name.to_string(), owner))
+    }
+
     fn namesakes(&self, env: &ElabEnv, expected: &Term, found: &Term) -> Vec<String> {
         let globals = crate::names_by_id(&env.globals);
-        let whose = |id: GlobalId| {
-            if let Some(declared) = self.declared.get(&id) {
-                return Some(declared.clone());
-            }
-            let name = globals.get(&id)?.rsplit('.').next()?;
-            let owner = match env.module_state.declaring_module(id) {
-                _ if env.prelude_env.pre_source_names.contains_key(&id) => "the prelude".into(),
-                Some(module) => format!("the module {module}"),
-                None => "this program".into(),
-            };
-            Some((name.to_string(), owner))
-        };
+        let whose = |id: GlobalId| self.whose(env, &globals, id);
         let [expected, found] = [expected, found].map(|ty| {
             let mut heads = BTreeSet::new();
             collect_heads(&env.env, ty, &mut heads);
@@ -593,6 +604,8 @@ struct Brought {
     of_modules: ModuleDeclarations,
     /// Of each library, all that its files name.
     libraries: BTreeMap<String, ModuleDeclarations>,
+    /// What the tables of a library state the effects of, and with them the fields.
+    described: BTreeSet<GlobalId>,
 }
 
 /// What stands in `env` of the file modules that `companion` names: what the program
@@ -653,18 +666,23 @@ fn import_library(
         if symbol != export.saved_symbol() {
             return Err(refused(format!("the file is the export {symbol}")));
         }
-        // What the prelude of this program assumes, it assumes already.
-        let foreign = |assumption: &&Assumption| assumption.symbol.components[0] != "prelude";
+        // What this program's prelude and its own modules assume, it assumes already.
+        let foreign = |assumption: &&Assumption| {
+            let id = reader.id(&assumption.symbol);
+            let module = id.and_then(|id| env.module_state.declaring_module(id));
+            !is_of_prelude(&assumption.symbol) && module.is_none()
+        };
         if let Some(assumption) = assumptions.iter().find(foreign) {
-            return Err((
-                Check::Trust,
-                format!(
-                    "{} rests on {} : {}, which nobody proved",
-                    export.symbol,
-                    assumption.symbol,
-                    reader.statement(assumption)
-                ),
-            ));
+            let mut reason = format!(
+                "{} rests on {} : {}, which nobody proved",
+                export.symbol,
+                assumption.symbol,
+                reader.statement(assumption)
+            );
+            if let Some(module) = companion.modules.get(&assumption.symbol) {
+                reason += &format!("; a program that imports {module} assumes it itself");
+            }
+            return Err((Check::Trust, reason));
         }
         roots.push(root);
         libraries.checked.push(CheckedExport {
@@ -696,6 +714,28 @@ fn import_library(
     for (id, value) in literals {
         env.num_values.entry(id).or_insert(value);
     }
+    env.class_env.enter_loaded_unit();
+    let number = env.class_env.current_module;
+    let new = env.env.decls().skip(before).map(|decl| (decl.id(), number));
+    env.class_env.global_modules.extend(new);
+
+    let all = declared.reached(&env.env, roots.iter().copied());
+    let all = all
+        .map_err(|error| (Check::Shape, error.to_string()))?
+        .into_iter();
+    let contained = all
+        .filter(|(symbol, _)| is_own(symbol))
+        .map(|(symbol, (id, _))| (symbol, id));
+    let contained = contained.collect::<Contained>();
+    let in_table = |(symbol, reason): (StableSymbol, String)| {
+        (
+            Check::Shape,
+            format!("declaration table, {symbol}: {reason}"),
+        )
+    };
+    let facts = &companion.declarations;
+    let name = |symbol: &StableSymbol| source_name(&module, symbol, 0);
+    register_classes(env, &contained, &companion.records, facts, name).map_err(in_table)?;
 
     let mut types = Vec::with_capacity(roots.len());
     for (export, root) in companion.exports.iter().zip(&roots) {
@@ -729,30 +769,60 @@ fn import_library(
         .map_err(|reason| (Check::Shape, reason))?;
     let described = described(env, &declared, &roots)
         .map_err(|error| (Check::Shape, error.to_string()))?;
-    let facts = &companion.declarations;
-    let declarations = checked_declarations(env, &declared, &roots, &described, facts)
-        .map_err(|(symbol, reason)| {
-            (Check::Shape, format!("declaration table, {symbol}: {reason}"))
-        })?;
-    let meeting = meeting(env, &declared, &roots);
+    let declarations = checked_declarations(env, &declared, &roots, &described, &contained, facts)
+        .map_err(in_table)?;
+    let instances = stated_instances(&contained, facts);
+    let of_module = |symbol: &StableSymbol, _| companion.modules.contains_key(symbol);
+    let meeting = meeting(env, &declared, &roots, &instances, of_module);
     let meeting = meeting.map_err(|error| (Check::Shape, error.to_string()))?;
-    check_modules(env, &declared, &meeting, &companion.modules, &present)
-        .map_err(|reason| (Check::Shape, reason))?;
+    check_modules(
+        env,
+        &declared,
+        &meeting,
+        &companion.modules,
+        &instances,
+        &present,
+    )
+    .map_err(|reason| (Check::Shape, reason))?;
+    let undescribed = taken.iter().filter_map(|symbol| {
+        let there = present
+            .get(symbol)
+            .filter(|there| there.library.is_some())?;
+        (!brought.described.contains(&there.id)).then_some(there.id)
+    });
+    let undescribed = undescribed.collect::<BTreeSet<_>>();
     let same = compare_taken(
         env,
         &declared,
         &roots,
         &taken,
         &companion.records,
-        &companion.declarations,
+        facts,
         &present,
+        &undescribed,
     );
     same.map_err(|(export, error)| {
         let place = roots.iter().position(|root| *root == export);
         let export = &companion.exports[place.unwrap_or(0)].symbol;
         (Check::Shape, format!("{export}: {error}"))
     })?;
-    records.retain(|record| is_new(record.id));
+    records.retain(|record| is_new(record.id) || undescribed.contains(&record.id));
+    let package = |symbol: &StableSymbol| companion.modules.get(symbol).unwrap_or(&module).clone();
+    register_instances(env, &declared, &contained, facts, package).map_err(|overlap| {
+        let Overlap {
+            class,
+            head,
+            symbol,
+            present,
+        } = overlap;
+        let own = owner_of(&companion, &module, &symbol);
+        let other = libraries.whose(env, &crate::names_by_id(&env.globals), present);
+        let other = other.map_or_else(|| "this program".to_string(), |(_, owner)| owner);
+        let reason = format!(
+            "{module} brings the instance {class} {head} of {own}, and there is the one of {other}"
+        );
+        (Check::Shape, reason)
+    })?;
 
     let archive =
         std::fs::read(folder.join(format!("lib{module}.a"))).map_err(at(Check::Archive))?;
@@ -813,10 +883,7 @@ fn import_library(
                 .insert(id, constructor_digest(origin, symbol));
             constructor_names.push((id, source_name(&module, symbol, 1)));
         }
-        let owner = match companion.modules.get(symbol) {
-            Some(module) => format!("the module {module}"),
-            None => format!("the library {module}"),
-        };
+        let owner = owner_of(&companion, &module, symbol);
         libraries
             .declared
             .insert(id, (leaf(symbol).to_string(), owner));
@@ -825,6 +892,9 @@ fn import_library(
             env.module_state.library_names.insert(id, name);
         }
     }
+    brought
+        .described
+        .extend(described.values().map(|(_, id)| *id));
     let table = ModuleDeclarations::of_library(&env.env, &declared, &module);
     brought.libraries.insert(module.clone(), table);
     brought
@@ -990,6 +1060,14 @@ fn source_name(module: &str, symbol: &StableSymbol, owners: usize) -> String {
     match path {
         [] => format!("{module}.{name}"),
         path => format!("{}.{name}", path.join(".")),
+    }
+}
+
+/// Whose the declaration `symbol` of the library `module` is, for a message.
+fn owner_of(companion: &Companion, module: &str, symbol: &StableSymbol) -> String {
+    match companion.modules.get(symbol) {
+        Some(module) => format!("the module {module}"),
+        None => format!("the library {module}"),
     }
 }
 

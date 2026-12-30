@@ -373,7 +373,7 @@ impl Companion {
         let mut reader = Reader(fields);
         assert_eq!(
             (reader.text().as_str(), reader.number()),
-            ("KenNativeLibraryCompanion", 6)
+            ("KenNativeLibraryCompanion", 7)
         );
         reader.text();
         assert_eq!(
@@ -427,15 +427,16 @@ impl Companion {
         let field_table = Sha256::digest(&before[..before.len() - reader.0.len()]);
         let declarations = (0..reader.number())
             .map(|_| {
-                let symbol = reader.symbol("decl");
-                assert_eq!(reader.text(), "effects");
+                let (symbol, kind) = (reader.symbol("decl"), reader.text());
+                assert!(["class", "effects", "instance"].contains(&kind.as_str()));
                 let length = reader.number() as usize;
                 reader.raw(length);
-                symbol
+                (symbol, kind)
             })
             .collect::<Vec<_>>();
         assert!(declarations.windows(2).all(|two| two[0] < two[1]));
-        assert!(declarations.len() >= exports.len());
+        let with_effects = declarations.iter().filter(|(_, kind)| kind == "effects");
+        assert!(with_effects.count() >= exports.len());
         let archive_digest = reader.raw(32).to_vec();
         let support = reader.text();
         let digest = support.strip_prefix("ken-runtime-support-abi-v0:").unwrap();
@@ -1116,14 +1117,37 @@ fn an_export_whose_values_do_not_cross_is_listed_without_a_native_name() {
             "argument 1 is a type",
         ),
         ("pub const f : Int = (1 : Int)", "it takes no argument"),
-        // A class in the body alone, or in that of a function in an index, is no part of the
-        // type.
+        // A class in the body alone, or in that of a function in an index, is no reason.
         (
             "class C a { one : a; two : a }\ninstance C Int { one = 1; two = 2 }
 fn one_of (n : Int) : Int where (c : C Int) = c.one
 data At : Int → Type where { MkAt : (n : Int) → At n }
 pub fn f (a : Type) (n : Int) (x : At (one_of n)) : Int = one_of n",
             "argument 1 is a type",
+        ),
+        // A class holds functions, so it has no form that crosses. Behind a name, in a pair
+        // and in a field it is one too.
+        (
+            "class C a { one : a; two : a }\npub fn f (c : C Int) : Int = c.one",
+            "argument 1 is a class",
+        ),
+        (
+            "class C a { one : a; two : a }\ndef D = C Int\npub fn f (n : Int) (c : D) : Int = n",
+            "argument 2 is a class",
+        ),
+        (
+            "class C a { one : a; two : a }\npub fn f (c : (_ : Int) × C Int) : Int = c.1",
+            "argument 1 is a class",
+        ),
+        (
+            "class C a { one : a; two : a }\ndata Box = MkBox Int (C Int)
+data Two = MkTwo (List Box)\npub fn f (n : Int) (x : Two) : Int = n",
+            "argument 2",
+        ),
+        (
+            "class C a { one : a; two : a }\ninstance C Int { one = 1; two = 2 }
+fn made (n : Int) : C Int = C_instance_Int\npub fn f (n : Int) : C Int = made n",
+            "its result is a class",
         ),
     ] {
         let directory = source(text);
@@ -1158,28 +1182,6 @@ fn an_export_of_another_shape_is_refused_and_nothing_is_written() {
     let refused =
         |text: &str, exports: &[&str], reason: &str| refused_in(source(text), exports, reason);
     for (text, reason) in [
-        (
-            "class C a { one : a; two : a }\npub fn f (c : C Int) : Int = c.one",
-            "argument 1 is or holds a class",
-        ),
-        (
-            "class C a { one : a; two : a }\ndef D = C Int\npub fn f (n : Int) (c : D) : Int = n",
-            "argument 2 is or holds a class",
-        ),
-        (
-            "class C a { one : a; two : a }\npub fn f (c : (_ : Int) × C Int) : Int = c.1",
-            "argument 1 is or holds a class",
-        ),
-        (
-            "class C a { one : a; two : a }\ndata Box = MkBox Int (C Int)
-data Two = MkTwo (List Box)\npub fn f (a : Type) (n : Int) (x : Two) : Int = n",
-            "argument 3 is or holds a class",
-        ),
-        (
-            "class C a { one : a; two : a }\ninstance C Int { one = 1; two = 2 }
-fn made (n : Int) : C Int = C_instance_Int\npub fn f (a : Type) (n : Int) : C Int = made n",
-            "its result is or holds a class",
-        ),
         ("fn f (n : Int) : Int = n", "it is not declared `pub`"),
         (
             "pub fn g (n : Int) : Int = n",

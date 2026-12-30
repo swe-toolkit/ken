@@ -490,7 +490,6 @@ fn an_exported_type_stands_in_the_type_table() {
 /// Section 4.1. What the builder refuses, and what it only reports.
 #[test]
 fn the_builder_tells_which_types_are_no_exports() {
-    let class = "pub class Shows a { shows : a → Int; other : Int }\n";
     let build = |text: &str, export: &str| {
         let folder = Folder::new(&[]);
         folder.write("L.ken", text);
@@ -507,29 +506,34 @@ fn the_builder_tells_which_types_are_no_exports() {
         )
     };
     for (text, export, reason) in [
-        (class.to_string(), "Shows", "it is a class"),
         (
-            format!("{class}pub data Dep = MkDep (Shows Int)"),
-            "Dep",
-            "it holds a class",
-        ),
-        (
-            format!("{class}pub def Of = Shows Int"),
-            "Of",
-            "it holds a class",
-        ),
-        (
-            "pub data Dep = MkDep Int".into(),
+            "pub data Dep = MkDep Int",
             "MkDep",
             "the source does not declare it",
         ),
+        (
+            "class Shows a { shows : a → Int }\ninstance Shows Int { shows = λn. n }\n",
+            "Shows",
+            "it is not declared `pub`",
+        ),
     ] {
-        let (code, error) = build(&text, export);
+        let (code, error) = build(text, export);
         assert_eq!(code, Some(1), "{text}: {error}");
         assert!(
             error.contains("E0092") && error.contains(reason),
             "{text}: {error}"
         );
+    }
+    // The name of a class is also that of each of its instances.
+    let class = "pub class Shows a { shows : a → Int; other : Int }
+instance Shows Int { shows = λn. n; other = 1 }
+pub data Dep = MkDep (Shows Int)
+pub def Of = Shows Int
+";
+    for export in ["Shows", "Dep", "Of"] {
+        let (code, notes) = build(class, export);
+        assert_eq!(code, Some(0), "{export}: {notes}");
+        assert!(!notes.contains("compiles it"), "{notes}");
     }
     let text = "pub prop Proof (a : Type) : Omega where { intro : Proof a }\n";
     let (code, notes) = build(text, "Proof");

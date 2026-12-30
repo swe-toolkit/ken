@@ -375,36 +375,6 @@ fn a_table_that_says_less_than_the_bodies_is_refused() {
     assert!(built.status.success(), "{built:?}");
 }
 
-/// Section 4.1. `big` uses only the number of an instance that also acts. Its body names
-/// the whole instance, so the library cannot show that `big` is pure.
-#[test]
-fn a_function_that_reaches_an_effect_without_stating_it_is_no_export() {
-    let folder = Folder::with_catalog(&[]);
-    folder.write(
-        "L.ken",
-        "import Capability.Console.Text (write)
-import Capability.Process.Exit (host_console)
-class Acts a { proc go : Int →[Console] HostIO AFull (Result IOError Unit); size : Int }
-proc say (n : Int) : HostIO AFull (Result IOError Unit) visits [Console] =
-  host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout b\"say\")
-instance Acts Bool { go = say; size = 7 }
-fn size_of (a : Type) (d : Acts a) : Int = d.size
-pub fn big (n : Int) : Int = add_int n (size_of Bool Acts_instance_Bool)
-",
-    );
-    let paths = ["L.ken", "out"].map(|name| folder.path(name));
-    let built = folder
-        .ken()
-        .args(["--library", "big"])
-        .args(paths)
-        .output()
-        .unwrap();
-    let error = error(&folder, &built);
-    let reason = "library export big: its body reaches the effect Console, which its row does \
-                  not state";
-    assert!(error.contains("E0092") && error.contains(reason), "{error}");
-}
-
 /// AC-4. Every public function and type of the module, a function to propositions among
 /// them. The names that it passes on from the prelude are no declarations of it.
 #[test]

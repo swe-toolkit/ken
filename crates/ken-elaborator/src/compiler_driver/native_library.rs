@@ -22,11 +22,10 @@ use super::library_modules::{
     field_names, library_modules, meeting, stated_libraries, LibraryTable, ModuleTable,
 };
 use super::library_types::{
-    class_in_exported_type, class_in_type, export_type, is_type, is_type_definition,
-    reached_from_types, ExportType,
+    export_type, is_type, is_type_definition, reached_from_types, ExportType,
 };
 use super::*;
-use crate::ast::{Fixity, FixityAssoc};
+use crate::ast::{self, Fixity, FixityAssoc};
 use crate::checked_core::CanonicalSink;
 use crate::saved_export::{
     is_of_prelude, is_own, library_of, saved_export_digest, write_saved_export, DeclaredNames,
@@ -34,7 +33,7 @@ use crate::saved_export::{
 };
 
 pub(super) const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
-pub(super) const COMPANION_VERSION: u64 = 6;
+pub(super) const COMPANION_VERSION: u64 = 7;
 const COMPANION_SPEC_REF: &str = "spec/40-runtime/49-library-artifact-contract.md";
 const NAME_KIND: &str = "KenNativeLibraryExportName";
 const NAME_VERSION: u64 = 2;
@@ -82,9 +81,10 @@ pub struct NativeLibraryCompanion {
     pub records: Vec<(StableSymbol, Vec<String>)>,
     /// The declaration table (section 2.2): the effects of each export and of each
     /// declaration that a program can meet in its type, the path of the file module that
-    /// declares it, where one does, and the premises of those that have any; and the
-    /// `companion_hash` of each library with which this one was built. By the octets of
-    /// the symbol, and then by the kind.
+    /// declares it, where one does, and the premises of those that have any; which of all
+    /// that the files hold is a class or an instance; and the `companion_hash` of each
+    /// library with which this one was built. By the octets of the symbol, and then by the
+    /// kind.
     pub declarations: Vec<(StableSymbol, DeclaredFact)>,
     pub native_archive_digest: [u8; 32],
     pub runtime_support_abi_identity: String,
@@ -253,10 +253,22 @@ pub struct NativeLibraryBuildOutput {
     pub of_prelude: Vec<String>,
     /// The introductions of the propositions in the type table. A program that imports the
     /// library has the proposition's name and not these.
-    pub missing_introductions: Vec<String>,
+    pub missing_introductions: Vec<MissingIntroduction>,
+    /// The library's instances of public classes that a `where` of a program does not find,
+    /// though it does from source: the class has no parameter, so nothing says for which
+    /// type each is.
+    pub unfound_instances: Vec<String>,
     pub open_obligation_reports: Vec<String>,
     /// Present if it was asked for.
     pub resolution_report: Option<String>,
+}
+
+/// An introduction such as `Proof.intro` of a proposition that a library makes public.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MissingIntroduction {
+    pub name: String,
+    /// The module from which a program can import it, if it is not the library's own.
+    pub module: Option<String>,
 }
 
 /// A public type that a program which imports the library cannot name.
@@ -268,7 +280,6 @@ pub struct UnnamedType {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnnamedReason {
-    Class,
     NotReached,
     Assumed,
 }
@@ -276,7 +287,6 @@ pub enum UnnamedReason {
 impl fmt::Display for UnnamedType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let reason = match self.reason {
-            UnnamedReason::Class => "a class does not cross the boundary of a library",
             UnnamedReason::NotReached => "no export has it in its type",
             UnnamedReason::Assumed => "it is assumed and has no definition",
         };
@@ -318,6 +328,7 @@ pub fn build_native_library(
     } = program_names(&library, &names, &roots).map_err(unnamed)?;
     let hashes = library.libraries.companion_hashes();
     let facts = stated_declarations(&library, &names, &roots, &modules, hashes)?;
+    let unfound_instances = unfound_instances(&library, &names, &facts).map_err(unnamed)?;
     let records_digest = records_digest(&records);
     let ElaboratedNativeProgramV1 {
         env,
@@ -499,6 +510,7 @@ pub fn build_native_library(
         unnamed_types,
         of_prelude,
         missing_introductions,
+        unfound_instances,
         open_obligation_reports,
         resolution_report,
     })
@@ -566,7 +578,7 @@ struct ProgramNames {
     records: Vec<(StableSymbol, Vec<String>)>,
     modules: ModuleTable,
     unnamed: Vec<UnnamedType>,
-    missing_introductions: Vec<String>,
+    missing_introductions: Vec<MissingIntroduction>,
 }
 
 /// From what the types of the exports reach: the types and constructors that the module
@@ -579,10 +591,12 @@ fn program_names(
 ) -> Result<ProgramNames, SavedExportError> {
     let env = &library.env;
     let exports = roots.iter().map(|root| root.id).collect::<Vec<_>>();
-    let modules = library_modules(env, &meeting(env, names, &exports)?);
+    let of_module = |_: &StableSymbol, id| env.module_state.declaring_module(id).is_some();
+    let instances = env.class_env.instance_ids();
+    let modules = library_modules(env, &meeting(env, names, &exports, &instances, of_module)?);
     let mut reached = reached_from_types(env, names, exports)?;
     reached.retain(|symbol, _| !is_of_prelude(symbol));
-    let is_class = |id: GlobalId| env.class_env.class_by_id(id).is_some();
+    let globals = crate::names_by_id(&env.globals);
     let ids = reached.values().copied().collect::<BTreeSet<_>>();
     let (mut types, mut unnamed) = (BTreeMap::new(), BTreeMap::new());
     let mut missing_introductions = Vec::new();
@@ -597,17 +611,21 @@ fn program_names(
         if !is_type(env, ty) {
             continue;
         }
-        let reason = if is_class(ty) {
-            UnnamedReason::Class
-        } else if !ids.contains(&ty) {
+        let reason = if !ids.contains(&ty) {
             UnnamedReason::NotReached
         } else if env.env.inductive(ty).is_none() && !is_type_definition(env, ty) {
             UnnamedReason::Assumed
         } else {
-            let canonical = module_of(library).map(|module| format!("{module}.{name}"));
-            let canonical = canonical.as_ref().unwrap_or(name);
+            // A module can pass on a proposition of another one, which has introductions
+            // under its name there.
+            let canonical = globals.get(id).unwrap_or(name);
+            let module = env.module_state.declaring_module(*id);
+            let module = module.filter(|module| Some(*module) != module_of(library));
             let introductions = env.module_state.introductions_of(canonical).iter();
-            missing_introductions.extend(introductions.map(|intro| format!("{name}.{intro}")));
+            missing_introductions.extend(introductions.map(|intro| MissingIntroduction {
+                name: format!("{name}.{intro}"),
+                module: module.map(str::to_string),
+            }));
             types.insert(name.clone(), symbol.clone());
             continue;
         };
@@ -643,11 +661,45 @@ fn stated_declarations(
     let env = &library.env;
     let exports = roots.iter().map(|root| root.id).collect::<Vec<_>>();
     let described = described(env, names, &exports).map_err(unnamed)?;
-    let table = library_declarations(env, names, &exports, &described, modules, libraries);
+    let all = names.reached(&env.env, exports.iter().copied());
+    let own = all.map_err(unnamed)?.into_iter();
+    let own = own.filter(|(symbol, _)| is_own(symbol));
+    let contained = own.map(|(symbol, (id, _))| (symbol, id)).collect();
+    let table = library_declarations(
+        env, names, &exports, &described, &contained, modules, libraries,
+    );
     table.map_err(|(symbol, reason)| NativeProgramBuildError::LibraryExport {
         name: symbol.components.last().cloned().unwrap_or_default(),
         reason,
     })
+}
+
+fn unfound_instances(
+    library: &ElaboratedNativeProgramV1,
+    names: &DeclaredNames,
+    facts: &DeclarationTable,
+) -> Result<Vec<String>, SavedExportError> {
+    let env = &library.env;
+    let public = public_ids(library)
+        .map(|(_, id)| *id)
+        .collect::<BTreeSet<_>>();
+    let mut unfound = Vec::new();
+    for id in env.class_env.instance_ids() {
+        let instance = env.class_env.instance_by_id(id);
+        let is_public = instance.is_some_and(|instance| public.contains(&instance.class_id));
+        // A program finds one of another module by the import of that module.
+        let is_own = env.module_state.declaring_module(id) == module_of(library);
+        let symbol = names.symbol(id)?;
+        let has_no_head = |(of, fact): &(StableSymbol, DeclaredFact)| {
+            let unstated = |i: &DeclaredInstance| i.head == InstanceHead::Unstated;
+            of == symbol && matches!(fact, DeclaredFact::Instance(i) if unstated(i))
+        };
+        if is_public && is_own && facts.iter().any(has_no_head) {
+            unfound.extend(symbol.components.last().cloned());
+        }
+    }
+    unfound.sort();
+    Ok(unfound)
 }
 
 /// The path of the library's module, if it was loaded by one.
@@ -685,11 +737,14 @@ fn library_roots(
             .and_then(|text| crate::parser::parse_decls(&text))
             .map_err(CompilerDriverError::Elaboration)
             .map_err(NativeProgramBuildError::Driver)?;
-        visible.extend(
-            declarations
-                .iter()
-                .map(|decl| (decl.name().to_string(), decl.is_pub())),
-        );
+        // An instance has the name of its class there.
+        let named = declarations.iter().filter(|decl| {
+            !matches!(
+                decl,
+                ast::Decl::InstanceDecl { .. } | ast::Decl::DeriveDecl { .. }
+            )
+        });
+        visible.extend(named.map(|decl| (decl.name().to_string(), decl.is_pub())));
     }
     let passed_on = public_ids(library).collect::<BTreeMap<_, _>>();
     let mut roots = Vec::<LibraryRoot>::with_capacity(exports.len());
@@ -762,20 +817,10 @@ fn library_roots(
                         let body = eta_long(&ty, body);
                         ExportForm::Linked(ty, body)
                     }
-                    Err(reason) => {
-                        if let Some(reason) = class_in_type(env, ty) {
-                            return Err(refuse(name, reason));
-                        }
-                        ExportForm::Compiled(reason)
-                    }
+                    Err(reason) => ExportForm::Compiled(reason),
                 }
             }
-            _ => {
-                if let Some(reason) = class_in_exported_type(env, id) {
-                    return Err(refuse(name, reason.into()));
-                }
-                ExportForm::Type
-            }
+            _ => ExportForm::Type,
         };
         let saved = write_saved_export(env, id)
             .map_err(|error| refuse(name, format!("it cannot be saved: {error}")))?;

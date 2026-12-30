@@ -12,9 +12,7 @@
 //! **MEASURED:** exit status and standard output of the linked program, of the build from
 //! source and of `ken run`; the two words of a carrier, read by a C function that stands
 //! between program and library; and each refusal. **CLAIMED:** a value has one meaning in
-//! two objects that were compiled apart. **GAP:** the listed programs and inputs; a type
-//! that is a class of the library itself is refused by the builder of a library only,
-//! because a saved export does not say what is a class.
+//! two objects that were compiled apart. **GAP:** the listed programs and inputs.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 

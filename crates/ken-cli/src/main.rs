@@ -611,7 +611,20 @@ fn native_build_library(
                 eprintln!("note: {module} passes {name} on, and every program has it already");
             }
             for introduction in &output.missing_introductions {
-                eprintln!("note: a program that imports {module} cannot use {introduction}");
+                let name = &introduction.name;
+                match &introduction.module {
+                    None => eprintln!("note: a program that imports {module} cannot use {name}"),
+                    Some(declaring) => eprintln!(
+                        "note: a program that imports {module} cannot use {name}; it can import \
+                         {declaring}, which declares it"
+                    ),
+                }
+            }
+            for name in &output.unfound_instances {
+                eprintln!(
+                    "note: a program that imports {module} does not find {name} with `where`: \
+                     its class has no parameter"
+                );
             }
             println!("{}", output.archive_path.display());
             println!("{}", output.companion_path.display());

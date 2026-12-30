@@ -9,16 +9,22 @@
 //! hash is what the library says.
 //!
 //! The kernel's declarations hold neither the names of a record's fields nor effects, nor
-//! which arguments are premises, so two that differ only in these have the same octets.
-//! All three are compared here.
+//! which arguments are premises, nor which record is a class. Two that differ only in
+//! these have the same octets, so they are compared here.
+//!
+//! Instances are shared wherever the exports lead to one, in a body too: a program has one
+//! instance of a class for a type. So are assumptions. One that the program makes itself
+//! is nothing new to it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ken_kernel::GlobalId;
+use ken_kernel::{Context, Decl, GlobalId};
 
+use super::library_classes::{DeclaredClass, DeclaredInstance};
 use super::library_effects::{DeclarationTable, DeclaredFact};
 use super::library_types::reached_from_types;
 use crate::checked_core::StableSymbol;
+use crate::omega_erasure::is_omega_classified;
 use crate::saved_export::{
     is_own, library_of, DeclaredNames, ModuleDeclarations, SavedExportError,
 };
@@ -34,7 +40,11 @@ pub(super) type LibraryTable = BTreeMap<String, [u8; 32]>;
 pub(super) fn stated_modules(declarations: &DeclarationTable) -> ModuleTable {
     let modules = declarations.iter().filter_map(|(symbol, fact)| match fact {
         DeclaredFact::Module(module) => Some((symbol.clone(), module.clone())),
-        DeclaredFact::Effects(_) | DeclaredFact::Library(_) | DeclaredFact::Requires(_) => None,
+        DeclaredFact::Class(_)
+        | DeclaredFact::Effects(_)
+        | DeclaredFact::Instance(_)
+        | DeclaredFact::Library(_)
+        | DeclaredFact::Requires(_) => None,
     });
     modules.collect()
 }
@@ -43,27 +53,40 @@ pub(super) fn stated_modules(declarations: &DeclarationTable) -> ModuleTable {
 pub(super) fn stated_libraries(declarations: &DeclarationTable) -> LibraryTable {
     let libraries = declarations.iter().filter_map(|(symbol, fact)| match fact {
         DeclaredFact::Library(hash) => Some((symbol.components.first()?.clone(), *hash)),
-        DeclaredFact::Effects(_) | DeclaredFact::Module(_) | DeclaredFact::Requires(_) => None,
+        DeclaredFact::Class(_)
+        | DeclaredFact::Effects(_)
+        | DeclaredFact::Instance(_)
+        | DeclaredFact::Module(_)
+        | DeclaredFact::Requires(_) => None,
     });
     libraries.collect()
 }
 
 /// The declarations that may meet others of the same module in a program: what the types
-/// of the exports reach, and what each declaration of another library reaches that the
-/// exports lead to through their bodies. A program has the latter already, with what they
-/// are made of, and a second copy of that would not fit them.
+/// of the exports reach, and what these reach to which the exports lead through their
+/// bodies: a declaration of another library, an instance, and an assumption. A program has
+/// the first already, with what it is made of, and a second copy of that would not fit it.
+/// Of the other two, only those `of_module` count, which a file module declares.
 pub(super) fn meeting(
     env: &ElabEnv,
     names: &DeclaredNames,
     exports: &[GlobalId],
+    instances: &BTreeSet<GlobalId>,
+    of_module: impl Fn(&StableSymbol, GlobalId) -> bool,
 ) -> Result<BTreeMap<StableSymbol, GlobalId>, SavedExportError> {
     let mut meeting = reached_from_types(env, names, exports.iter().copied())?;
+    let is_assumed = |id: GlobalId| matches!(env.env.lookup(id), Some(Decl::Opaque { .. }));
+    let is_shared = |symbol: &StableSymbol, id: GlobalId| {
+        library_of(symbol).is_some()
+            || (is_own(symbol)
+                && (instances.contains(&id) || is_assumed(id))
+                && of_module(symbol, id))
+    };
     let all = names.reached(&env.env, exports.iter().copied())?;
-    let of_libraries = all
-        .iter()
-        .filter(|(symbol, _)| library_of(symbol).is_some());
-    let of_libraries = of_libraries.map(|(_, (id, _))| *id).collect::<Vec<_>>();
-    let behind = names.reached(&env.env, of_libraries)?.into_iter();
+    let shared = all.iter().map(|(symbol, (id, _))| (symbol, *id));
+    let shared = shared.filter(|(symbol, id)| is_shared(symbol, *id));
+    let shared = shared.map(|(_, id)| id).collect::<Vec<_>>();
+    let behind = names.reached(&env.env, shared)?.into_iter();
     meeting.extend(behind.map(|(symbol, (id, _))| (symbol, id)));
     Ok(meeting)
 }
@@ -82,12 +105,18 @@ pub(super) fn library_modules(
     of_library.filter_map(declaring).collect()
 }
 
+fn is_proof(env: &ElabEnv, id: GlobalId) -> bool {
+    let ty = env.env.const_type(id).map(|(_, ty)| ty);
+    ty.is_some_and(|ty| is_omega_classified(&env.env, &Context::new(), &ty).unwrap_or(false))
+}
+
 /// Step 4 of section 6 for the entries of the kind `module`.
 pub(super) fn check_modules(
     env: &ElabEnv,
     names: &DeclaredNames,
     reached: &BTreeMap<StableSymbol, GlobalId>,
     modules: &ModuleTable,
+    instances: &BTreeSet<GlobalId>,
     present: &ModuleDeclarations,
 ) -> Result<(), String> {
     let refused =
@@ -95,11 +124,14 @@ pub(super) fn check_modules(
     let mut ids = BTreeSet::new();
     for (symbol, module) in modules {
         let Some(id) = reached.get(symbol).filter(|_| is_own(symbol)) else {
-            return refused(symbol, "it has a module, and no export has it in its type");
+            return refused(symbol, "it has a module, and no program can meet it");
         };
         let path = module.split('.').collect::<Vec<_>>();
         let name = symbol.components.get(1..).unwrap_or_default();
-        if path.len() >= name.len() || !path.iter().eq(&name[..path.len()]) {
+        // An instance has a name after its class, and an attached proof one after what it is
+        // about. Both can stand in another module than that.
+        let is_there = path.len() < name.len() && path.iter().eq(&name[..path.len()]);
+        if !is_there && !instances.contains(id) && !is_proof(env, *id) {
             return refused(
                 symbol,
                 &format!("it is no declaration of the module {module}"),
@@ -143,9 +175,11 @@ pub(super) fn field_names(env: &ElabEnv, id: GlobalId) -> Option<Vec<String>> {
 }
 
 /// Step 4 for the declarations that stood in the environment already: what their octets
-/// do not hold. The tables have it for what the types of the exports reach. What only
-/// another library reaches was compared when that one was read. The export that has the
-/// first other one in its type, and why.
+/// do not hold. The tables have it for what the types of the exports reach, and for each
+/// class and instance. What only another library reaches was compared when that one was
+/// read. Of an `undescribed` one the environment knows nothing to compare: an earlier
+/// library brought it in a body and could not say more. The export that has the first other
+/// one, and why.
 pub(super) fn compare_taken(
     env: &ElabEnv,
     names: &DeclaredNames,
@@ -154,29 +188,50 @@ pub(super) fn compare_taken(
     records: &[(StableSymbol, Vec<String>)],
     declarations: &DeclarationTable,
     present: &ModuleDeclarations,
+    undescribed: &BTreeSet<GlobalId>,
 ) -> Result<(), (GlobalId, SavedExportError)> {
     let in_types = reached_from_types(env, names, exports.iter().copied());
     let in_types = in_types.map_err(|error| (exports[0], error))?;
     let records = records.iter().map(|(symbol, fields)| (symbol, fields));
     let records = records.collect::<BTreeMap<_, _>>();
+    let (mut classes, mut instances) = (BTreeMap::new(), BTreeMap::new());
     let mut stated = BTreeMap::<_, Vec<_>>::new();
     for (symbol, fact) in declarations {
         match fact {
+            DeclaredFact::Class(class) => {
+                classes.insert(symbol, class);
+            }
+            DeclaredFact::Instance(instance) => {
+                instances.insert(symbol, instance);
+            }
             DeclaredFact::Effects(_) | DeclaredFact::Requires(_) => {
                 stated.entry(symbol).or_default().push(fact);
             }
             DeclaredFact::Library(_) | DeclaredFact::Module(_) => {}
         }
     }
-    for symbol in taken.iter().filter(|symbol| in_types.contains_key(symbol)) {
+    for symbol in taken {
         let there = present.get(symbol).expect("what was taken is present");
+        let is_described = in_types.contains_key(symbol) && !undescribed.contains(&there.id);
         let of_library = stated.get(symbol).into_iter().flatten().copied();
-        let same = field_names(env, there.id).as_ref() == records.get(symbol).copied()
-            && DeclaredFact::of_source(env, there.id)
-                .is_ok_and(|facts| facts.iter().eq(of_library));
+        let same_type = || {
+            field_names(env, there.id).as_ref() == records.get(symbol).copied()
+                && DeclaredFact::of_source(env, there.id)
+                    .is_ok_and(|facts| facts.iter().eq(of_library))
+        };
+        // The present one is not known as an instance if no search can find it.
+        let same_instance = || match (DeclaredInstance::of(env, there.id), instances.get(symbol)) {
+            (Ok(Some(there)), Some(instance)) => there == **instance,
+            (Ok(_), _) => true,
+            (Err(_), _) => false,
+        };
+        let same = DeclaredClass::of(env, there.id).as_ref() == classes.get(symbol).copied()
+            && same_instance()
+            && (!is_described || same_type());
         if !same {
             let has = |export: &&GlobalId| {
-                reached_from_types(env, names, [**export])
+                names
+                    .reached(&env.env, [**export])
                     .is_ok_and(|reached| reached.contains_key(symbol))
             };
             let export = exports.iter().find(has).unwrap_or(&exports[0]);

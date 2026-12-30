@@ -1,0 +1,4 @@
+crates/ken-cli/tests/rt_native_library_classes.rs	spec/40-runtime/49-library-artifact-contract.md	-
+crates/ken-cli/tests/rt_native_library_classes.rs	spec/30-surface/33-declarations.md	-
+crates/ken-cli/tests/support/native_library.rs	catalog/packages/	ken-cli::rt_native_library_classes
+crates/ken-cli/tests/rt_native_library_classes.rs	conformance/runtime/seed-native-library-classes-and-instances.md	-

@@ -37,7 +37,7 @@ use super::{
 use crate::ast::{DefKeyword, Fixity};
 use crate::classes::{ClassInfo, ClassKind, InstanceHeadKey, InstanceInfo, InstanceResolution};
 use crate::effects::RowType;
-use crate::elab::{sigma_chain_fields, ElabResult};
+use crate::elab::{named_field_telescope, ElabResult};
 use crate::error::Span;
 use crate::resolve::RType;
 use crate::saved_export::{closed_in, collect_heads, literal_octets, telescopes_closed, uses};
@@ -928,23 +928,14 @@ impl Checked {
         Ok(checked)
     }
 
-    /// `class C a { f : A; … }` is `λ a. (f : A) × … × RecordNil`, and a record
-    /// is the same without the parameter.
     fn named_fields(&mut self, elab: &ElabEnv, fields: &NamedFields) -> Result<(), String> {
         let other = || format!("{:?} is not the type of these fields", fields.type_id);
-        let (Some((_, ty)), Some((_, body))) = (
-            elab.env.const_type(fields.type_id),
-            elab.env.transparent_body(fields.type_id),
-        ) else {
-            return Err(other());
-        };
-        let (ty, body, param_kind) = match (&fields.param, ty, body) {
-            (None, ty, body) => (ty, body, None),
-            (Some(_), Term::Pi(_, sort), Term::Lam(kind, chain)) => (*sort, *chain, Some(*kind)),
-            _ => return Err(other()),
-        };
-        let field_types = sigma_chain_fields(&body, elab.class_env.record_nil_id)
-            .filter(|types| types.len() == fields.field_names.len())
+        let nil = elab.class_env.record_nil_id;
+        let telescope = named_field_telescope(&elab.env, fields.type_id, nil);
+        let (param_kind, ty, field_types) = telescope
+            .filter(|(kind, _, types)| {
+                kind.is_some() == fields.param.is_some() && types.len() == fields.field_names.len()
+            })
             .ok_or_else(other)?;
         match &fields.purities {
             None => {

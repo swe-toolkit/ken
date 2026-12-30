@@ -228,8 +228,14 @@ pub struct ClassEnv {
     pub record_nil_id: GlobalId,
     /// `record_nil_val : RecordNil` — the unique inhabitant.
     pub record_nil_val_id: GlobalId,
-    /// Current module counter (bumped at module boundaries).
+    /// The number of the module whose declarations are being checked.
     pub current_module: u32,
+    /// The largest number that a module has.
+    last_module: u32,
+    /// Whether `current_module` is that of a loaded unit, which is no part of the root.
+    in_loaded_unit: bool,
+    /// The root's number, from its first declaration on. The prelude has 0.
+    root_module: Option<u32>,
     /// Maps each `GlobalId` to the module where it was declared.
     pub global_modules: HashMap<GlobalId, u32>,
     /// Package of the source unit currently elaborating through the N2 loader.
@@ -298,6 +304,17 @@ impl ClassEnv {
             || sole_implicit_provider
             || admitted.contains(defining_package)
             || self.direct_use_instances.contains(&instance_id)
+    }
+
+    /// The registered instance that the declaration `id` is.
+    pub(crate) fn instance_by_id(&self, id: GlobalId) -> Option<&InstanceInfo> {
+        let mut instances = self.instances_by_id.values().chain(self.instances.values());
+        instances.find(|info| info.instance_id == id)
+    }
+
+    pub(crate) fn instance_ids(&self) -> std::collections::BTreeSet<GlobalId> {
+        let instances = self.instances_by_id.values().chain(self.instances.values());
+        instances.map(|info| info.instance_id).collect()
     }
 
     /// Whether the package that is being elaborated has registered an instance.
@@ -370,6 +387,9 @@ impl ClassEnv {
             record_nil_id,
             record_nil_val_id,
             current_module: 0,
+            last_module: 0,
+            in_loaded_unit: false,
+            root_module: None,
             global_modules: HashMap::new(),
             current_package: None,
             direct_use_packages: None,
@@ -392,6 +412,9 @@ impl ClassEnv {
             record_nil_id: GlobalId(0),
             record_nil_val_id: GlobalId(0),
             current_module: 0,
+            last_module: 0,
+            in_loaded_unit: false,
+            root_module: None,
             global_modules: HashMap::new(),
             current_package: None,
             direct_use_packages: None,
@@ -404,7 +427,32 @@ impl ClassEnv {
 
     /// Advance the module counter (call at module boundaries for orphan check).
     pub fn next_module(&mut self) {
-        self.current_module += 1;
+        self.last_module += 1;
+        self.current_module = self.last_module;
+        self.in_loaded_unit = false;
+    }
+
+    /// The declarations that follow are those of a loaded unit.
+    pub(crate) fn enter_loaded_unit(&mut self) {
+        self.next_module();
+        self.in_loaded_unit = true;
+    }
+
+    /// The declarations that follow are the root's. It owns neither what the prelude nor
+    /// what a loaded unit declares (`33 §5.3`), whichever was loaded last. Several calls
+    /// can add to one root, so it keeps its number.
+    pub(crate) fn enter_root(&mut self) {
+        if self.current_module != 0 && !self.in_loaded_unit {
+            return;
+        }
+        match self.root_module {
+            Some(root) => self.current_module = root,
+            None => {
+                self.next_module();
+                self.root_module = Some(self.current_module);
+            }
+        }
+        self.in_loaded_unit = false;
     }
 
     /// Legacy spelling inspection. Imported selection uses `instances_by_id`.
@@ -425,6 +473,9 @@ pub(crate) fn tables(classes: &ClassEnv) -> Vec<(&'static str, Vec<String>)> {
         record_nil_id,
         record_nil_val_id,
         current_module,
+        last_module,
+        in_loaded_unit,
+        root_module,
         global_modules,
         current_package,
         direct_use_packages,
@@ -463,7 +514,12 @@ pub(crate) fn tables(classes: &ClassEnv) -> Vec<(&'static str, Vec<String>)> {
             "constructors of libraries",
             sorted(library_constructors.iter().map(|e| format!("{e:?}"))),
         ),
-        ("current module", vec![format!("{current_module}")]),
+        (
+            "current module",
+            vec![format!(
+                "{current_module} {last_module} {in_loaded_unit} {root_module:?}"
+            )],
+        ),
         (
             "state of the registry",
             vec![format!(
