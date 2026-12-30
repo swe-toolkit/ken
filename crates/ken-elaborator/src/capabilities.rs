@@ -24,8 +24,8 @@ use crate::ifc::{FlowCtx, FlowError, FlowResult, Label};
 use crate::prover::{ProverResult, attempt_with_cert};
 
 pub use ken_host::capability::{
-    AUTH_FULL, AUTH_NONE, AUTH_PARTIAL, Authority, Cap, FsHandle, FsIdentity, FsRootSpec, FsScope,
-    RightSet, SymlinkPolicy, authority_flows_to, authority_meet, rights_for_authority,
+    AUTH_FULL, AUTH_NONE, AUTH_PARTIAL, Authority, Cap, FsHandle, FsIdentity, FsNames, FsRootSpec,
+    FsScope, RightSet, SymlinkPolicy, authority_flows_to, authority_meet, rights_for_authority,
 };
 
 pub fn authority(cap: &Cap) -> Authority {
@@ -120,8 +120,12 @@ fn symlink_flows_to(left: SymlinkPolicy, right: SymlinkPolicy) -> bool {
 }
 
 fn scope_flows_to(child: &FsScope, parent: &FsScope) -> bool {
+    // The names of the whole system stay with the root that has them.
+    let names_flow = child.names == FsNames::FromRoot
+        || (parent.names != FsNames::FromRoot && child.lineage == parent.lineage);
     child.empty
         || (!parent.empty
+            && names_flow
             && child.lineage.len() >= parent.lineage.len()
             && child.lineage[..parent.lineage.len()] == parent.lineage)
 }

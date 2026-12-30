@@ -508,7 +508,14 @@ impl HostHandler for ScriptedPosixHost {
         last: ken_host::LastLinkV1,
         symlink: capabilities::SymlinkPolicy,
     ) -> Result<Resolution<Self::Handle>, ResolveError> {
-        let components = &target.components;
+        let components: Vec<Vec<u8>> = target
+            .steps
+            .iter()
+            .map(|step| match step {
+                ken_host::StepV1::Name(name) => name.clone(),
+                ken_host::StepV1::Up => b"..".to_vec(),
+            })
+            .collect();
         let expected = self.expected_fs.front().cloned();
         let mut completes_expected = true;
         let second = std::mem::take(&mut self.first_path_resolved);
@@ -532,7 +539,7 @@ impl HostHandler for ScriptedPosixHost {
                     .map(ToOwned::to_owned)
                     .collect::<Vec<_>>();
                 let expected_directory_leaf = expected.expected_directory_leaf(op, second);
-                if &expected_components != components
+                if expected_components != components
                     || expected_directory_leaf != target.directory_leaf()
                 {
                     self.fail_assertion(format!(
@@ -1020,7 +1027,9 @@ mod tests {
             let _ = host.fs_resolve(&root, &actual, op, last, no_follow);
             host.assertion_error.clone()
         };
-        let target = |path: &[u8]| ken_interp::fs_target_components(path).expect("in scope");
+        let target = |path: &[u8]| {
+            FsTarget::split(&capabilities::FsNames::FromRoot, path).expect("in scope")
+        };
         let read = |path: &[u8]| ExpectedFsEffect::ReadFile {
             path: path.to_vec(),
         };
@@ -1041,10 +1050,8 @@ mod tests {
             source: b"d".to_vec(),
             destination: b"moved/".to_vec(),
         };
-        let carried = FsTarget {
-            components: vec![b"d".to_vec()],
-            suffix: FsLeafSuffix::Slash,
-        };
+        let mut carried = target(b"d");
+        carried.suffix = FsLeafSuffix::Slash;
         assert_eq!(check(rename(), target(b"d"), FsOpKind::RenameSource), None);
         assert!(check(rename(), carried, FsOpKind::RenameSource).is_some());
 

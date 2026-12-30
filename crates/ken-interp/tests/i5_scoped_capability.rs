@@ -803,6 +803,56 @@ fn product_attenuation_narrows_and_deviant_widenings_are_unknown() {
     ));
 }
 
+/// Promise class: durable invariant (spec 38 §1.12.1).
+///
+/// MEASURED: how the child of an attenuation reads names, for a parent and a window
+/// with each reading, at the parent's own root and below it; and the obligation's
+/// verdict on a child that has the wider reading. CLAIMED: a child has the names of
+/// the whole system only if the parent has them and the root is the parent's own.
+/// THE GAP: no Ken program attenuates.
+#[test]
+fn an_attenuation_never_gains_the_names_of_the_whole_system() {
+    use ken_host::{FsHandle, FsIdentity, FsNames, FsScope};
+    let whole = || FsNames::WholeSystem { start: Ok(FsHandle::Virtual(7)) };
+    let scope = |lineage: &[u64], names: FsNames| FsScope {
+        rights: RightSet::ALL,
+        root: FsHandle::Virtual(*lineage.last().unwrap()),
+        names,
+        lineage: lineage.iter().map(|node| FsIdentity::Virtual(*node)).collect(),
+        symlink: SymlinkPolicy::NoFollow,
+        empty: false,
+    };
+    for (parent, lineage, names, has_whole) in [
+        (whole(), &[1][..], Some(whole()), true),
+        (whole(), &[1], None, true),
+        (whole(), &[1], Some(FsNames::FromRoot), false),
+        (whole(), &[1, 2], Some(FsNames::FromRoot), false),
+        (whole(), &[1, 2], Some(whole()), false),
+        (FsNames::FromRoot, &[1], Some(whole()), false),
+    ] {
+        let what = format!("{parent:?} {lineage:?} {names:?}");
+        let parent = ken_host::Cap::mint_scoped(AUTH_FULL, "FS", scope(&[1], parent));
+        let (child, obligation) = attenuate(
+            &parent,
+            AttenuationWindow {
+                authority: AUTH_FULL,
+                rights: RightSet::ALL,
+                scope: names.map(|names| scope(lineage, names)),
+                symlink: SymlinkPolicy::NoFollow,
+            },
+        );
+        assert!(obligation.is_satisfied(), "{what}");
+        // An empty scope opens nothing, whatever it says of names.
+        let usable = !child.scope().empty;
+        assert_eq!(usable && child.scope().names != FsNames::FromRoot, has_whole, "{what}");
+        if usable {
+            let mut widened = obligation.clone();
+            widened.child_scope.names = whole();
+            assert_eq!(widened.is_satisfied(), has_whole, "{what}, widened");
+        }
+    }
+}
+
 #[test]
 fn change_mode_is_distinct_handle_bound_and_validated_before_dispatch() {
     let env = fs_env();
@@ -1217,7 +1267,9 @@ fn the_in_memory_host_gives_one_node_several_names() {
 #[cfg(unix)]
 #[test]
 fn posix_resolution_is_descriptor_relative_and_nofollow() {
-    use ken_interp::fs_target_components;
+    let target = |path: &[u8]| {
+        ken_interp::FsTarget::split(&ken_host::FsNames::FromRoot, path).unwrap()
+    };
     use std::os::unix::fs::symlink;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1236,7 +1288,7 @@ fn posix_resolution_is_descriptor_relative_and_nofollow() {
         .unwrap();
     let denied = host.fs_resolve(
         &cap.scope().root,
-        &fs_target_components(b"escape/passwd").unwrap(),
+        &target(b"escape/passwd"),
         FsOpKind::Read,
         ken_host::LastLinkV1::Open,
         SymlinkPolicy::NoFollow,
@@ -1248,7 +1300,7 @@ fn posix_resolution_is_descriptor_relative_and_nofollow() {
     let accepted = host
         .fs_resolve(
             &cap.scope().root,
-            &fs_target_components(b"x").unwrap(),
+            &target(b"x"),
             FsOpKind::Read,
             ken_host::LastLinkV1::Open,
             SymlinkPolicy::NoFollow,

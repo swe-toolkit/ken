@@ -44,6 +44,7 @@ mod mapping_v1;
 mod net_v1;
 mod niceness_v1;
 mod path_walk_v1;
+mod reached_v1;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod process_v1;
 #[cfg(target_os = "linux")]
@@ -72,9 +73,10 @@ pub use net_v1::{
 };
 pub use niceness_v1::{NicenessChangeV1, NicenessV1, change_niceness_v1, niceness_v1};
 pub use path_walk_v1::{
-    HeldTreeV1, LastLinkV1, LeafSuffixV1, LinkTreeV1, LinkV1, MAX_LINKS_V1, ResolvedV1,
-    may_follow_link_v1, walk_scoped_v1,
+    HeldTreeV1, LastLinkV1, LeafSuffixV1, LinkTreeV1, LinkV1, MAX_LINKS_V1, OperandV1, ResolvedV1,
+    StepV1, WalkFromV1, may_follow_link_v1, walk_scoped_v1,
 };
+pub use reached_v1::{append_reached_v1, open_reached_v1, write_reached_v1};
 #[cfg(target_os = "linux")]
 pub use resolve_v1::{
     load_resolver_table_v1, resolve_name_v1, resolver_name_is_valid_v1, ResolverGrantV1,
@@ -475,12 +477,65 @@ mod linux {
         .map_err(io::Error::from)
     }
 
+    /// `..` looked up in a held directory, held as well.
+    pub(super) fn hold_parent(directory: &Handle) -> io::Result<Handle> {
+        fs::openat(
+            &*directory.0,
+            c"..",
+            open_flags(OpenRequest::MetadataDirectory),
+            Mode::empty(),
+        )
+        .map(Handle::from)
+        .map_err(io::Error::from)
+    }
+
+    pub(super) fn is_on_proc(directory: &Handle) -> io::Result<bool> {
+        let system = fs::fstatfs(&*directory.0).map_err(io::Error::from)?;
+        Ok(system.f_type == fs::PROC_SUPER_MAGIC)
+    }
+
+    /// What the link at `leaf` leads to, held. This is the one open that follows a
+    /// link, so only a walk that may go anywhere calls it.
+    pub(super) fn hold_through_link(
+        directory: &Handle,
+        leaf: &PathComponent,
+        directory_leaf: bool,
+    ) -> io::Result<Handle> {
+        let mut flags = OFlags::PATH | OFlags::CLOEXEC;
+        if directory_leaf {
+            flags |= OFlags::DIRECTORY;
+        }
+        fs::openat(&*directory.0, leaf.as_bytes(), flags, Mode::empty())
+            .map(Handle::from)
+            .map_err(io::Error::from)
+    }
+
+    /// The held entry opened as `request` says, by way of `/proc/self/fd`, which
+    /// leads to the entry itself, also if it has no name. It exists, so nothing is
+    /// created.
+    pub(super) fn open_held(handle: &Handle, request: OpenRequest) -> io::Result<OwnedFd> {
+        if matches!(request, OpenRequest::CreateNew | OpenRequest::CreateNewPrivate) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        fs::openat(
+            fs::CWD,
+            crate::facility_v1::proc_self_fd_path(&*handle.0)?,
+            open_flags(request).difference(OFlags::NOFOLLOW | OFlags::CREATE),
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)
+    }
+
+    pub(super) fn holds_fifo(handle: &Handle) -> io::Result<bool> {
+        use std::os::unix::fs::FileTypeExt;
+        Ok(handle.0.metadata()?.file_type().is_fifo())
+    }
+
     /// Whether `leaf` names a FIFO; a missing entry does not. The entry is only
     /// held, so this needs no permission on it and does not wait for a reader.
     pub(super) fn is_fifo_at(parent: &Handle, leaf: &PathComponent) -> io::Result<bool> {
-        use std::os::unix::fs::FileTypeExt;
         match open_at(parent, leaf, OpenRequest::Metadata) {
-            Ok(held) => Ok(held.0.metadata()?.file_type().is_fifo()),
+            Ok(held) => holds_fifo(&held),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
@@ -575,7 +630,7 @@ mod linux {
             return Ok(None);
         }
         let text = fs::readlinkat(&*held.0, "", Vec::new()).map_err(io::Error::from);
-        let text = looked(Look::Text, text)?.into_bytes();
+        let text = looked(Look::Text, text).map(|text| text.into_bytes());
         let link = looked(Look::Owner, statx_supplied(&held, fs::StatxFlags::UID))?;
         let directory = statx_supplied(parent, fs::StatxFlags::UID | fs::StatxFlags::MODE);
         let directory = looked(Look::Directory, directory)?;
@@ -1206,7 +1261,8 @@ impl From<HostError> for FsRootResolveError {
 /// Both executors call this function. The returned scope owns only resolved
 /// handles and identities; neither the cwd spelling nor the root specification
 /// survives into the operation path or canonical observations. The cwd is
-/// opened only for a root that is relative to it.
+/// opened only for a root that is relative to it, and for `/`, where a program's
+/// relative names start in it.
 pub fn resolve_fs_root_spec_v1(
     spec: &FsRootSpec,
     execution_start_cwd: impl FnOnce() -> HostResult<RootedHandle>,
@@ -1234,8 +1290,17 @@ fn resolve_fs_root_spec_with_lookup_v1(
 ) -> Result<FsScope, FsRootResolveError> {
     #[cfg(target_os = "linux")]
     {
+        let mut names = FsNames::FromRoot;
         let (mut handle, suffix) = match spec {
             FsRootSpec::Absolute(bytes) => {
+                // The spelling decides, not the folder that it opens.
+                if bytes.split(|byte| *byte == b'/').all(|part| matches!(part, b"" | b".")) {
+                    names = FsNames::WholeSystem {
+                        start: execution_start_cwd()
+                            .map(FsHandle::Posix)
+                            .map_err(|error| io_error_identity_v1(&error.into_io_error())),
+                    };
+                }
                 use std::os::unix::ffi::OsStringExt;
                 let path = PathBuf::from(std::ffi::OsString::from_vec(bytes.clone()));
                 let path = RootPath::new(path)?;
@@ -1312,6 +1377,7 @@ fn resolve_fs_root_spec_with_lookup_v1(
         Ok(FsScope {
             rights,
             root: FsHandle::Posix(handle),
+            names,
             lineage,
             symlink,
             empty: false,
@@ -1406,10 +1472,112 @@ pub fn is_fifo_at(parent: &RootedHandle, leaf: &PathComponent) -> HostResult<boo
     }
 }
 
-/// The error for appending to a FIFO: the one that seeking to its end gives.
-#[cfg(target_os = "linux")]
-pub fn append_to_fifo_error_v1() -> io::Error {
+/// The error for a FIFO that is read or appended to as a whole file: the one that
+/// seeking in it gives.
+pub fn fifo_has_no_offset_v1() -> io::Error {
     io::Error::from_raw_os_error(libc::ESPIPE)
+}
+
+/// Hold the directory that `..` names in `directory`, as the kernel finds it now.
+/// `/` is its own parent.
+pub(crate) fn hold_parent(directory: &RootedHandle) -> HostResult<RootedHandle> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::hold_parent(&directory.inner)
+            .map(|inner| RootedHandle { inner })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = directory;
+        unsupported()
+    }
+}
+
+/// Whether a held directory is on the proc file system.
+pub(crate) fn is_on_proc(directory: &RootedHandle) -> HostResult<bool> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::is_on_proc(&directory.inner).map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = directory;
+        unsupported()
+    }
+}
+
+/// Hold what the link at `leaf` leads to. The kernel follows it.
+pub(crate) fn hold_through_link(
+    directory: &RootedHandle,
+    leaf: &PathComponent,
+    directory_leaf: bool,
+) -> HostResult<RootedHandle> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::hold_through_link(&directory.inner, leaf, directory_leaf)
+            .map(|inner| RootedHandle { inner })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (directory, leaf, directory_leaf);
+        unsupported()
+    }
+}
+
+/// Whether a held entry is a FIFO.
+pub(crate) fn holds_fifo(entry: &RootedHandle) -> HostResult<bool> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::holds_fifo(&entry.inner).map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = entry;
+        unsupported()
+    }
+}
+
+/// Open a held entry of any kind for what `request` asks. No path is resolved.
+pub(crate) fn open_held(entry: &RootedHandle, request: OpenRequest) -> HostResult<RootedHandle> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::open_held(&entry.inner, request)
+            .map(|fd| RootedHandle { inner: fd.into() })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (entry, request);
+        unsupported()
+    }
+}
+
+/// `open_held` for a resource.
+pub fn open_held_resource_v1(
+    entry: &RootedHandle,
+    request: OpenRequest,
+) -> HostResult<ResourceHandleV1> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::open_held(&entry.inner, request)
+            .map(|fd| ResourceHandleV1 {
+                inner: linux::ResourceHandle(fd.into()),
+            })
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (entry, request);
+        unsupported()
+    }
 }
 
 pub fn open_resource_at_v1(
@@ -1667,7 +1835,8 @@ pub fn close_resource_v1(handle: ResourceHandleV1) -> HostResult<()> {
 /// A symbolic link read through one descriptor, and the mode and owner of the
 /// directory that holds it.
 pub(crate) struct HeldLink {
-    pub(crate) text: Vec<u8>,
+    /// The one answer here that a walk may do without.
+    pub(crate) text: io::Result<Vec<u8>>,
     pub(crate) link_owner: u32,
     pub(crate) directory_mode: u32,
     pub(crate) directory_owner: u32,
@@ -2299,7 +2468,7 @@ mod tests {
         // trips `parse_probe`'s "duplicate probe fact". Those pre-existing gates
         // are the real first line for duplicates; this anchor is not, and does
         // not claim to be.
-        const EXPECTED_ABI_FACT_NAMES: [&str; 51] = [
+        const EXPECTED_ABI_FACT_NAMES: [&str; 52] = [
             "POINTER_WIDTH",
             "POINTER_ALIGNMENT",
             "C_CHAR_WIDTH",
@@ -2346,6 +2515,7 @@ mod tests {
             "SYS_UTIMENSAT",
             "SYS_FCHOWNAT",
             "SYS_STATX",
+            "SYS_FSTATFS",
             "SYS_GETDENTS64",
             "SYS_MMAP",
             "SYS_MUNMAP",
@@ -2859,6 +3029,44 @@ mod tests {
         remove(&root, &renamed, RemoveKind::File).expect("unlink file");
         remove(&root, &subdir, RemoveKind::Directory).expect("rmdir");
         std::fs::remove_dir(&directory).expect("remove temp root");
+    }
+
+    /// Promise class: durable invariant (spec 38 §1.12.1).
+    ///
+    /// MEASURED: how a scope reads names for each spelling of its root, with a start
+    /// folder that is `/` itself and with one that cannot be held. CLAIMED: only a
+    /// declared `/` gives the names of the whole system, by its spelling and not by
+    /// the folder that it opens; then a start folder that is missing is kept as an
+    /// error and does not stop the program. THE GAP: the refusal to hold the folder
+    /// is scripted; `cat_rt_fs_absolute_paths` in `ken-cli` has a real one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_declared_slash_gives_the_names_of_the_whole_system() {
+        let slash = || open_root(&RootPath::new("/")?);
+        let scope = |spec: FsRootSpec, start: HostResult<RootedHandle>| {
+            let uid = EffectiveUidSnapshotV1::scripted(1000);
+            resolve_fs_root_spec_v1(&spec, || start, uid, RightSet::READ, SymlinkPolicy::NoFollow)
+        };
+        let here = FsRootSpec::ExecutionStartCwd(Vec::new());
+        assert_eq!(scope(here.clone(), slash()).unwrap().names, FsNames::FromRoot);
+        for (spelling, whole) in [
+            ("/", true),
+            ("//", true),
+            ("/.", true),
+            ("/./", true),
+            ("/proc", false),
+            ("/proc/..", false),
+            ("/..", false),
+        ] {
+            let spec = FsRootSpec::Absolute(spelling.into());
+            let found = scope(spec, slash()).unwrap().names;
+            assert_eq!(found != FsNames::FromRoot, whole, "{spelling}");
+        }
+        let refused = || Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
+        let lost = scope(FsRootSpec::Absolute(b"/".to_vec()), refused()).unwrap();
+        let start = Err(IoErrorIdentityV1::PermissionDenied);
+        assert_eq!(lost.names, FsNames::WholeSystem { start });
+        assert!(scope(here, refused()).is_err(), "it is the root here");
     }
 
     #[cfg(target_os = "linux")]

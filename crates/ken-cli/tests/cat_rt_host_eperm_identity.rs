@@ -6,7 +6,7 @@
 #![cfg(target_os = "linux")]
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -167,17 +167,13 @@ fn eperm_and_eacces_reach_a_program_as_different_causes() {
     let mut interpreted = Command::new(env!("CARGO_BIN_EXE_ken"));
     interpreted.arg("run").arg(&source).arg("--");
     let native = Command::new(artifact);
-    // The program's root is `/`, and its paths are relative to that.
-    let from_root = |path: &Path| path.strip_prefix("/").unwrap().to_owned();
     let expected = "Other 1: Operation not permitted\nPermissionDenied: Permission denied\n";
     for (lane, mut command, limit) in [
         // The interpreter checks the whole program first.
         ("ken run", interpreted, Duration::from_secs(120)),
         ("native", native, Duration::from_secs(20)),
     ] {
-        command
-            .arg(from_root(Path::new(OWNED_BY_ROOT)))
-            .arg(from_root(&sealed));
+        command.arg(OWNED_BY_ROOT).arg(&sealed);
         assert_eq!(
             answer(command, limit),
             (Some(0), expected.to_owned(), String::new()),

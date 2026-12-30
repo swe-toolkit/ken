@@ -261,10 +261,10 @@ fn write_program(name: &str, own: &str) -> (tempfile::TempDir, PathBuf) {
     (build, source)
 }
 
-/// What `command` prints, run on the absolute `path` without its slash.
+/// What `command` prints, run on `path`.
 fn answer(mut command: Command, path: &Path) -> String {
     let output = command
-        .arg(path.strip_prefix("/").unwrap())
+        .arg(path)
         .env_remove("RUST_MIN_STACK")
         .stdin(Stdio::null())
         .output()
