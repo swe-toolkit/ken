@@ -17,7 +17,8 @@
 //! one declaration of what a file module declares, whoever brings it, and never takes two
 //! different ones for the same. **GAP:** the listed modules. That the program and the
 //! library have one constructor number for such a type is in
-//! `rt_native_constructor_numbers`.
+//! `rt_native_constructor_numbers`. The rows with `Data.Sums.Validation` are in
+//! `cat_rt_native_library_module`.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -71,34 +72,6 @@ fn answers(folder: &Folder, program: &str, libraries: &[(PathBuf, String)], expe
     assert!(output.status.success(), "{program}: {output:?}");
     let run = folder.run(&["3", "8"]);
     assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "{run:?}");
-}
-
-const READS_VALIDATION: &str = "import Data.Sums.Validation (Validation, Valid, Invalid)
-pub fn good (v : Validation Int Int) : Int =
-  match v { Valid n ↦ n; Invalid e ↦ mul_int e (10 : Int) }
-";
-
-const MAKES_VALIDATION: &str = "import T (good)
-import Data.Sums.Validation (Validation, Valid, Invalid)
-
-fn answer (n : Int) : Int = good (match leq_int n (5 : Int) {
-  True ↦ Valid Int Int n; False ↦ Invalid Int Int n })
-";
-
-/// AC-1, with a type of the real catalog. The program makes both constructors.
-#[test]
-fn a_program_and_a_library_have_one_type_of_the_catalog() {
-    let catalog = Folder::with_catalog(&[]);
-    let built = Library::in_folder(catalog, "T", READS_VALIDATION, &["good"]);
-    let folder = Folder::with_catalog(&[]);
-    answers(&folder, MAKES_VALIDATION, &[built.pinned()], "3\n80\n");
-}
-
-/// The other half of the row above, on its own since each build reads the catalog.
-#[test]
-fn the_same_program_answers_the_same_from_source() {
-    let folder = Folder::with_catalog(&[("T", READS_VALIDATION)]);
-    answers(&folder, MAKES_VALIDATION, &[], "3\n80\n");
 }
 
 /// The program names neither the module nor the type.
