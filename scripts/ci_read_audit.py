@@ -108,6 +108,10 @@ CLONE_FLAG = re.compile(r"[A-Z][A-Z0-9_]*")
 ERRNO_RESULT = re.compile(r"-1 [A-Z][A-Z0-9_]*(?: \(.*\))?$")
 FILE_RESULT = re.compile(r"-?\d+(?:<.*>(?:\(deleted\))?)?$")
 C_STRING = re.compile(r'"(?:[^"\\]|\\.)*"\Z')
+# How strace prints a path of 4,096 octets or more. The kernel refuses such a path
+# as a whole, before it looks up any part of it. A path with one component that is
+# too long is printed uncut: there the directories in front of it were looked up.
+CUT_PATH = re.compile(r'"(?:[^"\\]|\\.)*"\.\.\.\Z')
 
 
 def arguments(text):
@@ -148,7 +152,7 @@ def file_name(arg):
     return os.fsdecode(ast.literal_eval("b" + arg))
 
 
-def path_operands(syscall, args, cwd, *, completed=False, null_statx=None, parse_error=None):
+def path_operands(syscall, args, cwd, *, completed=False, null_statx=None, parse_error=None, too_long=False):
     # A bad operand must not hide independently decoded siblings. Still fail
     # the record after yielding those reads if any operand was unresolved.
     error = parse_error
@@ -156,6 +160,8 @@ def path_operands(syscall, args, cwd, *, completed=False, null_statx=None, parse
         try:
             arg = args[index]
             descriptor = args[fd] if fd is not None else None
+            if too_long and CUT_PATH.fullmatch(arg):
+                continue  # This operand was never looked up. Its siblings are judged as usual.
             if arg == "NULL":
                 # Only tolerate statx with decoded zero flags. AT_EMPTY_PATH
                 # can access the dirfd itself even when pathname is NULL.
@@ -814,7 +820,8 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root, *, null
     if null_statx is not None and not re.fullmatch(r"-1 EFAULT(?: \(.*\))?", result):
         null_statx = None
     for path, descriptor, resolved in path_operands(syscall, args, cwd, completed=True, null_statx=null_statx,
-                                                    parse_error=parse_error):
+                                                    parse_error=parse_error,
+                                                    too_long=result_class(result) == "ENAMETOOLONG"):
         if write_only and resolved != str(root):
             continue
         flags = frozenset()
@@ -1319,12 +1326,25 @@ def audit_build(policy, profile_dir, listings=()):
     return findings, kept
 
 
+def shortened(payload, limit):
+    """`payload` in at most `limit` octets: its two ends, and how many octets are missing."""
+    if len(payload) <= limit:
+        return payload
+    room = limit - len(f" [... {len(payload)} octets left out ...] ")
+    head, tail = room // 2, len(payload) - (room - room // 2)
+    # Do not cut a character of several octets in two.
+    while payload[head] & 0xC0 == 0x80:
+        head -= 1
+    while payload[tail] & 0xC0 == 0x80:
+        tail += 1
+    return payload[:head] + f" [... {tail - head} octets left out ...] ".encode() + payload[tail:]
+
+
 def write_line(fd, text):
     # Flush the preceding text stream in main before emitting to the merged
     # pipe. A complete line <= PIPE_BUF cannot be split by another writer.
     payload = (text.replace("\r", "\\r").replace("\n", "\\n") + "\n").encode("utf-8", "backslashreplace")
-    if len(payload) > os.fpathconf(fd, "PC_PIPE_BUF"):
-        raise AuditError("audit diagnostic too long for atomic pipe output")
+    payload = shortened(payload, os.fpathconf(fd, "PC_PIPE_BUF"))
     if os.write(fd, payload) != len(payload):
         raise AuditError("short write emitting audit diagnostic")
 
@@ -1359,8 +1379,23 @@ def unfinished_selftest():
             raise AuditError(f"strace-selftest unfinished calls: {observed!r} != {expected!r}")
 
 
+def long_line_selftest():
+    rd, wr = os.pipe()
+    try:
+        limit = os.fpathconf(wr, "PC_PIPE_BUF")
+        write_line(wr, "CI_READ_AUDIT error: " + "n/" * limit + " end")
+        line = os.read(rd, 2 * limit)
+    finally:
+        os.close(rd)
+        os.close(wr)
+    if not (len(line) <= limit and line.startswith(b"CI_READ_AUDIT error: n/") and line.endswith(b" end\n")
+            and b" octets left out ...] " in line):
+        raise AuditError("strace-selftest: a long diagnostic is not printed shortened")
+
+
 def strace_selftest():
     unfinished_selftest()
+    long_line_selftest()
     fixture = '''
 import os, signal, tempfile, time
 d = tempfile.mkdtemp(); sub = os.path.join(d, "gone"); os.mkdir(sub)
@@ -1373,6 +1408,9 @@ fifo = os.path.join(d, "f"); os.mkfifo(fifo)
 pid = os.fork()
 if pid == 0: open(fifo); os._exit(0)
 time.sleep(0.2); os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0)
+for path in ("/n" * 2048, os.path.join(d, "x" * 256)):
+    try: os.open(path, os.O_RDONLY)
+    except OSError: pass
 print(sub)
 '''
     wrapper = Path(__file__).resolve().with_name("ci-read-audit-run")
@@ -1410,6 +1448,10 @@ print(sub)
         if not any(read.syscall == "openat" and read.path == fifo and read.result == "?"
                    and read.fd is None and read.fd_path is None and not read.from_directory_open for read in reads):
             raise AuditError(f"strace-selftest missing reaped FIFO open attempt: {fifo!r}")
+        # The first path was refused whole. The second was looked up as far as its directory.
+        long_names = [read.path for read in reads if result_class(read.result) == "ENAMETOOLONG"]
+        if long_names != [str(Path(gone).with_name("x" * 256))]:
+            raise AuditError(f"strace-selftest: reads refused with a name too long: {long_names!r}")
         print(f"CI_READ_AUDIT strace-selftest: {len(reads)} reads; deleted directory listing and FIFO attempt decoded")
 
 

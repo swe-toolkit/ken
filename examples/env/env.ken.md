@@ -44,38 +44,26 @@ program capabilities FS AFull, Process
 
 import Capability.Console.Text (write)
 
-import Capability.Process.Child
-  (ChildInherit,
-    SpawnPlan,
-    spawn_plan,
-    wait_child,
-    withChild,
-    with_environment,
-    with_stderr,
-    with_stdin,
-    with_stdout)
+import Capability.Process.Command
+  (CommandEnd,
+    CommandEnded,
+    CommandLost,
+    CommandNotStarted,
+    command_exit_code,
+    not_started_code,
+    not_started_text,
+    run_command,
+    until_its_end)
 
-import Capability.Process.Environment (environment_value, process_environment)
+import Capability.Process.Environment (process_environment)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.ErrorText (io_error_text)
 
-import Capability.System.Resource
-  (ResourceBodyResult,
-    ResourceBodyOk,
-    ResourceBodyErr,
-    ResourceBracketResult,
-    ResourceBracketOk,
-    ResourceBracketBodyError,
-    ResourceBracketReleaseError,
-    ResourceBracketBodyAndReleaseError)
-
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
 import Data.Collections.Derived (list_append, reverse)
-
-import Data.Numeric.FixedWidth (intToUInt8)
 
 const Env : Type = List (Prod Bytes Bytes)
 
@@ -342,7 +330,7 @@ proc env_run
     visits [Process, Console] =
   match command {
     Nil ↦ print_env env;
-    Cons name _ ↦ try_candidates cap env name command (candidates name env) False False
+    Cons name arguments ↦ run cap env name arguments
   }
 
 proc print_env (env : Env) : HostIO AFull ExitCode visits [Console] =
@@ -379,212 +367,33 @@ fn env_lines (env : Env) : List UInt8 =
 
 ## Running a command
 
-The spawn plan has no PATH search, and the child's environment is exactly
-the plan's (section 1.11.1), so the tool searches itself, as the C
-library's `execvp` does. A COMMAND with a slash is the one path tried. A
-COMMAND without one is tried in each directory of the new environment's
-`PATH`, in order, or of `/bin:/usr/bin` when it has no `PATH`; an empty
-directory entry means the working directory. An empty COMMAND names no
-file. The first path that spawns is the child. A path that does not exist,
-or one with a prefix that is not a directory, moves on to the next. A path
-refused for permission also moves on, and is remembered. If no path spawns,
-the error is `Permission denied` with exit 126 when one was refused.
-Otherwise it is the last path's error: `Not a directory` with exit 126, or
-`No such file or directory` with exit 127. Any other spawn error stops the
-search.
-
-The child gets COMMAND as given as its `argv[0]`, the ARGs after it, the new
-environment, and `env`'s own standard input, output and error. `env` waits
-for it and exits with its status.
+`run_command` from `Capability.Process.Command` looks for COMMAND in the new
+environment's `PATH`, as the C library's `execvp` does, and starts it with the
+ARGs, the new environment, and `env`'s own standard input, output and error.
+That page has the rules of the search: which directories count, which failures
+move on to the next one, and what is reported at the end. `env` waits for COMMAND
+and exits with its status.
 
 ```ken
-data Attempt = Spawned ChildExit | NotThere | NotADirectory | Denied | Failed Bytes | Lost
-
-fn candidates (name : Bytes) (env : Env) : List Bytes =
-  match bytes_to_list name {
-    Nil ↦ Nil Bytes;
-    Cons _ _ ↦
-      match any_byte is_slash (bytes_to_list name) {
-        True ↦ Cons Bytes name (Nil Bytes);
-        False ↦
-          in_directories
-            name
-            (path_elements
-              (bytes_to_list
-                (match environment_value (t "PATH") env {
-                  None ↦ t "/bin:/usr/bin";
-                  Some path ↦ path
-                }))
-              (Nil UInt8))
-      }
-  }
-
--- The PATH entries, split at each colon; `current` is the entry so far,
--- reversed.
-fn path_elements (octets : List UInt8) (current : List UInt8) : List (List UInt8) =
-  match octets {
-    Nil ↦ Cons (List UInt8) (reverse UInt8 current) (Nil (List UInt8));
-    Cons octet rest ↦
-      match is_byte octet (58 : Int) {
-        True ↦ Cons (List UInt8) (reverse UInt8 current) (path_elements rest (Nil UInt8));
-        False ↦ path_elements rest (Cons UInt8 octet current)
-      }
-  }
-
-fn in_directories (name : Bytes) (directories : List (List UInt8)) : List Bytes =
-  match directories {
-    Nil ↦ Nil Bytes;
-    Cons directory rest ↦
-      Cons
-        Bytes
-        (match directory {
-          Nil ↦ name;
-          Cons _ _ ↦
-            list_to_bytes
-              (list_append UInt8 directory (Cons UInt8 (47 : UInt8) (bytes_to_list name)))
-        })
-        (in_directories name rest)
-  }
-
-proc try_candidates
-      (cap : Cap AFull)
-      (env : Env)
-      (name : Bytes)
-      (argv : List Bytes)
-      (paths : List Bytes)
-      (denied : Bool)
-      (not_directory : Bool)
+proc run
+      (cap : Cap AFull) (env : Env) (name : Bytes) (arguments : List Bytes)
     : HostIO AFull ExitCode
     visits [Process, Console] =
-  match paths {
-    Nil ↦
-      match denied {
-        True ↦
-          complain (cannot_run name (io_error_text IOError.PermissionDenied)) (126 : UInt8);
-        False ↦
-          match not_directory {
-            True ↦
-              complain (cannot_run name (io_error_text IOError.NotDirectory)) (126 : UInt8);
-            False ↦ complain (cannot_run name (io_error_text IOError.NotFound)) (127 : UInt8)
-          }
-      };
-    Cons path rest ↦
-      host_bind
-        AFull
-        Attempt
-        ExitCode
-        (attempt cap env path argv)
-        (λtried.
-          match tried {
-            Spawned status ↦ host_pure AFull ExitCode (exit_status status);
-            NotThere ↦ try_candidates cap env name argv rest denied False;
-            NotADirectory ↦ try_candidates cap env name argv rest denied True;
-            Denied ↦ try_candidates cap env name argv rest True not_directory;
-            Failed reason ↦ complain (cannot_run name reason) (126 : UInt8);
-            Lost ↦
-              complain (bytes_concat (t "env: cannot wait for ") (quoted name)) (125 : UInt8)
-          })
-  }
-
-proc attempt
-      (cap : Cap AFull) (env : Env) (path : Bytes) (argv : List Bytes)
-    : HostIO AFull Attempt
-    visits [Process] =
   host_bind
     AFull
-    (Result ResourceError (ResourceBracketResult Unit ChildExit))
-    Attempt
-    (withChild AFull Unit ChildExit cap (plan env path argv) (λchild. waited child))
-    (λspawned.
-      host_pure
-        AFull
-        Attempt
-        (match spawned {
-          Err failure ↦ spawn_failure failure;
-          Ok bracket ↦
-            match bracket {
-              ResourceBracketOk status ↦ Spawned status;
-              ResourceBracketBodyError _ ↦ Lost;
-              ResourceBracketReleaseError _ ↦ Lost;
-              ResourceBracketBodyAndReleaseError _ _ ↦ Lost
-            }
-        }))
-
-fn plan (env : Env) (path : Bytes) (argv : List Bytes) : SpawnPlan =
-  with_stderr
-    (with_stdout
-      (with_stdin
-        (with_environment (spawn_plan path argv) env)
-        (ChildInherit ConsoleStream.Stdin))
-      (ChildInherit ConsoleStream.Stdout))
-    (ChildInherit ConsoleStream.Stderr)
-
-proc waited
-      (child : Resource ResourceKind.ChildProcess)
-    : HostIO AFull (ResourceBodyResult Unit ChildExit)
-    visits [Process] =
-  host_bind
-    AFull
-    (Result ResourceError ChildExit)
-    (ResourceBodyResult Unit ChildExit)
-    (wait_child AFull child)
-    (λwaited_for.
-      host_pure
-        AFull
-        (ResourceBodyResult Unit ChildExit)
-        (match waited_for {
-          Ok status ↦ ResourceBodyOk Unit ChildExit status;
-          Err _ ↦ ResourceBodyErr Unit ChildExit MkUnit
-        }))
-
-fn spawn_failure (failure : ResourceError) : Attempt =
-  match failure {
-    ResourceError.ResourceHostIO cause ↦ spawn_cause cause;
-    ResourceError.Closed ↦ Failed (t "Resource closed");
-    ResourceError.MalformedResource ↦ Failed (t "Malformed resource");
-    ResourceError.RightNotHeld _ _ ↦ Failed (t "Right not held");
-    ResourceError.ReleaseFailed _ _ _ ↦ Failed (t "Release failed");
-    ResourceError.ResourceKindMismatch _ _ ↦ Failed (t "Resource kind mismatch");
-    ResourceError.BufferLimit ↦ Failed (t "Buffer limit");
-    ResourceError.AllocationFailed ↦ Failed (t "Allocation failed");
-    ResourceError.InvalidOffset ↦ Failed (t "Invalid offset");
-    ResourceError.InvalidBounds ↦ Failed (t "Invalid bounds");
-    ResourceError.NoProgress ↦ Failed (t "No progress");
-    ResourceError.MappingLimit ↦ Failed (t "Mapping limit")
-  }
-
-fn spawn_cause (cause : IOError) : Attempt =
-  match cause {
-    IOError.NotFound ↦ NotThere;
-    IOError.NotDirectory ↦ NotADirectory;
-    IOError.PermissionDenied ↦ Denied;
-    IOError.CapabilityDenied ↦ Failed (io_error_text cause);
-    IOError.BrokenPipe ↦ Failed (io_error_text cause);
-    IOError.Interrupted ↦ Failed (io_error_text cause);
-    IOError.AlreadyExists ↦ Failed (io_error_text cause);
-    IOError.InvalidInput ↦ Failed (io_error_text cause);
-    IOError.IsDirectory ↦ Failed (io_error_text cause);
-    IOError.NotEmpty ↦ Failed (io_error_text cause);
-    IOError.Unsupported ↦ Failed (io_error_text cause);
-    IOError.Revoked ↦ Failed (io_error_text cause);
-    IOError.Other _ ↦ Failed (io_error_text cause)
-  }
-
--- A child that exited passes its code on. A child killed by signal N
--- makes env exit 128 + N.
-fn exit_status (status : ChildExit) : ExitCode =
-  match status {
-    ChildExit.Exited code ↦
-      match eq_int (uint8_to_int code) (0 : Int) {
-        True ↦ ExitCode.Success;
-        False ↦ ExitCode.Failure code
-      };
-    ChildExit.Signaled signal ↦
-      match intToUInt8 (add_int (128 : Int) (uint8_to_int signal)) {
-        Some code ↦ ExitCode.Failure code;
-        None ↦ ExitCode.Failure (255 : UInt8)
-      }
-  }
+    (CommandEnd ChildExit)
+    ExitCode
+    (run_command ChildExit cap env name arguments until_its_end)
+    (λend.
+      match end {
+        CommandEnded status ↦ host_pure AFull ExitCode (command_exit_code status);
+        CommandNotStarted reason ↦
+          complain
+            (bytes_concat (t "env: ") (not_started_text (quoted name) reason))
+            (not_started_code reason);
+        CommandLost ↦
+          complain (bytes_concat (t "env: cannot wait for ") (quoted name)) (125 : UInt8)
+      })
 ```
 
 ## Messages
@@ -600,9 +409,6 @@ text for the error, from `Capability.System.ErrorText`. A spawn refusal that
 has no errno of its own, such as `Capability denied`, prints Ken's own text.
 
 ```ken
-fn cannot_run (name : Bytes) (reason : Bytes) : Bytes =
-  bytes_concat (t "env: ") (bytes_concat (quoted name) (bytes_concat (t ": ") reason))
-
 fn cannot_unset (name : Bytes) : Bytes =
   bytes_concat
     (t "env: cannot unset ")
@@ -690,8 +496,6 @@ fn any_byte (p : UInt8 → Bool) (octets : List UInt8) : Bool =
       }
   }
 
-fn is_slash (octet : UInt8) : Bool = is_byte octet (47 : Int)
-
 fn is_equals (octet : UInt8) : Bool = is_byte octet (61 : Int)
 
 fn is_byte (octet : UInt8) (code : Int) : Bool = eq_int (uint8_to_int octet) code
@@ -759,9 +563,6 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
   so `env` cannot die of the child's signal; it exits 128 + N instead. A
   shell reports both cases as the same number, `$?` of 143 for SIGTERM,
   but a parent that inspects the wait status sees an exit, not a signal.
-- **A script without `#!`.** The C library's `execvp` runs a file the kernel
-  refuses with ENOEXEC through `/bin/sh`. The spawn plan does not, so the
-  tool prints `env: NAME: Exec format error` and exits 126.
 - **Environment names the spawn refuses.** GNU passes an entry with an empty
   name, such as `=x`, on to COMMAND, whether it is an assignment or in the
   starting environment. The spawn plan refuses an empty name, or one holding
@@ -773,10 +574,9 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
 - **An entry named `KEN_CLI_WORKER_CHILD_FAULT_FD`** does not reach the tool
   under `ken run`, which uses that name for its own worker process. GNU has no
   such name.
-- **Other errors a search moves past.** The C library's `execvp` also
-  moves on to the next directory after ESTALE, ENODEV and ETIMEDOUT. These
-  arrive as `IOError.Other`, and the tool stops the search on any `Other`,
-  printing its reason and exiting 126.
+- **An entry of `PATH` with 4,096 octets or more** is not used in the way of GNU. The
+  design notes of `Capability.Process.Command` say how, and the row is one
+  of `nice`.
 - **Options.** Only `-i`, `-u NAME`, `--` and the lone `-` are supported. GNU's other
   options (`-0`, `-C`, `-S`, `-v`, `--block-signal` and the others) and every
   long option, `--ignore-environment` and `--unset` included, end the run
@@ -789,29 +589,19 @@ proc complain (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [C
 
 ## Authoring findings
 
-- **The spawn has no PATH search, so the tool carries one.** The spawn plan
-  passes the program path to the OS as given (`spec/30-surface/38-ffi-io.md`
-  section 1.11.1), and the catalog has no search over an environment's
-  `PATH`, so the `execvp` rules live in this file: the colon split, the
-  empty entry, the default `/bin:/usr/bin`, and which spawn errors move on
-  to the next directory. Spawn errors arrive as `IOError` cases rather than
-  errno values, so the search continues on `NotFound` and `NotDirectory`,
-  remembers whether the last of them was `NotDirectory`, and remembers
-  `PermissionDenied`.
-- **A wildcard arm is refused at the top of a match.** As in `ls`, the
-  elaborator refuses `_ ↦` as the last arm of a `match` ("non-constructor
-  pattern in match (wildcard/var not yet supported at top level; use
-  constructor patterns)"), so `spawn_failure` lists all twelve
-  `ResourceError` cases and `spawn_cause` all thirteen `IOError` cases,
-  where only three of each are told apart.
+- **The search for COMMAND is shared.** The spawn plan passes the program path
+  to the OS as given (`spec/30-surface/38-ffi-io.md` section 1.11.1), so a tool
+  that runs a command needs the rules of `execvp`. `timeout` and `nice` need
+  the same ones, and they are in `Capability.Process.Command`.
 - **Message quoting is written here.** GNU `env` quotes a name in C-locale
   style, `'it\'s'`, where GNU `ls` uses shell quoting, `"it's"`. The catalog
   has no function for either, and the frame adds no catalog component, so
   the C-locale rules live in this file.
-- **The tool builds natively.** `ken native-build` took 19 s of processor time. The
-  program equals `ken run` in exit status and output for 14 command lines: the
+- **The tool builds natively.** `ken native-build` took 13 s of processor time. The
+  program equals GNU `env` in exit status and output for 15 command lines: the
   options, a command that runs, one that is not found or not allowed, and one that
-  a signal ends. The rows of this tool's test run it under `ken run` only.
+  a signal ends, by the code that a shell shows. The rows of this tool's test run it
+  under `ken run` only.
 - **A type and a constructor cannot share a name.** `data Parsed =
   BadOptions | Parsed Options (List Bytes)` fails with `DuplicateDefinition
   { name: "Parsed" }`, so the type here is `Reading`. Types and constructors

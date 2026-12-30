@@ -17,7 +17,8 @@ mod recorded_rows;
 use recorded_rows::stated_owners::{
     is_behind_owners, is_closed_when_it_changes_hands, no_right_is_lent,
 };
-use recorded_rows::{check_group, check_rights, check_rows, gnu_rows, same_order_of_calls, Row};
+use recorded_rows::{check_group, check_rights, check_rows, gnu_rows, refused_listings};
+use recorded_rows::{same_order_of_calls, Row};
 
 const TOOL: &str = "cp";
 
@@ -78,11 +79,15 @@ fn every_recorded_row_belongs_to_a_test() {
     assert!(gnu_rows().iter().all(|row| known(row.group)));
 }
 
-/// AC-2. Promise class: durable invariant of the comparison itself. MEASURED: which exchanges of
-/// two calls it takes, in the order that GNU gave for `-a d e` and for `-a other hard od`.
-/// CLAIMED: only entries of one folder that was copied may change places, since the host lists
-/// them. THE GAP: an operand that is a folder, with a name like one of its own entries, counts
-/// as such an entry.
+/// AC-2. Promise class: durable invariant of the comparison itself. MEASURED: which other orders
+/// it takes, beside the one that GNU gave for `-a d e`, for `-a other hard od`, and for
+/// `--keep-directory-symlink d lod`, with and without the link `lod` to `od`; and beside one with
+/// two folders in a folder. CLAIMED: only entries of one folder that was copied may change places,
+/// each with all that is below it, since the host lists them; also if the folder has its call
+/// under the name of a link to it, and if a link in it leads back to it. THE GAP: an operand that
+/// is a folder, with a name like one of its own entries, counts as such an entry; a folder in
+/// which a walk meets one entry twice need not stay together; and the call for a folder with a
+/// link back to it may stand anywhere among those for its entries.
 #[test]
 fn the_order_of_the_calls_counts() {
     let lines = |calls: &[&str]| -> Vec<String> {
@@ -90,23 +95,79 @@ fn the_order_of_the_calls_counts() {
         calls.collect()
     };
     let tree = lines(&["e/sub/b", "e/sub", "e/lo", "e/ld", "e"]);
-    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &tree);
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &tree, &[]);
     assert!(same(&["e/sub/b", "e/sub", "e/lo", "e/ld", "e"]));
     assert!(same(&["e/ld", "e/lo", "e/sub/b", "e/sub", "e"]));
     assert!(!same(&["e/sub", "e/sub/b", "e/lo", "e/ld", "e"]));
     assert!(!same(&["e/sub/b", "e/sub", "e/lo", "e", "e/ld"]));
     assert!(!same(&["e/sub/b", "e", "e/sub", "e/lo", "e/ld"]));
 
+    let folders = lines(&["e/a", "e/a/x", "e/b", "e/b/y", "e"]);
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &folders, &[]);
+    assert!(same(&["e/b", "e/b/y", "e/a", "e/a/x", "e"]));
+    assert!(!same(&["e/a", "e/b", "e/b/y", "e/a/x", "e"]));
+    assert!(!same(&["e/a", "e/b", "e/a/x", "e/b/y", "e"]));
+
+    // The owners of `e/a` and `e/b` are right already, so neither has a call.
+    let quiet = lines(&["e/a/x", "e/a/y", "e/b/z", "e"]);
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &quiet, &[]);
+    assert!(same(&["e/b/z", "e/a/x", "e/a/y", "e"]));
+    assert!(!same(&["e/a/x", "e/b/z", "e/a/y", "e"]));
+    // Without a call for `e/a` nothing says that the tool went through it.
+    assert!(!same(&["e/a/y", "e/a/x", "e/b/z", "e"]));
+
     let operands = lines(&["od/other", "od/hard"]);
-    assert!(same_order_of_calls(&operands, &operands));
+    assert!(same_order_of_calls(&operands, &operands, &[]));
     assert!(!same_order_of_calls(
         &lines(&["od/hard", "od/other"]),
-        &operands
+        &operands,
+        &[]
     ));
+
+    // GNU gives the second order too, if `d/sub` was made after `d/lo`.
+    let linked = lines(&["od/sub/b", "od/sub", "od/lo", "lod"]);
+    let links = [("lod".to_owned(), "od".to_owned())];
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &linked, &links);
+    assert!(same(&["od/sub/b", "od/sub", "od/lo", "lod"]));
+    assert!(same(&["od/lo", "od/sub/b", "od/sub", "lod"]));
+    assert!(!same(&["od/sub", "od/sub/b", "od/lo", "lod"]));
+    assert!(!same(&["od/sub/b", "od/sub", "lod", "od/lo"]));
+    assert!(!same_order_of_calls(
+        &lines(&["od/lo", "od/sub/b", "od/sub", "lod"]),
+        &linked,
+        &[]
+    ));
+
+    // With `d/sub/up` to `d`. The first call for `d` is made after its last entry, and it is not
+    // one below `d/sub`, wherever that is in the listing.
+    let back = lines(&["d/a", "d/sub/b", "d/sub/up", "d/sub", "d"]);
+    let links = [("d/sub/up".to_owned(), "d".to_owned())];
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &back, &links);
+    assert!(same(&["d/sub/b", "d/sub/up", "d/sub", "d/a", "d"]));
+    assert!(same(&["d/sub/up", "d/sub/b", "d/sub", "d/a", "d"]));
+    assert!(!same(&["d/sub/b", "d/a", "d/sub/up", "d/sub", "d"]));
+    // Without `-h` the link stands for `d`, so the call for `d` is made there.
+    let back = lines(&["d", "d/sub/b", "d/sub", "d/a"]);
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &back, &links);
+    assert!(same(&["d/a", "d/sub/b", "d", "d/sub"]));
+    assert!(!same(&["d", "d/sub/b", "d/a", "d/sub"]));
 
     let twice = ["refused c 1000 996 1", "refused c - 996 1"].map(str::to_owned);
     let turned = [twice[1].clone(), twice[0].clone()];
-    assert!(same_order_of_calls(&twice, &twice) && !same_order_of_calls(&turned, &twice));
+    let same = |calls: &[String]| same_order_of_calls(calls, &twice, &[]);
+    assert!(same(&twice) && !same(&turned));
+}
+
+/// Promise class: durable invariant of the comparison itself. MEASURED: each recorded row, with
+/// the entries of every walked folder in every order. CLAIMED: the comparison takes each order
+/// that a file system can give, so a row does not pass or fail with the machine. THE GAP: a row
+/// that goes through a link is left out if it does not say the path of each call. A folder that
+/// has no call, or in which one entry is met twice, keeps its order, and so does the working one.
+#[test]
+fn an_order_from_any_listing_is_taken() {
+    let (refused, moved) = refused_listings();
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    assert!(moved > 0);
 }
 
 /// AC-2. Promise class: durable invariant. A row whose calls were recorded in the order of the
@@ -125,7 +186,7 @@ fn some_recorded_calls_are_in_another_order_than_their_names() {
         let calls = &row.answers[0].changes;
         let mut sorted = calls.clone();
         sorted.sort();
-        !same_order_of_calls(&sorted, calls)
+        !same_order_of_calls(&sorted, calls, &[])
     };
     assert!(rows.iter().filter(is_told).count() > 0);
 }

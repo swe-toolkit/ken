@@ -9,8 +9,11 @@
 
 #[path = "support/exact_environment.rs"]
 mod exact_environment;
+#[path = "support/refused_start.rs"]
+mod refused_start;
 
 use std::fs::File;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -184,6 +187,35 @@ fn a_command_that_cannot_run_exits_126() {
         126,
         "timeout: failed to run command '/etc/passwd': Permission denied\n",
     );
+}
+
+/// Promise class: normative compatibility vector. GNU gives a file without a
+/// first line such as `#!/bin/sh` to `/bin/sh`, and the limit holds for it.
+#[test]
+fn a_script_without_a_first_line_has_the_limit() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let path = dir.path().join("plain");
+    std::fs::write(&path, "echo \"$0\" \"$@\"\nexec sleep \"$1\"\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ran = run_in(dir.path(), &["1", "./plain", "9"]);
+    assert_eq!((ran.code, ran.stderr.as_str()), (124, ""));
+    assert_eq!(ran.stdout, b"./plain 9\n");
+}
+
+/// Promise class: normative compatibility vector. GNU goes on to the next
+/// directory if a file server has the file no more. The command is `/bin/sh`.
+#[test]
+fn a_directory_that_is_gone_is_passed_over() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    command
+        .arg("run")
+        .arg(tool())
+        .args(["--", "5", "sh", "-c", "exit 7"])
+        .env("PATH", "gone:/bin");
+    refused_start::refuse_start(&mut command, dir.path(), "gone/sh", libc::ESTALE);
+    let ran = command.output().unwrap();
+    assert_eq!((ran.status.code(), &ran.stderr[..]), (Some(7), &b""[..]));
 }
 
 /// Promise class: normative compatibility vector; the tool's own answer, a
