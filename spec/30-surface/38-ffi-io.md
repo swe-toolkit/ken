@@ -1608,6 +1608,38 @@ separately reviewed Runtime half; the CV-owned conformance seed
 checks black-box signal-and-wait and cached-wait outcomes. Neither
 that seed nor the Runtime candidate is validated by this Spec child.
 
+#### 1.11.5 Changing the program's own niceness
+
+`Capability.Process.Child` exports `change_niceness`:
+
+```text
+proc change_niceness (a : Auth) (cap : Cap a) (change : Int)
+  : HostIO a (Result ResourceError Unit) visits [Process]
+```
+
+It adds `change` to the niceness of the program and cuts the sum to -20 to
+19. Every `Int` is accepted. A child that is started afterwards begins
+with the new value; one that runs already keeps its own.
+
+It needs the EXECUTE right of a declared Process grant, as `withChild`
+does. Without it the answer is `Err (ResourceHostIO IOError.CapabilityDenied)`,
+and after revocation `Err (ResourceHostIO IOError.Revoked)`; nothing is
+changed then. The operation names no process and reaches no program that
+runs already.
+
+The system decides whether the number may go down. On Linux a user without
+that privilege gets `Err (ResourceHostIO IOError.PermissionDenied)`, and
+the value stays. A change upwards cannot be taken back by such a user.
+
+Linux keeps the niceness per thread. All host operations of a program run
+on one thread, and the value is that thread's. Other threads of the process
+that runs the program can have another one, so what a tool such as `ps`
+shows for the process can differ.
+
+The host operation is `ProcessChangeNiceness` (`0x0607`), with label
+`Process`. It is not idempotent. It has no `ProcessOperation` case; a
+program reports the cause itself.
+
 ### 1.12 Strict isolated I/O vocabulary (Increment 3a)
 
 > **Increment 3a status: specified, not an implementation or route gate.**
@@ -4011,7 +4043,7 @@ or postulate.
 
 ### 1.17 Host system facts
 
-`Capability.System.Host` provides eight independent operations for reading
+`Capability.System.Host` provides nine independent operations for reading
 facts about the host system, the calling process and the account database:
 
 ```text
@@ -4031,6 +4063,8 @@ proc group_by_name (a : Auth) (name : Bytes)
   : HostIO a (Result IOError (Option GroupAccount)) visits [System]
 proc user_groups (a : Auth) (name : Bytes)
   : HostIO a (Result IOError (Option (List Int))) visits [System]
+proc niceness (a : Auth)
+  : HostIO a (Result IOError Int) visits [System]
 ```
 
 Each of the five response types below has one scoped constructor. The
@@ -4056,8 +4090,13 @@ count below one gives `Err IOError.Unsupported`. The identity fields are
 numeric IDs, not names resolved from them; saved user and group IDs are
 not part of the answer.
 
+`niceness` gives the niceness of the program, from -20 to 19. A higher
+number is a lower priority. A value outside that range gives
+`Err IOError.Unsupported`. The operation is `SystemNiceness` (`0x0A07`),
+after `SystemUserGroups`. Changing it is not a system fact (§1.11.5).
+
 Each call reads its own fact anew. Neither lane keeps answers across calls
-or substitutes values collected at admission. For the three system and
+or substitutes values collected at admission. For the four system and
 process readings above, a system call failure gives `Err` with the
 system's error mapped to `IOError`; it never gives a partial answer or a
 fabricated value in `Ok`. These operations take no path or resource and
