@@ -206,6 +206,17 @@ fn a_file_onto_itself_matches_gnu() {
     );
 }
 
+/// RT-FS-NAMES-FROM-AN-OPEN-FOLDER. Promise class: normative compatibility vector. What goes on
+/// inside an open folder and what by its path: second names in two operands and over a link,
+/// links that lead to the file in the way, and a DEST that is a link or the copy itself.
+#[test]
+fn copies_from_an_open_folder_match_gnu() {
+    check_group(
+        "copies_from_an_open_folder_match_gnu",
+        "from an open folder",
+    );
+}
+
 /// Promise class: durable invariant of the comparison itself. MEASURED: which access times it
 /// takes for the folder `n/ls` of `-aL d n`, whose source is `d/s`. CLAIMED: only GNU's `now`
 /// and the time of that source. Three other folders have the same modification time.
@@ -455,6 +466,19 @@ fn a_link_to_the_folder_is_as_stated() {
             .prints("'in/cur' -> 'cur/./cur'")
             .prints("removed 'cur/./cur'")
             .changes("made file cur n 644 now now"),
+        file("-rvT --remove-destination in cur/.")
+            .given(&format!("file in/z zz 644 {old}"))
+            .prints("'in/cur' -> 'cur/./cur'")
+            .prints("removed 'cur/./cur'")
+            .prints("'in/z' -> 'cur/./z'")
+            .changes("made file cur n 644 now now")
+            .changes("made file z zz 644 now now"),
+        // GNU renames `cur`, then finds neither the way to the copy nor the one back to the
+        // backup, and exits with 1.
+        file("-rbvT in cur/.")
+            .prints("'in/cur' -> 'cur/./cur' (backup: 'cur/./cur~')")
+            .changes("made file cur n 644 now now")
+            .changes("made link cur~ . now 60.000000000"),
         // GNU does the same and then says `preserving permissions for 'cur/.': Not a directory`.
         file("-abv in/. cur")
             .prints("'in/./cur' -> 'cur/./cur' (backup: 'cur/./cur~')")

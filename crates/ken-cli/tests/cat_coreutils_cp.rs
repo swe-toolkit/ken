@@ -2716,32 +2716,54 @@ fn a_file_that_was_replaced_is_not_read_or_written() {
 /// host, so no row depends on time. The link leads to an entry of the same folder,
 /// which the tool may reach. CLAIMED: neither mode change of the tool goes through a
 /// link in the place of the copy. Each has a row of its own: a file and a directory
-/// get their mode in different places. THE GAP: the directory is empty, so nothing is
-/// said about entries that would be copied through the link.
+/// get their mode in different places. A directory that has the name DEST itself is opened
+/// first, and that is refused. THE GAP: the directory is empty. What happens to its entries
+/// is in `cat_coreutils_trees_from_an_open_folder`.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn a_mode_is_not_given_through_a_link_in_the_place_of_the_copy() {
     let file_made = r#"if (call == SYS_openat && (flags & O_EXCL)) swap("n", "link");"#;
     // The tool looks at the directory that it made, and holds nothing of it after.
-    let directory_seen = r#"
+    let directory_seen = |name: &str, whole: &str| {
+        format!(
+            r#"
         static int done;
         struct stat made;
-        if (call == SYS_openat && strcmp(path, "n") == 0 && lstat("n", &made) == 0 && !done++)
-          swap("n", "link");"#;
-    for (directory, after, args, expected) in [
-        (false, file_made, &["s", "n"][..], ["link 644 ", "n -> aim"]),
+        if (call == SYS_openat && !strcmp(path, "{name}") && !lstat("{whole}", &made) && !done++)
+          swap("{whole}", "link");"#
+        )
+    };
+    let refused =
+        |name: &str| format!("cp: cannot set the mode of '{name}': Operation not supported\n");
+    for (directory, after, args, expected, message) in [
+        (
+            false,
+            file_made.to_owned(),
+            &["s", "n"][..],
+            ["link 644 ", "n -> aim"],
+            refused("n"),
+        ),
         (
             true,
-            directory_seen,
+            directory_seen("n", "n"),
             &["-r", "s", "n"][..],
             ["link 755/", "n -> aim"],
+            "cp: cannot stat 'n': Not a directory\n".to_owned(),
+        ),
+        (
+            true,
+            directory_seen("s", "t/s"),
+            &["-r", "s", "t"][..],
+            ["link 755/", "t/s -> aim"],
+            refused("t/s"),
         ),
     ] {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let root = dir.path();
         // `aim` has another mode than the source, and than a new entry. The group may
         // read the source, so the copy is not private from the start and needs a change.
-        for (name, mode) in [("s", 0o740), ("aim", 0o750)] {
+        std::fs::create_dir(root.join("t")).unwrap();
+        for (name, mode) in [("s", 0o740), ("aim", 0o750), ("t/aim", 0o750)] {
             let path = root.join(name);
             if directory {
                 std::fs::create_dir(&path).unwrap();
@@ -2752,17 +2774,10 @@ fn a_mode_is_not_given_through_a_link_in_the_place_of_the_copy() {
         }
         symlink("aim", root.join("link")).unwrap();
         let before = left(root);
-        let library = name_swap::functions("", after);
+        let library = name_swap::functions("", &after);
         let ran = ken_run(root, args, Some(&library), "");
         assert_eq!(changes(&before, &left(root)), expected, "{args:?}");
-        assert_eq!(
-            (ran.code, ran.stderr.as_str()),
-            (
-                Some(1),
-                "cp: cannot set the mode of 'n': Operation not supported\n"
-            ),
-            "{args:?}"
-        );
+        assert_eq!((ran.code, ran.stderr), (Some(1), message), "{args:?}");
     }
 }
 

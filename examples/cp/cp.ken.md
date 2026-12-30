@@ -67,32 +67,33 @@ cost the old one.
 6. [Words after an option](#words-after-an-option)
 7. [Where the sources go](#where-the-sources-go)
 8. [One source](#one-source)
-9. [A backup of the source itself](#a-backup-of-the-source-itself)
-10. [The directories on the way](#the-directories-on-the-way)
-11. [What a path names](#what-a-path-names)
-12. [What stands in the way](#what-stands-in-the-way)
-13. [The question](#the-question)
-14. [Backups](#backups)
-15. [A file](#a-file)
-16. [In the place of a file](#in-the-place-of-a-file)
-17. [Links](#links)
-18. [Two names of one file](#two-names-of-one-file)
-19. [A new file](#a-new-file)
-20. [Modes](#modes)
-21. [The owner](#the-owner)
-22. [Times](#times)
-23. [A file that exists](#a-file-that-exists)
-24. [The octets](#the-octets)
-25. [A directory](#a-directory)
-26. [A directory in itself](#a-directory-in-itself)
-27. [Reading a directory](#reading-a-directory)
-28. [Names](#names)
-29. [Output and messages](#output-and-messages)
-30. [Exit codes](#exit-codes)
-31. [What another process can change](#what-another-process-can-change)
-32. [Divergences from GNU](#divergences-from-gnu)
-33. [Speed](#speed)
-34. [Authoring findings](#authoring-findings)
+9. [From an open directory](#from-an-open-directory)
+10. [A backup of the source itself](#a-backup-of-the-source-itself)
+11. [The directories on the way](#the-directories-on-the-way)
+12. [What a path names](#what-a-path-names)
+13. [What stands in the way](#what-stands-in-the-way)
+14. [The question](#the-question)
+15. [Backups](#backups)
+16. [A file](#a-file)
+17. [In the place of a file](#in-the-place-of-a-file)
+18. [Links](#links)
+19. [Two names of one file](#two-names-of-one-file)
+20. [A new file](#a-new-file)
+21. [Modes](#modes)
+22. [The owner](#the-owner)
+23. [Times](#times)
+24. [A file that exists](#a-file-that-exists)
+25. [The octets](#the-octets)
+26. [A directory](#a-directory)
+27. [A directory in itself](#a-directory-in-itself)
+28. [Reading a directory](#reading-a-directory)
+29. [Names](#names)
+30. [Output and messages](#output-and-messages)
+31. [Exit codes](#exit-codes)
+32. [What another process can change](#what-another-process-can-change)
+33. [Divergences from GNU](#divergences-from-gnu)
+34. [Speed](#speed)
+35. [Authoring findings](#authoring-findings)
 
 ## The data
 
@@ -127,6 +128,9 @@ import Capability.Filesystem.Authority
     set_entry_times,
     set_times,
     withDirectory)
+
+import Capability.Filesystem.TreeWalk
+  (MkPlace, Place, asked_inside, at_folder, names_what_is_there)
 
 import Capability.Filesystem.Backup
   (Backup,
@@ -316,11 +320,25 @@ record Entry {
 -- directory that is, and the directories of the source on the way down.
 data Tree = AsOperand | Below Bytes Bytes Identity (List Identity)
 
+-- Where an entry is: what to ask the host for, and its path from the working directory.
+-- Below an open directory the two differ.
+record Spot {
+  place : Place AFull, whole : Bytes
+}
+
+-- Whether the copy is made by its name from the open directory, or by its path from the
+-- working directory. `Opening` is a copy that has the name DEST itself: if it is a
+-- directory, it is opened, and all below it is made from there.
+data Side = Inside | Outside | Opening
+
 -- What is to be copied: where it was found, its name, what it is, the name of the
--- copy, the path at which that is made, and the backup of what was there. Messages have
--- `name`, and every operation takes `at`.
+-- copy, where that is made and how, whether it is written through a link that is there, and
+-- the backup of what was there. Messages have `source` and `name`, and the operations take
+-- `from` and `at`.
 record Task {
-  tree : Tree, source : Bytes, entry : Entry, name : Bytes, at : Bytes, aside : Option OldName
+  tree :
+    Tree, source : Bytes, entry : Entry, name : Bytes, from : Spot, at : Spot, side : Side, linked : Bool, aside : Option
+    OldName
 }
 ```
 
@@ -344,10 +362,12 @@ record Site {
   working : Bytes, spare : Bytes, named : Bytes, place : Bytes
 }
 
--- What every copy needs. `by_root` says that root runs the tool.
+-- What every copy needs. `cap` is the capability of the program, and `inner` the one at the
+-- target directory while that is open. `by_root` says that root runs the tool.
 record Tools {
   cap :
-    Cap AFull, site : Site, manner : Manner, chunk : BufferHandle, limit : Nat, by_root : Bool
+    Cap AFull, inner : Option
+      (Cap AFull), site : Site, manner : Manner, chunk : BufferHandle, limit : Nat, by_root : Bool
 }
 
 -- Where a source went, which file it is, how it was named, and whether it is a
@@ -357,7 +377,10 @@ data Taken = MkTaken Bytes Identity Bytes Bool
 -- The name of a copy, and whether it is a symbolic link.
 data Written = MkWritten Bytes Bool
 
-data Shelf = NoCopies | Shelved Identity Bytes Shelf Shelf
+-- An earlier copy: its name, where it is and how it was made.
+data Copied = MkCopied Bytes Spot Side
+
+data Shelf = NoCopies | Shelved Identity Copied Shelf Shelf
 
 -- What was done so far. `taken` has the sources, and `written` what they were
 -- copied to. `copies` has the files that another name may turn up for.
@@ -1215,9 +1238,10 @@ of the copy.
 The directory is found once, before the first copy. The link that leads to it can
 be the very entry that a copy replaces: with a link `cur` to `.`, the copy of
 `new/cur` in `cur` takes the place of that link. The later sources still go into
-the directory that it led to. GNU holds the directory open for that. Here
-`path_without_links` gives its path, and `place_of` puts that in the place of the
-name that was typed. The messages have the name.
+the directory that it led to. For that the tool holds it [open](#from-an-open-directory),
+as GNU does. Where a whole path is needed, `path_without_links` gives that of the
+directory, and `place_of` puts it in the place of the name that was typed. The
+messages have the name.
 
 The host takes an empty path as the working directory. GNU says of an empty DEST
 that no such file exists. But under `-T` it finds a directory in the way, and
@@ -1353,7 +1377,8 @@ because the interpreter builds a constant again at each use.
 fn tools_for
       (cap : Cap AFull) (site : Site) (by_root : Bool) (manner : Manner) (chunk : BufferHandle)
     : Tools =
-  {cap = cap, site = site, manner = manner, chunk = chunk, limit = deepest, by_root = by_root}
+  {cap = cap, inner = None
+    (Cap AFull), site = site, manner = manner, chunk = chunk, limit = deepest, by_root = by_root}
 
 proc cp_buffered
       (cap : Cap AFull)
@@ -1458,7 +1483,7 @@ proc cp_at
             AFull
             ExitCode
             (ResourceBodyResult ExitCode ExitCode)
-            (cp_sources tools target sources nothing_done)
+            (from_target tools target (λready. cp_sources ready target sources nothing_done))
             (λcode.
               host_pure
                 AFull
@@ -1483,6 +1508,51 @@ proc cp_at
               }
           }
       })
+
+-- Opens the directory that the copies go into, once for all sources. If links in it are to be
+-- followed, each copy is made by its whole path instead.
+proc from_target
+      (tools : Tools) (target : Target) (copy_all : Tools → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match target {
+    OntoName _ ↦ copy_all tools;
+    IntoDirectory directory ↦
+      match goes_through tools.manner {
+        True ↦ copy_all tools;
+        False ↦
+          host_bind
+            AFull
+            (Result FileError (ResourceBracketResult ExitCode ExitCode))
+            ExitCode
+            (at_folder
+              AFull
+              ExitCode
+              True
+              tools.cap
+              directory
+              (λinner. copy_all {tools | inner = Some (Cap AFull) inner}))
+            (λdone.
+              match done {
+                Err failure ↦ complain (cannot_stat directory (cause_of failure));
+                Ok bracket ↦
+                  match bracket_end ExitCode bracket {
+                    MkEnd code unreleased ↦
+                      match unreleased {
+                        Some e ↦ complain (resource_reason e);
+                        None ↦
+                          host_pure
+                            AFull
+                            ExitCode
+                            (match code {
+                              None ↦ ExitCode.Failure 1;
+                              Some given ↦ given
+                            })
+                      }
+                  }
+              })
+      }
+  }
 
 proc spare_name : HostIO AFull (Result IOError Bytes) visits [Entropy] =
   host_bind
@@ -1559,7 +1629,11 @@ proc cp_source
     visits [FS, Console] =
   match target {
     OntoName name ↦
-      with_source tools source progress (λentry. cp_onto tools source entry name progress);
+      with_source
+        tools
+        source
+        progress
+        (λfrom. λentry. cp_onto tools source from entry name progress);
     IntoDirectory directory ↦
       let operand : Bytes =
         match tools.manner.naming.bare {
@@ -1573,24 +1647,39 @@ proc cp_source
               tools
               operand
               progress
-              (λentry.
-                cp_inside tools operand entry (inside directory (base_name operand)) progress);
+              (λfrom.
+                λentry.
+                  cp_inside
+                    tools
+                    (side_into tools)
+                    operand
+                    from
+                    entry
+                    (inside directory (base_name operand))
+                    progress);
           True ↦
             let name : Bytes =
               inside directory (without_final_slashes operand)
             in
-              through_parents
-                tools
-                directory
-                operand
-                name
-                progress
-                (λready.
-                  with_source
+              host_bind
+                AFull
+                Side
+                Progress
+                (side_with_parents tools operand)
+                (λside.
+                  through_parents
                     tools
+                    side
+                    directory
                     operand
-                    ready
-                    (λentry. cp_inside tools operand entry name ready))
+                    name
+                    progress
+                    (λready.
+                      with_source
+                        tools
+                        operand
+                        ready
+                        (λfrom. λentry. cp_inside tools side operand from entry name ready)))
         }
   }
 
@@ -1600,12 +1689,20 @@ fn bare_name (source : Bytes) : Bytes =
     _ ↦ without_final_slashes source
   }
 
--- Goes on with what the source is, unless it cannot be copied.
+fn follows_all (manner : Manner) : Bool =
+  match followed_links manner {
+    NoLinks ↦ False;
+    OperandLinks ↦ False;
+    AllLinks ↦ True
+  }
+
+-- Goes on with where the source is and what it is, unless it cannot be copied. A directory is
+-- opened, unless links in it are followed. What counts is what it is then.
 proc with_source
       (tools : Tools)
       (source : Bytes)
       (progress : Progress)
-      (next : Entry → HostIO AFull Progress)
+      (next : Spot → Entry → HostIO AFull Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
   host_bind
@@ -1622,16 +1719,26 @@ proc with_source
         Ok entry ↦
           match omitted tools.manner source entry {
             Some problem ↦ fail problem progress;
-            None ↦ next entry
+            None ↦
+              match bool_and (is_directory entry.kind) (bool_not (follows_all tools.manner)) {
+                False ↦ next (by_path tools source) entry;
+                True ↦ with_open_source tools source progress next
+              }
           }
       })
 
 proc cp_inside
-      (tools : Tools) (source : Bytes) (entry : Entry) (name : Bytes) (progress : Progress)
+      (tools : Tools)
+      (side : Side)
+      (source : Bytes)
+      (from : Spot)
+      (entry : Entry)
+      (name : Bytes)
+      (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
   match bool_and (makes_backup tools.manner) (bool_not (is_directory entry.kind)) {
-    True ↦ cp_operand tools source entry name progress;
+    True ↦ cp_operand tools side source from entry name progress;
     False ↦
       host_bind
         AFull
@@ -1640,7 +1747,7 @@ proc cp_inside
         (repeat_among tools source entry.identity name progress.taken)
         (λrepeat.
           match repeat {
-            Fresh ↦ cp_operand tools source entry name progress;
+            Fresh ↦ cp_operand tools side source from entry name progress;
             Repeated ↦ warn (named_again source entry.kind) progress;
             Itself ↦ fail (into_itself source name) progress
           })
@@ -1776,12 +1883,23 @@ proc holder (cap : Cap AFull) (path : Bytes) : HostIO AFull (Result IOError Entr
       _ ↦ look cap directory
     }
 
+proc holder_of (place : Place AFull) : HostIO AFull (Result IOError Entry) visits [FS] =
+  match place {
+    MkPlace cap asked ↦ holder cap asked
+  }
+
 proc cp_operand
-      (tools : Tools) (source : Bytes) (entry : Entry) (name : Bytes) (progress : Progress)
+      (tools : Tools)
+      (side : Side)
+      (source : Bytes)
+      (from : Spot)
+      (entry : Entry)
+      (name : Bytes)
+      (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
   let task : Task =
-    task_for tools AsOperand source entry name
+    task_for AsOperand side source from entry name (spot_of tools side name)
   in
     cp_entry
       tools
@@ -1794,13 +1912,16 @@ proc cp_operand
       })
 
 fn task_for
-      (tools : Tools) (tree : Tree) (source : Bytes) (entry : Entry) (name : Bytes)
+      (tree : Tree)
+      (side : Side)
+      (source : Bytes)
+      (from : Spot)
+      (entry : Entry)
+      (name : Bytes)
+      (at : Spot)
     : Task =
-  let
-    at : Bytes = place_of tools name;
-    aside : Option OldName = None OldName
-  in
-    {tree = tree, source = source, entry = entry, name = name, at = at, aside = aside}
+  {tree = tree, source = source, entry = entry, name = name, from = from, at = at, side = side, linked = False, aside = None
+  OldName}
 
 fn with_taken (task : Task) (progress : Progress) : Progress =
   match task.tree {
@@ -1828,19 +1949,19 @@ proc cp_entry
     visits [FS, Console] =
   host_bind
     AFull
-    Place
+    InTheWay
     Progress
-    (examine tools.cap (looks_behind tools.manner task) task.at)
-    (λplace.
+    (examine tools (looks_behind tools.manner task) task.at)
+    (λmet.
       match task.entry.kind {
-        Directory ↦ cp_directory tools rounds levels task place progress;
-        Regular ↦ cp_file tools task place progress;
-        Link ↦ cp_file tools task place progress;
+        Directory ↦ cp_directory tools rounds levels task met progress;
+        Regular ↦ cp_file tools task met progress;
+        Link ↦ cp_file tools task met progress;
         Special ↦
           match making tools.manner {
-            Copies ↦ not_made tools task place progress;
-            HardLinks ↦ cp_file tools task place progress;
-            SymbolicLinks ↦ cp_file tools task place progress
+            Copies ↦ not_made tools task met progress;
+            HardLinks ↦ cp_file tools task met progress;
+            SymbolicLinks ↦ cp_file tools task met progress
           }
       })
 
@@ -1866,7 +1987,7 @@ fn making (manner : Manner) : Making =
 -- Ken cannot make a special file. If what has the name of the copy is to stay, nothing
 -- is left uncopied.
 proc not_made
-      (tools : Tools) (task : Task) (place : Place) (progress : Progress)
+      (tools : Tools) (task : Task) (met : InTheWay) (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
   let refusal : Plan =
@@ -1875,13 +1996,161 @@ proc not_made
     carry_out
       tools
       task
-      (match place {
+      (match met {
         Free ↦ refusal;
         Unseen _ ↦ refusal;
         Occupied there ↦ kept_plan tools.manner task there refusal;
         Linked there _ ↦ kept_plan tools.manner task there refusal
       })
       progress
+```
+
+## From an open directory
+
+Another process can put a link in the place of a directory while the tool runs. So
+the tool does not go through a whole path again for each entry. It opens the
+directory that the copies go into, once for all sources, and each SOURCE that is a
+directory. From there it asks for each entry by the rest of its path, and the host
+follows no link on that rest. An entry that can no longer be reached is reported.
+
+If DEST is the name of the copy itself, the new directory is opened when it has been
+made. It must still be the one that was made or found, else the tool stops there with
+exit 1. What a SOURCE is, with its mode, times and owner, is asked of the open
+directory too.
+
+Some names must go through a link, as with GNU, or lie in two directories. These are
+still asked for by their path from the working directory, and for them [another
+process](#what-another-process-can-change) can still matter:
+
+- everything on the source side with `-L`, and the second names of `-l`
+- a file that is written through a link in its place
+- with `--parents`, a source whose way in the target has a link or `..`
+- everything that is copied with `--copy-contents` and `--keep-directory-symlink`,
+  since a link to a directory counts as one there
+
+That is decided once for each source, before anything is made for it. A look at what
+a link leads to also goes by the path. It changes nothing.
+
+```ken
+-- How the copies of a run are made that go into a directory.
+fn side_into (tools : Tools) : Side =
+  match tools.inner {
+    None ↦ Outside;
+    Some _ ↦ Inside
+  }
+
+proc with_open_source
+      (tools : Tools)
+      (source : Bytes)
+      (progress : Progress)
+      (next : Spot → Entry → HostIO AFull Progress)
+    : HostIO AFull Progress
+    visits [FS, Console] =
+  let unseen : IOError → HostIO AFull Progress =
+    λcause. fail (cannot_stat source cause) progress
+  in
+    in_folder
+      tools
+      (bool_or (follows tools.manner AsOperand) (names_what_is_there source))
+      source
+      unseen
+      progress
+      (λinner.
+        host_bind
+          AFull
+          (Result IOError Entry)
+          Progress
+          (look inner b".")
+          (λfound.
+            match found {
+              Err cause ↦ unseen cause;
+              Ok now ↦ next (open_spot inner source) now
+            }))
+
+-- Opens a directory for `body` and closes it. `unopened` answers for one that does not open.
+proc in_folder
+      (tools : Tools)
+      (through : Bool)
+      (path : Bytes)
+      (unopened : IOError → HostIO AFull Progress)
+      (progress : Progress)
+      (body : Cap AFull → HostIO AFull Progress)
+    : HostIO AFull Progress
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result FileError (ResourceBracketResult Progress Progress))
+    Progress
+    (at_folder AFull Progress through tools.cap path body)
+    (λdone.
+      match done {
+        Err failure ↦ unopened (cause_of failure);
+        Ok bracket ↦
+          match bracket_end Progress bracket {
+            MkEnd answer unreleased ↦
+              let after : Progress =
+                match answer {
+                  None ↦ progress;
+                  Some ended ↦ ended
+                }
+              in
+                match unreleased {
+                  None ↦ host_pure AFull Progress after;
+                  Some e ↦ fail (error_reading path (resource_reason e)) after
+                }
+          }
+      })
+
+-- An entry that is asked for by its path from the working directory.
+fn by_path (tools : Tools) (path : Bytes) : Spot = spot_in tools.cap path path
+
+fn spot_in (cap : Cap AFull) (asked : Bytes) (whole : Bytes) : Spot =
+  {place = MkPlace AFull cap asked, whole = whole}
+
+-- The open directory itself.
+fn open_spot (inner : Cap AFull) (path : Bytes) : Spot = spot_in inner b"." path
+
+fn spot_below (directory : Spot) (name : Bytes) : Spot =
+  match directory.place {
+    MkPlace cap asked ↦ spot_in cap (asked_inside asked name) (inside directory.whole name)
+  }
+
+-- The directory that has the entry.
+fn spot_above (spot : Spot) : Spot =
+  match spot.place {
+    MkPlace cap asked ↦ spot_in cap (dir_name asked) (dir_name spot.whole)
+  }
+
+fn asked_of (place : Place AFull) : Bytes =
+  match place {
+    MkPlace _ asked ↦ asked
+  }
+
+-- Where the copy with that name is made.
+fn spot_of (tools : Tools) (side : Side) (name : Bytes) : Spot =
+  let whole : Bytes =
+    place_of tools name
+  in
+    match side {
+      Outside ↦ by_path tools whole;
+      Opening ↦ by_path tools whole;
+      Inside ↦
+        match tools.inner {
+          None ↦ by_path tools whole;
+          Some inner ↦ spot_in inner (name_from_target tools name) whole
+        }
+    }
+
+-- The name of a copy from the target directory. All of them begin with that of the
+-- directory, as `inside` puts it.
+fn name_from_target (tools : Tools) (name : Bytes) : Bytes =
+  let rest : Bytes =
+    without_first (add_int (bytes_length (without_final_slashes tools.site.named)) 1) name
+  in
+    match rest {
+      b"" ↦ b".";
+      _ ↦ rest
+    }
 ```
 
 ## A backup of the source itself
@@ -1892,14 +2161,19 @@ is spelled as SOURCE is, and if a file is there.
 
 ```ken
 proc cp_onto
-      (tools : Tools) (source : Bytes) (entry : Entry) (name : Bytes) (progress : Progress)
+      (tools : Tools)
+      (source : Bytes)
+      (from : Spot)
+      (entry : Entry)
+      (name : Bytes)
+      (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
   match bool_and tools.manner.existing.forced (bytes_deceq_eq source name) {
-    False ↦ cp_operand tools source entry name progress;
+    False ↦ cp_operand tools (side_onto tools.manner) source from entry name progress;
     True ↦
       match tools.manner.existing.backup {
-        NoBackup ↦ cp_operand tools source entry name progress;
+        NoBackup ↦ cp_operand tools (side_onto tools.manner) source from entry name progress;
         MakeBackup numbering suffix ↦
           host_bind
             AFull
@@ -1908,7 +2182,8 @@ proc cp_onto
             (follow_named tools.cap name)
             (λfound.
               match is_found_file found {
-                False ↦ cp_operand tools source entry name progress;
+                False ↦
+                  cp_operand tools (side_onto tools.manner) source from entry name progress;
                 True ↦
                   host_bind
                     AFull
@@ -1927,7 +2202,9 @@ proc cp_onto
                             None ↦
                               cp_operand
                                 {tools | manner = backing NoBackup tools.manner}
+                                Outside
                                 source
+                                from
                                 entry
                                 (match backup {
                                   MkOldName chosen _ ↦ chosen
@@ -1936,6 +2213,13 @@ proc cp_onto
                           }))
               })
       }
+  }
+
+-- How a copy is made that has the name DEST itself.
+fn side_onto (manner : Manner) : Side =
+  match goes_through manner {
+    True ↦ Outside;
+    False ↦ Opening
   }
 
 fn is_found_file (found : Result IOError Entry) : Bool =
@@ -1975,12 +2259,54 @@ If the innermost one is there already, none of them is changed. If it is missing
 `-p` is for all of them, also for those that were there. GNU does the same.
 
 ```ken
--- A directory on the way to a copy: its name, what the one in the source is, what it was
--- itself, its mode now, and the one that it gets if that of the source is not kept.
-data Passed = MkPassed Bytes Entry Entry Int Int
+-- A directory on the way to a copy: its name, where it is, what the one in the source is,
+-- what it was itself, its mode now, and the one that it gets if that of the source is not kept.
+data Passed = MkPassed Bytes Spot Entry Entry Int Int
+
+-- Such a copy goes through a link or a `..` that is on its way, as with GNU. Then all of the
+-- way is taken by its path from the working directory.
+proc side_with_parents (tools : Tools) (source : Bytes) : HostIO AFull Side visits [FS] =
+  let ways : List Bytes =
+    filter Bytes is_name (ways_to (without_final_slashes source))
+  in
+    match tools.inner {
+      None ↦ host_pure AFull Side Outside;
+      Some inner ↦
+        match has_step_up (Cons Bytes source ways) {
+          True ↦ host_pure AFull Side Outside;
+          False ↦ side_after inner ways
+        }
+    }
+
+fn has_step_up (ways : List Bytes) : Bool =
+  match ways {
+    Nil ↦ False;
+    Cons way rest ↦ bool_or (bytes_deceq_eq (base_name way) b"..") (has_step_up rest)
+  }
+
+proc side_after (inner : Cap AFull) (ways : List Bytes) : HostIO AFull Side visits [FS] =
+  match ways {
+    Nil ↦ host_pure AFull Side Inside;
+    Cons way rest ↦
+      host_bind
+        AFull
+        (Result IOError Entry)
+        Side
+        (look inner way)
+        (λfound.
+          match found {
+            Err _ ↦ host_pure AFull Side Inside;
+            Ok entry ↦
+              match is_link entry.kind {
+                True ↦ host_pure AFull Side Outside;
+                False ↦ side_after inner rest
+              }
+          })
+  }
 
 proc through_parents
       (tools : Tools)
+      (side : Side)
       (directory : Bytes)
       (source : Bytes)
       (name : Bytes)
@@ -1992,13 +2318,14 @@ proc through_parents
     AFull
     (Result IOError Entry)
     Progress
-    (follow tools.cap (dir_name (place_of tools name)))
+    (follow_spot tools (spot_of tools side (dir_name name)))
     (λfound.
       match is_found_directory found {
         True ↦ next progress;
         False ↦
           pass_down
             tools
+            side
             directory
             (filter Bytes is_name (ways_to (without_final_slashes source)))
             (Nil Passed)
@@ -2011,6 +2338,7 @@ fn is_name (way : Bytes) : Bool = bool_not (bool_or (is_empty way) (ends_in_slas
 
 proc pass_down
       (tools : Tools)
+      (side : Side)
       (directory : Bytes)
       (ways : List Bytes)
       (passed : List Passed)
@@ -2027,14 +2355,15 @@ proc pass_down
         (next progress)
         (λdone. finish_passed tools passed done);
     Cons way rest ↦
-      let name : Bytes =
-        inside directory way
+      let
+        name : Bytes = inside directory way;
+        at : Spot = spot_of tools side name
       in
         host_bind
           AFull
           (Result IOError Entry)
           Progress
-          (follow tools.cap (place_of tools name))
+          (follow_spot tools at)
           (λfound.
             match found {
               Err _ ↦
@@ -2042,10 +2371,11 @@ proc pass_down
                   tools
                   way
                   name
+                  at
                   progress
                   (λmade.
                     λready.
-                      pass_down tools directory rest (Cons Passed made passed) ready next);
+                      pass_down tools side directory rest (Cons Passed made passed) ready next);
               Ok there ↦
                 match is_directory there.kind {
                   False ↦
@@ -2063,6 +2393,7 @@ proc pass_down
                       (λlike.
                         pass_down
                           tools
+                          side
                           directory
                           rest
                           (match like {
@@ -2071,7 +2402,7 @@ proc pass_down
                               let mode : Int =
                                 entry_mode there
                               in
-                                Cons Passed (MkPassed name entry there mode mode) passed
+                                Cons Passed (MkPassed name at entry there mode mode) passed
                           })
                           progress
                           next)
@@ -2083,14 +2414,13 @@ proc pass_new
       (tools : Tools)
       (way : Bytes)
       (name : Bytes)
+      (at : Spot)
       (progress : Progress)
       (next : Passed → Progress → HostIO AFull Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
-  let
-    at : Bytes = place_of tools name;
-    no_attributes : IOError → HostIO AFull Progress =
-      λcause. fail (bytes_concat b"failed to get attributes of " (because way cause)) progress
+  let no_attributes : IOError → HostIO AFull Progress =
+    λcause. fail (bytes_concat b"failed to get attributes of " (because way cause)) progress
   in
     host_bind
       AFull
@@ -2108,7 +2438,7 @@ proc pass_new
                   AFull
                   (Result IOError Entry)
                   Progress
-                  (made_directory tools.cap at (passes_private tools.manner source))
+                  (made_directory at (passes_private tools.manner source))
                   (λmade.
                     match made {
                       Err cause ↦
@@ -2141,7 +2471,8 @@ proc pass_new
                                   (entry_mode empty)
                                   filling
                                   announced)
-                                (λready. next (MkPassed name source empty filling usual) ready))
+                                (λready.
+                                  next (MkPassed name at source empty filling usual) ready))
                     })
             }
         })
@@ -2212,14 +2543,14 @@ proc finish_passed
     Nil ↦ host_pure AFull Progress progress;
     Cons first rest ↦
       match first {
-        MkPassed name source copy now usual ↦
+        MkPassed name at source copy now usual ↦
           host_bind
             AFull
             (Option Bytes)
             Progress
             (match tools.manner.kept.times {
               False ↦ host_pure AFull (Option Bytes) (None Bytes);
-              True ↦ give_times tools.cap True name (place_of tools name) source
+              True ↦ give_times True name at source
             })
             (λuntimed.
               match untimed {
@@ -2233,7 +2564,7 @@ proc finish_passed
                       tools
                       True
                       name
-                      (place_of tools name)
+                      at
                       source
                       copy
                       now
@@ -2353,6 +2684,32 @@ proc look (cap : Cap AFull) (path : Bytes) : HostIO AFull (Result IOError Entry)
           Err failure ↦ Err IOError Entry (cause_of failure)
         }))
 
+proc look_at (place : Place AFull) : HostIO AFull (Result IOError Entry) visits [FS] =
+  match place {
+    MkPlace cap asked ↦ look cap asked
+  }
+
+-- What the entry is, or what it leads to. The capability of an open directory follows no
+-- link, so that look takes the path from the working directory. It only looks.
+proc follow_spot
+      (tools : Tools) (spot : Spot)
+    : HostIO AFull (Result IOError Entry)
+    visits [FS] =
+  host_bind
+    AFull
+    (Result IOError Entry)
+    (Result IOError Entry)
+    (look_at spot.place)
+    (λfound.
+      match found {
+        Err cause ↦ host_pure AFull (Result IOError Entry) (Err IOError Entry cause);
+        Ok entry ↦
+          match is_link entry.kind {
+            True ↦ follow_link tools.cap spot.whole;
+            False ↦ host_pure AFull (Result IOError Entry) found
+          }
+      })
+
 proc look_named
       (cap : Cap AFull) (path : Bytes)
     : HostIO AFull (Result IOError Entry)
@@ -2448,20 +2805,20 @@ proc describe
 
 -- What stands where the copy should go. A link has what it leads to, or why that
 -- is not known.
-data Place = Free | Unseen IOError | Occupied Entry | Linked Entry (Result IOError Entry)
+data InTheWay = Free | Unseen IOError | Occupied Entry | Linked Entry (Result IOError Entry)
 
-proc examine (cap : Cap AFull) (behind : Bool) (name : Bytes) : HostIO AFull Place visits [FS] =
+proc examine (tools : Tools) (behind : Bool) (at : Spot) : HostIO AFull InTheWay visits [FS] =
   host_bind
     AFull
     (Result IOError Entry)
-    Place
-    (look cap name)
+    InTheWay
+    (look_at at.place)
     (λfound.
       match found {
         Err cause ↦
           host_pure
             AFull
-            Place
+            InTheWay
             (match is_errno 2 cause {
               True ↦ Free;
               False ↦ Unseen cause
@@ -2471,7 +2828,7 @@ proc examine (cap : Cap AFull) (behind : Bool) (name : Bytes) : HostIO AFull Pla
             False ↦
               host_pure
                 AFull
-                Place
+                InTheWay
                 (match is_link entry.kind {
                   False ↦ Occupied entry;
                   True ↦ Linked entry (Err IOError Entry IOError.NotFound)
@@ -2480,9 +2837,9 @@ proc examine (cap : Cap AFull) (behind : Bool) (name : Bytes) : HostIO AFull Pla
               host_bind
                 AFull
                 (Result IOError Entry)
-                Place
-                (follow_link cap name)
-                (λled. host_pure AFull Place (Linked entry led))
+                InTheWay
+                (follow_link tools.cap at.whole)
+                (λled. host_pure AFull InTheWay (Linked entry led))
           }
       })
 
@@ -2546,16 +2903,16 @@ data Plan =
   | Create
   | Overwrite Identity
   | Supplant Bool
-  | Share Bool Bytes
+  | Share Bool Copied
 
 proc cp_file
-      (tools : Tools) (task : Task) (place : Place) (progress : Progress)
+      (tools : Tools) (task : Task) (met : InTheWay) (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
   let go : Plan → HostIO AFull Progress =
     λplan. carry_out tools task plan progress
   in
-    match place {
+    match met {
       Unseen cause ↦ go (Refuse (cannot_stat task.name cause));
       Free ↦ go (new_plan tools.manner task progress);
       Occupied there ↦ meet_entry tools task (standing there there False) progress go;
@@ -2564,7 +2921,16 @@ proc cp_file
           False ↦ meet_entry tools task (standing link link False) progress go;
           True ↦
             match led {
-              Ok there ↦ meet_entry tools task (standing link there True) progress go;
+              Ok there ↦
+                let over_link : Task =
+                  {task | linked = True}
+                in
+                  meet_entry
+                    tools
+                    over_link
+                    (standing link there True)
+                    progress
+                    (λplan. carry_out tools over_link plan progress);
               Err cause ↦ go (nowhere_plan tools.manner task cause progress)
             }
         }
@@ -2993,11 +3359,11 @@ proc meet_entry
           True ↦
             match same {
               False ↦ answer Apart;
-              True ↦ one_unless (is_same_entry tools task) Apart
+              True ↦ one_unless (is_same_entry task) Apart
             };
           False ↦
             match same {
-              True ↦ one_unless (is_same_entry tools task) OtherName;
+              True ↦ one_unless (is_same_entry task) OtherName;
               False ↦
                 match is_link standing.itself.kind {
                   True ↦ answer Apart;
@@ -3026,7 +3392,7 @@ proc meet_reached (tools : Tools) (task : Task) : HostIO AFull Meeting visits [F
     AFull
     (Result IOError Entry)
     Meeting
-    (look tools.cap task.source)
+    (look_at task.from.place)
     (λfound.
       match found {
         Err _ ↦ host_pure AFull Meeting OneFile;
@@ -3040,7 +3406,7 @@ proc meet_reached (tools : Tools) (task : Task) : HostIO AFull Meeting visits [F
                 AFull
                 Bool
                 Meeting
-                (is_same_entry tools task)
+                (is_same_entry task)
                 (λyes.
                   match yes {
                     True ↦ host_pure AFull Meeting OneFile;
@@ -3064,8 +3430,8 @@ proc meet_through_links (tools : Tools) (task : Task) : HostIO AFull Meeting vis
         Bool
         Meeting
         (find_one
-          (follow tools.cap (dir_name task.source))
-          (follow tools.cap (dir_name task.at)))
+          (follow_spot tools (spot_above task.from))
+          (follow_spot tools (spot_above task.at)))
         (λyes.
           host_pure
             AFull
@@ -3079,10 +3445,10 @@ proc meet_through_links (tools : Tools) (task : Task) : HostIO AFull Meeting vis
 -- Whether the copy would have the name of the source in the same directory. GNU
 -- looks through a link that was named as the directory of the copies, but not
 -- through one that is a part of a name.
-proc is_same_entry (tools : Tools) (task : Task) : HostIO AFull Bool visits [FS] =
+proc is_same_entry (task : Task) : HostIO AFull Bool visits [FS] =
   match bytes_deceq_eq (base_name task.source) (base_name task.name) {
     False ↦ host_pure AFull Bool False;
-    True ↦ share_directory tools.cap task.source (holder tools.cap task.at)
+    True ↦ find_one (holder_of task.from.place) (holder_of task.at.place)
   }
 
 proc carry_out
@@ -3173,7 +3539,7 @@ proc ask
     AFull
     Bool
     Progress
-    (may_write tools task.at there)
+    (may_write tools (written_at tools task) there)
     (λwritable.
       host_bind
         AFull
@@ -3239,10 +3605,21 @@ fn without_first (count : Int) (text : Bytes) : Bytes =
     Some rest ↦ rest
   }
 
-proc may_write (tools : Tools) (name : Bytes) (there : Entry) : HostIO AFull Bool visits [FS] =
+-- Where a file that is there is written into. The way through a link is by its path from the
+-- working directory.
+fn written_at (tools : Tools) (task : Task) : Spot =
+  match task.linked {
+    True ↦ by_path tools task.at.whole;
+    False ↦ task.at
+  }
+
+proc may_write (tools : Tools) (at : Spot) (there : Entry) : HostIO AFull Bool visits [FS] =
   match tools.by_root {
     True ↦ host_pure AFull Bool True;
-    False ↦ may_user_write tools.cap name there
+    False ↦
+      match at.place {
+        MkPlace cap asked ↦ may_user_write cap asked there
+      }
   }
 
 proc may_user_write
@@ -3390,7 +3767,9 @@ proc set_aside
             AFull
             OldName
             Progress
-            (backup_name AFull tools.cap numbering suffix task.at)
+            (match task.at.place {
+              MkPlace cap asked ↦ backup_name AFull cap numbering suffix asked
+            })
             (λbackup. next ({task | aside = Some OldName backup} : Task))
       })
 
@@ -3405,13 +3784,13 @@ proc is_backup_of
       (tools : Tools) (task : Task) (numbering : Numbering) (suffix : Bytes)
     : HostIO AFull Bool
     visits [FS] =
-  let backup : Bytes =
-    bytes_concat task.at suffix
+  let backup : Spot =
+    spot_beside task.at suffix
   in
     match is_numbered numbering {
       True ↦ host_pure AFull Bool False;
       False ↦
-        match bytes_deceq_eq (base_name task.source) (base_name backup) {
+        match bytes_deceq_eq (base_name task.source) (base_name backup.whole) {
           False ↦
             match bool_or (bool_not tools.manner.what.symbolic) (has_other_names task.entry) {
               True ↦ host_pure AFull Bool False;
@@ -3420,7 +3799,7 @@ proc is_backup_of
                   AFull
                   (Result IOError Entry)
                   Bool
-                  (look tools.cap backup)
+                  (look_at backup.place)
                   (λitself. host_pure AFull Bool (is_still task.entry.identity itself))
             };
           True ↦
@@ -3428,7 +3807,7 @@ proc is_backup_of
               AFull
               (Result IOError Entry)
               Bool
-              (look tools.cap backup)
+              (look_at backup.place)
               (λitself.
                 match is_still task.entry.identity itself {
                   True ↦ host_pure AFull Bool True;
@@ -3437,11 +3816,16 @@ proc is_backup_of
                       AFull
                       (Result IOError Entry)
                       Bool
-                      (follow tools.cap backup)
+                      (follow_spot tools backup)
                       (λled. host_pure AFull Bool (is_still task.entry.identity led))
                 })
         }
     }
+
+fn spot_beside (spot : Spot) (suffix : Bytes) : Spot =
+  match spot.place {
+    MkPlace cap asked ↦ spot_in cap (bytes_concat asked suffix) (bytes_concat spot.whole suffix)
+  }
 
 fn cannot_backup (name : Bytes) (cause : IOError) : Bytes =
   bytes_concat b"cannot backup " (because name cause)
@@ -3467,42 +3851,39 @@ proc name_taken
         }))
 
 -- Gives the old file the name of its backup. The error is a message.
-proc move_aside
-      (tools : Tools) (task : Task) (backup : OldName)
-    : HostIO AFull (Option Bytes)
-    visits [FS] =
-  host_bind
-    AFull
-    (Option Bytes)
-    (Option Bytes)
-    (name_taken tools.cap task.name backup)
-    (λproblem.
-      match problem {
-        Some _ ↦ host_pure AFull (Option Bytes) problem;
-        None ↦
-          match backup {
-            MkOldName chosen _ ↦
-              told_failure
-                (cannot_backup task.name)
-                (rename_file AFull tools.cap task.at chosen)
-          }
-      })
+proc move_aside (task : Task) (backup : OldName) : HostIO AFull (Option Bytes) visits [FS] =
+  match task.at.place {
+    MkPlace cap asked ↦
+      host_bind
+        AFull
+        (Option Bytes)
+        (Option Bytes)
+        (name_taken cap task.name backup)
+        (λproblem.
+          match problem {
+            Some _ ↦ host_pure AFull (Option Bytes) problem;
+            None ↦
+              match backup {
+                MkOldName chosen _ ↦
+                  told_failure (cannot_backup task.name) (rename_file AFull cap asked chosen)
+              }
+          })
+  }
 
 -- Gives the old file its name back. The error is a message.
-proc move_back
-      (tools : Tools) (task : Task) (backup : OldName)
-    : HostIO AFull (Option Bytes)
-    visits [FS] =
+proc move_back (task : Task) (backup : OldName) : HostIO AFull (Option Bytes) visits [FS] =
   match backup {
     MkOldName name _ ↦
       told_failure
         (λcause. bytes_concat b"cannot un-backup " (because task.name cause))
-        (rename_file AFull tools.cap name task.at)
+        (match task.at.place {
+          MkPlace cap asked ↦ rename_file AFull cap name asked
+        })
   }
 
 -- The path of the backup with the directory as it was typed.
 fn as_shown (task : Task) (backup : Bytes) : Bytes =
-  match bytes_deceq_eq task.at task.name {
+  match bytes_deceq_eq (asked_of task.at.place) task.name {
     True ↦ backup;
     False ↦ inside (dir_name task.name) (base_name backup)
   }
@@ -3591,8 +3972,7 @@ proc from_source
     task.source
   in
     with_file
-      tools.cap
-      source
+      task.from.place
       ResourceOpenMode.ResourceRead
       (λcause.
         host_pure
@@ -3653,8 +4033,7 @@ proc to_name
 -- Opens a file for `body` and closes it. `unopened` answers for a file that does
 -- not open, and `unclosed` is the message for one that does not close.
 proc with_file
-      (cap : Cap AFull)
-      (path : Bytes)
+      (place : Place AFull)
       (mode : ResourceOpenMode)
       (unopened : IOError → HostIO AFull Outcome)
       (unclosed : Bytes → Bytes)
@@ -3665,7 +4044,10 @@ proc with_file
     AFull
     (Result FileError (ResourceBracketResult Outcome Outcome))
     Outcome
-    (withResource AFull Outcome Outcome cap path mode (λfile. as_error Outcome (body file)))
+    (match place {
+      MkPlace cap asked ↦
+        withResource AFull Outcome Outcome cap asked mode (λfile. as_error Outcome (body file))
+    })
     (λdone.
       match done {
         Err failure ↦ unopened (cause_of failure);
@@ -3734,22 +4116,23 @@ GNU removes the file first with `--remove-destination`, `-f` and
 lost, and that is [a divergence](#divergences-from-gnu).
 
 A rename does nothing if both names are hard links to one file already, and then the
-spare name is still there. So it is removed at the end in any case. For that the
-spare name is in the directory by its path without links: with `-b`, a link on the
-way to the old file can be that file itself, and then the way is gone.
+spare name is still there. So it is removed at the end in any case. The spare name
+is asked for in the open directory, as the copy is. Where there is none, it is in the
+directory by its path without links: with `-b`, a link on the way to the old file can
+be that file itself, and then the way is gone.
 
 ```ken
 -- Makes something under the spare name, and puts it in its place. The error is a message.
 proc through_spare
       (tools : Tools)
       (task : Task)
-      (make : Bytes → HostIO AFull (Option Bytes))
+      (make : Spot → HostIO AFull (Option Bytes))
       (message : IOError → Bytes)
     : HostIO AFull (Option Bytes)
     visits [FS] =
   host_bind
     AFull
-    Bytes
+    Spot
     (Option Bytes)
     (spare_for tools task)
     (λspare.
@@ -3761,26 +4144,33 @@ proc through_spare
         (λproblem.
           match problem {
             Some _ ↦ host_pure AFull (Option Bytes) problem;
-            None ↦ renamed_into_place tools task spare message
+            None ↦ renamed_into_place task spare message
           }))
 
-proc spare_for (tools : Tools) (task : Task) : HostIO AFull Bytes visits [FS] =
-  let directory : Bytes =
-    dir_name task.at
+-- The spare name lies in the directory of the copy, and is asked for as the copy is.
+proc spare_for (tools : Tools) (task : Task) : HostIO AFull Spot visits [FS] =
+  let directory : Spot =
+    spot_above task.at
   in
-    match bytes_deceq_eq directory tools.site.place {
-      True ↦ host_pure AFull Bytes (inside directory tools.site.spare);
-      False ↦
-        host_bind
-          AFull
-          Bytes
-          Bytes
-          (real_path tools.cap tools.site.working directory)
-          (λreal. host_pure AFull Bytes (inside real tools.site.spare))
+    match is_inside task.side {
+      True ↦ host_pure AFull Spot (spot_below directory tools.site.spare);
+      False ↦ spare_by_path tools directory.whole
     }
 
+proc spare_by_path (tools : Tools) (directory : Bytes) : HostIO AFull Spot visits [FS] =
+  match bytes_deceq_eq directory tools.site.place {
+    True ↦ host_pure AFull Spot (by_path tools (inside directory tools.site.spare));
+    False ↦
+      host_bind
+        AFull
+        Bytes
+        Spot
+        (real_path tools.cap tools.site.working directory)
+        (λreal. host_pure AFull Spot (by_path tools (inside real tools.site.spare)))
+  }
+
 proc renamed_into_place
-      (tools : Tools) (task : Task) (spare : Bytes) (message : IOError → Bytes)
+      (task : Task) (spare : Spot) (message : IOError → Bytes)
     : HostIO AFull (Option Bytes)
     visits [FS] =
   host_bind
@@ -3788,33 +4178,36 @@ proc renamed_into_place
     (Option Bytes)
     (Option Bytes)
     (match task.aside {
-      None ↦ take_place tools task spare message;
-      Some backup ↦ after_backup tools task backup (take_place tools task spare message)
+      None ↦ take_place task spare message;
+      Some backup ↦ after_backup task backup (take_place task spare message)
     })
     (λfailure.
       host_bind
         AFull
         Unit
         (Option Bytes)
-        (without_spare tools spare)
+        (without_spare spare)
         (λ_. host_pure AFull (Option Bytes) failure))
 
 proc take_place
-      (tools : Tools) (task : Task) (spare : Bytes) (message : IOError → Bytes)
+      (task : Task) (spare : Spot) (message : IOError → Bytes)
     : HostIO AFull (Option Bytes)
     visits [FS] =
-  told_failure message (rename_file AFull tools.cap spare task.at)
+  match spare.place {
+    MkPlace cap asked ↦
+      told_failure message (rename_file AFull cap asked (asked_of task.at.place))
+  }
 
 -- Renames the old file, and gives it its name back if the new one does not get there.
 proc after_backup
-      (tools : Tools) (task : Task) (backup : OldName) (place : HostIO AFull (Option Bytes))
+      (task : Task) (backup : OldName) (place : HostIO AFull (Option Bytes))
     : HostIO AFull (Option Bytes)
     visits [FS] =
   host_bind
     AFull
     (Option Bytes)
     (Option Bytes)
-    (move_aside tools task backup)
+    (move_aside task backup)
     (λunmoved.
       match unmoved {
         Some _ ↦ host_pure AFull (Option Bytes) unmoved;
@@ -3832,7 +4225,7 @@ proc after_backup
                     AFull
                     (Option Bytes)
                     (Option Bytes)
-                    (move_back tools task backup)
+                    (move_back task backup)
                     (λstuck.
                       host_pure
                         AFull
@@ -3846,12 +4239,17 @@ proc after_backup
               })
       })
 
-proc without_spare (tools : Tools) (spare : Bytes) : HostIO AFull Unit visits [FS] =
+proc without_spare (spare : Spot) : HostIO AFull Unit visits [FS] =
   host_bind
     AFull
     (Result FileError Unit)
     Unit
-    (host_fs AFull (Result FileError Unit) (remove_file AFull tools.cap spare))
+    (host_fs
+      AFull
+      (Result FileError Unit)
+      (match spare.place {
+        MkPlace cap asked ↦ remove_file AFull cap asked
+      }))
     (λ_. host_pure AFull Unit MkUnit)
 
 -- A copy that is whole takes the place, also if its mode or its times are wrong.
@@ -3867,7 +4265,7 @@ proc in_its_place
   in
     host_bind
       AFull
-      Bytes
+      Spot
       Outcome
       (spare_for tools task)
       (λspare.
@@ -3891,14 +4289,14 @@ proc in_its_place
                   AFull
                   Unit
                   Outcome
-                  (without_spare tools spare)
+                  (without_spare spare)
                   (λ_. host_pure AFull Outcome outcome);
               True ↦
                 host_bind
                   AFull
                   (Option Bytes)
                   Outcome
-                  (renamed_into_place tools task spare message)
+                  (renamed_into_place task spare message)
                   (λproblem.
                     host_pure
                       AFull
@@ -4015,7 +4413,7 @@ proc supplant
 
 -- Makes the link at that path, and says why if that fails.
 proc make_link
-      (tools : Tools) (task : Task) (message : IOError → Bytes) (at : Bytes)
+      (tools : Tools) (task : Task) (message : IOError → Bytes) (at : Spot)
     : HostIO AFull (Option Bytes)
     visits [FS] =
   match making tools.manner {
@@ -4028,17 +4426,18 @@ proc make_link
         (λready.
           match ready {
             Err problem ↦ host_pure AFull (Option Bytes) (Some Bytes problem);
-            Ok existing ↦ told_failure message (create_hard_link AFull tools.cap existing at)
+            Ok existing ↦
+              told_failure message (create_hard_link AFull tools.cap existing at.whole)
           });
     SymbolicLinks ↦
       host_bind
         AFull
         Bool
         (Option Bytes)
-        (is_elsewhere tools.cap task.at)
+        (is_elsewhere tools.cap task.at.whole)
         (λelsewhere.
           match elsewhere {
-            False ↦ told_failure message (create_symbolic_link AFull tools.cap task.source at);
+            False ↦ told_failure message (symbolic_link task.source at);
             True ↦
               host_pure
                 AFull
@@ -4054,7 +4453,12 @@ proc make_link
         AFull
         (Result FileError Bytes)
         (Option Bytes)
-        (host_fs AFull (Result FileError Bytes) (read_link AFull tools.cap task.source))
+        (host_fs
+          AFull
+          (Result FileError Bytes)
+          (match task.from.place {
+            MkPlace cap asked ↦ read_link AFull cap asked
+          }))
         (λtext.
           match text {
             Err failure ↦
@@ -4066,8 +4470,13 @@ proc make_link
                   (bytes_concat
                     b"cannot read symbolic link "
                     (because task.source (cause_of failure))));
-            Ok target ↦ told_failure message (create_symbolic_link AFull tools.cap target at)
+            Ok target ↦ told_failure message (symbolic_link target at)
           })
+  }
+
+proc symbolic_link (text : Bytes) (at : Spot) : FS AFull (Result FileError Unit) visits [FS] =
+  match at.place {
+    MkPlace cap asked ↦ create_symbolic_link AFull cap text asked
   }
 
 -- The message for an operation that failed.
@@ -4198,7 +4607,7 @@ proc after_link
             })
             (match bool_and tools.manner.kept.times (bool_not tools.manner.what.hard) {
               False ↦ host_pure AFull (Option Bytes) (None Bytes);
-              True ↦ give_times tools.cap False task.name task.at task.entry
+              True ↦ give_times False task.name task.at task.entry
             }))
           (λfailure. reported failure done)
   }
@@ -4233,7 +4642,9 @@ With `--preserve=links` two names of one file in the source become two names of 
 copy, also if they are in different directories or different operands. So the tool
 remembers each copy under the identity of its source, and gives it a second name
 when it meets that file again. It remembers only files that can turn up again:
-those with more than one name, and those to which links are followed.
+those with more than one name, and those to which links are followed. If both copies
+are made in the open directory, the second name is made there too. Else both are named
+by their paths: with `--parents`, one of them can lie behind a link.
 
 A tree can have many such files. They are kept in a tree of their own that is
 searched by the digits of the inode number, the last one first. Inode numbers often
@@ -4241,9 +4652,9 @@ follow one another. Their last digits still differ, so that this tree does not
 become a list.
 
 ```ken
-fn earlier_copy (manner : Manner) (task : Task) (progress : Progress) : Option Bytes =
+fn earlier_copy (manner : Manner) (task : Task) (progress : Progress) : Option Copied =
   match may_return manner task {
-    False ↦ None Bytes;
+    False ↦ None Copied;
     True ↦ find_copy task.entry.identity (digits_of task.entry.identity) progress.copies
   }
 
@@ -4251,7 +4662,7 @@ fn with_copy (manner : Manner) (task : Task) (progress : Progress) : Progress =
   match may_return manner task {
     False ↦ progress;
     True ↦
-      ({progress | copies = shelve task.entry.identity task.name (digits_of
+      ({progress | copies = shelve task.entry.identity (MkCopied task.name task.at task.side) (digits_of
         task.entry.identity) progress.copies} : Progress)
   }
 
@@ -4278,12 +4689,12 @@ fn digits_of (identity : Identity) : Int =
       }
   }
 
-fn find_copy (identity : Identity) (digits : Int) (shelf : Shelf) : Option Bytes =
+fn find_copy (identity : Identity) (digits : Int) (shelf : Shelf) : Option Copied =
   match shelf {
-    NoCopies ↦ None Bytes;
-    Shelved known name even odd ↦
+    NoCopies ↦ None Copied;
+    Shelved known copy even odd ↦
       match same_file known identity {
-        True ↦ Some Bytes name;
+        True ↦ Some Copied copy;
         False ↦
           match eq_int (mod_int digits 2) 0 {
             True ↦ find_copy identity (div_int digits 2) even;
@@ -4292,37 +4703,41 @@ fn find_copy (identity : Identity) (digits : Int) (shelf : Shelf) : Option Bytes
       }
   }
 
-fn shelve (identity : Identity) (name : Bytes) (digits : Int) (shelf : Shelf) : Shelf =
+fn shelve (identity : Identity) (copy : Copied) (digits : Int) (shelf : Shelf) : Shelf =
   match shelf {
-    NoCopies ↦ Shelved identity name NoCopies NoCopies;
+    NoCopies ↦ Shelved identity copy NoCopies NoCopies;
     Shelved known earlier even odd ↦
       match same_file known identity {
         True ↦ shelf;
         False ↦
           match eq_int (mod_int digits 2) 0 {
-            True ↦ Shelved known earlier (shelve identity name (div_int digits 2) even) odd;
-            False ↦ Shelved known earlier even (shelve identity name (div_int digits 2) odd)
+            True ↦ Shelved known earlier (shelve identity copy (div_int digits 2) even) odd;
+            False ↦ Shelved known earlier even (shelve identity copy (div_int digits 2) odd)
           }
       }
   }
 
 -- Gives the copy that was made earlier another name. `taken` says that something has it.
 proc share_copy
-      (tools : Tools) (task : Task) (taken : Bool) (earlier : Bytes) (progress : Progress)
+      (tools : Tools) (task : Task) (taken : Bool) (earlier : Copied) (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
   let
+    unshared : IOError → Bytes =
+      match earlier {
+        MkCopied name _ _ ↦ cannot_share name task.name
+      };
     message : IOError → Bytes =
       match task.aside {
-        None ↦ cannot_share earlier task.name;
-        Some _ ↦ not_made_beside task (cannot_share earlier task.name)
+        None ↦ unshared;
+        Some _ ↦ not_made_beside task unshared
       };
-    share : Bytes → Bytes → HostIO AFull (Option Bytes) =
-      λexisting. λat. told_failure message (create_hard_link AFull tools.cap existing at)
+    share : Shared → Spot → HostIO AFull (Option Bytes) =
+      λexisting. λat. told_failure message (second_name tools existing at)
   in
     host_bind
       AFull
-      (Result Bytes Bytes)
+      (Result Bytes Shared)
       Progress
       (copy_to_share tools task earlier)
       (λready.
@@ -4355,12 +4770,58 @@ name not to that link but to what it leads to, and that is the source.
 
 ```ken
 proc copy_to_share
-      (tools : Tools) (task : Task) (earlier : Bytes)
-    : HostIO AFull (Result Bytes Bytes)
+      (tools : Tools) (task : Task) (earlier : Copied)
+    : HostIO AFull (Result Bytes Shared)
     visits [FS] =
   match bool_and tools.manner.what.symbolic (follows tools.manner task.tree) {
-    True ↦ file_to_link tools task;
-    False ↦ host_pure AFull (Result Bytes Bytes) (Ok Bytes Bytes (place_of tools earlier))
+    True ↦
+      host_bind
+        AFull
+        (Result Bytes Bytes)
+        (Result Bytes Shared)
+        (file_to_link tools task)
+        (λready.
+          host_pure
+            AFull
+            (Result Bytes Shared)
+            (match ready {
+              Err problem ↦ Err Bytes Shared problem;
+              Ok path ↦ Ok Bytes Shared (ByPath path)
+            }));
+    False ↦
+      host_pure AFull (Result Bytes Shared) (Ok Bytes Shared (shared_with earlier task.side))
+  }
+
+-- The entry that gets a second name: both names lie in the open directory of the copies, or
+-- the paths from the working directory are used.
+data Shared = InDirectory Bytes | ByPath Bytes
+
+fn shared_with (earlier : Copied) (side : Side) : Shared =
+  match earlier {
+    MkCopied _ spot made ↦
+      match bool_and (is_inside made) (is_inside side) {
+        True ↦ InDirectory (asked_of spot.place);
+        False ↦ ByPath spot.whole
+      }
+  }
+
+fn is_inside (side : Side) : Bool =
+  match side {
+    Inside ↦ True;
+    Outside ↦ False;
+    Opening ↦ False
+  }
+
+proc second_name
+      (tools : Tools) (existing : Shared) (at : Spot)
+    : FS AFull (Result FileError Unit)
+    visits [FS] =
+  match existing {
+    ByPath path ↦ create_hard_link AFull tools.cap path at.whole;
+    InDirectory name ↦
+      match at.place {
+        MkPlace cap asked ↦ create_hard_link AFull cap name asked
+      }
   }
 ```
 
@@ -4389,7 +4850,7 @@ proc to_free_name
     visits [FS] =
   match must_share_blocks tools.manner {
     True ↦ host_pure AFull Outcome (trouble (cannot_clone task));
-    False ↦ to_new_file tools task input (not_created tools.cap task)
+    False ↦ to_new_file tools task input (not_created tools task)
   }
 
 -- `unmade` answers for a file that cannot be made.
@@ -4404,8 +4865,7 @@ proc to_new_file
     task.name
   in
     with_file
-      tools.cap
-      task.at
+      task.at.place
       (ResourceOpenMode.ResourceWriteCreate
         (match starts_private tools.manner task.entry {
           True ↦ CreatePolicy.CreateNewPrivate;
@@ -4436,7 +4896,7 @@ proc to_new_file
                       };
                     None ↦
                       when_ready
-                        tools.cap
+                        tools
                         False
                         name
                         task.at
@@ -4451,7 +4911,7 @@ proc to_new_file
 -- Gives the mode to whatever is at that path, and says why if that fails. `through`
 -- says that it may be a link to the file. `name` is for the message.
 proc give_mode
-      (tools : Tools) (through : Bool) (name : Bytes) (at : Bytes) (now : Int) (wanted : Int)
+      (tools : Tools) (through : Bool) (name : Bytes) (at : Spot) (now : Int) (wanted : Int)
     : HostIO AFull (Option Bytes)
     visits [FS] =
   match eq_int now wanted {
@@ -4459,18 +4919,21 @@ proc give_mode
     False ↦
       told_failure
         (cannot_set_mode tools.manner name)
-        (match through {
-          True ↦ change_mode AFull tools.cap at wanted;
-          False ↦ change_entry_mode AFull tools.cap at wanted
+        (match at.place {
+          MkPlace cap asked ↦
+            match through {
+              True ↦ change_mode AFull cap asked wanted;
+              False ↦ change_entry_mode AFull cap asked wanted
+            }
         })
   }
 
 -- Goes on only if the open file has the mode and the path leads to it.
 proc when_ready
-      (cap : Cap AFull)
+      (tools : Tools)
       (through : Bool)
       (name : Bytes)
-      (at : Bytes)
+      (at : Spot)
       (output : Resource ResourceKind.FsHandle)
       (identity : Identity)
       (mode : Int)
@@ -4489,8 +4952,8 @@ proc when_ready
             (Result IOError Entry)
             Outcome
             (match through {
-              True ↦ follow cap at;
-              False ↦ look cap at
+              True ↦ follow_spot tools at;
+              False ↦ look_at at.place
             })
             (λfound.
               match is_still identity found {
@@ -4502,7 +4965,7 @@ proc when_ready
 -- The host's reason, but for two spellings of a name that is free. `n/` asks for
 -- a directory, and `n/.` for one that is there.
 proc not_created
-      (cap : Cap AFull) (task : Task) (cause : IOError)
+      (tools : Tools) (task : Task) (cause : IOError)
     : HostIO AFull Outcome
     visits [FS] =
   match names_itself task.name {
@@ -4515,7 +4978,7 @@ proc not_created
             AFull
             (Result IOError Entry)
             Outcome
-            (follow cap (dir_name task.at))
+            (follow_spot tools (spot_above task.at))
             (λfound.
               host_pure
                 AFull
@@ -4735,7 +5198,7 @@ proc give_last_mode
       True ↦ host_pure AFull Outcome copied;
       False ↦
         when_ready
-          tools.cap
+          tools
           through
           task.name
           task.at
@@ -4745,7 +5208,7 @@ proc give_last_mode
           (and_then
             (as_outcome (give_mode tools through task.name task.at first wanted))
             (when_ready
-              tools.cap
+              tools
               through
               task.name
               task.at
@@ -4763,7 +5226,7 @@ proc give_attributes
   and_then
     (match tools.manner.kept.times {
       False ↦ host_pure AFull Outcome copied;
-      True ↦ as_outcome (give_times tools.cap through task.name task.at task.entry)
+      True ↦ as_outcome (give_times through task.name task.at task.entry)
     })
     (hand_over tools task through output)
 
@@ -4890,7 +5353,7 @@ proc hand_over
             False ↦ host_pure AFull Outcome copied;
             True ↦
               when_ready
-                tools.cap
+                tools
                 through
                 task.name
                 task.at
@@ -4916,13 +5379,12 @@ data Receiver = WhatItNames | EntryItself | LinkItself
 
 -- `shown` is the name in the message, and `at` is where the entry is.
 proc give_owner
-      (tools : Tools) (receiver : Receiver) (shown : Bytes) (at : Bytes) (source : Entry)
+      (tools : Tools) (receiver : Receiver) (shown : Bytes) (at : Spot) (source : Entry)
     : HostIO AFull (Option Bytes)
     visits [FS] =
   let
     group : Option Int = metadata_group source.metadata;
-    asked : Option Int → HostIO AFull (Option IOError) =
-      ask_for_owner tools.cap receiver at group
+    asked : Option Int → HostIO AFull (Option IOError) = ask_for_owner receiver at.place group
   in
     host_bind
       AFull
@@ -4967,11 +5429,7 @@ proc without_answer
     (λ_. host_pure AFull (Option Bytes) (None Bytes))
 
 proc ask_for_owner
-      (cap : Cap AFull)
-      (receiver : Receiver)
-      (at : Bytes)
-      (group : Option Int)
-      (user : Option Int)
+      (receiver : Receiver) (place : Place AFull) (group : Option Int) (user : Option Int)
     : HostIO AFull (Option IOError)
     visits [FS] =
   host_bind
@@ -4981,10 +5439,13 @@ proc ask_for_owner
     (host_fs
       AFull
       (Result FileError Unit)
-      (match receiver {
-        WhatItNames ↦ change_owner AFull cap at user group;
-        EntryItself ↦ change_entry_owner AFull cap at user group;
-        LinkItself ↦ change_entry_owner AFull cap at user group
+      (match place {
+        MkPlace cap asked ↦
+          match receiver {
+            WhatItNames ↦ change_owner AFull cap asked user group;
+            EntryItself ↦ change_entry_owner AFull cap asked user group;
+            LinkItself ↦ change_entry_owner AFull cap asked user group
+          }
       }))
     (λdone.
       host_pure
@@ -5003,7 +5464,7 @@ proc settle_directory
       (tools : Tools)
       (through : Bool)
       (name : Bytes)
-      (at : Bytes)
+      (at : Spot)
       (source : Entry)
       (copy : Entry)
       (now : Int)
@@ -5064,7 +5525,7 @@ proc with_directory_still
       (tools : Tools)
       (through : Bool)
       (name : Bytes)
-      (at : Bytes)
+      (at : Spot)
       (identity : Identity)
       (go_on : Entry → HostIO AFull (Option Bytes))
     : HostIO AFull (Option Bytes)
@@ -5074,8 +5535,8 @@ proc with_directory_still
     (Result IOError Entry)
     (Option Bytes)
     (match through {
-      True ↦ follow tools.cap at;
-      False ↦ look tools.cap at
+      True ↦ follow_spot tools at;
+      False ↦ look_at at.place
     })
     (λfound.
       match found {
@@ -5100,7 +5561,7 @@ directory gets its times after its entries, since each new entry changes them.
 ```ken
 -- `name` is for the message, and `at` is where the file is.
 proc give_times
-      (cap : Cap AFull) (through : Bool) (name : Bytes) (at : Bytes) (source : Entry)
+      (through : Bool) (name : Bytes) (at : Spot) (source : Entry)
     : HostIO AFull (Option Bytes)
     visits [FS] =
   let
@@ -5109,9 +5570,12 @@ proc give_times
   in
     told_failure
       (λcause. bytes_concat b"preserving times for " (because name cause))
-      (match through {
-        True ↦ set_times AFull cap at accessed modified;
-        False ↦ set_entry_times AFull cap at accessed modified
+      (match at.place {
+        MkPlace cap asked ↦
+          match through {
+            True ↦ set_times AFull cap asked accessed modified;
+            False ↦ set_entry_times AFull cap asked accessed modified
+          }
       })
 
 fn file_time (time : Option Instant) : FileTime =
@@ -5169,12 +5633,12 @@ proc to_existing_file
       (expected : Identity)
     : HostIO AFull Outcome
     visits [FS] =
-  let name : Bytes =
-    task.name
+  let
+    name : Bytes = task.name;
+    writing : Task = {task | at = written_at tools task}
   in
     with_file
-      tools.cap
-      task.at
+      writing.at.place
       ResourceOpenMode.ResourceWriteExisting
       (λcause.
         match unopened_step tools.manner.existing.forced cause {
@@ -5195,9 +5659,9 @@ proc to_existing_file
                   True ↦ host_pure AFull Outcome (trouble (cannot_clone task));
                   False ↦
                     match tools.manner.kept.mode {
-                      MaskedMode ↦ write_all tools task input output True;
-                      FreshMode ↦ write_all tools task input output True;
-                      SameMode ↦ write_with_mode tools task input output now
+                      MaskedMode ↦ write_all tools writing input output True;
+                      FreshMode ↦ write_all tools writing input output True;
+                      SameMode ↦ write_with_mode tools writing input output now
                     }
                 }
             }))
@@ -5253,7 +5717,7 @@ proc write_with_mode
           Some message ↦ write_without_mode tools task input output True message;
           None ↦
             when_ready
-              tools.cap
+              tools
               True
               task.name
               task.at
@@ -5445,11 +5909,11 @@ proc cp_directory
       (rounds : Nat)
       (levels : Nat)
       (task : Task)
-      (place : Place)
+      (met : InTheWay)
       (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
-  match directory_plan tools.manner task place progress {
+  match directory_plan tools.manner task met progress {
     RefuseDirectory problem ↦ fail problem progress;
     WarnOnly problem ↦ warn problem progress;
     LeaveDirectory ↦ host_pure AFull Progress progress;
@@ -5466,34 +5930,86 @@ proc cp_directory
           (λready. replace_by_directory tools rounds levels ready progress))
         progress;
     VisitDirectory ↦
-      fill
+      in_open_copy
         tools
-        rounds
-        levels
-        (below task task.entry.identity)
-        task.source
-        task.name
-        (with_taken task progress);
+        task
+        task.entry.identity
+        progress
+        (λopened.
+          fill
+            tools
+            rounds
+            levels
+            (below task task.entry.identity)
+            opened
+            (with_taken task progress));
     MakeDirectory ↦
       unless_inside tools task (make_directory tools rounds levels task progress) progress;
     FillDirectory there ↦
       unless_inside
         tools
         task
-        (host_bind
-          AFull
-          Progress
-          Progress
-          (fill
-            tools
-            rounds
-            levels
-            (below task there.identity)
-            task.source
-            task.name
-            (with_taken task progress))
-          (finish_directory tools task True there (entry_mode there) (entry_mode there)))
+        (in_open_copy
+          tools
+          task
+          there.identity
+          progress
+          (λopened.
+            host_bind
+              AFull
+              Progress
+              Progress
+              (fill
+                tools
+                rounds
+                levels
+                (below task there.identity)
+                opened
+                (with_taken task progress))
+              (finish_directory tools opened True there (entry_mode there) (entry_mode there))))
         progress
+  }
+
+-- Goes on in the directory that is the copy. If that has the name DEST itself, it is opened
+-- first, and has to be the one that was made or found.
+proc in_open_copy
+      (tools : Tools)
+      (task : Task)
+      (identity : Identity)
+      (progress : Progress)
+      (go_on : Task → HostIO AFull Progress)
+    : HostIO AFull Progress
+    visits [FS, Console] =
+  match task.side {
+    Inside ↦ go_on task;
+    Outside ↦ go_on task;
+    Opening ↦
+      let unseen : IOError → HostIO AFull Progress =
+        λcause. fail (cannot_stat task.name cause) progress
+      in
+        in_folder
+          tools
+          (names_what_is_there task.at.whole)
+          task.at.whole
+          unseen
+          progress
+          (λinner.
+            host_bind
+              AFull
+              (Result IOError Entry)
+              Progress
+              (look inner b".")
+              (λfound.
+                match found {
+                  Err cause ↦ unseen cause;
+                  Ok entry ↦
+                    match same_file identity entry.identity {
+                      False ↦ fail (was_replaced task.name) progress;
+                      True ↦
+                        go_on
+                          ({task | at = open_spot inner task.at.whole, side = Inside} : Task)
+                    }
+                }))
   }
 
 -- To visit a directory is to change nothing, and to look at what is in it. With `-b`
@@ -5508,9 +6024,9 @@ data DirectoryPlan =
   | FillDirectory Entry
 
 fn directory_plan
-      (manner : Manner) (task : Task) (place : Place) (progress : Progress)
+      (manner : Manner) (task : Task) (met : InTheWay) (progress : Progress)
     : DirectoryPlan =
-  match place {
+  match met {
     Unseen cause ↦ RefuseDirectory (cannot_stat task.name cause);
     Free ↦ walk_plan manner task progress MakeDirectory;
     Linked _ led ↦
@@ -5623,7 +6139,7 @@ proc replace_by_directory
         AFull
         (Option Bytes)
         Progress
-        (move_aside tools task backup)
+        (move_aside task backup)
         (λunmoved.
           match unmoved {
             Some problem ↦ fail problem progress;
@@ -5642,7 +6158,7 @@ proc put_back
         AFull
         (Option Bytes)
         Progress
-        (move_back tools task backup)
+        (move_back task backup)
         (λproblem.
           match problem {
             Some message ↦ fail message progress;
@@ -5665,7 +6181,7 @@ proc make_directory
     AFull
     (Result IOError Entry)
     Progress
-    (made_directory tools.cap task.at (starts_private tools.manner task.entry))
+    (made_directory task.at (starts_private tools.manner task.entry))
     (λmade.
       match made {
         Err cause ↦
@@ -5689,32 +6205,38 @@ proc make_directory
                 (bytes_concat (arrow_text task.source task.name) b"\n")
                 (with_taken task progress))
               (λannounced.
-                host_bind
-                  AFull
-                  Progress
-                  Progress
-                  (with_mode tools False task.name task.at (entry_mode empty) filling announced)
-                  (λready.
+                in_open_copy
+                  tools
+                  task
+                  empty.identity
+                  announced
+                  (λopened.
                     host_bind
                       AFull
                       Progress
                       Progress
-                      (fill
+                      (with_mode
                         tools
-                        rounds
-                        levels
-                        (below task empty.identity)
-                        task.source
+                        False
                         task.name
-                        ready)
-                      (finish_directory tools task False empty filling usual)))
+                        opened.at
+                        (entry_mode empty)
+                        filling
+                        announced)
+                      (λready.
+                        host_bind
+                          AFull
+                          Progress
+                          Progress
+                          (fill tools rounds levels (below task empty.identity) opened ready)
+                          (finish_directory tools opened False empty filling usual))))
       })
 
 proc made_directory
-      (cap : Cap AFull) (at : Bytes) (private : Bool)
+      (at : Spot) (private : Bool)
     : HostIO AFull (Result IOError Entry)
     visits [FS] =
-  match names_itself at {
+  match names_itself at.whole {
     True ↦ host_pure AFull (Result IOError Entry) (Err IOError Entry IOError.NotFound);
     False ↦
       host_bind
@@ -5724,15 +6246,18 @@ proc made_directory
         (host_fs
           AFull
           (Result FileError Unit)
-          (match private {
-            True ↦ create_private_directory AFull cap at;
-            False ↦ create_directory AFull cap at
+          (match at.place {
+            MkPlace cap asked ↦
+              match private {
+                True ↦ create_private_directory AFull cap asked;
+                False ↦ create_directory AFull cap asked
+              }
           }))
         (λmade.
           match made {
             Err failure ↦
               host_pure AFull (Result IOError Entry) (Err IOError Entry (cause_of failure));
-            Ok _ ↦ look cap at
+            Ok _ ↦ look_at at.place
           })
   }
 
@@ -5792,7 +6317,7 @@ proc finish_directory
             AFull
             (Option Bytes)
             Progress
-            (give_times tools.cap through task.name task.at task.entry)
+            (give_times through task.name task.at task.entry)
             (λproblem. reported problem done)
       })
 
@@ -5801,7 +6326,7 @@ proc with_mode
       (tools : Tools)
       (through : Bool)
       (name : Bytes)
-      (at : Bytes)
+      (at : Spot)
       (now : Int)
       (wanted : Int)
       (progress : Progress)
@@ -5859,14 +6384,13 @@ proc fill
       (rounds : Nat)
       (levels : Nat)
       (tree : Tree)
-      (source : Bytes)
-      (name : Bytes)
+      (directory : Task)
       (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
   match bool_and tools.manner.what.near (is_far tree) {
     True ↦ host_pure AFull Progress progress;
-    False ↦ fill_all tools rounds levels tree source name progress
+    False ↦ fill_all tools rounds levels tree directory progress
   }
 
 -- Whether a directory is in another file system than the operand. Its identity is the
@@ -5901,8 +6425,7 @@ proc fill_all
       (rounds : Nat)
       (levels : Nat)
       (tree : Tree)
-      (source : Bytes)
-      (name : Bytes)
+      (directory : Task)
       (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
@@ -5910,36 +6433,46 @@ proc fill_all
     AFull
     Listing
     Progress
-    (children tools.cap source)
+    (children (listed_at tools directory.from) directory.from.place)
     (λlisting.
       match listing {
         Unread why ↦
           fail
             (bytes_concat
-              (around b"cannot access " (shell_escape_always_bytes source) b": ")
+              (around b"cannot access " (shell_escape_always_bytes directory.source) b": ")
               why)
             progress;
         Children entries ↦
           match levels {
-            Suc fewer ↦ cp_children tools rounds fewer tree source name entries progress;
+            Suc fewer ↦ cp_children tools rounds fewer tree directory entries progress;
             Zero ↦
               match rounds {
-                Suc left ↦ cp_children tools left tools.limit tree source name entries progress;
+                Suc left ↦ cp_children tools left tools.limit tree directory entries progress;
                 Zero ↦
                   fail
-                    (bytes_concat b"cannot access " (because source (IOError.Other 36)))
+                    (bytes_concat
+                      b"cannot access "
+                      (because directory.source (IOError.Other 36)))
                     progress
               }
           }
       })
+
+-- An operand is listed by its path from the working directory. To list the open directory from
+-- inside would need the right to search it. A wrong list does no harm: the entries are looked
+-- for in the open directory.
+fn listed_at (tools : Tools) (from : Spot) : Place AFull =
+  match asked_of from.place {
+    b"." ↦ MkPlace AFull tools.cap from.whole;
+    _ ↦ from.place
+  }
 
 proc cp_children
       (tools : Tools)
       (rounds : Nat)
       (levels : Nat)
       (tree : Tree)
-      (source : Bytes)
-      (name : Bytes)
+      (directory : Task)
       (entries : List Child)
       (progress : Progress)
     : HostIO AFull Progress
@@ -5950,7 +6483,7 @@ proc cp_children
       match first {
         MkChild child found ↦
           let path : Bytes =
-            inside source child
+            inside directory.source child
           in
             host_bind
               AFull
@@ -5969,10 +6502,17 @@ proc cp_children
                         tools
                         rounds
                         levels
-                        (task_for tools tree path entry (inside name child))
+                        (task_for
+                          tree
+                          directory.side
+                          path
+                          (spot_below directory.from child)
+                          entry
+                          (inside directory.name child)
+                          (spot_below directory.at child))
                         progress
                   }))
-              (λnext. cp_children tools rounds levels tree source name rest next)
+              (λnext. cp_children tools rounds levels tree directory rest next)
       }
   }
 
@@ -6040,7 +6580,7 @@ proc unless_inside
         AFull
         Bool
         Progress
-        (ends_in tools task.source task.entry.identity task.at)
+        (ends_in tools task.source task.entry.identity task.at.whole)
         (λinside_it.
           match inside_it {
             False ↦ otherwise;
@@ -6130,7 +6670,7 @@ proc holds
     AFull
     Listing
     Bool
-    (children cap path)
+    (children (MkPlace AFull cap path) (MkPlace AFull cap path))
     (λlisting.
       match listing {
         Unread _ ↦ host_pure AFull Bool False;
@@ -6329,16 +6869,25 @@ data Listing = Children (List Child) | Unread Bytes
 
 const batch_doublings : Nat = mul four six
 
-proc children (cap : Cap AFull) (path : Bytes) : HostIO AFull Listing visits [FS] =
+-- The names come from one place, and what each entry is from the other.
+proc children
+      (listed : Place AFull) (looked_at : Place AFull)
+    : HostIO AFull Listing
+    visits [FS] =
   host_bind
     AFull
     Names
     Listing
-    (names_in cap path)
+    (match listed {
+      MkPlace cap asked ↦ names_in cap asked
+    })
     (λnames.
       match names {
         NamesUnread why ↦ host_pure AFull Listing (Unread why);
-        NamesRead entries ↦ described_children cap path entries (Nil Child)
+        NamesRead entries ↦
+          match looked_at {
+            MkPlace cap asked ↦ described_children cap asked entries (Nil Child)
+          }
       })
 
 data Names = NamesRead (List DirEntry) | NamesUnread Bytes
@@ -6400,7 +6949,7 @@ proc described_children
             AFull
             (Result IOError Entry)
             Listing
-            (look cap (inside path name))
+            (look cap (asked_inside path name))
             (λfound. described_children cap path rest (Cons Child (MkChild name found) seen))
       }
   }
@@ -6688,11 +7237,13 @@ The tool looks at a name and then opens it, and another process can change the
 name in between. So the tool asks each file that it opened which one it is, and it
 reads or writes only the one that it looked at. What remains:
 
-- **A directory can be replaced by a link** while `-r` runs. Then the tool can copy
-  what the link leads to, or put copies there and replace files of the same names.
-  All of it lies under the working directory. GNU can be led away too, but not in
-  every case where this tool can. So do not copy as root from or to a tree in which
-  somebody else can write.
+- **A directory can be replaced by a link** while the tool runs. Where it goes [from an
+  open directory](#from-an-open-directory), it copies nothing that the link leads to,
+  and puts nothing there. It can still be led to other files under the working
+  directory with `-L`, with `-l`, through a link in the place of a file, with
+  `--parents` over a link that is there, with `--copy-contents` and
+  `--keep-directory-symlink` together, and where SOURCE is one file or DEST is the name
+  of one. So do not use these as root in a tree in which somebody else can write.
 - **The source cannot be lost.** That does not rest on looking, as [shown
   above](#a-file-that-exists).
 - **Another file can get the mode, the times or the owner of the source** if another
@@ -6796,7 +7347,10 @@ it says otherwise:
 - **A link on the way to itself.** With a link `cur` to `.`, `cp -T
   --remove-destination f cur/cur` puts the copy in the place of `cur`, and so do
   `-l`, `-s` and a copied link. GNU removes the link first. Then `cur/cur` leads
-  nowhere, so the copy fails and the link is lost.
+  nowhere, so the copy fails and the link is lost. In `cp -rT new cur/.`, where `new`
+  has an entry `cur`, this ends the copying for GNU, with `-b` too: nothing that comes
+  after is copied. Here `cur/.` is open by then, and all of it is. GNU does the same
+  for `cp -r new/. cur`.
 - **The mode of a directory in the place of such a link.** `cp -ab x/cur cur`, where
   `x/cur` is a directory, gives the new directory its mode, with `-p` and
   `--preserve=mode` as with `-a`. GNU looks for `cur/cur` once more to set it, and

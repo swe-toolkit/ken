@@ -1,6 +1,6 @@
 //! RT-FS-NAMES-FROM-AN-OPEN-FOLDER: with `-R`, `chmod`, `chown` and `chgrp` go from the open
-//! folder of their operand, so nobody can lead them to other files by putting a link in the
-//! place of a folder.
+//! folder of their operand, and `cp -r` from those of its source and its target, so nobody can
+//! lead them to other files by putting a link in the place of a folder.
 //!
 //! The other process is a library that is loaded before all others. It exchanges two names at
 //! one system call of the tool, so no row depends on time. A user cannot give a file away, so
@@ -23,7 +23,8 @@ const LIMIT: Duration = Duration::from_secs(120);
 const TOOLS: [&str; 3] = ["chmod", "chown", "chgrp"];
 
 /// `d` with `a`, and with `x` and `y` in its folder `s`; `other` with `x`, `y` and `z`; and
-/// `swapped`, a link to `other` with the text `link`.
+/// `swapped`, a link to `other` with the text `link`. The text of a file is its name here. For
+/// `cp` there is an empty folder `to`.
 struct World {
     folder: tempfile::TempDir,
 }
@@ -33,12 +34,12 @@ const PROGRAM: u32 = 0o4755;
 impl World {
     fn new(link: &str) -> Self {
         let folder = tempfile::tempdir_in("/tmp").unwrap();
-        for directory in ["d/s", "other"] {
+        for directory in ["d/s", "other", "to"] {
             std::fs::create_dir_all(folder.path().join(directory)).unwrap();
         }
         for file in ["d/a", "d/s/x", "d/s/y", "other/x", "other/y", "other/z"] {
             let path = folder.path().join(file);
-            std::fs::write(&path, "").unwrap();
+            std::fs::write(&path, file).unwrap();
             std::fs::set_permissions(&path, PermissionsExt::from_mode(PROGRAM)).unwrap();
         }
         for directory in ["d", "d/s", "other"] {
@@ -64,6 +65,10 @@ impl World {
     /// Runs `ken run TOOL -R... d`, and gives its exit code and what it wrote to stderr, in
     /// order. `after` is C text for right after a system call, as `name_swap` has it.
     fn run(&self, tool: &str, options: &str, after: &str) -> (Option<i32>, Vec<String>) {
+        self.run_with(tool, &[options, &self.what(tool), "d"], after)
+    }
+
+    fn run_with(&self, tool: &str, args: &[&str], after: &str) -> (Option<i32>, Vec<String>) {
         let scratch = tempfile::tempdir_in("/tmp").unwrap();
         let (source, library) = (scratch.path().join("lib.c"), scratch.path().join("lib.so"));
         let start = "#define _GNU_SOURCE\n#include <errno.h>\n#include <fcntl.h>\n\
@@ -79,7 +84,8 @@ impl World {
         let mut child = Command::new(env!("CARGO_BIN_EXE_ken"))
             .arg("run")
             .arg(page(tool))
-            .args(["--", options, &self.what(tool), "d"])
+            .arg("--")
+            .args(args)
             .current_dir(self.folder.path())
             .env("LC_ALL", "C")
             .env("LD_PRELOAD", &library)
@@ -104,6 +110,23 @@ impl World {
         let mut told: Vec<String> = told.lines().map(str::to_owned).collect();
         told.sort();
         (output.status.code(), told)
+    }
+
+    /// Each entry of a folder and the text that it has; a folder in it has none.
+    fn texts(&self, folder: &str) -> Vec<(String, String)> {
+        let entries = std::fs::read_dir(self.folder.path().join(folder)).unwrap();
+        let mut texts: Vec<_> = entries
+            .map(|entry| entry.unwrap())
+            .map(|entry| {
+                let name = entry.file_name().into_string().unwrap();
+                (
+                    name,
+                    std::fs::read_to_string(entry.path()).unwrap_or_default(),
+                )
+            })
+            .collect();
+        texts.sort();
+        texts
     }
 
     /// The first operand: a mode, or the number that the files have already.
@@ -131,6 +154,7 @@ fn page(tool: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(match tool {
         "chmod" => "../../examples/chmod/chmod.ken.md",
         "chown" => "../../examples/chown/chown.ken.md",
+        "cp" => "../../examples/cp/cp.ken.md",
         _ => "../../examples/chgrp/chgrp.ken.md",
     })
 }
@@ -231,4 +255,182 @@ fn a_walk_that_is_left_alone_or_follows_links_reaches_the_files() {
         let [x, y, z] = world.modes(["other/x", "other/y", "other/z"]);
         assert_eq!([x, y, z], [0o755, 0o755, PROGRAM], "{tool}");
     }
+}
+
+fn texts(entries: &[(&str, &str)]) -> Vec<(String, String)> {
+    let own = |(name, text): &(&str, &str)| (name.to_string(), text.to_string());
+    entries.iter().map(own).collect()
+}
+
+/// Runs `cp`, which must leave `other` as it was, and then looks at what it told and at the
+/// folder `at`.
+fn copies(link: &str, args: &[&str], after: &str, told: &[&str], at: &str, has: &[(&str, &str)]) {
+    let world = World::new(link);
+    let ran = world.run_with("cp", args, after);
+    let told: Vec<String> = told.iter().map(|line| format!("cp: {line}")).collect();
+    let code = i32::from(!told.is_empty());
+    assert_eq!(ran, (Some(code), told), "{args:?}");
+    let other = [("x", "other/x"), ("y", "other/y"), ("z", "other/z")];
+    assert_eq!(world.texts("other"), texts(&other), "{args:?}");
+    assert_eq!(world.texts(at), texts(has), "{args:?}");
+}
+
+/// AC-1 for `cp`. Promise class: durable invariant (62 §3.3).
+///
+/// MEASURED: exit code, stderr, the copy, and the other folder with all its texts when the
+/// folder `d/s` and a link to the other folder change places after the tool has opened `d/s`
+/// to list it, and when `d` itself does. CLAIMED: no file of another folder is copied. THE GAP:
+/// `ken run` only, as above. With `-L` the tool can be led, and the last test has a row.
+#[test]
+fn a_source_folder_that_becomes_a_link_gives_nothing_else() {
+    let refused = [
+        "cannot stat 'd/s/x': Capability denied",
+        "cannot stat 'd/s/y': Capability denied",
+    ];
+    for options in ["-r", "-a"] {
+        let args = [options, "d", "to"];
+        copies(
+            "../other",
+            &args,
+            THE_FOLDER_IT_IS_IN,
+            &refused,
+            "to/d/s",
+            &[],
+        );
+    }
+    const THE_OPERAND: &str = r#"static int seen;
+      if (call == SYS_openat && !strcmp(path, "d") && flags & O_PATH && flags & O_DIRECTORY
+          && !seen++) swap("d", "swapped");"#;
+    // The list is that of the other folder, and its names are looked for in `d`.
+    let refused =
+        ["x", "y", "z"].map(|name| format!("cannot stat 'd/{name}': No such file or directory"));
+    let refused = refused.each_ref().map(String::as_str);
+    copies(
+        "other",
+        &["-r", "d", "to"],
+        THE_OPERAND,
+        &refused,
+        "to/d",
+        &[],
+    );
+}
+
+/// AC-1 for `cp`. Promise class: durable invariant (62 §3.3).
+///
+/// MEASURED: the same when a folder of the copy and the link change places once the tool has
+/// opened the first file to read it: a folder below the one that was made for the operand, and
+/// that one. CLAIMED: nothing is written elsewhere. THE GAP: as above.
+#[test]
+fn a_target_folder_that_becomes_a_link_takes_nothing() {
+    let after = |folder: &str| {
+        format!(
+            r#"static int seen; if (opens("x", O_RDONLY) && !seen++) swap("{folder}", "swapped");"#
+        )
+    };
+    let refused = [
+        "cannot create regular file 'to/d/s/x': Capability denied",
+        "cannot stat 'to/d/s/y': Capability denied",
+    ];
+    let a = [("a", "d/a"), ("s", "")];
+    copies(
+        "../../other",
+        &["-r", "d", "to"],
+        &after("to/d/s"),
+        &refused,
+        "to/d",
+        &a,
+    );
+    let refused = [
+        refused[0],
+        "cannot stat 'to/d/a': Capability denied",
+        refused[1],
+    ];
+    copies(
+        "../other",
+        &["-r", "d", "to"],
+        &after("to/d"),
+        &refused,
+        "swapped",
+        &[("s", "")],
+    );
+}
+
+/// AC-1 for `cp`. Promise class: durable invariant (62 §3.3).
+///
+/// MEASURED: the same where DEST is the name of the copy. It changes places with a link, or
+/// with the other folder itself, after the tool has made it and looked at it, or when it has
+/// been opened. CLAIMED: the tool goes on only in the folder that it has made. THE GAP: as above.
+#[test]
+fn a_copy_that_is_replaced_takes_nothing_or_stays_the_copy() {
+    const ONCE_IT_IS_THERE: &str = r#"static int seen;
+      if (call == SYS_openat && !strcmp(path, "new") && !access("new", F_OK) && !seen++)
+        swap("new", "WITH");"#;
+    let args = ["-rT", "d", "new"];
+    let after = ONCE_IT_IS_THERE.replace("WITH", "swapped");
+    copies(
+        "other",
+        &args,
+        &after,
+        &["cannot stat 'new': Not a directory"],
+        "swapped",
+        &[],
+    );
+
+    let world = World::new("other");
+    let ran = world.run_with("cp", &args, &ONCE_IT_IS_THERE.replace("WITH", "other"));
+    assert_eq!(
+        ran,
+        (
+            Some(1),
+            vec!["cp: skipping file 'new', as it was replaced while being copied".to_owned()]
+        )
+    );
+    let other = [("x", "other/x"), ("y", "other/y"), ("z", "other/z")];
+    assert_eq!(world.texts("new"), texts(&other), "the other folder");
+    assert_eq!(world.texts("other"), [], "the copy");
+
+    const WHEN_IT_IS_OPEN: &str = r#"static int seen;
+      if (call == SYS_openat && !strcmp(path, "new") && flags & O_PATH && flags & O_DIRECTORY
+          && !seen++) swap("new", "swapped");"#;
+    copies(
+        "other",
+        &args,
+        WHEN_IT_IS_OPEN,
+        &[],
+        "swapped",
+        &[("a", "d/a"), ("s", "")],
+    );
+}
+
+/// Promise class: the first part is a control, and the second a transition sentinel for what the
+/// page says: with `-L` and with `-l`, `cp` can still be led to other files.
+///
+/// MEASURED: what is copied when nothing changes places, and with `-rL` and `-rl` when the
+/// source folder and the link do. CLAIMED: the texts show which file was reached. THE GAP: the
+/// page names more such cases, which have no row: a link that `cp` writes through, `--parents`
+/// over a link, `--copy-contents` with `--keep-directory-symlink`, and one file as DEST.
+#[test]
+fn a_copy_that_is_left_alone_or_follows_links_has_the_files() {
+    let copied = [("x", "d/s/x"), ("y", "d/s/y")];
+    copies("../other", &["-r", "d", "to"], "", &[], "to/d/s", &copied);
+    copies("../other", &["-rT", "d", "new"], "", &[], "new/s", &copied);
+    let led = [("x", "other/x"), ("y", "other/y")];
+    copies(
+        "../other",
+        &["-rL", "d", "to"],
+        THE_FOLDER_IT_IS_IN,
+        &[],
+        "to/d/s",
+        &led,
+    );
+    const ONCE_IT_WAS_LOOKED_AT: &str = r#"static int seen;
+      if (call == SYS_openat && !strcmp(path, "y") && !seen++) swap("d/s", "swapped");"#;
+    copies(
+        "../other",
+        &["-rl", "d", "to"],
+        ONCE_IT_WAS_LOOKED_AT,
+        &[],
+        "to/d/s",
+        &led,
+    );
 }
