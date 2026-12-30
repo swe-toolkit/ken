@@ -614,7 +614,10 @@ pub fn agree(found: &[String], expected: &[String]) -> bool {
 /// With `IN_ORDER` the order is the same throughout. Without it, two entries of one folder may
 /// change places, with all that is below them, if the folder itself changed hands: then the tool
 /// went through the folder, and took them in the order of the host. An entry never changes places
-/// with one below it, two calls for one entry never do, and neither do two operands.
+/// with one below it, two calls for one entry never do, and neither do two operands. The calls
+/// for a folder and all that is below it stay together, if they are together in `expected`. This
+/// is not asked where an entry in the folder was met twice, by two names or through a link: how
+/// the other visit falls depends on the host too.
 ///
 /// `links` are the links that the tool can go through, each with the entry that it leads to. That
 /// entry, and each one below it, then has a name through the link too, and counts under all of
@@ -677,11 +680,52 @@ pub fn same_order_of_calls(
         let calls = calls.iter().filter(|(name, _)| [one, other].contains(name));
         calls.map(|(_, line)| line.to_string()).collect()
     };
-    names.iter().all(|one| {
+    let pairs_agree = names.iter().all(|one| {
         names.range::<&str, _>(*one..).all(|other| {
             is_free(one, other) || of_two(&found, one, other) == of_two(&expected, one, other)
         })
-    })
+    });
+
+    // The entry at the end of a path, through the links on the way.
+    let end_of = |path: &[&str]| -> Vec<String> {
+        let mut path: Vec<&str> = path.to_vec();
+        for _ in 0..=links.len() {
+            let next = links.iter().find_map(|&(link, leads_to)| {
+                let below = path.strip_prefix(&parts(link)[..])?;
+                Some([&parts(leads_to)[..], below].concat())
+            });
+            match next {
+                Some(next) => path = next,
+                None => break,
+            }
+        }
+        path.into_iter().map(str::to_owned).collect()
+    };
+    // Whether the first `count` entries of the way along a path, from the working folder on,
+    // are all different ones. No walk goes on behind a link to a folder that it is in.
+    let differ = |path: &[&str], count: usize| {
+        let mut met = BTreeSet::new();
+        (0..count).all(|end| met.insert(end_of(&path[..end])))
+    };
+    let is_below = |name: &str, folder: &[&str]| {
+        let names = names_of.get(name).into_iter().flatten();
+        let mut names = names.filter(|name| name.starts_with(folder));
+        names.any(|name| differ(name, name.len()))
+    };
+    let stretches = |calls: &[(&str, &str)], folder: &[&str]| {
+        let below: Vec<bool> = calls.iter().map(|(name, _)| is_below(name, folder)).collect();
+        below.chunk_by(|a, b| a == b).filter(|stretch| stretch[0]).count()
+    };
+    let stays_together = |folder: &[&str]| {
+        let inside: Vec<_> = expected.iter().filter(|(name, _)| is_below(name, folder)).collect();
+        // Two calls in a row for one entry are one visit, unless they ask for the same.
+        let visits = inside.chunk_by(|(one, asks), (other, asked)| one == other && asks != asked);
+        let mut met = BTreeSet::new();
+        let is_met_once = visits.into_iter().all(|visit| met.insert(visit[0].0));
+        !is_met_once || stretches(&expected, folder) != 1 || stretches(&found, folder) == 1
+    };
+    let mut folders = changed_hands.iter().filter(|path| differ(path, path.len() + 1));
+    pairs_agree && folders.all(|folder| stays_together(folder))
 }
 
 /// The links of a row, each with the name of the entry that it leads to, as `same_order_of_calls`
