@@ -52,8 +52,7 @@ program capabilities FS AFull, Process
 import Capability.Console.Text (write)
 
 import Capability.Process.Child
-  (ChildInherit,
-    ChildSignal,
+  (ChildSignal,
     SignalHangup,
     SignalInterrupt,
     SignalQuit,
@@ -61,23 +60,24 @@ import Capability.Process.Child
     SignalUser1,
     SignalUser2,
     SignalTerminate,
-    SpawnPlan,
     signal_child,
-    spawn_plan,
-    wait_child,
-    withChild,
-    with_environment,
-    with_stderr,
-    with_stdin,
-    with_stdout)
+    wait_child)
 
-import Capability.Process.Environment (environment_value, process_environment)
+import Capability.Process.Command
+  (CommandEnd,
+    CommandEnded,
+    CommandLost,
+    CommandNotStarted,
+    command_exit_code,
+    not_started_code,
+    not_started_text,
+    run_command)
+
+import Capability.Process.Environment (process_environment)
 
 import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
 
 import Capability.Process.Signal (parse_signal)
-
-import Capability.System.ErrorText (io_error_text)
 
 import Capability.System.Readiness
   (ChildExitedInterest,
@@ -101,17 +101,11 @@ import Capability.System.Resource
 
 import Capability.Time.Monotonic (monotonic_now)
 
-import Data.Collections.Derived (list_append, reverse)
-
-import Data.Numeric.FixedWidth (intToUInt8)
-
 import Data.Numeric.Nat.Arithmetic (nat_to_int)
 
 import Data.Text.OperandQuote (quote_operand_list)
 
 import Data.Time.DurationText (DecimalSeconds, MkDecimalSeconds, parse_duration)
-
-const Env : Type = List (Prod Bytes Bytes)
 
 const Child : Type = Resource ResourceKind.ChildProcess
 
@@ -142,15 +136,12 @@ proc main
                               match child_signal number {
                                 None ↦ say (unsupported operand) (125 : UInt8);
                                 Some signal ↦
-                                  try_candidates
+                                  run
                                     cap
                                     (process_environment input)
                                     (MkLimits (nanoseconds limit) signal kill preserve)
                                     command
-                                    (Cons Bytes command arguments)
-                                    (candidates command (process_environment input))
-                                    False
-                                    False
+                                    arguments
                               }
                           }
                       }
@@ -409,23 +400,15 @@ fn child_signal (number : Int) : Option ChildSignal =
 
 ## Running COMMAND
 
-The spawn plan has no PATH search, and the child's environment is exactly
-the plan's (section 1.11.1), so the tool searches itself, as the C
-library's `execvp` does and as `examples/env` does. A COMMAND with a slash
-is the one path tried. A COMMAND without one is tried in each directory of
-`PATH`, in order, or of `/bin:/usr/bin` when there is no `PATH`; an empty
-directory entry means the working directory. An empty COMMAND names no
-file. A path that does not exist, or one with a prefix that is not a
-directory, moves on to the next; a path refused for permission also moves
-on, and is remembered. If no path spawns, the error is `Permission denied`
-with exit 126 when one was refused. Otherwise it is the last path's error:
-`Not a directory` with exit 126, or `No such file or directory` with exit
-127. Any other spawn error stops the search with exit 126.
-
-The child gets COMMAND as given as its `argv[0]`, the ARGs after it,
-`timeout`'s environment, and its standard input, output and error.
+`run_command` from `Capability.Process.Command` looks for COMMAND in `PATH`, as
+the C library's `execvp` does, and starts it with the ARGs, `timeout`'s
+environment, and its standard input, output and error. That page has the rules
+of the search. What `run_command` does with the running child is the tool's:
+`supervised` watches it.
 
 ```ken
+const Env : Type = List (Prod Bytes Bytes)
+
 -- The limit and the `-k` grace in nanoseconds (0 for none), the signal,
 -- and whether `--preserve-status` was given.
 data Limits = MkLimits Int ChildSignal Int Bool
@@ -435,162 +418,24 @@ data Settled = MkSettled Bool ChildExit
 
 const Body : Type = ResourceBodyResult Unit Settled
 
-data Attempt = Spawned Settled | NotThere | NotADirectory | Denied | Failed Bytes | Lost
-
-fn candidates (name : Bytes) (env : Env) : List Bytes =
-  match bytes_to_list name {
-    Nil ↦ Nil Bytes;
-    Cons _ _ ↦
-      match any_byte is_slash (bytes_to_list name) {
-        True ↦ Cons Bytes name (Nil Bytes);
-        False ↦
-          in_directories
-            name
-            (path_elements
-              (bytes_to_list
-                (match environment_value (t "PATH") env {
-                  None ↦ t "/bin:/usr/bin";
-                  Some path ↦ path
-                }))
-              (Nil UInt8))
-      }
-  }
-
--- The PATH entries, split at each colon; `current` is the entry so far,
--- reversed.
-fn path_elements (octets : List UInt8) (current : List UInt8) : List (List UInt8) =
-  match octets {
-    Nil ↦ Cons (List UInt8) (reverse UInt8 current) (Nil (List UInt8));
-    Cons octet rest ↦
-      match is_byte octet (58 : Int) {
-        True ↦ Cons (List UInt8) (reverse UInt8 current) (path_elements rest (Nil UInt8));
-        False ↦ path_elements rest (Cons UInt8 octet current)
-      }
-  }
-
-fn in_directories (name : Bytes) (directories : List (List UInt8)) : List Bytes =
-  match directories {
-    Nil ↦ Nil Bytes;
-    Cons directory rest ↦
-      Cons
-        Bytes
-        (match directory {
-          Nil ↦ name;
-          Cons _ _ ↦
-            list_to_bytes
-              (list_append UInt8 directory (Cons UInt8 (47 : UInt8) (bytes_to_list name)))
-        })
-        (in_directories name rest)
-  }
-
-proc try_candidates
-      (cap : Cap AFull)
-      (env : Env)
-      (limits : Limits)
-      (name : Bytes)
-      (argv : List Bytes)
-      (paths : List Bytes)
-      (denied : Bool)
-      (not_directory : Bool)
+proc run
+      (cap : Cap AFull) (env : Env) (limits : Limits) (name : Bytes) (arguments : List Bytes)
     : HostIO AFull ExitCode
     visits [FS, Process, Clock, Console] =
-  match paths {
-    Nil ↦
-      match denied {
-        True ↦ say (cannot_run name (io_error_text IOError.PermissionDenied)) (126 : UInt8);
-        False ↦
-          match not_directory {
-            True ↦ say (cannot_run name (io_error_text IOError.NotDirectory)) (126 : UInt8);
-            False ↦ say (cannot_run name (io_error_text IOError.NotFound)) (127 : UInt8)
-          }
-      };
-    Cons path rest ↦
-      host_bind
-        AFull
-        Attempt
-        ExitCode
-        (attempt cap env limits path argv)
-        (λtried.
-          match tried {
-            Spawned settled ↦ host_pure AFull ExitCode (settled_exit limits settled);
-            NotThere ↦ try_candidates cap env limits name argv rest denied False;
-            NotADirectory ↦ try_candidates cap env limits name argv rest denied True;
-            Denied ↦ try_candidates cap env limits name argv rest True not_directory;
-            Failed reason ↦ say (cannot_run name reason) (126 : UInt8);
-            Lost ↦
-              say
-                (bytes_concat
-                  (t "timeout: cannot wait for ")
-                  (bytes_concat (quoted name) (t "\n")))
-                (125 : UInt8)
-          })
-  }
-
-proc attempt
-      (cap : Cap AFull) (env : Env) (limits : Limits) (path : Bytes) (argv : List Bytes)
-    : HostIO AFull Attempt
-    visits [FS, Process, Clock] =
   host_bind
     AFull
-    (Result ResourceError (ResourceBracketResult Unit Settled))
-    Attempt
-    (withChild AFull Unit Settled cap (plan env path argv) (supervised limits))
-    (λspawned.
-      host_pure
-        AFull
-        Attempt
-        (match spawned {
-          Err failure ↦ spawn_failure failure;
-          Ok bracket ↦
-            match bracket {
-              ResourceBracketOk settled ↦ Spawned settled;
-              ResourceBracketBodyError _ ↦ Lost;
-              ResourceBracketReleaseError _ ↦ Lost;
-              ResourceBracketBodyAndReleaseError _ _ ↦ Lost
-            }
-        }))
-
-fn plan (env : Env) (path : Bytes) (argv : List Bytes) : SpawnPlan =
-  with_stderr
-    (with_stdout
-      (with_stdin
-        (with_environment (spawn_plan path argv) env)
-        (ChildInherit ConsoleStream.Stdin))
-      (ChildInherit ConsoleStream.Stdout))
-    (ChildInherit ConsoleStream.Stderr)
-
-fn spawn_failure (failure : ResourceError) : Attempt =
-  match failure {
-    ResourceError.ResourceHostIO cause ↦ spawn_cause cause;
-    ResourceError.Closed ↦ Failed (t "Resource closed");
-    ResourceError.MalformedResource ↦ Failed (t "Malformed resource");
-    ResourceError.RightNotHeld _ _ ↦ Failed (t "Right not held");
-    ResourceError.ReleaseFailed _ _ _ ↦ Failed (t "Release failed");
-    ResourceError.ResourceKindMismatch _ _ ↦ Failed (t "Resource kind mismatch");
-    ResourceError.BufferLimit ↦ Failed (t "Buffer limit");
-    ResourceError.AllocationFailed ↦ Failed (t "Allocation failed");
-    ResourceError.InvalidOffset ↦ Failed (t "Invalid offset");
-    ResourceError.InvalidBounds ↦ Failed (t "Invalid bounds");
-    ResourceError.NoProgress ↦ Failed (t "No progress");
-    ResourceError.MappingLimit ↦ Failed (t "Mapping limit")
-  }
-
-fn spawn_cause (cause : IOError) : Attempt =
-  match cause {
-    IOError.NotFound ↦ NotThere;
-    IOError.NotDirectory ↦ NotADirectory;
-    IOError.PermissionDenied ↦ Denied;
-    IOError.CapabilityDenied ↦ Failed (io_error_text cause);
-    IOError.BrokenPipe ↦ Failed (io_error_text cause);
-    IOError.Interrupted ↦ Failed (io_error_text cause);
-    IOError.AlreadyExists ↦ Failed (io_error_text cause);
-    IOError.InvalidInput ↦ Failed (io_error_text cause);
-    IOError.IsDirectory ↦ Failed (io_error_text cause);
-    IOError.NotEmpty ↦ Failed (io_error_text cause);
-    IOError.Unsupported ↦ Failed (io_error_text cause);
-    IOError.Revoked ↦ Failed (io_error_text cause);
-    IOError.Other _ ↦ Failed (io_error_text cause)
-  }
+    (CommandEnd Settled)
+    ExitCode
+    (run_command Settled cap env name arguments (supervised limits))
+    (λend.
+      match end {
+        CommandEnded settled ↦ host_pure AFull ExitCode (settled_exit limits settled);
+        CommandNotStarted reason ↦ say (cannot_run name reason) (not_started_code reason);
+        CommandLost ↦
+          say
+            (bytes_concat (t "timeout: cannot wait for ") (bytes_concat (quoted name) (t "\n")))
+            (125 : UInt8)
+      })
 ```
 
 ## The deadline
@@ -765,7 +610,7 @@ fn settled_exit (limits : Limits) (settled : Settled) : ExitCode =
   match settled {
     MkSettled timed_out status ↦
       match timed_out {
-        False ↦ exit_status status;
+        False ↦ command_exit_code status;
         True ↦
           match killed status {
             True ↦ ExitCode.Failure (137 : UInt8);
@@ -773,7 +618,7 @@ fn settled_exit (limits : Limits) (settled : Settled) : ExitCode =
               match limits {
                 MkLimits _ _ _ preserve ↦
                   match preserve {
-                    True ↦ exit_status status;
+                    True ↦ command_exit_code status;
                     False ↦ ExitCode.Failure (124 : UInt8)
                   }
               }
@@ -785,22 +630,6 @@ fn killed (status : ChildExit) : Bool =
   match status {
     ChildExit.Exited _ ↦ False;
     ChildExit.Signaled signal ↦ eq_int (uint8_to_int signal) (9 : Int)
-  }
-
--- A child that exited passes its code on. A child killed by signal N
--- makes timeout exit 128 + N.
-fn exit_status (status : ChildExit) : ExitCode =
-  match status {
-    ChildExit.Exited code ↦
-      match eq_int (uint8_to_int code) (0 : Int) {
-        True ↦ ExitCode.Success;
-        False ↦ ExitCode.Failure code
-      };
-    ChildExit.Signaled signal ↦
-      match intToUInt8 (add_int (128 : Int) (uint8_to_int signal)) {
-        Some code ↦ ExitCode.Failure code;
-        None ↦ ExitCode.Failure (255 : UInt8)
-      }
   }
 ```
 
@@ -831,10 +660,10 @@ fn missing_value (letter : UInt8) : Bytes =
       (t "timeout: option requires an argument -- '")
       (bytes_concat (one_byte letter) (t "'\n")))
 
-fn cannot_run (name : Bytes) (reason : Bytes) : Bytes =
+fn cannot_run (name : Bytes) (reason : Option IOError) : Bytes =
   bytes_concat
     (t "timeout: failed to run command ")
-    (bytes_concat (quoted name) (bytes_concat (t ": ") (bytes_concat reason (t "\n"))))
+    (bytes_concat (not_started_text (quoted name) reason) (t "\n"))
 
 fn with_try (problem : Bytes) : Bytes = bytes_concat problem try_line
 
@@ -851,18 +680,6 @@ proc say (message : Bytes) (code : UInt8) : HostIO AFull ExitCode visits [Consol
     ExitCode
     (host_console AFull (Result IOError Unit) (write ConsoleStream.Stderr message))
     (λ_. host_pure AFull ExitCode (ExitCode.Failure code))
-
-fn any_byte (p : UInt8 → Bool) (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons octet rest ↦
-      match p octet {
-        True ↦ True;
-        False ↦ any_byte p rest
-      }
-  }
-
-fn is_slash (octet : UInt8) : Bool = is_byte octet (47 : Int)
 
 fn one_byte (octet : UInt8) : Bytes = list_to_bytes (Cons UInt8 octet (Nil UInt8))
 
@@ -931,25 +748,27 @@ Each was measured against GNU `timeout` 9.7 with `LC_ALL=C`.
   `Data.Time.DurationText` refuses each as an invalid time interval.
 - **Very long durations.** A deadline at or past 2^64 nanoseconds on the
   monotonic clock is clamped to 2^64 − 1, about 584 years.
-- **Spawning.** A script without `#!` exits 126 with `Exec format error`,
-  where `execvp` runs it through `/bin/sh`; see `examples/env`.
+- **An entry of `PATH` with 4,096 octets or more** is not used in the way of GNU. The
+  design notes of `Capability.Process.Command` say how, and the row is one
+  of `nice`.
 - **Spawn reasons without the C library's text.** A spawn refusal with no
-  errno, such as `Capability denied`, `Capability revoked` or a resource failure that
-  carries no host error, prints the tool's own text.
+  errno, such as `Capability denied` or `Capability revoked`, prints the
+  tool's own text.
 
 ## Authoring findings
 
-- **The tool builds natively.** `ken native-build` took 69 s of processor
-  time. The program equals `ken run` in exit status and output for 8
-  command lines: a command that ends in time, one that fails, one that is
-  not found, one that is stopped with `TERM`, with `KILL` and with `-k`, an
-  interval that is no number, and no operand.
-- **The second client of two conversions.** The nanosecond conversion of a
-  `DecimalSeconds` is `examples/sleep`'s, and the PATH search is
-  `examples/env`'s, each copied. Both are now written twice. The first
-  belongs beside `parse_duration`, and the second beside `spawn_plan`.
-- **A wildcard arm is refused at the top of a match**, as `examples/env`
-  records, so `spawn_failure` and `spawn_cause` list every case.
+- **The tool builds natively.** `ken native-build` took 57 s of processor
+  time. The program equals GNU `timeout` in exit status and output for 12
+  command lines, but for the name in the `Try` line: a command that ends in
+  time, one that fails, one that is not found or not allowed, one that is
+  stopped with `TERM`, with `KILL` and with `-k`, an interval that is no
+  number, and no operand.
+- **A conversion that stands twice.** The nanosecond conversion of a
+  `DecimalSeconds` is `examples/sleep`'s, copied. It belongs beside
+  `parse_duration`.
+- **The search for COMMAND is shared** with `env` and `nice`, in
+  `Capability.Process.Command`. It takes what to do with the running child as
+  a function, which is where this tool differs from the other two.
 - **The readiness flow needed no new capability.** Registering a held
   `ChildProcess`, waiting to a deadline and signalling the child all
   elaborate in a client program with the landed `Capability.System.Readiness`
