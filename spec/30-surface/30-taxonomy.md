@@ -720,6 +720,8 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `inject_r` | H: `Core.Effect.Coproduct`; exact HostIO uses may still rewrite to `host_console a R act` | Import the checked generic injection for direct coproduct trees; HostIO rewrite imports `Capability.Process.Exit`. |
 | `intToInt8` | H | The same eight-name `Data.Numeric.FixedWidth` home; not a separate two-name route. |
 | `withDirectory` | H | `Capability.Filesystem.Authority`; checked directory bracket (§38 §1.14). |
+| `withCapabilityAt` | H | `Capability.Filesystem.Authority`; checked capability bracket at a directory (§38 §1.14.3). |
+| `withEntryCapabilityAt` | H | `Capability.Filesystem.Authority`; checked capability bracket at a directory (§38 §1.14.3). |
 | `readDirectoryBatch` | H | `Capability.System.IO` beside `readAt` (§38 §1.14). |
 | `remove_directory` | H | `Capability.Filesystem.Authority`. |
 | `remove_file` | H | `Capability.Filesystem.Authority`. |
