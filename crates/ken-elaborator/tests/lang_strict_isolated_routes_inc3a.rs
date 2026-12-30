@@ -50,6 +50,8 @@ fn ruled_h_names_import_at_the_original_checked_ids_only() {
                 "set_entry_times",
                 "change_owner",
                 "change_entry_owner",
+                "withCapabilityAt",
+                "withEntryCapabilityAt",
             ],
         ),
         ("Capability.System.IO", &["writeAt", "writeAll", "setLength", "sync"]),

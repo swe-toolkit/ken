@@ -56,7 +56,7 @@ mod system_v1;
 
 pub use abi_v1::{
     EffectiveUidSnapshotV1, FileMetadataReplyV1, RootExecutionDeniedV1, admit_root_execution,
-    file_metadata_reply_record_v1,
+    enter_directory_v1, file_metadata_reply_record_v1,
     ken_host_invocation_v1_finish_with_capacity,
     ken_host_invocation_v1_finish_with_integrity, ken_host_invocation_v1_record_region_end,
     ken_host_invocation_v1_replies, observe_effective_uid_v1, ReplyArenaV1,

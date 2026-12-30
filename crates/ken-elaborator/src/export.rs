@@ -623,6 +623,7 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::FsCreateHardLink
         | ken_host::HostOpV1::FsSetTimes
         | ken_host::HostOpV1::FsChangeOwner
+        | ken_host::HostOpV1::FsEnterDirectory
         | ken_host::HostOpV1::FsChangeMode
         | ken_host::HostOpV1::FsOpen
         | ken_host::HostOpV1::FsHandleMetadata
@@ -760,6 +761,7 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::FsCreateHardLink => "FsCreateHardLink",
         ken_host::HostOpV1::FsSetTimes => "FsSetTimes",
         ken_host::HostOpV1::FsChangeOwner => "FsChangeOwner",
+        ken_host::HostOpV1::FsEnterDirectory => "FsEnterDirectory",
         ken_host::HostOpV1::FsChangeMode => "FsChangeMode",
         ken_host::HostOpV1::FsOpen => "FsOpen",
         ken_host::HostOpV1::FsHandleMetadata => "FsHandleMetadata",
@@ -2597,6 +2599,7 @@ proc second (_value : Unit)
             ),
             (ken_host::HostOpV1::FsSetTimes, 0x031b, "FsSetTimes"),
             (ken_host::HostOpV1::FsChangeOwner, 0x031c, "FsChangeOwner"),
+            (ken_host::HostOpV1::FsEnterDirectory, 0x031d, "FsEnterDirectory"),
             (ken_host::HostOpV1::FsChangeMode, 0x030a, "FsChangeMode"),
             (ken_host::HostOpV1::FsOpen, 0x030b, "FsOpen"),
             (

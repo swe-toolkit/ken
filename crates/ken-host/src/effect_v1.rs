@@ -97,6 +97,7 @@ pub enum HostOpV1 {
     FsCreateHardLink = 0x031A,
     FsSetTimes = 0x031B,
     FsChangeOwner = 0x031C,
+    FsEnterDirectory = 0x031D,
     ResourceRelease = 0x0401,
     BufferAllocate = 0x0402,
     BufferFreeze = 0x0403,
@@ -249,7 +250,8 @@ impl HostOpV1 {
             Self::FsCreateSymbolicLink => Some(Self::FsCreateHardLink),
             Self::FsCreateHardLink => Some(Self::FsSetTimes),
             Self::FsSetTimes => Some(Self::FsChangeOwner),
-            Self::FsChangeOwner => Some(Self::ResourceRelease),
+            Self::FsChangeOwner => Some(Self::FsEnterDirectory),
+            Self::FsEnterDirectory => Some(Self::ResourceRelease),
             Self::ResourceRelease => Some(Self::BufferAllocate),
             Self::BufferAllocate => Some(Self::BufferFreeze),
             Self::BufferFreeze => Some(Self::MappingAllocate),
@@ -350,6 +352,7 @@ impl HostOpV1 {
             Self::FsCreateHardLink => HostOpAvailabilityV1::NativeTested,
             Self::FsSetTimes => HostOpAvailabilityV1::NativeTested,
             Self::FsChangeOwner => HostOpAvailabilityV1::NativeTested,
+            Self::FsEnterDirectory => HostOpAvailabilityV1::NativeTested,
             Self::FsCreateDirectory => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveFile => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveDirectory => HostOpAvailabilityV1::NativeTested,
@@ -459,6 +462,7 @@ impl HostOpV1 {
             Self::FsCreateHardLink => false,
             Self::FsSetTimes => false,
             Self::FsChangeOwner => false,
+            Self::FsEnterDirectory => false,
             Self::FsCreateDirectory => false,
             Self::FsRemoveFile => false,
             Self::FsRemoveDirectory => false,
@@ -541,7 +545,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 89] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 90] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -572,6 +576,7 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 89] = [
     HostOpV1::FsCreateHardLink,
     HostOpV1::FsSetTimes,
     HostOpV1::FsChangeOwner,
+    HostOpV1::FsEnterDirectory,
     HostOpV1::ResourceRelease,
     HostOpV1::BufferAllocate,
     HostOpV1::BufferFreeze,
@@ -887,6 +892,15 @@ pub fn host_effect_wire_layout_v1(
                 path[0],
                 path[1],
                 checked_u32(field("private")?)?,
+            ]
+        }
+        HostOpV1::FsEnterDirectory => {
+            let path = slice("path")?;
+            vec![
+                checked_u32(field("capability")?)?,
+                path[0],
+                path[1],
+                checked_u32(field("entry")?)?,
             ]
         }
         HostOpV1::FsRemoveDirectory => {
@@ -1315,6 +1329,11 @@ pub enum HostOpAvailabilityV1 {
     RepresentedUnavailable,
 }
 
+/// Set in the word of a capability token that names a directory in the resource
+/// table. The rest of the word is the token of that resource, so generated code
+/// makes the one from the other with this bit alone.
+pub const DIRECTORY_CAPABILITY_BIT_V1: u64 = 1 << 31;
+
 /// Opaque capability carrier used at the private native host boundary.
 /// Generated code may copy this value only into a dispatch request.
 #[repr(C)]
@@ -1336,6 +1355,20 @@ impl CapabilityTokenV1 {
             slot: identity as u32,
             generation: (identity >> 32) as u32,
         }
+    }
+
+    /// The capability that the live directory grant `resource` stands for.
+    pub fn of_directory(resource: ResourceTokenV1) -> Self {
+        let identity = resource.erased_identity();
+        assert_eq!(identity & DIRECTORY_CAPABILITY_BIT_V1, 0, "resource table exceeds 2^31 slots");
+        Self::from_erased_identity(identity | DIRECTORY_CAPABILITY_BIT_V1)
+    }
+
+    fn directory(self) -> Option<ResourceTokenV1> {
+        let identity = self.erased_identity();
+        (identity & DIRECTORY_CAPABILITY_BIT_V1 != 0).then(|| {
+            ResourceTokenV1::from_erased_identity(identity & !DIRECTORY_CAPABILITY_BIT_V1)
+        })
     }
 }
 
@@ -1429,7 +1462,9 @@ impl CapabilityTableV1 {
         let slot = u32::try_from(self.slots.len()).expect("capability table exceeds u32");
         let generation = 1;
         self.slots.push(CapabilitySlotV1 { generation, grant });
-        CapabilityTokenV1 { slot, generation }
+        let token = CapabilityTokenV1 { slot, generation };
+        assert_eq!(token.directory(), None, "capability table exceeds 2^31 slots");
+        token
     }
 
     pub fn resolve(
@@ -1920,6 +1955,10 @@ pub enum ResourceOwnerV1 {
         handle: crate::ResourceHandleV1,
         ended: bool,
     },
+    /// A directory with the capability at it (spec 38 §1.14.3). Its grant has the
+    /// revocation node of the grant that it was opened under. Closing the resource
+    /// ends the capability, since only this table holds the grant.
+    DirectoryGrant(Box<CapabilityGrantV1>),
     Buffer(BufferRegionV1),
     Mapping(MappingRegionV1),
     SpawnPlan(crate::SpawnPlanV1),
@@ -2187,6 +2226,52 @@ impl ResourceTableV1 {
             rights,
             Some(provenance),
         )
+    }
+
+    /// The resource has no rights of its own: only its capability is used.
+    fn insert_directory_grant(
+        &mut self,
+        outer: &CapabilityGrantV1,
+        root: crate::FsHandle,
+        identity: crate::FsIdentity,
+    ) -> (ResourceTokenV1, ResourceTraceIdentityV1) {
+        let number = self.next_acquisition_identity.saturating_add(1);
+        let grant = CapabilityGrantV1 {
+            identity: CapabilityTraceIdentity(format!("{}/{number}", outer.identity.0)),
+            capability: outer.capability.at_directory(root, identity),
+            revocation_node: outer.revocation_node,
+        };
+        self.insert_owner(
+            ResourceOwnerV1::DirectoryGrant(Box::new(grant)),
+            ResourceKindV1::FsHandle,
+            crate::RightSet::NONE,
+            Some(outer.revocation_node),
+        )
+    }
+
+    /// The grant of a capability at a directory. A token whose directory is
+    /// closed is `Revoked`, also when another directory has its slot by now.
+    fn directory_grant(
+        &self,
+        token: ResourceTokenV1,
+    ) -> Result<&CapabilityGrantV1, FileErrorCauseV1> {
+        let revoked = FileErrorCauseV1::Io(IoErrorIdentityV1::Revoked);
+        let malformed = FileErrorCauseV1::Capability(CapabilityDeniedV1::MalformedCapability);
+        let slot = match self.lookup(token) {
+            Ok(slot) => slot,
+            Err(ResourceErrorV1::Closed) => return Err(revoked),
+            Err(_) => return Err(malformed),
+        };
+        match &slot.state {
+            ResourceSlotStateV1::Live {
+                owner: ResourceOwnerV1::DirectoryGrant(grant),
+                ..
+            } => Ok(grant),
+            ResourceSlotStateV1::Live { .. } => Err(malformed),
+            ResourceSlotStateV1::Closing { .. }
+            | ResourceSlotStateV1::Vacant { .. }
+            | ResourceSlotStateV1::Retired { .. } => Err(revoked),
+        }
     }
 
     #[cfg(test)]
@@ -2887,6 +2972,7 @@ impl ResourceTableV1 {
     fn owned_capacity(owner: &ResourceOwnerV1) -> Option<u64> {
         match owner {
             ResourceOwnerV1::FsHandle(_) | ResourceOwnerV1::Directory { .. }
+            | ResourceOwnerV1::DirectoryGrant(_)
             | ResourceOwnerV1::SpawnPlan(_)
             | ResourceOwnerV1::Child(_)
             | ResourceOwnerV1::PipeRead(_)
@@ -2930,6 +3016,7 @@ impl ResourceTableV1 {
             }
             ResourceOwnerV1::Buffer(_) => Ok(()),
             ResourceOwnerV1::Mapping(region) => backend.resource_unmap(region),
+            ResourceOwnerV1::DirectoryGrant(_) => Ok(()),
             ResourceOwnerV1::SpawnPlan(_) | ResourceOwnerV1::PipeRead(_)
             | ResourceOwnerV1::PipeWrite(_) | ResourceOwnerV1::SocketListener { .. }
             | ResourceOwnerV1::SocketStream { .. }
@@ -2998,6 +3085,7 @@ impl ResourceTableV1 {
                     }
                     ResourceOwnerV1::Buffer(_) => Ok(()),
                     ResourceOwnerV1::Mapping(region) => backend.resource_unmap(region),
+                    ResourceOwnerV1::DirectoryGrant(_) => Ok(()),
                     ResourceOwnerV1::SpawnPlan(_) | ResourceOwnerV1::PipeRead(_)
                     | ResourceOwnerV1::PipeWrite(_) | ResourceOwnerV1::SocketListener { .. }
                     | ResourceOwnerV1::SocketStream { .. }
@@ -3361,6 +3449,16 @@ pub trait HostEffectBackendV1 {
         _grant: &CapabilityGrantV1,
         _path: &[u8],
     ) -> Result<crate::ResourceHandleV1, FileErrorCauseV1> {
+        Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
+    }
+    /// Hold the directory that `path` names, without opening it for reading. Under
+    /// `entry` a final link is not a directory; otherwise it is put to the policy.
+    fn fs_enter_directory(
+        &mut self,
+        _grant: &CapabilityGrantV1,
+        _path: &[u8],
+        _entry: bool,
+    ) -> Result<(crate::FsHandle, crate::FsIdentity), FileErrorCauseV1> {
         Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
     }
     fn fs_create_directory(
@@ -3739,6 +3837,10 @@ impl HostOpV1 {
                 crate::FsCapabilityOperation::Enumerate,
                 crate::AUTH_PARTIAL,
             ),
+            Self::FsEnterDirectory => CapabilityRequirementV1::Fixed(
+                crate::FsCapabilityOperation::Metadata,
+                crate::AUTH_PARTIAL,
+            ),
             Self::FsCreateDirectory => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::CreateDirectory,
                 crate::AUTH_FULL,
@@ -3912,6 +4014,7 @@ impl HostOpV1 {
             | Self::FsCreateHardLink
             | Self::FsSetTimes
             | Self::FsChangeOwner
+            | Self::FsEnterDirectory
             | Self::FsChangeMode
             | Self::FsOpen
             | Self::ProcessPlanOpen
@@ -4076,13 +4179,14 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             ))
         }
     };
-    let (grant, _admission_lease) = match (required, capability) {
+    let found = capability.map(|token| find_grant(capabilities, resources, token));
+    let (grant, _admission_lease) = match (required, found.as_ref()) {
         // Spec 38 §1.13.3 checks 1 and 2: the originating grant's revocation
         // first, then the Cap's resolver grant. Both fail closed.
-        (None, Some(token)) if required_resolve => {
-            let grant = match capabilities.resolve(token) {
-                Ok(grant) => grant,
-                Err(_) => return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied))),
+        (None, Some(found)) if required_resolve => {
+            let grant = match found {
+                Ok(grant) => grant.as_ref(),
+                Err(cause) => return Ok(error_denied(SemanticErrorV1::Io(io_of_cause(cause)))),
             };
             let Some(lease) = revocation.admit(grant.revocation_node) else {
                 return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::Revoked)));
@@ -4097,11 +4201,11 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
         }
         (None, None) if required_net.is_none() => (None, None),
         (None, None) => return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied))),
-        (None, Some(token)) if required_net.is_some() => {
+        (None, Some(found)) if required_net.is_some() => {
             let address = required_net.expect("net acquisition has an address");
-            let grant = match capabilities.resolve(token) {
-                Ok(grant) => grant,
-                Err(_) => return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied))),
+            let grant = match found {
+                Ok(grant) => grant.as_ref(),
+                Err(cause) => return Ok(error_denied(SemanticErrorV1::Io(io_of_cause(cause)))),
             };
             let Some(lease) = revocation.admit(grant.revocation_node) else {
                 return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::Revoked)));
@@ -4118,8 +4222,9 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             let cause = FileErrorCauseV1::Capability(CapabilityDeniedV1::MalformedCapability);
             return Ok(grant_refused(operation, request, cause));
         }
-        (Some((op, authority)), Some(token)) => match capabilities.resolve(token) {
+        (Some((op, authority)), Some(found)) => match found {
             Ok(grant) => {
+                let grant = grant.as_ref();
                 let Some(lease) = revocation.admit(grant.revocation_node) else {
                     let cause = FileErrorCauseV1::Io(IoErrorIdentityV1::Revoked);
                     return Ok(grant_refused(operation, request, cause));
@@ -4132,10 +4237,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     }
                 }
             }
-            Err(error) => {
-                let cause = FileErrorCauseV1::Capability(error);
-                return Ok(grant_refused(operation, request, cause));
-            }
+            Err(cause) => return Ok(grant_refused(operation, request, cause.clone())),
         },
     };
     let resource_shape_matches = matches!(
@@ -4188,6 +4290,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::FsCreateHardLink
                     | HostOpV1::FsSetTimes
                     | HostOpV1::FsChangeOwner
+                    | HostOpV1::FsEnterDirectory
                     | HostOpV1::FsChangeMode
                     | HostOpV1::FsOpen
                     | HostOpV1::ProcessPlanOpen
@@ -4280,6 +4383,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             )
             | (HostOpV1::FsSetTimes, CanonicalRequestV1::FsSetTimes { .. })
             | (HostOpV1::FsChangeOwner, CanonicalRequestV1::FsChangeOwner { .. })
+            | (HostOpV1::FsEnterDirectory, CanonicalRequestV1::FsEnterDirectory { .. })
             | (
                 HostOpV1::FsChangeMode,
                 CanonicalRequestV1::FsChangeMode { .. }
@@ -4541,6 +4645,19 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     crate::RightSet::ENUMERATE,
                     Some(grant.revocation_node),
                 );
+                minted_resource = Some(token);
+                resource_bindings.push((ResourceBindingRole::Target, identity));
+                CanonicalReplyV1::ResourceAcquired {
+                    schema_version: RESOURCE_OBSERVATION_SCHEMA_VERSION_V1,
+                    resource_kind: ResourceKindV1::FsHandle,
+                    identity,
+                }
+            }).map_err(|cause| file_error(operation, path, cause))
+        }
+        (HostOpV1::FsEnterDirectory, CanonicalRequestV1::FsEnterDirectory { path, entry }) => {
+            let grant = grant.expect("validated FS capability");
+            backend.fs_enter_directory(grant, path, *entry).map(|(root, held)| {
+                let (token, identity) = resources.insert_directory_grant(grant, root, held);
                 minted_resource = Some(token);
                 resource_bindings.push((ResourceBindingRole::Target, identity));
                 CanonicalReplyV1::ResourceAcquired {
@@ -5715,6 +5832,7 @@ fn request_path(request: &CanonicalRequestV1) -> Vec<u8> {
         | CanonicalRequestV1::FsMetadata { path }
         | CanonicalRequestV1::FsReadLink { path }
         | CanonicalRequestV1::FsOpenDirectory { path }
+        | CanonicalRequestV1::FsEnterDirectory { path, .. }
         | CanonicalRequestV1::FsCreateDirectory { path, .. }
         | CanonicalRequestV1::FsRemoveFile { path }
         | CanonicalRequestV1::FsRemoveDirectory { path, .. } => path.clone(),
@@ -5744,6 +5862,31 @@ fn path_denied(
     }
 }
 
+/// The grant behind a token: that of a program's own capability, or a copy of
+/// that of a directory that the resource table holds open.
+fn find_grant<'a>(
+    capabilities: &'a CapabilityTableV1,
+    resources: &ResourceTableV1,
+    token: CapabilityTokenV1,
+) -> Result<std::borrow::Cow<'a, CapabilityGrantV1>, FileErrorCauseV1> {
+    use std::borrow::Cow;
+    match token.directory() {
+        Some(directory) => resources.directory_grant(directory).cloned().map(Cow::Owned),
+        None => capabilities
+            .resolve(token)
+            .map(Cow::Borrowed)
+            .map_err(FileErrorCauseV1::Capability),
+    }
+}
+
+/// A refusal as an operation without a path answers it.
+fn io_of_cause(cause: &FileErrorCauseV1) -> IoErrorIdentityV1 {
+    match cause {
+        FileErrorCauseV1::Io(error) => error.clone(),
+        FileErrorCauseV1::Capability(_) => IoErrorIdentityV1::CapabilityDenied,
+    }
+}
+
 /// The answer to a request that its grant does not allow. A process operation has
 /// no path, so it answers with the error alone; a file operation names both.
 fn grant_refused(
@@ -5753,10 +5896,7 @@ fn grant_refused(
 ) -> HostDispatchReplyV1 {
     match (operation, cause) {
         (HostOpV1::ProcessPlanOpen | HostOpV1::ProcessChangeNiceness, cause) => {
-            error_denied(SemanticErrorV1::Io(match cause {
-                FileErrorCauseV1::Io(error) => error,
-                FileErrorCauseV1::Capability(_) => IoErrorIdentityV1::CapabilityDenied,
-            }))
+            error_denied(SemanticErrorV1::Io(io_of_cause(&cause)))
         }
         (_, cause) => path_denied(operation, request, cause),
     }
@@ -5867,6 +6007,10 @@ pub enum CanonicalRequestV1 {
         path: Vec<u8>,
     },
     FsReadDirectoryBatch,
+    FsEnterDirectory {
+        path: Vec<u8>,
+        entry: bool,
+    },
     FsCreateDirectory {
         path: Vec<u8>,
         private: bool,
@@ -6972,6 +7116,15 @@ mod tests {
             self.0.push(HostOpV1::FsOpenDirectory);
             Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
         }
+        fn fs_enter_directory(
+            &mut self,
+            _: &CapabilityGrantV1,
+            _: &[u8],
+            _: bool,
+        ) -> Result<(crate::FsHandle, crate::FsIdentity), FileErrorCauseV1> {
+            self.0.push(HostOpV1::FsEnterDirectory);
+            Ok((crate::FsHandle::Virtual(1), crate::FsIdentity::Virtual(1)))
+        }
         fn fs_create_directory(
             &mut self,
             _: &CapabilityGrantV1,
@@ -7199,6 +7352,7 @@ mod tests {
             HostOpV1::FsCreateHardLink,
             HostOpV1::FsSetTimes,
             HostOpV1::FsChangeOwner,
+            HostOpV1::FsEnterDirectory,
             HostOpV1::ProcessPlanOpen,
             HostOpV1::ProcessChangeNiceness,
             HostOpV1::NetListen,
@@ -8106,6 +8260,13 @@ mod tests {
                     owner: crate::OwnerNumberV1::Unchanged,
                     group: crate::OwnerNumberV1::of(Some(Some(1))),
                     entry: false,
+                },
+            ),
+            (
+                HostOpV1::FsEnterDirectory,
+                CanonicalRequestV1::FsEnterDirectory {
+                    path: b"a".to_vec(),
+                    entry: true,
                 },
             ),
             (
@@ -9370,6 +9531,7 @@ mod tests {
             "FsCreateHardLink|031a|native|FsRenameRequestV1|3|HostReplyV1|1",
             "FsSetTimes|031b|native|FsSetTimesRequestV1|5|HostReplyV1|1",
             "FsChangeOwner|031c|native|FsChangeOwnerRequestV1|5|HostReplyV1|1",
+            "FsEnterDirectory|031d|native|FsEnterDirectoryRequestV1|3|HostReplyV1|1",
             "ResourceRelease|0401|native|ResourceRequestV1|1|HostReplyV1|1",
             "BufferAllocate|0402|native|BufferAllocateRequestV1|1|HostReplyV1|1",
             "BufferFreeze|0403|native|BufferFreezeRequestV1|4|HostReplyV1|1",
@@ -9388,6 +9550,7 @@ mod tests {
             "layout=OFFSET_FsChangeModeRequestV1_entry|32",
             "layout=OFFSET_FsSetTimesRequestV1_modified|56",
             "layout=OFFSET_FsChangeOwnerRequestV1_group|40",
+            "layout=OFFSET_FsEnterDirectoryRequestV1_entry|24",
             "layout=OFFSET_FileTimeWireV1_negative|8",
             "layout=OFFSET_ResourceRequestV1_resource|0",
             "layout=SIZE_HostReplyV1|",

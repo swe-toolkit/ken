@@ -3680,6 +3680,9 @@ pub(in crate::cranelift_backend) enum SynthesizedAggregateNode {
     /// It borrows from the invocation, like every other resource token. It is
     /// not a [`Self::SiteOperand`]: no effect seat supplies it.
     ReplyMintedResource,
+    /// The capability at the directory whose resource token the reply mints, as a
+    /// constructor's child beside that token. It is the token with one bit set.
+    ReplyMintedCapability,
     /// A previously allocated value linked by a generated response loop.
     ///
     /// ABI-A3's provisional whole-directory decoder allocates one `List::Cons`
@@ -4365,6 +4368,12 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
             N::Fixed { role: R::OptionSome, children: &[GROUP_LIST] },
         ]));
 
+    /// The answer of the directory bracket (spec 38 §1.14.3).
+    const DIRECTORY_GRANT: SynthesizedAggregateNode = N::Fixed {
+        role: R::PrivateDirectoryGrant,
+        children: &[N::ReplyMintedResource, N::ReplyMintedCapability],
+    };
+
     let (error, ok) = match operation {
         // Returns a `Bool` before any synthesized producer runs, so neither arm
         // exists. Not a gap: the early return is above the synthesis entirely.
@@ -4394,6 +4403,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::FsMetadata => (METADATA_ERROR, FILE_METADATA),
         Op::FsReadLink => (READ_LINK_ERROR, N::Absent),
         Op::FsOpenDirectory => (READ_DIRECTORY_ERROR, N::Absent),
+        Op::FsEnterDirectory => (READ_DIRECTORY_ERROR, DIRECTORY_GRANT),
         Op::FsReadDirectoryBatch => (RESOURCE_SURFACE, DIRECTORY_PROGRESS),
         Op::FsCreateDirectory => (CREATE_DIRECTORY_ERROR, UNIT),
         Op::FsRemoveFile => (REMOVE_FILE_ERROR, UNIT),
@@ -4561,6 +4571,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn collect_site_op
         | SynthesizedAggregateNode::CheckedIhEntryInput { .. }
         | SynthesizedAggregateNode::HostResponseReferent { .. }
         | SynthesizedAggregateNode::ReplyMintedResource
+        | SynthesizedAggregateNode::ReplyMintedCapability
         | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
         | SynthesizedAggregateNode::Dynamic(SynthesizedDynamicSet::IoErrors)
         | SynthesizedAggregateNode::Scalar { .. }
@@ -4719,6 +4730,7 @@ fn collect_reachable_uses(
         | SynthesizedAggregateNode::SiteOperand(_)
         | SynthesizedAggregateNode::HostResponseReferent { .. }
         | SynthesizedAggregateNode::ReplyMintedResource
+        | SynthesizedAggregateNode::ReplyMintedCapability
         | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
         // A capture word is a leaf and, more to the point, is never reachable
         // from a host-effect recipe at all: this walk starts at
@@ -4761,7 +4773,8 @@ pub(in crate::cranelift_backend::planning::static_transition) fn node_referent_o
             BoundaryReferentOwner::NoReferent,
             BoundaryReferentOwner::PersistentStore,
         ]),
-        SynthesizedAggregateNode::ReplyMintedResource => {
+        SynthesizedAggregateNode::ReplyMintedResource
+        | SynthesizedAggregateNode::ReplyMintedCapability => {
             Ok(vec![BoundaryTag::InvocationBorrowed.referent_owner()])
         }
         SynthesizedAggregateNode::HostResponseReferent { .. }
@@ -4930,6 +4943,7 @@ fn fixed_node_selected_owner_of(
         | SynthesizedAggregateNode::SiteOperand(_)
         | SynthesizedAggregateNode::HostResponseReferent { .. }
         | SynthesizedAggregateNode::ReplyMintedResource
+        | SynthesizedAggregateNode::ReplyMintedCapability
         | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
         | SynthesizedAggregateNode::WorkerCaptureOperand(_)
         | SynthesizedAggregateNode::CheckedIhEntryInput { .. }
@@ -12939,6 +12953,7 @@ impl<'src> StaticTransitionPlan<'src> {
                 | SynthesizedAggregateNode::SiteOperand(_)
                 | SynthesizedAggregateNode::HostResponseReferent { .. }
                 | SynthesizedAggregateNode::ReplyMintedResource
+                | SynthesizedAggregateNode::ReplyMintedCapability
                 | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
                 | SynthesizedAggregateNode::WorkerCaptureOperand(_)
                 | SynthesizedAggregateNode::CheckedIhEntryInput { .. }
@@ -13019,6 +13034,7 @@ impl<'src> StaticTransitionPlan<'src> {
                 | (SynthesizedAggregateNode::SiteOperand(_), _)
                 | (SynthesizedAggregateNode::HostResponseReferent { .. }, _)
                 | (SynthesizedAggregateNode::ReplyMintedResource, _)
+                | (SynthesizedAggregateNode::ReplyMintedCapability, _)
                 | (SynthesizedAggregateNode::RepeatedAggregateLink { .. }, _)
                 | (SynthesizedAggregateNode::WorkerCaptureOperand(_), _)
                 | (SynthesizedAggregateNode::CheckedIhEntryInput { .. }, _)
@@ -13967,6 +13983,7 @@ impl<'src> StaticTransitionPlan<'src> {
                         | SynthesizedAggregateNode::SiteOperand(_)
                         | SynthesizedAggregateNode::HostResponseReferent { .. }
                         | SynthesizedAggregateNode::ReplyMintedResource
+                        | SynthesizedAggregateNode::ReplyMintedCapability
                         | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
                         | SynthesizedAggregateNode::WorkerCaptureOperand(_)
                         | SynthesizedAggregateNode::CheckedIhEntryInput { .. }
@@ -13992,6 +14009,7 @@ impl<'src> StaticTransitionPlan<'src> {
                 | SynthesizedAggregateNode::SiteOperand(_)
                 | SynthesizedAggregateNode::HostResponseReferent { .. }
                 | SynthesizedAggregateNode::ReplyMintedResource
+                | SynthesizedAggregateNode::ReplyMintedCapability
                 | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
                 // A capture word is a leaf, never a dynamic alternative set.
                 | SynthesizedAggregateNode::WorkerCaptureOperand(_)
@@ -14858,6 +14876,13 @@ mod tests {
                 file_error(R::FileOperationChangeOwner)
                     .into_iter()
                     .chain(unit())
+                    .collect(),
+            ),
+            (
+                Op::FsEnterDirectory,
+                file_error(R::FileOperationReadDirectory)
+                    .into_iter()
+                    .chain([(path(OK, &[]), Fixed(R::PrivateDirectoryGrant))])
                     .collect(),
             ),
             // The `Unit` row is the emitter's `else` branch, which the flat
@@ -15779,6 +15804,7 @@ mod tests {
             Op::FsCreateHardLink,
             Op::FsSetTimes,
             Op::FsChangeOwner,
+            Op::FsEnterDirectory,
             Op::BufferAllocate,
             Op::BufferFreeze,
             Op::FsHandleMetadata,
@@ -15834,6 +15860,7 @@ mod tests {
             | SynthesizedAggregateNode::SiteOperand(_)
             | SynthesizedAggregateNode::HostResponseReferent { .. }
             | SynthesizedAggregateNode::ReplyMintedResource
+            | SynthesizedAggregateNode::ReplyMintedCapability
             | SynthesizedAggregateNode::RepeatedAggregateLink { .. }
             // A leaf, and never in a host-effect recipe tree, which is what
             // this walker is pointed at.

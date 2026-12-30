@@ -14,9 +14,18 @@ import Capability.Filesystem.Authority
     remove_file,
     rename_file,
     set_times,
+    withCapabilityAt,
     write_file)
 
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
+
+import Capability.System.Resource
+  (ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    resource_as_error)
 
 import Core.Classes.LawfulClasses (bytes_deceq_eq)
 
@@ -150,6 +159,36 @@ proc read_back (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
           }
       })
 
+-- The mode goes to the entry `moved` of the folder that the capability is at.
+proc entered (cap : Cap AFull) : HostIO AFull ExitCode visits [FS] =
+  host_bind
+    AFull
+    (Result FileError (ResourceBracketResult Done Done))
+    ExitCode
+    (withCapabilityAt
+      AFull
+      Done
+      Done
+      cap
+      (t "made")
+      (λinner.
+        resource_as_error
+          AFull
+          Done
+          (host_fs AFull Done (change_mode AFull inner (t "moved") (384 : Int)))))
+    (λanswer.
+      match answer {
+        Err _ ↦ leave (42 : UInt8);
+        Ok bracket ↦
+          match bracket {
+            ResourceBracketBodyError done ↦
+              and_then (host_pure AFull Done done) (43 : UInt8) (λ_. read_back cap);
+            ResourceBracketOk _ ↦ leave (44 : UInt8);
+            ResourceBracketReleaseError _ ↦ leave (44 : UInt8);
+            ResourceBracketBodyAndReleaseError _ _ ↦ leave (44 : UInt8)
+          }
+      })
+
 proc main
       (_input : ProcessInput) (caps : ProgramCaps AFull)
     : HostIO AFull ExitCode
@@ -205,5 +244,5 @@ proc main
                                     (None Int)
                                     (None Int)))
                                 (41 : UInt8)
-                                (λ_. read_back cap)))))))
+                                (λ_. entered cap)))))))
   }

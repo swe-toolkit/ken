@@ -3288,6 +3288,8 @@ pub(crate) struct CheckedHostSpineV1 {
     pub file_operation_change_owner: StableSymbol,
     pub user_account: StableSymbol,
     pub group_account: StableSymbol,
+    /// The answer of the directory bracket (spec 38 §1.14.3).
+    pub private_directory_grant: StableSymbol,
     pub resource_kind_symbols: [StableSymbol; ken_host::RESOURCE_KIND_COUNT_V1],
     /// Checked constructor for the parent write end of child stdin. Both take
     /// constructors share ProcessTakePipe but have different source arities.
@@ -14602,6 +14604,10 @@ mod px7l_tests {
             ),
             user_account: StableSymbol::constructor(&family("UserAccount"), "MkUserAccount"),
             group_account: StableSymbol::constructor(&family("GroupAccount"), "MkGroupAccount"),
+            private_directory_grant: StableSymbol::constructor(
+                &family("DirectoryGrant"),
+                "PrivateDirectoryGrant",
+            ),
             process_take_pipe_write_constructor: StableSymbol::constructor(
                 &family("FSOp"),
                 "PrivateProcessTakePipeWrite",
@@ -15926,6 +15932,7 @@ mod d1b_role_b_decoder_alignment {
             file_operation_change_owner: sentinel("file_operation_change_owner"),
             user_account: sentinel("user_account"),
             group_account: sentinel("group_account"),
+            private_directory_grant: sentinel("private_directory_grant"),
             process_take_pipe_write_constructor: sentinel("take_stdin"),
             io_errors: (0..13)
                 .map(|i| sentinel(&format!("io_error_{i}")))
@@ -16099,6 +16106,10 @@ mod d1b_role_b_decoder_alignment {
             ),
             (spine.user_account.as_str(), "user_account"),
             (spine.group_account.as_str(), "group_account"),
+            (
+                spine.private_directory_grant.as_str(),
+                "private_directory_grant",
+            ),
         ];
         for (decoded_symbol, field) in pairs {
             assert_eq!(

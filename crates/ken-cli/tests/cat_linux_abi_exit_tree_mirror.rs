@@ -447,6 +447,7 @@ fn request_paths(request: &Request) -> [Option<&[u8]>; 2] {
         | Request::FsAppendFile { path, .. }
         | Request::FsMetadata { path }
         | Request::FsOpenDirectory { path }
+        | Request::FsEnterDirectory { path, .. }
         | Request::FsCreateDirectory { path, .. }
         | Request::FsRemoveFile { path }
         | Request::FsRemoveDirectory { path, .. }

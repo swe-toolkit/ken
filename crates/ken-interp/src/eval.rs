@@ -506,6 +506,10 @@ pub enum EvalVal {
     /// surface term ever synthesizes one. `authorizes` (below) fail-closes
     /// on any other `EvalVal` shape.
     Cap(capabilities::Cap),
+    /// The capability at a directory that a bracket holds open (spec 38 §1.14.3):
+    /// the token of that directory in the resource table, which alone holds the
+    /// grant. So a copy that is left after the bracket stands for nothing.
+    DirectoryCap(ken_host::ResourceTokenV1),
     /// Opaque generation-checked PX7 resource token. Ken may copy this value,
     /// but every use resolves it through the invocation-scoped resource table.
     ResourceToken(ken_host::ResourceTokenV1),
@@ -6937,6 +6941,8 @@ pub struct FSIds {
     pub create_hard_link_id: GlobalId,
     pub private_fs_open_id: GlobalId,
     pub private_fs_open_directory_id: GlobalId,
+    pub private_fs_enter_directory_id: GlobalId,
+    pub private_directory_grant_id: GlobalId,
     pub private_fs_read_directory_batch_id: GlobalId,
     pub private_fs_set_length_id: GlobalId,
     pub private_fs_sync_id: GlobalId,
@@ -7092,6 +7098,8 @@ impl FSIds {
             create_hard_link_id: roles.op_fs_create_hard_link,
             private_fs_open_id: prelude.private_fs_open_id,
             private_fs_open_directory_id: prelude.private_fs_open_directory_id,
+            private_fs_enter_directory_id: prelude.private_fs_enter_directory_id,
+            private_directory_grant_id: prelude.private_directory_grant_id,
             private_fs_read_directory_batch_id: prelude.private_fs_read_directory_batch_id,
             private_fs_set_length_id: prelude.private_fs_set_length_id,
             private_fs_sync_id: prelude.private_fs_sync_id,
@@ -8285,6 +8293,15 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         self.open_resource_at(grant, path, ken_host::OpenRequest::ReadDirectory)
     }
 
+    fn fs_enter_directory(
+        &mut self,
+        grant: &ken_host::CapabilityGrantV1,
+        path: &[u8],
+        entry: bool,
+    ) -> Result<(ken_host::FsHandle, ken_host::FsIdentity), ken_host::FileErrorCauseV1> {
+        ken_host::enter_directory_v1(grant, path, entry)
+    }
+
     fn resource_map_anonymous(
         &mut self,
         length: u64,
@@ -8786,6 +8803,18 @@ fn fs_dispatch<H: HostHandler>(
         (
             ken_host::HostOpV1::FsOpenDirectory,
             ken_host::CanonicalRequestV1::FsOpenDirectory { path: bytes_at(2)? },
+            fs.op_read_directory_id,
+        )
+    } else if op_id == fs.private_fs_enter_directory_id {
+        let Some(entry) = args.get(3).and_then(|value| decode_bool(value, ids)) else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::FsEnterDirectory,
+            ken_host::CanonicalRequestV1::FsEnterDirectory {
+                path: bytes_at(2)?,
+                entry,
+            },
             fs.op_read_directory_id,
         )
     } else if op_id == fs.private_fs_read_directory_batch_id {
@@ -9632,6 +9661,9 @@ fn fs_dispatch<H: HostHandler>(
                     revocation,
                 ),
             )),
+            Some(EvalVal::DirectoryCap(directory)) => {
+                Some(ken_host::CapabilityTokenV1::of_directory(*directory))
+            }
             _ => None,
         }
     };
@@ -10073,6 +10105,20 @@ fn reify_host_reply_v1(
         }
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::DirectoryEnd) => {
             make_ctor(fs.directory_end_id, vec![], store)
+        }
+        Outcome::Success(Reply::ResourceAcquired { .. })
+            if matches!(request, Request::FsEnterDirectory { .. }) =>
+        {
+            let token = resource_token.ok_or(())?;
+            let family = globals.constructor(fs.private_directory_grant_id).ok_or(())?.0.id;
+            let mut fields = type_value_slots(
+                reply_slots.and_then(|slots| slots.get(1)).ok_or(())?,
+                family,
+                globals,
+            )
+            .ok_or(())?;
+            fields.extend([EvalVal::ResourceToken(token), EvalVal::DirectoryCap(token)]);
+            make_ctor(fs.private_directory_grant_id, fields, store)
         }
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::ResourceAcquired {
             ..
@@ -11424,6 +11470,8 @@ mod px5b_effect_observation_tests {
             create_hard_link_id: id(),
             private_fs_open_id: id(),
             private_fs_open_directory_id: id(),
+            private_fs_enter_directory_id: id(),
+            private_directory_grant_id: id(),
             private_fs_read_directory_batch_id: id(),
             private_fs_set_length_id: id(),
             private_fs_sync_id: id(),
