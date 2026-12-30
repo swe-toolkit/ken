@@ -10,6 +10,8 @@
 #   call NAME USER GROUP            a change that was made. `-` leaves a number as it is.
 #   refused NAME USER GROUP ERRNO   a change that was not made
 #   exit CODE     if it is not 0
+#   or            another whole answer follows, from a folder that lists its entries in another
+#                 order: of two names of one file, the first that is met has the change
 # An entry is `file NAME TEXT MODE`, `dir NAME MODE`, `fifo NAME MODE`, `socket NAME MODE` or
 # `link NAME TEXT`, then its access time and its modification time (one time stands for both
 # after `link`). `same NAME OTHER` is another name of a file, and `owner NAME USER GROUP` is who
@@ -2215,6 +2217,23 @@ call d/sub/b - 996
 call d/sub - 996
 call d/a - 996
 call d - 996
+or
+> changed group of 'd/x' from node to python
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/lo' from node to python
+> group of 'd/a' retained as python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call d/a - 996
+call od/z - 996
+call od - 996
+call out - 996
+call d/a - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
 $ -RHv python d
 given link d/x a/y 60.000000000
 > changed group of 'd/ld' from node to python
@@ -2362,6 +2381,66 @@ call out - 999
 call d/sub/b - 999
 call d - 999
 call d/sub - 999
+or
+> changed group of 'd/x/up' from node to npm
+> changed group of 'd/x/b' from node to npm
+> changed group of 'd/x' from node to npm
+> changed group of 'd/a' from node to npm
+> group of 'd/y' retained as npm
+> changed group of 'd/ld/z' from node to npm
+> changed group of 'd/ld' from node to npm
+> changed group of 'd/lo' from node to npm
+> group of 'd/sub/up' retained as npm
+> group of 'd/sub/b' retained as npm
+> group of 'd/sub' retained as npm
+> changed group of 'd' from node to npm
+call d - 999
+call d/sub/b - 999
+call d/sub - 999
+call d/a - 999
+call od/z - 999
+call od - 999
+call out - 999
+or
+> changed group of 'd/y' from node to npm
+> changed group of 'd/sub/up' from node to npm
+> changed group of 'd/sub/b' from node to npm
+> changed group of 'd/sub' from node to npm
+> group of 'd/x/up' retained as npm
+> group of 'd/x/b' retained as npm
+> group of 'd/x' retained as npm
+> changed group of 'd/ld/z' from node to npm
+> changed group of 'd/ld' from node to npm
+> changed group of 'd/lo' from node to npm
+> group of 'd/a' retained as npm
+> changed group of 'd' from node to npm
+call d/a - 999
+call d - 999
+call d/sub/b - 999
+call d/sub - 999
+call od/z - 999
+call od - 999
+call out - 999
+or
+> changed group of 'd/y' from node to npm
+> changed group of 'd/x/up' from node to npm
+> changed group of 'd/x/b' from node to npm
+> changed group of 'd/x' from node to npm
+> changed group of 'd/ld/z' from node to npm
+> changed group of 'd/ld' from node to npm
+> changed group of 'd/lo' from node to npm
+> group of 'd/a' retained as npm
+> group of 'd/sub/up' retained as npm
+> group of 'd/sub/b' retained as npm
+> group of 'd/sub' retained as npm
+> changed group of 'd' from node to npm
+call d/a - 999
+call d - 999
+call d/sub/b - 999
+call d/sub - 999
+call od/z - 999
+call od - 999
+call out - 999
 $ -RLhv --from=:node npm d
 given link d/sub/up .. 60.000000000
 given owner d/sub/up 1000 996
