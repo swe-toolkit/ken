@@ -14,16 +14,12 @@
 
 #![cfg(target_os = "linux")]
 
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
-/// The starter profile.
-const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
-
-/// Linux's default soft limit, stated so that no row depends on the shell it
-/// starts from (`agent/playbooks/tools/stated-stacks.md`).
-const STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+/// The starter profile, with Linux's default stack stated: a loop that keeps a
+/// frame for each turn does not fit in it (`agent/playbooks/tools/stated-stacks.md`).
+const PROFILE: &str = r#"{"stack":{"bytes":8388608},"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
 const TURNS: usize = 20_000;
 
@@ -197,21 +193,6 @@ impl Built {
     fn native(&self, turns: usize) -> End {
         let mut command = Command::new(&self.executable);
         command.args(vec!["x"; turns]).env_remove("RUST_MIN_STACK");
-        // SAFETY: the forked process alone gets the stated stack, through two
-        // async-signal-safe calls.
-        unsafe {
-            command.pre_exec(|| {
-                let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-                if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                limit.rlim_cur = STACK_BYTES;
-                if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
         end(&mut command)
     }
 

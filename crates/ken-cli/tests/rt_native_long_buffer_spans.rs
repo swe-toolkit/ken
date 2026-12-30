@@ -25,20 +25,16 @@
 mod peak_memory;
 
 use std::fs::File;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The most that a buffer holds.
 const BUFFER: usize = 1_048_576;
 
-/// The starter profile.
-const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
-
-/// Linux's default soft limit. The rows are about the stack, so they state it and do
-/// not depend on the shell they start from (`agent/playbooks/tools/stated-stacks.md`):
-/// a frame for each of 65,536 octets does not fit in it.
-const STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+/// The starter profile, with Linux's default stack stated. The rows are about the
+/// stack (`agent/playbooks/tools/stated-stacks.md`): a frame for each of 65,536 octets
+/// does not fit in it.
+const PROFILE: &str = r#"{"stack":{"bytes":8388608},"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
 /// Holds standard input and a buffer of 1 MiB, and gives both to `filled`. The program
 /// ends with 7 if the body went well.
@@ -366,26 +362,7 @@ impl Built {
     }
 
     fn native(&self) -> Command {
-        let mut command = Command::new(self.path("artifact/ken-starter"));
-        // SAFETY: the forked process alone gets the stated stack, through two
-        // async-signal-safe calls.
-        unsafe {
-            command.pre_exec(|| {
-                let mut limit = libc::rlimit {
-                    rlim_cur: 0,
-                    rlim_max: 0,
-                };
-                if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                limit.rlim_cur = STACK_BYTES;
-                if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        command
+        Command::new(self.path("artifact/ken-starter"))
     }
 
     /// Both lanes read `input` from a file, which is their standard input and their

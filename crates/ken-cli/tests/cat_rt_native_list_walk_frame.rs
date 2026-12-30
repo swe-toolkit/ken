@@ -13,14 +13,16 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "support/stated_stack.rs"]
+mod stated_stack;
+
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
-const PROFILE: &str = "tests/fixtures/rt_native_result_join_phase/profile.json";
-const STACK_BYTES: libc::rlim_t = 8 << 20;
+const STACK_BYTES: usize = 8 << 20;
 
 struct Program {
     directory: tempfile::TempDir,
@@ -36,7 +38,10 @@ impl Program {
         let built = Command::new(env!("CARGO_BIN_EXE_ken"))
             .arg("native-build")
             .args(["program.ken", "artifact"].map(|name| program.path(name)))
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
+            .arg(stated_stack::starter_profile(
+                program.directory.path(),
+                STACK_BYTES,
+            ))
             .env_remove("RUST_MIN_STACK")
             .output()
             .unwrap();
@@ -58,18 +63,15 @@ impl Program {
             .arg(self.path("program.ken"))
             .arg("--");
         let mut native = Command::new(self.path("artifact/ken-starter"));
-        let limits = [(libc::RLIMIT_STACK, STACK_BYTES), (libc::RLIMIT_CORE, 0)];
         // SAFETY: `setrlimit` may be called between fork and exec.
         unsafe {
-            native.pre_exec(move || {
-                for (resource, limit) in limits {
-                    let limit = libc::rlimit {
-                        rlim_cur: limit,
-                        rlim_max: limit,
-                    };
-                    if libc::setrlimit(resource, &limit) != 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
+            native.pre_exec(|| {
+                let none = libc::rlimit {
+                    rlim_cur: 0,
+                    rlim_max: 0,
+                };
+                if libc::setrlimit(libc::RLIMIT_CORE, &none) != 0 {
+                    return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
             });

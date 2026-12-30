@@ -312,6 +312,18 @@ fn native_isa() -> Result<OwnedTargetIsa, CraneliftBackendError> {
     flag_builder
         .set("is_pic", "true")
         .map_err(|err| backend(BackendFailure::Target(err.to_string())))?;
+    // A frame of 512 KiB or more touches its pages in steps of that size, so that
+    // it cannot step over the guard of 1 MiB below a program's stack. A smaller
+    // frame gets no such code.
+    for (flag, value) in [
+        ("enable_probestack", "true"),
+        ("probestack_strategy", "inline"),
+        ("probestack_size_log2", "19"),
+    ] {
+        flag_builder
+            .set(flag, value)
+            .map_err(|err| backend(BackendFailure::Target(err.to_string())))?;
+    }
     let isa_builder = cranelift_native::builder()
         .map_err(|err| backend(BackendFailure::Target(err.to_string())))?;
     isa_builder

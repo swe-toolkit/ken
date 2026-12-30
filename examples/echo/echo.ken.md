@@ -228,7 +228,8 @@ Measured against coreutils 9.7 with `LC_ALL=C`:
 - **Many arguments in the native program.** Built with the resource profile of
   this tool's test, the program wrote 20,158 STRINGs, and 10,485 with `-e`. With
   one more it runs out of memory and exits 1 without a message. From about 22,600
-  STRINGs without `-e` it overflows the usual 8 MiB stack and dies of SIGSEGV.
+  STRINGs without `-e` it overflows the 8 MiB stack that this profile states and
+  dies of SIGSEGV.
 - **Memory of the native program.** The resource profile given to
   `ken native-build` fixes it for the whole run. When it runs out, the
   program exits 1 without a message. The profile in this tool's test has

@@ -209,11 +209,15 @@ fn dispatch() -> i32 {
     }
 }
 
+/// What a profile may state for the stack of a native program: from room for the
+/// start of one to more than a process has addresses for.
+const STACK_BYTES: std::ops::RangeInclusive<u64> = 65_536..=1 << 46;
+
 /// Returns the process exit code rather than taking the exit, so that 4a.1's
 /// envelope is written while this result is still a value. See `main`.
 fn parse_native_resource_profile(
     bytes: &[u8],
-) -> Result<ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3, String> {
+) -> Result<ken_runtime::ProgramResourcesV1, String> {
     use ken_runtime::boundary_resource_profile::{
         BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
         RuntimeResourceLimitsV2,
@@ -221,9 +225,32 @@ fn parse_native_resource_profile(
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let object = value.as_object().ok_or("profile must be a JSON object")?;
     let keys = ["runtime", "call_events", "invocation", "persistent"];
-    if object.len() != keys.len() || keys.iter().any(|key| !object.contains_key(*key)) {
-        return Err("profile must name exactly runtime, call_events, invocation, persistent".into());
+    let named = object.keys().filter(|key| *key != "stack").count();
+    if named != keys.len() || keys.iter().any(|key| !object.contains_key(*key)) {
+        return Err(
+            "profile must name exactly runtime, call_events, invocation, persistent, and may name stack"
+                .into(),
+        );
     }
+    // The one line that may be missing: the starter then maps its usual stack.
+    let stack_bytes = match object.get("stack") {
+        None => ken_runtime::PROGRAM_STACK_BYTES,
+        Some(stack) => {
+            let stack = stack.as_object().ok_or("stack must be an object")?;
+            if stack.len() != 1 || !stack.contains_key("bytes") {
+                return Err("stack must name exactly bytes".into());
+            }
+            stack["bytes"]
+                .as_u64()
+                .filter(|bytes| STACK_BYTES.contains(bytes))
+                .and_then(|bytes| usize::try_from(bytes).ok())
+                .ok_or(format!(
+                    "stack.bytes must be an integer from {} to {}",
+                    STACK_BYTES.start(),
+                    STACK_BYTES.end()
+                ))?
+        }
+    };
     let region = |name: &str| -> Result<BoundaryRegionLimitsV1, String> {
         let fields = object[name]
             .as_object()
@@ -266,12 +293,13 @@ fn parse_native_resource_profile(
         .ok_or("call_events.live_pending_slots must be a nonnegative integer")?;
     let live_pending_slots = usize::try_from(live_pending_slots)
         .map_err(|_| "call_events.live_pending_slots exceeds the host address space")?;
-    Ok(BoundaryResourceProfileV3 {
+    let boundary = BoundaryResourceProfileV3 {
         runtime: RuntimeResourceLimitsV2 { invocation_epochs },
         call_events: InvocationCallLimitsV3 { event_generations, live_pending_slots },
         invocation: region("invocation")?,
         persistent: region("persistent")?,
-    })
+    };
+    Ok(ken_runtime::ProgramResourcesV1 { boundary, stack_bytes })
 }
 
 #[cfg(test)]
@@ -281,7 +309,9 @@ mod capacity_profile_tests {
     #[test]
     fn native_profile_requires_all_eleven_explicit_numbers_and_admits_zero() {
         let valid = br#"{"runtime":{"invocation_epochs":0},"call_events":{"event_generations":0,"live_pending_slots":0},"invocation":{"nodes":1,"words":2,"data_bytes":3,"native_int_limbs":4},"persistent":{"nodes":5,"words":6,"data_bytes":7,"native_int_limbs":8}}"#;
-        let profile = parse_native_resource_profile(valid).expect("zero is explicit, not absent");
+        let resources = parse_native_resource_profile(valid).expect("zero is explicit, not absent");
+        assert_eq!(resources.stack_bytes, ken_runtime::PROGRAM_STACK_BYTES);
+        let profile = resources.boundary;
         assert_eq!(profile.runtime.invocation_epochs, 0);
         assert_eq!(profile.call_events.event_generations, 0);
         assert_eq!(profile.call_events.live_pending_slots, 0);
@@ -293,6 +323,37 @@ mod capacity_profile_tests {
         let missing_calls = br#"{"runtime":{"invocation_epochs":0},"call_events":{"live_pending_slots":0},"invocation":{"nodes":1,"words":2,"data_bytes":3,"native_int_limbs":4},"persistent":{"nodes":5,"words":6,"data_bytes":7,"native_int_limbs":8}}"#;
         assert!(parse_native_resource_profile(missing_calls).unwrap_err().contains("event_generations"));
         assert!(parse_native_resource_profile(extra).unwrap_err().contains("runtime"));
+    }
+
+    /// Durable invariant: the stack is the one line that a profile may leave out,
+    /// and nothing else may stand beside the four that it must have.
+    #[test]
+    fn native_profile_may_state_the_stack_and_nothing_else() {
+        let region = r#"{"nodes":1,"words":2,"data_bytes":3,"native_int_limbs":4}"#;
+        let with = |more: &str| {
+            let profile = format!(
+                r#"{{"runtime":{{"invocation_epochs":0}},"call_events":{{"event_generations":0,"live_pending_slots":0}},"invocation":{region},"persistent":{region}{more}}}"#
+            );
+            parse_native_resource_profile(profile.as_bytes()).map(|resources| resources.stack_bytes)
+        };
+        assert_eq!(with(""), Ok(ken_runtime::PROGRAM_STACK_BYTES));
+        for bytes in [65_536, 8 << 20, 1 << 46] {
+            assert_eq!(with(&format!(r#","stack":{{"bytes":{bytes}}}"#)), Ok(bytes));
+        }
+        for (refused, reason) in [
+            (r#","stack":{"bytes":65535}"#, "from 65536 to"),
+            (r#","stack":{"bytes":70368744177665}"#, "from 65536 to"),
+            (r#","stack":{"bytes":-1}"#, "from 65536 to"),
+            (r#","stack":{"bytes":"65536"}"#, "from 65536 to"),
+            (r#","stack":{}"#, "exactly bytes"),
+            (r#","stack":{"bytes":65536,"guard":4096}"#, "exactly bytes"),
+            (r#","stack":65536"#, "must be an object"),
+            (r#","heap":{"bytes":65536}"#, "may name stack"),
+            (r#","stack":{"bytes":65536},"heap":{}"#, "may name stack"),
+        ] {
+            let error = with(refused).unwrap_err();
+            assert!(error.contains(reason), "{refused}: {error}");
+        }
     }
 }
 

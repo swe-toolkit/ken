@@ -7,13 +7,8 @@
 //! for [`HELPER`] alone, and that fresh process starts the program.
 
 use std::fs::File;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-/// Linux's default soft limit, which every measured program gets
-/// (`agent/playbooks/tools/stated-stacks.md`).
-const STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
 
 /// Names the file that holds the request.
 const REQUEST: &str = "KEN_TEST_PEAK_MEMORY_REQUEST";
@@ -67,24 +62,6 @@ fn helper_that_starts_the_measured_program() {
         .args(lines)
         .stdin(File::open(input).unwrap())
         .stdout(Stdio::null());
-    // SAFETY: the forked process alone gets the stated stack, through two
-    // async-signal-safe calls.
-    unsafe {
-        command.pre_exec(|| {
-            let mut limit = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            limit.rlim_cur = STACK_BYTES;
-            if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
     let id = libc::pid_t::try_from(command.spawn().unwrap().id()).unwrap();
     let mut status = 0;
     // SAFETY: a `rusage` of zeros is valid. The child is this process's own and is

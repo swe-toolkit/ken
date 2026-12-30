@@ -11,6 +11,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[path = "support/stated_stack.rs"]
+mod stated_stack;
 #[path = "support/waiting_service.rs"]
 mod waiting_service;
 
@@ -183,25 +185,7 @@ impl End<'_> {
                 command.arg("run").arg(app()).arg("--");
                 command
             }
-            End::Native(executable) => {
-                let mut command = Command::new(executable);
-                // SAFETY: the forked process alone gets the stated stack, through
-                // two async-signal-safe calls.
-                unsafe {
-                    command.pre_exec(|| {
-                        let mut limit = std::mem::zeroed::<libc::rlimit>();
-                        if libc::getrlimit(libc::RLIMIT_STACK, &mut limit) != 0 {
-                            return Err(io::Error::last_os_error());
-                        }
-                        limit.rlim_cur = NATIVE_STACK_BYTES;
-                        if libc::setrlimit(libc::RLIMIT_STACK, &limit) != 0 {
-                            return Err(io::Error::last_os_error());
-                        }
-                        Ok(())
-                    });
-                }
-                command
-            }
+            End::Native(executable) => Command::new(executable),
         };
         command
             .current_dir(root)
@@ -226,10 +210,7 @@ fn native_build(directory: &Path) -> PathBuf {
         .arg("native-build")
         .arg(app())
         .arg(&artifact)
-        .arg(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/rt_native_result_join_phase/profile.json"),
-        )
+        .arg(stated_stack::starter_profile(directory, NATIVE_STACK_BYTES))
         .env_remove("RUST_MIN_STACK")
         .stdin(Stdio::null())
         .output()
@@ -275,9 +256,8 @@ fn masked(output: &[u8]) -> String {
     text
 }
 
-/// Linux's default soft limit, stated so that no native end depends on the shell
-/// it starts from.
-const NATIVE_STACK_BYTES: libc::rlim_t = 8 * 1024 * 1024;
+/// The stack of a native end, which its profile states: Linux's default limit.
+const NATIVE_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// A responder that has printed its first line.
 struct Listening {
@@ -338,13 +318,28 @@ impl Listening {
         assert_eq!(std::fs::read_to_string(&self.errors).unwrap(), "", "{case}");
     }
 
-    /// The most stack the responder has used so far, in KiB.
+    /// The most stack the responder has used so far, in KiB: what the mapping of
+    /// the stated size holds. A page of it that was used once stays.
     fn peak_stack(&self) -> u64 {
-        let status = format!("/proc/{}/status", self.running.0.id());
-        let status = std::fs::read_to_string(status).unwrap();
-        let line = status.lines().find(|line| line.starts_with("VmStk:"));
-        let words = line.expect("a live process").split_whitespace();
-        words.rev().nth(1).unwrap().parse().unwrap()
+        let maps = format!("/proc/{}/smaps", self.running.0.id());
+        let maps = std::fs::read_to_string(maps).unwrap();
+        let mut held = Vec::new();
+        let mut is_the_stack = false;
+        for line in maps.lines() {
+            let mut words = line.split_whitespace();
+            let (name, value) = (words.next().unwrap(), words.next());
+            let kib = || value.unwrap().parse::<u64>().unwrap();
+            match name {
+                "Size:" => is_the_stack = kib() == NATIVE_STACK_BYTES as u64 / 1024,
+                "Rss:" if is_the_stack => held.push(kib()),
+                "Swap:" if is_the_stack => *held.last_mut().unwrap() += kib(),
+                _ => {}
+            }
+        }
+        let [held] = held[..] else {
+            panic!("one mapping of the stated size: {held:?}")
+        };
+        held
     }
 }
 

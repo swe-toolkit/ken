@@ -33,7 +33,7 @@ fn profile(data: usize) -> String {
     let region =
         format!(r#"{{"nodes":65536,"words":262144,"data_bytes":{data},"native_int_limbs":65536}}"#);
     format!(
-        r#"{{"runtime":{{"invocation_epochs":18446744073709551615}},"call_events":{{"event_generations":18446744073709551615,"live_pending_slots":256}},"invocation":{region},"persistent":{region}}}"#
+        r#"{{"stack":{{"bytes":8388608}},"runtime":{{"invocation_epochs":18446744073709551615}},"call_events":{{"event_generations":18446744073709551615,"live_pending_slots":256}},"invocation":{region},"persistent":{region}}}"#
     )
 }
 

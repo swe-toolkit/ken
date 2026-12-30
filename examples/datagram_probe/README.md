@@ -32,7 +32,7 @@ prints the attempt ordinal of a matched datagram, not the number of sends
 that happened before it arrived. IDs and timing values vary between runs.
 
 The example also builds with `ken native-build`, and the executable takes the
-same arguments. On the usual 8 MiB stack a native responder answers until its
+same arguments. On a stack of 8 MiB a native responder answers until its
 wake budget is used up, for one client or several: 4,096 datagrams in the call
 above. A native client has two limits, and its storage is the first: on the
 profile the tests use it makes about 900 exchanges. With more storage its stack
