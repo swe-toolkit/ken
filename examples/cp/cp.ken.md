@@ -6459,8 +6459,8 @@ proc fill_all
       })
 
 -- An operand is listed by its path from the working directory. To list the open directory from
--- inside would need the right to search it. A wrong list does no harm: the entries are looked
--- for in the open directory.
+-- inside would need the right to search it. The entries are looked for in the open directory, so
+-- a wrong list leads to no other file. But a name that it lacks is not copied.
 fn listed_at (tools : Tools) (from : Spot) : Place AFull =
   match asked_of from.place {
     b"." ↦ MkPlace AFull tools.cap from.whole;
