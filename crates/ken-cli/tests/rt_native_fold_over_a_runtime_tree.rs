@@ -859,7 +859,7 @@ fn assert_refused_with(fold: &str, answer: &str, exits: &[i32], code: &str, text
     let errors = String::from_utf8_lossy(&built.stderr);
     assert_eq!(built.status.code(), Some(1), "{fold}: {built:?}");
     assert!(
-        errors.starts_with(code) && errors.contains(text),
+        errors.lines().any(|line| line.starts_with(code) && line.contains(text)),
         "{fold}: {built:?}"
     );
     assert!(
