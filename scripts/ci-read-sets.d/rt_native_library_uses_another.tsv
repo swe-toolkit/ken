@@ -1,0 +1,7 @@
+crates/ken-cli/tests/rt_native_library_uses_another.rs	spec/40-runtime/49-library-artifact-contract.md	-
+crates/ken-cli/tests/rt_native_library_uses_another.rs	spec/40-runtime/46-checked-core-package.md	-
+crates/ken-cli/tests/rt_native_library_uses_another.rs	conformance/runtime/seed-native-library-uses-another-library.md	-
+crates/ken-cli/tests/support/native_library.rs	catalog/packages/	ken-cli::rt_native_library_uses_another
+crates/ken-cli/tests/rt_native_library_uses_another.rs	catalog/packages/Some/Two.ken	-
+crates/ken-cli/tests/rt_native_library_uses_another.rs	library/	-
+crates/ken-elaborator/src/compiler_driver/library_effects.rs	library/	-

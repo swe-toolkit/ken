@@ -508,7 +508,7 @@ pub(crate) fn emit_library_export_object_with_cranelift(
                 .map(|declaration| (declaration.symbol.as_str(), declaration))
                 .collect(),
             None,
-            RootAdapter::Library(shape),
+            RootAdapter::Library(shape, &program.erased_core.metadata.library_functions),
             &symbols,
             &binder_ih_fields,
             native_join_plan.clone(),

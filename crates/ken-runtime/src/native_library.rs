@@ -57,9 +57,11 @@ pub fn emit_library_export_object(
 }
 
 /// The archive that holds `(native name, object)` for each export, in the order
-/// of the names. An export may stand only once.
+/// of the names. An export may stand only once. `of_libraries` are the native names
+/// that the libraries define with which this one was built.
 pub fn build_library_archive(
     mut objects: Vec<(String, Vec<u8>)>,
+    of_libraries: &BTreeSet<&str>,
 ) -> Result<Vec<u8>, ObjectLinkerPackagingError> {
     objects.sort();
     let archive = write_archive(&objects).map_err(refused)?;
@@ -67,7 +69,7 @@ pub fn build_library_archive(
         .iter()
         .map(|(name, _)| name.as_str())
         .collect::<Vec<_>>();
-    check_library_archive(&archive, &names).map_err(refused)?;
+    check_library_archive(&archive, &names, of_libraries).map_err(refused)?;
     Ok(archive)
 }
 
@@ -135,8 +137,13 @@ fn push_member(archive: &mut Vec<u8>, name: &str, mode: &str, data: &[u8]) -> Re
 }
 
 /// Refuse an archive that section 5 of the contract does not allow. `names` are
-/// the derived names of all exports.
-pub fn check_library_archive(archive: &[u8], names: &[&str]) -> Result<(), String> {
+/// the derived names of all exports. Beside the import set, an object may leave
+/// undefined what another library defines, `of_libraries`.
+pub fn check_library_archive(
+    archive: &[u8],
+    names: &[&str],
+    of_libraries: &BTreeSet<&str>,
+) -> Result<(), String> {
     let expected = names.iter().copied().collect::<BTreeSet<_>>();
     if expected.len() != names.len() {
         return Err("one export is named twice".to_string());
@@ -150,7 +157,7 @@ pub fn check_library_archive(archive: &[u8], names: &[&str]) -> Result<(), Strin
         let member = member.map_err(|error| error.to_string())?;
         let data = member.data(archive).map_err(|error| error.to_string())?;
         members += 1;
-        check_library_object(data, &expected, &mut defined)
+        check_library_object(data, &expected, of_libraries, &mut defined)
             .map_err(|reason| format!("{}: {reason}", String::from_utf8_lossy(member.name())))?;
     }
     if members != names.len() {
@@ -165,6 +172,7 @@ pub fn check_library_archive(archive: &[u8], names: &[&str]) -> Result<(), Strin
 fn check_library_object(
     data: &[u8],
     expected: &BTreeSet<&str>,
+    of_libraries: &BTreeSet<&str>,
     defined: &mut BTreeSet<String>,
 ) -> Result<(), String> {
     let object = object::File::parse(data).map_err(|error| error.to_string())?;
@@ -175,7 +183,9 @@ fn check_library_object(
         }
         if symbol.is_undefined() {
             // The first entry of every ELF symbol table is the null symbol.
-            if !name.is_empty() && LIBRARY_IMPORT_SET.binary_search(&name).is_err() {
+            let is_known =
+                LIBRARY_IMPORT_SET.binary_search(&name).is_ok() || of_libraries.contains(name);
+            if !name.is_empty() && !is_known {
                 return Err(format!(
                     "{name} is not in the import set of {LIBRARY_ABI_PROFILE_ID}"
                 ));

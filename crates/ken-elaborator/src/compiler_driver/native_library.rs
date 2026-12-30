@@ -18,7 +18,9 @@ use sha2::{Digest, Sha256};
 use super::library_effects::{
     described, encode_declarations, library_declarations, DeclarationTable,
 };
-use super::library_modules::{field_names, library_modules, ModuleTable};
+use super::library_modules::{
+    field_names, library_modules, meeting, stated_libraries, LibraryTable, ModuleTable,
+};
 use super::library_types::{
     class_in_exported_type, class_in_type, export_type, is_type, is_type_definition,
     reached_from_types, ExportType,
@@ -27,7 +29,8 @@ use super::*;
 use crate::ast::{Fixity, FixityAssoc};
 use crate::checked_core::CanonicalSink;
 use crate::saved_export::{
-    is_of_prelude, saved_export_digest, write_saved_export, DeclaredNames, SavedExportError,
+    is_of_prelude, is_own, library_of, saved_export_digest, write_saved_export, DeclaredNames,
+    SavedExportError,
 };
 
 pub(super) const COMPANION_KIND: &str = "KenNativeLibraryCompanion";
@@ -79,8 +82,9 @@ pub struct NativeLibraryCompanion {
     pub records: Vec<(StableSymbol, Vec<String>)>,
     /// The declaration table (section 2.2): the effects of each export and of each
     /// declaration that a program can meet in its type, the path of the file module that
-    /// declares it, where one does, and the premises of those that have any. By the octets
-    /// of the symbol, and then by the kind.
+    /// declares it, where one does, and the premises of those that have any; and the
+    /// `companion_hash` of each library with which this one was built. By the octets of
+    /// the symbol, and then by the kind.
     pub declarations: Vec<(StableSymbol, DeclaredFact)>,
     pub native_archive_digest: [u8; 32],
     pub runtime_support_abi_identity: String,
@@ -88,6 +92,12 @@ pub struct NativeLibraryCompanion {
 }
 
 impl NativeLibraryCompanion {
+    /// The libraries with which this one was built, by the path of their module, with the
+    /// `companion_hash` of each.
+    pub fn libraries(&self) -> BTreeMap<String, [u8; 32]> {
+        stated_libraries(&self.declarations)
+    }
+
     fn fields(&self) -> Vec<u8> {
         let mut out = CanonicalSink::new();
         out.str(COMPANION_KIND);
@@ -154,6 +164,12 @@ fn encode_records(records: &[(StableSymbol, Vec<String>)], out: &mut CanonicalSi
         out.seq_len(fields.len());
         fields.iter().for_each(|field| out.str(field));
     }
+}
+
+/// The key of a library in the declaration table, and in the checked package of what is
+/// linked with it.
+pub(super) fn library_key(module: &str) -> StableSymbol {
+    StableSymbol::new(SymbolNamespace::Dependency, vec![module.to_string()])
 }
 
 /// Binds the field table to the native names, since nothing that the kernel checks has
@@ -268,13 +284,6 @@ impl fmt::Display for UnnamedType {
     }
 }
 
-/// Elaborate the source files of a library outside a catalog.
-pub fn elaborate_library_sources(
-    sources: Vec<CompilerSource>,
-) -> Result<ElaboratedNativeProgramV1, NativeProgramBuildError> {
-    elaborate_native_program_sources(sources)
-}
-
 /// Build `lib<package>.a`, `<package>.kenlib` and one `<package>.<export>.kenexport`
 /// for each export in `output_dir`. Each of `exports` is the name of a `pub`
 /// declaration of the source. Nothing is written before everything is built and the
@@ -288,6 +297,16 @@ pub fn build_native_library(
     report: bool,
 ) -> Result<NativeLibraryBuildOutput, NativeProgramBuildError> {
     require_native_package_name(package_name)?;
+    if library
+        .libraries
+        .companion_hashes()
+        .contains_key(package_name)
+    {
+        return Err(NativeProgramBuildError::LibraryExport {
+            name: package_name.to_string(),
+            reason: "a library of this name is among those that it is built with".into(),
+        });
+    }
     let names = DeclaredNames::of(&library.env).map_err(unnamed)?;
     let (mut roots, of_prelude) = library_roots(&library, &names, exports)?;
     let ProgramNames {
@@ -297,7 +316,8 @@ pub fn build_native_library(
         unnamed: unnamed_types,
         missing_introductions,
     } = program_names(&library, &names, &roots).map_err(unnamed)?;
-    let facts = stated_declarations(&library, &names, &roots, &modules)?;
+    let hashes = library.libraries.companion_hashes();
+    let facts = stated_declarations(&library, &names, &roots, &modules, hashes)?;
     let records_digest = records_digest(&records);
     let ElaboratedNativeProgramV1 {
         env,
@@ -306,7 +326,7 @@ pub fn build_native_library(
         examples,
         example_ids,
         selection: _,
-        libraries: _,
+        libraries,
     } = library;
     let resolution_report = report
         .then(|| {
@@ -333,8 +353,8 @@ pub fn build_native_library(
     results.extend(examples);
     let open_obligation_reports = crate::render_open_obligations_of_run(&env, &results);
     let manifest = CompilerManifest::new(package_name, Vec::new());
-    let emit = |native: Option<Vec<u8>>| {
-        emit_package_from_env(
+    let emit = |native: Option<Vec<u8>>, libraries: &ImportedLibraries| {
+        emit_package_with_libraries(
             &manifest,
             &sources,
             &env,
@@ -342,23 +362,25 @@ pub fn build_native_library(
             &obligations,
             &example_ids,
             native,
+            libraries,
         )
         .map_err(NativeProgramBuildError::Driver)
     };
     // The library's identity is the source's meaning alone. The package that is
-    // compiled also names the native primitives, and later the compiler's plans.
-    let provider = emit(None)?;
-    let package = emit(Some(b"KenNativeLibraryV0".to_vec()))?;
-    let (symbols, symbol_table) = stable_symbols_for_env(package_name, &env, true)
+    // compiled also names the native primitives and what other libraries define, and
+    // later the compiler's plans.
+    let provider = emit(None, &ImportedLibraries::default())?;
+    let package = emit(Some(b"KenNativeLibraryV0".to_vec()), &libraries)?;
+    let (mut symbols, mut symbol_table) = stable_symbols_for_env(package_name, &env, true)
         .map_err(NativeProgramBuildError::Driver)?;
-    let constructor_digests =
-        constructor_digests(
-            &provider.header.package_identity,
-            &env,
-            &symbols,
-            &ImportedLibraries::default(),
-        )
-        .map_err(NativeProgramBuildError::Driver)?;
+    let constructor_digests = constructor_digests(
+        &provider.header.package_identity,
+        &env,
+        &symbols,
+        &libraries,
+    )
+    .map_err(NativeProgramBuildError::Driver)?;
+    libraries.name(&mut symbols, &mut symbol_table);
 
     // The order of the companion's entries, for everything that is written.
     roots.sort_by_cached_key(|root| {
@@ -414,10 +436,11 @@ pub fn build_native_library(
                 kind: CompilerTargetKind::Library,
                 body: Some(body),
             },
-            &ImportedLibraries::default(),
+            &libraries,
         )?;
         let mut program = erase_library_export(&manifest, &name, &symbol, &shape, closure)?;
         program.erased_core.metadata.constructor_digests = Some(constructor_digests.clone());
+        program.erased_core.metadata.library_functions = libraries.runtime_functions();
         let native_name = native_name(
             &provider.header.package_identity,
             provider.core_semantic_hash,
@@ -441,8 +464,8 @@ pub fn build_native_library(
             fixity,
         });
     }
-    let archive =
-        ken_runtime::build_library_archive(objects).map_err(NativeProgramBuildError::Packaging)?;
+    let archive = ken_runtime::build_library_archive(objects, &libraries.native_names())
+        .map_err(NativeProgramBuildError::Packaging)?;
     let companion = NativeLibraryCompanion {
         package_identity: provider.header.package_identity.clone(),
         core_semantic_hash: provider.core_semantic_hash,
@@ -555,9 +578,10 @@ fn program_names(
     roots: &[LibraryRoot],
 ) -> Result<ProgramNames, SavedExportError> {
     let env = &library.env;
-    let mut reached = reached_from_types(env, names, roots.iter().map(|root| root.id))?;
+    let exports = roots.iter().map(|root| root.id).collect::<Vec<_>>();
+    let modules = library_modules(env, &meeting(env, names, &exports)?);
+    let mut reached = reached_from_types(env, names, exports)?;
     reached.retain(|symbol, _| !is_of_prelude(symbol));
-    let modules = library_modules(env, &reached);
     let is_class = |id: GlobalId| env.class_env.class_by_id(id).is_some();
     let ids = reached.values().copied().collect::<BTreeSet<_>>();
     let (mut types, mut unnamed) = (BTreeMap::new(), BTreeMap::new());
@@ -594,7 +618,7 @@ fn program_names(
     }
     missing_introductions.sort();
     let mut records = Vec::new();
-    for (symbol, id) in reached {
+    for (symbol, id) in reached.into_iter().filter(|(symbol, _)| is_own(symbol)) {
         if let Some(fields) = field_names(env, id) {
             records.push((symbol, fields));
         }
@@ -614,11 +638,12 @@ fn stated_declarations(
     names: &DeclaredNames,
     roots: &[LibraryRoot],
     modules: &ModuleTable,
+    libraries: &LibraryTable,
 ) -> Result<DeclarationTable, NativeProgramBuildError> {
     let env = &library.env;
     let exports = roots.iter().map(|root| root.id).collect::<Vec<_>>();
     let described = described(env, names, &exports).map_err(unnamed)?;
-    let table = library_declarations(env, names, &exports, &described, modules);
+    let table = library_declarations(env, names, &exports, &described, modules, libraries);
     table.map_err(|(symbol, reason)| NativeProgramBuildError::LibraryExport {
         name: symbol.components.last().cloned().unwrap_or_default(),
         reason,
@@ -693,10 +718,14 @@ fn library_roots(
                     continue;
                 }
                 let module = id.and_then(|id| env.module_state.declaring_module(id));
-                let reason = match module {
-                    Some(module) => format!(
-                        "the module {module} declares it, from which a program can import it"
-                    ),
+                let owner = match (module, symbol.and_then(library_of)) {
+                    (Some(module), _) => Some(format!("the module {module}")),
+                    (None, library) => library.map(|library| format!("the library {library}")),
+                };
+                let reason = match owner {
+                    Some(owner) => {
+                        format!("{owner} declares it, from which a program can import it")
+                    }
                     None => "the source does not declare it".to_string(),
                 };
                 return Err(refuse(name, reason));

@@ -52,7 +52,9 @@ fn section(
 }
 
 fn refusal(objects: Vec<(String, Vec<u8>)>) -> String {
-    build_library_archive(objects).unwrap_err().to_string()
+    build_library_archive(objects, &BTreeSet::new())
+        .unwrap_err()
+        .to_string()
 }
 
 /// Promise class: durable invariant. MEASURED: an archive of objects in any order,
@@ -68,10 +70,13 @@ fn an_archive_reads_back_with_its_exports() {
         (name, object)
     };
     let objects = || vec![odd(object("b", |_| {})), object("a", |_| {})];
-    let archive = build_library_archive(objects()).unwrap();
+    let archive = build_library_archive(objects(), &BTreeSet::new()).unwrap();
     let mut reversed = objects();
     reversed.reverse();
-    assert_eq!(archive, build_library_archive(reversed).unwrap());
+    assert_eq!(
+        archive,
+        build_library_archive(reversed, &BTreeSet::new()).unwrap()
+    );
     let read = ArchiveFile::parse(&archive[..]).unwrap();
     let symbols = read
         .symbols()
@@ -97,7 +102,7 @@ fn an_archive_reads_back_with_its_exports() {
 /// contract is never returned.
 #[test]
 fn every_object_that_the_contract_does_not_allow_is_refused() {
-    assert!(build_library_archive(vec![object("a", |_| {})]).is_ok());
+    assert!(build_library_archive(vec![object("a", |_| {})], &BTreeSet::new()).is_ok());
     let undefined = |name: &'static str| {
         move |object: &mut Object<'_>| {
             object.add_symbol(symbol(name, SymbolSection::Undefined, SymbolScope::Unknown));
@@ -156,6 +161,32 @@ fn every_object_that_the_contract_does_not_allow_is_refused() {
     let again = check_library_archive(
         &write_archive(&[("a".into(), local.clone()), ("b".into(), local)]).unwrap(),
         &["a", "b"],
+        &BTreeSet::new(),
     );
     assert!(again.unwrap_err().contains("a is defined twice"));
+}
+
+/// Promise class: durable invariant. MEASURED: an object leaves the name of a library's
+/// function undefined; the archive is accepted if that name is given as one of a library
+/// and refused if another one is. CLAIMED: an archive names nothing of a library with
+/// which it was not built. GAP: that the given names are those of the listed libraries,
+/// which `rt_native_library_uses_another` shows.
+#[test]
+fn a_name_may_be_left_to_a_library_that_is_given() {
+    let calls = || {
+        vec![object("a", |object: &mut Object<'_>| {
+            let other = symbol("other", SymbolSection::Undefined, SymbolScope::Unknown);
+            object.add_symbol(other);
+        })]
+    };
+    let archive = build_library_archive(calls(), &BTreeSet::from(["other"])).unwrap();
+    let given = |names: &[&'static str]| names.iter().copied().collect::<BTreeSet<_>>();
+    assert!(check_library_archive(&archive, &["a"], &given(&["more", "other"])).is_ok());
+    for names in [given(&[]), given(&["more"])] {
+        let refused = check_library_archive(&archive, &["a"], &names).unwrap_err();
+        assert!(
+            refused.contains("other is not in the import set"),
+            "{refused}"
+        );
+    }
 }
