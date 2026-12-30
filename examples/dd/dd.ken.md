@@ -70,7 +70,7 @@ All operands are read before any file is touched. An operand that is refused
 leaves every file as it was and makes none.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

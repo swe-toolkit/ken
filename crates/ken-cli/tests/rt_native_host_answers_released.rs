@@ -14,6 +14,9 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "support/peak_memory.rs"]
+mod peak_memory;
+
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::Command;
@@ -552,34 +555,10 @@ impl Built {
             .unwrap()
             .set_len(octets as u64)
             .unwrap();
-        let child = Command::new(self.path("artifact/ken-starter"))
-            .args(vec!["x"; arguments])
-            .stdin(File::open(&input).unwrap())
-            .spawn()
-            .unwrap();
-        let id = libc::pid_t::try_from(child.id()).unwrap();
-        let mut status = 0;
-        // SAFETY: a `rusage` of zeros is valid. The child is this process's own and
-        // is waited for only here, and both pointers are valid for the call.
-        let (waited, usage) = unsafe {
-            let mut usage: libc::rusage = std::mem::zeroed();
-            (libc::wait4(id, &mut status, 0, &mut usage), usage)
-        };
-        assert_eq!(waited, id, "wait4: {}", std::io::Error::last_os_error());
-        assert!(libc::WIFEXITED(status), "{octets} octets: status {status}");
-        assert_eq!(libc::WEXITSTATUS(status), 7, "{octets} octets");
-        // The kernel starts a child's peak at that of the memory of the process that
-        // made it, so the number is the program's own only if this process has needed
-        // less. `getrusage` would not do here: it also counts what cargo needed.
-        let own = std::fs::read_to_string("/proc/self/status").unwrap();
-        let own = own.lines().find_map(|line| line.strip_prefix("VmHWM:"));
-        let own = own.and_then(|own| own.trim().strip_suffix(" kB")?.parse().ok());
-        let own: i64 = own.expect("the peak of this process");
-        assert!(
-            own < usage.ru_maxrss,
-            "this process itself used {own} KiB: run the row alone or with --test-threads=1"
-        );
-        usize::try_from(usage.ru_maxrss).unwrap() * 1024
+        let program = self.path("artifact/ken-starter");
+        let arguments = vec!["x"; arguments];
+        let peak = peak_memory::most_memory(&program, self.directory.path(), &arguments, &input);
+        usize::try_from(peak).unwrap() * 1024
     }
 }
 

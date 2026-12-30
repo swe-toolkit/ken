@@ -37,7 +37,7 @@ A program that starts others declares `Process` and all of the file system
 what Ken controls.
 
 ```ken
-program capabilities FS AFull, Process
+program capabilities FS AFull, Process, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -153,10 +153,10 @@ fn job_of (read : Result Ending Asked) : Result Ending Job =
 
 ## The niceness
 
-The system can refuse the change. A lower niceness takes a privilege, so for an
-ordinary user a negative N is refused. Then the tool says so, and COMMAND runs with
-the old niceness. After any other failure it does not run, and neither does it if
-the message cannot be written.
+The system can refuse the change. A lower niceness takes a privilege, which root
+has. For an ordinary user a negative N is refused. Then the tool says so, and COMMAND
+runs with the old niceness. After any other failure it does not run, and neither does
+it if the message cannot be written.
 
 ```ken
 proc run_with

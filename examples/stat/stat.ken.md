@@ -38,12 +38,12 @@ messages.
 ## The entry point
 
 The program declares `program capabilities FS APartial`, and the capability
-is scoped to the working directory. `file_metadata` needs no permission to
-read the file itself, reports a final symbolic link as the link, and does not
-wait for a FIFO's writer.
+is scoped to the working directory. `RootExecution Allow` lets root run it.
+`file_metadata` needs no permission to read the file itself, reports a final
+symbolic link as the link, and does not wait for a FIFO's writer.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

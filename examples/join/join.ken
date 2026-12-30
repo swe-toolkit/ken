@@ -1,4 +1,4 @@
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.MergeJoin (merge_join)
 

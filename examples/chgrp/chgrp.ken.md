@@ -13,9 +13,7 @@ GROUP is a name or a number. A name counts before a number, and `+100` is always
 the number. An empty GROUP leaves the group as it is.
 
 **Who may do it.** Linux lets the owner of a file give it to a group that the
-owner is in, and `root` and a process with the right `CAP_CHOWN` to any group.
-[Ken does not run this tool as root](#divergences-from-gnu), so here any other
-group takes a user who is not root and has this right.
+owner is in, and root and a process with the right `CAP_CHOWN` to any group.
 
 | Option | Effect |
 |---|---|
@@ -62,10 +60,10 @@ goes through a tree, the contents of a folder before the folder. This page says
 that the first operand is a group, and has the help.
 
 `FollowWithinScope` lets the host follow a link that stays in the working
-folder.
+folder, and `RootExecution Allow` lets root run the tool.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Filesystem.OwnerChange (GroupWord, MkTool, change_owners)
 
@@ -128,8 +126,10 @@ place of a folder while `-R` works in it, the names below lead through the link,
 and other files of the working folder get the new group. The host never leaves
 the working folder. It takes the right to write to a folder of the tree. So a
 tree that others may write to is not safe to change with `-R` while they work in
-it. An entry that becomes a link itself is changed as a link, unless links are
-followed.
+it. That holds for root above all, who may change every file: if `ann` can write
+to a folder in `home`, then `ann` can lead a `chgrp -R` of root to any other file
+below the working folder, and no message tells. An entry that becomes a link itself
+is changed as a link, unless links are followed.
 
 GNU holds each folder open and goes on from there, which leaves less room for
 this.
@@ -144,12 +144,11 @@ says otherwise.
   denied`. So `/` itself is no operand, and `--preserve-root` matters only if
   `/` is the working folder. Then `.` is refused as by GNU. No test names an
   absolute path, so that part has no row.
-- **Root cannot run it.** Ken ends a program whose effective user is 0 before it
-  starts, with exit 1 and without a change, unless the program declares
-  `RootExecution Allow`. This one does not, and then only `ken` prints a
-  message. A file can still go to a group that its owner is in, and to any other
-  one only if the process has the right `CAP_CHOWN` without being root. The rule
-  is that of every Ken program, so it has no row here.
+- **A tree in which somebody else can write.** With `-R` the tool [can be led to
+  other files](#what-another-process-can-change) of the working folder, without a
+  message. GNU goes on from open folders and is not led away. So do not use `-R` as
+  root on such a tree, above all not with `/` as the working folder. There is no
+  row, since it takes another process at the right moment.
 - **`-v` and a link that leads nowhere.** GNU prints a number from memory that
   nothing was written to: `failed to change group of 'n' from 3921206832 to
   staff`. The tool leaves out `from` and the number.

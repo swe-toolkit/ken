@@ -52,8 +52,9 @@ and they bind tighter than any operator:
 ## The entry point
 
 The program declares `program capabilities FS APartial`, as the other coreutils
-examples do, and never uses the filesystem. `main` prints the outcome of
-`evaluate` and exits with `exit_code`, which are both pure.
+examples do, and never uses the filesystem. `RootExecution Allow` lets root run
+it. `main` prints the outcome of `evaluate` and exits with `exit_code`, which
+are both pure.
 
 The patterns are read and matched by `Data.Text.BasicRegex`, whose match is
 proved to be the longest one at the start of the text. The numbers are read by
@@ -61,7 +62,7 @@ proved to be the longest one at the start of the text. The numbers are read by
 numbers of its own.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

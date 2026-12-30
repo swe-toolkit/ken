@@ -38,12 +38,13 @@ removes LF before decoding and writes the result.
 
 The program declares `program capabilities FS APartial FollowWithinScope`: it
 opens one file for reading under the working directory and cannot write files.
-It follows a symbolic link that stays there. It uses the interpreter and makes
-no native parity claim. `main` reads the arguments, and anything it cannot
-accept ends with the usage line and exit 2.
+It follows a symbolic link that stays there. `RootExecution Allow` lets root
+run it. It uses the interpreter and makes no native parity claim. `main` reads
+the arguments, and anything it cannot accept ends with the usage line and exit
+2.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

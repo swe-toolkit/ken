@@ -26,15 +26,16 @@ and lists where it differs from GNU.
 ## The entry point
 
 The program declares `program capabilities FS APartial`, as the other
-coreutils examples do, and never uses the filesystem. It uses the
-interpreter and makes no native parity claim.
+coreutils examples do, and never uses the filesystem. `RootExecution
+Allow` lets root run it. It uses the interpreter and makes no native
+parity claim.
 
 `main` reads all the options first, so a refused option ends the run before
 any number is scaled. Then it scales the operands, or standard input when
 there are none.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

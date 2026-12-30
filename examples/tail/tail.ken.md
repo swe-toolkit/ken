@@ -57,7 +57,8 @@ follows it.
 
 The program declares `program capabilities FS APartial FollowWithinScope`: it
 can read files under the working directory and cannot write them, and it follows
-a symbolic link that stays under that directory.
+a symbolic link that stays under that directory. `RootExecution Allow` lets root
+run it.
 
 If `POSIXLY_CORRECT` is in the environment, even empty, the first operand ends the
 options. `_POSIX2_VERSION` says which [old forms](#the-old-form) the first
@@ -65,7 +66,7 @@ argument may have. If it is a number from 200112 to 200808, `+N` is a file name.
 Only if it is below 200112 are a lone `-` and `-c` old forms.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

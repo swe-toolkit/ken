@@ -38,7 +38,7 @@ as it stays below the working directory. So `rmdir l/b` removes `a/b` if `l` lea
 to `a`, as in GNU.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

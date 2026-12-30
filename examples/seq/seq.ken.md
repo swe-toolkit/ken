@@ -31,13 +31,13 @@ three values.
 ## The entry point
 
 The program declares `program capabilities FS APartial`, as the other
-coreutils examples do, and never uses the filesystem. It uses the
-interpreter and makes no native parity claim. `main` reads the options and
-the operands, and anything it cannot accept ends with the usage line and
-exit 2.
+coreutils examples do, and never uses the filesystem. `RootExecution
+Allow` lets root run it. It uses the interpreter and makes no native
+parity claim. `main` reads the options and the operands, and anything it
+cannot accept ends with the usage line and exit 2.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

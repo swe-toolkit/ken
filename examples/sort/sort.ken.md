@@ -77,10 +77,11 @@ sort, and lines that compare equal keep their order.
 
 The program declares `program capabilities FS AFull FollowWithinScope`. It reads
 files and creates or replaces the one of `-o`, all under the working directory,
-also through a symbolic link that stays there.
+also through a symbolic link that stays there. `RootExecution Allow` lets root
+run it.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.Comparators
   (Total, Transitive, all_equivalent, by_key, then_by, turned)

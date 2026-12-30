@@ -51,7 +51,7 @@ for a free name and prints it.
 stays in the working directory. `Entropy` gives the random octets.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

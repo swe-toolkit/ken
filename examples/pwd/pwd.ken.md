@@ -29,14 +29,15 @@ An ARG is ignored, with a warning.
 ## The entry point
 
 The program declares `program capabilities FS APartial`, as the other
-coreutils examples do, and never uses the filesystem. The path of the working
-directory comes with the arguments and the environment.
+coreutils examples do, and never uses the filesystem. `RootExecution Allow`
+lets root run it. The path of the working directory comes with the arguments
+and the environment.
 
 If `POSIXLY_CORRECT` is in the environment, even empty, `-L` is what happens
 without an option.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

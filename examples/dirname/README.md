@@ -45,7 +45,8 @@ empty argument are operands.
 
 The entrypoint declares `program capabilities FS APartial`, as the other
 examples do, but `main` visits only `Console` and never uses the capability.
-The tool runs on the interpreter and makes no native parity claim.
+`RootExecution Allow` lets root run it. The tool runs on the interpreter and
+makes no native parity claim.
 
 **Divergences from GNU `dirname`.**
 

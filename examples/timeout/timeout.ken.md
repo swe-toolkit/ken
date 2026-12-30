@@ -36,18 +36,19 @@ the limit passed. A COMMAND ended by KILL after the limit exits 137.
 Running a child needs `program capabilities Process`, and the Process
 grant needs the full filesystem grant beside it
 (`spec/30-surface/38-ffi-io.md` section 1.11.2). The child runs outside
-Ken's capability confinement; the declaration acknowledges that. The
-readiness set that watches the child visits `FS`, and the deadline reads
-the monotonic clock, which visits `Clock`. The tool's test runs it in
-the interpreter only; the [authoring findings](#authoring-findings) say
-what was seen of the native program.
+Ken's capability confinement; the declaration acknowledges that.
+`RootExecution Allow` lets root run it. The readiness set that watches the
+child visits `FS`, and the deadline reads the monotonic clock, which
+visits `Clock`. The tool's test runs it in the interpreter only; the
+[authoring findings](#authoring-findings) say what was seen of the native
+program.
 
 `main` reads the options, then the two operands it needs, then checks that
 the signal is one the tool can send. Any refusal ends the run with exit
 125 before COMMAND is started.
 
 ```ken
-program capabilities FS AFull, Process
+program capabilities FS AFull, Process, RootExecution Allow
 
 import Capability.Console.Text (write)
 

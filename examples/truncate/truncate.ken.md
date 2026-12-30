@@ -45,7 +45,7 @@ ones.
 directory, since GNU changes what a link leads to.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

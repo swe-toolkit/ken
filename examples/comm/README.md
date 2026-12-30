@@ -43,11 +43,11 @@ reads is one record. `FILE1` is read before `FILE2`.
 The entrypoint declares `program capabilities FS APartial FollowWithinScope`, so
 it can read with the supplied capability but cannot write files, and it follows
 a symbolic link that stays under the working directory. A link that leaves it is
-refused. It uses the interpreter and makes no native parity claim. Standard
-input as an operand, `--check-order`, `--nocheck-order`, `--output-delimiter`,
-`-z`, `--total` and locale collation are not supported. A lone `-` is read as a
-file of that name. Unsorted input is not diagnosed; the output is whatever the
-merge walk gives.
+refused. `RootExecution Allow` lets root run it. It uses the interpreter and
+makes no native parity claim. Standard input as an operand, `--check-order`,
+`--nocheck-order`, `--output-delimiter`, `-z`, `--total` and locale collation
+are not supported. A lone `-` is read as a file of that name. Unsorted input is
+not diagnosed; the output is whatever the merge walk gives.
 
 **Memory and time grow with the files (GAP).** On a pair of 64 KiB files of 1927
 records each, run locally with the debug build of `ken` on a shared machine,

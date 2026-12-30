@@ -5,8 +5,10 @@
 #   == NAME       the rows of a group follow
 #   $ ARGUMENTS   a command. "" is an empty argument, \s a space and \n a new line.
 #   umask MASK    another mask
+#   stdin TEXT    what is on standard input, not nothing
 #   given LINE    one more entry, or another mode or owner for one, or a line of `OWNERS_STATED`
 #   > LINE        on standard output, and ! LINE on standard error. Neither has an order.
+#                 At its end \s is a space, and \c says that the line does not end.
 #   made LINE     a new entry, and now LINE for one that has changed
 #   call NAME USER GROUP            a change of the owner. `-` leaves a number as it is.
 #   refused NAME USER GROUP ERRNO   a change that was not made
@@ -686,3 +688,159 @@ $ -p other c
 given broken
 made file c x 644 60.000000000 60.000000000
 call c 1000 996
+== as root
+$ f c
+given as root
+made file c x 644 now now
+$ -p s c
+given owner s 1001 996
+given as root
+made file c x 6755 60.000000000 60.000000000
+call c 1001 996
+$ -a other hard od
+given as root
+made file od/hard x 644 60.000000000 60.000000000
+made same od/other od/hard
+call od/hard 1000 996
+$ -a d e
+given owner d/a 1001 996
+given owner d/sub 1002 999
+given as root
+made dir e 755 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od 60.000000000 60.000000000
+made link e/lo ../out 60.000000000 60.000000000
+made dir e/sub 755 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+call e/sub/b 1000 1000
+call e/sub 1002 999
+call e/a 1001 996
+call e/lo 1000 1000
+call e/ld 1000 1000
+call e 1000 1000
+$ -p s c
+given owner s 1001 996
+given fails 1
+made file c x 755 60.000000000 60.000000000
+refused c 1001 996 1
+refused c - 996 1
+$ -p s c
+given owner s 1001 996
+given as root
+given fails 1
+! cp: failed to preserve ownership for 'c': Operation not permitted
+made file c x 700 60.000000000 60.000000000
+refused c 1001 996 1
+exit 1
+$ -p s c
+given owner s 1001 996
+given as root
+given fails 22
+! cp: failed to preserve ownership for 'c': Invalid argument
+made file c x 700 60.000000000 60.000000000
+refused c 1001 996 22
+exit 1
+$ -p other f
+given as root
+given fails 1
+! cp: failed to preserve ownership for 'f': Operation not permitted
+now file f x 600 60.000000000 60.000000000
+refused f 1000 996 1
+exit 1
+$ -p --no-preserve=mode other c
+given as root
+given fails 1
+! cp: failed to preserve ownership for 'c': Operation not permitted
+made file c x 600 60.000000000 60.000000000
+refused c 1000 996 1
+exit 1
+$ -a l c
+given as root
+given fails 1
+! cp: failed to preserve ownership for c: Operation not permitted
+made link c f now now
+refused c 1000 1000 1
+exit 1
+$ -a other hard od
+given as root
+given fails 1
+! cp: failed to preserve ownership for 'od/other': Operation not permitted
+! cp: failed to preserve ownership for 'od/hard': Operation not permitted
+made file od/hard x 600 now 60.000000000
+made file od/other x 600 60.000000000 60.000000000
+refused od/other 1000 996 1
+refused od/hard 1000 996 1
+exit 1
+$ -a d e
+given as root
+given fails 1
+! cp: failed to preserve ownership for 'e/sub/b': Operation not permitted
+! cp: failed to preserve ownership for 'e/sub': Operation not permitted
+! cp: failed to preserve ownership for 'e/a': Operation not permitted
+! cp: failed to preserve ownership for e/lo: Operation not permitted
+! cp: failed to preserve ownership for e/ld: Operation not permitted
+! cp: failed to preserve ownership for 'e': Operation not permitted
+made dir e 700 60.000000000 60.000000000
+made file e/a x 600 60.000000000 60.000000000
+made link e/ld ../od now now
+made link e/lo ../out now now
+made dir e/sub 700 60.000000000 60.000000000
+made file e/sub/b x 600 60.000000000 60.000000000
+refused e/sub/b 1000 1000 1
+refused e/sub 1000 1000 1
+refused e/a 1000 1000 1
+refused e/lo 1000 1000 1
+refused e/ld 1000 1000 1
+refused e 1000 1000 1
+exit 1
+$ -rpT d/sub od
+given owner od 1001 996
+given as root
+given fails 1
+! cp: failed to preserve ownership for 'od/b': Operation not permitted
+! cp: failed to preserve ownership for 'od': Operation not permitted
+now dir od 700 60.000000000 60.000000000
+made file od/b x 600 60.000000000 60.000000000
+refused od/b 1000 1000 1
+refused od 1000 1000 1
+exit 1
+$ -p --parents d/sub/b od
+given as root
+given fails 1
+! cp: failed to preserve ownership for 'od/d/sub/b': Operation not permitted
+! cp: failed to preserve ownership for 'od/d/sub': Operation not permitted
+made dir od/d 700 now now
+made dir od/d/sub 700 60.000000000 60.000000000
+made file od/d/sub/b x 600 60.000000000 60.000000000
+refused od/d/sub/b 1000 1000 1
+refused od/d/sub 1000 1000 1
+exit 1
+$ -i f g
+given mode g 444
+stdin n\n
+! cp: unwritable 'g' (mode 0444, r--r--r--); try anyway?\s\c
+exit 1
+$ -i f g
+given mode g 444
+stdin n\n
+given as root
+! cp: overwrite 'g'?\s\c
+exit 1
+$ -if f g
+given mode g 0
+stdin y\n
+given as root
+! cp: overwrite 'g'?\s\c
+made file g x 644 now now
+$ -iT f od
+given mode od 555
+stdin y\n
+given as root
+! cp: overwrite 'od'? cp: cannot overwrite directory 'od' with non-directory 'f'
+exit 1
+$ -i f p
+given fifo p 444 60.000000000 60.000000000
+stdin n\n
+given as root
+! cp: overwrite 'p'?\s\c
+exit 1

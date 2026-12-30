@@ -36,12 +36,12 @@ and the order of the lines come from `Data.Filesystem.ApparentUsage`
 ## The entry point
 
 The program declares `program capabilities FS APartial`. The filesystem
-capability is scoped to the working directory. `du` first walks every
-operand into one forest and then prints the forest's lines, so nothing is
-printed before the walk ends.
+capability is scoped to the working directory. `RootExecution Allow` lets
+root run it. `du` first walks every operand into one forest and then
+prints the forest's lines, so nothing is printed before the walk ends.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

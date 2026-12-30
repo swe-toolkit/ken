@@ -43,12 +43,13 @@ No option for a column means `-lwc`.
 
 The program declares `program capabilities FS APartial FollowWithinScope`: it
 can read files under the working directory and cannot write them, and it follows
-a symbolic link that stays under that directory. The environment matters for one
-name only, `POSIXLY_CORRECT`. If it is there, even empty, the first operand ends
-the options and the byte 0xA0 does not separate words.
+a symbolic link that stays under that directory. `RootExecution Allow` lets root
+run it. The environment matters for one name only, `POSIXLY_CORRECT`. If it is
+there, even empty, the first operand ends the options and the byte 0xA0 does not
+separate words.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

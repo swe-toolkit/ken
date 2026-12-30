@@ -26,11 +26,11 @@ interpreter and as a native program.
 ## The entry point
 
 The program declares `program capabilities FS APartial`, as the other coreutils
-examples do, and never uses the filesystem. All that it will write is known before
-the first write.
+examples do, and never uses the filesystem. `RootExecution Allow` lets root run
+it. All that it will write is known before the first write.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

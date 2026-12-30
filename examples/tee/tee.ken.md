@@ -26,13 +26,14 @@ ken run examples/tee/tee.ken.md -- [-a] [-p] [FILE]...
 
 The program declares `program capabilities FS AFull FollowWithinScope`, because
 it creates and writes files under the working directory, also through a symbolic
-link that stays there. It uses the interpreter and makes no native parity claim.
+link that stays there. `RootExecution Allow` lets root run it. It uses the
+interpreter and makes no native parity claim.
 
 `main` reads all the options before it opens a file. Then every FILE is
 opened, in order, before the first read.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

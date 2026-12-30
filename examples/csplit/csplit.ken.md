@@ -49,16 +49,16 @@ ken run examples/csplit/csplit.ken.md -- [OPTION]... FILE PATTERN...
 
 The program writes and removes files under the working directory, so it declares
 `program capabilities FS AFull FollowWithinScope`. It reads and writes through a
-symbolic link that stays there. It reads the options, opens FILE, reads the
-patterns, and only then makes the first piece. So a missing file is reported
-before a bad pattern, as in GNU.
+symbolic link that stays there. `RootExecution Allow` lets root run it. It reads
+the options, opens FILE, reads the patterns, and only then makes the first piece.
+So a missing file is reported before a bad pattern, as in GNU.
 
 The expressions are read and searched by `Data.Text.BasicRegex`, whose search is
 proved to find a match exactly when there is one. This file has no matching code
 of its own.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

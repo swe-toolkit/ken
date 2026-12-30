@@ -36,7 +36,7 @@ The operands are removed in order, and one that fails does not stop the later
 ones. A refused option ends the run before anything is removed.
 
 ```ken
-program capabilities FS AFull
+program capabilities FS AFull, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -1118,7 +1118,7 @@ refusal is reported under `-f` too.
   both exit 1 and remove nothing.
 - **No question.** At a terminal GNU asks before it removes a write-protected
   file. The tool never asks. It removes the file, as GNU does when standard
-  input is not a terminal.
+  input is not a terminal, and for root.
 - **Other options.** `-i`, `-I` and every long option, `--help` included, are
   refused in the words GNU has for an option that it does not know.
 - **A pipe whose reader has gone.** `ken` ignores SIGPIPE. So the tool removes

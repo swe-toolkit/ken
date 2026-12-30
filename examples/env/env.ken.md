@@ -35,12 +35,13 @@ environment's `PATH`.
 Running a child needs `program capabilities Process`, and the Process
 grant needs the full filesystem grant beside it
 (`spec/30-surface/38-ffi-io.md` section 1.11.2). The child runs outside
-Ken's capability confinement; the declaration acknowledges that. `main`
-reads the options, builds the environment from the operands that follow
-them, and then prints or runs.
+Ken's capability confinement; the declaration acknowledges that.
+`RootExecution Allow` lets root run it. `main` reads the options, builds
+the environment from the operands that follow them, and then prints or
+runs.
 
 ```ken
-program capabilities FS AFull, Process
+program capabilities FS AFull, Process, RootExecution Allow
 
 import Capability.Console.Text (write)
 

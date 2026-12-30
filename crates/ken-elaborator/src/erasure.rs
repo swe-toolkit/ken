@@ -1122,10 +1122,10 @@ fn enclosing_computational_ih_references(
             path.truncate(path.len() - 2);
         };
         match term {
-            T::Variable { de_bruijn_index, .. } => {
+            T::Variable { de_bruijn_index, .. } | T::ChildResult { de_bruijn_index, .. } => {
                 if let Some(slot) = de_bruijn_index
                     .checked_sub(inner)
-                    .and_then(|index| remap.computational_ih_slot(index))
+                    .and_then(|index| remap.computational_ih_slot(index, child_of_result(term)))
                 {
                     out.push((path.clone(), slot));
                 }
@@ -1554,6 +1554,7 @@ impl ThunkEscapeWalk<'_> {
         }
         match term {
             T::Variable { .. }
+            | T::ChildResult { .. }
             | T::IntegerLiteral { .. }
             | T::DirectDeclarationCall { .. }
             | T::RecursiveDeclarationCall(_)
@@ -1818,7 +1819,7 @@ impl KeptHostFormalWalk<'_> {
         let kept = HostFormalPlace { kept: true, binders: 0 };
         let here = HostFormalPlace { kept: place.kept, binders: 0 };
         match term {
-            T::Variable { .. } | T::Application { .. } => self.application(term, depth, place, path),
+            T::Variable { .. } | T::ChildResult { .. } | T::Application { .. } => self.application(term, depth, place, path),
             T::IntegerLiteral { .. }
             | T::DirectDeclarationCall { .. }
             | T::RecursiveDeclarationCall(_)
@@ -1915,7 +1916,7 @@ impl KeptHostFormalWalk<'_> {
                     ),
                 ));
             }
-        } else if !matches!(head, CheckedCoreBodyTerm::Variable { .. }) {
+        } else if !matches!(head, CheckedCoreBodyTerm::Variable { .. } | CheckedCoreBodyTerm::ChildResult { .. }) {
             let here = HostFormalPlace { kept: place.kept, binders: 0 };
             self.child(head, depth, here, path, [9, u64::MAX])?;
         }
@@ -1996,7 +1997,7 @@ fn try_walk_checked_body<E>(
                 }
             }
         }
-        T::Variable { .. } | T::IntegerLiteral { .. } | T::DirectDeclarationCall { .. }
+        T::Variable { .. } | T::ChildResult { .. } | T::IntegerLiteral { .. } | T::DirectDeclarationCall { .. }
         | T::RecursiveDeclarationCall(_) | T::ImportedDeclarationCall(_) | T::PrimitiveLiteral(_)
         | T::ConstructorReference(_) | T::ErasedConstructorArgument { .. }
         | T::CarriedTypeArgument { .. } | T::ErasedOmegaSubterm | T::Unreachable => {}
@@ -2171,6 +2172,7 @@ fn performed_bind_discards_only_reemission(term: &CheckedCoreBodyTerm) -> bool {
                 && performed_bind_discards_only_reemission(argument)
         }
         CheckedCoreBodyTerm::Variable { .. }
+        | CheckedCoreBodyTerm::ChildResult { .. }
         | CheckedCoreBodyTerm::ConstructorReference(_)
         | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
         | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
@@ -2355,6 +2357,7 @@ impl PerformedScrutinee<'_> {
                 CheckedCoreDictionaryFieldValue::Erased { .. } => false,
             }),
             CheckedCoreBodyTerm::Variable { .. }
+            | CheckedCoreBodyTerm::ChildResult { .. }
             | CheckedCoreBodyTerm::IntegerLiteral { .. }
             | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
             | CheckedCoreBodyTerm::RecursiveDeclarationCall(_)
@@ -3448,14 +3451,16 @@ pub(crate) struct CheckedComputationalIHSlotSeed {
     pub constructor: StableSymbol,
     pub recursive_position: usize,
     pub method_binder_ordinal: usize,
+    /// Which child of a pair the slot is for, among those that share the binder.
+    pub child: usize,
     pub target: ken_runtime::CheckedComputationalIHSlotTarget,
     pub local_telescope: Vec<ken_runtime::CheckedAnswerInterfaceV1>,
     pub ih_interface: ken_runtime::CheckedAnswerInterfaceV1,
 }
 
-/// Slot seeds by owner, checked match node, branch and method binder.
+/// Slot seeds by owner, checked match node, branch, method binder and child.
 type ComputationalIHSlotSeeds =
-    BTreeMap<(StableSymbol, u32, usize, usize), CheckedComputationalIHSlotSeed>;
+    BTreeMap<(StableSymbol, u32, usize, usize, usize), CheckedComputationalIHSlotSeed>;
 
 fn match_node_id(
     owner: &StableSymbol,
@@ -3778,6 +3783,7 @@ impl NativeLoweringPlanCollector {
                         seed.checked_node_id,
                         seed.branch_ordinal,
                         seed.method_binder_ordinal,
+                        seed.child,
                     ),
                     seed,
                 )
@@ -4267,6 +4273,7 @@ impl NativeLoweringPlanCollector {
                     checked_node_id,
                     branch_ordinal,
                     method_binder_ordinal,
+                    0,
                 );
                 let seed = self.computational_ih_slots.remove(&key).ok_or_else(|| {
                     expression_lowering_error(
@@ -4305,7 +4312,7 @@ impl NativeLoweringPlanCollector {
         for branch_ordinal in 0..view.branches.len() {
             let runtime_constructor = view.runtime_constructor(branch_ordinal);
             let mut branch_slots = Vec::with_capacity(runtime_constructor.recursive_positions.len());
-            for (method_binder_ordinal, recursive_position, target) in
+            for (method_binder_ordinal, child, recursive_position, target) in
                 view.computational_slots(branch_ordinal, owner)
             {
                 let key = (
@@ -4313,6 +4320,7 @@ impl NativeLoweringPlanCollector {
                     checked_node_id,
                     branch_ordinal,
                     method_binder_ordinal,
+                    child,
                 );
                 let seed = self.computational_ih_slots.get(&key).cloned().ok_or_else(|| {
                     let candidates = self
@@ -4355,6 +4363,9 @@ impl NativeLoweringPlanCollector {
                 }
                 let mut path = occurrence_path.to_vec();
                 path.extend([21, branch_ordinal as u64, method_binder_ordinal as u64]);
+                if child != 0 {
+                    path.push(child as u64);
+                }
                 let mut pending = seed.clone();
                 pending.owner = self.plan_declaration(owner);
                 // A lifted-host target names the frame's physical declaration
@@ -5009,7 +5020,7 @@ impl OrientedSubcontinuationPlanCollector {
                 .expect("computational IH slot frame exists");
             let callee = match &seed.target {
                 ken_runtime::CheckedComputationalIHSlotTarget::SameFrame => frame,
-                ken_runtime::CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal } => {
+                ken_runtime::CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal, .. } => {
                     ken_runtime::compiler_private_lifted_host_frame(&self.frames, frame_id, owner, *host_match_ordinal)
                         .unwrap_or(frame) // Plan validation rejects an unresolved lexical target.
                 }
@@ -6216,18 +6227,16 @@ fn lower_body_term_with_plans(
             path,
             parent_oriented_frame,
         )?;
-        let de_bruijn_index = match term_application_head(term) {
-            CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => *de_bruijn_index,
-            _ => unreachable!("computational IH spine has a variable head"),
-        };
+        let (de_bruijn_index, child) = result_occurrence(term_application_head(term));
         let binder_morphism = checked_computational_ih_binder_morphism(
             root,
             branch_remap,
             slot_template_id,
             de_bruijn_index,
+            child,
         )?;
         let runtime_index = branch_remap
-            .and_then(|remap| remap.runtime_index(de_bruijn_index))
+            .and_then(|remap| remap.runtime_index_of_child(de_bruijn_index, child))
             .ok_or_else(|| {
                 expression_lowering_error(
                     root,
@@ -7073,6 +7082,7 @@ fn lower_body_term_with_plans(
         }
         // Leaves: none has a subterm that could hold a fold.
         CheckedCoreBodyTerm::Variable { .. }
+        | CheckedCoreBodyTerm::ChildResult { .. }
         | CheckedCoreBodyTerm::IntegerLiteral { .. }
         | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
         | CheckedCoreBodyTerm::RecursiveDeclarationCall(_)
@@ -7324,18 +7334,16 @@ fn lower_checked_host_computation(
             path,
             parent_oriented_frame,
         )?;
-        let de_bruijn_index = match term_application_head(term) {
-            CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => *de_bruijn_index,
-            _ => unreachable!("computational IH spine has a variable head"),
-        };
+        let (de_bruijn_index, child) = result_occurrence(term_application_head(term));
         let binder_morphism = checked_computational_ih_binder_morphism(
             root,
             branch_remap,
             slot_template_id,
             de_bruijn_index,
+            child,
         )?;
         let runtime_index = branch_remap
-            .and_then(|remap| remap.runtime_index(de_bruijn_index))
+            .and_then(|remap| remap.runtime_index_of_child(de_bruijn_index, child))
             .ok_or_else(|| {
                 expression_lowering_error(
                     root,
@@ -7749,18 +7757,16 @@ fn lower_checked_host_computation(
                     &continuation_path,
                     parent_oriented_frame,
                 )?;
-                let de_bruijn_index = match term_application_head(continuation) {
-                    CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => *de_bruijn_index,
-                    _ => unreachable!("computational IH spine has a variable head"),
-                };
+                let (de_bruijn_index, child) = result_occurrence(term_application_head(continuation));
                 let binder_morphism = checked_computational_ih_binder_morphism(
                     root,
                     branch_remap,
                     slot_template_id,
                     de_bruijn_index,
+                    child,
                 )?;
                 let runtime_index = branch_remap
-                    .and_then(|remap| remap.runtime_index(de_bruijn_index))
+                    .and_then(|remap| remap.runtime_index_of_child(de_bruijn_index, child))
                     .ok_or_else(|| {
                         expression_lowering_error(
                             root,
@@ -8481,7 +8487,7 @@ fn lower_checked_host_match(
                     .branch_remap
                     .cloned()
                     .unwrap_or_default()
-                    .enter_match_fields(0, source_binders, Vec::new(), Vec::new())
+                    .enter_match_fields(0, source_binders, Vec::new(), 0, Vec::new())
                     .enter_match(1, 0, true, Vec::new());
                 let mut body_path = outer.path.to_vec();
                 body_path.extend([1, outer.ret_branch as u64]);
@@ -9579,7 +9585,8 @@ struct BranchBinderGroup {
     // binds only the first argument_count of them in source.
     runtime_argument_count: usize,
     recursive_count: usize,
-    // Source IH ordinals map to the ordinal among retained runtime IHs.
+    // Source IH ordinals map to the ordinal among retained runtime IHs, that of the
+    // first child for a pair of results. Those of its other children follow.
     recursive_ordinals: Vec<Option<usize>>,
     runtime_recursive_count: usize,
     recursive_slot_templates: Vec<u64>,
@@ -9619,6 +9626,7 @@ impl BranchBinderRemap {
             argument_count,
             argument_count,
             (0..recursive_count).map(|i| recursive_runtime.then_some(i)).collect(),
+            if recursive_runtime { recursive_count } else { 0 },
             recursive_slot_templates,
         )
     }
@@ -9628,12 +9636,12 @@ impl BranchBinderRemap {
         argument_count: usize,
         runtime_argument_count: usize,
         recursive_ordinals: Vec<Option<usize>>,
+        runtime_recursive_count: usize,
         recursive_slot_templates: Vec<u64>,
     ) -> Self {
         let mut remap = self.clone();
         remap.deferred_tail.clear();
         let recursive_count = recursive_ordinals.len();
-        let runtime_recursive_count = recursive_ordinals.iter().flatten().count();
         let runtime_binders = runtime_argument_count + runtime_recursive_count;
         for group in &mut remap.groups {
             group.source_start += argument_count + recursive_count;
@@ -9681,6 +9689,11 @@ impl BranchBinderRemap {
         remap
     }
 
+    /// The runtime binder of one child's result. Results stand innermost first.
+    fn runtime_index_of_child(&self, de_bruijn_index: usize, child: usize) -> Option<usize> {
+        self.runtime_index(de_bruijn_index)?.checked_sub(child)
+    }
+
     fn runtime_index(&self, de_bruijn_index: usize) -> Option<usize> {
         if self.erased_binders.contains(&de_bruijn_index) {
             return None;
@@ -9725,7 +9738,7 @@ impl BranchBinderRemap {
         Some(de_bruijn_index + runtime_below - source_below - aliased_below - erased_proofs)
     }
 
-    fn computational_ih_slot(&self, de_bruijn_index: usize) -> Option<u64> {
+    fn computational_ih_slot(&self, de_bruijn_index: usize, child: usize) -> Option<u64> {
         for group in &self.groups {
             let recursive_end = group.source_start + group.recursive_count;
             if (group.source_start..recursive_end).contains(&de_bruijn_index) {
@@ -9733,7 +9746,7 @@ impl BranchBinderRemap {
                 // IH binders are innermost-first in de Bruijn order, while
                 // slot templates are stored in method telescope order.
                 let method_ordinal = group.recursive_count - 1 - source_ordinal;
-                return group.recursive_slot_templates.get(group.recursive_ordinals[method_ordinal]?).copied();
+                return group.recursive_slot_templates.get(group.recursive_ordinals[method_ordinal]? + child).copied();
             }
         }
         None
@@ -9754,13 +9767,15 @@ impl BranchBinderRemap {
             else {
                 continue;
             };
-            let method_binder_ordinal = group.recursive_ordinals.iter()
-                .position(|ordinal| *ordinal == Some(runtime_ordinal))?;
+            let (first, method_binder_ordinal) = group.recursive_ordinals.iter().enumerate()
+                .filter_map(|(binder, first)| Some(((*first)?, binder)))
+                .filter(|(first, _)| *first <= runtime_ordinal)
+                .max()?;
             let source_ordinal = group
                 .recursive_count
                 .checked_sub(method_binder_ordinal.checked_add(1)?)?;
             let source_binder_index = group.source_start.checked_add(source_ordinal)?;
-            let runtime_binder_index = self.runtime_index(source_binder_index)?;
+            let runtime_binder_index = self.runtime_index_of_child(source_binder_index, runtime_ordinal - first)?;
             return Some((
                 method_binder_ordinal,
                 ken_runtime::CheckedComputationalIHBinderMorphism {
@@ -9951,7 +9966,8 @@ fn lower_body_term_inner(
         );
     }
     match term {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. }
+        | CheckedCoreBodyTerm::ChildResult { de_bruijn_index, .. } => {
             if *de_bruijn_index >= context_depth {
                 return Err(expression_lowering_error(
                     root_symbol,
@@ -9962,7 +9978,7 @@ fn lower_body_term_inner(
                 ));
             }
             let runtime_index = branch_remap
-                .map(|remap| remap.runtime_index(*de_bruijn_index))
+                .map(|remap| remap.runtime_index_of_child(*de_bruijn_index, child_of_result(term)))
                 .unwrap_or(Some(*de_bruijn_index))
                 .ok_or_else(|| {
                     expression_lowering_error(
@@ -10561,6 +10577,23 @@ fn direct_application_spine<'a>(
     Some((symbol, level_args, arguments))
 }
 
+/// The child whose result `term` is, among those that share its binder.
+fn child_of_result(term: &CheckedCoreBodyTerm) -> usize {
+    match term {
+        CheckedCoreBodyTerm::ChildResult { child, .. } => *child,
+        _ => 0,
+    }
+}
+
+/// The binder and the child of the result at the head of a computational IH application.
+fn result_occurrence(head: &CheckedCoreBodyTerm) -> (usize, usize) {
+    match head {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. }
+        | CheckedCoreBodyTerm::ChildResult { de_bruijn_index, .. } => (*de_bruijn_index, child_of_result(head)),
+        _ => unreachable!("computational IH spine has a variable head"),
+    }
+}
+
 fn term_application_head(mut term: &CheckedCoreBodyTerm) -> &CheckedCoreBodyTerm {
     while let CheckedCoreBodyTerm::Application { function, .. } = term {
         term = function;
@@ -10731,14 +10764,19 @@ fn computational_ih_application_spine<'a>(
         arguments.push(argument.as_ref());
         current = function.as_ref();
     }
-    let CheckedCoreBodyTerm::Variable {
+    let (CheckedCoreBodyTerm::Variable {
         de_bruijn_index,
         checked_node_id,
-    } = current
+    }
+    | CheckedCoreBodyTerm::ChildResult {
+        de_bruijn_index,
+        checked_node_id,
+        ..
+    }) = current
     else {
         return None;
     };
-    let slot_template_id = branch_remap?.computational_ih_slot(*de_bruijn_index)?;
+    let slot_template_id = branch_remap?.computational_ih_slot(*de_bruijn_index, child_of_result(current))?;
     arguments.reverse();
     Some((slot_template_id, *checked_node_id, arguments))
 }
@@ -10751,6 +10789,7 @@ fn checked_computational_ih_binder_morphism(
     branch_remap: Option<&BranchBinderRemap>,
     slot_template_id: u64,
     source_binder_index: usize,
+    child: usize,
 ) -> Result<ken_runtime::CheckedComputationalIHBinderMorphism, ErasureError> {
     let remap = branch_remap.ok_or_else(|| {
         expression_lowering_error(
@@ -10789,7 +10828,7 @@ fn checked_computational_ih_binder_morphism(
             "checked computational IH slot does not map to the source binder occurrence",
         ));
     }
-    let runtime_binder_index = remap.runtime_index(source_binder_index).ok_or_else(|| {
+    let runtime_binder_index = remap.runtime_index_of_child(source_binder_index, child).ok_or_else(|| {
         expression_lowering_error(
             root,
             "checked_computational_ih_runtime_binding",
@@ -11804,19 +11843,21 @@ fn enter_match_branch_with_lifted_positions<'a>(
         })
     }).collect::<Vec<_>>();
     for leaf in lifted {
-        evidence_ordinals[leaf.evidence_binder - suffix_start] = Some(next_runtime);
+        evidence_ordinals[leaf.evidence_binder - suffix_start].get_or_insert(next_runtime);
         next_runtime += 1;
     }
     evidence_ordinals.extend(direct_ordinals);
     // A short IH-bearing case binds none of its IH binders here; they are
     // deferred erased below. Every other case keeps its ordinals unchanged.
-    if peeled < binders && recursive_count != 0 {
+    let short_ih_case = peeled < binders && recursive_count != 0;
+    if short_ih_case {
         evidence_ordinals.clear();
     }
     let remap = base.enter_match_fields(
         if peeled < binders { source_fields } else { suffix_start },
         runtime_constructor.argument_count,
         evidence_ordinals,
+        if short_ih_case { 0 } else { next_runtime },
         recursive_slot_templates,
     );
     let runtime_binders = runtime_constructor.argument_count + next_runtime;
@@ -11925,6 +11966,7 @@ fn checked_subterm_any(
     }
     match term {
         CheckedCoreBodyTerm::Variable { .. }
+        | CheckedCoreBodyTerm::ChildResult { .. }
         | CheckedCoreBodyTerm::IntegerLiteral { .. }
         | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
         | CheckedCoreBodyTerm::RecursiveDeclarationCall(_)
@@ -11984,7 +12026,8 @@ fn checked_subterm_any(
 
 fn has_free_variable_at_or_above(term: &CheckedCoreBodyTerm, bound: usize) -> bool {
     match term {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => *de_bruijn_index >= bound,
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. }
+        | CheckedCoreBodyTerm::ChildResult { de_bruijn_index, .. } => *de_bruijn_index >= bound,
         CheckedCoreBodyTerm::IntegerLiteral { .. } => false,
         CheckedCoreBodyTerm::DirectDeclarationCall { .. } => false,
         CheckedCoreBodyTerm::RecursiveDeclarationCall(_) => false,
@@ -13137,6 +13180,7 @@ mod px7l_tests {
             constructor,
             recursive_position: 0,
             method_binder_ordinal: 0,
+            child: 0,
             target: ken_runtime::CheckedComputationalIHSlotTarget::SameFrame,
             local_telescope: Vec::new(),
             ih_interface: test_answer_interface(),
@@ -13235,6 +13279,7 @@ mod px7l_tests {
             constructor,
             recursive_position: 0,
             method_binder_ordinal: 0,
+            child: 0,
             target: ken_runtime::CheckedComputationalIHSlotTarget::SameFrame,
             local_telescope: Vec::new(),
             ih_interface: test_answer_interface(),
@@ -15063,7 +15108,9 @@ mod px7l_tests {
         assert_eq!(enter(&split(4), &[]), Err("match_branch_arity_mismatch"));
         let leaf = checked_core::CheckedLiftedHostPosition {
             evidence_binder: 2,
+            child: 0,
             source_position: 1,
+            result_path: Vec::new(),
             child_path: Vec::new(),
             host_match_ordinal: 0,
         };

@@ -33,6 +33,44 @@ use crate::cranelift_backend::artifact::native_isa_for_lowering_tests as native_
 use crate::cranelift_backend::artifact::native_platform_target_name_for_lowering_tests as native_platform_target_name;
 use crate::fnv1a_64;
 
+/// Durable invariant. MEASURED: a case with the result for its own rest, and then those
+/// for two children of the pair in its first field and for one in its third: each target
+/// fits its own place and no other. CLAIMED: the results of two children of one pair are
+/// never exchanged on the way to lowering. THE GAP: the case is built by hand; the rows of
+/// `rt_native_fold_over_a_runtime_tree` run such programs.
+#[test]
+fn the_target_of_an_ih_slot_names_its_child() {
+    use crate::cranelift_backend::lowering::target_names_ih_position;
+    use crate::CheckedComputationalIHSlotTarget::{LiftedHost, SameFrame};
+    let leaf = |source_position, way: &[&str]| crate::RuntimeLiftedHostPosition {
+        source_position,
+        child_path: way.iter().map(|part| part.to_string()).collect(),
+        owner: "main".into(),
+        host_match_ordinal: 3,
+    };
+    let case = crate::RuntimeComputationalMatchCase {
+        constructor: "Cell".into(),
+        argument_binders: 3,
+        recursive_positions: vec![1],
+        lifted_host_positions: vec![leaf(0, &["first"]), leaf(0, &["second"]), leaf(2, &[])],
+        body: RuntimeExpr::Var(0),
+    };
+    let target = |owner: &str, host_match_ordinal, child| LiftedHost {
+        owner: owner.into(),
+        host_match_ordinal,
+        child,
+    };
+    let places = |target: &crate::CheckedComputationalIHSlotTarget| {
+        (0..5).filter(|place| target_names_ih_position(target, &case, *place)).collect::<Vec<_>>()
+    };
+    assert_eq!(places(&SameFrame), [0]);
+    assert_eq!(places(&target("main", 3, 0)), [1, 3]);
+    assert_eq!(places(&target("main", 3, 1)), [2]);
+    assert_eq!(places(&target("main", 3, 2)), [0; 0]);
+    assert_eq!(places(&target("main", 4, 0)), [0; 0]);
+    assert_eq!(places(&target("other", 3, 0)), [0; 0]);
+}
+
 /// Durable invariant. MEASURED: for each form of a field that a bridge takes, the
 /// constructors that its arms build. CLAIMED: whether an arm holds a child is asked of
 /// each arm that can run. THE GAP: a form that a bridge learns to take later needs a

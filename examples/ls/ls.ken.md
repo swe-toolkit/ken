@@ -46,14 +46,14 @@ lists the working directory.
 The program declares `program capabilities FS APartial FollowWithinScope`. The
 filesystem capability is scoped to the working directory, a link that stays
 there is followed, and opening a directory for reading needs `Enumerate`, which
-`APartial` holds. The names of users and groups come from the system, and the
-clock tells which files are recent.
+`APartial` holds. `RootExecution Allow` lets root run it. The names of users
+and groups come from the system, and the clock tells which files are recent.
 
 `main` asks whether standard output is a terminal, reads the options, then what
 the environment says, and ends the run at the first thing that it cannot accept.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.Comparators (Total, Transitive, by_key, then_by, turned)
 

@@ -47,15 +47,15 @@ written a piece at a time, so it need not fit in memory, and neither need a line
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it can
-read files under the working directory and cannot write them. It follows a symbolic
-link that stays there.
+The program declares `program capabilities FS APartial FollowWithinScope`: it
+can read files under the working directory and cannot write them. It follows a
+symbolic link that stays there. `RootExecution Allow` lets root run it.
 
 All arguments are read before the first file is opened, so a wrong one leaves
 nothing written.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

@@ -462,10 +462,11 @@ impl OrientedSubcontinuationPlanV1 {
             let method_binder_ordinal = take_u64(&mut bytes)?;
             let target = match take_plan_tag(&mut bytes)? {
                 0 => CheckedComputationalIHSlotTarget::SameFrame,
-                1 => CheckedComputationalIHSlotTarget::LiftedHost {
+                2 => CheckedComputationalIHSlotTarget::LiftedHost {
                     owner: String::from_utf8(take_bytes(&mut bytes)?.to_vec())
                         .map_err(|_| "checked lifted host owner is not UTF-8")?,
                     host_match_ordinal: take_u64(&mut bytes)?,
+                    child: take_u64(&mut bytes)?,
                 },
                 _ => return Err("invalid checked computational IH slot target tag"),
             };
@@ -678,7 +679,7 @@ impl OrientedSubcontinuationPlanV1 {
                         return Err("computational IH slot has no exact frame template");
                     }
                 }
-                CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal } => {
+                CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal, .. } => {
                     if slot.declaration != *owner {
                         return Err("lifted-host IH slot names a foreign checked owner");
                     }
@@ -1064,10 +1065,12 @@ fn put_host_match_ordinal(bytes: &mut Vec<u8>, ordinal: Option<u64>) {
 fn put_ih_slot_target(bytes: &mut Vec<u8>, target: &CheckedComputationalIHSlotTarget) {
     match target {
         CheckedComputationalIHSlotTarget::SameFrame => bytes.push(0),
-        CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal } => {
-            bytes.push(1);
+        CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal, child } => {
+            // Tag `1` was this form without its child; decoding refuses it.
+            bytes.push(2);
             put_bytes(bytes, owner.as_bytes());
             put_u64(bytes, *host_match_ordinal);
+            put_u64(bytes, *child);
         }
     }
 }
@@ -1205,6 +1208,8 @@ pub struct ClosedIhContinuationKeyV1 {
     pub checked_match_ordinal: u64,
     pub constructor: String,
     pub method_binder_ordinal: u64,
+    /// Which child of a pair, among those whose results share the binder.
+    pub child: u64,
 }
 
 /// One member of the closed set: a checked IH slot of a host-spine `Vis`
@@ -1256,6 +1261,13 @@ pub struct ClosedIhContinuationSetV1 {
     verdicts: BTreeMap<u64, Result<ClosedIhContinuationKeyV1, ClosedIhContinuationRefusalV1>>,
 }
 
+fn child_of_slot(slot: &CheckedComputationalIHSlotTemplateV1) -> u64 {
+    match slot.target {
+        CheckedComputationalIHSlotTarget::SameFrame => 0,
+        CheckedComputationalIHSlotTarget::LiftedHost { child, .. } => child,
+    }
+}
+
 impl ClosedIhContinuationSetV1 {
     pub fn enumerate(
         plan: &OrientedSubcontinuationPlanV1,
@@ -1268,6 +1280,7 @@ impl ClosedIhContinuationSetV1 {
                 checked_match_ordinal: slot.checked_match_ordinal,
                 constructor: slot.constructor.clone(),
                 method_binder_ordinal: slot.method_binder_ordinal,
+                child: child_of_slot(slot),
             };
             if keys.insert(key, slot.slot_template_id).is_some() {
                 return Err(ClosedIhContinuationRefusalV1::KeyRepeats);
@@ -1288,6 +1301,7 @@ impl ClosedIhContinuationSetV1 {
                         checked_match_ordinal: slot.checked_match_ordinal,
                         constructor: slot.constructor.clone(),
                         method_binder_ordinal: slot.method_binder_ordinal,
+                        child: child_of_slot(slot),
                     };
                     templates
                         .entry(key.clone())
@@ -1641,6 +1655,53 @@ mod tests {
         assert_eq!(template.recursive_position, 0);
         assert_eq!(template.escaping_calls, [30]);
         assert_eq!(set.templates().count(), 1);
+    }
+
+    /// Promise class: durable invariant. The results for the children of one pair
+    /// share a method binder. MEASURED: such slots with different children have
+    /// different keys, and with one child one key; a plan keeps the child in its
+    /// bytes, and bytes of a lifted slot without one are refused. CLAIMED: a key
+    /// names one result. THE GAP: the plan is built by hand.
+    #[test]
+    fn a_key_and_the_bytes_of_a_plan_name_the_child_of_a_pair() {
+        let plan_of = |children: [u64; 2]| {
+            let mut plan = computational_ih_plan();
+            let first = plan.computational_ih_slots[0].clone();
+            plan.computational_ih_slots = children
+                .into_iter()
+                .zip(20..)
+                .map(|(child, slot_template_id)| {
+                    let mut slot = first.clone();
+                    slot.slot_template_id = slot_template_id;
+                    slot.checked_occurrence_path.push(slot_template_id);
+                    slot.target = CheckedComputationalIHSlotTarget::LiftedHost {
+                        owner: "pkg::main".to_string(),
+                        host_match_ordinal: 0,
+                        child,
+                    };
+                    slot
+                })
+                .collect();
+            plan
+        };
+        let keys = |plan: &OrientedSubcontinuationPlanV1| {
+            ClosedIhContinuationSetV1::enumerate(plan, "Ctor0").map(|_| ())
+        };
+        assert_eq!(keys(&plan_of([0, 1])), Ok(()));
+        assert_eq!(keys(&plan_of([1, 1])), Err(ClosedIhContinuationRefusalV1::KeyRepeats));
+
+        let mut target = Vec::new();
+        put_ih_slot_target(&mut target, &plan_of([0, 1]).computational_ih_slots[1].target);
+        assert_eq!(target[0], 2);
+        assert_eq!(target[target.len() - 8..], 1u64.to_be_bytes());
+        let bytes = plan_of([0, 1]).canonical_bytes();
+        let at = bytes.windows(target.len()).position(|part| part == target).unwrap();
+        let mut old = bytes.clone();
+        old[at] = 1;
+        assert_eq!(
+            OrientedSubcontinuationPlanV1::decode(&old),
+            Err("invalid checked computational IH slot target tag"),
+        );
     }
 
     #[test]

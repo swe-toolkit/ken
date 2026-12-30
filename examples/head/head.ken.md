@@ -43,11 +43,12 @@ pieces](#where-the-reads-split-does-not-show), and that is proved here.
 
 The program declares `program capabilities FS APartial FollowWithinScope`: it
 can read files under the working directory and cannot write them, and it follows
-a symbolic link that stays under that directory. If `POSIXLY_CORRECT` is in the
-environment, even empty, the first operand ends the options.
+a symbolic link that stays under that directory. `RootExecution Allow` lets root
+run it. If `POSIXLY_CORRECT` is in the environment, even empty, the first
+operand ends the options.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

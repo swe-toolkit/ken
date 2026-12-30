@@ -29,17 +29,18 @@ reports `'x'` and `'y'` and exits 1.
 ## The entry point
 
 The program declares `program capabilities FS APartial`, as the other
-coreutils examples do, and never uses the filesystem. The clock is not a
-filesystem authority: `monotonic_now` and `sleep_until` come from
-`Capability.Time.Monotonic` and visit `Clock` through `host_clock`. The
-tool runs in the interpreter and makes no native parity claim.
+coreutils examples do, and never uses the filesystem. `RootExecution
+Allow` lets root run it. The clock is not a filesystem authority:
+`monotonic_now` and `sleep_until` come from `Capability.Time.Monotonic`
+and visit `Clock` through `host_clock`. The tool runs in the interpreter
+and makes no native parity claim.
 
 `main` refuses an empty argument list, then reads the options, then the
 operands. A refused option or operand ends the run before the clock is
 read.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

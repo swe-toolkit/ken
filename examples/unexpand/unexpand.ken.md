@@ -49,14 +49,14 @@ writes them after the last input.
 
 The program declares `program capabilities FS APartial FollowWithinScope`: it
 opens files for reading under the working directory and cannot write files. It
-follows a symbolic link that stays there. It uses the interpreter and makes no
-native parity claim.
+follows a symbolic link that stays there. `RootExecution Allow` lets root run
+it. It uses the interpreter and makes no native parity claim.
 
 `main` reads all the options before it opens a file. It builds the tab size
 once, and every chunk of every input is converted with it.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

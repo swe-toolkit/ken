@@ -29,16 +29,16 @@ It is used again while arguments remain, so `printf '%s-%s\n' a b c` writes
 ## The entry point
 
 The program declares `program capabilities FS APartial`, as the other
-coreutils examples do, and never uses the filesystem. It runs in the
-interpreter only, because `ken native-build`
-[refuses it](#authoring-findings). A pure function lists everything the run
-writes, in order, and `emit` then writes it.
+coreutils examples do, and never uses the filesystem. `RootExecution Allow`
+lets root run it. It runs in the interpreter only, because `ken
+native-build` [refuses it](#authoring-findings). A pure function lists
+everything the run writes, in order, and `emit` then writes it.
 
 The tool has no options. One `--` before FORMAT is dropped, and anything else
 in that place is the FORMAT, so `printf -x` writes `-x`.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

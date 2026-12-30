@@ -36,8 +36,8 @@ the arguments, the zone and the clock.
 ## The entry point
 
 The program declares `program capabilities FS APartial`, as the other
-coreutils examples do, and never uses the filesystem. It uses the interpreter
-and makes no native parity claim.
+coreutils examples do, and never uses the filesystem. `RootExecution Allow`
+lets root run it. It uses the interpreter and makes no native parity claim.
 
 `main` checks the options first, then the zone, the time and the format, and
 the first one it cannot accept ends the run. The clock is read only when
@@ -45,7 +45,7 @@ there is no `-d`. Its `Instant` counts nanoseconds, and an operand of `-d` is
 read into the same unit, so both take one path from there.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

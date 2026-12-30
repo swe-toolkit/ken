@@ -18,9 +18,14 @@
 //! the allocator relies on fresh cells being zero. Nothing moves until the whole
 //! graph has been read and found well formed.
 //!
-//! **When.** Not at every turn: only once a count has grown by as much as the
-//! last release kept, or by half of what it left free. So the work stays in
-//! proportion to what the loop allocates. Generated code compares the counts
+//! **When.** Not at every turn: only once one table has grown by as many octets
+//! as the last release kept in all of them, or by half of what it left free. A
+//! release walks all that the loop keeps, whichever table made it due, so the
+//! work stays in proportion to what the loop allocates. The second bound is what
+//! remains: if the limit of a table is small beside what the loop keeps, that
+//! table starts the releases sooner, and the time grows with the square of the
+//! turns again. A loop that keeps much and drops octets needs a data limit of at
+//! least twice what it keeps in all tables. Generated code compares the counts
 //! with the state's triggers itself, and calls only when one is reached, so a
 //! turn that allocates nothing costs a few loads.
 //!
@@ -76,6 +81,9 @@ const DATA: usize = 2;
 const LIMBS: usize = 3;
 
 type Counts = [u64; 4];
+
+/// What a cell of each table takes, in octets. A word has its name beside it.
+const CELL_BYTES: Counts = [8 * NODE_WORDS as u64, 16, 1, 8];
 
 const COUNT_FIELDS: [RegionHeaderField; 4] = [
     RegionHeaderField::NodeCount,
@@ -167,6 +175,9 @@ pub(crate) struct LoopReleaseV1 {
     releases: usize,
     #[cfg(test)]
     skips: usize,
+    /// Nodes whose fields the releases have read.
+    #[cfg(test)]
+    walked: u64,
 }
 
 impl LoopReleaseV1 {
@@ -380,6 +391,10 @@ impl LoopReleaseV1 {
             self.reach(*word, entry, now)?;
         }
         while let Some((owner, node)) = self.pending.pop() {
+            #[cfg(test)]
+            {
+                self.walked += 1;
+            }
             let region = regions.0[owner].ok_or(MALFORMED)?;
             // SAFETY: `reach` admitted only nodes below the live count.
             let (at, count) = unsafe {
@@ -607,17 +622,25 @@ unsafe fn fill(region: Region, from: Counts, to: Counts, byte: u8) {
     }
 }
 
-/// The counts at which the next release is worth running. Under stress every
+/// The counts at which the next release is worth running: one table has grown by
+/// as many octets as the last release kept in all of them. Under stress every
 /// turn releases.
 fn next_trigger(now: [Counts; 2], kept: [Counts; 2], capacity: [Counts; 2]) -> [Counts; 2] {
     if cfg!(feature = "loop-release-stress") {
         return [[0; 4]; 2];
     }
+    let work: u64 = kept
+        .iter()
+        .flatten()
+        .zip(CELL_BYTES.iter().cycle())
+        .map(|(count, bytes)| count * bytes)
+        .sum();
     std::array::from_fn(|region| {
         std::array::from_fn(|table| {
             let now = now[region][table];
             let free = capacity[region][table].saturating_sub(now);
-            let growth = kept[region][table].max(LEAST_GROWTH).min(free / 2).max(1);
+            let worth = work / CELL_BYTES[table];
+            let growth = worth.max(LEAST_GROWTH).min(free / 2).max(1);
             now.saturating_add(growth)
         })
     })

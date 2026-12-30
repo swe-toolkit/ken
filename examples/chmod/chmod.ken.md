@@ -45,7 +45,7 @@ stop the later ones.
 directory. An operand such as `l` in `chmod 600 l` needs that.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -811,7 +811,8 @@ link, the names below it lead through the link, and so does the reading of a
 directory that is replaced after its change. The entries there are then changed. They
 are inside the working directory, since the host never leaves it. It takes the right
 to write to a directory of the tree. A tree that others may write to is therefore not
-safe to change with `-R` while they work in it.
+safe to change with `-R` while they work in it. That holds for root above all, who
+may change every file.
 
 The walk is a recursion on a count of levels: 4096 times 4098 of them, or
 16,785,408. A deeper directory would be reported with `File name too long`, and

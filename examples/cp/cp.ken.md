@@ -98,13 +98,13 @@ cost the old one.
 
 The program declares `program capabilities FS AFull FollowWithinScope`: it reads
 and writes under the working directory, and follows a symbolic link that stays
-there.
+there. `RootExecution Allow` lets root run it.
 
 These records go through the whole program. They stand first because in Ken nothing
 above a `record` can use what comes below it.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Algorithm.Sorting.MergeSort (merge_sort)
 
@@ -150,6 +150,8 @@ import Capability.Process.Exit (host_bind, host_console, host_entropy, host_fs, 
 
 import Capability.Process.Word (MkWord, Word, by_word)
 
+import Capability.System.Accounts (this_process)
+
 import Capability.System.Buffer (BufferHandle)
 
 import Capability.System.Entropy (random_bytes)
@@ -163,6 +165,8 @@ import Capability.System.ErrorText
     io_error_text,
     resource_io_error,
     write_error_text)
+
+import Capability.System.Host (identity_effective_user)
 
 import Capability.System.IO
   (DirectoryExceeded,
@@ -340,9 +344,10 @@ record Site {
   working : Bytes, spare : Bytes, named : Bytes, place : Bytes
 }
 
--- What every copy needs.
+-- What every copy needs. `by_root` says that root runs the tool.
 record Tools {
-  cap : Cap AFull, site : Site, manner : Manner, chunk : BufferHandle, limit : Nat
+  cap :
+    Cap AFull, site : Site, manner : Manner, chunk : BufferHandle, limit : Nat, by_root : Bool
 }
 
 -- Where a source went, which file it is, how it was named, and whether it is a
@@ -374,7 +379,7 @@ cannot be met.
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
     : HostIO AFull ExitCode
-    visits [FS, Console, Entropy] =
+    visits [FS, Console, Entropy, System] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
@@ -394,12 +399,35 @@ proc main
                     None ↦
                       match settled env settings {
                         Err reason ↦ finish_early reason;
-                        Ok manner ↦ cp_settled cap working {settings | manner = manner}
+                        Ok manner ↦
+                          host_bind
+                            AFull
+                            Bool
+                            ExitCode
+                            is_run_by_root
+                            (λby_root.
+                              cp_settled cap working by_root {settings | manner = manner})
                       }
                   })
           }
       }
   }
+
+-- If the system does not say who runs the tool, it is a user.
+proc is_run_by_root : HostIO AFull Bool visits [System] =
+  host_bind
+    AFull
+    (Result Bytes ProcessIdentity)
+    Bool
+    (this_process AFull)
+    (λanswer.
+      host_pure
+        AFull
+        Bool
+        (match answer {
+          Err _ ↦ False;
+          Ok process ↦ eq_int (identity_effective_user process) 0
+        }))
 
 proc say_warnings (warnings : List Bytes) : HostIO AFull Unit visits [Console] =
   match warnings {
@@ -1199,11 +1227,11 @@ that no such file exists. But under `-T` it finds a directory in the way, and
 data Target = IntoDirectory Bytes | OntoName Bytes
 
 proc cp_settled
-      (cap : Cap AFull) (working : Bytes) (settings : Settings)
+      (cap : Cap AFull) (working : Bytes) (by_root : Bool) (settings : Settings)
     : HostIO AFull ExitCode
     visits [FS, Console, Entropy] =
   let go : Target → List Bytes → HostIO AFull ExitCode =
-    cp_buffered cap working settings.manner
+    cp_buffered cap working by_root settings.manner
   in
     match settings.operands {
       Nil ↦ complain (misuse b"missing file operand");
@@ -1322,12 +1350,15 @@ not take each other's. The limit on the depth of a tree is built once here,
 because the interpreter builds a constant again at each use.
 
 ```ken
-fn tools_for (cap : Cap AFull) (site : Site) (manner : Manner) (chunk : BufferHandle) : Tools =
-  {cap = cap, site = site, manner = manner, chunk = chunk, limit = deepest}
+fn tools_for
+      (cap : Cap AFull) (site : Site) (by_root : Bool) (manner : Manner) (chunk : BufferHandle)
+    : Tools =
+  {cap = cap, site = site, manner = manner, chunk = chunk, limit = deepest, by_root = by_root}
 
 proc cp_buffered
       (cap : Cap AFull)
       (working : Bytes)
+      (by_root : Bool)
       (manner : Manner)
       (target : Target)
       (sources : List Bytes)
@@ -1347,7 +1378,7 @@ proc cp_buffered
             Site
             ExitCode
             (site_for cap working spare target)
-            (λsite. cp_at cap site manner target sources)
+            (λsite. cp_at cap site by_root manner target sources)
       })
 
 -- With a name for the target, each path is taken as it was typed.
@@ -1402,7 +1433,12 @@ fn place_of (tools : Tools) (name : Bytes) : Bytes =
   }
 
 proc cp_at
-      (cap : Cap AFull) (site : Site) (manner : Manner) (target : Target) (sources : List Bytes)
+      (cap : Cap AFull)
+      (site : Site)
+      (by_root : Bool)
+      (manner : Manner)
+      (target : Target)
+      (sources : List Bytes)
     : HostIO AFull ExitCode
     visits [FS, Console] =
   host_bind
@@ -1416,7 +1452,7 @@ proc cp_at
       chunk_capacity
       (λbuffer.
         let tools : Tools =
-          tools_for cap site manner buffer
+          tools_for cap site by_root manner buffer
         in
           host_bind
             AFull
@@ -3121,7 +3157,8 @@ is so at the end of the input too.
 
 The question says if the file cannot be written. For a file the tool finds that
 out by opening it. For anything else it goes by the mode: there it is only a
-guess, and a directory is refused after the answer anyhow.
+guess, and a directory is refused after the answer anyhow. Root may write to any
+file, so for root the question never says it, as with GNU.
 
 ```ken
 proc ask
@@ -3136,7 +3173,7 @@ proc ask
     AFull
     Bool
     Progress
-    (may_write tools.cap task.at there)
+    (may_write tools task.at there)
     (λwritable.
       host_bind
         AFull
@@ -3202,7 +3239,13 @@ fn without_first (count : Int) (text : Bytes) : Bytes =
     Some rest ↦ rest
   }
 
-proc may_write
+proc may_write (tools : Tools) (name : Bytes) (there : Entry) : HostIO AFull Bool visits [FS] =
+  match tools.by_root {
+    True ↦ host_pure AFull Bool True;
+    False ↦ may_user_write tools.cap name there
+  }
+
+proc may_user_write
       (cap : Cap AFull) (name : Bytes) (there : Entry)
     : HostIO AFull Bool
     visits [FS] =
@@ -4744,11 +4787,15 @@ proc as_outcome (action : HostIO AFull (Option Bytes)) : HostIO AFull Outcome vi
 
 With `-p`, `-a` and `--preserve=ownership` a copy gets the owner and the group of its
 source. A user may give an own file to a group that they are in, and may not give it
-to another user. **If the system does not allow a change, it is no failure and there
-is no message**, as with GNU: the copy stays with the user who runs the tool. The
-group alone is tried then, but not for a link. For root GNU has a message, but Ken
-does not run this tool as root. Any other error is reported, and then the mode is
-not given either, so that the copy stays closed.
+to another user. **If the system does not allow a user a change, it is no failure and
+there is no message**, as with GNU: the copy stays with the user who runs the tool.
+The group alone is tried then, but not for a link. Any other error is reported, and
+then the mode is not given either, so that the copy stays closed.
+
+**Root may give a file to anybody.** If the system still refuses it, that is an error
+like any other, as with GNU: `failed to preserve ownership for 'c': Operation not
+permitted`, and exit 1. A process with the right `CAP_CHOWN` that is not root counts
+as a user here.
 
 The owner comes after the contents and before the mode:
 
@@ -4886,7 +4933,7 @@ proc give_owner
         match refused {
           None ↦ host_pure AFull (Option Bytes) (None Bytes);
           Some cause ↦
-            match is_not_allowed cause {
+            match bool_and (bool_not tools.by_root) (is_not_allowed cause) {
               False ↦
                 host_pure
                   AFull
@@ -6641,6 +6688,11 @@ The tool looks at a name and then opens it, and another process can change the
 name in between. So the tool asks each file that it opened which one it is, and it
 reads or writes only the one that it looked at. What remains:
 
+- **A directory can be replaced by a link** while `-r` runs. Then the tool can copy
+  what the link leads to, or put copies there and replace files of the same names.
+  All of it lies under the working directory. GNU can be led away too, but not in
+  every case where this tool can. So do not copy as root from or to a tree in which
+  somebody else can write.
 - **The source cannot be lost.** That does not rest on looking, as [shown
   above](#a-file-that-exists).
 - **Another file can get the mode, the times or the owner of the source** if another

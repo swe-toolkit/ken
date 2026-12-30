@@ -72,7 +72,7 @@ These records go through the whole program. They stand first because in Ken
 nothing above a `record` can use what comes below it.
 
 ```ken
-program capabilities FS AFull FollowWithinScope
+program capabilities FS AFull FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 

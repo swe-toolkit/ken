@@ -51,7 +51,8 @@ of the text. Every file check but `-h` and `-L` follows symbolic links.
 
 The program declares `program capabilities FS APartial FollowWithinScope`. It
 opens a file only to describe it, which needs no permission to read it, and it
-follows a symbolic link that stays below the working directory.
+follows a symbolic link that stays below the working directory. `RootExecution
+Allow` lets root run it.
 
 The arguments are read once, from left to right, and each question is asked as
 soon as it is read. So the first problem from the left is the one that is
@@ -59,7 +60,7 @@ reported, whether it is a number, a file or the grammar. As in GNU, both sides
 of `-a` and `-o` are always asked: `test a -o x -eq 1` exits 2.
 
 ```ken
-program capabilities FS APartial FollowWithinScope
+program capabilities FS APartial FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (is_terminal, write)
 

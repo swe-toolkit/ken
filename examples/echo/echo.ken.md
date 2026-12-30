@@ -25,11 +25,12 @@ looks like, so `echo -nx a` writes `-nx a`.
 ## The entry point
 
 The program declares `program capabilities FS APartial`, as the other
-coreutils examples do, and never uses the filesystem. It runs in the
-interpreter and as a native program.
+coreutils examples do, and never uses the filesystem. `RootExecution
+Allow` lets root run it. It runs in the interpreter and as a native
+program.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

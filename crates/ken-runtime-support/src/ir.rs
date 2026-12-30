@@ -922,7 +922,12 @@ pub struct RuntimeComputationalMatchCase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheckedComputationalIHSlotTarget {
     SameFrame,
-    LiftedHost { owner: RuntimeSymbol, host_match_ordinal: u64 },
+    LiftedHost {
+        owner: RuntimeSymbol,
+        host_match_ordinal: u64,
+        /// Which child of a pair the result is for: they share one method binder.
+        child: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -26,10 +26,11 @@ are still printed.
 ## The entry point
 
 The program declares `program capabilities FS APartial`, as the other
-coreutils examples do, and never uses the filesystem.
+coreutils examples do, and never uses the filesystem. `RootExecution
+Allow` lets root run it.
 
 ```ken
-program capabilities FS APartial
+program capabilities FS APartial, RootExecution Allow
 
 import Capability.Console.Text (write)
 

@@ -38,8 +38,8 @@ The line format and the parsing are the tool's own definitions.
 - **3:** A console write failed.
 
 The entrypoint declares `program capabilities FS APartial`, as the other
-example tools do, but reads no file. It uses the interpreter and makes no
-native parity claim.
+example tools do, but reads no file. `RootExecution Allow` lets root run
+it. It uses the interpreter and makes no native parity claim.
 
 It differs from GNU `factor` in these ways:
 
