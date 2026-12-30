@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LS-NAMES-THAT-LOOK-MARKED
 title: "ls prints a file named e@ and a marked link named e the same way, and three smaller differences from GNU"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2

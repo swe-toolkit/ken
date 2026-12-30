@@ -2,7 +2,7 @@
 id: LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON
 title: "A function that passes its own function parameter straight on to another I/O function is refused by native-build with E0079, while the same call with an explicit lambda builds"
 status: ready
-owner: language
+owner: foundation
 size: S
 tier: T1
 gate: architect

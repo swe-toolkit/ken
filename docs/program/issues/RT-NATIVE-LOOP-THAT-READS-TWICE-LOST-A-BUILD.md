@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LOOP-THAT-READS-TWICE-LOST-A-BUILD
 title: "A loop that reads twice, once through a procedure with a choice, built natively before UNION-51 and is refused now"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1
