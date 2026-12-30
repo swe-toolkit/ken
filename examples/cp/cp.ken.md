@@ -5917,8 +5917,8 @@ the way after the last link:
   the directory that the last link leads to. It does not follow links there.
 - If there was no link, the copy is not in the source.
 
-The path of a target directory [has no link any more](#where-the-sources-go). So links
-are met with a name for the target, and with `--parents`.
+The path of a target directory [has no link any more](#where-the-sources-go). So
+links are met with a name for the target, and with `--parents`.
 
 For this the tool looks at every entry of the source until it has found that
 directory. With 300 files it took a tenth of the time that copying them takes. A
@@ -5927,8 +5927,8 @@ so it ends even if the copy is in there. The bound on the depth is that of the
 copying. Nothing deeper is found, and then the copying reports the depth.
 
 Another process can change a link after that, or put one in the place of a
-directory, and with `-L` a link in the source can lead to the copy. So the copying also stops at the copy itself when it comes across
-it, by its identity.
+directory, and with `-L` a link in the source can lead to the copy. So the copying
+also stops at the copy itself when it comes across it, by its identity.
 
 A directory that was an operand is not copied a second time under another name.
 GNU would make a hard link there, and says that it will not. With `-L`, and for a
@@ -6702,7 +6702,9 @@ it says otherwise:
   that is a name inside the new directory by then. If nothing has the name, GNU says
   `preserving permissions for 'cur/cur': No such file or directory`, and the
   directory does not get its mode. If a file has it, that file gets the mode, without
-  a message. So a private file can become open to everyone.
+  a message. So a private file can become open to everyone. The same is true of a
+  directory that is copied later in the same command: GNU looks for it through the
+  link, which is gone, and reports it.
 - **A path of more than 4,095 octets** works, since the host goes from folder to
   folder. GNU says `File name too long`. No row has this, since the test may not open
   such a path.

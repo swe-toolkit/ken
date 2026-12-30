@@ -500,6 +500,19 @@ fn a_link_to_the_folder_is_as_stated() {
                 .changes(&format!("made file cur/cur in 600 {times}")),
         );
     }
+    // GNU looks for `d/s` too at a name inside the new folder, `cur/s`, does not find it, and
+    // leaves it with 700.
+    rows.push(
+        row("-abv in/cur d/s cur")
+            .given(&format!("dir in/cur 750 {old}"))
+            .prints(line)
+            .prints("'d/s' -> 'cur/s'")
+            .prints("'d/s/y' -> 'cur/s/y'")
+            .changes(&format!("made dir cur 750 {old}"))
+            .changes("made link cur~ . now 60.000000000")
+            .changes("made dir s 755 99.000000010 140.000000000")
+            .changes("made file s/y yy 644 102.000000012 120.000000000"),
+    );
     check_rows("a_link_to_the_folder_is_as_stated", &rows);
 }
 
