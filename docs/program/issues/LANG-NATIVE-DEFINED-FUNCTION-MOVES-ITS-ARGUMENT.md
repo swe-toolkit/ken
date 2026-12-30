@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-CHOSEN-FUNCTIONS-IN-A-CHAIN]
-blocks: []
+blocks: [LANG-NATIVE-FOLD-CALLS-A-WALK-WITH-A-FUNCTION]
 github: null
 origin: "Adversary 2026-12-30, evt_b25epnncrep1, hunt of UNION-58. Both regressions rerun by the Steward 2026-12-30. L1b."
 ---
@@ -71,8 +71,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   the first one is reported.
 - **AC-2.** The work of `d_slow_argument_let.ken` grows with the length and not with
   its square, by a count of work and not by time.
-- **AC-3.** `a_argument_30.ken`, `a_in_a_sum_30.ken` and `a_under_a_map_30.ken` end
-  natively and equal `ken run`; the row limits the processor time.
+- **AC-3.** `a_argument_30.ken` and `a_in_a_sum_30.ken` end natively and equal
+  `ken run`; the row limits the processor time. (`a_under_a_map_30.ken` was never
+  built by any compiler: `LANG-NATIVE-FOLD-CALLS-A-WALK-WITH-A-FUNCTION`.)
 - **AC-4.** The rows of `rt_native_chosen_functions_in_a_chain` stay green, sizes
   included.
 - **AC-5, the class.** The handoff lists each place where the step moves a term under

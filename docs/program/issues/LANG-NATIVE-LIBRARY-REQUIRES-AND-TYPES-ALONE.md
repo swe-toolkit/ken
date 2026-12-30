@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-REQUIRES-AND-TYPES-ALONE
 title: "A compiled library cannot export a function with a requires clause, nor a type that no exported function mentions"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

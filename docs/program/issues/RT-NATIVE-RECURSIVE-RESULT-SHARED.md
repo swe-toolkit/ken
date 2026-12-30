@@ -34,6 +34,10 @@ many times the arm uses it.
   `let down : Int = recursive result for k`, and a function that is called twice
   reads `down`. With 15 levels native and `ken run` agree. With 30 levels `ken run`
   answers at once, and the native program was stopped after 30 s.
+- **The same without a `let`:** `c_top_level_30.ken` in
+  `/workspaces/ken/tmp/adversary-scratch/recursive-result-as-an-argument/` calls a
+  function at the top level twice, each time with the recursive result. It does not
+  end with the compilers of UNION-57 and UNION-58 (`evt_3er0s24nvkvh1`).
 - **Not tested:** the likely repair, one binding at the start of the method.
 - A value that is a function or a host computation is outside this package;
   `LANG-NATIVE-ARGUMENT-EVALUATED-ONCE` covers copied arguments in general.
