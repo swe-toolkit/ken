@@ -91,8 +91,18 @@ or a host representation. This is the shared comparison for routing
 (chapter 75 §2), HTTP/1.1 framing, RecordLog, and JsonText.
 
 The public `instance Ord Octet` orders octets by unsigned value.
-`octets_order` orders lists of octets lexicographically;
+`octets_order` orders lists of octets lexicographically: the first differing
+octet decides by unsigned value, and a string precedes its extensions.
 `octets_order_agrees` proves its comparisons agree with the list instance.
+
+```ken
+pub const octets_order : Ord (List Octet)
+pub theorem octets_order_agrees
+      (xs : List Octet) (ys : List Octet)
+    : Equal Bool
+        (ord_leq_at (List Octet) octets_order xs ys)
+        (ord_leq_at (List Octet) (Ord_instance_List Octet Ord_instance_Octet) xs ys)
+```
 
 ### 1.2 Encoding and decoding
 
