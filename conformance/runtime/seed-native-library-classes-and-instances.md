@@ -476,7 +476,7 @@ unrelated admission or source check to fail.
   dictionary; the `Console` reach assertion must fail.
 - `transitive-instance-reaches-fixed-point` (gated:
   `LANG-NATIVE-LIBRARY-INSTANCES`): select instances only once; the
-  `Shows Int` reach fails.
+  `Inner Bool` reach fails.
 - `automatic-instance-visibility-and-omission` (gated:
   `LANG-NATIVE-LIBRARY-INSTANCES`): export a private-class instance name
   or omit the required public-instance consequence note; the corresponding

@@ -298,7 +298,7 @@ First-party provenance includes the earlier Chapter 49 text at exact tip
 `evt_76dsgfq2q9f9b`, its four-change child approval `evt_45vjd76fcsb62`,
 and the current v7 Chapter 49 text at exact Spec tip
 `7d270be4e4bf0b9cd84631377d6381181a37fa6e`. The `big` effect-walk row
-follows ruling `evt_2v992m3g4ewy`. No external references, `local/refs`, or
+follows ruling `evt_79p35a9mm2x6c`. No external references, `local/refs`, or
 copyleft material were consulted.
 
 CV ran targeted local program tests at runtime code tip `f7215dc8b`:
