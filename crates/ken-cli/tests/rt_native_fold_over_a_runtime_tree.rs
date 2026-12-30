@@ -1050,6 +1050,13 @@ fn deep (n : Nat) : T =
 fn sum (t : T) : Int =
   match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ (0 : Int); Cons p more ↦ add_int (p.1) (add_int (mul_int 3 (recursive result for p)) (mul_int 2 (recursive result for more))) } }"#,
         "sum (deep n)";
+    constant_pairs_folded_in_an_operand: [1, 50, 28, 28],
+        r#"data T = Leaf Int | Node (List ((n : Int) × T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf (1 : Int); Suc m ↦ match m { Zero ↦ Node (Cons ((n : Int) × T) ((2 : Int), Leaf (3 : Int)) (Cons ((n : Int) × T) ((4 : Int), Leaf (5 : Int)) (Nil ((n : Int) × T)))); Suc _ ↦ Node (Cons ((n : Int) × T) ((6 : Int), Leaf (7 : Int)) (Nil ((n : Int) × T))) } }
+fn sum (t : T) : Int =
+  match t { Leaf k ↦ k; Node c ↦ add_int (1 : Int) (match c { Nil ↦ (0 : Int); Cons p more ↦ add_int (p.1) (add_int (mul_int 3 (recursive result for p)) (mul_int 2 (recursive result for more))) }) }"#,
+        "sum (deep n)";
     a_child_in_the_first_field_of_an_instance: [10, 16, 28, 52],
         r#"class Named a { value : a ; label : Int }
 data T = Leaf Int | Node (List (Named T))
@@ -1081,10 +1088,11 @@ fn sum (t : T) : Int =
     )
 }
 
-// Transition sentinel: a lifted position that names more than one child retires the row
-// it covers. MEASURED: each program ends with the stated codes under `ken run` and is
-// refused with a code. CLAIMED: the result for a pair that holds more than one child is
-// never taken for the result of one of them. THE GAP: one form of each shape.
+// Transition sentinel, retired by
+// LANG-NATIVE-NESTED-RESULT-OF-A-PAIR-WITH-TWO-CHILDREN. MEASURED: each program ends
+// with the stated codes under `ken run` and is refused with a code. CLAIMED: the result
+// for a pair that holds more than one child is never taken for the result of one of
+// them. THE GAP: one form of each shape.
 #[test]
 fn the_result_for_a_pair_with_more_than_one_child_does_not_build() {
     let folds = [
