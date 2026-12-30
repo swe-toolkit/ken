@@ -1023,7 +1023,7 @@ fn an_owner_of_a_link_and_of_the_root_in_the_model() {
                 reached.push(ken_interp::FsTrace::ChangeOwner {
                     path: changed.to_vec(),
                     owner: ken_host::OwnerNumberV1::Unchanged,
-                    group: ken_host::OwnerNumberV1::Number(7),
+                    group: ken_host::OwnerNumberV1::of(Some(Some(7))),
                 });
             } else {
                 assert_err(&env, &answer);

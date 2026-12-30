@@ -8693,6 +8693,7 @@ mod tests {
     #[test]
     fn the_words_of_an_owner_are_decoded_and_bounded() {
         use crate::OwnerNumberV1::{Number, OutOfRange, Unchanged};
+        let id = |number| Number(crate::OwnerIdV1::new(number).unwrap());
         let path = b"f";
         let decoded = |owner: [u64; 2], group: [u64; 2], entry: u64| {
             let request = FsChangeOwnerRequestV1 {
@@ -8734,16 +8735,16 @@ mod tests {
         for (words, number) in [
             ([0, 0], Some(Unchanged)),
             ([0, 1], Some(OutOfRange)),
-            ([0, 2], Some(Number(0))),
-            ([4_294_967_294, 2], Some(Number(4_294_967_294))),
+            ([0, 2], Some(id(0))),
+            ([4_294_967_294, 2], Some(id(4_294_967_294))),
             ([4_294_967_295, 2], Some(OutOfRange)),
             ([u64::MAX, 2], Some(OutOfRange)),
             ([1, 0], None),
             ([1, 1], None),
             ([0, 3], None),
         ] {
-            let first = number.map(|number| (number, Number(7), false));
-            let second = number.map(|number| (Number(7), number, true));
+            let first = number.map(|number| (number, id(7), false));
+            let second = number.map(|number| (id(7), number, true));
             assert_eq!(decoded(words, [7, 2], 0), first, "owner {words:?}");
             assert_eq!(decoded([7, 2], words, 1), second, "group {words:?}");
         }

@@ -63,7 +63,7 @@ pub use abi_v1::{
 pub use capability::*;
 pub use effect_v1::*;
 pub use file_time_v1::FileTimeV1;
-pub use owner_number_v1::OwnerNumberV1;
+pub use owner_number_v1::{OwnerIdV1, OwnerNumberV1};
 #[cfg(target_os = "linux")]
 pub use net_v1::{
     DatagramReceivedV1, DatagramSocketV1, SocketAddressV1, SocketFamilyV1, StreamOptionV1,
@@ -788,7 +788,7 @@ mod linux {
     ) -> io::Result<()> {
         let asked = |number| match number {
             OwnerNumberV1::Unchanged => Ok(None),
-            OwnerNumberV1::Number(number) => Ok(Some(number)),
+            OwnerNumberV1::Number(number) => Ok(Some(number.get())),
             OwnerNumberV1::OutOfRange => Err(io::Error::from(io::ErrorKind::InvalidInput)),
         };
         let owner = asked(owner)?.map(fs::Uid::from_raw);

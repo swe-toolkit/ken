@@ -1506,7 +1506,7 @@ fn put_owner_number(out: &mut Vec<u8>, number: crate::OwnerNumberV1) {
         crate::OwnerNumberV1::Unchanged => put_u8(out, 0),
         crate::OwnerNumberV1::Number(number) => {
             put_u8(out, 1);
-            out.extend_from_slice(&number.to_be_bytes());
+            out.extend_from_slice(&number.get().to_be_bytes());
         }
         crate::OwnerNumberV1::OutOfRange => put_u8(out, 2),
     }
@@ -1519,10 +1519,8 @@ fn get_owner_number(
         0 => crate::OwnerNumberV1::Unchanged,
         1 => {
             let octets = cursor.take(4)?.try_into().map_err(|_| EffectTraceWireError)?;
-            match u32::from_be_bytes(octets) {
-                u32::MAX => return Err(EffectTraceWireError),
-                number => crate::OwnerNumberV1::Number(number),
-            }
+            let number = crate::OwnerIdV1::new(u32::from_be_bytes(octets));
+            crate::OwnerNumberV1::Number(number.ok_or(EffectTraceWireError)?)
         }
         2 => crate::OwnerNumberV1::OutOfRange,
         _ => return Err(EffectTraceWireError),
@@ -3022,15 +3020,16 @@ mod tests {
     #[test]
     fn requests_for_an_owner_round_trip() {
         use crate::OwnerNumberV1::{Number, OutOfRange, Unchanged};
+        let number = |number| Number(crate::OwnerIdV1::new(number).unwrap());
         for (owner, group, entry, octets) in [
-            (Unchanged, Number(0x0102_0304), false, &[0, 1, 1, 2, 3, 4, 0][..]),
+            (Unchanged, number(0x0102_0304), false, &[0, 1, 1, 2, 3, 4, 0][..]),
             (
-                Number(4_294_967_294),
+                number(4_294_967_294),
                 Unchanged,
                 true,
                 &[1, 0xff, 0xff, 0xff, 0xfe, 0, 1],
             ),
-            (OutOfRange, Number(0), false, &[2, 1, 0, 0, 0, 0, 0]),
+            (OutOfRange, number(0), false, &[2, 1, 0, 0, 0, 0, 0]),
         ] {
             let request = CanonicalRequestV1::FsChangeOwner {
                 path: b"f".to_vec(),

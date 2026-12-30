@@ -7499,6 +7499,7 @@ mod tests {
     fn changing_an_owner_needs_the_change_owner_right_alone() {
         use crate::OwnerNumberV1::{Number, OutOfRange, Unchanged};
         use crate::RightSet;
+        let one = Number(crate::OwnerIdV1::new(1).unwrap());
         let operation = HostOpV1::FsChangeOwner;
         let changed = CanonicalOutcomeV1::Success(CanonicalReplyV1::Unit);
         let refused = |cause| {
@@ -7523,13 +7524,13 @@ mod tests {
             (
                 RightSet::CHANGE_OWNER,
                 crate::AUTH_FULL,
-                [Number(1), Unchanged],
+                [one, Unchanged],
                 changed.clone(),
             ),
             (
                 RightSet::ALL,
                 crate::AUTH_FULL,
-                [Unchanged, Number(1)],
+                [Unchanged, one],
                 changed,
             ),
             (
@@ -7553,7 +7554,7 @@ mod tests {
             (
                 RightSet::NONE,
                 crate::AUTH_FULL,
-                [Number(1), OutOfRange],
+                [one, OutOfRange],
                 invalid,
             ),
         ] {
@@ -8052,7 +8053,7 @@ mod tests {
                 CanonicalRequestV1::FsChangeOwner {
                     path: b"a".to_vec(),
                     owner: crate::OwnerNumberV1::Unchanged,
-                    group: crate::OwnerNumberV1::Number(1),
+                    group: crate::OwnerNumberV1::of(Some(Some(1))),
                     entry: false,
                 },
             ),

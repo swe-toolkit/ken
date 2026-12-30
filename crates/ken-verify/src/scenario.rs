@@ -5670,12 +5670,13 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
     #[test]
     fn owners_match_across_real_twin_roots_and_are_told_apart() {
         use ken_host::OwnerNumberV1::{Number, OutOfRange, Unchanged};
+        let id = |number| Number(ken_host::OwnerIdV1::new(number).unwrap());
         const FIRST: &str = "change_owner AFull cap (bytes_encode \"file.bin\") \
              (Some Int (7 : Int)) (Some Int (8 : Int))";
         let expected = ExpectedFsEffect::ChangeOwner {
             path: b"file.bin".to_vec(),
-            owner: Number(7),
-            group: Number(8),
+            owner: id(7),
+            group: id(8),
             entry: false,
         };
         let run = run_scenario(&change_owner_scenario(FIRST, expected.clone()))
@@ -5692,7 +5693,7 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
             group,
             entry,
         };
-        assert_eq!(first.request, asked(Number(7), Number(8), false));
+        assert_eq!(first.request, asked(id(7), id(8), false));
         assert_eq!(
             beyond.request,
             CanonicalRequestV1::FsChangeOwner {
@@ -5715,9 +5716,9 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
             ));
         }
         for wrong in [
-            asked(Number(8), Number(7), false),
-            asked(Number(7), Unchanged, false),
-            asked(Number(7), Number(8), true),
+            asked(id(8), id(7), false),
+            asked(id(7), Unchanged, false),
+            asked(id(7), id(8), true),
         ] {
             let mut native = run.native.clone();
             native.effect_trace[0].request = wrong;
