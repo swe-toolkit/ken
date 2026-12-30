@@ -218,6 +218,8 @@ operation:
 | `FsHandleMetadata` | `[(Target, file)]` |
 | `FsReadAt` | `[(File, file), (Buffer, buffer)]` |
 | `FsWriteAt` | `[(File, file), (Buffer, buffer)]` |
+| `FsReadNext` | `[(File, file), (Buffer, buffer)]` |
+| `FsWriteNext` | `[(File, file), (Buffer, buffer)]` |
 | `BufferFreeze` | `[(Target, buffer)]` |
 | `ResourceRelease` | `[(Target, released)]` |
 
@@ -316,6 +318,8 @@ ResourceLifetimeObligation {
         (FsHandleMetadata, Target),
         (FsReadAt, File),
         (FsWriteAt, File),
+        (FsReadNext, File),
+        (FsWriteNext, File),
         (ResourceRelease, Target),
       ],
     },
@@ -325,6 +329,8 @@ ResourceLifetimeObligation {
       require_same_at: [
         (FsReadAt, Buffer),
         (FsWriteAt, Buffer),
+        (FsReadNext, Buffer),
+        (FsWriteNext, Buffer),
         (BufferFreeze, Target),
         (ResourceRelease, Target),
       ],
@@ -352,9 +358,11 @@ that record:
 ```text
 FsHandle:
   [(FsHandleMetadata, Target), (FsReadAt, File),
-   (FsWriteAt, File), (ResourceRelease, Target)]
+   (FsWriteAt, File), (FsReadNext, File),
+   (FsWriteNext, File), (ResourceRelease, Target)]
 Buffer:
   [(FsReadAt, Buffer), (FsWriteAt, Buffer),
+   (FsReadNext, Buffer), (FsWriteNext, Buffer),
    (BufferFreeze, Target), (ResourceRelease, Target)]
 ```
 
@@ -384,10 +392,10 @@ The monitor template consumes the sole `EffectObservation`: its events are
 `TerminalExitClass = NormalReturn | ReturnedError | ControlledTrap`. On
 successful acquisition, the external Ward project binds the identity at the
 plan's `bind_at` role. Every listed use and settlement must carry that same
-identity at the listed role. Thus, when present, `FsReadAt` and `FsWriteAt`
-are checked at both roles: their `File` binding equals the identity bound
-by the applicable file acquisition, and their `Buffer` binding equals the
-allocated buffer identity.
+identity at the listed role. Thus, when present, `FsReadAt`, `FsWriteAt`,
+`FsReadNext`, and `FsWriteNext` are checked at both roles: their `File`
+binding equals the identity bound by the applicable file acquisition, and
+their `Buffer` binding equals the allocated buffer identity.
 
 The template requires exactly one settlement for each identity, forbids
 successful use after settlement, retains each settlement outcome, and requires

@@ -229,8 +229,10 @@ When opening a named pipe, `ResourceRead` and `readFile` wait for a writer.
 `ResourceWriteCreate` waits for a reader if opening an existing pipe;
 `CreateNew` and `CreateNewPrivate` instead return `AlreadyExists`.
 `ResourceMetadata` does not wait for either end. `readFile` reads the
-pipe's octets through end, without seeking. `writeFile` and `append_file`
-retain their existing behavior on a pipe and do not wait for a reader.
+pipe's octets through end, without seeking. On an existing pipe,
+`append_file` returns `IOError.Other 29` (`ESPIPE`) and `writeFile` with
+`CreatePolicy.CreateOrTruncate` returns `IOError.InvalidInput`. Neither
+opens the pipe to write, so neither waits for a reader.
 For an admitted transfer (§1.7.1), `readNext` waits for octets and
 `writeNext` waits for room. A signal whose default action terminates the
 program ends each of these waits; a claimed signal does not, as for
