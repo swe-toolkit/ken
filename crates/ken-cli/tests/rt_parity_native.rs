@@ -6474,9 +6474,12 @@ fn assert_d1_route_control_child() {
 //       misroute-read (direct->checked + drop recursor) -> WrongSource + ProducerSourceFromEntry
 //     plus composed_return_forward_ret_authority_population_is_exact / role_witness
 //     (planned==formed: the static route exists and is unique).
-//   - The runtime route-control MECHANISM itself stays under test via drop_write
-//     (the WRITE route is unspecialized -- live producer, None below -- so its
-//     producer-reached assertion is kept).
+//   - drop_write claims only that the edge is EMITTED with the changed word (the
+//     WRITE route is unspecialized -- live producer, None below -- so its
+//     producer-reached assertion is kept). Its run never takes that edge. That a
+//     wrong word stops the program is shown by
+//     `a_wrong_control_word_stops_the_program_in_the_planned_trap` in ken-runtime,
+//     which runs one.
 // Frame-1 binder-field edges are member returning edges since BC; the control
 // reaches them. The active marker records emission, not runtime application.
 d1_route_case!(
@@ -6485,7 +6488,7 @@ d1_route_case!(
     Some(("active-checked-to-direct", D1ControlSite::AppliedActive)),
     None,
     Some(
-        "D3-specialized read: runtime active checked->direct word eliminated; static route fail-closed by forward_ret ProjectionDisagreement+WrongMember; denotation by child-body parity; mechanism kept live by drop_write"
+        "D3-specialized read: runtime active checked->direct word eliminated; static route fail-closed by forward_ret ProjectionDisagreement+WrongMember; denotation by child-body parity; the emission of a changed word by drop_write"
     )
 );
 d1_route_case!(

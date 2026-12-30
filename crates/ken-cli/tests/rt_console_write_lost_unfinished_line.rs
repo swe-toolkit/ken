@@ -6,17 +6,18 @@
 //! `spec/30-surface/36-effects.md` section 2.1 states the rules, and the cases of
 //! `conformance/surface/ffi-io/seed-console-write.md` are the first five tests.
 //! One Ken program performs them, as `ken run` and as a native artifact. The
-//! last test runs the tools that lost an unfinished line.
+//! tools that lost an unfinished line are run in
+//! `cat_console_write_tools_lose_a_line.rs`, because they need the whole catalog.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 // An interpreted run took a few seconds here, checking included. The limit
@@ -432,78 +433,4 @@ fn a_write_that_is_taken_in_part_answers_an_error() {
     let page = "x".repeat(PAGE);
     let first = format!("{page}{}", "z".repeat(9000 - PAGE));
     assert_eq!(write_then_recover(&first, PAGE), lost_after(&page));
-}
-
-/// A tool's source, options that end its output in a newline, and options that do not.
-type Tool = (
-    &'static str,
-    &'static [&'static str],
-    &'static [&'static str],
-);
-
-const TOOLS: [Tool; 10] = [
-    ("examples/cat/cat.ken.md", &["line"], &["piece"]),
-    ("examples/head/head.ken.md", &["line"], &["piece"]),
-    ("examples/tail/tail.ken.md", &["line"], &["piece"]),
-    ("examples/tac/tac.ken", &["line"], &["piece"]),
-    ("examples/expand/expand.ken.md", &["line"], &["piece"]),
-    ("examples/unexpand/unexpand.ken.md", &["line"], &["piece"]),
-    ("examples/basename/basename.ken", &["x"], &["-z", "x"]),
-    ("examples/dirname/dirname.ken", &["x"], &["-z", "x"]),
-    ("examples/base64/base64.ken.md", &["line"], &["-w0", "line"]),
-    ("examples/base32/base32.ken.md", &["line"], &["-w0", "line"]),
-];
-
-fn into_full(tool: &str, arguments: &[&str], directory: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_ken"))
-        .arg("run")
-        .arg(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join(tool),
-        )
-        .arg("--")
-        .args(arguments)
-        .current_dir(directory)
-        .env_remove("RUST_MIN_STACK")
-        .stdin(Stdio::null())
-        .stdout(File::options().write(true).open("/dev/full").unwrap())
-        .output()
-        .unwrap()
-}
-
-/// Promise class: durable invariant.
-///
-/// MEASURED: under `ken run`, each tool's exit code and standard error for an
-/// output that ends in no newline, beside those for one that does, both into
-/// `/dev/full`. CLAIMED: a tool ends the same way whichever it loses, and never
-/// with exit 0. THE GAP: the messages themselves are pinned by each tool's own
-/// rows; other tools that can end their output without a newline have no row.
-#[test]
-fn a_tool_that_loses_an_unfinished_line_fails_as_with_a_finished_one() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("line"), "x\n").unwrap();
-    std::fs::write(directory.path().join("piece"), "x").unwrap();
-    let left = Mutex::new(TOOLS.to_vec());
-    let wrong = Mutex::new(Vec::new());
-    std::thread::scope(|scope| {
-        for _ in 0..2 {
-            scope.spawn(|| loop {
-                let Some((tool, line, piece)) = left.lock().unwrap().pop() else {
-                    return;
-                };
-                let [line, piece] = [line, piece].map(|arguments| {
-                    let output = into_full(tool, arguments, directory.path());
-                    let said = String::from_utf8_lossy(&output.stderr).into_owned();
-                    (output.status.code(), said)
-                });
-                if piece != line || !piece.0.is_some_and(|code| code != 0) {
-                    let row = format!("{tool}: {piece:?} beside {line:?}");
-                    wrong.lock().unwrap().push(row);
-                }
-            });
-        }
-    });
-    let wrong = wrong.into_inner().unwrap();
-    assert!(wrong.is_empty(), "{wrong:#?}");
 }
