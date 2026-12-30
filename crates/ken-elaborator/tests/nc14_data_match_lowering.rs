@@ -726,17 +726,23 @@ fn merges_of_peanoish(
     scalar_merge_observations_for_program(&mut program, example, "ken_dasm_c2_user_data")
 }
 
-/// Promise class: durable invariant. Exact checked `Nat` identity, not a
-/// nullary-plus-unary recursive shape, is what licenses `StructuralNat`.
+/// Exact checked `Nat` identity, not a nullary-plus-unary recursive shape, is what
+/// licenses `StructuralNat`. The row has two promises about a choice between
+/// `PSuc PZero` and `PZero`, of a user type with `Nat`'s shape.
 ///
-/// MEASURED: what arrives at the scalar merge from a choice between `PSuc PZero` and
-/// `PZero`, once with each value taken out of a field and once written out. CLAIMED:
-/// a user type with `Nat`'s shape keeps its own constructor, which the merge
-/// refuses, and never gets the number form. The planner foresees that a written-out
-/// constructor needs a word, so nothing of that choice arrives. It does not know
-/// what a field holds, so that value arrives and shows the refusal. THE GAP: if the
-/// planner learns to look into a field, the first choice no longer arrives either,
-/// and this row asks for another one; no program is run here.
+/// **Promise class: transition sentinel,** for the first choice, whose values are taken
+/// out of a field. MEASURED: `PSuc` arrives at the scalar merge once, as a constructor,
+/// and is refused. CLAIMED: the refusal is reached, so the second promise is not kept
+/// by a merge that sees nothing. It retires when the planner foresees that a value taken
+/// out of a field needs a word: then nothing arrives, no program is worse for it, and
+/// this choice has to be replaced by one that the planner does not foresee. Only this
+/// row reads the observation of `PSuc`; the checked `Nat` above has its own.
+///
+/// **Promise class: durable invariant,** for both choices. MEASURED: nothing that
+/// arrives from them has the number form or is admitted. CLAIMED: a user type with
+/// `Nat`'s shape never gets that form, whatever the planner foresees. THE GAP: the
+/// written-out choice is foreseen already, so nothing of it arrives, and no program is
+/// run here.
 #[test]
 fn peano_shaped_user_data_remains_an_exact_constructor() {
     let package = "dasm_c2_user_data_pkg";
@@ -750,6 +756,7 @@ fn peano_shaped_user_data_remains_an_exact_constructor() {
         .iter()
         .filter(|observation| observation.constructor.as_deref() == Some(psuc.as_str()))
         .collect::<Vec<_>>();
+    // The sentinel.
     assert_eq!(
         psuc_arrivals.len(),
         1,
@@ -761,6 +768,7 @@ fn peano_shaped_user_data_remains_an_exact_constructor() {
         "Peano shape alone must not enter the StructuralNat admission"
     );
 
+    // The invariant.
     let written_out = merges_of_peanoish(package, "PSuc PZero", "PZero");
     for observation in observations.iter().chain(&written_out) {
         assert!(
