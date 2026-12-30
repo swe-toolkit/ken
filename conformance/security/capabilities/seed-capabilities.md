@@ -35,14 +35,21 @@ generalizes.
 
 **I-4 §C RESHAPE boundary.** This seed's attenuation cases name the semantic
 runner/host operation realized by `capabilities.rs::attenuate`; they do **not**
-place `attenuate` in Ken's source environment. The program-facing I-4 wrappers
-only consume opaque capabilities minted from the parsed program header:
-`readFile` is authority-polymorphic and `writeFile` requires `Cap AFull`. Ken
-source exposes neither an opaque-`Cap` constructor nor any capability-producing
-attenuation function. Raw `attenuate` and `revoke` are trusted host management
-actions and both remain unbound in Ken. Sections C and D therefore observe
-host-managed capability values and their real authority checks; a Ken source
-management call is not their fixture.
+place raw `attenuate` in Ken's source environment. The program-facing I-4
+wrappers consume opaque capabilities minted from the parsed program header:
+`readFile` is authority-polymorphic and `writeFile` requires `Cap AFull`. The
+directory-bracket pair (`38 §1.14.3`) is the only source-visible producer of a
+scoped child, supplied to its body. Ken source has no `Cap` constructor and no
+raw `attenuate` or `revoke` management operation. Sections C and D observe
+host-managed capability values and their real authority checks; the bracket's
+child behavior is covered by the filesystem directory-bracket seed.
+
+Directory-bracket reconciliation: exact draft Spec tip
+`a2c234b0f21a67115eb68b49f4030c8ed9b7d25c`, Architect ruling
+`evt_qw0xgqc6zagb`, Steward ruling `evt_32qez0e4jnt5c`, spec-author handoff
+`evt_1ytrvm9rr75wd`, and spec-leader handoff `evt_18bfb1bj6481j`. This
+reconciliation is an authored expectation; no new build or test result is
+claimed.
 
 ## Reading these cases — the Sec2-specific disciplines
 
@@ -86,8 +93,9 @@ direction and passes green-vs-green under a flipped order.
 **No amplification is an ABSENCE — assert no operation exists (`62 §3.2`).**
 "Downward-only" rests on three facts: the trusted-Rust, conformance-netted
 semantic bound (above),
-the **enumerated absence** of any Ken-callable capability producer
-(`attenuate`/`revoke`/`strengthen`/`amplify`/public-`Cap` constructor), and
+the **enumerated source boundary**: the directory-bracket pair is the sole
+Ken-callable producer of a scoped child; raw `attenuate`/`revoke`, a public
+`Cap` constructor, and any other producer remain absent; and
 **unforgeability** (`62 §2.2`: `Cap E` is opaque). The semantic host operation
 still satisfies the `⊑` bound at `w = ⊤`; that does not expose it to Ken source.
 
@@ -212,12 +220,14 @@ not a capability-producing surface spelling; deferred runtime mechanisms remain
 ### security/capabilities/no-amplifying-operation-exists
 - spec: `62 §3.2`/`§2.2`
 - given: a holder of `c : Cap E` seeking a `c'' : Cap E` with `authority c'' ⊐
-  authority c` — enumerate Ken's source environment for `attenuate`/`revoke`/
-  `strengthen`/`amplify`/a public `Cap` constructor, while separately applying
-  the runner/host semantic attenuation at `w = ⊤`
-- expect: **no Ken-callable capability producer exists** and `Cap E` exposes no
-  constructor (`62 §2.2`). The separate semantic host derivation still yields
-  `authority c' ⊑ authority c` and cannot exceed the parent even at `w = ⊤`.
+  authority c` — enumerate the source-visible producer paths, including
+  `withCapabilityAt` and `withEntryCapabilityAt`, and the opaque `Cap`
+  constructor surface. Separately apply the runner/host semantic attenuation
+  at `w = ⊤`.
+- expect: raw `attenuate` and `revoke` remain unbound, `Cap E` exposes no
+  constructor, and the directory-bracket pair is the only source-visible
+  scoped producer. Its child cannot exceed `c`; the separate semantic host
+  derivation still yields `authority c' ⊑ authority c` at `w = ⊤`.
 - why: (soundness) **assert absence** — "downward-only" is the conjunction of
   the trusted-Rust + conformance-netted semantic bound ({C1, C2, C3}), this
   enumerated Ken-surface absence, and unforgeability (`62 §2.2`). The kernel
@@ -690,7 +700,8 @@ against a naive path-string implementation is not an acceptable substitute.
   and scope `dir1/../dir2` from parent scope `dir1`.
 - expect: the canonical rights+scope narrowing **discharges**. Each single-axis
   widening is **undischargeable** (`Unknown`), with the other axis held fixed.
-  No Ken-callable attenuation or opaque-`Cap` construction is introduced.
+  No general-purpose `attenuate` function or public `Cap` constructor is
+  introduced; the directory-bracket pair remains the sole scoped producer.
 - why: the accept/reject orientations isolate both components of the product
   order and catch a backwards `⊑` or a join disguised as meet. As in C3, the
   emitted `Eq` + `Refl` mirrors the elaborator's Rust comparison; the kernel
@@ -800,8 +811,9 @@ against a naive path-string implementation is not an acceptable substitute.
   bug this pair forecloses (`62 §3.2`/`§H`, ADR-0017 §2).
 - **Semantic operation vs Ken surface {C1–C4, D1–D4}** — attenuation and
   revocation use the trusted host harness and real opaque values. C4 and the I-4
-  surface case independently require both raw management names and every `Cap`
-  producer to remain absent from Ken. A source wrapper fails this class.
+  surface case require raw management names and public `Cap` constructors to
+  remain absent; the directory-bracket pair is the sole scoped producer. A raw
+  management wrapper or any second or general producer fails this class.
 - **Bounded runtime contract {D1–D4}** — all cases agree on copied identity,
   selective descendant closure, resource provenance, two distinct public
   projections, admission, and settlement. They are RED until ABI-REVOKE, but the
@@ -840,8 +852,9 @@ in this WP to avoid a stale-sibling contradiction; the `supply-chain/` and
 AC1–AC3 + AC5-static + AC6 exercise the landed capability-passing,
 authority-check, and refinement-obligation machinery (`36 §2.5`, `34 §5`/
 `21 §2`). Section C reaches `capabilities.rs::attenuate` and its discharge
-directly at the semantic host boundary; it deliberately has no Ken-callable
-attenuation fixture. Section D is the **RED UNTIL ABI-REVOKE** runtime contract;
+at the semantic host boundary; it has no raw Ken-callable `attenuate` fixture.
+The directory-bracket seed covers the sole scoped source producer separately.
+Section D is the **RED UNTIL ABI-REVOKE** runtime contract;
 Runtime may choose its mechanism, but must satisfy D1–D4 before the bounded
 OS-operation face is conformant. General space realization remains open. Audit
 record emission (E1) remains deferred to runtime/`Ward`. The authority lattice

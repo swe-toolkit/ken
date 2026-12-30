@@ -245,6 +245,11 @@ claim with no conformance case is a claim no one can rely on
   empty and multi-batch results, sticky `DirectoryEnd`, exactly-once names for
   an unmodified directory without an order promise, and `NotDirectory` under
   `FileOperation.OpReadDirectory` when a regular file is opened as a directory.
+- `surface/ffi-io/seed-filesystem-directory-bracket.md` —
+  RT-FS-NAMES-FROM-AN-OPEN-FOLDER, `38 §1.14.3`, `62 §3.3`: no-follow
+  links, opened-directory identity, both opening forms, held-right and
+  metadata boundaries, EXECUTE/Net removal, returned-cap revocation and slot
+  reuse, rooted paths, mode-000 opening, and nested brackets.
 - `surface/ffi-io/seed-directory-stream-enoent.md` —
   SPEC-REMOVED-DIRECTORY-END `38 §1.14.2`: ENOENT from a removed held
   directory yields sticky End in both lanes; per-entry status ENOENT omits
