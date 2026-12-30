@@ -115,9 +115,10 @@ source-level producer program.
 
 - promise class: durable invariant.
 - spec: §49 §§2.3, 4.1, 6, 7.4; §33 §§3, 4.
-- given: L, M, and C each define a module named `Util`. Each module has
-  a different `step` function and a data family whose constructor order
-  differs from the other two. Each `step` adds its module's own constant.
+- given: L, M, and C each define an inline module named `Util` in their own
+  source. Each module has a different `step` function and a data family whose
+  constructor order differs from the other two. Each `step` adds its module's
+  own constant.
   L and M export generic functions that use their own `Util`; C also uses
   its own module. Build both libraries and
   compare the linked program with the corresponding source build.

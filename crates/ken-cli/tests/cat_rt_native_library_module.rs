@@ -1,21 +1,22 @@
 //! LANG-NATIVE-LIBRARY-GENERIC-AND-HIGHER-ORDER-EXPORTS: a generic module of the catalog as
-//! a compiled library.
+//! a compiled library. LANG-NATIVE-LIBRARY-SHARES-CATALOG-TYPES: a type of a module that a
+//! library and a program both import.
 //!
-//! **Source.** `spec/40-runtime/49-library-artifact-contract.md` sections 4.1 and 7, and
-//! the package's AC-3. The other rows of the package are in
-//! `rt_native_library_checked_exports`. This one stands alone because the language lane of
-//! CI removes the module that it reads.
+//! **Source.** `spec/40-runtime/49-library-artifact-contract.md` sections 2.3, 4.1, 6 and
+//! 7, AC-3 of the first package and AC-1 of the second. Their other rows are in
+//! `rt_native_library_checked_exports` and `rt_native_library_shared_types`. These stand
+//! alone because the language lane of CI removes the modules that they read.
 //!
-//! **Promise class.** Durable invariant: a program answers the same with the module's
-//! library and with its source. **MEASURED:** standard output of both builds. **GAP:** one
-//! module and three of its functions.
+//! **Promise class.** Durable invariant: a program answers the same with a library and
+//! with its source. **MEASURED:** standard output of both builds. **GAP:** two modules,
+//! three functions of the one and one type of the other.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 #[path = "support/native_library.rs"]
 mod native_library;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use native_library::*;
 
@@ -65,4 +66,40 @@ fn bit (b : Bool) : Int = match b {{ True ↦ (1 : Int); False ↦ (0 : Int) }}
         let run = folder.run(&["55", "12"]);
         assert_eq!(run.stdout, b"101\n0\n", "{run:?}");
     }
+}
+
+const READS_VALIDATION: &str = "import Data.Sums.Validation (Validation, Valid, Invalid)
+pub fn good (v : Validation Int Int) : Int =
+  match v { Valid n ↦ n; Invalid e ↦ mul_int e (10 : Int) }
+";
+
+const MAKES_VALIDATION: &str = "import T (good)
+import Data.Sums.Validation (Validation, Valid, Invalid)
+
+fn answer (n : Int) : Int = good (match leq_int n (5 : Int) {
+  True ↦ Valid Int Int n; False ↦ Invalid Int Int n })
+";
+
+#[track_caller]
+fn answers(folder: &Folder, libraries: &[(PathBuf, String)]) {
+    let output = folder.build(MAKES_VALIDATION, libraries);
+    assert!(output.status.success(), "{output:?}");
+    let run = folder.run(&["3", "8"]);
+    assert_eq!(run.stdout, b"3\n80\n", "{run:?}");
+}
+
+/// AC-1 of the second package. The program makes both constructors.
+#[test]
+fn a_program_and_a_library_have_one_type_of_the_catalog() {
+    let catalog = Folder::with_catalog(&[]);
+    let built = Library::in_folder(catalog, "T", READS_VALIDATION, &["good"]);
+    let folder = Folder::with_catalog(&[]);
+    answers(&folder, &[built.pinned()]);
+}
+
+/// The other half of the row above, on its own since each build reads the catalog.
+#[test]
+fn the_same_program_answers_the_same_from_source() {
+    let folder = Folder::with_catalog(&[("T", READS_VALIDATION)]);
+    answers(&folder, &[]);
 }

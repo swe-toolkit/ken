@@ -138,6 +138,7 @@ ken_diagnostic::define_error_codes! {
     Self::LibraryImport { .. } => ("E0093", "native_build.library_import"),
     ;
     Self::Driver(error) => error.code(),
+    Self::Namesakes { error, .. } => error.code(),
     Self::Packaging(error) => error.code(),
 }
 

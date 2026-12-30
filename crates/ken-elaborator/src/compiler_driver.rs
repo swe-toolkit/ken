@@ -38,6 +38,7 @@ mod constructor_digests;
 mod delegated_tests;
 mod library_effects;
 mod library_import;
+mod library_modules;
 mod library_types;
 #[cfg(test)]
 mod literal_value_tests;
@@ -49,9 +50,9 @@ mod px10_plan_census_tests;
 use bracket_regions::collect_normalized_bracket_regions;
 use constructor_digests::constructor_digests;
 pub use bracket_regions::NormalizedBracketRegion;
-pub use library_effects::DeclaredEffects;
+pub use library_effects::{DeclaredEffects, DeclaredFact, Premises};
 pub use library_import::{
-    import_libraries, ImportedLibraries, LibraryImport, LibraryImportCheck,
+    import_libraries, ImportedLibraries, ImportingProgram, LibraryImport, LibraryImportCheck,
 };
 pub use native_library::{
     build_native_library, elaborate_library_sources, CheckedLibraryExport,
@@ -343,6 +344,12 @@ pub enum NativeProgramBuildError {
         check: LibraryImportCheck,
         reason: String,
     },
+    /// The kernel's refusal of two types that hold different declarations of one name,
+    /// with a line for each two of them.
+    Namesakes {
+        error: CompilerDriverError,
+        pairs: Vec<String>,
+    },
 }
 
 impl fmt::Display for NativeProgramBuildError {
@@ -359,6 +366,10 @@ impl fmt::Display for NativeProgramBuildError {
                 check,
                 reason,
             } => write!(f, "library {library}: {check}: {reason}"),
+            Self::Namesakes { error, pairs } => {
+                error.fmt(f)?;
+                pairs.iter().try_for_each(|pair| write!(f, "\n{pair}"))
+            }
         }
     }
 }
@@ -3022,7 +3033,14 @@ pub fn elaborate_native_program_with_libraries(
     let mut env = ElabEnv::new()
         .map_err(CompilerDriverError::Elaboration)
         .map_err(NativeProgramBuildError::Driver)?;
-    let libraries = import_libraries(&mut env, imports)?;
+    let programs = sources.iter().map(|source| ImportingProgram {
+        roots: &source.roots,
+        program: crate::modules::Program::Isolated {
+            text: &source.text,
+            literate: source.name.ends_with(".ken.md"),
+        },
+    });
+    let libraries = import_libraries(&mut env, imports, &programs.collect::<Vec<_>>())?;
     let mut declarations = Vec::new();
     let mut examples = Vec::new();
     let mut example_ids = BTreeSet::new();
@@ -3033,11 +3051,14 @@ pub fn elaborate_native_program_with_libraries(
             &source.text,
             source.name.ends_with(".ken.md"),
         )
-        .map_err(CompilerDriverError::Elaboration)
-        .map_err(NativeProgramBuildError::Driver)?;
+        .map_err(|error| libraries.explain(&env, error))?;
         let (source_declarations, source_examples, source_example_ids) =
-            elaborate_package_source(&mut env, source, &mut headed_source)
-                .map_err(NativeProgramBuildError::Driver)?;
+            elaborate_package_source(&mut env, source, &mut headed_source).map_err(
+                |error| match error {
+                    CompilerDriverError::Elaboration(error) => libraries.explain(&env, error),
+                    error => NativeProgramBuildError::Driver(error),
+                },
+            )?;
         declarations.extend(source_declarations);
         examples.extend(source_examples);
         example_ids.extend(source_example_ids);

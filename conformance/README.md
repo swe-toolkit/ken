@@ -490,6 +490,15 @@ claim with no conformance case is a claim no one can rely on
   checked field-name metadata and Chapter 49's declared-type name reach,
   private-record projection, class exclusion, effect-row type inclusion and
   preservation, field-table validation, and field-bound native names.
+- `runtime/seed-native-library-shared-catalog-types.md` — Chapter 49's
+  catalog file-module identity sharing, refusal and load-order boundaries,
+  prelude pass-through, and module constructor-number rule.
+- `runtime/seed-native-library-requires-and-types-alone.md` — Chapter 49
+  premise-count checking and source-equivalent obligations; standalone type
+  exports; six source-equivalence groups, eight changed-companion cases, and
+  three mutation obligations. Group 6 uses the 47 public function, procedure,
+  constant, and theorem declarations of `Capability.System.IO`, including
+  `write_all_count_fits`; it excludes the module-level export list.
 - `runtime/evaluation/seed-j-endpoint-comparison.md` — `J` with stuck
   primitive and match endpoints: matching and differing operands, branches,
   and captures under a dependent motive, plus a regular-motive control

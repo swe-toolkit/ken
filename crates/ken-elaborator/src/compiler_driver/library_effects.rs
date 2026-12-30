@@ -1,5 +1,5 @@
-//! What a program learns of the effects of a library's declarations
-//! (`spec/40-runtime/49-library-artifact-contract.md` sections 2.2 and 6).
+//! The declaration table: what a program learns of a library's declarations beside their
+//! checked types (`spec/40-runtime/49-library-artifact-contract.md` sections 2.2 and 6).
 //!
 //! The kernel's types have no effects. A `let` performs an action only if the
 //! function that gives it has a row, so without the rows a program would not only
@@ -9,12 +9,17 @@
 //! The bodies do not show an effect that stands only in a written function type, such
 //! as the field `Int →[Console] HostIO a Int` of a data type. There the companion is
 //! believed, as for fixity.
+//!
+//! A premise of a `requires` clause is a proof argument in the checked type. Only the
+//! table says that a call does not write it: the compiler takes the proof from the scope
+//! or leaves an open obligation. Without that entry a call must give the proof.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use ken_kernel::{Context, Decl, GlobalId, InductiveDecl, Term};
+use ken_kernel::{whnf, Context, Decl, GlobalId, InductiveDecl, Term};
 
 use super::collect_term_constants;
+use super::library_modules::ModuleTable;
 use super::library_types::reached_from_types;
 use crate::checked_core::{canonical_symbol_bytes, CanonicalCursor, CanonicalSink, StableSymbol};
 use crate::effects::{EffectRow, RowType};
@@ -22,8 +27,10 @@ use crate::omega_erasure::is_omega_classified;
 use crate::saved_export::{is_of_prelude, DeclaredNames, SavedExportError};
 use crate::ElabEnv;
 
-/// The only kind of an entry in the declaration table.
+/// The kinds of an entry in the declaration table.
 const EFFECTS: &str = "effects";
+const MODULE: &str = "module";
+const REQUIRES: &str = "requires";
 
 /// Labels in ascending order.
 type Labels = BTreeSet<String>;
@@ -46,8 +53,26 @@ pub struct DeclaredEffects {
     pub charged: Option<Vec<bool>>,
 }
 
-/// The declaration table, by the octets of the symbols.
-pub(super) type EffectTable = Vec<(StableSymbol, DeclaredEffects)>;
+/// The content of an entry of the kind `requires`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Premises {
+    /// How many arguments a call writes.
+    pub parameters: usize,
+    /// How many proofs follow them. Never 0.
+    pub premises: usize,
+}
+
+/// An entry of the declaration table, by its kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeclaredFact {
+    Effects(DeclaredEffects),
+    /// The path of the file module that declares it.
+    Module(String),
+    Requires(Premises),
+}
+
+/// The declaration table, by the octets of the symbols and then by the kinds.
+pub(super) type DeclarationTable = Vec<(StableSymbol, DeclaredFact)>;
 
 fn labels(row: Option<&RowType>) -> Result<Labels, String> {
     let Some(row) = row else {
@@ -81,6 +106,28 @@ impl DeclaredEffects {
         row(&self.carried)
     }
 
+    /// Against the declaration `id`, whose body reaches the effects `reached`.
+    fn check(&self, env: &ElabEnv, id: GlobalId, reached: &Labels) -> Result<(), String> {
+        if let Some(charged) = &self.charged {
+            let family = env.env.inductive(id);
+            let family = family.ok_or("it is no data type and has parameters")?;
+            let needed = charged_positions(family);
+            if charged.len() != needed.len() {
+                return Err("it has another number of parameters and indices".to_string());
+            }
+            let mut positions = needed.iter().zip(charged);
+            if positions.any(|(needed, stated)| *needed && !*stated) {
+                return Err("a parameter that its fields name is said not to count".to_string());
+            }
+        }
+        match reached.difference(&self.own).next() {
+            Some(effect) => Err(format!(
+                "its body reaches the effect {effect}, which its row does not state"
+            )),
+            None => Ok(()),
+        }
+    }
+
     fn encode(&self) -> Vec<u8> {
         let mut out = CanonicalSink::new();
         for labels in [&self.own, &self.carried] {
@@ -97,7 +144,7 @@ impl DeclaredEffects {
         out.finish()
     }
 
-    fn read(content: &[u8]) -> Result<Self, String> {
+    pub(super) fn read(content: &[u8]) -> Result<Self, String> {
         let cursor = &mut CanonicalCursor::new(content);
         let flag = |cursor: &mut CanonicalCursor<'_>| match cursor.read_u64()? {
             0 => Ok(false),
@@ -125,30 +172,129 @@ impl DeclaredEffects {
                 None
             },
         };
-        match cursor.remaining() {
-            0 => Ok(effects),
-            left => Err(format!("{left} octets follow the content of an entry")),
+        nothing_left(cursor)?;
+        Ok(effects)
+    }
+}
+
+impl Premises {
+    fn of(env: &ElabEnv, id: GlobalId) -> Option<Self> {
+        let (parameters, premises) = env.preconditions.get(&id).copied()?;
+        Some(Self {
+            parameters,
+            premises,
+        })
+    }
+
+    /// Whether `ty` takes the arguments of a call and after them as many proofs. The
+    /// numbers may come from a file, so nothing is reserved for them or added.
+    fn check(self, env: &ElabEnv, ty: &Term) -> Result<(), String> {
+        let mut context = Context::new();
+        let mut ty = ty.clone();
+        let kinds = (0..self.parameters).map(|_| false);
+        let kinds = kinds.chain((0..self.premises).map(|_| true));
+        for (place, is_premise) in kinds.enumerate() {
+            let Term::Pi(domain, codomain) = whnf(&env.env, &context, &ty) else {
+                return Err("its type takes fewer arguments than its premises say".to_string());
+            };
+            let is_proof = is_omega_classified(&env.env, &context, &domain);
+            if is_premise && !is_proof.map_err(|error| error.to_string())? {
+                return Err(format!("argument {} is not a proof", place + 1));
+            }
+            context.push(*domain);
+            ty = *codomain;
+        }
+        Ok(())
+    }
+}
+
+impl DeclaredFact {
+    /// What the source of `id` states and its checked type does not say, in the order of
+    /// the kinds.
+    pub(super) fn of_source(env: &ElabEnv, id: GlobalId) -> Result<Vec<Self>, String> {
+        let effects = DeclaredEffects::of(env, id).map(Self::Effects)?;
+        let premises = Premises::of(env, id).map(Self::Requires);
+        Ok([Some(effects), premises].into_iter().flatten().collect())
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Effects(_) => EFFECTS,
+            Self::Module(_) => MODULE,
+            Self::Requires(_) => REQUIRES,
+        }
+    }
+
+    fn content(&self) -> Vec<u8> {
+        match self {
+            Self::Effects(effects) => effects.encode(),
+            Self::Module(module) => {
+                let mut out = CanonicalSink::new();
+                out.str(module);
+                out.finish()
+            }
+            Self::Requires(Premises {
+                parameters,
+                premises,
+            }) => {
+                let mut out = CanonicalSink::new();
+                out.seq_len(*parameters);
+                out.seq_len(*premises);
+                out.finish()
+            }
+        }
+    }
+
+    fn of_kind(kind: &str, content: &[u8]) -> Result<Self, String> {
+        match kind {
+            EFFECTS => DeclaredEffects::read(content).map(Self::Effects),
+            MODULE => {
+                let cursor = &mut CanonicalCursor::new(content);
+                let module = cursor.read_str()?;
+                nothing_left(cursor)?;
+                Ok(Self::Module(module))
+            }
+            REQUIRES => {
+                let cursor = &mut CanonicalCursor::new(content);
+                let premises = Premises {
+                    parameters: cursor.read_len()?,
+                    premises: cursor.read_len()?,
+                };
+                if premises.premises == 0 {
+                    return Err("an entry says that there is no premise".to_string());
+                }
+                nothing_left(cursor)?;
+                Ok(Self::Requires(premises))
+            }
+            _ => Err(format!("unknown kind {kind:?} in the declaration table")),
         }
     }
 }
 
-pub(super) fn encode_effects(table: &EffectTable, out: &mut CanonicalSink) {
-    out.seq_len(table.len());
-    for (symbol, effects) in table {
-        symbol.encode(out);
-        out.str(EFFECTS);
-        out.bytes(&effects.encode());
+fn nothing_left(cursor: &CanonicalCursor<'_>) -> Result<(), String> {
+    match cursor.remaining() {
+        0 => Ok(()),
+        left => Err(format!("{left} octets follow the content of an entry")),
     }
 }
 
-/// An entry after its symbol.
-pub(super) fn read_effects(cursor: &mut CanonicalCursor<'_>) -> Result<DeclaredEffects, String> {
-    let kind = cursor.read_str()?;
-    if kind != EFFECTS {
-        return Err(format!("unknown kind {kind:?} in the declaration table"));
+pub(super) fn encode_declarations(table: &DeclarationTable, out: &mut CanonicalSink) {
+    out.seq_len(table.len());
+    for (symbol, fact) in table {
+        symbol.encode(out);
+        out.str(fact.kind());
+        out.bytes(&fact.content());
     }
+}
+
+/// An entry after its symbol. Its kind is the second part of its place in the order.
+pub(super) fn read_fact(
+    cursor: &mut CanonicalCursor<'_>,
+) -> Result<(&'static str, DeclaredFact), String> {
+    let kind = cursor.read_str()?;
     let length = cursor.read_len()?;
-    DeclaredEffects::read(cursor.read_exact(length)?)
+    let fact = DeclaredFact::of_kind(&kind, cursor.read_exact(length)?)?;
+    Ok((fact.kind(), fact))
 }
 
 /// What the declaration table has an entry for: each export, and what of the library the
@@ -170,67 +316,73 @@ pub(super) fn described(
         .collect())
 }
 
-/// The table of a library, as its source states the effects and with the check that a
-/// program makes.
-pub(super) fn library_effects(
+/// The table of a library, as its source states the facts and with the check that a
+/// program makes of them. `modules` are what file modules declare.
+pub(super) fn library_declarations(
     env: &ElabEnv,
     names: &DeclaredNames,
     exports: &[GlobalId],
-    described: Described,
-) -> Result<EffectTable, Refused> {
-    let table = described.values().map(|(symbol, id)| {
-        let effects = DeclaredEffects::of(env, *id).map_err(|reason| (symbol.clone(), reason))?;
-        Ok((symbol.clone(), effects))
-    });
-    let table = table.collect::<Result<_, _>>()?;
-    checked_effects(env, names, exports, described, &table)?;
+    described: &Described,
+    modules: &ModuleTable,
+) -> Result<DeclarationTable, Refused> {
+    let mut table = Vec::with_capacity(described.len());
+    for (symbol, id) in described.values() {
+        let facts = DeclaredFact::of_source(env, *id);
+        let mut facts = facts.map_err(|reason| (symbol.clone(), reason))?;
+        facts.extend(modules.get(symbol).cloned().map(DeclaredFact::Module));
+        facts.sort_by_key(DeclaredFact::kind);
+        table.extend(facts.into_iter().map(|fact| (symbol.clone(), fact)));
+    }
+    checked_declarations(env, names, exports, described, &table)?;
     Ok(table)
 }
 
-/// Step 4 of section 6: `table` has an entry for each declaration that it must describe
-/// and no other, and says no less than the checked declarations show. The entries by
-/// identity.
-pub(super) fn checked_effects(
+/// Step 4 of section 6: `table` states the effects of each declaration that it must
+/// describe, and nothing of any other, and says no less than the checked declarations
+/// show. The entries by identity, without the modules, which `check_modules` holds.
+pub(super) fn checked_declarations(
     env: &ElabEnv,
     names: &DeclaredNames,
     exports: &[GlobalId],
-    mut described: Described,
-    table: &EffectTable,
-) -> Result<Vec<(GlobalId, DeclaredEffects)>, Refused> {
+    described: &Described,
+    table: &DeclarationTable,
+) -> Result<Vec<(GlobalId, DeclaredFact)>, Refused> {
     let mut bodies = Bodies::new(env, names);
+    let mut with_effects = BTreeSet::new();
     let mut checked = Vec::with_capacity(table.len());
-    for (symbol, effects) in table {
-        let refused = |reason: &str| Err((symbol.clone(), reason.to_string()));
-        let Some((_, id)) = described.remove(&canonical_symbol_bytes(symbol)) else {
-            return refused("no export is it or has it in its type");
+    for (symbol, fact) in table {
+        let refused = |reason: String| (symbol.clone(), reason);
+        let stated = || {
+            let entry = described.get(&canonical_symbol_bytes(symbol));
+            let id = entry.map(|(_, id)| *id);
+            id.ok_or_else(|| refused("no export is it or has it in its type".to_string()))
         };
-        if let Some(charged) = &effects.charged {
-            let Some(family) = env.env.inductive(id) else {
-                return refused("it is no data type and has parameters");
-            };
-            let needed = charged_positions(family);
-            if charged.len() != needed.len() {
-                return refused("it has another number of parameters and indices");
+        match fact {
+            DeclaredFact::Effects(effects) => {
+                let id = stated()?;
+                with_effects.insert(id);
+                let reached = exports.contains(&id).then(|| bodies.reached(id));
+                effects
+                    .check(env, id, &reached.unwrap_or_default())
+                    .map_err(refused)?;
+                checked.push((id, fact.clone()));
             }
-            if needed
-                .iter()
-                .zip(charged)
-                .any(|(needed, stated)| *needed && !*stated)
-            {
-                return refused("a parameter that its fields name is said not to count");
+            DeclaredFact::Module(_) => {}
+            DeclaredFact::Requires(premises) => {
+                let id = stated()?;
+                // A data type takes no premise.
+                let ty = env.env.const_type(id).map(|(_, ty)| ty);
+                let is_right = ty.map(|ty| premises.check(env, &ty));
+                is_right
+                    .unwrap_or_else(|| Err("it is a data type and has premises".to_string()))
+                    .map_err(refused)?;
+                checked.push((id, fact.clone()));
             }
         }
-        if exports.contains(&id) {
-            if let Some(effect) = bodies.reached(id).difference(&effects.own).next() {
-                return refused(&format!(
-                    "its body reaches the effect {effect}, which its row does not state"
-                ));
-            }
-        }
-        checked.push((id, effects.clone()));
     }
-    match described.into_values().next() {
-        Some((symbol, _)) => Err((symbol, "it has no entry".to_string())),
+    let mut described = described.values();
+    match described.find(|(_, id)| !with_effects.contains(id)) {
+        Some((symbol, _)) => Err((symbol.clone(), "it has no entry".to_string())),
         None => Ok(checked),
     }
 }

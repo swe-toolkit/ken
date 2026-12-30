@@ -1,0 +1,2420 @@
+# What GNU coreutils 9.7 gave with LC_ALL=C and mask 022, each command in a new folder with this
+# tree, behind `owners.c`, which states the accounts and the owners. A line is one of these:
+#   + LINE        an entry of the tree, as after `given`
+#   == NAME       the rows of a group follow
+#   $ ARGUMENTS   a command. "" is an empty argument, \s a space and \n a new line.
+#   given LINE    one more entry, or another mode for one, or a line of `OWNERS_STATED`
+#   > LINE        on standard output, and ! LINE on standard error. With -R the entries of a
+#                 folder come in the order of the file system, so the order is not compared.
+#   now LINE      an entry whose mode has changed
+#   call NAME USER GROUP            a change that was made. `-` leaves a number as it is.
+#   refused NAME USER GROUP ERRNO   a change that was not made
+#   exit CODE     if it is not 0
+# An entry is `file NAME TEXT MODE`, `dir NAME MODE`, `fifo NAME MODE`, `socket NAME MODE` or
+# `link NAME TEXT`, then its access time and its modification time (one time stands for both
+# after `link`). `same NAME OTHER` is another name of a file, and `owner NAME USER GROUP` is who
+# has it, if not 1000 and 1000.
++ file f x 644 60.000000000 60.000000000
++ file g x 644 60.000000000 60.000000000
++ file s x 6755 60.000000000 60.000000000
++ file t x 2745 60.000000000 60.000000000
++ dir d 755 60.000000000 60.000000000
++ dir d/sub 755 60.000000000 60.000000000
++ dir od 755 60.000000000 60.000000000
++ file d/a x 644 60.000000000 60.000000000
++ file d/sub/b x 644 60.000000000 60.000000000
++ file od/z x 644 60.000000000 60.000000000
++ file out x 644 60.000000000 60.000000000
++ link l f 60.000000000
++ link n nowhere 60.000000000
++ link d/lo ../out 60.000000000
++ link d/ld ../od 60.000000000
++ link top d 60.000000000
++ file other x 644 60.000000000 60.000000000
++ same hard other
++ owner other 1000 996
+== commands of the frame
+$ python f
+call f - 996
+$ 996 f
+call f - 996
+$ +996 f
+call f - 996
+$ python f g
+call f - 996
+call g - 996
+$ -v python f
+> changed group of 'f' from node to python
+call f - 996
+$ -v python f f
+> changed group of 'f' from node to python
+> group of 'f' retained as python
+call f - 996
+call f - 996
+$ -v node f
+> group of 'f' retained as node
+call f - 1000
+$ -c python f
+> changed group of 'f' from node to python
+call f - 996
+$ -c node f
+call f - 1000
+$ -v 12345 f
+> failed to change group of 'f' from node to 12345
+! chgrp: changing group of 'f': Operation not permitted
+refused f - 12345 1
+exit 1
+$ -v root f
+> failed to change group of 'f' from node to root
+! chgrp: changing group of 'f': Operation not permitted
+refused f - 0 1
+exit 1
+$ root f
+! chgrp: changing group of 'f': Operation not permitted
+refused f - 0 1
+exit 1
+$ 12345 f
+! chgrp: changing group of 'f': Operation not permitted
+refused f - 12345 1
+exit 1
+$ -f root f
+refused f - 0 1
+exit 1
+$ -f python zz
+exit 1
+$ nosuch f
+! chgrp: invalid group: 'nosuch'
+exit 1
+$ python zz
+! chgrp: cannot access 'zz': No such file or directory
+exit 1
+$ python zz f
+! chgrp: cannot access 'zz': No such file or directory
+call f - 996
+exit 1
+$ python
+! chgrp: missing operand after 'python'
+! Try 'chgrp --help' for more information.
+exit 1
+$
+! chgrp: missing operand
+! Try 'chgrp --help' for more information.
+exit 1
+$ "" f
+call f - -
+$ -v "" f
+> ownership of 'f' retained
+call f - -
+$ 4294967294 f
+! chgrp: changing group of 'f': Operation not permitted
+refused f - 4294967294 1
+exit 1
+$ 4294967295 f
+! chgrp: invalid group: '4294967295'
+exit 1
+$ 4294967296 f
+! chgrp: invalid group: '4294967296'
+exit 1
+$ -- -1 f
+! chgrp: invalid group: '-1'
+exit 1
+$ 1x f
+! chgrp: invalid group: '1x'
+exit 1
+$ 0996 f
+call f - 996
+$ \s996 f
+call f - 996
+$ python s t
+now file s x 755 60.000000000 60.000000000
+call s - 996
+call t - 996
+$ node s t
+now file s x 755 60.000000000 60.000000000
+call s - 1000
+call t - 1000
+$ python l
+call f - 996
+$ -h python l
+call l - 996
+$ -hv python l
+> changed group of 'l' from node to python
+call l - 996
+$ python n
+! chgrp: cannot dereference 'n': No such file or directory
+exit 1
+$ -h python n
+call n - 996
+$ -R python d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -Rv python d
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -Rc python d
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -R python top
+call top - 996
+$ -RH python top
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RL python top
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RP python top
+call top - 996
+$ -RHv python top
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top' from node to python
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RLv python top
+> changed group of 'top/ld/z' from node to python
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top' from node to python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RL python d
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RLv python d
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -Rh python d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -R --dereference python d
+! chgrp: -R --dereference requires either -H or -L
+exit 1
+$ -RHh python top
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call top - 996
+$ -RLh python top
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call top - 996
+$ -RL --dereference python top
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -H python top
+call d - 996
+$ -R root d
+! chgrp: changing group of 'd/ld': Operation not permitted
+! chgrp: changing group of 'd/a': Operation not permitted
+! chgrp: changing group of 'd/lo': Operation not permitted
+! chgrp: changing group of 'd/sub/b': Operation not permitted
+! chgrp: changing group of 'd/sub': Operation not permitted
+! chgrp: changing group of 'd': Operation not permitted
+refused d/ld - 0 1
+refused d/a - 0 1
+refused d/lo - 0 1
+refused d/sub/b - 0 1
+refused d/sub - 0 1
+refused d - 0 1
+exit 1
+$ -R python d zz f
+! chgrp: cannot access 'zz': No such file or directory
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call f - 996
+exit 1
+$ --reference=other f
+call f - 996
+$ --reference=other -v f
+> changed group of 'f' from node to python
+call f - 996
+$ --reference=zz f
+! chgrp: failed to get attributes of 'zz': No such file or directory
+exit 1
+$ --reference=other
+! chgrp: missing operand
+! Try 'chgrp --help' for more information.
+exit 1
+$ --reference=other python f
+! chgrp: cannot access 'python': No such file or directory
+call f - 996
+exit 1
+$ --from=:node python f
+call f - 996
+$ --from=:python npm f other
+call hard - 999
+$ --from=node python f
+call f - 996
+$ --from=:python -v npm f
+> group of 'f' retained as node
+$ --from=nosuch python f
+! chgrp: invalid user: 'nosuch'
+exit 1
+$ python hard
+call hard - 996
+$ -x python f
+! chgrp: invalid option -- 'x'
+! Try 'chgrp --help' for more information.
+exit 1
+$ --rec python d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ --re=other f
+! chgrp: option '--re=other' is ambiguous; possibilities: '--recursive' '--reference'
+! Try 'chgrp --help' for more information.
+exit 1
+$ --no python l
+! chgrp: option '--no' is ambiguous; possibilities: '--no-dereference' '--no-preserve-root'
+! Try 'chgrp --help' for more information.
+exit 1
+$ python d
+call d - 996
+$ python d/
+call d - 996
+$ python f/
+! chgrp: cannot access 'f/': Not a directory
+exit 1
+$ python ./d/sub/b
+call d/sub/b - 996
+$ -v python a\nb
+> failed to change group of 'a'$'\\n''b' to python
+! chgrp: cannot access 'a'$'\\n''b': No such file or directory
+exit 1
+$ -R python d
+given mode d/sub 000
+! chgrp: cannot read directory 'd/sub': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d - 996
+exit 1
+$ -R python d
+given mode d 500
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ --quiet root f
+refused f - 0 1
+exit 1
+$ --silent root f
+refused f - 0 1
+exit 1
+$ --changes --verbose node f
+> group of 'f' retained as node
+call f - 1000
+$ --verbose --changes node f
+call f - 1000
+$ -vf root f
+> failed to change group of 'f' from node to root
+refused f - 0 1
+exit 1
+$ -RL python d
+given link d/sub/up .. 60.000000000
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d - 996
+call d/sub - 996
+call d - 996
+$ -RL python d
+given link d/dang nowhere 60.000000000
+! chgrp: cannot dereference 'd/dang': No such file or directory
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -R python d/dang
+given link d/dang nowhere 60.000000000
+call d/dang - 996
+$ -Rv python d
+given mode d/sub 000
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub' to python
+> changed group of 'd' from node to python
+! chgrp: cannot read directory 'd/sub': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d - 996
+exit 1
+$ python d/sub/b
+given mode d/sub 000
+! chgrp: cannot access 'd/sub/b': Permission denied
+exit 1
+$ -R python d
+given mode d/sub 400
+! chgrp: changing group of 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ python f
+given mode f 000
+call f - 996
+$ -v python zz
+> failed to change group of 'zz' to python
+! chgrp: cannot access 'zz': No such file or directory
+exit 1
+$ -vf python zz
+> failed to change group of 'zz' to python
+exit 1
+$ -v root l
+> failed to change group of 'l' from node to root
+! chgrp: changing group of 'l': Operation not permitted
+refused f - 0 1
+exit 1
+$ -hv root l
+> failed to change group of 'l' from node to root
+! chgrp: changing group of 'l': Operation not permitted
+refused l - 0 1
+exit 1
+$ -v node s
+> group of 's' retained as node
+now file s x 755 60.000000000 60.000000000
+call s - 1000
+$ -R -v python top/
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top/' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -Rh -v python top/
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top/' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ python ""
+! chgrp: cannot access '': No such file or directory
+exit 1
+$ -v python ""
+> failed to change group of '' to python
+! chgrp: cannot access '': No such file or directory
+exit 1
+$ --from=:996 -c npm f other
+> changed group of 'other' from python to npm
+call hard - 999
+$ --from=1000:996 -c npm f other
+> changed group of 'other' from python to npm
+call hard - 999
+$ --from=node: -c python f
+> changed group of 'f' from node to python
+call f - 996
+$ --from= -c python f
+> changed group of 'f' from node to python
+call f - 996
+== spellings
+$ -v 996 f f
+> changed group of 'f' from node to 996
+> group of 'f' retained as python
+call f - 996
+call f - 996
+$ -v +996 f f
+> changed group of 'f' from node to 996
+> group of 'f' retained as python
+call f - 996
+call f - 996
+$ -v python f
+given owner f 1000 778
+> changed group of 'f' from 778 to python
+call f - 996
+$ --reference=other -v f
+given owner other 777 778
+given as 0
+> changed group of 'f' from node to 778
+call f - 778
+$ --reference=other -v f f
+given owner other 1000 999
+given as 0
+> changed group of 'f' from node to npm
+> group of 'f' retained as npm
+call f - 999
+call f - 999
+$ python f
+given broken
+! chgrp: invalid group: 'python'
+exit 1
+$ -RLhv python n
+given owner n 1000 999
+> changed group of 'n' from npm to python
+call n - 996
+$ -RLhv --from=:npm python n
+given owner n 1000 999
+> changed group of 'n' from npm to python
+call n - 996
+$ -RLhv --from=:node python n
+given owner n 1000 999
+> group of 'n' retained as npm
+$ -v 996 zz
+> failed to change group of 'zz' to 996
+! chgrp: cannot access 'zz': No such file or directory
+exit 1
+$ -v +996 zz
+> failed to change group of 'zz' to 996
+! chgrp: cannot access 'zz': No such file or directory
+exit 1
+$ -v --reference=other zz
+> failed to change group of 'zz' to python
+! chgrp: cannot access 'zz': No such file or directory
+exit 1
+$ -v --reference=other zz
+given owner other 1 77
+> failed to change group of 'zz' to 77
+! chgrp: cannot access 'zz': No such file or directory
+exit 1
+$ -c python zz f
+> changed group of 'f' from node to python
+! chgrp: cannot access 'zz': No such file or directory
+call f - 996
+exit 1
+$ node:python f
+! chgrp: invalid group: 'node:python'
+exit 1
+$ :python f
+! chgrp: invalid group: ':python'
+exit 1
+$ node.python f
+! chgrp: invalid group: 'node.python'
+exit 1
+$ \s f
+! chgrp: invalid group: ' '
+exit 1
+$ + f
+! chgrp: invalid group: '+'
+exit 1
+$ +python f
+! chgrp: invalid group: '+python'
+exit 1
+$ x\ny f
+! chgrp: invalid group: 'x\\ny'
+exit 1
+$ b.c -v f
+given as 0
+> changed group of 'f' from node to b.c
+call f - 995
+$ 997 -v f f
+> changed group of 'f' from node to 997
+> group of 'f' retained as 997
+call f - 998
+call f - 998
+$ +997 -v f f
+> changed group of 'f' from node to 997
+> group of 'f' retained as 997
+call f - 997
+call f - 997
+$ --from=node.python python f
+! chgrp: warning: '.' should be ':': 'node.python'
+$ --from=.python npm f other
+! chgrp: warning: '.' should be ':': '.python'
+call hard - 999
+== --from, --reference and refusals
+$ "" f
+given fails 30
+! chgrp: changing group of 'f': Read-only file system
+refused f - - 30
+exit 1
+$ --reference=zz -f f
+! chgrp: failed to get attributes of 'zz': No such file or directory
+exit 1
+$ nosuch zz
+! chgrp: invalid group: 'nosuch'
+exit 1
+$ -R nosuch f
+! chgrp: invalid group: 'nosuch'
+exit 1
+$ -R --dereference nosuch
+! chgrp: -R --dereference requires either -H or -L
+exit 1
+$ -h --dereference python l
+call f - 996
+$ --dereference -h python l
+call l - 996
+$ -R -h --dereference python d
+! chgrp: -R --dereference requires either -H or -L
+exit 1
+$ -R --dereference -h python d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -R --dereference -P python d
+! chgrp: -R --dereference requires either -H or -L
+exit 1
+$ -R --dereference -H python l
+call f - 996
+$ -HR -P --dereference python d
+! chgrp: -R --dereference requires either -H or -L
+exit 1
+$ -c -v node f
+> group of 'f' retained as node
+call f - 1000
+$ -v -c node f
+call f - 1000
+$ -vf python f zz
+> changed group of 'f' from node to python
+> failed to change group of 'zz' to python
+call f - 996
+exit 1
+$ -vf nosuch f
+! chgrp: invalid group: 'nosuch'
+exit 1
+$ -f -v root f
+> failed to change group of 'f' from node to root
+refused f - 0 1
+exit 1
+$ python -- -h
+! chgrp: cannot access '-h': No such file or directory
+exit 1
+$ --from=:python -v npm f other
+> group of 'f' retained as node
+> changed group of 'other' from python to npm
+call hard - 999
+$ --from=:python -c npm f other
+> changed group of 'other' from python to npm
+call hard - 999
+$ --from=node -hv python n l
+> changed group of 'n' from node to python
+> changed group of 'l' from node to python
+call n - 996
+call l - 996
+$ --from=root -Rv python d
+> group of 'd/ld' retained as node
+> group of 'd/a' retained as node
+> group of 'd/lo' retained as node
+> group of 'd/sub/b' retained as node
+> group of 'd/sub' retained as node
+> group of 'd' retained as node
+== closed folders
+$ --from=node -Rv python f
+given mode f 0
+> changed group of 'f' from node to python
+call f - 996
+$ --from=node -Rv python d
+given mode d/sub 400
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub/b' to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ --from=node -Rv python d
+given mode d/sub 0
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub' to python
+> changed group of 'd' from node to python
+! chgrp: cannot read directory 'd/sub': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d - 996
+exit 1
+$ -Rv python d
+given mode d/sub 400
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub/b' to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RLv python d
+given mode d/sub 400
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub/b' to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/sub/b': Permission denied
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RL python d
+given mode d/sub 400
+! chgrp: cannot access 'd/sub/b': Permission denied
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RHv python top
+given mode d/sub 400
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> failed to change group of 'top/sub/b' to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top' from node to python
+! chgrp: cannot access 'top/sub/b': Permission denied
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -Rvh python d
+given mode d/sub 400
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub/b' to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -v python d/sub/b
+given mode d/sub 400
+> failed to change group of 'd/sub/b' to python
+! chgrp: cannot access 'd/sub/b': Permission denied
+exit 1
+$ -Rv python d/sub/b
+given mode d/sub 400
+> failed to change group of 'd/sub/b' to python
+! chgrp: cannot access 'd/sub/b': Permission denied
+exit 1
+$ -v python d/sub
+given mode d/sub 0
+> changed group of 'd/sub' from node to python
+call d/sub - 996
+$ -Rv python d/sub
+given mode d/sub 0
+> failed to change group of 'd/sub' to python
+! chgrp: cannot read directory 'd/sub': Permission denied
+exit 1
+$ -Rv python d/sub
+given mode d/sub 100
+> failed to change group of 'd/sub' to python
+! chgrp: cannot read directory 'd/sub': Permission denied
+exit 1
+$ -RLv python d/sub
+given mode d/sub 0
+> failed to change group of 'd/sub' to python
+! chgrp: cannot read directory 'd/sub': Permission denied
+exit 1
+$ -Rvf python d
+given mode d/sub 0
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub' to python
+> changed group of 'd' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d - 996
+exit 1
+$ -Rf python d
+given mode d/sub 0
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d - 996
+exit 1
+$ -Rfv python d
+given mode d/sub 400
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub/b' to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -Rv python d
+given mode d 0
+> failed to change group of 'd' to python
+! chgrp: cannot read directory 'd': Permission denied
+exit 1
+$ -Rv python d
+given mode d 100
+> failed to change group of 'd' to python
+! chgrp: cannot read directory 'd': Permission denied
+exit 1
+$ -Rv python d
+given mode d 400
+> failed to change group of 'd/ld' to python
+> failed to change group of 'd/a' to python
+> failed to change group of 'd/lo' to python
+> failed to change group of 'd/sub' to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/ld': Permission denied
+! chgrp: cannot access 'd/a': Permission denied
+! chgrp: cannot access 'd/lo': Permission denied
+! chgrp: cannot access 'd/sub': Permission denied
+call d - 996
+exit 1
+$ -Rv python d d/sub
+given mode d 600
+> failed to change group of 'd/ld' to python
+> failed to change group of 'd/a' to python
+> failed to change group of 'd/lo' to python
+> failed to change group of 'd/sub' to python
+> changed group of 'd' from node to python
+> failed to change group of 'd/sub' to python
+! chgrp: cannot access 'd/ld': Permission denied
+! chgrp: cannot access 'd/a': Permission denied
+! chgrp: cannot access 'd/lo': Permission denied
+! chgrp: cannot access 'd/sub': Permission denied
+! chgrp: cannot access 'd/sub': Permission denied
+call d - 996
+exit 1
+$ -Rc python d
+given mode d/sub 400
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -R --from=node python d
+given mode d/sub 400
+! chgrp: cannot access 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -R --from=:999 python d
+given mode d/sub 400
+! chgrp: cannot access 'd/sub/b': Permission denied
+exit 1
+$ -RH python d
+given mode d/sub 400
+given link d/sub/k b 60.000000000
+! chgrp: cannot access 'd/sub/k': Permission denied
+! chgrp: cannot access 'd/sub/b': Permission denied
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RHh python d
+given mode d/sub 400
+given link d/sub/k b 60.000000000
+! chgrp: changing group of 'd/sub/k': Permission denied
+! chgrp: changing group of 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -Rh python d
+given mode d/sub 400
+given link d/sub/k b 60.000000000
+! chgrp: changing group of 'd/sub/k': Permission denied
+! chgrp: changing group of 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -R python d
+given mode d 400
+! chgrp: changing group of 'd/ld': Permission denied
+! chgrp: changing group of 'd/a': Permission denied
+! chgrp: changing group of 'd/lo': Permission denied
+! chgrp: cannot access 'd/sub': Permission denied
+call d - 996
+exit 1
+$ -RH python d
+given mode d 400
+! chgrp: cannot access 'd/ld': Permission denied
+! chgrp: cannot access 'd/a': Permission denied
+! chgrp: cannot access 'd/lo': Permission denied
+! chgrp: cannot access 'd/sub': Permission denied
+call d - 996
+exit 1
+$ -RL python d
+given mode d 400
+! chgrp: cannot access 'd/ld': Permission denied
+! chgrp: cannot access 'd/a': Permission denied
+! chgrp: cannot access 'd/lo': Permission denied
+! chgrp: cannot access 'd/sub': Permission denied
+call d - 996
+exit 1
+$ -R "" d
+given mode d/sub 400
+! chgrp: changing group of 'd/sub/b': Permission denied
+call d/ld - -
+call d/a - -
+call d/lo - -
+call d/sub - -
+call d - -
+exit 1
+$ -R python d
+given mode d/sub 600
+given dir d/sub/in 755 60.000000000 60.000000000
+! chgrp: changing group of 'd/sub/b': Permission denied
+! chgrp: cannot access 'd/sub/in': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -Rf python d
+given mode d/sub 400
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -R --reference=other d
+given mode d/sub 400
+! chgrp: changing group of 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ python f f
+given mode f 0
+call f - 996
+call f - 996
+$ -v python f
+given mode f 0
+> changed group of 'f' from node to python
+call f - 996
+$ --from=:node -v python f
+given mode f 0
+> changed group of 'f' from node to python
+call f - 996
+$ -v python d/lo
+given mode d 0
+> failed to change group of 'd/lo' to python
+! chgrp: cannot access 'd/lo': Permission denied
+exit 1
+$ -v python d/ld
+given mode od 0
+> changed group of 'd/ld' from node to python
+call od - 996
+$ -RLv python d/ld
+given mode od 0
+> failed to change group of 'd/ld' to python
+! chgrp: cannot read directory 'd/ld': Permission denied
+exit 1
+$ -RLv python d
+given mode od 0
+> failed to change group of 'd/ld' to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot read directory 'd/ld': Permission denied
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RLv python d
+given mode od 400
+> failed to change group of 'd/ld/z' to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/ld/z': Permission denied
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RL python d
+given mode od 400
+! chgrp: cannot access 'd/ld/z': Permission denied
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RLh python d
+given mode d/sub 400
+! chgrp: changing group of 'd/sub/b': Permission denied
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RLhv python d
+given mode d/sub 400
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub/b' to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/sub/b': Permission denied
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -Rf python d zz
+given mode d 400
+call d - 996
+exit 1
+$ -RLv python d/ln
+given link d/ln sub/b 60.000000000
+given mode d/sub 0
+> failed to change group of 'd/ln' to python
+! chgrp: cannot access 'd/ln': Permission denied
+exit 1
+$ -RHv python d
+given link d/ln sub/b 60.000000000
+given mode d/sub 0
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub' to python
+> failed to change group of 'd/ln' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot read directory 'd/sub': Permission denied
+! chgrp: cannot dereference 'd/ln': Permission denied
+call od - 996
+call d/a - 996
+call out - 996
+call d - 996
+exit 1
+$ -RLv python d
+given link d/ln sub/b 60.000000000
+given mode d/sub 0
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> failed to change group of 'd/sub' to python
+> failed to change group of 'd/ln' to python
+> changed group of 'd' from node to python
+! chgrp: cannot read directory 'd/sub': Permission denied
+! chgrp: cannot access 'd/ln': Permission denied
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d - 996
+exit 1
+$ -Rv python t s
+given mode d 0
+> changed group of 't' from node to python
+> changed group of 's' from node to python
+now file s x 755 60.000000000 60.000000000
+call t - 996
+call s - 996
+$ -R --from= python d
+given mode d/sub 400
+! chgrp: changing group of 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -R --from=: python d
+given mode d/sub 400
+! chgrp: changing group of 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -R --from=:node python d
+given mode d/sub 400
+! chgrp: cannot access 'd/sub/b': Permission denied
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+exit 1
+== links and loops
+$ -RLv python d
+given link d/sub/up .. 60.000000000
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub/up' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d - 996
+call d/sub - 996
+call d - 996
+$ -RLhv python d
+given link d/sub/up .. 60.000000000
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub/up' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub/up - 996
+call d/sub - 996
+call d - 996
+$ -RHv python d
+given link d/sub/up .. 60.000000000
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub/up' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d - 996
+call d/sub - 996
+call d - 996
+$ -RHhv python d
+given link d/sub/up .. 60.000000000
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub/up' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub/up - 996
+call d/sub - 996
+call d - 996
+$ -Rv python d
+given link d/sub/up .. 60.000000000
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub/up' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub/up - 996
+call d/sub - 996
+call d - 996
+$ -RLv python d/sub
+given link d/sub/up .. 60.000000000
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub/up/ld/z' from node to python
+> changed group of 'd/sub/up/ld' from node to python
+> changed group of 'd/sub/up/a' from node to python
+> changed group of 'd/sub/up/lo' from node to python
+> changed group of 'd/sub/up/sub' from node to python
+> changed group of 'd/sub/up' from node to python
+> changed group of 'd/sub' from node to python
+call d/sub/b - 996
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub - 996
+call d - 996
+call d/sub - 996
+$ -RLv python d/self
+given link d/self . 60.000000000
+> changed group of 'd/self/ld/z' from node to python
+> changed group of 'd/self/ld' from node to python
+> changed group of 'd/self/a' from node to python
+> changed group of 'd/self/lo' from node to python
+> changed group of 'd/self/sub/b' from node to python
+> changed group of 'd/self/sub' from node to python
+> changed group of 'd/self/self' from node to python
+> changed group of 'd/self' from node to python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call d - 996
+$ -RLv python d
+given link d/self . 60.000000000
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd/self' from node to python
+> changed group of 'd' from node to python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call d - 996
+$ -RLv python loop
+given link loop loop 60.000000000
+> failed to change group of 'loop' to python
+! chgrp: cannot access 'loop': Too many levels of symbolic links
+exit 1
+$ -RHv python loop
+given link loop loop 60.000000000
+> failed to change group of 'loop' to python
+! chgrp: cannot access 'loop': Too many levels of symbolic links
+exit 1
+$ -Rv python loop
+given link loop loop 60.000000000
+> changed group of 'loop' from node to python
+call loop - 996
+$ -hv python loop
+given link loop loop 60.000000000
+> changed group of 'loop' from node to python
+call loop - 996
+$ -v python loop/
+given link loop loop 60.000000000
+> failed to change group of 'loop/' to python
+! chgrp: cannot access 'loop/': Too many levels of symbolic links
+exit 1
+$ -RLv python d
+given link d/loop loop 60.000000000
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> failed to change group of 'd/loop' to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/loop': Too many levels of symbolic links
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RLhv python d
+given link d/loop loop 60.000000000
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> failed to change group of 'd/loop' to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/loop': Too many levels of symbolic links
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RLhv python d
+given link d/dang none 60.000000000
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd/dang' from node to python
+> changed group of 'd' from node to python
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d/dang - 996
+call d - 996
+$ -RHv python d
+given link d/dang none 60.000000000
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> failed to change group of 'd/dang' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot dereference 'd/dang': No such file or directory
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RHhv python n
+> changed group of 'n' from node to python
+call n - 996
+$ -RLhv python n
+> changed group of 'n' from node to python
+call n - 996
+$ -Rv python n
+> changed group of 'n' from node to python
+call n - 996
+$ -RLhv python d
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RHhv python top l
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top' from node to python
+> changed group of 'l' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call top - 996
+call l - 996
+$ -RHv python top l
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top' from node to python
+> changed group of 'l' from node to python
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call f - 996
+$ -RLv python top l
+> changed group of 'top/ld/z' from node to python
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top' from node to python
+> changed group of 'l' from node to python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call f - 996
+$ -RLhv python top l
+> changed group of 'top/ld/z' from node to python
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top' from node to python
+> changed group of 'l' from node to python
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call top - 996
+call l - 996
+$ -Rv python top l
+> changed group of 'top' from node to python
+> changed group of 'l' from node to python
+call top - 996
+call l - 996
+$ -Rhv python top l
+> changed group of 'top' from node to python
+> changed group of 'l' from node to python
+call top - 996
+call l - 996
+$ -RLv python d d
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+> group of 'd/ld/z' retained as python
+> group of 'd/ld' retained as python
+> group of 'd/a' retained as python
+> group of 'd/lo' retained as python
+> group of 'd/sub/b' retained as python
+> group of 'd/sub' retained as python
+> group of 'd' retained as python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -Lv python top
+> changed group of 'top' from node to python
+call d - 996
+$ -RLv python od d
+given link od/d ../d 60.000000000
+> changed group of 'od/z' from node to python
+> changed group of 'od/d/ld' from node to python
+> changed group of 'od/d/a' from node to python
+> changed group of 'od/d/lo' from node to python
+> changed group of 'od/d/sub/b' from node to python
+> changed group of 'od/d/sub' from node to python
+> changed group of 'od/d' from node to python
+> changed group of 'od' from node to python
+> group of 'd/ld/z' retained as python
+> group of 'd/ld/d' retained as python
+> group of 'd/ld' retained as python
+> group of 'd/a' retained as python
+> group of 'd/lo' retained as python
+> group of 'd/sub/b' retained as python
+> group of 'd/sub' retained as python
+> group of 'd' retained as python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call od - 996
+call od/z - 996
+call d - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -v python zz/y f/y n/y
+> failed to change group of 'zz/y' to python
+> failed to change group of 'f/y' to python
+> failed to change group of 'n/y' to python
+! chgrp: cannot access 'zz/y': No such file or directory
+! chgrp: cannot access 'f/y': Not a directory
+! chgrp: cannot access 'n/y': No such file or directory
+exit 1
+$ -Rv python zz/y f/y n/y f/ l/ top/
+> failed to change group of 'zz/y' to python
+> failed to change group of 'f/y' to python
+> failed to change group of 'n/y' to python
+> failed to change group of 'f/' to python
+> failed to change group of 'l/' to python
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top/' from node to python
+! chgrp: cannot access 'zz/y': No such file or directory
+! chgrp: cannot access 'f/y': Not a directory
+! chgrp: cannot access 'n/y': No such file or directory
+! chgrp: cannot access 'f/': Not a directory
+! chgrp: cannot access 'l/': Not a directory
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RLv python zz/y f/y n/y f/ l/ top/ n/
+> failed to change group of 'zz/y' to python
+> failed to change group of 'f/y' to python
+> failed to change group of 'n/y' to python
+> failed to change group of 'f/' to python
+> failed to change group of 'l/' to python
+> changed group of 'top/ld/z' from node to python
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top/' from node to python
+> failed to change group of 'n/' to python
+! chgrp: cannot access 'zz/y': No such file or directory
+! chgrp: cannot access 'f/y': Not a directory
+! chgrp: cannot access 'n/y': No such file or directory
+! chgrp: cannot access 'f/': Not a directory
+! chgrp: cannot access 'l/': Not a directory
+! chgrp: cannot access 'n/': No such file or directory
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RHv python f/ l/ top/ n/
+> failed to change group of 'f/' to python
+> failed to change group of 'l/' to python
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top/' from node to python
+> failed to change group of 'n/' to python
+! chgrp: cannot access 'f/': Not a directory
+! chgrp: cannot access 'l/': Not a directory
+! chgrp: cannot access 'n/': No such file or directory
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -Rhv python f/ l/ top/ n/
+> failed to change group of 'f/' to python
+> failed to change group of 'l/' to python
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top/' from node to python
+> failed to change group of 'n/' to python
+! chgrp: cannot access 'f/': Not a directory
+! chgrp: cannot access 'l/': Not a directory
+! chgrp: cannot access 'n/': No such file or directory
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -hv python f/ l/ top/ n/ d/ top// top/. d//
+> failed to change group of 'f/' to python
+> failed to change group of 'l/' to python
+> changed group of 'top/' from node to python
+> failed to change group of 'n/' to python
+> group of 'd/' retained as python
+> group of 'top/' retained as python
+> group of 'top/.' retained as python
+> group of 'd/' retained as python
+! chgrp: cannot access 'f/': Not a directory
+! chgrp: cannot access 'l/': Not a directory
+! chgrp: cannot access 'n/': No such file or directory
+call d - 996
+call d - 996
+call d - 996
+call d - 996
+call d - 996
+exit 1
+$ -v python f/ l/ top/ n/ d/ top// top/. d//
+> failed to change group of 'f/' to python
+> failed to change group of 'l/' to python
+> changed group of 'top/' from node to python
+> failed to change group of 'n/' to python
+> group of 'd/' retained as python
+> group of 'top/' retained as python
+> group of 'top/.' retained as python
+> group of 'd/' retained as python
+! chgrp: cannot access 'f/': Not a directory
+! chgrp: cannot access 'l/': Not a directory
+! chgrp: cannot access 'n/': No such file or directory
+call d - 996
+call d - 996
+call d - 996
+call d - 996
+call d - 996
+exit 1
+$ -Rv python d// .//d d/. ./d/sub/
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd/' from node to python
+> group of './/d/ld' retained as python
+> group of './/d/a' retained as python
+> group of './/d/lo' retained as python
+> group of './/d/sub/b' retained as python
+> group of './/d/sub' retained as python
+> group of './/d' retained as python
+> group of 'd/./ld' retained as python
+> group of 'd/./a' retained as python
+> group of 'd/./lo' retained as python
+> group of 'd/./sub/b' retained as python
+> group of 'd/./sub' retained as python
+> group of 'd/.' retained as python
+> group of './d/sub/b' retained as python
+> group of './d/sub/' retained as python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call d/sub/b - 996
+call d/sub - 996
+$ -Rv python .
+> changed group of './l' from node to python
+> changed group of './out' from node to python
+> changed group of './od/z' from node to python
+> changed group of './od' from node to python
+> changed group of './n' from node to python
+> changed group of './top' from node to python
+> group of './other' retained as python
+> changed group of './d/ld' from node to python
+> changed group of './d/a' from node to python
+> changed group of './d/lo' from node to python
+> changed group of './d/sub/b' from node to python
+> changed group of './d/sub' from node to python
+> changed group of './d' from node to python
+> changed group of './t' from node to python
+> changed group of './f' from node to python
+> changed group of './s' from node to python
+> group of './hard' retained as python
+> changed group of './g' from node to python
+> changed group of '.' from node to python
+now file s x 755 60.000000000 60.000000000
+call l - 996
+call out - 996
+call od/z - 996
+call od - 996
+call n - 996
+call top - 996
+call hard - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call t - 996
+call f - 996
+call s - 996
+call hard - 996
+call g - 996
+call . - 996
+$ -Rv python "" f
+> failed to change group of '' to python
+> changed group of 'f' from node to python
+! chgrp: cannot access '': No such file or directory
+call f - 996
+exit 1
+$ -RLv python "" f
+> failed to change group of '' to python
+> changed group of 'f' from node to python
+! chgrp: cannot access '': No such file or directory
+call f - 996
+exit 1
+$ -hv python "" f
+> failed to change group of '' to python
+> changed group of 'f' from node to python
+! chgrp: cannot access '': No such file or directory
+call f - 996
+exit 1
+$ -Rv --from=:node python d
+given owner d/sub/b 1000 999
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> group of 'd/sub/b' retained as npm
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub - 996
+call d - 996
+$ -Rv --from=:999 python d
+given owner d/sub/b 1000 999
+> group of 'd/ld' retained as node
+> group of 'd/a' retained as node
+> group of 'd/lo' retained as node
+> changed group of 'd/sub/b' from npm to python
+> group of 'd/sub' retained as node
+> group of 'd' retained as node
+call d/sub/b - 996
+$ -Rc --from=:999 python d
+given owner d/sub/b 1000 999
+> changed group of 'd/sub/b' from npm to python
+call d/sub/b - 996
+$ -Rv root d
+> failed to change group of 'd/ld' from node to root
+> failed to change group of 'd/a' from node to root
+> failed to change group of 'd/lo' from node to root
+> failed to change group of 'd/sub/b' from node to root
+> failed to change group of 'd/sub' from node to root
+> failed to change group of 'd' from node to root
+! chgrp: changing group of 'd/ld': Operation not permitted
+! chgrp: changing group of 'd/a': Operation not permitted
+! chgrp: changing group of 'd/lo': Operation not permitted
+! chgrp: changing group of 'd/sub/b': Operation not permitted
+! chgrp: changing group of 'd/sub': Operation not permitted
+! chgrp: changing group of 'd': Operation not permitted
+refused d/ld - 0 1
+refused d/a - 0 1
+refused d/lo - 0 1
+refused d/sub/b - 0 1
+refused d/sub - 0 1
+refused d - 0 1
+exit 1
+$ -Rfv root d
+> failed to change group of 'd/ld' from node to root
+> failed to change group of 'd/a' from node to root
+> failed to change group of 'd/lo' from node to root
+> failed to change group of 'd/sub/b' from node to root
+> failed to change group of 'd/sub' from node to root
+> failed to change group of 'd' from node to root
+refused d/ld - 0 1
+refused d/a - 0 1
+refused d/lo - 0 1
+refused d/sub/b - 0 1
+refused d/sub - 0 1
+refused d - 0 1
+exit 1
+$ -RLv root d
+> failed to change group of 'd/ld/z' from node to root
+> failed to change group of 'd/ld' from node to root
+> failed to change group of 'd/a' from node to root
+> failed to change group of 'd/lo' from node to root
+> failed to change group of 'd/sub/b' from node to root
+> failed to change group of 'd/sub' from node to root
+> failed to change group of 'd' from node to root
+! chgrp: changing group of 'd/ld/z': Operation not permitted
+! chgrp: changing group of 'd/ld': Operation not permitted
+! chgrp: changing group of 'd/a': Operation not permitted
+! chgrp: changing group of 'd/lo': Operation not permitted
+! chgrp: changing group of 'd/sub/b': Operation not permitted
+! chgrp: changing group of 'd/sub': Operation not permitted
+! chgrp: changing group of 'd': Operation not permitted
+refused od/z - 0 1
+refused od - 0 1
+refused d/a - 0 1
+refused out - 0 1
+refused d/sub/b - 0 1
+refused d/sub - 0 1
+refused d - 0 1
+exit 1
+== owners of links
+$ -v python l
+given owner l 1000 999
+> changed group of 'l' from node to python
+call f - 996
+$ -hv python l
+given owner l 1000 999
+> changed group of 'l' from npm to python
+call l - 996
+$ -Rv python l
+given owner l 1000 999
+> changed group of 'l' from npm to python
+call l - 996
+$ -RHv python l
+given owner l 1000 999
+> changed group of 'l' from node to python
+call f - 996
+$ -RLv python l
+given owner l 1000 999
+> changed group of 'l' from node to python
+call f - 996
+$ -RHhv python l
+given owner l 1000 999
+> changed group of 'l' from node to python
+call l - 996
+$ -RLhv python l
+given owner l 1000 999
+> changed group of 'l' from node to python
+call l - 996
+$ -RLhv python top
+given owner top 1000 999
+> changed group of 'top/ld/z' from node to python
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top' from node to python
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call top - 996
+$ -RHhv python top
+given owner top 1000 999
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call top - 996
+$ -RHv python d
+given owner d/lo 1000 999
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RHhv python d
+given owner d/lo 1000 999
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from npm to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RLv python d
+given owner d/lo 1000 999
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RLhv python d
+given owner d/lo 1000 999
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RLhv python d
+given owner d/ld 1000 999
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -v --from=:node python l
+given owner l 1000 999
+> changed group of 'l' from node to python
+call f - 996
+$ -v --from=:npm python l
+given owner l 1000 999
+> group of 'l' retained as node
+$ -hv --from=:node python l
+given owner l 1000 999
+> group of 'l' retained as npm
+$ -hv --from=:npm python l
+given owner l 1000 999
+> changed group of 'l' from npm to python
+call l - 996
+$ -RHv --from=:npm python d
+given owner d/lo 1000 999
+> group of 'd/ld' retained as node
+> group of 'd/a' retained as node
+> group of 'd/lo' retained as node
+> group of 'd/sub/b' retained as node
+> group of 'd/sub' retained as node
+> group of 'd' retained as node
+$ -RHv --from=:node python d
+given owner d/lo 1000 999
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RLhv --from=:npm python d
+given owner d/lo 1000 999
+> group of 'd/ld/z' retained as node
+> group of 'd/ld' retained as node
+> group of 'd/a' retained as node
+> group of 'd/lo' retained as node
+> group of 'd/sub/b' retained as node
+> group of 'd/sub' retained as node
+> group of 'd' retained as node
+$ -RLhv --from=:npm python top l
+given owner top 1000 999
+given owner l 1000 999
+> group of 'top/ld/z' retained as node
+> group of 'top/ld' retained as node
+> group of 'top/a' retained as node
+> group of 'top/lo' retained as node
+> group of 'top/sub/b' retained as node
+> group of 'top/sub' retained as node
+> group of 'top' retained as node
+> group of 'l' retained as node
+$ -RLhv --from=:node python top l
+given owner top 1000 999
+given owner l 1000 999
+> changed group of 'top/ld/z' from node to python
+> changed group of 'top/ld' from node to python
+> changed group of 'top/a' from node to python
+> changed group of 'top/lo' from node to python
+> changed group of 'top/sub/b' from node to python
+> changed group of 'top/sub' from node to python
+> changed group of 'top' from node to python
+> changed group of 'l' from node to python
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call top - 996
+call l - 996
+$ -RHhv --from=:npm python top l
+given owner top 1000 999
+given owner l 1000 999
+> group of 'top/ld' retained as node
+> group of 'top/a' retained as node
+> group of 'top/lo' retained as node
+> group of 'top/sub/b' retained as node
+> group of 'top/sub' retained as node
+> group of 'top' retained as node
+> group of 'l' retained as node
+$ -RLv --from=:node python d
+given link d/sub/up .. 60.000000000
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub/up' from node to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d - 996
+call d/sub - 996
+$ -v --from=:node python f f
+> changed group of 'f' from node to python
+> group of 'f' retained as python
+call f - 996
+$ -v --from=:python python f f other
+> group of 'f' retained as node
+> group of 'f' retained as node
+> group of 'other' retained as python
+call hard - 996
+$ -hv python n
+given owner n 1000 999
+> changed group of 'n' from npm to python
+call n - 996
+$ -RHv --from=:npm python d
+given link d/dang none 60.000000000
+> group of 'd/ld' retained as node
+> group of 'd/a' retained as node
+> group of 'd/lo' retained as node
+> group of 'd/sub/b' retained as node
+> group of 'd/sub' retained as node
+> failed to change group of 'd/dang' from node to python
+> group of 'd' retained as node
+! chgrp: cannot dereference 'd/dang': No such file or directory
+exit 1
+$ -RLv python d
+given link d/sub/x ../a/y 60.000000000
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> failed to change group of 'd/sub/x' to python
+> changed group of 'd/sub' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot access 'd/sub/x': Not a directory
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -RLv python d
+given link d/x sub/../a 60.000000000
+> changed group of 'd/ld/z' from node to python
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> group of 'd/x' retained as python
+> changed group of 'd' from node to python
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d/a - 996
+call d - 996
+$ -RHv python d
+given link d/x a/y 60.000000000
+> changed group of 'd/ld' from node to python
+> changed group of 'd/a' from node to python
+> changed group of 'd/lo' from node to python
+> changed group of 'd/sub/b' from node to python
+> changed group of 'd/sub' from node to python
+> failed to change group of 'd/x' from node to python
+> changed group of 'd' from node to python
+! chgrp: cannot dereference 'd/x': Not a directory
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+exit 1
+$ -v python p k
+given fifo p 644 60.000000000 60.000000000
+given socket k 644 60.000000000 60.000000000
+> changed group of 'p' from node to python
+> changed group of 'k' from node to python
+call p - 996
+call k - 996
+$ -Rv --from=:node python p k
+given fifo p 644 60.000000000 60.000000000
+given socket k 644 60.000000000 60.000000000
+> changed group of 'p' from node to python
+> changed group of 'k' from node to python
+call p - 996
+call k - 996
+$ -v python s t s
+> changed group of 's' from node to python
+> changed group of 't' from node to python
+> group of 's' retained as python
+now file s x 755 60.000000000 60.000000000
+call s - 996
+call t - 996
+call s - 996
+$ --from=:python python s
+$ --from=:node -v node s
+> group of 's' retained as node
+now file s x 755 60.000000000 60.000000000
+call s - 1000
+$ -v --from=root --from=: npm f other
+> group of 'f' retained as node
+> group of 'other' retained as python
+$ -hv python top/. d/. ./top/./a top/sub/. top/sub/ top/ld/ top/ld top/ld/. top//.
+> changed group of 'top/.' from node to python
+> group of 'd/.' retained as python
+> changed group of './top/./a' from node to python
+> changed group of 'top/sub/.' from node to python
+> group of 'top/sub/' retained as python
+> changed group of 'top/ld/' from node to python
+> changed group of 'top/ld' from node to python
+> group of 'top/ld/.' retained as python
+> group of 'top//.' retained as python
+call d - 996
+call d - 996
+call d/a - 996
+call d/sub - 996
+call d/sub - 996
+call od - 996
+call d/ld - 996
+call od - 996
+call d - 996
+$ -Rv python top/.
+> changed group of 'top/./ld' from node to python
+> changed group of 'top/./a' from node to python
+> changed group of 'top/./lo' from node to python
+> changed group of 'top/./sub/b' from node to python
+> changed group of 'top/./sub' from node to python
+> changed group of 'top/.' from node to python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -Rv python top/sub/. top/ld/
+> changed group of 'top/sub/./b' from node to python
+> changed group of 'top/sub/.' from node to python
+> changed group of 'top/ld/z' from node to python
+> changed group of 'top/ld/' from node to python
+call d/sub/b - 996
+call d/sub - 996
+call od/z - 996
+call od - 996
+$ -Rv --from=:node npm d d
+> changed group of 'd/ld' from node to npm
+> changed group of 'd/a' from node to npm
+> changed group of 'd/lo' from node to npm
+> changed group of 'd/sub/b' from node to npm
+> changed group of 'd/sub' from node to npm
+> changed group of 'd' from node to npm
+> group of 'd/ld' retained as npm
+> group of 'd/a' retained as npm
+> group of 'd/lo' retained as npm
+> group of 'd/sub/b' retained as npm
+> group of 'd/sub' retained as npm
+> group of 'd' retained as npm
+call d/ld - 999
+call d/a - 999
+call d/lo - 999
+call d/sub/b - 999
+call d/sub - 999
+call d - 999
+$ -RLv --from=:node npm d
+given link d/sub/up .. 60.000000000
+> changed group of 'd/ld/z' from node to npm
+> changed group of 'd/ld' from node to npm
+> changed group of 'd/a' from node to npm
+> changed group of 'd/lo' from node to npm
+> changed group of 'd/sub/b' from node to npm
+> changed group of 'd/sub/up' from node to npm
+> changed group of 'd/sub' from node to npm
+> changed group of 'd' from node to npm
+call od/z - 999
+call od - 999
+call d/a - 999
+call out - 999
+call d/sub/b - 999
+call d - 999
+call d/sub - 999
+$ -RLv --from=node:node npm d
+given link d/sub/up .. 60.000000000
+given link d/x sub 60.000000000
+given link d/y a 60.000000000
+> changed group of 'd/ld/z' from node to npm
+> changed group of 'd/ld' from node to npm
+> changed group of 'd/a' from node to npm
+> changed group of 'd/lo' from node to npm
+> changed group of 'd/sub/b' from node to npm
+> changed group of 'd/sub/up' from node to npm
+> changed group of 'd/sub' from node to npm
+> group of 'd/y' retained as npm
+> group of 'd/x/b' retained as npm
+> group of 'd/x/up' retained as npm
+> group of 'd/x' retained as npm
+> changed group of 'd' from node to npm
+call od/z - 999
+call od - 999
+call d/a - 999
+call out - 999
+call d/sub/b - 999
+call d - 999
+call d/sub - 999
+$ -RLhv --from=:node npm d
+given link d/sub/up .. 60.000000000
+given owner d/sub/up 1000 996
+> changed group of 'd/ld/z' from node to npm
+> changed group of 'd/ld' from node to npm
+> changed group of 'd/a' from node to npm
+> changed group of 'd/lo' from node to npm
+> changed group of 'd/sub/b' from node to npm
+> changed group of 'd/sub/up' from node to npm
+> changed group of 'd/sub' from node to npm
+> changed group of 'd' from node to npm
+call od/z - 999
+call d/ld - 999
+call d/a - 999
+call d/lo - 999
+call d/sub/b - 999
+call d/sub/up - 999
+call d/sub - 999
+call d - 999
+$ -RHhv --from=:node npm top
+given owner top 1000 996
+> changed group of 'top/ld' from node to npm
+> changed group of 'top/a' from node to npm
+> changed group of 'top/lo' from node to npm
+> changed group of 'top/sub/b' from node to npm
+> changed group of 'top/sub' from node to npm
+> changed group of 'top' from node to npm
+call d/ld - 999
+call d/a - 999
+call d/lo - 999
+call d/sub/b - 999
+call d/sub - 999
+call top - 999
+$ -RHhv --from=:996 npm top
+given owner top 1000 996
+> group of 'top/ld' retained as node
+> group of 'top/a' retained as node
+> group of 'top/lo' retained as node
+> group of 'top/sub/b' retained as node
+> group of 'top/sub' retained as node
+> group of 'top' retained as node
+$ -hv --from=:996 npm top
+given owner top 1000 996
+> changed group of 'top' from python to npm
+call top - 999
+$ -RLhv --from=:996 npm top l
+given owner top 1000 996
+given owner l 1000 996
+> group of 'top/ld/z' retained as node
+> group of 'top/ld' retained as node
+> group of 'top/a' retained as node
+> group of 'top/lo' retained as node
+> group of 'top/sub/b' retained as node
+> group of 'top/sub' retained as node
+> group of 'top' retained as node
+> group of 'l' retained as node

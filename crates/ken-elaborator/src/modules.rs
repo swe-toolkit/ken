@@ -35,9 +35,11 @@ use crate::resolve::{
 };
 use crate::ElabEnv;
 
+mod before_libraries;
 mod octets;
 mod saved_module;
 
+pub(crate) use before_libraries::ModulesOfProgram;
 pub use saved_module::{
     check_with_saved_modules, ModuleKey, Program, SavedModules, SavedRun, Sources, Way,
 };
@@ -158,6 +160,10 @@ pub struct ModuleState {
     /// File unit → its first declaration number and the first one after it. The
     /// units that it imports have theirs before.
     unit_numbers: HashMap<String, (u32, u32)>,
+    /// Packages with instances whose module was loaded before a library, until the
+    /// ordinary load comes to an import of it. Which instance a module may use without
+    /// a word depends on the packages before it.
+    instances_ahead: HashSet<String>,
     /// The saved modules of this run. Without them every module is checked from
     /// source, and nothing is written.
     pub saved_modules: Option<SavedModules>,
@@ -214,6 +220,11 @@ impl ModuleState {
         if let Some(journal) = &mut self.row_journal {
             journal.carried.insert(name.to_string());
         }
+    }
+
+    /// The introductions of the proposition with this canonical name.
+    pub(crate) fn introductions_of(&self, canonical: &str) -> &[String] {
+        self.prop_intros.get(canonical).map_or(&[], Vec::as_slice)
     }
 
     fn require_module_path_available(
@@ -273,6 +284,18 @@ impl ModuleState {
             None => self.root_export_ids.values().next(),
         };
         ids.into_iter().flatten()
+    }
+
+    /// The file module that declares `id`, if this run loaded it from its source.
+    pub(crate) fn declaring_module(&self, id: ken_kernel::GlobalId) -> Option<&str> {
+        let own = |(_, (first, after)): &(&String, &(u32, u32))| (*first..*after).contains(&id.0);
+        let mut units = self.unit_numbers.iter();
+        units.find(own).map(|(module, _)| module.as_str())
+    }
+
+    /// Whether the prelude keeps `id` from every source.
+    pub(crate) fn is_withheld(&self, id: ken_kernel::GlobalId) -> bool {
+        self.private_ids.contains(&id)
     }
 
     pub(crate) fn source_name_for_report(&self, id: ken_kernel::GlobalId) -> Option<&str> {
@@ -2890,6 +2913,13 @@ fn file_imports(
         .collect()
 }
 
+/// The file modules that a unit imports, in the order of its text.
+fn unit_imports(parsed: &ParsedUnit, module: Option<&str>) -> Vec<(String, Span)> {
+    let mut local_modules = HashSet::new();
+    declared_module_paths(&parsed.decls, module.unwrap_or(""), &mut local_modules);
+    file_imports(&parsed.decls, module, &local_modules)
+}
+
 struct ParsedUnit {
     decls: Vec<Decl>,
     literate: Option<(String, crate::literate::KenMdExtraction)>,
@@ -3108,10 +3138,14 @@ fn elaborate_unit(
     })
 }
 
-/// A type or a constructor that a library makes public.
+/// A type or a constructor that a library makes public, or what it passes on from the
+/// prelude.
 pub(crate) struct PublicType {
     pub(crate) name: String,
     pub(crate) id: ken_kernel::GlobalId,
+    /// The name that it has in the program already. It gets no second one, which could
+    /// become the name in its symbol.
+    pub(crate) global: Option<String>,
     /// For a data type or a constructor, the data type and all its constructors by the
     /// names that its source gives them. Which of them a program may name is decided by
     /// the unit's public names.
@@ -3137,8 +3171,8 @@ pub(crate) struct LibraryUnit {
     /// What else an import can name.
     pub(crate) types: Vec<PublicType>,
     pub(crate) records: Vec<LibraryRecord>,
-    /// The effects of the exports and of everything that their types reach.
-    pub(crate) effects: Vec<(ken_kernel::GlobalId, crate::compiler_driver::DeclaredEffects)>,
+    /// What the checked types do not say of the exports and of everything that they reach.
+    pub(crate) declarations: Vec<(ken_kernel::GlobalId, crate::compiler_driver::DeclaredFact)>,
     /// The names of all constructors as in a build from source, for messages.
     pub(crate) constructor_names: Vec<(ken_kernel::GlobalId, String)>,
     /// All declarations of the library, by which a report knows whose they are.
@@ -3157,7 +3191,7 @@ pub(crate) fn install_library_unit(
         exports,
         types,
         records,
-        effects,
+        declarations,
         constructor_names,
         results,
     } = unit;
@@ -3182,18 +3216,47 @@ pub(crate) fn install_library_unit(
         table.insert(name.clone(), canonical);
         ids.insert(name.clone(), *id);
     }
-    for PublicType { name, id, family } in types {
-        let canonical = format!("{module}.{name}");
-        elab.globals.insert(canonical.clone(), id);
+    let mut named_before = HashSet::new();
+    for PublicType {
+        name,
+        id,
+        global,
+        family,
+    } in types
+    {
+        let canonical = match global {
+            Some(global) => {
+                named_before.insert(id);
+                global
+            }
+            None => {
+                let canonical = format!("{module}.{name}");
+                elab.globals.insert(canonical.clone(), id);
+                canonical
+            }
+        };
         if let Some((family, constructors)) = family {
             let members = &mut elab.module_state.constructor_members;
-            members.insert(family, constructors);
+            members.entry(family).or_insert(constructors);
         }
         table.insert(name.clone(), canonical);
         ids.insert(name, id);
     }
     // An import from source fills the same tables, by the name and by the identity.
-    for (id, effects) in effects {
+    for (id, fact) in declarations {
+        if named_before.contains(&id) {
+            continue;
+        }
+        let effects = match fact {
+            crate::compiler_driver::DeclaredFact::Effects(effects) => effects,
+            // `check_modules` has read it.
+            crate::compiler_driver::DeclaredFact::Module(_) => continue,
+            crate::compiler_driver::DeclaredFact::Requires(premises) => {
+                let counts = (premises.parameters, premises.premises);
+                elab.preconditions.insert(id, counts);
+                continue;
+            }
+        };
         for name in ids.iter().filter(|(_, named)| **named == id).map(|(name, _)| name) {
             let canonical = format!("{module}.{name}");
             elab.effect_rows.insert(canonical.clone(), effects.own_row());
@@ -3247,6 +3310,52 @@ pub(crate) fn install_library_unit(
     Ok(())
 }
 
+/// Which instances the importer of a unit may use, put aside while the unit is loaded.
+struct InstanceAdmission {
+    package: Option<String>,
+    direct_use: Option<HashSet<String>>,
+    direct_instances: HashSet<ken_kernel::GlobalId>,
+    implicit_single_provider: bool,
+}
+
+impl InstanceAdmission {
+    /// Whether no unit imports the one that was entered.
+    fn is_root(&self) -> bool {
+        self.package.is_none() && self.direct_use.is_none()
+    }
+
+    fn enter(elab: &mut ElabEnv, module: &str, boundary: Option<&BoundaryHeader>) -> Self {
+        let classes = &mut elab.class_env;
+        let previous = Self {
+            package: classes.current_package.clone(),
+            direct_use: classes.direct_use_packages.clone(),
+            direct_instances: classes.direct_use_instances.clone(),
+            implicit_single_provider: classes.implicit_single_provider,
+        };
+        classes.current_package = Some(module.to_string());
+        if let Some(header) = boundary {
+            let admits = header.admits.iter().flatten().cloned();
+            classes.direct_use_packages = Some(admits.collect());
+            classes.implicit_single_provider = false;
+        } else if previous.is_root() {
+            classes.direct_use_packages = Some(HashSet::new());
+            classes.implicit_single_provider = true;
+        }
+        if boundary.is_some() || previous.is_root() {
+            classes.direct_use_instances.clear();
+        }
+        previous
+    }
+
+    fn leave(self, elab: &mut ElabEnv) {
+        let classes = &mut elab.class_env;
+        classes.current_package = self.package;
+        classes.direct_use_packages = self.direct_use;
+        classes.direct_use_instances = self.direct_instances;
+        classes.implicit_single_provider = self.implicit_single_provider;
+    }
+}
+
 /// Load one file unit through the active-stack gate. Import edges are
 /// discovered before `expand_scope`, so a cyclic unit is rejected before any
 /// of that unit's declarations are admitted to the flat kernel environment.
@@ -3272,9 +3381,11 @@ fn load_unit(
             span: span.clone(),
         });
     }
-    if let Some(ids) = elab.module_state.loaded_units.get(module) {
+    if elab.module_state.loaded_units.contains_key(module) {
+        before_libraries::reach(elab, module);
         let results = loaded_results_for_unit(elab, module)?;
-        return Ok((ids.clone(), results));
+        let ids = elab.module_state.loaded_units[module].clone();
+        return Ok((ids, results));
     }
 
     let root = elab
@@ -3305,36 +3416,9 @@ fn load_unit(
     let decls = &parsed.decls[..];
     precheck_module_paths(&elab.module_state, decls, module, &owner)?;
 
-    let previous_package = elab.class_env.current_package.clone();
-    let previous_direct_use = elab.class_env.direct_use_packages.clone();
-    let previous_direct_instances = elab.class_env.direct_use_instances.clone();
-    let previous_implicit_single_provider = elab.class_env.implicit_single_provider;
     let boundary = admission_boundary(decls)?;
-    let has_boundary = boundary.is_some();
-    let root_unit = previous_package.is_none() && previous_direct_use.is_none();
-    elab.class_env.current_package = Some(module.to_string());
-    elab.class_env.direct_use_packages = match &boundary {
-        Some((header, _)) => Some(
-            header
-                .admits
-                .clone()
-                .unwrap_or_default()
-                .into_iter()
-                .collect(),
-        ),
-        None if previous_package.is_none() && previous_direct_use.is_none() => Some(HashSet::new()),
-        None => previous_direct_use.clone(),
-    };
-    if has_boundary || root_unit {
-        elab.class_env.direct_use_instances.clear();
-    }
-    elab.class_env.implicit_single_provider = if has_boundary {
-        false
-    } else if previous_package.is_none() && previous_direct_use.is_none() {
-        true
-    } else {
-        previous_implicit_single_provider
-    };
+    let previous = InstanceAdmission::enter(elab, module, boundary.as_ref().map(|(h, _)| h));
+    let root_unit = previous.is_root();
 
     let mut local_modules = HashSet::new();
     declared_module_paths(decls, module, &mut local_modules);
@@ -3408,10 +3492,7 @@ fn load_unit(
     let journal = elab.module_state.row_journal.take();
     let popped = elab.module_state.active_imports.pop();
     debug_assert_eq!(popped.as_deref(), Some(module));
-    elab.class_env.current_package = previous_package;
-    elab.class_env.direct_use_packages = previous_direct_use;
-    elab.class_env.direct_use_instances = previous_direct_instances;
-    elab.class_env.implicit_single_provider = previous_implicit_single_provider;
+    previous.leave(elab);
 
     let (ids, own_results, from_source) = result?;
     elab.module_state.record_module_paths(

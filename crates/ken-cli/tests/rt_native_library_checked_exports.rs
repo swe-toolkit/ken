@@ -412,7 +412,7 @@ pub fn aaa (f : Int → Int) (n : Int) : Int = f n
             "a function that gives a type",
             with_digest(&gives_a_type.0),
             &gives_a_type.1,
-            [shape, "its result is a type"],
+            [shape, "it does not have the exported type zz"],
         ),
     ];
     for (what, checked, zz_file, parts) in refusals {

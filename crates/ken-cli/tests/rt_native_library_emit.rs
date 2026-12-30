@@ -1180,16 +1180,6 @@ data Two = MkTwo (List Box)\npub fn f (a : Type) (n : Int) (x : Two) : Int = n",
 fn made (n : Int) : C Int = C_instance_Int\npub fn f (a : Type) (n : Int) : C Int = made n",
             "its result is or holds a class",
         ),
-        (
-            "pub fn f (x : Int) : Int requires Equal Int x 5 = x",
-            "it has a `requires` clause",
-        ),
-        ("pub fn f (a : Type) (n : Int) : Type = List a", "its result is a type"),
-        ("pub const f : Type = Int", "its result is a type"),
-        (
-            "pub fn f (a : Type) (x : a) (y : a) : Omega = Equal a x y",
-            "its result is a type",
-        ),
         ("fn f (n : Int) : Int = n", "it is not declared `pub`"),
         (
             "pub fn g (n : Int) : Int = n",
@@ -1198,7 +1188,6 @@ fn made (n : Int) : C Int = C_instance_Int\npub fn f (a : Type) (n : Int) : C In
     ] {
         refused(text, &["f"], reason);
     }
-    refused("pub data F = MkF Int", &["F"], "it has no body");
     refused(SUCCESSOR, &["f", "f"], "it is named twice");
     // Under the workspace, so that the program finds the catalog.
     let program = source_in(

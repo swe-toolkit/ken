@@ -32,8 +32,9 @@ use crate::native_int::{
 /// it (`49-library-artifact-contract.md` sections 3.2, 4.2 and 4.3).
 ///
 /// 0: only `Int` and `Bool` crossed. 1: text and data cross, and a constructor's
-/// number is made from its name.
-pub const LIBRARY_ABI_PROTOCOL: u64 = 1;
+/// number is made from its name. 2: the number of a constructor whose type a file module
+/// declares does not depend on the package.
+pub const LIBRARY_ABI_PROTOCOL: u64 = 2;
 
 /// Every shared layout fact as `(name, value)`. The order is part of the identity.
 pub fn library_abi_facts() -> Vec<(String, u64)> {

@@ -11,6 +11,10 @@
 //! are one file, the kind, the mode, the contents or the text of a link, and both times to
 //! the nanosecond. So a row that names no entry also says that nothing was made or changed.
 //!
+//! A test of owners runs behind the library of `support/stated_owners.rs`, which states the
+//! accounts and who has each file. The changes of owners that a run has asked for are then
+//! among the lines that are compared.
+//!
 //! A `ken run` of a tool spends most of its time checking it. So a row test checks the tool
 //! once, forks, and runs the checked program in one child for each row, on the real host, with
 //! the library function behind `ken run`.
@@ -30,6 +34,9 @@ use ken_elaborator::modules::{discover_source_path, SourcePathKind};
 use ken_elaborator::{ElabEnv, ElabResult};
 
 use super::{FIXTURES, IN_ORDER, TOOL};
+
+#[path = "stated_owners.rs"]
+pub mod stated_owners;
 
 // One row in a forked child, without the checking.
 pub const ROW: Duration = Duration::from_secs(120);
@@ -215,7 +222,9 @@ pub fn rows_of(text: &'static str) -> Vec<Row> {
             ("bare", _) => row.given.push("bare".to_owned()),
             (">", _) => row.answer().output.push(text.to_owned()),
             ("!", _) => row.answer().errors.push(text.to_owned()),
-            ("made" | "now" | "gone", _) => row.answer().changes.push(in_full(line)),
+            ("made" | "now" | "gone" | "call" | "refused", _) => {
+                row.answer().changes.push(in_full(line))
+            }
             ("exit", [code]) => row.answer().exit = code.parse().unwrap(),
             ("or", _) => row.answers.push(Answer::default()),
             _ => panic!("{line}"),
@@ -270,6 +279,8 @@ pub struct Place {
     pub modes: Vec<(PathBuf, u32)>,
     pub times: Vec<(PathBuf, [Time; 2])>,
     pub faults: Vec<(String, i32)>,
+    /// For the library of `support/stated_owners.rs`.
+    pub stated: Vec<String>,
 }
 
 impl Place {
@@ -286,6 +297,7 @@ impl Place {
             modes: Vec::new(),
             times: Vec::new(),
             faults: Vec::new(),
+            stated: Vec::new(),
         };
         let tree = FIXTURES[0].lines();
         let tree = tree.filter_map(|line| line.strip_prefix("+ "));
@@ -304,7 +316,7 @@ impl Place {
     /// folders come after what is in them.
     pub fn stamp(&self) {
         for (path, times) in self.times.iter().rev() {
-            set_times(path, *times);
+            reached(&self.inner, path, || set_times(path, *times));
         }
     }
 
@@ -318,6 +330,9 @@ impl Place {
         let words: Vec<&str> = line.split(' ').collect();
         if let ["fault", call, number] = words[..] {
             return self.faults.push((call.to_owned(), number.parse().unwrap()));
+        }
+        if let ["as" | "fails" | "root" | "broken", ..] = words[..] {
+            return self.stated.push(line.to_owned());
         }
         let path = self.path(words[1]);
         let (mode, times) = match words[..] {
@@ -349,6 +364,17 @@ impl Place {
                 std::fs::hard_link(self.path(other), &path).unwrap();
                 (None, None)
             }
+            ["owner", _, user, group] => {
+                let (device, inode) = file_of(&path);
+                let line = format!("owner {device} {inode} {user} {group}");
+                self.stated.push(line);
+                (None, None)
+            }
+            ["mode", _, mode] => {
+                let known = self.modes.iter_mut().find(|(known, _)| *known == path);
+                known.expect("an entry with a mode").1 = octal(mode);
+                (None, None)
+            }
             ["times", _, accessed, modified] => (None, Some((accessed, modified))),
             ["gone", _] => {
                 std::fs::remove_file(&path).unwrap();
@@ -365,6 +391,12 @@ impl Place {
             self.times.push((path, [time(accessed), time(modified)]));
         }
     }
+}
+
+/// Which file the entry itself is.
+pub fn file_of(path: &Path) -> (u64, u64) {
+    let seen = path.symlink_metadata().unwrap();
+    (seen.dev(), seen.ino())
 }
 
 /// An entry's kind, mode, contents or text, times, and which file it is.
@@ -457,6 +489,14 @@ pub fn contents(dir: &Path, path: &Path, mode: u32) -> Vec<u8> {
         set_mode(path, mode);
         text
     })
+}
+
+/// Does something with the entry `path`, also if it lies in a closed folder.
+pub fn reached<T>(dir: &Path, path: &Path, look: impl FnOnce() -> T) -> T {
+    match path.symlink_metadata() {
+        Ok(_) => look(),
+        Err(_) => in_open_folders(dir, path, look),
+    }
 }
 
 /// Opens every folder between `dir` and `path` for `read`, and closes them again.
@@ -675,6 +715,7 @@ pub fn run_row(
     row: &Row,
     place: &Place,
     streams: [File; 3],
+    kept: &Path,
 ) -> Result<i32, String> {
     std::env::set_current_dir(&place.inner).map_err(|error| error.to_string())?;
     for (file, stream) in streams.iter().zip(0..) {
@@ -702,12 +743,18 @@ pub fn run_row(
         }
         refuse(call, *number)?;
     }
+    stated_owners::start(&kept.join("stated"), &kept.join("owners"));
+    // The library then says that this is the root.
+    let folder = match place.stated.iter().any(|line| line == "root") {
+        true => b"/",
+        false => place.inner.as_os_str().as_bytes(),
+    };
     let seen = ken_cli::run_elaborated_program_effect_observation(
         env,
         results,
         &row.args,
         &environment,
-        place.inner.as_os_str().as_bytes(),
+        folder,
         &mut ken_interp::PosixHost::new(),
     )
     .map_err(|error| format!("run error: {error:?}"))?;
@@ -758,6 +805,8 @@ pub struct Seen {
     pub exit: Result<i32, String>,
     pub output: Vec<u8>,
     pub errors: Vec<u8>,
+    /// What the library of `support/stated_owners.rs` has noted.
+    pub owners: Vec<u8>,
 }
 
 /// Runs the program once for `row` in `place`, in a child process.
@@ -770,6 +819,8 @@ pub fn run(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
     let mut out_lock = std::io::stdout().lock();
     let err_lock = std::io::stderr().lock();
     std::fs::write(at("stdin"), &row.input).unwrap();
+    let stated = place.stated.iter().map(|line| format!("{line}\n"));
+    std::fs::write(at("stated"), stated.collect::<String>()).unwrap();
     let streams = [
         File::open(at("stdin")).unwrap(),
         File::create(at("stdout")).unwrap(),
@@ -784,7 +835,7 @@ pub fn run(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
     if child == 0 {
         let program = program.take().expect("the checked program");
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_row(program, row, place, streams)
+            run_row(program, row, place, streams, kept.path())
         }));
         // So that the result can be read, whatever umask the row had.
         // SAFETY: `umask` cannot fail.
@@ -807,6 +858,7 @@ pub fn run(program: &mut Option<Program>, row: &Row, place: &Place) -> Seen {
         exit: code.map_err(|_| String::from_utf8_lossy(&read("failure")).into_owned()),
         output: read("stdout"),
         errors: read("stderr"),
+        owners: read("owners"),
     }
 }
 
@@ -835,13 +887,12 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
     // Reading the contents has moved some times.
     place.stamp();
     for (name, entry) in &mut before {
-        // What lies in a closed folder was stamped before it was closed.
-        if let Ok(seen) = place.inner.join(OsStr::from_bytes(name)).symlink_metadata() {
-            entry.times = [
-                (seen.atime(), seen.atime_nsec()),
-                (seen.mtime(), seen.mtime_nsec()),
-            ];
-        }
+        let path = place.inner.join(OsStr::from_bytes(name));
+        let seen = reached(&place.inner, &path, || path.symlink_metadata().unwrap());
+        entry.times = [
+            (seen.atime(), seen.atime_nsec()),
+            (seen.mtime(), seen.mtime_nsec()),
+        ];
     }
     let outside = || {
         let names = entries(place.outer.path()).into_iter();
@@ -858,7 +909,8 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
     let end = clock(libc::CLOCK_REALTIME);
     let after = entries(&place.inner);
     drop(held);
-    let found = changes(&before, &after, start, end);
+    let mut found = changes(&before, &after, start, end);
+    found.extend(changed_owners(&place, &before, &seen));
     let outside_kept = outside() == before_outside;
     open_up(&place.inner);
 
@@ -889,6 +941,40 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
         text += &format!("\n  expected exit {}{}", answer.exit, answer.without(&gave));
     }
     Some(text)
+}
+
+/// The changes of owners in their order, as the fixture writes them.
+pub fn changed_owners(
+    place: &Place,
+    before: &BTreeMap<Vec<u8>, Entry>,
+    seen: &Seen,
+) -> Vec<String> {
+    let name_of = |file: (u64, u64)| match file_of(&place.inner) == file {
+        true => ".".to_owned(),
+        false => {
+            let mut entries = before.iter();
+            let known = entries.find(|(_, entry)| entry.file == file);
+            escaped(known.expect("a file of the row").0)
+        }
+    };
+    let line = |line: &str| {
+        let words: Vec<&str> = line.split(' ').collect();
+        let [device, inode, user, group, errno] = words[..] else {
+            panic!("owners: {line}");
+        };
+        let name = name_of((device.parse().unwrap(), inode.parse().unwrap()));
+        let number = |number| match number {
+            "4294967295" => "-",
+            _ => number,
+        };
+        let (user, group) = (number(user), number(group));
+        match errno {
+            "0" => format!("call {name} {user} {group}"),
+            _ => format!("refused {name} {user} {group} {errno}"),
+        }
+    };
+    let noted = String::from_utf8(seen.owners.clone()).unwrap();
+    noted.lines().map(line).collect()
 }
 
 /// Lets the harness remove every folder below `dir`.

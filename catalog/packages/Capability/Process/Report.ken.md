@@ -56,6 +56,13 @@ pub fn report_message (report : Report) : Report =
     MkReport _ lost ↦ MkReport True (after_message lost)
   }
 
+-- For a failure about which the user wants no message.
+
+pub fn report_failure (report : Report) : Report =
+  match report {
+    MkReport _ lost ↦ MkReport True lost
+  }
+
 -- A warning is a message after which the run can still end with 0.
 
 pub fn report_warning (report : Report) : Report =
@@ -222,6 +229,13 @@ pub proof message_fails for report_code
     MkReport _ _ ↦ Proved
   }
 
+pub proof silent_failure_fails for report_code
+      (report : Report)
+    : Equal ExitCode (report_code (report_failure report)) failure =
+  match report {
+    MkReport _ _ ↦ Proved
+  }
+
 pub proof lost_line_fails for report_code
       (cause : IOError) (report : Report)
     : Equal ExitCode (report_code (report_write (Err IOError Unit cause) report)) failure =
@@ -300,5 +314,5 @@ All declarations are transparent checked terms. The procedures visit `Console`
 and nothing else, and they are generic over the authority of the program. The
 package adds no postulate and no primitive, so its `trusted_base()` delta is
 empty. The consumers are `examples/id`, `examples/whoami`, `examples/groups`,
-`examples/install` and
-[`Capability.System.Accounts`](../System/Accounts.ken.md).
+`examples/install`, [`Capability.System.Accounts`](../System/Accounts.ken.md)
+and [`Capability.Filesystem.OwnerChange`](../Filesystem/OwnerChange.ken.md).
