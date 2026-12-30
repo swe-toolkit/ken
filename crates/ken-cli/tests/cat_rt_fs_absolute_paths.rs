@@ -56,10 +56,11 @@ const VERBS: &[(&str, &str)] = &[
     ("hold", "opened cap first ResourceOpenMode.ResourceMetadata held_kind"),
     ("over", "opened cap first ResourceOpenMode.ResourceWriteExisting (write_part second)"),
     ("run", "started cap first"),
+    ("within", "within cap first second"),
 ];
 
 /// The verbs that only look.
-const LOOKS: &[&str] = &["read", "readlink", "kind", "list", "open", "hold"];
+const LOOKS: &[&str] = &["read", "readlink", "kind", "list", "open", "hold", "within"];
 
 /// Those that act on the entry in its directory, and never on what a link there
 /// leads to.
@@ -923,6 +924,38 @@ fn a_link_on_proc_leads_to_a_pipe() {
         kept.read_to_string(&mut queued).unwrap();
         assert_eq!(queued, "q", "{lane:?}: the octet that was waiting");
     }
+}
+
+/// Promise class: durable invariant (spec 38 §1.12.1, §1.14.3).
+///
+/// MEASURED: in both lanes, what a program under `/` reads itself, and what it reads
+/// by the capability of a bracket at `/`, at its start folder, and at a folder and a
+/// file that links on proc lead to. CLAIMED: the bracket finds its folder by the names
+/// of the whole system, and its body never has them, also not at `/`. THE GAP: the
+/// body only reads; `cat_rt_fs_enter_directory` has the other operations.
+#[test]
+fn a_bracket_at_the_whole_system_keeps_its_body_below_its_root() {
+    let tree = Tree::new(&["start/here", "beside"]);
+    let whole = tree.whole("beside");
+    let (start, below) = (tree.whole("start"), &whole[1..]);
+    let rows: Vec<(Operation, &str)> = vec![
+        (("read", &whole, ""), "beside"),
+        (("read", "here", ""), "start/here"),
+        (("within", "/", below), "in it: beside"),
+        (("within", "/", &whole), "in it: CapabilityDenied"),
+        (("within", "/", ".."), "in it: CapabilityDenied"),
+        (("within", "/", "proc/self/cwd/here"), "in it: CapabilityDenied"),
+        (("within", ".", "here"), "in it: start/here"),
+        (("within", &start, "here"), "in it: start/here"),
+        (("within", "..", "beside"), "in it: beside"),
+        (("within", ".", "../beside"), "in it: CapabilityDenied"),
+        (("within", ".", &whole), "in it: CapabilityDenied"),
+        (("within", "/proc/self/cwd", "here"), "in it: start/here"),
+        (("within", "/proc/self/cwd", "../beside"), "in it: CapabilityDenied"),
+        (("within", "/proc/self/exe", "here"), "NotDirectory"),
+        (("within", "here", "here"), "NotDirectory"),
+    ];
+    both_lanes(&Program::new(WHOLE, &["within"]), &tree, &tree.at("start"), &rows);
 }
 
 /// Promise class: durable invariant (spec 38 §1.12.1).

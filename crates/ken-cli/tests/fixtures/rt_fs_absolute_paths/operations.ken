@@ -2,7 +2,7 @@ import Capability.Console.Text (write)
 import Capability.Filesystem.Authority
   (FS, append_file, change_mode, change_owner, create_directory, create_hard_link,
    create_symbolic_link, file_metadata, read_bytes, read_link, remove_directory, remove_file,
-   rename_file, set_times, withDirectory, write_file)
+   rename_file, set_times, withCapabilityAt, withDirectory, write_file)
 import Capability.Process.Child
   (ChildInherit, SpawnPlan, spawn_plan, wait_child, withChild, with_stdout)
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
@@ -145,6 +145,16 @@ proc batch (directory : DirectoryHandle) : HostIO AFull Body visits [FS] =
 proc listed (cap : Cap AFull) (path : Bytes) : HostIO AFull Bytes visits [FS] =
   host_bind AFull (Result FileError Bracket) Bytes
     (withDirectory AFull Unit Bytes cap path batch)
+    (\answer. host_pure AFull Bytes (opened_text answer))
+
+-- What the capability at `folder` reads by `name`. The answer of the read is marked, so
+-- that it is no refusal of the bracket.
+proc within (cap : Cap AFull) (folder : Bytes) (name : Bytes) : HostIO AFull Bytes visits [FS] =
+  host_bind AFull (Result FileError Bracket) Bytes
+    (withCapabilityAt AFull Unit Bytes cap folder
+      (\inner. host_bind AFull Bytes Body
+        (text_by (read_bytes AFull inner name))
+        (\text. host_pure AFull Body (shown (bytes_concat (t "in it: ") text)))))
     (\answer. host_pure AFull Bytes (opened_text answer))
 
 fn chunk_text (chunk : InputChunk) : Bytes =
