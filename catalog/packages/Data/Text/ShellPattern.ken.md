@@ -60,25 +60,6 @@ import Data.Collections.List (length)
 
 import Data.Numeric.Nat.Arithmetic (add)
 
--- What an octet means outside a list.
-data Meaning = ManyOctets | SomeOctet | Escape | OpensList | Itself
-
-fn meaning_of (octet : UInt8) : Meaning =
-  match octet {
-    42 ↦ ManyOctets;
-    63 ↦ SomeOctet;
-    92 ↦ Escape;
-    91 ↦ OpensList;
-    _ ↦ Itself
-  }
-
--- A piece of a pattern: any octets, one octet that the list allows or forbids, or nothing at
--- all.
-data Piece = AnyOctets | OneOctet Bool (List Range) | NoOctet
-
--- The octets from the first to the last number.
-data Range = MkRange Int Int
-
 -- Whether a dot at the start of a name fits only a dot that stands at the start of the pattern.
 
 pub data LeadingDot = OnlyByDot | ByAnyPiece
@@ -112,6 +93,18 @@ fn is_dot (octets : List UInt8) : Bool =
       }
   }
 
+-- What an octet means outside a list.
+data Meaning = ManyOctets | SomeOctet | Escape | OpensList | Itself
+
+fn meaning_of (octet : UInt8) : Meaning =
+  match octet {
+    42 ↦ ManyOctets;
+    63 ↦ SomeOctet;
+    92 ↦ Escape;
+    91 ↦ OpensList;
+    _ ↦ Itself
+  }
+
 fn after_backslash (octets : List UInt8) : List UInt8 =
   match octets {
     Nil ↦ octets;
@@ -126,6 +119,13 @@ fn without_escape (meaning : Meaning) (octets : List UInt8) (rest : List UInt8) 
     OpensList ↦ octets;
     Itself ↦ octets
   }
+
+-- A piece of a pattern: any octets, one octet that the list allows or forbids, or nothing at
+-- all.
+data Piece = AnyOctets | OneOctet Bool (List Range) | NoOctet
+
+-- The octets from the first to the last number.
+data Range = MkRange Int Int
 
 -- One answer for the whole name, one for the name without its first octet, and so on to the
 -- empty end.
