@@ -79,19 +79,20 @@ cost the old one.
 18. [Two names of one file](#two-names-of-one-file)
 19. [A new file](#a-new-file)
 20. [Modes](#modes)
-21. [Times](#times)
-22. [A file that exists](#a-file-that-exists)
-23. [The octets](#the-octets)
-24. [A directory](#a-directory)
-25. [A directory in itself](#a-directory-in-itself)
-26. [Reading a directory](#reading-a-directory)
-27. [Names](#names)
-28. [Output and messages](#output-and-messages)
-29. [Exit codes](#exit-codes)
-30. [What another process can change](#what-another-process-can-change)
-31. [Divergences from GNU](#divergences-from-gnu)
-32. [Speed](#speed)
-33. [Authoring findings](#authoring-findings)
+21. [The owner](#the-owner)
+22. [Times](#times)
+23. [A file that exists](#a-file-that-exists)
+24. [The octets](#the-octets)
+25. [A directory](#a-directory)
+26. [A directory in itself](#a-directory-in-itself)
+27. [Reading a directory](#reading-a-directory)
+28. [Names](#names)
+29. [Output and messages](#output-and-messages)
+30. [Exit codes](#exit-codes)
+31. [What another process can change](#what-another-process-can-change)
+32. [Divergences from GNU](#divergences-from-gnu)
+33. [Speed](#speed)
+34. [Authoring findings](#authoring-findings)
 
 ## The data
 
@@ -112,7 +113,9 @@ import Capability.Console.Text (write)
 import Capability.Filesystem.Authority
   (FS,
     change_entry_mode,
+    change_entry_owner,
     change_mode,
+    change_owner,
     create_directory,
     create_hard_link,
     create_private_directory,
@@ -1871,22 +1874,22 @@ fn makes_backup (manner : Manner) : Bool =
 With `--parents` the whole path of a SOURCE is put after DIRECTORY. The
 directories on the way that are missing there are made, each like the one in the
 source. It gets its own mode when the source has been copied, and with `-p` its
-times too, the innermost directory first.
+times and its owner too, the innermost directory first.
 
 Until then its owner may do everything. Others may do nothing if the owner is to be
 kept, as with `-p`. With `--preserve=mode` alone they get what the source and the
 mask allow, but not writing. `-p --no-preserve=mode` is odd: there they get what the
 source does not allow, and the mask does. If the way goes no further, for instance
-because there is a file on it, each directory stays like that, and its own mode and
-times are not given. That is what GNU leaves too.
+because there is a file on it, each directory stays like that, and its own mode,
+owner and times are not given. That is what GNU leaves too.
 
 If the innermost one is there already, none of them is changed. If it is missing,
 `-p` is for all of them, also for those that were there. GNU does the same.
 
 ```ken
--- A directory on the way to a copy: its name, what the one in the source is, its mode now,
--- and the one that it gets.
-data Passed = MkPassed Bytes Entry Int Int
+-- A directory on the way to a copy: its name, what the one in the source is, what it was
+-- itself, its mode now, and the one that it gets if that of the source is not kept.
+data Passed = MkPassed Bytes Entry Entry Int Int
 
 proc through_parents
       (tools : Tools)
@@ -1977,19 +1980,16 @@ proc pass_down
                           (match like {
                             Err _ ↦ passed;
                             Ok entry ↦
-                              Cons Passed (passed_by tools.manner name entry there) passed
+                              let mode : Int =
+                                entry_mode there
+                              in
+                                Cons Passed (MkPassed name entry there mode mode) passed
                           })
                           progress
                           next)
                 }
             })
   }
-
-fn passed_by (manner : Manner) (name : Bytes) (source : Entry) (there : Entry) : Passed =
-  let mode : Int =
-    entry_mode there
-  in
-    MkPassed name source mode (last_mode manner source there mode)
 
 proc pass_new
       (tools : Tools)
@@ -2027,7 +2027,7 @@ proc pass_new
                           progress;
                       Ok empty ↦
                         let
-                          wanted : Int = last_passed_mode tools.manner source empty;
+                          usual : Int = usual_passed_mode tools.manner source empty;
                           filling : Int = passing_mode tools.manner source empty
                         in
                           host_bind
@@ -2050,7 +2050,7 @@ proc pass_new
                                   (entry_mode empty)
                                   filling
                                   announced)
-                                (λready. next (MkPassed name source filling wanted) ready))
+                                (λready. next (MkPassed name source empty filling usual) ready))
                     })
             }
         })
@@ -2068,12 +2068,21 @@ fn passes_private (manner : Manner) (source : Entry) : Bool =
 fn passing_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
   filling_mode (directory_mode (open_mode manner (entry_mode source)) (entry_mode empty))
 
--- What it has in the end. Here `--no-preserve=mode` takes the sticky bit away.
-fn last_passed_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
+-- What it has in the end if the mode of the source is not kept. Here `--no-preserve=mode`
+-- takes the sticky bit away.
+fn usual_passed_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
   match manner.kept.mode {
-    MaskedMode ↦ last_directory_mode manner source empty;
-    SameMode ↦ last_directory_mode manner source empty;
+    MaskedMode ↦ usual_directory_mode manner source empty;
+    SameMode ↦ usual_directory_mode manner source empty;
     FreshMode ↦ directory_mode 511 (entry_mode empty)
+  }
+
+-- GNU keeps the special bits of such a directory also if it has another owner.
+fn last_passed_mode (manner : Manner) (source : Entry) (usual : Int) : Int =
+  match manner.kept.mode {
+    MaskedMode ↦ usual;
+    SameMode ↦ entry_mode source;
+    FreshMode ↦ usual
   }
 
 -- The first of the two before the mask. GNU holds back what must wait for the owner or the mode.
@@ -2096,6 +2105,7 @@ fn open_mode (manner : Manner) (source : Int) : Int =
       }
   }
 
+-- The mode without the permissions of the group and of all others.
 fn for_owner (mode : Int) : Int = mul_int 64 (div_int mode 64)
 
 -- The permissions of the group and of all others to write.
@@ -2111,7 +2121,7 @@ proc finish_passed
     Nil ↦ host_pure AFull Progress progress;
     Cons first rest ↦
       match first {
-        MkPassed name source now wanted ↦
+        MkPassed name source copy now usual ↦
           host_bind
             AFull
             (Option Bytes)
@@ -2128,9 +2138,16 @@ proc finish_passed
                     AFull
                     (Option Bytes)
                     Progress
-                    (give_mode tools True name name now wanted)
-                    (λunmoded.
-                      match unmoded {
+                    (settle_directory
+                      tools
+                      True
+                      name
+                      source
+                      copy
+                      now
+                      (λ_. last_passed_mode tools.manner source usual))
+                    (λunsettled.
+                      match unsettled {
                         Some message ↦ fail message progress;
                         None ↦ finish_passed tools rest progress
                       })
@@ -3757,8 +3774,8 @@ lead elsewhere from another directory. Ken refuses an absolute SOURCE anyhow.
 So if SOURCE is a link and is to be followed, the tool looks for the path of the
 file first.
 
-With `-p` or `-a` a copied link gets the times of its source, and one that `-s`
-makes gets those of the file. A hard link has them already.
+With `-p` or `-a` a copied link gets the owner and the times of its source, and one
+that `-s` makes gets the times of the file. A hard link has them already.
 
 ```ken
 proc make_new
@@ -4025,21 +4042,45 @@ proc after_link
             (bool_or (bool_not tools.manner.what.hard) (is_link task.entry.kind))
             progress)
       in
-        match bool_and tools.manner.kept.times (bool_not tools.manner.what.hard) {
-          False ↦ host_pure AFull Progress done;
-          True ↦
-            host_bind
-              AFull
-              (Option Bytes)
-              Progress
-              (give_times tools.cap False task.name task.name task.entry)
-              (λfailure.
-                match failure {
-                  None ↦ host_pure AFull Progress done;
-                  Some message ↦ fail message done
-                })
-        }
+        host_bind
+          AFull
+          (Option Bytes)
+          Progress
+          (or_next
+            (match bool_and tools.manner.kept.owner (copies_itself tools.manner) {
+              False ↦ host_pure AFull (Option Bytes) (None Bytes);
+              True ↦
+                give_owner tools LinkItself (shell_escape_bytes task.name) task.name task.entry
+            })
+            (match bool_and tools.manner.kept.times (bool_not tools.manner.what.hard) {
+              False ↦ host_pure AFull (Option Bytes) (None Bytes);
+              True ↦ give_times tools.cap False task.name task.name task.entry
+            }))
+          (λfailure. reported failure done)
   }
+
+fn copies_itself (manner : Manner) : Bool =
+  match making manner {
+    HardLinks ↦ False;
+    SymbolicLinks ↦ False;
+    Copies ↦ True
+  }
+
+-- Goes on only if nothing has failed. The answer is the message for a failure.
+proc or_next
+      (action : HostIO AFull (Option Bytes)) (next : HostIO AFull (Option Bytes))
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  host_bind
+    AFull
+    (Option Bytes)
+    (Option Bytes)
+    action
+    (λproblem.
+      match problem {
+        None ↦ next;
+        Some _ ↦ host_pure AFull (Option Bytes) problem
+      })
 ```
 
 ## Two names of one file
@@ -4462,12 +4503,165 @@ theorem never_wider
 With `--preserve=mode` the copy gets the mode of its source, whatever the mask is.
 The three special bits come last, since writing to a file can take two of them away.
 
+If the copy is to have [the owner](#the-owner) of its source and has another one, it
+starts with the permissions of its owner alone, and gets the others when it has
+changed hands.
+
+```ken
+-- What a new file has before its first octet.
+fn first_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
+  let usual : Int =
+    usual_mode manner source empty
+  in
+    match changes_hands manner source empty {
+      True ↦ for_owner usual;
+      False ↦ usual
+    }
+
+-- Those of the nine bits that it has in the end.
+fn usual_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
+  match manner.kept.mode {
+    MaskedMode ↦ file_mode (entry_mode source) (entry_mode empty);
+    SameMode ↦ mod_int (entry_mode source) 512;
+    FreshMode ↦ entry_mode empty
+  }
+
+-- What a file or a directory has in the end. `usual` is for the other two rules.
+fn last_mode (manner : Manner) (source : Entry) (copy : Entry) (usual : Int) : Int =
+  match manner.kept.mode {
+    MaskedMode ↦ usual;
+    SameMode ↦
+      kept_mode manner.kept.owner (owner_of source) (owner_of copy) (entry_mode source);
+    FreshMode ↦ usual
+  }
+
+-- Whether a copy can be made with permissions for its owner only.
+fn starts_private (manner : Manner) (source : Entry) : Bool =
+  match manner.kept.mode {
+    MaskedMode ↦ eq_int (mod_int (entry_mode source) 64) 0;
+    SameMode ↦ True;
+    FreshMode ↦ False
+  }
+
+-- What is left to do when the octets are there: the times, the owner, and then the mode that
+-- the file has in the end, with the special bits. The name must lead to the file still, and
+-- the file must have got them.
+proc last_touches
+      (tools : Tools)
+      (task : Task)
+      (through : Bool)
+      (output : Resource ResourceKind.FsHandle)
+      (copy : Entry)
+    : HostIO AFull Outcome
+    visits [FS] =
+  and_then
+    (give_attributes tools task through output)
+    (match tools.manner.kept.owner {
+      False ↦
+        give_last_mode
+          tools
+          task
+          through
+          output
+          copy
+          copy
+          (first_mode tools.manner task.entry copy);
+      True ↦
+        with_entry
+          output
+          task.name
+          (λnow. give_last_mode tools task through output copy now (entry_mode now))
+    })
+
+-- `now` tells who has the file, and `first` is its mode.
+proc give_last_mode
+      (tools : Tools)
+      (task : Task)
+      (through : Bool)
+      (output : Resource ResourceKind.FsHandle)
+      (copy : Entry)
+      (now : Entry)
+      (first : Int)
+    : HostIO AFull Outcome
+    visits [FS] =
+  let wanted : Int =
+    last_mode tools.manner task.entry now (usual_mode tools.manner task.entry copy)
+  in
+    match eq_int first wanted {
+      True ↦ host_pure AFull Outcome copied;
+      False ↦
+        when_ready
+          tools.cap
+          through
+          task.name
+          task.at
+          output
+          copy.identity
+          first
+          (and_then
+            (as_outcome (give_mode tools through task.name task.at first wanted))
+            (when_ready
+              tools.cap
+              through
+              task.name
+              task.at
+              output
+              copy.identity
+              wanted
+              (host_pure AFull Outcome copied)))
+    }
+
+-- The times and the owner.
+proc give_attributes
+      (tools : Tools) (task : Task) (through : Bool) (output : Resource ResourceKind.FsHandle)
+    : HostIO AFull Outcome
+    visits [FS] =
+  and_then
+    (match tools.manner.kept.times {
+      False ↦ host_pure AFull Outcome copied;
+      True ↦ as_outcome (give_times tools.cap through task.name task.at task.entry)
+    })
+    (hand_over tools task through output)
+
+proc as_outcome (action : HostIO AFull (Option Bytes)) : HostIO AFull Outcome visits [FS] =
+  host_bind
+    AFull
+    (Option Bytes)
+    Outcome
+    action
+    (λproblem.
+      host_pure
+        AFull
+        Outcome
+        (match problem {
+          None ↦ copied;
+          Some message ↦ or_note copied message
+        }))
+```
+
+## The owner
+
+With `-p`, `-a` and `--preserve=ownership` a copy gets the owner and the group of its
+source. A user may give an own file to a group that they are in, and may not give it
+to another user. **If the system does not allow a change, it is no failure and there
+is no message**, as with GNU: the copy stays with the user who runs the tool. The
+group alone is tried then, but not for a link. For root GNU has a message, but Ken
+does not run this tool as root. Any other error is reported, and then the mode is
+not given either, so that the copy stays closed.
+
+The owner comes after the contents and before the mode:
+
+- Linux takes the set-user-ID and the set-group-ID bit away from a file that changes
+  hands. So they are given afterwards.
+- Until then the copy belongs to another group than its source. So that group gets
+  no permission, and neither do all others.
+
 The set-user-ID bit lets everyone act as the owner of the file, and the
-set-group-ID bit as its group. Ken cannot change the owner or the group of a file.
-So if they are to be kept and the copy has others, it does not get these two bits.
-GNU does the same when it may not change the owner. `another_owner_gets_no_right`
-states it for every mode, and `another_group_counts` that the group alone decides
-too.
+set-group-ID bit as its group. So if the owners are to be kept and the copy does not
+have both numbers of its source, it does not get these two bits. The tool asks the
+file itself who has it, and does not go by the answer to the change.
+`another_owner_gets_no_right` states it for every mode, and `another_group_counts`
+that the group alone decides too.
 
 ```ken
 data Owner = MkOwner (Option Int) (Option Int)
@@ -4529,88 +4723,217 @@ const same_user_other_group : Owner = MkOwner (Some Int 1000) (Some Int 1001)
 theorem another_group_counts : Equal Bool (same_owner one_user same_user_other_group) False =
   Proved
 
--- What a new file has before its first octet.
-fn first_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
-  match manner.kept.mode {
-    MaskedMode ↦ file_mode (entry_mode source) (entry_mode empty);
-    SameMode ↦ mod_int (entry_mode source) 512;
-    FreshMode ↦ entry_mode empty
-  }
+fn changes_hands (manner : Manner) (source : Entry) (copy : Entry) : Bool =
+  bool_and manner.kept.owner (bool_not (same_owner (owner_of source) (owner_of copy)))
 
--- What a file or a directory has in the end. `usual` is for the other two rules.
-fn last_mode (manner : Manner) (source : Entry) (copy : Entry) (usual : Int) : Int =
-  match manner.kept.mode {
-    MaskedMode ↦ usual;
-    SameMode ↦
-      kept_mode manner.kept.owner (owner_of source) (owner_of copy) (entry_mode source);
-    FreshMode ↦ usual
-  }
-
--- Whether a copy can be made with permissions for its owner only.
-fn starts_private (manner : Manner) (source : Entry) : Bool =
-  match manner.kept.mode {
-    MaskedMode ↦ eq_int (mod_int (entry_mode source) 64) 0;
-    SameMode ↦ True;
-    FreshMode ↦ False
-  }
-
--- What is left to do when the octets are there: the times, and then the special
--- bits. The name must lead to the file still, and the file must have got them.
-proc last_touches
-      (tools : Tools)
-      (task : Task)
-      (through : Bool)
-      (output : Resource ResourceKind.FsHandle)
-      (copy : Entry)
+-- Gives an open file its owner, if it has another one and the name still leads to it.
+proc hand_over
+      (tools : Tools) (task : Task) (through : Bool) (output : Resource ResourceKind.FsHandle)
     : HostIO AFull Outcome
     visits [FS] =
-  let
-    first : Int = first_mode tools.manner task.entry copy;
-    wanted : Int = last_mode tools.manner task.entry copy first
-  in
-    and_then
-      (match tools.manner.kept.times {
-        False ↦ host_pure AFull Outcome copied;
-        True ↦ as_outcome (give_times tools.cap through task.name task.at task.entry)
-      })
-      (match eq_int first wanted {
-        True ↦ host_pure AFull Outcome copied;
-        False ↦
-          when_ready
-            tools.cap
-            through
-            task.name
-            task.at
-            output
-            copy.identity
-            first
-            (and_then
-              (as_outcome (give_mode tools through task.name task.at first wanted))
-              (when_ready
+  match tools.manner.kept.owner {
+    False ↦ host_pure AFull Outcome copied;
+    True ↦
+      with_entry
+        output
+        task.name
+        (λnow.
+          match changes_hands tools.manner task.entry now {
+            False ↦ host_pure AFull Outcome copied;
+            True ↦
+              when_ready
                 tools.cap
                 through
                 task.name
                 task.at
                 output
-                copy.identity
-                wanted
-                (host_pure AFull Outcome copied)))
-      })
+                now.identity
+                (entry_mode now)
+                (as_outcome
+                  (give_owner
+                    tools
+                    (match through {
+                      True ↦ WhatItNames;
+                      False ↦ EntryItself
+                    })
+                    (shell_escape_always_bytes task.name)
+                    task.at
+                    task.entry))
+          })
+  }
 
-proc as_outcome (action : HostIO AFull (Option Bytes)) : HostIO AFull Outcome visits [FS] =
+-- Which entry changes hands: what a path leads to, or the entry of that name. If that is a
+-- link, GNU does not try the group alone.
+data Receiver = WhatItNames | EntryItself | LinkItself
+
+-- `shown` is the name in the message, and `at` is where the entry is.
+proc give_owner
+      (tools : Tools) (receiver : Receiver) (shown : Bytes) (at : Bytes) (source : Entry)
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  let
+    group : Option Int = metadata_group source.metadata;
+    asked : Option Int → HostIO AFull (Option IOError) =
+      ask_for_owner tools.cap receiver at group
+  in
+    host_bind
+      AFull
+      (Option IOError)
+      (Option Bytes)
+      (asked (metadata_owner source.metadata))
+      (λrefused.
+        match refused {
+          None ↦ host_pure AFull (Option Bytes) (None Bytes);
+          Some cause ↦
+            match is_not_allowed cause {
+              False ↦
+                host_pure
+                  AFull
+                  (Option Bytes)
+                  (Some
+                    Bytes
+                    (bytes_concat
+                      (around b"failed to preserve ownership for " shown b": ")
+                      (io_error_text cause)));
+              True ↦
+                match receiver {
+                  LinkItself ↦ host_pure AFull (Option Bytes) (None Bytes);
+                  WhatItNames ↦ without_answer (asked (None Int));
+                  EntryItself ↦ without_answer (asked (None Int))
+                }
+            }
+        })
+
+-- EPERM, and EINVAL for a number that the system does not know.
+fn is_not_allowed (cause : IOError) : Bool = bool_or (is_errno 1 cause) (is_errno 22 cause)
+
+proc without_answer
+      (action : HostIO AFull (Option IOError))
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
   host_bind
     AFull
+    (Option IOError)
     (Option Bytes)
-    Outcome
     action
-    (λproblem.
+    (λ_. host_pure AFull (Option Bytes) (None Bytes))
+
+proc ask_for_owner
+      (cap : Cap AFull)
+      (receiver : Receiver)
+      (at : Bytes)
+      (group : Option Int)
+      (user : Option Int)
+    : HostIO AFull (Option IOError)
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError Unit)
+    (Option IOError)
+    (host_fs
+      AFull
+      (Result FileError Unit)
+      (match receiver {
+        WhatItNames ↦ change_owner AFull cap at user group;
+        EntryItself ↦ change_entry_owner AFull cap at user group;
+        LinkItself ↦ change_entry_owner AFull cap at user group
+      }))
+    (λdone.
       host_pure
         AFull
-        Outcome
-        (match problem {
-          None ↦ copied;
-          Some message ↦ or_note copied message
+        (Option IOError)
+        (match done {
+          Ok _ ↦ None IOError;
+          Err failure ↦ Some IOError (cause_of failure)
         }))
+
+-- Gives a directory its owner, if that is kept, and its last mode. As with GNU, a link in the
+-- way to a directory gets the owner itself, unless the name ends in a slash or a dot. `copy` is
+-- what the directory was before it was filled, `now` is its mode, and `wanted` tells the last
+-- mode from what the directory is then.
+proc settle_directory
+      (tools : Tools)
+      (through : Bool)
+      (name : Bytes)
+      (source : Entry)
+      (copy : Entry)
+      (now : Int)
+      (wanted : Entry → Int)
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  match tools.manner.kept.owner {
+    False ↦ give_mode tools through name name now (wanted copy);
+    True ↦
+      or_next
+        (with_directory_still
+          tools
+          through
+          name
+          copy.identity
+          (λthere.
+            or_next
+              (give_mode
+                tools
+                through
+                name
+                name
+                (entry_mode there)
+                (mode_to_change_hands tools.manner source there))
+              (give_owner
+                tools
+                (match bool_or (names_itself name) (ends_in_slash name) {
+                  True ↦ WhatItNames;
+                  False ↦ EntryItself
+                })
+                (shell_escape_always_bytes name)
+                name
+                source)))
+        (with_directory_still
+          tools
+          through
+          name
+          copy.identity
+          (λthere. give_mode tools through name name (entry_mode there) (wanted there)))
+  }
+
+-- If the mode is kept, a directory that was there loses the permissions of others first.
+fn mode_to_change_hands (manner : Manner) (source : Entry) (there : Entry) : Int =
+  match manner.kept.mode {
+    MaskedMode ↦ entry_mode there;
+    SameMode ↦
+      match changes_hands manner source there {
+        True ↦ for_owner (entry_mode there);
+        False ↦ entry_mode there
+      };
+    FreshMode ↦ entry_mode there
+  }
+
+-- Goes on if that name still has that directory.
+proc with_directory_still
+      (tools : Tools)
+      (through : Bool)
+      (name : Bytes)
+      (identity : Identity)
+      (go_on : Entry → HostIO AFull (Option Bytes))
+    : HostIO AFull (Option Bytes)
+    visits [FS] =
+  host_bind
+    AFull
+    (Result IOError Entry)
+    (Option Bytes)
+    (match through {
+      True ↦ follow tools.cap name;
+      False ↦ look tools.cap name
+    })
+    (λfound.
+      match found {
+        Err cause ↦ host_pure AFull (Option Bytes) (Some Bytes (cannot_stat name cause));
+        Ok there ↦
+          match same_file identity there.identity {
+            True ↦ go_on there;
+            False ↦ host_pure AFull (Option Bytes) (Some Bytes (was_replaced name))
+          }
+      })
 ```
 
 ## Times
@@ -4666,9 +4989,10 @@ After opening, the tool asks the open file which one it is. If it is not the fil
 that was looked at before, nothing is written.
 
 With `--preserve=mode` the file gets the mode of its source before the first octet,
-so that a private text is not open to others for a while. GNU does this at the end.
-If the mode cannot be changed, because the file is another user's, the contents are
-copied all the same, and the failure is reported.
+so that a private text is not open to others for a while. If it is to [change
+hands](#the-owner), it gets only the permissions of its owner then. GNU does this at
+the end. If the mode cannot be changed, because the file is another user's, the
+contents are copied all the same, and the failure is reported.
 
 It is opened with `ResourceWriteExisting`, which never creates a file. In a folder
 like `/tmp`, Linux can refuse an open that may create when the file is another
@@ -4726,7 +5050,7 @@ proc to_existing_file
                 }
             }))
 
--- The octets and the times.
+-- The octets, the times and the owner.
 proc write_all
       (tools : Tools)
       (task : Task)
@@ -4737,10 +5061,7 @@ proc write_all
     visits [FS] =
   and_then
     (copy_octets tools task input output existed)
-    (match tools.manner.kept.times {
-      False ↦ host_pure AFull Outcome copied;
-      True ↦ as_outcome (give_times tools.cap existed task.name task.at task.entry)
-    })
+    (give_attributes tools task existed output)
 
 -- The same, and then the message that the mode could not be given.
 proc write_without_mode
@@ -4953,7 +5274,8 @@ A directory is made first and filled then. It gets the mode that the tool needs 
 fill it before anything goes in, and its own at the end. That also happens if the
 source cannot be read. If the mode of the source is to be kept, only the owner can
 go into the new directory until then. A directory that exists is filled as it is.
-With `-p` or `-a` it gets the mode and the times of the source too, at the end.
+With `-p` or `-a` it gets the owner, the mode and the times of the source too, at the
+end.
 
 With `-n` a directory can be its own copy. Then everything in it is its own copy
 too, so nothing is written. The tool still goes through it, as GNU does, because
@@ -5018,12 +5340,7 @@ proc cp_directory
             task.source
             task.name
             (with_taken task progress))
-          (finish_directory
-            tools
-            task
-            True
-            (entry_mode there)
-            (last_mode tools.manner task.entry there (entry_mode there))))
+          (finish_directory tools task True there (entry_mode there) (entry_mode there)))
         progress
   }
 
@@ -5204,8 +5521,8 @@ proc make_directory
             (put_back tools task);
         Ok empty ↦
           let
-            wanted : Int = last_directory_mode tools.manner task.entry empty;
-            filling : Int = filling_mode (while_filled tools.manner empty wanted)
+            usual : Int = usual_directory_mode tools.manner task.entry empty;
+            filling : Int = filling_mode (while_filled tools.manner task.entry empty usual)
           in
             host_bind
               AFull
@@ -5234,7 +5551,7 @@ proc make_directory
                         task.source
                         task.name
                         ready)
-                      (finish_directory tools task False filling wanted)))
+                      (finish_directory tools task False empty filling usual)))
       })
 
 proc made_directory
@@ -5263,36 +5580,33 @@ proc made_directory
           })
   }
 
--- GNU keeps the sticky bit of a directory also with `--no-preserve=mode`, but not of one
--- on the way to a copy.
-fn last_directory_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
-  last_mode
-    manner
-    source
-    empty
-    (match manner.kept.mode {
-      MaskedMode ↦ directory_mode (entry_mode source) (entry_mode empty);
-      SameMode ↦ entry_mode empty;
-      FreshMode ↦ directory_mode (all_permissions (entry_mode source)) (entry_mode empty)
-    })
+-- What a new directory has in the end if the mode of the source is not kept. GNU keeps the
+-- sticky bit of a directory also with `--no-preserve=mode`, but not of one on the way to a
+-- copy.
+fn usual_directory_mode (manner : Manner) (source : Entry) (empty : Entry) : Int =
+  match manner.kept.mode {
+    MaskedMode ↦ directory_mode (entry_mode source) (entry_mode empty);
+    SameMode ↦ entry_mode empty;
+    FreshMode ↦ directory_mode (all_permissions (entry_mode source)) (entry_mode empty)
+  }
 
 fn all_permissions (mode : Int) : Int = add_int (mul_int 512 (div_int mode 512)) 511
 
 -- What a new directory allows to others while it is filled.
-fn while_filled (manner : Manner) (empty : Entry) (wanted : Int) : Int =
-  match manner.kept.mode {
-    MaskedMode ↦ wanted;
-    SameMode ↦ entry_mode empty;
-    FreshMode ↦ wanted
+fn while_filled (manner : Manner) (source : Entry) (empty : Entry) (usual : Int) : Int =
+  match changes_hands manner source empty {
+    True ↦ for_owner usual;
+    False ↦ usual
   }
 
--- Gives a filled directory its mode and its times.
+-- Gives a filled directory its owner, its mode and its times.
 proc finish_directory
       (tools : Tools)
       (task : Task)
       (through : Bool)
+      (copy : Entry)
       (now : Int)
-      (wanted : Int)
+      (usual : Int)
       (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
@@ -5300,7 +5614,19 @@ proc finish_directory
     AFull
     Progress
     Progress
-    (with_mode tools through task.name now wanted progress)
+    (host_bind
+      AFull
+      (Option Bytes)
+      Progress
+      (settle_directory
+        tools
+        through
+        task.name
+        task.entry
+        copy
+        now
+        (λthere. last_mode tools.manner task.entry there usual))
+      (λproblem. reported problem progress))
     (λdone.
       match tools.manner.kept.times {
         False ↦ host_pure AFull Progress done;
@@ -6204,10 +6530,12 @@ reads or writes only the one that it looked at. What remains:
 
 - **The source cannot be lost.** That does not rest on looking, as [shown
   above](#a-file-that-exists).
-- **Another file can get the mode or the times of the source** if another process
-  puts it under the name just before they are given, since Ken changes both by name.
-  If the mode went astray, no octet is written: the new file does not have the mode,
-  and the tool stops. This takes the right to write to the directory of the copy.
+- **Another file can get the mode, the times or the owner of the source** if another
+  process puts it under the name just before they are given, since Ken changes them
+  by name. Before the owner the tool looks whether the name still leads to its file
+  or directory. For a copied link it does not. If the mode went astray, no octet is
+  written: the new file does not have the mode, and the tool stops. This takes the
+  right to write to the directory of the copy.
 - **A set-user-ID or set-group-ID bit** is given last, and just before that the name
   must still lead to the copy. In the moment between, the same thing can happen, and
   the tool reports it.
@@ -6254,13 +6582,6 @@ it says otherwise:
   both, and waits for the other end of a pipe. A file can take the place of one
   with `-b` and `--remove-destination`. The rows have pipes, and sockets for `-l` and
   `-s`, since a test may not make a device.
-- **The owner and the group.** Ken has no operation to change them. A copy belongs to
-  the user who runs the tool, also with `-p`, `-a` and `--preserve=ownership`, and no
-  message says so. For GNU that is the same with another user's file, unless root
-  runs it. But a user's own file can have another group that the user is in. GNU
-  gives the copy that group, and here it has the usual one. In both cases the copy
-  gets no set-user-ID and no set-group-ID bit. No row has a file of another owner or
-  group, since a test runs as one user.
 - **Extended attributes and access control lists** are not copied, and Ken cannot see
   them. So with `-a`, `--preserve=xattr` and `--preserve=all` **a copy can lack them
   without a warning**. GNU copies extended attributes with these options. By its
@@ -6279,9 +6600,16 @@ it says otherwise:
   contents. So if the copy then fails, the file has the new mode already. No row has
   this.
 - **Times that cannot be set.** Both report it and exit with 1. GNU then does not
-  give the mode either, so a new file is left for its owner only. Here the mode has
-  been given before. For a directory that `--parents` has made, GNU says `failed to
-  preserve times for` where the tool says `preserving times for`.
+  give the owner or the mode either, so a new file is left for its owner only. Here
+  the mode has been given before, unless the file was to change hands, and a
+  directory has its owner and its mode. For a directory that `--parents` has made,
+  GNU says `failed to preserve times for` where the tool says `preserving times
+  for`.
+- **What another user has.** A file that is there may be written, but its mode
+  cannot be set since it is another user's. If the owner is to be kept too, and the
+  times are not, GNU exits with 1 and gives no reason. The tool says `preserving
+  permissions for 'g': Operation not permitted`. For a directory it says that beside
+  the message about the times.
 - **Only paths under the working directory.** An absolute path, a path through
   `..` and a symbolic link that leads out of that directory fail with
   `Capability denied`. A link that is copied as a link may lead anywhere.
@@ -6332,8 +6660,9 @@ it says otherwise:
     third copy a name of its own. GNU renames `e/a` and then does not find it.
   - If the old file cannot be renamed, GNU does not print the line of the copy, and
     the tool does. If the source cannot be read either, the message is about that.
-  - If the mode or the times cannot be set, the copy stays, with exit 1, and the old
-    file is the backup. GNU takes the copy away and gives the old file its name back.
+  - If the mode, the times or the owner cannot be set, the copy stays, with exit 1,
+    and the old file is the backup. GNU takes the copy away and gives the old file
+    its name back.
 - **A number that is taken.** In a directory that may be searched but not listed, GNU
   does not end if `a.~1~` is there. The tool says `cannot backup 'd/a': File exists`.
 - **A name that gets too long** with the suffix of a backup is an error, `File
@@ -6404,9 +6733,10 @@ of a buffer. It belongs to the runtime.
 
 ## Authoring findings
 
-- **An open file cannot be given a mode or times.** `change_entry_mode` and
-  `set_entry_times` take a path, so another file can get them. For the mode, the
-  tool can find out afterwards from the file that it holds.
+- **An open file cannot be given a mode, times or an owner.** `change_entry_mode`,
+  `set_entry_times` and `change_entry_owner` take a path, so another file can get
+  them. For the mode and the owner, the tool can find out afterwards from the file
+  that it holds.
 - **No file can be created with a mode of the program's choice**, only as a private
   one. That is why the empty file gets its mode in a second step.
 - **A `record` cuts a file in two.** Nothing above it can use a name from below it,

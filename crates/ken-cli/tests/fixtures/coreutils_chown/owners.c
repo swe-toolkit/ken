@@ -1,21 +1,27 @@
-/* The accounts, and the owner and the group of each file, for the tests of `chown` and
-   `chgrp`. This library stands before the C library, for GNU's tools when the answers were
-   recorded and for ours in the test. So no answer depends on the user of the test, and a
-   file can go to anyone.
+/* The accounts, and the owner and the group of each file, for the tests of `chown`, `chgrp`,
+   `cp` and `install`. This library stands before the C library, for GNU's tools when the
+   answers were recorded and for ours in the test. So no answer depends on the user of the
+   test, and a file can go to anyone.
 
    A seccomp filter hands each call that sets or reads an owner to a handler. The handler
    knows the owners by device and inode number, and decides as Linux does whether the user may
    change them. If so, it makes the real call with both numbers left. That call clears the
-   bits of the mode, and no file really changes hands.
+   bits of the mode, and no file really changes hands. A mode and times are set by the real
+   call, if the file is the user's own.
 
    OWNERS_STATED  a file with a line for each thing that is not as usual:
-                    owner DEVICE INODE USER GROUP   who has this file, not 1000 and 1000
-                    as USER                         who asks, not 1000. 0 may do anything
+                    owner DEVICE INODE USER GROUP   who has this file. Without such a line it
+                                                    is a new one, and belongs to who asks
+                    as USER                         who asks, not 1000. 0 is the user 1000 with
+                                                    the right to change any file, since Ken
+                                                    does not run these tools as root
                     fails ERRNO                     what every change gives
                     root                            `/` is the working directory
                     broken                          no account can be looked up
-   OWNERS_LOG     gets a line for each change that is asked for: DEVICE INODE USER GROUP and
-                  the errno. 4294967295 leaves a number as it is. */
+   OWNERS_LOG     gets a line for each change that is asked for. For an owner it has DEVICE
+                  INODE USER GROUP, the errno and the mode before. 4294967295 leaves a number
+                  as it is. For a mode it has `mode` DEVICE INODE MODE, the errno and the mode
+                  before. */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -46,12 +52,14 @@ static const struct account groups[] = {
 static const unsigned own_groups[] = {1000, 994, 995, 996, 997, 998, 999};
 
 #define LEFT 4294967295u
+/* `fchmodat2`. */
+#define CALL_FCHMODAT2 452
 #define LENGTH(list) (sizeof(list) / sizeof *(list))
 
 struct owner { unsigned long long device, inode; unsigned user, group; };
 static struct owner owners[1000];
 static int known, fails, root_is_here, broken, log_file = -1;
-static unsigned asker = 1000;
+static unsigned asker = 1000, asker_group = 1000, may_do_all;
 
 /* Accounts. */
 
@@ -134,7 +142,7 @@ static struct owner *owner_of(unsigned long long device, unsigned long long inod
   for (int at = 0; at < known; at++)
     if (owners[at].device == device && owners[at].inode == inode) return &owners[at];
   if (known == LENGTH(owners)) abort();
-  owners[known] = (struct owner){device, inode, 1000, 1000};
+  owners[known] = (struct owner){device, inode, asker, asker_group};
   return &owners[known++];
 }
 
@@ -150,10 +158,36 @@ static int in_group(unsigned number) {
 }
 
 static int may_change(const struct owner *file, unsigned to_user, unsigned to_group) {
-  if (!asker) return 1;
+  if (may_do_all) return 1;
   int is_own = file->user == asker;
   return (to_user == LEFT || (is_own && to_user == file->user)) &&
          (to_group == LEFT || (is_own && (to_group == file->group || in_group(to_group))));
+}
+
+static void note(const char *what, const struct owner *file, unsigned one, long other,
+                 long error, unsigned mode) {
+  char line[200], second[30] = "";
+  if (other >= 0) snprintf(second, sizeof second, " %ld", other);
+  int length = snprintf(line, sizeof line, "%s%llu %llu %u%s %ld %u\n", what, file->device,
+                        file->inode, one, second, error, mode & 07777);
+  if (write(log_file, line, length) != length) abort();
+}
+
+/* Makes the call of this process, for a mode or for times, unless the file is another's.
+   `path` is 0 for the open file `folder`, and `mode` is below 0 for times. */
+static long touch(int call, const greg_t *has, int folder, const char *path, int flags,
+                  long mode) {
+  struct stat seen;
+  if (ask(SYS_newfstatat, folder, path ? path : "", &seen,
+          path ? flags & AT_SYMLINK_NOFOLLOW : AT_EMPTY_PATH, 0) < 0)
+    return -errno;
+  struct owner *file = owner_of(seen.st_dev, seen.st_ino);
+  long answer = !may_do_all && file->user != asker ? -EPERM : 0;
+  if (!answer && ask(call, has[REG_RDI], has[REG_RSI], has[REG_RDX], has[REG_R10],
+                     has[REG_R8]) < 0)
+    answer = -errno;
+  if (mode >= 0) note("mode ", file, mode & 07777, -1, -answer, seen.st_mode);
+  return answer;
 }
 
 /* Gives 0, or an errno below 0. */
@@ -163,10 +197,7 @@ static long change(int folder, const char *path, unsigned to_user, unsigned to_g
   struct owner *file = owner_of(seen.st_dev, seen.st_ino);
   long answer = fails ? -fails : may_change(file, to_user, to_group) ? 0 : -EPERM;
   if (!answer && ask(SYS_fchownat, folder, path, LEFT, LEFT, flags) < 0) answer = -errno;
-  char line[200];
-  int length = snprintf(line, sizeof line, "%llu %llu %u %u %ld\n", file->device, file->inode,
-                        to_user, to_group, -answer);
-  if (write(log_file, line, length) != length) abort();
+  note("", file, to_user, to_group, -answer, seen.st_mode);
   if (!answer && to_user != LEFT) file->user = to_user;
   if (!answer && to_group != LEFT) file->group = to_group;
   return answer;
@@ -188,6 +219,22 @@ static void on_call(int signal, siginfo_t *info, void *context) {
     break;
   case SYS_fchown: result = change(one, "", two, three, AT_EMPTY_PATH); break;
   case SYS_fchownat: result = change(one, (char *)two, three, four, five); break;
+  case SYS_chmod: result = touch(SYS_chmod, has, AT_FDCWD, (char *)one, 0, two); break;
+  case SYS_fchmod: result = touch(SYS_fchmod, has, one, 0, 0, two); break;
+  case SYS_fchmodat: result = touch(SYS_fchmodat, has, one, (char *)two, 0, three); break;
+  case CALL_FCHMODAT2:
+    result = touch(CALL_FCHMODAT2, has, one, (char *)two, four, three);
+    break;
+  case SYS_utimensat: result = touch(SYS_utimensat, has, one, (char *)two, four, -1); break;
+  /* An access control list, with which GNU's tools set some modes. */
+  case SYS_fsetxattr: result = touch(SYS_fsetxattr, has, one, 0, 0, -1); break;
+  case SYS_setxattr: result = touch(SYS_setxattr, has, AT_FDCWD, (char *)one, 0, -1); break;
+  case SYS_getuid:
+  case SYS_geteuid: result = asker; break;
+  case SYS_getgid:
+  case SYS_getegid: result = asker_group; break;
+  case SYS_getresuid: *(uid_t *)one = *(uid_t *)two = *(uid_t *)three = asker; break;
+  case SYS_getresgid: *(gid_t *)one = *(gid_t *)two = *(gid_t *)three = asker_group; break;
   case SYS_statx: {
     struct statx *seen = (struct statx *)five;
     result = ask(SYS_statx, one, place((char *)two), three, four, five);
@@ -221,7 +268,12 @@ static void read_stated(const char *name) {
     struct owner one;
     if (sscanf(line, "owner %llu %llu %u %u", &one.device, &one.inode, &one.user, &one.group) == 4)
       *owner_of(one.device, one.inode) = one;
-    else if (sscanf(line, "as %u", &asker) == 1 || sscanf(line, "fails %d", &fails) == 1) continue;
+    else if (sscanf(line, "as %u", &asker) == 1) {
+      may_do_all = !asker;
+      if (may_do_all) asker = 1000;
+      const struct account *found = find(users, 0, asker);
+      asker_group = found ? found->group : asker;
+    } else if (sscanf(line, "fails %d", &fails) == 1) continue;
     else if (!strcmp(line, "root\n")) root_is_here = 1;
     else if (!strcmp(line, "broken\n")) broken = 1;
     else abort();
@@ -236,18 +288,25 @@ void start_owners(const char *stated, const char *log) {
   int opened = open(log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
   log_file = fcntl(opened, F_DUPFD_CLOEXEC, 500);
   close(opened);
-#define TRAP(call, to_check) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, call, to_check, 0)
-  struct sock_filter filter[] = {
-      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-      TRAP(SYS_statx, 7),      TRAP(SYS_newfstatat, 6), TRAP(SYS_fstat, 5),
-      TRAP(SYS_fchownat, 4),   TRAP(SYS_fchown, 3),     TRAP(SYS_lchown, 2),
-      TRAP(SYS_chown, 1),
+  static const int trapped[] = {
+      SYS_statx,      SYS_newfstatat, SYS_fstat,     SYS_fchownat,  SYS_fchown,
+      SYS_lchown,     SYS_chown,      SYS_chmod,     SYS_fchmod,    SYS_fchmodat,
+      CALL_FCHMODAT2, SYS_utimensat,  SYS_setxattr,  SYS_fsetxattr, SYS_getuid,
+      SYS_geteuid,    SYS_getgid,     SYS_getegid,   SYS_getresuid, SYS_getresgid};
+  enum { CALLS = LENGTH(trapped) };
+  struct sock_filter filter[CALLS + 6] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr))};
+  for (int at = 0; at < CALLS; at++)
+    filter[at + 1] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, trapped[at],
+                                                  CALLS - at, 0);
+  const struct sock_filter end[] = {
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
       BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[5])),
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, OURS, 0, 1),
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP),
   };
+  memcpy(filter + CALLS + 1, end, sizeof end);
   struct sock_fprog program = {LENGTH(filter), filter};
   struct sigaction action = {.sa_sigaction = on_call, .sa_flags = SA_SIGINFO};
   if (log_file < 0 || sigaction(SIGSYS, &action, 0) || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||

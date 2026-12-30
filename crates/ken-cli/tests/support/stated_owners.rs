@@ -1,12 +1,14 @@
 //! Runs a test behind `owners.c`, a library that stands before the C library. It states the
-//! accounts and who has each file, and notes every change of an owner. GNU's answers were
-//! recorded behind the same library, so no row depends on the user of the test.
+//! accounts and who has each file, and notes every change of an owner or a mode. GNU's answers
+//! were recorded behind the same library, so no row depends on the user of the test.
 #![allow(dead_code)] // Only a test of owners starts the library.
 
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::Command;
+
+use super::{Entry, Seen};
 
 const OWNERS: &str = include_str!("../fixtures/coreutils_chown/owners.c");
 
@@ -57,4 +59,94 @@ pub fn start(stated: &Path, log: &Path) {
     let [stated, log] =
         [stated, log].map(|path| CString::new(path.as_os_str().as_bytes()).unwrap());
     start(stated.as_ptr(), log.as_ptr());
+}
+
+/// Who has a file, and its mode.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rights {
+    pub user: u32,
+    pub group: u32,
+    pub mode: u32,
+}
+
+impl Rights {
+    /// What the mode allows to a user who is in these groups.
+    fn allow(self, user: u32, groups: &[u32]) -> u32 {
+        let class = match (user == self.user, groups.contains(&self.group)) {
+            (true, _) => 6,
+            (false, true) => 3,
+            (false, false) => 0,
+        };
+        self.mode >> class & 0o7
+    }
+
+    /// Whether these rights allow nothing to anybody, and let nobody act as another, unless
+    /// `last` does so too. Only `maker`, who runs the tool, may do more for a while.
+    fn are_within(self, last: Rights, maker: u32) -> bool {
+        let nobody = 65_534;
+        let users = [self.user, last.user, nobody];
+        let groups = [
+            &[][..],
+            &[self.group],
+            &[last.group],
+            &[self.group, last.group],
+        ];
+        let reached = users.iter().filter(|user| **user != maker).all(|user| {
+            let more = |groups| self.allow(*user, groups) & !last.allow(*user, groups);
+            groups.iter().all(|groups| more(groups) == 0)
+        });
+        let acts_as = |bit, same| self.mode & bit == 0 || same && last.mode & bit != 0;
+        reached
+            && acts_as(0o4000, self.user == last.user)
+            && acts_as(0o2000, self.group == last.group)
+    }
+}
+
+/// Whether nobody could do more with a file for a while than in the end, but for the user of the
+/// tool.
+pub fn no_right_is_lent(states: &[Rights]) -> bool {
+    let (maker, last) = (states[0].user, states[states.len() - 1]);
+    states.iter().all(|state| state.are_within(last, maker))
+}
+
+/// Whether a file gave nothing to its group and to others at the moment when it changed hands.
+pub fn is_closed_when_it_changes_hands(states: &[Rights]) -> bool {
+    let stays = |one: Rights, next: Rights| (one.user, one.group) == (next.user, next.group);
+    let mut steps = states.windows(2);
+    steps.all(|step| stays(step[0], step[1]) || step[0].mode & 0o077 == 0)
+}
+
+/// The rights that the new file `entry` had one after the other, from the first change on. The
+/// file belonged to `maker` and to its group then.
+pub fn rights_of(entry: &Entry, seen: &Seen, maker: (u32, u32)) -> Vec<Rights> {
+    let (mut user, mut group) = maker;
+    let mut states = Vec::new();
+    for line in String::from_utf8(seen.owners.clone()).unwrap().lines() {
+        let (is_mode, line) = match line.strip_prefix("mode ") {
+            Some(line) => (true, line),
+            None => (false, line),
+        };
+        let words: Vec<u64> = line.split(' ').map(|word| word.parse().unwrap()).collect();
+        if (words[0], words[1]) != entry.file {
+            continue;
+        }
+        let mode = *words.last().unwrap() as u32;
+        states.push(Rights { user, group, mode });
+        let left = u64::from(u32::MAX);
+        if let (false, [_, _, to_user, to_group, 0, _]) = (is_mode, &words[..]) {
+            user = if *to_user == left {
+                user
+            } else {
+                *to_user as u32
+            };
+            group = if *to_group == left {
+                group
+            } else {
+                *to_group as u32
+            };
+        }
+    }
+    let mode = entry.mode;
+    states.push(Rights { user, group, mode });
+    states
 }

@@ -18,14 +18,16 @@ ken run examples/install/install.ken.md -- [OPTION]... -d DIRECTORY...
 | `-D` | make the directories on the way to DEST, or all of the one after `-t` |
 | `-t`, `--target-directory=DIRECTORY` | copy every SOURCE into DIRECTORY |
 | `-T`, `--no-target-directory` | take DEST as a name even if it is a directory |
-| `-C`, `--compare` | leave a file alone that has the text and the mode already |
+| `-o`, `--owner=OWNER` | give the file to this user, a name or a number |
+| `-g`, `--group=GROUP` | the same for the group |
+| `-C`, `--compare` | leave a file alone that has the text, the mode and the owner already |
 | `-p`, `--preserve-timestamps` | give the copy the times of its SOURCE |
 | `-b`, `--backup[=HOW]` | rename the file that is there, so that its text stays |
 | `-S`, `--suffix=SUFFIX` | the same, with this suffix in the place of `~` |
 | `-v`, `--verbose` | print a line for each file and directory |
 | `--debug` | the same, and how the contents were copied |
 | `-c` | nothing |
-| `-o`, `-g`, `-s` | [refused](#divergences-from-gnu) |
+| `-s`, `--strip` | [refused](#divergences-from-gnu) |
 | `-Z`, `--context[=CTX]`, `--preserve-context`, `--strip-program=X` | nothing, some with a warning |
 | `--help`, `--version` | print a text about the tool |
 
@@ -77,7 +79,9 @@ import Capability.Console.Text (write)
 import Capability.Filesystem.Authority
   (FS,
     change_entry_mode,
+    change_entry_owner,
     change_mode,
+    change_owner,
     create_private_directory,
     file_metadata,
     remove_file,
@@ -97,6 +101,25 @@ import Capability.Filesystem.Backup
     name_is_taken)
 
 import Capability.Filesystem.Path.Name (base_name, dir_name)
+
+import Capability.Filesystem.Path.Posix (MkPath, path_render)
+
+import Capability.Filesystem.Path.Resolve
+  (Answer,
+    CannotTell,
+    Fails,
+    Follow,
+    LastMayMiss,
+    Name,
+    Resolved,
+    job_in,
+    resolve,
+    same_name,
+    segments_of,
+    steps_of,
+    travel)
+
+import Capability.Parsing.Numeric (render_decimal)
 
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
@@ -157,6 +180,18 @@ import Capability.System.IO
     repeat_turns,
     writeAll)
 
+import Capability.System.OwnerWords
+  (BothShown,
+    GroupShown,
+    MkNewOwner,
+    MkOwnerWords,
+    NewOwner,
+    NoneShown,
+    OwnerWords,
+    UserShown,
+    find_owner,
+    nobody_new)
+
 import Capability.System.Resource
   (ResourceBodyResult,
     ResourceBracketResult,
@@ -210,6 +245,8 @@ import Data.Filesystem.ModeText (MkModeBits, MkModeTriple, ModeBits, mode_bits_f
 
 import Data.Sums.Combinators (is_some)
 
+import Data.Text.Lines (is_ascii_space)
+
 import Data.Text.OperandQuote (quote_operand_bytes)
 
 import Data.Text.ShellEscape (shell_escape_always_bytes)
@@ -236,15 +273,19 @@ record Switches {
 record Settings {
   switches :
     Switches, says : Says, mode : Option
+    Bytes, user : Option
+    Bytes, group : Option
     Bytes, saving : Saving, into : Option
     Bytes, operands : List
     Bytes, warnings : List
     Bytes
 }
 
--- How each file is made. `compared` is False if -C does not count.
+-- How each file is made. `owner` has the numbers of -o and -g, and `compared` is False if -C
+-- does not count.
 record Manner {
-  actions : List Action, compared : Bool, timed : Bool, says : Says, backup : Backup
+  actions :
+    List Action, owner : NewOwner, compared : Bool, timed : Bool, says : Says, backup : Backup
 }
 ```
 
@@ -263,15 +304,15 @@ record Tools {
   cap : Cap AFull, manner : Manner, chunk : BufferHandle
 }
 
--- What is to be copied, and the name of the copy. `into` is the directory if one was named,
--- and not DEST itself.
+-- What is to be copied, the name of the copy, and the path where it is made. `into` is the
+-- directory if one was named, and not DEST itself.
 record Task {
-  source : Bytes, entry : Entry, name : Bytes, into : Option Bytes
+  source : Bytes, entry : Entry, name : Bytes, at : Bytes, into : Option Bytes
 }
 
 -- What is done to a file when its text is there.
 record Touches {
-  times : Option (Prod FileTime FileTime), mode : Int
+  times : Option (Prod FileTime FileTime), owner : NewOwner, mode : Int
 }
 
 -- A file that this run has made.
@@ -288,8 +329,8 @@ record Progress {
 ## The program
 
 The options are read first, then the tool looks at DEST, and then it says what
-is wrong with MODE. That is GNU's order, and nothing has changed yet when one of
-these ends the run.
+is wrong with MODE, OWNER or GROUP. That is GNU's order, and nothing has changed
+yet when one of these ends the run.
 
 ```ken
 proc main
@@ -299,7 +340,7 @@ proc main
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
-        MkProcessInput argv environment _ ↦
+        MkProcessInput argv environment working ↦
           match read_settings (first_operand_ends environment) argv {
             MkReading settings ending ↦
               host_bind
@@ -313,7 +354,7 @@ proc main
                     None ↦
                       match work_asked settings (backup_asked environment settings) {
                         Err reason ↦ finish_early AFull tool_name reason;
-                        Ok asked ↦ placed cap settings asked report
+                        Ok asked ↦ placed cap working settings asked report
                       }
                   })
           }
@@ -342,8 +383,8 @@ A long name may be shortened to any beginning that fits one name only. The table
 has every name that GNU knows, so a beginning never means something here that it
 does not mean to GNU.
 
-**`-o`, `-g` and `-s` are refused** as soon as they are read. A file with the
-wrong owner, or with symbols that should not be there, is worse than none.
+**`-s` is refused** as soon as it is read. A file with symbols that should not be
+there is worse than none.
 
 ```ken
 -- What an option does to the settings, given its value if it has one.
@@ -353,7 +394,7 @@ const no_switches : Switches =
   {directories = False, leading = False, exact = False, compared = False, timed = False, stripper = False}
 
 const no_settings : Settings =
-  {switches = no_switches, says = Silent, mode = not_given, saving = no_saving, into = not_given, operands = no_text, warnings = no_text}
+  {switches = no_switches, says = Silent, mode = not_given, user = not_given, group = not_given, saving = no_saving, into = not_given, operands = no_text, warnings = no_text}
 
 const no_saving : Saving = {wanted = False, how = not_given, suffix = not_given}
 
@@ -397,6 +438,12 @@ fn explaining (seen : Settings) (_value : Option Bytes) : Result Ending Settings
 
 fn with_mode (seen : Settings) (value : Option Bytes) : Result Ending Settings =
   Ok Ending Settings {seen | mode = value}
+
+fn with_user (seen : Settings) (value : Option Bytes) : Result Ending Settings =
+  Ok Ending Settings {seen | user = value}
+
+fn with_group (seen : Settings) (value : Option Bytes) : Result Ending Settings =
+  Ok Ending Settings {seen | group = value}
 
 fn with_directory (seen : Settings) (value : Option Bytes) : Result Ending Settings =
   match seen.into {
@@ -459,9 +506,9 @@ fn letter_meaning (letter : UInt8) : LetterMeaning =
     98 ↦ Known NoValue with_backup;
     99 ↦ Known NoValue unchanged;
     100 ↦ Known NoValue makes_directories;
-    103 ↦ Known MustTake (unsupported b"-g");
+    103 ↦ Known MustTake with_group;
     109 ↦ Known MustTake with_mode;
-    111 ↦ Known MustTake (unsupported b"-o");
+    111 ↦ Known MustTake with_user;
     112 ↦ Known NoValue keeps_times;
     115 ↦ Known NoValue (unsupported b"-s");
     116 ↦ Known MustTake with_directory;
@@ -481,12 +528,12 @@ const long_names : List (ValuedName Setting) =
   (Cons (ValuedName Setting) (MkValuedName Setting b"--context" MayTake with_context)
   (Cons (ValuedName Setting) (MkValuedName Setting b"--debug" NoValue explaining)
   (Cons (ValuedName Setting) (MkValuedName Setting b"--directory" NoValue makes_directories)
-  (Cons (ValuedName Setting) (MkValuedName Setting b"--group" MustTake (unsupported b"--group"))
+  (Cons (ValuedName Setting) (MkValuedName Setting b"--group" MustTake with_group)
   (Cons (ValuedName Setting) (MkValuedName Setting b"--mode" MustTake with_mode)
   (Cons
     (ValuedName Setting)
     (MkValuedName Setting b"--no-target-directory" NoValue takes_name_exactly)
-  (Cons (ValuedName Setting) (MkValuedName Setting b"--owner" MustTake (unsupported b"--owner"))
+  (Cons (ValuedName Setting) (MkValuedName Setting b"--owner" MustTake with_user)
   (Cons (ValuedName Setting) (MkValuedName Setting b"--preserve-timestamps" NoValue keeps_times)
   (Cons
     (ValuedName Setting)
@@ -533,8 +580,14 @@ const help_text : Bytes =
     (Cons Bytes b"                                of the one after -t\n"
     (Cons Bytes b"  -t, --target-directory=DIR  copy every SOURCE into DIR\n"
     (Cons Bytes b"  -T, --no-target-directory   take DEST as a name, never as a directory\n"
-    (Cons Bytes b"  -C, --compare               leave a file alone that has the text and the\n"
-    (Cons Bytes b"                                mode already\n"
+    (Cons
+      Bytes
+      b"  -o, --owner=OWNER           give the copies, or the directories, to this user\n"
+    (Cons Bytes b"  -g, --group=GROUP           give them to this group\n"
+    (Cons
+      Bytes
+      b"  -C, --compare               leave a file alone that has the text, the mode\n"
+    (Cons Bytes b"                                and the owner already\n"
     (Cons Bytes b"  -p, --preserve-timestamps   give the copy the times of its SOURCE\n"
     (Cons Bytes b"  -b                          same as --backup\n"
     (Cons
@@ -554,8 +607,8 @@ const help_text : Bytes =
     (Cons
       Bytes
       b"numbered backup already. VERSION_CONTROL and SIMPLE_BACKUP_SUFFIX can hold HOW\n"
-    (Cons Bytes b"and SUFFIX. -o, -g and -s are not supported.\n"
-    (Nil Bytes))))))))))))))))))))))))))))))))
+    (Cons Bytes b"and SUFFIX. -s is not supported.\n"
+    (Nil Bytes))))))))))))))))))))))))))))))))))
 ```
 
 A warning comes even if a later argument ends the run. The reader of the options
@@ -770,11 +823,213 @@ fn has_special_bits (mode : ModeBits) : Bool =
   }
 ```
 
+**OWNER and GROUP are each one name or one number.** `Capability.System.OwnerWords`
+looks them up: a name counts before a number, and with a `+` in front it is always
+the number. So `ann:staff` is no OWNER, and neither is an empty word.
+
+`install` reads a number as the language C does, and `chown` does not: `01750` is
+an octal number, and `0x3e8` one with hexadecimal digits. Each is 1000. The words
+for an owner have decimal numbers only, so such a number is put into decimal
+digits first.
+
+```ken
+-- The numbers for -o and -g, or what is wrong. GNU looks up the user first.
+proc owner_asked
+      (user : Option Bytes) (group : Option Bytes)
+    : HostIO AFull (Result Bytes NewOwner)
+    visits [System] =
+  host_bind
+    AFull
+    (Result Bytes NewOwner)
+    (Result Bytes NewOwner)
+    (find_if_given b"user" (λword. MkOwnerWords (Some Bytes word) (None Bytes) False) user)
+    (λfound_user.
+      match found_user {
+        Err _ ↦ host_pure AFull (Result Bytes NewOwner) found_user;
+        Ok one ↦
+          host_bind
+            AFull
+            (Result Bytes NewOwner)
+            (Result Bytes NewOwner)
+            (find_if_given
+              b"group"
+              (λword. MkOwnerWords (None Bytes) (Some Bytes word) False)
+              group)
+            (λfound_group.
+              host_pure
+                AFull
+                (Result Bytes NewOwner)
+                (match found_group {
+                  Err _ ↦ found_group;
+                  Ok other ↦ Ok Bytes NewOwner (user_and_group one other)
+                }))
+      })
+
+fn user_and_group (one : NewOwner) (other : NewOwner) : NewOwner =
+  match one {
+    MkNewOwner user _ shown ↦
+      match other {
+        MkNewOwner _ group _ ↦ MkNewOwner user group shown
+      }
+  }
+
+proc find_if_given
+      (what : Bytes) (as_words : Bytes → OwnerWords) (given : Option Bytes)
+    : HostIO AFull (Result Bytes NewOwner)
+    visits [System] =
+  match given {
+    None ↦ host_pure AFull (Result Bytes NewOwner) (Ok Bytes NewOwner nobody_new);
+    Some word ↦
+      host_bind
+        AFull
+        (Result Bytes NewOwner)
+        (Result Bytes NewOwner)
+        (find_word as_words word)
+        (λfound.
+          host_pure
+            AFull
+            (Result Bytes NewOwner)
+            (match found {
+              Ok _ ↦ found;
+              Err _ ↦
+                Err
+                  Bytes
+                  NewOwner
+                  (bytes_concat (around b"invalid " what b" ") (shell_escape_always_bytes word))
+            }))
+  }
+
+proc find_word
+      (as_words : Bytes → OwnerWords) (word : Bytes)
+    : HostIO AFull (Result Bytes NewOwner)
+    visits [System] =
+  host_bind
+    AFull
+    (Result Bytes NewOwner)
+    (Result Bytes NewOwner)
+    (find_owner AFull word (as_words word))
+    (λfound.
+      match in_decimal_digits (without_blanks (bytes_to_list word)) {
+        None ↦ host_pure AFull (Result Bytes NewOwner) found;
+        Some number ↦
+          match was_a_name word found {
+            True ↦ host_pure AFull (Result Bytes NewOwner) found;
+            False ↦ find_owner AFull word (as_words number)
+          }
+      })
+
+-- A user that was found by a number is shown by it, without the 0 in front.
+fn was_a_name (word : Bytes) (found : Result Bytes NewOwner) : Bool =
+  match found {
+    Err _ ↦ False;
+    Ok owner ↦
+      match owner {
+        MkNewOwner _ _ shown ↦
+          match shown {
+            NoneShown ↦ False;
+            GroupShown _ ↦ False;
+            UserShown text ↦ bytes_deceq_eq text word;
+            BothShown _ ↦ True
+          }
+      }
+  }
+
+-- A number that begins with a 0 and has more digits. If they are wrong, it is a `+` alone,
+-- which is no number.
+fn in_decimal_digits (octets : List UInt8) : Option Bytes =
+  match octets {
+    Nil ↦ None Bytes;
+    Cons first rest ↦
+      match first {
+        43 ↦ after_plus rest;
+        _ ↦ after_plus octets
+      }
+  }
+
+fn after_plus (octets : List UInt8) : Option Bytes =
+  match octets {
+    Nil ↦ None Bytes;
+    Cons first rest ↦
+      match first {
+        48 ↦
+          match rest {
+            Nil ↦ None Bytes;
+            Cons second more ↦
+              Some
+                Bytes
+                (match uint8_to_int second {
+                  120 ↦ number_text 16 more;
+                  88 ↦ number_text 16 more;
+                  98 ↦ number_text 2 more;
+                  66 ↦ number_text 2 more;
+                  _ ↦ number_text 8 rest
+                })
+          };
+        _ ↦ None Bytes
+      }
+  }
+
+fn number_text (base : Int) (digits : List UInt8) : Bytes =
+  match digits {
+    Nil ↦ b"+";
+    Cons _ _ ↦
+      match number_of base 0 digits {
+        None ↦ b"+";
+        Some number ↦
+          bytes_concat b"+" (bytes_encode (list_char_to_string (render_decimal number)))
+      }
+  }
+
+fn number_of (base : Int) (so_far : Int) (digits : List UInt8) : Option Int =
+  match digits {
+    Nil ↦ Some Int so_far;
+    Cons first rest ↦
+      match digit_below base first {
+        None ↦ None Int;
+        Some digit ↦ number_of base (add_int (mul_int so_far base) digit) rest
+      }
+  }
+
+fn digit_below (base : Int) (octet : UInt8) : Option Int =
+  let digit : Int =
+    digit_value (uint8_to_int octet)
+  in
+    match bool_and (leq_int 0 digit) (leq_int (add_int digit 1) base) {
+      True ↦ Some Int digit;
+      False ↦ None Int
+    }
+
+-- 0 to 9, `A` to `Z` and `a` to `z`. For any other octet it is below 0 or too large.
+fn digit_value (octet : Int) : Int =
+  match leq_int octet 57 {
+    True ↦ sub_int octet 48;
+    False ↦
+      match leq_int octet 64 {
+        True ↦ 99;
+        False ↦
+          match leq_int octet 96 {
+            True ↦ sub_int octet 55;
+            False ↦ sub_int octet 87
+          }
+      }
+  }
+
+fn without_blanks (octets : List UInt8) : List UInt8 =
+  match octets {
+    Nil ↦ octets;
+    Cons first rest ↦
+      match is_ascii_space first {
+        True ↦ without_blanks rest;
+        False ↦ octets
+      }
+  }
+```
+
 `-C` looks at the nine permission bits only, so with a set-user-ID, set-group-ID
 or sticky bit it does not count, and a warning says so.
 
 ```ken
--- Goes on with the manner, unless MODE or two options are wrong.
+-- Goes on with the manner, unless MODE, two options, OWNER or GROUP are wrong.
 proc with_manner
       (settings : Settings)
       (backup : Backup)
@@ -788,9 +1043,10 @@ proc with_manner
       let
         special : Bool = has_special_bits (given_mode False actions);
         switches : Switches = settings.switches;
-        manner : Manner =
-          {actions = actions, compared = bool_and switches.compared
-            (bool_not special), timed = switches.timed, says = settings.says, backup = backup}
+        manner_with : NewOwner → Manner =
+          λowner.
+            {actions = actions, owner = owner, compared = bool_and switches.compared
+              (bool_not special), timed = switches.timed, says = settings.says, backup = backup}
       in
         host_bind
           AFull
@@ -820,7 +1076,17 @@ proc with_manner
                       b"the --compare (-C) option is ignored when you specify a mode "
                       b"with non-permission bits")
                     warned_once)
-                  (go manner)
+                  (λwarned_twice.
+                    host_bind
+                      AFull
+                      (Result Bytes NewOwner)
+                      ExitCode
+                      (owner_asked settings.user settings.group)
+                      (λfound.
+                        match found {
+                          Err problem ↦ stop AFull tool_name problem;
+                          Ok owner ↦ go (manner_with owner) warned_twice
+                        }))
             })
   }
 
@@ -842,9 +1108,19 @@ more operands, there must be a directory. Only `-D` together with `-t` makes it.
 
 `-D` makes the directories on the way to DEST before it looks at the source.
 
+The directory is found once, before the first file. The link that leads to it can
+be the very entry that goes: with a link `cur` to `.`, the copy of `new/cur` in
+`cur` takes the place of that link. The later files still go into the directory
+that it led to. GNU holds the directory open for that. Here `real_place` has the
+path without the links, and the messages have the name as it was typed.
+
 ```ken
 proc placed
-      (cap : Cap AFull) (settings : Settings) (asked : Asked) (report : Report)
+      (cap : Cap AFull)
+      (working : Bytes)
+      (settings : Settings)
+      (asked : Asked)
+      (report : Report)
     : HostIO AFull ExitCode
     visits [FS, Console, System] =
   match asked {
@@ -864,10 +1140,12 @@ proc placed
               (follow_named cap directory)
               (λfound.
                 match why_no_directory found {
-                  None ↦ begin (λmanner. copy_into cap manner directory sources);
+                  None ↦ begin (λmanner. copy_into cap working manner directory sources);
                   Some cause ↦
                     match bool_and settings.switches.leading (can_be_made directory cause) {
-                      True ↦ begin (λmanner. make_and_copy_into cap manner directory sources);
+                      True ↦
+                        begin
+                          (λmanner. make_and_copy_into cap working manner directory sources);
                       False ↦
                         stop
                           AFull
@@ -883,7 +1161,8 @@ proc placed
               (follow_named cap last)
               (λfound.
                 match why_no_directory found {
-                  None ↦ begin (λmanner. copy_into cap manner last (Cons Bytes source more));
+                  None ↦
+                    begin (λmanner. copy_into cap working manner last (Cons Bytes source more));
                   Some cause ↦
                     match more {
                       Nil ↦
@@ -937,12 +1216,13 @@ proc copy_onto
                 cap
                 manner
                 later
-                (λtools. install_file tools source name (None Bytes) (nothing_made later))
+                (λtools. install_file tools source name name (None Bytes) (nothing_made later))
           }
       })
 
 proc make_and_copy_into
       (cap : Cap AFull)
+      (working : Bytes)
       (manner : Manner)
       (directory : Bytes)
       (sources : List Bytes)
@@ -959,29 +1239,86 @@ proc make_and_copy_into
         MkWalked ready later ↦
           match ready {
             False ↦ finish AFull tool_name later;
-            True ↦ copy_into cap manner directory sources later
+            True ↦ copy_into cap working manner directory sources later
           }
       })
 
 proc copy_into
       (cap : Cap AFull)
+      (working : Bytes)
       (manner : Manner)
       (directory : Bytes)
       (sources : List Bytes)
       (report : Report)
     : HostIO AFull ExitCode
     visits [FS, Console, System] =
-  with_tools
-    cap
-    manner
-    report
-    (λtools. install_each tools directory sources (nothing_made report))
+  host_bind
+    AFull
+    Bytes
+    ExitCode
+    (real_place cap working directory)
+    (λplace.
+      with_tools
+        cap
+        manner
+        report
+        (λtools. install_each tools directory place sources (nothing_made report)))
+
+-- The path of a directory without links, seen from the working directory. If that cannot be
+-- told, it is the path as it was given.
+proc real_place
+      (cap : Cap AFull) (working : Bytes) (directory : Bytes)
+    : HostIO AFull Bytes
+    visits [FS] =
+  host_bind
+    AFull
+    Answer
+    Bytes
+    (resolve AFull (job_in AFull cap LastMayMiss working) Follow directory)
+    (λanswer.
+      host_pure
+        AFull
+        Bytes
+        (match answer {
+          Fails _ ↦ directory;
+          CannotTell ↦ directory;
+          Resolved place _ ↦
+            match path_between
+              (reverse Name (travel (Nil Name) (steps_of working)))
+              (reverse Name place) {
+              Some found ↦ found;
+              None ↦ directory
+            }
+        }))
+
+-- What the names of a place are after those of the working directory.
+fn path_between (from : List Name) (place : List Name) : Option Bytes =
+  match from {
+    Nil ↦
+      match place {
+        Nil ↦ Some Bytes b".";
+        Cons _ _ ↦ Some Bytes (path_render (MkPath False (segments_of place)))
+      };
+    Cons first rest ↦
+      match place {
+        Nil ↦ None Bytes;
+        Cons name more ↦
+          match same_name first name {
+            True ↦ path_between rest more;
+            False ↦ None Bytes
+          }
+      }
+  }
 
 fn nothing_made (report : Report) : Progress =
   {report = report, made = empty Int Made Ord_instance_Int}
 
 proc install_each
-      (tools : Tools) (directory : Bytes) (sources : List Bytes) (progress : Progress)
+      (tools : Tools)
+      (directory : Bytes)
+      (place : Bytes)
+      (sources : List Bytes)
+      (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console, System] =
   match sources {
@@ -995,9 +1332,10 @@ proc install_each
           tools
           source
           (inside directory (base_name source))
-          (Some Bytes directory)
+          (inside place (base_name source))
+          (Some Bytes place)
           progress)
-        (install_each tools directory rest)
+        (install_each tools directory place rest)
   }
 ```
 
@@ -1048,6 +1386,7 @@ proc install_file
       (tools : Tools)
       (source : Bytes)
       (name : Bytes)
+      (at : Bytes)
       (into : Option Bytes)
       (progress : Progress)
     : HostIO AFull Progress
@@ -1069,7 +1408,7 @@ proc install_file
             False ↦
               install_text
                 tools
-                {source = source, entry = entry, name = name, into = into}
+                {source = source, entry = entry, name = name, at = at, into = into}
                 progress
           }
       })
@@ -1088,7 +1427,13 @@ proc install_text
     })
     (λright.
       match right {
-        True ↦ host_pure AFull Progress progress;
+        True ↦
+          give_owner
+            tools.cap
+            task
+            tools.manner.owner
+            progress
+            (host_pure AFull Progress progress);
         False ↦ meet_name tools task progress
       })
 ```
@@ -1123,7 +1468,7 @@ proc meet_name
         AFull
         (Result IOError Entry)
         Progress
-        (look tools.cap task.name)
+        (look tools.cap task.at)
         (λfound.
           match found {
             Ok there ↦ meet_entry tools task there progress;
@@ -1233,7 +1578,7 @@ proc replace_with_backup
     Progress
     (match is_numbered numbering {
       True ↦ host_pure AFull Bool False;
-      False ↦ is_the_backup tools.cap task (bytes_concat task.name suffix)
+      False ↦ is_the_backup tools.cap task (bytes_concat task.at suffix)
     })
     (λsource_goes.
       match source_goes {
@@ -1251,7 +1596,7 @@ proc replace_with_backup
             AFull
             OldName
             Progress
-            (backup_name AFull tools.cap numbering suffix task.name)
+            (backup_name AFull tools.cap numbering suffix task.at)
             (λchosen. from_source tools task (Renaming chosen) progress)
       })
 
@@ -1317,7 +1662,7 @@ proc is_same_entry
                         task.source
                         (match task.into {
                           Some directory ↦ follow cap directory;
-                          None ↦ holder cap task.name
+                          None ↦ holder cap task.at
                         })
                   }
               }
@@ -1369,8 +1714,12 @@ proc holder (cap : Cap AFull) (path : Bytes) : HostIO AFull (Result IOError Entr
 With `-C` a file is left alone, times and all, if there is nothing to do: it is
 a plain file with the text, the mode, the owner and the group that the new one
 would have. So a program that looks at the times does not take it for a new one.
+If the source has a set-user-ID, set-group-ID or sticky bit, GNU copies all the
+same, and so does this tool.
 
-The new file would belong to the user and the group of this process. In a
+Without `-o` the new file would belong to the user of this process, and without
+`-g` to its group. If one of them is given, the system is asked to give it also to
+a file that is left alone. That changes nothing, but it can be refused. In a
 directory that hands on its group the new file gets another one, and `-C` copies
 each time, as with GNU.
 
@@ -1383,7 +1732,7 @@ proc is_right_already (tools : Tools) (task : Task) : HostIO AFull Bool visits [
     AFull
     (Result IOError Entry)
     Bool
-    (look_named tools.cap task.name)
+    (look_named tools.cap task.at)
     (λfound.
       match found {
         Err _ ↦ host_pure AFull Bool False;
@@ -1397,7 +1746,7 @@ proc is_right_already (tools : Tools) (task : Task) : HostIO AFull Bool visits [
                 Bool
                 (this_process AFull)
                 (λanswer.
-                  match has_owner there answer {
+                  match has_owner tools.manner.owner there answer {
                     False ↦ host_pure AFull Bool False;
                     True ↦ have_one_text tools task
                   })
@@ -1406,18 +1755,33 @@ proc is_right_already (tools : Tools) (task : Task) : HostIO AFull Bool visits [
 
 fn looks_right (mode : ModeBits) (source : Entry) (there : Entry) : Bool =
   bool_and
-    (bool_and (is_plain source.kind) (is_plain there.kind))
+    (bool_and
+      (bool_and (is_plain source.kind) (is_plain there.kind))
+      (bool_not (has_special_bits (entry_bits source))))
     (bool_and
       (eq_int (entry_mode there) (mode_number mode))
       (eq_int (metadata_size source.metadata) (metadata_size there.metadata)))
 
-fn has_owner (there : Entry) (answer : Result Bytes ProcessIdentity) : Bool =
+fn has_owner (owner : NewOwner) (there : Entry) (answer : Result Bytes ProcessIdentity) : Bool =
   match answer {
     Err _ ↦ False;
     Ok process ↦
-      bool_and
-        (is_number (identity_effective_user process) (metadata_owner there.metadata))
-        (is_number (identity_effective_group process) (metadata_group there.metadata))
+      match owner {
+        MkNewOwner user group _ ↦
+          bool_and
+            (is_number
+              (or_that user (identity_effective_user process))
+              (metadata_owner there.metadata))
+            (is_number
+              (or_that group (identity_effective_group process))
+              (metadata_group there.metadata))
+      }
+  }
+
+fn or_that (given : Option Int) (usual : Int) : Int =
+  match given {
+    None ↦ usual;
+    Some number ↦ number
   }
 
 fn is_number (number : Int) (known : Option Int) : Bool =
@@ -1434,7 +1798,7 @@ proc have_one_text (tools : Tools) (task : Task) : HostIO AFull Bool visits [FS]
     (λleft.
       read_for_comparison
         tools.cap
-        task.name
+        task.at
         (λright.
           host_bind
             AFull
@@ -1536,10 +1900,13 @@ old entry first, and if it then cannot open the source, the old file is lost.
 Then the old entry is removed, or renamed with `-b`, and only then is the new
 file made. So for a moment the name is missing. **A copy that fails later**, on
 a full disk for instance, costs the old file, as with GNU. With `-b` the old
-file gets its name back then, but an older backup with the same name is gone.
+file gets its name back then, but an older backup with the same name is gone. It
+does not if the name leads through the old entry itself, as with `-bT f cur/cur`
+where `cur` is a link to `.`. Nothing leads to `cur/cur` any more then, and the
+link stays under the name `cur~`. That is what GNU leaves too.
 
 ```ken
--- What has become of the old entry.
+-- What has become of the old entry. A backup has the path where it is.
 data Cleared = WasFree | Removed | Renamed Bytes
 
 proc from_source
@@ -1614,7 +1981,7 @@ proc clear_name
           (fail (cannot_create task.name cause));
       Removing ↦
         after_change
-          (remove_file AFull tools.cap task.name)
+          (remove_file AFull tools.cap task.at)
           (λcause. fail (bytes_concat b"cannot remove " (because task.name cause)) progress)
           (cleared Removed);
       Renaming backup ↦
@@ -1630,7 +1997,7 @@ proc clear_name
                   True ↦ fail (cannot_backup task.name IOError.AlreadyExists) progress;
                   False ↦
                     after_change
-                      (rename_file AFull tools.cap task.name chosen)
+                      (rename_file AFull tools.cap task.at chosen)
                       (λcause. fail (cannot_backup task.name cause) progress)
                       (cleared (Renamed chosen))
                 }
@@ -1663,10 +2030,16 @@ proc after_change
 
 The new file is made only if the name is free, so what another process puts
 there is never written into. **It starts as a private file**, with 600: nobody
-but its owner can open it. The octets come first, then the times, and the mode
-is the last thing. So whoever reads the file by the rights of MODE finds it
-whole, and nobody has a right that MODE does not give, but for the owner. The
-owner may read and write it until the end, also with `-m 0`. GNU does the same.
+but its owner can open it. The octets come first, then the times, then the owner
+and the group, and the mode is the last thing. So whoever reads the file by the
+rights of MODE finds it whole, and nobody has a right that MODE does not give, but
+for the owner. The owner may read and write it until the end, also with `-m 0`.
+GNU does the same.
+
+The owner comes before the mode, since Linux takes the set-user-ID and the
+set-group-ID bit away from a file that changes hands. If the file cannot be given
+to OWNER or GROUP, a message says so, and the file does not get its mode. So it
+stays closed to all but the user who ran the tool.
 
 `usual_mode_is_755` states that without MODE the host is asked for 755, which is
 493. That holds for every source, whatever its mode is. The umask is no part of
@@ -1675,7 +2048,10 @@ it.
 
 ```ken
 fn last_touches (manner : Manner) (source : Entry) : Touches =
-  {times = times_to_give manner.timed source, mode = mode_of_file manner.actions}
+  {times = times_to_give
+  manner.timed
+  source, owner = manner.owner, mode = mode_of_file
+  manner.actions}
 
 fn mode_of_file (actions : List Action) : Int = mode_number (given_mode False actions)
 
@@ -1718,8 +2094,8 @@ fn mode_of (touches : Touches) : Int = touches.mode
 ```
 
 What fails after the file was made is told from the inside to the outside: a
-file that is not whole gives the old one its name back. A mode that cannot be
-set does not, and neither do the times, which are only worth a warning.
+file that is not whole gives the old one its name back. A mode or an owner that
+cannot be set does not, and neither do the times, which are only worth a warning.
 
 ```ken
 -- Whether the file is whole.
@@ -1743,9 +2119,9 @@ proc make_file
       (with_file
         Written
         tools.cap
-        task.name
+        task.at
         (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNewPrivate)
-        (λcause. broken (not_created tools.cap task.name cause progress))
+        (λcause. broken (not_created tools.cap task cause progress))
         (λwhy. broken (fail (error_writing task.name why) progress))
         (λwhy written.
           match written {
@@ -1782,11 +2158,11 @@ proc take_back
     : HostIO AFull Progress
     visits [FS, Console] =
   after_change
-    (rename_file AFull tools.cap backup task.name)
+    (rename_file AFull tools.cap backup task.at)
     (λcause. fail (bytes_concat b"cannot un-backup " (because task.name cause)) progress)
     (announce
       tools.manner
-      (bytes_concat (arrow_text backup task.name) b" (unbackup)\n")
+      (bytes_concat (arrow_text (as_shown task backup) task.name) b" (unbackup)\n")
       progress)
 
 proc fill_file
@@ -1844,29 +2220,59 @@ proc touch_file
     AFull
     Progress
     Progress
-    (give_times tools.cap task.name touches.times progress)
+    (give_times tools.cap task touches.times progress)
     (λtimed.
       host_bind
         AFull
         (Result IOError Entry)
         Progress
-        (look tools.cap task.name)
+        (look tools.cap task.at)
         (λfound.
           match is_still identity found {
             False ↦ fail (was_replaced task.name) timed;
             True ↦
-              after_change
-                (change_entry_mode AFull tools.cap task.name touches.mode)
-                (λcause. fail (cannot_change (shell_escape_always_bytes task.name) cause) timed)
-                (explain
-                  tools.manner
-                  b"copy offload: avoided, reflink: no, sparse detection: no\n"
-                  timed)
+              give_owner
+                tools.cap
+                task
+                touches.owner
+                timed
+                (after_change
+                  (change_entry_mode AFull tools.cap task.at touches.mode)
+                  (λcause.
+                    fail (cannot_change (shell_escape_always_bytes task.name) cause) timed)
+                  (explain
+                    tools.manner
+                    b"copy offload: avoided, reflink: no, sparse detection: no\n"
+                    timed))
           }))
+
+-- Goes on if the file could be given to that user and that group, or if none was asked for.
+proc give_owner
+      (cap : Cap AFull)
+      (task : Task)
+      (owner : NewOwner)
+      (progress : Progress)
+      (next : HostIO AFull Progress)
+    : HostIO AFull Progress
+    visits [FS, Console] =
+  match owner {
+    MkNewOwner user group _ ↦
+      match bool_or (is_some Int user) (is_some Int group) {
+        False ↦ next;
+        True ↦
+          after_change
+            (change_entry_owner AFull cap task.at user group)
+            (λcause.
+              fail
+                (bytes_concat b"cannot change ownership of " (because task.name cause))
+                progress)
+            next
+      }
+  }
 
 proc give_times
       (cap : Cap AFull)
-      (name : Bytes)
+      (task : Task)
       (times : Option (Prod FileTime FileTime))
       (progress : Progress)
     : HostIO AFull Progress
@@ -1877,14 +2283,14 @@ proc give_times
       match both {
         MkProd accessed modified ↦
           after_change
-            (set_entry_times AFull cap name accessed modified)
+            (set_entry_times AFull cap task.at accessed modified)
             (λcause.
               reported
                 progress
                 (warn
                   AFull
                   tool_name
-                  (bytes_concat b"preserving times for " (because name cause))
+                  (bytes_concat b"preserving times for " (because task.name cause))
                   progress.report))
             (host_pure AFull Progress progress)
       }
@@ -1893,31 +2299,34 @@ proc give_times
 -- The host's reason, but for two spellings of a name that is free. `n/` asks for a
 -- directory, and `n/.` for one that is there.
 proc not_created
-      (cap : Cap AFull) (name : Bytes) (cause : IOError) (progress : Progress)
+      (cap : Cap AFull) (task : Task) (cause : IOError) (progress : Progress)
     : HostIO AFull Progress
     visits [FS, Console] =
-  match names_itself name {
-    True ↦ fail (cannot_create name IOError.NotFound) progress;
-    False ↦
-      match bool_and (ends_in_slash name) (is_errno 2 cause) {
-        False ↦ fail (cannot_create name cause) progress;
-        True ↦
-          host_bind
-            AFull
-            (Result IOError Entry)
-            Progress
-            (follow cap (dir_name name))
-            (λfound.
-              fail
-                (cannot_create
-                  name
-                  (match is_found_directory found {
-                    True ↦ IOError.NotDirectory;
-                    False ↦ cause
-                  }))
-                progress)
-      }
-  }
+  let name : Bytes =
+    task.name
+  in
+    match names_itself name {
+      True ↦ fail (cannot_create name IOError.NotFound) progress;
+      False ↦
+        match bool_and (ends_in_slash name) (is_errno 2 cause) {
+          False ↦ fail (cannot_create name cause) progress;
+          True ↦
+            host_bind
+              AFull
+              (Result IOError Entry)
+              Progress
+              (follow cap (dir_name task.at))
+              (λfound.
+                fail
+                  (cannot_create
+                    name
+                    (match is_found_directory found {
+                      True ↦ IOError.NotDirectory;
+                      False ↦ cause
+                    }))
+                  progress)
+        }
+    }
 ```
 
 ## The octets
@@ -1969,7 +2378,7 @@ fn copy_problem
 
 `-d` makes each operand and all directories that are missing on the way. **Those
 on the way get 755**, whatever MODE is, and so do those that `-D` makes. Only
-the operand itself gets MODE, also if it is there already.
+the operand itself gets MODE, OWNER and GROUP, also if it is there already.
 
 For a directory that is there, MODE counts only for the bits that it settles:
 `-m u+x` gives the owner of a directory one right more and leaves the others
@@ -2045,7 +2454,7 @@ proc make_last
             Report
             Report
             (tell_directory manner name report)
-            (settle_new cap manner.actions name);
+            (settle_new cap manner.actions manner.owner name);
         Err failure ↦
           host_bind
             AFull
@@ -2067,7 +2476,14 @@ proc make_last
                 Ok entry ↦
                   match is_directory entry.kind {
                     False ↦ cannot_make name (cause_of failure) report;
-                    True ↦ settle cap manner.actions name entry (entry_bits entry) report
+                    True ↦
+                      settle_owner
+                        (change_owner AFull cap name)
+                        manner.owner
+                        name
+                        entry
+                        report
+                        (settle cap manner.actions name entry (entry_bits entry) report)
                   }
               })
       })
@@ -2099,7 +2515,7 @@ proc make_all
                   Report
                   Report
                   (tell_directory manner way report)
-                  (settle_new cap on_the_way way))
+                  (settle_new cap on_the_way nobody_new way))
                 (make_all cap manner rest);
             Err failure ↦
               host_bind
@@ -2153,7 +2569,11 @@ proc tell_directory
 -- A new directory has none of the nine permissions yet, but the first three bits can come
 -- from its parent.
 proc settle_new
-      (cap : Cap AFull) (actions : List Action) (name : Bytes) (report : Report)
+      (cap : Cap AFull)
+      (actions : List Action)
+      (owner : NewOwner)
+      (name : Bytes)
+      (report : Report)
     : HostIO AFull Report
     visits [FS, Console] =
   host_bind
@@ -2165,8 +2585,60 @@ proc settle_new
       match found {
         Err cause ↦
           complain AFull tool_name (cannot_change (quote_operand_bytes name) cause) report;
-        Ok entry ↦ settle cap actions name entry (only_special (entry_bits entry)) report
+        Ok entry ↦
+          settle_owner
+            (change_entry_owner AFull cap (without_final_slashes name))
+            owner
+            name
+            entry
+            report
+            (settle cap actions name entry (only_special (entry_bits entry)) report)
       })
+
+-- Gives a directory its owner, if it has another one, and goes on. `change` gives it to a user
+-- and a group.
+proc settle_owner
+      (change : Option Int → Option Int → FS AFull (Result FileError Unit))
+      (owner : NewOwner)
+      (name : Bytes)
+      (entry : Entry)
+      (report : Report)
+      (next : HostIO AFull Report)
+    : HostIO AFull Report
+    visits [FS, Console] =
+  match owner {
+    MkNewOwner user group _ ↦
+      match bool_and
+        (is_or_stays user (metadata_owner entry.metadata))
+        (is_or_stays group (metadata_group entry.metadata)) {
+        True ↦ next;
+        False ↦
+          host_bind
+            AFull
+            (Result FileError Unit)
+            Report
+            (host_fs AFull (Result FileError Unit) (change user group))
+            (λdone.
+              match done {
+                Ok _ ↦ next;
+                Err failure ↦
+                  complain
+                    AFull
+                    tool_name
+                    (around
+                      b"cannot change owner and permissions of "
+                      (quote_operand_bytes name)
+                      (reason (cause_of failure)))
+                    report
+              })
+      }
+  }
+
+fn is_or_stays (wanted : Option Int) (there : Option Int) : Bool =
+  match wanted {
+    None ↦ True;
+    Some number ↦ is_number number there
+  }
 
 fn only_special (mode : ModeBits) : ModeBits =
   match mode {
@@ -2569,8 +3041,17 @@ fn copy_line (task : Task) (how : Cleared) : Bytes =
           (around b"removed " (shell_escape_always_bytes task.name) b"\n")
           (bytes_concat line b"\n");
       Renamed backup ↦
-        bytes_concat line (around b" (backup: " (shell_escape_always_bytes backup) b")\n")
+        bytes_concat
+          line
+          (around b" (backup: " (shell_escape_always_bytes (as_shown task backup)) b")\n")
     }
+
+-- The path of the backup with the directory as it was typed.
+fn as_shown (task : Task) (backup : Bytes) : Bytes =
+  match bytes_deceq_eq task.at task.name {
+    True ↦ backup;
+    False ↦ inside (dir_name task.name) (base_name backup)
+  }
 
 fn arrow_text (source : Bytes) (name : Bytes) : Bytes =
   around (shell_escape_always_bytes source) b" -> " (shell_escape_always_bytes name)
@@ -2659,11 +3140,12 @@ fn around (before : Bytes) (text : Bytes) (after : Bytes) : Bytes =
 
 ## Exit codes
 
-- **0:** Every file is in place, every directory is there, and each has its
-  mode. That is also so if times could not be set, which gives only a message.
+- **0:** Every file is in place, every directory is there, and each has its mode
+  and its owner. That is also so if times could not be set, which gives only a
+  message.
 - **1:** An option or operand was refused, something was not copied or made or
-  did not get its mode, or standard output refused a `-v` line. The rest was
-  done.
+  did not get its mode or its owner, or standard output refused a `-v` line. The
+  rest was done.
 
 These are GNU's codes. `Capability.Process.Report` works them out.
 
@@ -2677,12 +3159,12 @@ What remains:
   if it came there a moment before. If that is a directory, the removal fails.
 - **A name that is taken again** after the removal is not written to. The tool
   says `File exists`, and the old file is gone.
-- **Another file can get the mode or the times** if another process puts it
-  under the name just before they are given, since Ken changes both by name.
-  Before the mode the tool looks whether the name still leads to its file. A
-  link that comes there is not followed.
-- **A new directory** is changed by name as well, and there a link that takes
-  its place is followed.
+- **Another file can get the mode, the owner or the times** if another process
+  puts it under the name just before they are given, since Ken changes them by
+  name. Before the owner and the mode the tool looks whether the name still leads
+  to its file. A link that comes there is not followed.
+- **A new directory** is changed by name as well. If a link takes its place, the
+  link gets the owner, and what it leads to gets the mode.
 - **With `-C`** a file can change after it was compared, and stays.
 
 Each of these takes the right to write to the directory of the copy.
@@ -2692,10 +3174,10 @@ Each of these takes the right to write to the directory of the copy.
 Measured against coreutils 9.7 with `LC_ALL=C`. Each has a test row, except
 where it says otherwise:
 
-- **`-o`, `--owner`, `-g` and `--group`** are refused by name, and no file is
-  touched. Ken has no operation to change an owner yet.
-- **`-s` and `--strip`** are refused in the same way. GNU runs the program
-  `strip` for them. `--strip-program` is accepted with GNU's warning, since
+- **The number 4294967295** is refused as OWNER and as GROUP. GNU takes it and
+  changes nothing, since for Linux it means that the number is to stay.
+- **`-s` and `--strip`** are refused by name, and no file is touched. GNU runs the
+  program `strip` for them. `--strip-program` is accepted with GNU's warning, since
   without `-s` it does nothing.
 - **A source that is a pipe, a socket or a device** is refused with `not copying
   special file` where GNU would open it, and what has the name of the copy
@@ -2771,9 +3253,9 @@ number.
 ## Authoring findings
 
 - **No file can be created with a mode of the program's choice**, only as a
-  private one, and no open file can be given a mode or times. For `install` the
-  first is just right. The second is why another file can get the mode, [as said
-  above](#what-another-process-can-change).
+  private one, and no open file can be given a mode, an owner or times. For
+  `install` the first is just right. The second is why another file can get the
+  mode, [as said above](#what-another-process-can-change).
 - **A name cannot be given only if it is free.** `rename_file` replaces what is
   there, so a backup with a number looks at the name first.
 - **The reader of the options loses the settings** when an argument is wrong. So
@@ -2785,5 +3267,5 @@ number.
 - **`ken fmt` puts a whole record on one line**, so two of them here are wider
   than 100 columns.
 - **Copied code.** `look`, `follow` and what stands around them follow
-  `examples/cp`, as do the messages. The modes, the names of backups, the
-  options and the report come from the catalog.
+  `examples/cp`, as do `path_between` and the messages. The modes, the names of
+  backups, the options and the report come from the catalog.

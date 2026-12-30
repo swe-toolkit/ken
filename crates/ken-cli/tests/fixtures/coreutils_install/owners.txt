@@ -1,0 +1,490 @@
+# What GNU coreutils 9.7 `install` gave with LC_ALL=C and mask 022, each command in a new folder with
+# this tree, behind `coreutils_chown/owners.c`, which states the accounts and the owners. A line
+# is one of these:
+#   + LINE        an entry of the tree, as after `given`
+#   == NAME       the rows of a group follow
+#   $ ARGUMENTS   a command. "" is an empty argument, \s a space and \n a new line.
+#   umask MASK    another mask
+#   given LINE    one more entry, or another mode or owner for one, or a line of `OWNERS_STATED`
+#   > LINE        on standard output, and ! LINE on standard error.
+#   made LINE     a new entry, and now LINE for one that has changed
+#   call NAME USER GROUP            a change of the owner. `-` leaves a number as it is.
+#   refused NAME USER GROUP ERRNO   a change that was not made
+#   exit CODE     if it is not 0
+# An entry is `file NAME TEXT MODE`, `dir NAME MODE` or `link NAME TEXT`, then its access time and
+# its modification time (one time stands for both after `link`). `same NAME OTHER` is another name
+# of a file, and `owner NAME USER GROUP` is who has it, if not 1000 and 1000. A time during the
+# run is `now`.
++ file f x 644 60.000000000 60.000000000
++ file g x 644 60.000000000 60.000000000
++ file s x 6755 60.000000000 60.000000000
++ file t x 2745 60.000000000 60.000000000
++ dir d 755 60.000000000 60.000000000
++ dir d/sub 755 60.000000000 60.000000000
++ dir od 755 60.000000000 60.000000000
++ file d/a x 644 60.000000000 60.000000000
++ file d/sub/b x 644 60.000000000 60.000000000
++ file od/z x 644 60.000000000 60.000000000
++ file out x 644 60.000000000 60.000000000
++ link l f 60.000000000
++ link n nowhere 60.000000000
++ link d/lo ../out 60.000000000
++ link d/ld ../od 60.000000000
++ link top d 60.000000000
++ file other x 644 60.000000000 60.000000000
++ same hard other
++ owner other 1000 996
+== commands of the frame
+$ -g python f c
+made file c x 755 now now
+call c - 996
+$ -g 996 f c
+made file c x 755 now now
+call c - 996
+$ -g +996 f c
+made file c x 755 now now
+call c - 996
+$ -g nosuch f c
+! install: invalid group 'nosuch'
+exit 1
+$ -g root f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c - 0 1
+exit 1
+$ -g "" f c
+! install: invalid group ''
+exit 1
+$ -o node f c
+made file c x 755 now now
+call c 1000 -
+$ -o 1000 f c
+made file c x 755 now now
+call c 1000 -
+$ -o root f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c 0 - 1
+exit 1
+$ -o nosuch f c
+! install: invalid user 'nosuch'
+exit 1
+$ -o "" f c
+! install: invalid user ''
+exit 1
+$ -o node -g python f c
+made file c x 755 now now
+call c 1000 996
+$ -o node:python f c
+! install: invalid user 'node:python'
+exit 1
+$ -v -g python f c
+> 'f' -> 'c'
+made file c x 755 now now
+call c - 996
+$ -d -g python nd
+made dir nd 755 now now
+call nd - 996
+$ -d -g python nd/x/y
+made dir nd 755 now now
+made dir nd/x 755 now now
+made dir nd/x/y 755 now now
+call nd/x/y - 996
+$ -d -g root nd
+! install: cannot change owner and permissions of 'nd': Operation not permitted
+made dir nd 700 now now
+refused nd - 0 1
+exit 1
+$ -d -m 2755 -g python nd
+made dir nd 2755 now now
+call nd - 996
+$ -d -g python d
+call d - 996
+$ -m 6755 -g python f c
+made file c x 6755 now now
+call c - 996
+$ -g python -m 2755 f c
+made file c x 2755 now now
+call c - 996
+$ -D -g python f p/q/c
+made dir p 755 now now
+made dir p/q 755 now now
+made file p/q/c x 755 now now
+call p/q/c - 996
+$ -g python f g od
+made file od/f x 755 now now
+made file od/g x 755 now now
+call od/f - 996
+call od/g - 996
+$ -C -g python f c
+given file c x 755 60.000000000 60.000000000
+given owner c 1000 996
+call c - 996
+$ -Cv -g python f c
+given file c x 755 60.000000000 60.000000000
+> removed 'c'
+> 'f' -> 'c'
+made file c x 755 now now
+call c - 996
+$ -g python -g node f c
+made file c x 755 now now
+call c - 1000
+$ --group=python --owner=node f c
+made file c x 755 now now
+call c 1000 996
+$ -p -g python f c
+made file c x 755 60.000000000 60.000000000
+call c - 996
+$ -b -g python f g
+made file g x 755 now now
+made file g~ x 644 60.000000000 60.000000000
+call g - 996
+$ -g root f g od
+! install: cannot change ownership of 'od/f': Operation not permitted
+! install: cannot change ownership of 'od/g': Operation not permitted
+made file od/f x 600 now now
+made file od/g x 600 now now
+refused od/f - 0 1
+refused od/g - 0 1
+exit 1
+$ -g python zz c
+! install: cannot stat 'zz': No such file or directory
+exit 1
+== words
+$ -g \s996 f c
+made file c x 755 now now
+call c - 996
+$ -g 0996 f c
+! install: invalid group '0996'
+exit 1
+$ -g 0x3e4 f c
+made file c x 755 now now
+call c - 996
+$ -g 0X3E4 f c
+made file c x 755 now now
+call c - 996
+$ -g 01744 f c
+made file c x 755 now now
+call c - 996
+$ -g +01744 f c
+made file c x 755 now now
+call c - 996
+$ -g \s+0x3e4 f c
+made file c x 755 now now
+call c - 996
+$ -g 0b1111100100 f c
+made file c x 755 now now
+call c - 996
+$ -g 0x f c
+! install: invalid group '0x'
+exit 1
+$ -g 0b2 f c
+! install: invalid group '0b2'
+exit 1
+$ -g 0x3g f c
+! install: invalid group '0x3g'
+exit 1
+$ -g 0x100000000 f c
+! install: invalid group '0x100000000'
+exit 1
+$ -g 996\s f c
+! install: invalid group '996 '
+exit 1
+$ -g 996x f c
+! install: invalid group '996x'
+exit 1
+$ -g + f c
+! install: invalid group '+'
+exit 1
+$ -g ++996 f c
+! install: invalid group '++996'
+exit 1
+$ -g -1 f c
+! install: invalid group '-1'
+exit 1
+$ -g 997 f c
+made file c x 755 now now
+call c - 998
+$ -g +997 f c
+made file c x 755 now now
+call c - 997
+$ -g b.c f c
+made file c x 755 now now
+call c - 995
+$ -g :python f c
+! install: invalid group ':python'
+exit 1
+$ -g 4294967294 f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c - 4294967294 1
+exit 1
+$ -g 99999999999999999999999 f c
+! install: invalid group '99999999999999999999999'
+exit 1
+$ -o 1003 f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c 1004 - 1
+exit 1
+$ -o +1003 f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c 1003 - 1
+exit 1
+$ -o 0 f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c 0 - 1
+exit 1
+$ -o 00 f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c 0 - 1
+exit 1
+$ -o \n\x0b1000 f c
+made file c x 755 now now
+call c 1000 -
+$ -o 01750 f c
+made file c x 755 now now
+call c 1000 -
+$ -o a.b f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c 1002 - 1
+exit 1
+$ -o ann: f c
+! install: invalid user 'ann:'
+exit 1
+$ -o . f c
+! install: invalid user '.'
+exit 1
+$ -o node.python f c
+! install: invalid user 'node.python'
+exit 1
+$ -o o'x\s\n f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c 1005 - 1
+exit 1
+$ -o nosuch'\s f c
+! install: invalid user "nosuch' "
+exit 1
+$ --own python f c
+! install: invalid user 'python'
+exit 1
+$ -g python f c
+given broken
+! install: invalid group 'python'
+exit 1
+$ -g 996 f c
+given broken
+made file c x 755 now now
+call c - 996
+== the order of refusals
+$ -g nosuch -o nosuch f c
+! install: invalid user 'nosuch'
+exit 1
+$ -o "" -g "" f c
+! install: invalid user ''
+exit 1
+$ -g
+! install: option requires an argument -- 'g'
+! Try 'install --help' for more information.
+exit 1
+$ --owner
+! install: option '--owner' requires an argument
+! Try 'install --help' for more information.
+exit 1
+$ -o nosuch
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -o nosuch f
+! install: missing destination file operand after 'f'
+! Try 'install --help' for more information.
+exit 1
+$ -o nosuch zz c
+! install: invalid user 'nosuch'
+exit 1
+$ -o nosuch -m zz f c
+! install: invalid mode 'zz'
+exit 1
+$ -C -p -o nosuch f c
+! install: options --compare (-C) and --preserve-timestamps are mutually exclusive
+! Try 'install --help' for more information.
+exit 1
+$ -C -m 6755 -o nosuch f c
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+! install: invalid user 'nosuch'
+exit 1
+$ -o nosuch f g zz
+! install: target 'zz': No such file or directory
+exit 1
+$ -o nosuch -t zz f
+! install: failed to access 'zz': No such file or directory
+exit 1
+$ -o nosuch -D -t zz f
+! install: invalid user 'nosuch'
+exit 1
+$ -o nosuch -D f p/q
+! install: invalid user 'nosuch'
+exit 1
+$ -d -o nosuch zz
+! install: invalid user 'nosuch'
+exit 1
+$ --strip-program=x -o nosuch f c
+! install: WARNING: ignoring --strip-program option as -s option was not specified
+! install: invalid user 'nosuch'
+exit 1
+$ -o nosuch --context=x f c
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: invalid user 'nosuch'
+exit 1
+$ -o node -o root f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c 0 - 1
+exit 1
+$ -g python -g "" f c
+! install: invalid group ''
+exit 1
+== files and folders
+$ -g python f c
+given fails 5
+! install: cannot change ownership of 'c': Input/output error
+made file c x 600 now now
+refused c - 996 5
+exit 1
+$ -p -g root f c
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 60.000000000 60.000000000
+refused c - 0 1
+exit 1
+$ -b -g root f g
+! install: cannot change ownership of 'g': Operation not permitted
+made file g x 600 now now
+made file g~ x 644 60.000000000 60.000000000
+refused g - 0 1
+exit 1
+$ -D -g root f p/q/c
+! install: cannot change ownership of 'p/q/c': Operation not permitted
+made dir p 755 now now
+made dir p/q 755 now now
+made file p/q/c x 600 now now
+refused p/q/c - 0 1
+exit 1
+$ -Dv -g python f p/q/c
+> install: creating directory 'p'
+> install: creating directory 'p/q'
+> 'f' -> 'p/q/c'
+made dir p 755 now now
+made dir p/q 755 now now
+made file p/q/c x 755 now now
+call p/q/c - 996
+$ -g python f g
+given owner g 1001 996
+made file g x 755 now now
+call g - 996
+$ -g python f f
+! install: 'f' and 'f' are the same file
+exit 1
+$ -o ann -g python f c
+given as 0
+made file c x 755 now now
+call c 1001 996
+$ -m 4755 -o ann -g python f c
+given as 0
+made file c x 4755 now now
+call c 1001 996
+$ -Cv f c
+given file c x 755 60.000000000 60.000000000
+$ -Cv f c
+given file c x 755 60.000000000 60.000000000
+given owner c 1000 996
+> removed 'c'
+> 'f' -> 'c'
+made file c x 755 now now
+$ -Cv f c
+given file c x 755 60.000000000 60.000000000
+given owner c 0 0
+given as 0
+> removed 'c'
+> 'f' -> 'c'
+made file c x 755 now now
+$ -Cv -o ann f c
+given file c x 755 60.000000000 60.000000000
+given owner c 1001 1000
+given as 0
+call c 1001 -
+$ -Cv -o node f c
+given file c x 755 60.000000000 60.000000000
+call c 1000 -
+$ -Cv -o root f c
+given file c x 755 60.000000000 60.000000000
+given owner c 0 1000
+! install: cannot change ownership of 'c': Operation not permitted
+refused c 0 - 1
+exit 1
+$ -Cv -g root f c
+given file c x 755 60.000000000 60.000000000
+> removed 'c'
+> 'f' -> 'c'
+! install: cannot change ownership of 'c': Operation not permitted
+made file c x 600 now now
+refused c - 0 1
+exit 1
+$ -d -o node nd
+made dir nd 755 now now
+$ -d -o node -g python nd
+made dir nd 755 now now
+call nd 1000 996
+$ -d -o node d
+$ -d -g python d
+given owner d 1000 996
+$ -d -o ann -g python d
+given owner d 1001 1000
+given as 0
+call d 1001 996
+$ -d -m 6755 -o ann -g python nd/x
+given as 0
+made dir nd 755 now now
+made dir nd/x 6755 now now
+call nd/x 1001 996
+$ -d -m g+w -g python d
+now dir d 775 60.000000000 60.000000000
+call d - 996
+$ -d -m 2755 -g python d
+given mode d 2700
+now dir d 2755 60.000000000 60.000000000
+call d - 996
+$ -d -g python d
+given mode d 2755
+now dir d 755 60.000000000 60.000000000
+call d - 996
+$ -d -g python d
+given fails 5
+! install: cannot change owner and permissions of 'd': Input/output error
+refused d - 996 5
+exit 1
+$ -d -m 700 -g python d
+given fails 1
+! install: cannot change owner and permissions of 'd': Operation not permitted
+refused d - 996 1
+exit 1
+$ -d -g root nd/x
+! install: cannot change owner and permissions of 'nd/x': Operation not permitted
+made dir nd 755 now now
+made dir nd/x 700 now now
+refused nd/x - 0 1
+exit 1
+$ -d -g python d/sub/ top top/ top/.
+call d/sub - 996
+call d - 996
+$ -dv -g python nd/x od
+> install: creating directory 'nd'
+> install: creating directory 'nd/x'
+made dir nd 755 now now
+made dir nd/x 755 now now
+call nd/x - 996
+call od - 996
