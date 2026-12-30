@@ -53,9 +53,9 @@ import Capability.System.Accounts (AccountKind, OfGroup, OfUser, name_of)
 import Capability.System.Host
   (group_by_name, group_number, user_by_name, user_group, user_number)
 
-import Core.Classes.LawfulClasses (bool_and)
+import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bool_and)
 
-import Data.Collections.Derived (reverse)
+import Data.Collections.Derived (contains, reverse)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -88,7 +88,7 @@ pub proc read_owner (a : Auth) (word : Bytes) : HostIO a ReadOwner visits [Syste
   let octets : List UInt8 =
     bytes_to_list word
   in
-    match has_octet colon octets {
+    match contains UInt8 DecEq_instance_UInt8 58 octets {
       True ↦
         host_bind
           a
@@ -106,7 +106,7 @@ pub proc read_owner (a : Auth) (word : Bytes) : HostIO a ReadOwner visits [Syste
             match found {
               Ok owner ↦ host_pure a ReadOwner (OwnerIs (None Bytes) owner);
               Err problem ↦
-                match has_octet full_stop octets {
+                match contains UInt8 DecEq_instance_UInt8 46 octets {
                   False ↦ host_pure a ReadOwner (NoOwner problem);
                   True ↦
                     host_bind
@@ -400,16 +400,6 @@ fn some_text (octets : List UInt8) : Option Bytes =
   match octets {
     Nil ↦ None Bytes;
     Cons _ _ ↦ Some Bytes (list_to_bytes octets)
-  }
-
-fn has_octet (wanted : Int) (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons octet rest ↦
-      match eq_int (uint8_to_int octet) wanted {
-        True ↦ True;
-        False ↦ has_octet wanted rest
-      }
   }
 
 -- The number that a word stands for.
