@@ -313,6 +313,12 @@ claim with no conformance case is a claim no one can rely on
   `38 §1.12`: changing the held root's mode through `.`, permission denial for
   name lookups while search is removed, and undoing the lock with cleanup-safe
   mode restoration.
+- `surface/ffi-io/seed-filesystem-absolute-paths.md` — RT-FS-ABSOLUTE-PATHS
+  `38 §1.12.1`: root spellings `/`, `//`, and `/.`; whole-system absolute,
+  start-relative, `..`, and all path-operation families; smaller-root and
+  omitted-root escape controls; links, rename-stable start folder, search
+  permission, proc streams, unavailable start handle, and directory-bracket
+  confinement.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.
