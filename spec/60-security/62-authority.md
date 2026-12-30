@@ -135,8 +135,9 @@ other:
    supplies `Cap E` to the body it interprets, at the authority the handler
    itself holds.
 2. **Passed** — threaded as an ordinary Π parameter from a holder (`36 §2.5`).
-3. **Attenuated by the trusted runner/host** — derived `⊑`-downward from a held
-   capability and then supplied through an existing privileged route (§3).
+3. **Attenuated by the trusted runner/host** — derived `⊑`-downward from a
+   held capability and then supplied through an existing privileged route
+   (§3), or to the body of the directory bracket (§3.3).
 
 Unforgeability is **load-bearing for §3**: monotone-downward attenuation guards
 nothing if user code can *fabricate* a `⊤_auth` capability or invoke the raw
@@ -212,14 +213,16 @@ encoding for the committed use-site dual, not a claim that v1 instantiates it.
 
 ### 3.2 No amplification — assert the absence, and net the orientation
 
-**There is no Ken operation that amplifies or attenuates authority.** No
-`strengthen`, `amplify`, `attenuate`, `revoke`, or public `Cap` constructor or
-producer is bound in the Ken environment (§2.2, §4, `38 §1.3.1`). The trusted
-runner/host's only derivation action is the raw, `⊑`-bounded attenuation
-relation above. **Soundness of "downward-only" is the conjunction of three
-facts**: (a) the attenuation bound (§3.1, kernel-backed when the authority is
-kernel-visible); (b) the **enumerated absence** of any source operation that can
-produce or alter a capability; and (c) **unforgeability** (§2.2).
+**There is no Ken operation that amplifies authority, and one that
+attenuates it: the directory bracket (§3.3).** No `strengthen`, `amplify`,
+`attenuate`, `revoke`, or public `Cap` constructor is bound in the Ken
+environment (§2.2, §4, `38 §1.3.1`), and no producer but that bracket.
+The trusted runner/host's only derivation action is the raw, `⊑`-bounded
+attenuation relation above. **Soundness of "downward-only" is the conjunction
+of three facts**: (a) the attenuation bound (§3.1, kernel-backed when the
+authority is kernel-visible); (b) the **enumerated absence** of any source
+operation but that bracket that can produce or alter a capability; and
+(c) **unforgeability** (§2.2).
 
 **The order-dual soundness net (`[Sec1-dual]` trap-class).** `⊑` on `Authority`
 is a **direction** — getting it **backwards** (writing the bound or the
@@ -274,6 +277,30 @@ therefore **trusted but not currently conformance-netted**
 passes the rights gate with authority below `APartial`, rejects specifically
 for insufficient authority, and records no backend read.
 
+### 3.3 The directory bracket
+
+`withCapabilityAt` and `withEntryCapabilityAt` (`38 §1.14.3`) give their
+body a capability at a directory that the host has opened for it. The
+program chooses the directory and nothing else. The host computes the
+child from the capability `c` that it is given: the same authority index,
+the rights of `c` without EXECUTE, the opened directory as root,
+`NoFollow`, and no Net or resolver grant. So each part is at most that
+of `c`, and the directory was reached under `c`.
+
+**The child is live only inside the bracket.** Entering makes a child
+identity (§4), and leaving closes it. A capability is an ordinary value,
+so the body can return the child or keep it in a structure. That value is
+dead: each use of it is `Revoked`.
+
+**This bound is trusted Rust, checked by tests, not by the kernel.** The
+authority index does not change, and rights, root and link policy are not
+visible to the kernel (ADR 0017 §2). No obligation is emitted for them.
+
+**What it does not promise.** The root is a directory, not a name. If
+somebody moves the open directory out of the root of `c`, the child still
+acts on it, as every held handle does. An entry that somebody moves or
+links into the tree is an entry of the tree.
+
 ## 4. Revocation — transitive, fail-closed, and bounded at runtime
 
 Authority is **revocable**: a delegated capability can be withdrawn, and
@@ -290,11 +317,14 @@ bypass revocation.
 These raw actions are **management semantics, not Ken terms**. Neither
 `attenuate` nor `revoke` is a Ken global, capability constructor, effect
 producer, or capability-producing wrapper. They are absent from the Ken name
-environment, as is every public `Cap` constructor or producer. Existing
-`ProgramCaps`, `readFile`, and `writeFile` remain the source-facing capability
-path (`38 §1.3.1`). A program observes revocation only when a later, existing
-capability-consuming operation is denied; it cannot invoke or directly inspect
-either management action or the identity they govern.
+environment, as is every public `Cap` constructor or producer but the
+directory bracket (§3.3). Existing `ProgramCaps`, `readFile`, and `writeFile`
+remain the source-facing capability path (`38 §1.3.1`). A program observes
+revocation only when a later, existing capability-consuming operation is
+denied; it cannot invoke or directly inspect either management action or
+the identity they govern. The directory bracket performs both for the
+program: entering makes a child identity and leaving closes it. The
+program can neither name that identity nor close it earlier.
 
 ### 4.1 One denial identity, type-local public projections
 
@@ -578,8 +608,9 @@ excepted — it is over erased labels, §3.1) (ADR 0004 Decision 3, ADR 0001).
 | FS-read dynamic authority enforcement `APartial ⊑ authority c` | **trusted; not currently conformance-netted** | the production gate performs this Rust check, but its two live orientation witnesses both accept. The existing `ANone` read control rejects earlier at `RightNotHeld`, and the live `AuthorityInsufficient` control exercises write rather than read. `AUTH-FS-READ-ENFORCEMENT` exits when a rights-admissible insufficient-authority read rejects before backend access (§3.2) |
 | Attenuation bound of the **declassify** cap `ℓ' ⊑ ℓ` | **trusted-by-typing** | its authority is an **IFC label edge** and labels are erased before the kernel (`61 §3`/§9 N1), so the bound is the landed elaborator check `DeclassifyCap.is_valid`, **not** a kernel obligation — exactly Sec1's erased-label posture (§3.1) |
 | Use-site **sufficiency** `a ⊑ authority c` | **design-committed; not instantiated** | the pinned target refines a sink's cap parameter `{c | a ⊑ authority c}`, but current sinks take exact `Cap AFull`; v1 has no bounded authority quantification and no landed call emits this obligation (`AUTH-BOUNDED-SINK`, §3.1) |
-| **No amplification / source attenuation** | **trusted by enumerated absence** | no `strengthen`/`amplify`/`attenuate`/`revoke` or public `Cap` constructor/producer exists — there is nothing to call; conformance asserts the positive wrappers plus this complete absence (§3.2, §4), which the kernel cannot witness |
-| **Unforgeability** of `Cap E` | **abstraction-boundary** | `Cap E` is opaque; minting and raw management are confined to trusted handler/runner/runtime machinery. The kernel rejects a user-side construction (no constructor in scope); I-4 separately nets the absence of every producer/management name (§2.2) |
+| **No amplification / source attenuation** | **trusted by enumerated absence outside the bracket** | no `strengthen`/`amplify`/`attenuate`/`revoke` or public `Cap` constructor is bound. The directory bracket alone produces an attenuated capability in source. Conformance checks that boundary (§§3.2, 3.3, 4); the kernel cannot witness it. |
+| Directory-bracket child's rights, root, and link-policy bound | **trusted Rust, checked by tests, not by the kernel** | the child has the parent's authority index, its rights without EXECUTE, the opened directory as root, `NoFollow`, and no Net or resolver grant. The kernel sees no obligation for this bound (§3.3). |
+| **Unforgeability** of `Cap E` | **abstraction-boundary** | `Cap E` is opaque; minting and raw management are confined to trusted handler/runner/runtime machinery. The kernel rejects a user-side construction (no constructor in scope). Conformance checks the absence of raw management names and of public capability producers other than the directory bracket (§§2.2, 3.3). |
 | Revocation **lineage + bounded OS-operation behavior** | **runtime-trusted contract; mechanism deferred** | raw management is not Ken-callable; descendant closure, admission linearization, the type-local `Revoked` projections including the Process-host exception, and settlement are normative for the current implicit root space (§4) |
 | Revocation **mechanism + general space realization** | **deferred → `40-runtime` / `OQ-Space`** | representation and isolation argument are ADR-owned; no general multi-space, cross-space, transport, or distributed claim (§4.3) |
 | Audit points **statically known** | **kernel-backed** | the boundary set = the `Vis` nodes the type declares; an un-audited declared effect is impossible (`36 §1.4`, §5) |
@@ -605,10 +636,13 @@ mechanism, and runtime audit emission (`40-runtime`/`Ward`).
 ## 8. What is committed vs. open
 
 - **Committed:** no ambient authority (§1); static + visible capabilities, least
-  by default (§2); **attenuation** monotone-downward with a **kernel-re-checked
-  bound** (§3); **no public producing, attenuating, revoking, or amplifying
-  operation** (§3.2/§4); transitive revocation plus the bounded OS-operation
-  contract for the implicit root space (§4); statically-known **boundary audit**
+  by default (§2); **attenuation** monotone-downward, with a
+  **kernel-re-checked bound** where authority is kernel-visible (§3.1) and
+  a **trusted host bound** for the directory bracket (§3.3); the bracket is
+  the only public capability producer and attenuator, with no public `Cap`
+  constructor, amplification, or raw management operation (§3.2/§4);
+  transitive revocation plus the bounded OS-operation contract for the
+  implicit root space (§4); statically-known **boundary audit**
   (§5); capabilities **gate effects and compose with clearance** (§6).
 - **Decided (`OQ-8a`):** capabilities are first-class tokens, handler-or-row
   supplied, attenuable/revocable/audited, distinct from logical `requires`
@@ -649,9 +683,11 @@ here does not reassign their implementation to Team Verify:
    `⊑` order as a `61 §2` lattice value (§2.1). *AC2.*
 3. **Attenuation** — the trusted raw derivation supplies a child satisfying
    `{c' | authority c' ⊑ authority c ⊓ w}` as a kernel-re-checked refinement
-   obligation (§3.1), while the Ken environment exposes no capability producer,
-   `attenuate`, `revoke`, or amplifying operation (§3.2/§4). *AC3 — the
-   headline.*
+   obligation where authority is kernel-visible (§3.1). The directory
+   bracket alone produces and attenuates a capability in source; its bound
+   is trusted Rust, not a kernel obligation (§3.3). The Ken environment
+   exposes no public `Cap` constructor, `attenuate`, `revoke`, or amplifying
+   operation (§3.2/§4). *AC3 — the headline.*
 4. **Revocation split** — Sec2 supplies the non-Ken-visible raw-management
    boundary and lineage contract. ABI-REVOKE supplies the Runtime-owned
    type-local `Revoked` projections, including the Process-host exception,

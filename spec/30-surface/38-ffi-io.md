@@ -240,12 +240,14 @@ The write boundary remains static: a program holding only `Cap APartial` cannot
 apply `writeFile`, so the attempt is ill-typed before the driver runs. The
 driver's `CapabilityDenied` result remains defense in depth for writes and is
 the primary authority floor for reads. User code has no public capability
-constructor, capability-producing wrapper, Ken-callable attenuation function,
-or Ken-callable revocation function. In particular, `readFile` and `writeFile`
-are bound while the raw management names `attenuate` and `revoke` both resolve
-as `UnboundName`, and no `Cap` constructor or producer is present in the Ken
-environment. The wrappers are ordinary checked Ken definitions and add neither
-a kernel rule nor a trusted primitive.
+constructor and no Ken-callable attenuation or revocation function. One
+operation hands it a capability: the directory bracket of §1.14.3, whose
+capability is never wider than the one it is given. In particular, `readFile`
+and `writeFile` are bound while the raw management names `attenuate` and
+`revoke` both resolve as `UnboundName`, and no `Cap` constructor is present
+in the Ken environment, and no producer but that bracket. The wrappers are
+ordinary checked Ken definitions and add neither a kernel rule nor a trusted
+primitive.
 
 `create_directory` creates exactly one directory, the final component of
 `path`, beneath the capability's root. It does not create missing parents,
@@ -2947,6 +2949,53 @@ The whole-list `read_directory` source operation, its `FSOp` constructor
 retired in this same change. Neither new host operation reuses `0x0305`.
 There is no compatibility alias or bounded whole-list replacement.
 `FileOperation.OpReadDirectory` remains as the directory-open error tag.
+
+#### 1.14.3 A capability at a directory
+
+`withCapabilityAt` and `withEntryCapabilityAt` are explicit imports from
+`Capability.Filesystem.Authority`. Both have the following checked type:
+
+```text
+proc withCapabilityAt (a : Auth) (e : Type) (r : Type) (cap : Cap a) (path : Bytes)
+  (body : Cap a -> HostIO a (ResourceBodyResult e r))
+  : HostIO a (Result FileError (ResourceBracketResult e r)) visits [FS]
+```
+
+Opening requires at least `APartial` and the metadata right. It does not
+require permission to read or search the directory being opened, as for
+an FS root. An operand that names no entry (`.`) opens the same directory.
+`withCapabilityAt` resolves a final link under the grant's policy as
+`change_mode` does. `withEntryCapabilityAt` acts on the final entry itself;
+a link gives `NotDirectory`. Either operation gives `NotDirectory` for
+anything it opens that is not a directory. Opening errors carry
+`FileOperation.OpReadDirectory` and `Some path`. Acquisition failure skips
+the body; success passes the inner capability to the body and uses the
+existing resource bracket settlement and release rules.
+
+The inner capability has the same authority `a` and the rights of `cap`
+without EXECUTE. Its root is the opened directory, its link policy is
+`NoFollow` regardless of the policy of `cap`, and it has no Net grant or
+resolver. It treats the opened directory as its FS root (§1.12) for every
+operation: `.` names it, and a `..` component or an absolute name gives
+`CapabilityDenied`. Resolution starts at the held directory and refuses
+a link it would have to follow. The root denotes the directory, not its
+name; even if that directory is renamed or moved, the root is unchanged
+(`62 §3.3`). Errors name the path the program gave, relative to the inner
+root for relative operands.
+
+After the bracket, every use of the inner capability in a host operation
+fails with `IOError.Revoked` in the applicable error family (§1.3.1).
+This includes copies returned or otherwise retained by the body. No
+copy can come to stand for another directory. Revoking the grant of
+`cap` also revokes the inner capability.
+
+`rename_file` and `create_hard_link` still take one capability: both names
+must lie below its root. There is no operation between two roots.
+
+The host operation is `FsEnterDirectory` (`0x031D`), labeled `FS`, with
+request `FsEnterDirectory { path, entry }`. It is classified `Idempotent`.
+Append its checked operation last to `FSOp`. There is no new `ResourceKind`
+or `FileOperation`.
 
 ### 1.15 Monotonic clock, deadline sleep and kernel entropy
 
