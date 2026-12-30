@@ -80,19 +80,21 @@ landing is claimed.
 ### runtime/native-library/catalog-class-and-library-class-with-program-instance
 
 - promise class: durable invariant.
-- spec: §49 §§2.3, 4.1, 6, 7.2.
+- spec: §49 §§2.3, 4.1, 6, 7.2; §33 §5.3.
 - given: In one fixture, L exports a function over catalog `Ord`, and C
   calls it with the catalog instance dictionary. In a second fixture, L
-  exports its public `Shows` class and a function over it; C calls the
-  function with an explicit `Shows Int` dictionary from an instance
-  declared by the program. L exports no instance of `Shows` in this case.
+  exports its public `Shows` class and a function over it. C declares its
+  own data type `ProgramCfg = MkProgramCfg` and an explicit
+  `Shows ProgramCfg` instance. It then calls the function with that
+  dictionary. L exports no instance of `Shows` in this case.
 - expect: The function over `Ord` is compiled in the consumer and answers
   as from source. In the `Shows` fixture, the class is registered from the
   type table and the function compiled in the consumer; the call uses the
   program's instance and answers as from source. `--library Shows`
   selects the class, not an instance declaration with that name.
-- controls: The same program instances are used in source and library
-  builds. No library-owned `Shows` instance is needed for either result.
+- controls: Source and library builds use the same program-owned
+  `ProgramCfg` type and `Shows ProgramCfg` instance. No library-owned
+  `Shows` instance is needed for either result.
 - why: Class declarations and functions over classes cross as checked
   declarations, not as first-table native values.
 
@@ -149,11 +151,11 @@ landing is claimed.
 ### runtime/native-library/instance-head-variable-name-selects-key
 
 - promise class: durable invariant.
-- spec: §49 §§2.2, 2.3, 6.
-- given: A file module declares `instance Tag a` with head parameter named
-  `a`. A consumer asks for `Tag a` and, in a separate otherwise identical
-  program, `Tag b`. The v7 instance entry uses parameter count 1, head tag
-  1, and `enc("a")`.
+- spec: §49 §§2.2, 2.3, 6; §33 §5.3.
+- given: A file module declares public class `Tag` and its `instance Tag a`
+  with head parameter named `a`. A consumer asks for `Tag a` and, in a
+  separate otherwise identical program, `Tag b`. The v7 entry has parameter
+  count 1, head tag 1, and `enc("a")`.
 - expect: `Tag a` finds the imported instance; `Tag b` does not, matching
   the source-built controls. The type table and checked class identity are
   unchanged across the pair.
@@ -328,16 +330,18 @@ landing is claimed.
 (gated: LANG-NATIVE-LIBRARY-INSTANCES)
 
 - promise class: durable invariant.
-- spec: §49 §§2.3, 6, 7.2.
+- spec: §49 §§2.3, 6, 7.2; §33 §5.3.
 - given: L exports public class `Shows` and a function over it, and
-  declares its own `Shows Bool` instance. C calls the function using the
-  automatically exported library instance and also uses a program-owned
-  `Shows Int` instance at another head.
+  declares its own `Shows Bool` instance. C declares its own data type
+  `ProgramCfg = MkProgramCfg` and a program-owned `Shows ProgramCfg`
+  instance. C calls the function using the automatically exported library
+  instance and also uses its program-owned instance at another head.
 - expect: Both calls answer as from source. The library instance is in the
   second table without a separate export request; the program instance
   remains the program's declaration.
 - controls: The source build uses the same two instances at the same
-  heads. The library fixture has no explicit request for the own instance.
+  heads. `ProgramCfg` is declared by C, and the library fixture has no
+  explicit request for its own instance.
 - why: Type reach holds `Shows`, so the library's own eligible instance
   is automatically selected.
 
@@ -420,15 +424,18 @@ landing is claimed.
 ### runtime/native-library/no-parameter-class-is-registered
 
 - promise class: durable invariant.
-- spec: §49 §§2.3, 4.1, 6, 7.2.
+- spec: §49 §§2.3, 4.1, 6, 7.2; §33 §5.3.
 - given: L declares public class `Cfg` with no parameter and exports a
-  function over `Cfg`. C supplies its program-owned `instance Cfg Int`
-  dictionary explicitly; L has no instance of `Cfg` in its own source.
+  function over `Cfg`. C declares its own data type
+  `ProgramCfg = MkProgramCfg` and supplies its program-owned
+  `instance Cfg ProgramCfg` dictionary
+  explicitly; L has no instance of `Cfg` in its own source.
 - expect: The type table binds `Cfg`, the class entry supplies its fields,
   and the function is compiled in the consumer. The call agrees with the
   source build.
-- controls: The same program dictionary is used in the source and library
-  builds; no library-owned instance is needed.
+- controls: The same program-owned `ProgramCfg` type and dictionary are
+  used in the source and library builds; no library-owned instance is
+  needed.
 - why: A class without a parameter is still a class type and can appear in
   a second-table function signature.
 
@@ -437,16 +444,18 @@ landing is claimed.
 (gated: LANG-NATIVE-LIBRARY-INSTANCES)
 
 - promise class: durable invariant.
-- spec: §49 §§2.2, 2.3, 6, 7.2.
-- given: Extend the preceding `Cfg` fixture with an eligible instance
-  declared by L. The v7 instance entry has head tag 2 because `Cfg` has
-  no parameter.
-- expect: The class and function remain available, but the tag-2 instance
-  is not installed in either instance map, so `where` does not find it.
-  The producer note says that the program finds no such instance through
-  the library although it would from source.
-- controls: The preceding consumer-provided instance is the positive
-  control for the function call. Only the instance source changes.
+- spec: §49 §§2.2, 2.3, 6, 7.2; §33 §5.3.
+- given: Extend the preceding `Cfg` fixture with L's own data type
+  `LibraryCfg = MkLibraryCfg` and `instance Cfg LibraryCfg`. The v7
+  instance entry has head tag 2 because `Cfg` has no parameter.
+- expect: The class and function remain available, and the program-owned
+  `Cfg ProgramCfg` control still calls the function. The tag-2 library
+  instance is not installed in either instance map; `where Cfg LibraryCfg`
+  does not find it. The producer note says the program finds no such
+  instance through the library although it would from source.
+- controls: The preceding `Cfg ProgramCfg` instance stays as the positive
+  control for the function call. The source build finds `Cfg LibraryCfg`;
+  only that library-owned instance and its head type are added.
 - why: The checked type of a class without a parameter does not state the
   source head needed to install an instance key.
 
