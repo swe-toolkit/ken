@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND]
-blocks: []
+blocks: [RT-NATIVE-A-CHOICE-THAT-WRITES-ANSWERS-A-RECORD]
 github: null
 origin: "Adversary evt_4jenh5ek3mzyc (hunt of UNION-53), 2026-12-29. Steward-reproduced and framed 2026-12-29. L1b."
 ---

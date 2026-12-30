@@ -1,7 +1,7 @@
 ---
 id: LANG-EFFECT-ROW-OF-AN-IMPORTED-MUTUAL-PROC
 title: "A program takes an imported proc for pure if the proc belongs to a group that calls each other, and a let drops its output without an error"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1
