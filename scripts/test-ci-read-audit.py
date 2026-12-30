@@ -24,7 +24,7 @@ from ci_group_selection import projection
 from ci_read_audit import (CONTEXT_AFTER, CONTEXT_BEFORE, CONTEXT_LAST, ERROR_TRACE_BYTES, AuditError,
                            OpaqueRecordError, Policy, Read, RuntimeFindings, audit_build, audit_runtime,
                            audit_trace, below, dep_inputs, emit_findings, main, opaque_context, root_fd_probe,
-                           tracked_inputs, trace_events, trace_paths, trace_records)
+                           shortened, tracked_inputs, trace_events, trace_paths, trace_records)
 
 
 class SetupTests(unittest.TestCase):
@@ -1553,6 +1553,54 @@ class PolicyTests(unittest.TestCase):
         findings, _ = self.structural_fixture(rows, policy=policy)
         self.assertEqual(findings, {('uncovered read', 'probe', 'catalog/packages/Acme/Sibling.ken'): {('stat', 'ENOENT')},
                                     ('uncovered listing', 'probe', 'catalog/packages/Acme/S'): {('getdents64', 'ok')}})
+
+    def test_a_path_refused_whole_is_no_read_and_hides_no_sibling(self):
+        cut, name = '"/' + 'n/' * 2047 + 'n"...', 'n' * 300
+        refused = '-1 ENAMETOOLONG (File name too long)'
+        rows = [
+            (f'execve({cut}, ["own"], 0x1)', refused, []),
+            (f'openat(AT_FDCWD</checkout>, {cut}, O_RDONLY)', refused, []),
+            # One name is too long: that its directory is there was read.
+            (f'openat(AT_FDCWD</checkout>, "catalog/{name}", O_RDONLY)', refused, [f'/checkout/catalog/{name}']),
+            (f'link("/checkout/catalog/a", {cut})', refused, ['/checkout/catalog/a']),
+            (f'link({cut}, "/checkout/catalog/a")', refused, ['/checkout/catalog/a']),
+        ]
+        for call, result, expected in rows:
+            with self.subTest(call=call[:40]):
+                reads = list(trace_events([f'1 {call} = {result}\n'], '/checkout', require_closed=False))
+                self.assertEqual([read.path for read in reads], expected)
+        # No other answer goes with a cut path.
+        for result in ('-1 ENOENT (No such file or directory)', '3</checkout/x>'):
+            with self.subTest(result=result), self.assertRaisesRegex(AuditError, 'undecodable file argument'):
+                list(trace_events([f'1 openat(AT_FDCWD</checkout>, {cut}, O_RDONLY) = {result}\n'],
+                                  '/checkout', require_closed=False))
+
+    def test_a_long_line_is_shortened_and_says_by_how_much(self):
+        limit = 200
+        for text in ('n' * 500, 'é' * 300, 'x' + '€' * 200, 'n' * (limit + 1)):
+            payload = text.encode()
+            with self.subTest(text=text[:2]):
+                line = shortened(payload, limit)
+                self.assertLessEqual(len(line), limit)
+                match = re.fullmatch(r'(.*) \[\.\.\. (\d+) octets left out \.\.\.\] (.*)', line.decode())
+                head, left_out, tail = match.groups()
+                self.assertTrue(text.startswith(head) and text.endswith(tail))
+                self.assertEqual(len(head.encode()) + int(left_out) + len(tail.encode()), len(payload))
+        self.assertEqual(shortened(b'n' * limit, limit), b'n' * limit)
+
+    def test_a_finding_with_a_long_path_stays_a_finding(self):
+        path = 'catalog/' + 'n/' * 4000 + 'end'
+        findings = RuntimeFindings()
+        findings.record(('uncovered read', 'probe', path), Read('openat', '/checkout/' + path, '-1 ENOENT'))
+        rd, wr = os.pipe()
+        try:
+            emit_findings(wr, findings)
+            line = os.read(rd, 65536).decode()
+        finally:
+            os.close(rd)
+            os.close(wr)
+        self.assertTrue(line.startswith('CI_READ_AUDIT uncovered read: probe\tcatalog/n/'))
+        self.assertIn('/end\topenat=ENOENT\t', line)
 
     def test_two_writers_keep_each_parsed_finding_intact(self):
         rd, wr = os.pipe()
