@@ -59,6 +59,8 @@ import Algorithm.Sorting.Comparators (Total, Transitive, by_key, then_by, turned
 
 import Algorithm.Sorting.MergeSort (merge_sort, merge_sort_agrees)
 
+import Capability.Console.Terminals (shows_colours)
+
 import Capability.Console.Text (is_terminal, write)
 
 import Capability.Filesystem.Authority (file_metadata, read_link, withDirectory)
@@ -209,7 +211,7 @@ import Data.Text.ShellEscape
     shell_escape_double,
     shell_escape_operand_needs_quote)
 
-import Data.Text.ShellPattern (ByAnyPiece, OnlyByDot, fits)
+import Data.Text.ShellPattern (OnlyByDot, fits)
 
 import Data.Text.VersionOrder (version_key, version_key_leq)
 
@@ -6607,53 +6609,14 @@ fn ends_in (left : Bytes) (right : Bytes) (settings : List Setting) : List NameE
   }
 ```
 
-These terminals are known to have colours. A name fits as a file name fits a
-pattern, but a `.` at its beginning is like any other octet. The list is the one
-that GNU's `dircolors --print-database` prints.
+`Capability.Console.Terminals` knows which terminals show colours. Its list is
+the one that GNU's `dircolors --print-database` prints.
 
 ```ken
 fn is_for_colours (environment : Environment) : Bool =
-  match value_or_nothing b"COLORTERM" environment {
-    b"" ↦
-      any_fits_whole coloured_terminals (bytes_to_list (value_or_nothing b"TERM" environment));
-    _ ↦ True
-  }
-
-fn any_fits_whole (patterns : List Bytes) (name : List UInt8) : Bool =
-  match patterns {
-    Nil ↦ False;
-    Cons first rest ↦
-      bool_or (fits ByAnyPiece (bytes_to_list first) name) (any_fits_whole rest name)
-  }
-
-const coloured_terminals : List Bytes =
-  Cons Bytes b"Eterm"
-  (Cons Bytes b"ansi"
-  (Cons Bytes b"*color*"
-  (Cons Bytes b"con[0-9]*x[0-9]*"
-  (Cons Bytes b"cons25"
-  (Cons Bytes b"console"
-  (Cons Bytes b"cygwin"
-  (Cons Bytes b"*direct*"
-  (Cons Bytes b"dtterm"
-  (Cons Bytes b"gnome"
-  (Cons Bytes b"hurd"
-  (Cons Bytes b"jfbterm"
-  (Cons Bytes b"konsole"
-  (Cons Bytes b"kterm"
-  (Cons Bytes b"linux"
-  (Cons Bytes b"linux-c"
-  (Cons Bytes b"mlterm"
-  (Cons Bytes b"putty"
-  (Cons Bytes b"rxvt*"
-  (Cons Bytes b"screen*"
-  (Cons Bytes b"st"
-  (Cons Bytes b"terminator"
-  (Cons Bytes b"tmux*"
-  (Cons Bytes b"vt100"
-  (Cons Bytes b"vt220"
-  (Cons Bytes b"xterm*"
-  (Nil Bytes))))))))))))))))))))))))))
+  shows_colours
+    (value_or_nothing b"TERM" environment)
+    (value_or_nothing b"COLORTERM" environment)
 ```
 
 ## Hyperlinks
@@ -7300,7 +7263,7 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 - **Records are not used here.** They would suit the settings of this page, but
   a program with a record is refused by `ken native-build`, with `pair body has
   no package-owned expected record/Sigma type`.
-- **What other tools could share.** The patterns of `--ignore` are those of `du
-  --exclude`, the units of `--block-size` those of `du` and `df`, and the styles
-  of quoting those of `stat`. None of these tools has them yet, so they stand
-  here.
+- **What other tools could share.** The units of `--block-size` are those of `du`
+  and `df`, and the styles of quoting those of `stat`. None of these tools has
+  them yet, so they stand here. The patterns of `--ignore` and the list of
+  terminals came to the catalog when `dircolors` needed them too.

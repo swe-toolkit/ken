@@ -1,5 +1,6 @@
-//! APP-COREUTILS-DIRCOLORS: `Data.Text.ShellPattern`, the patterns that `ls` and `dircolors`
-//! read. What they fit is compared with GNU in `ken-cli`'s tests `cat_coreutils_ls_options` and
+//! APP-COREUTILS-DIRCOLORS: what `ls` and `dircolors` share: `Data.Text.ShellPattern`, the
+//! patterns that they read, and `Capability.Console.Terminals`, the terminals that show colours.
+//! What fits is compared with GNU in `ken-cli`'s tests `cat_coreutils_ls_options` and
 //! `cat_coreutils_dircolors`.
 
 #[path = "support/catalog_or.rs"]
@@ -18,21 +19,23 @@ fn load(env: &mut ElabEnv, module: &str) {
 
 /// Promise class: durable invariant.
 ///
-/// MEASURED: the trusted base before and after the module loads, after the modules that it
-/// imports, and that its examples check. CLAIMED: it declares no axiom. THE GAP: what the
-/// imported modules trust is not looked at here.
+/// MEASURED: the trusted base before and after the two modules load, after the modules that
+/// they import, and that their examples check. CLAIMED: neither declares an axiom. THE GAP: what
+/// the imported modules trust is not looked at here.
 #[test]
-fn the_patterns_add_no_trust() {
+fn the_shared_packages_add_no_trust() {
     let mut env = ElabEnv::new().expect("prelude");
     for provider in ["Data.Collections.Derived", "Data.Numeric.Nat.Arithmetic"] {
         load(&mut env, provider);
     }
     let trusted = |env: &ElabEnv| -> BTreeSet<_> { env.env.trusted_base().into_iter().collect() };
     let before = trusted(&env);
-    load(&mut env, MODULE);
-    env.execute_loaded_entry_checked_fences(MODULE)
-        .unwrap_or_else(|error| panic!("the fences of {MODULE} check: {error:?}"));
-    assert_eq!(trusted(&env), before);
+    for module in [MODULE, "Capability.Console.Terminals"] {
+        load(&mut env, module);
+        env.execute_loaded_entry_checked_fences(module)
+            .unwrap_or_else(|error| panic!("the fences of {module} check: {error:?}"));
+        assert_eq!(trusted(&env), before, "{module}");
+    }
 }
 
 /// Promise class: durable invariant.
