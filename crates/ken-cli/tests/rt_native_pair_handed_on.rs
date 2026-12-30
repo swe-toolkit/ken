@@ -1,13 +1,14 @@
 //! LANG-NATIVE-CLASS-WITH-TWO-FIELDS-HANDED-ON: a recursive function takes a pair whose
 //! type is a name with arguments, and hands it to its own next call. The dictionary of a
 //! class with two or more plain fields is such a pair.
+//! LANG-NATIVE-PAIR-BEHIND-A-LET: the pair is given to the function behind a `let`.
 //!
 //! **Source.** `spec/40-runtime/42-evaluation.md` section 3 (a pair is strict, and a part is
 //! read by its place) and `spec/30-surface/33-declarations.md` section 5 (a class is the
 //! nested pair of its fields).
 //!
 //! **Promise class.** Durable invariant, unless a row says otherwise. **MEASURED:** how the
-//! interpreter and the native program end, for zero, one and two arguments. **CLAIMED:**
+//! interpreter and the native program end, for zero to three arguments. **CLAIMED:**
 //! native code reads each part of a pair that was handed on from the place where it was put,
 //! whatever name the type has, and also when a function is in the pair. **GAP:** the listed
 //! types; each part is an `Int`, a `Bool`, a data value of these, a function of `Int`s, or a
@@ -50,7 +51,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
             .arg("run")
             .arg(&self.source)
             .arg("--")
-            .args(&["a", "b"][..arguments])
+            .args(&["a", "b", "c"][..arguments])
             .output()
             .unwrap()
     }
@@ -69,9 +70,9 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
         .map_err(|error| error.to_string())
     }
 
-    /// Both lanes end with `answers`, for zero, one and two arguments.
+    /// Both lanes end with `answers`, for zero, one, two and maybe three arguments.
     #[track_caller]
-    fn answers(&self, name: &str, answers: [i32; 3]) {
+    fn answers<const N: usize>(&self, name: &str, answers: [i32; N]) {
         let native = self
             .built()
             .unwrap_or_else(|refusal| panic!("{name}: {refusal}"));
@@ -83,7 +84,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull Exit
                 "{name}, {arguments}: interpreter"
             );
             let run = Command::new(&native)
-                .args(&["a", "b"][..arguments])
+                .args(&["a", "b", "c"][..arguments])
                 .output()
                 .unwrap();
             assert_eq!(
@@ -455,4 +456,297 @@ fn answer (n : Nat) : Int = below (by {chosen}) (three n)"
     // 1 + 4 + 5; 2 + 4 + 5; 3 + 4 + 5.
     with("Zero").answers("chosen before", [10, 11, 12]);
     assert!(with("n").built().is_err());
+}
+
+// LANG-NATIVE-PAIR-BEHIND-A-LET. A number of the run that a pair uses twice has a name in
+// front of the pair. The argument then does not begin as a pair, and its type still comes
+// from the function that it is given to.
+
+/// `go` reads `low` at its end and `high` at each step.
+const MADE: &str = "
+record Two2 { low : Int, high : Int }
+fn go (d : Two2) (n : Nat) (acc : Int) : Int =
+  match n { Zero ↦ add_int acc d.low; Suc m ↦ go d m (add_int acc d.high) }
+fn by (n : Int) : Two2 = { low = mul_int n 3, high = add_int n 4 }";
+
+/// AC-1. Each way to write the argument is a program of its own, so that a refusal names it.
+#[test]
+fn a_record_made_from_a_number_that_it_reads_twice_is_handed_on() {
+    for (name, declarations, answer) in [
+        ("a call", "", "go (by (number n)) n 0"),
+        (
+            "a call with a name",
+            "",
+            "let d : Two2 = by (number n) in go d n 0",
+        ),
+        (
+            "the number with a name",
+            "",
+            "let k : Int = number n in go (by k) n 0",
+        ),
+        (
+            "a `let` written there",
+            "",
+            "go (let k : Int = number n in { low = mul_int k 3, high = add_int k 4 }) n 0",
+        ),
+    ] {
+        made(declarations, answer).answers(name, [3, 12, 23, 36]);
+    }
+}
+
+/// AC-1. The same with a function between, a plain pair, a `let` in the function that makes
+/// the record, and the record under a constructor.
+#[test]
+fn a_record_behind_a_let_is_handed_on_from_another_function() {
+    for (name, declarations, answer) in [
+        (
+            "in a function",
+            "fn all (n : Nat) : Int = go (by (number n)) n 0",
+            "all n",
+        ),
+        (
+            "by its parameter",
+            "fn all (k : Int) (n : Nat) : Int = go (by k) n 0",
+            "all (number n) n",
+        ),
+        (
+            "a plain pair",
+            "fn gos (d : (a : Int) × Int) (n : Nat) (acc : Int) : Int =
+  match n { Zero ↦ add_int acc d.1; Suc m ↦ gos d m (add_int acc d.2) }
+fn bys (n : Int) : (a : Int) × Int = (mul_int n 3, add_int n 4)",
+            "gos (bys (number n)) n 0",
+        ),
+        (
+            "a `let` in the maker",
+            "fn made (n : Int) : Two2 = let k : Int = add_int n 1 in { low = sub_int (mul_int k 3) 3, high = add_int k 3 }",
+            "go (made (number n)) n 0",
+        ),
+        (
+            "under a constructor",
+            "fn chosen (o : Option Two2) (n : Nat) : Int = match o { None ↦ 1; Some d ↦ go d n 0 }",
+            "chosen (Some Two2 (by (number n))) n",
+        ),
+    ] {
+        made(declarations, answer).answers(name, [3, 12, 23, 36]);
+    }
+}
+
+fn made(declarations: &str, answer: &str) -> Program {
+    Program::new(&format!(
+        "{NUMBERS}{MADE}\n{declarations}\nfn answer (n : Nat) : Int = {answer}"
+    ))
+}
+
+/// AC-2. A `let` in a `let`, a record in a record, a proof in one half, and a type that is a
+/// parameter.
+#[test]
+fn a_pair_behind_a_let_has_parts_of_every_kind() {
+    made(
+        "fn deep (n : Int) (k : Int) : Two2 =
+  let s : Int = add_int (mul_int n n) k in
+  let t : Int = add_int (mul_int s s) n in { low = add_int s t, high = sub_int t s }",
+        "go (deep (number n) 2) n 0",
+    )
+    .answers("a `let` in a `let`", [13, 76]);
+    made(
+        "record Outer { inner : Two2, more : Int }
+fn outer (n : Int) : Outer = { inner = by (mul_int n 2), more = add_int n 1 }
+fn goo (d : Outer) (n : Nat) (acc : Int) : Int = match n {
+  Zero ↦ add_int acc d.inner.low; Suc m ↦ goo d m (add_int acc (add_int d.more d.inner.high)) }",
+        "goo (outer (number n)) n 0",
+    )
+    .answers("a record in a record", [6, 23, 46, 75]);
+    made(
+        "theorem same (n : Int) : Equal Int n n = Refl
+fn gop (d : (p : Two2) × Equal Int p.low p.low) (n : Nat) (acc : Int) : Int = match n {
+  Zero ↦ add_int acc d.1.low; Suc m ↦ gop d m (add_int acc d.1.high) }
+fn proved (n : Int) : (p : Two2) × Equal Int p.low p.low =
+  ({ low = mul_int n 3, high = add_int n 4 }, same (mul_int n 3))",
+        "gop (proved (number n)) n 0",
+    )
+    .answers("a proof in one half", [3, 12, 23, 36]);
+    made(
+        "fn gog (t : Type) (f : t → Int) (d : Pair t t) (n : Nat) (acc : Int) : Int = match n {
+  Zero ↦ add_int acc (f (pair_fst t t d)); Suc m ↦ gog t f d m (add_int acc (f (pair_snd t t d))) }
+fn twice (n : Int) : Pair Int Int = mk_pair Int Int (mul_int n 3) (add_int n 4)",
+        "gog Int (λx. add_int x 1) (twice (number n)) n 0",
+    )
+    .answers("a type that is a parameter", [4, 14, 26, 40]);
+}
+
+/// The half without a function stays one pair where the other half is passed as an argument
+/// of its own, and it may stand behind a `let` too (evt_2amrak7mq4a6f).
+#[test]
+fn a_half_behind_a_let_beside_a_function_is_handed_on() {
+    Program::new(&format!(
+        "const Two (a : Type) (b : Type) : Type = (x : a) × b
+fn go (d : Two (Int → Int) (Two Int Int)) (n : Nat) : Int =
+  match n {{ Zero ↦ d.1 d.2.1; Suc m ↦ add_int d.2.2 (go d m) }}{NUMBERS}
+fn answer (n : Nat) : Int =
+  go ((λx. add_int x 1), (let v : Int = mul_int (number n) 3 in (v, add_int v v))) n"
+    ))
+    .answers("a half", [4, 19, 46, 85]);
+}
+
+/// AC-1. The function comes out of a data value by a match, so it is a variable where it is
+/// called, and the type of its argument comes from its binder. So does the type of an answer
+/// that is read in halves. With one number of the run in the pair, no `let` is in front.
+#[test]
+fn a_function_out_of_a_data_value_takes_and_gives_a_record() {
+    for (name, field, first, later, before, call, answers) in [
+        (
+            "no `let`",
+            "Two2 → Int",
+            "λp. add_int p.low (mul_int 10 p.high)",
+            "λp. p.low",
+            "",
+            "f { low = k, high = 5 }",
+            [51, 2, 3],
+        ),
+        (
+            "a name before the match",
+            "Two2 → Int",
+            "λp. add_int p.low (mul_int 10 p.high)",
+            "λp. p.low",
+            "let q : Two2 = { low = k, high = 5 } in ",
+            "f q",
+            [51, 2, 3],
+        ),
+        (
+            "a `let`",
+            "Handler",
+            "λp. add_int p.low p.high",
+            "λp. p.low",
+            "",
+            "f (by k)",
+            [8, 6, 9],
+        ),
+        (
+            "after another argument",
+            "Int → Handler",
+            "λi p. add_int i (add_int p.low p.high)",
+            "λi p. mul_int i p.low",
+            "",
+            "f k (by k)",
+            [9, 12, 27],
+        ),
+        (
+            "an answer",
+            "Int → Two2",
+            "λi. { low = i, high = 7 }",
+            "λi. { low = add_int i i, high = i }",
+            "",
+            "add_int (mul_int 10 (f k).low) (f k).high",
+            [17, 42, 63],
+        ),
+    ] {
+        made(
+            &format!(
+                "def Handler = Two2 → Int
+data Fn = MkFn ({field})
+fn boxed (n : Nat) : Fn = match n {{ Zero ↦ MkFn ({first}); Suc _ ↦ MkFn ({later}) }}
+fn act (n : Nat) (k : Int) : Int = {before}match boxed n {{ MkFn f ↦ {call} }}"
+            ),
+            "act n (number n)",
+        )
+        .answers(name, answers);
+    }
+}
+
+/// The type of the function that is called is a name for a function type, also where the
+/// pair is a later argument. Or the function is one half of a pair of which the other half
+/// is a law, so that the pair stays one parameter.
+#[test]
+fn a_called_function_has_a_named_type_or_is_a_half_of_a_pair() {
+    let two = "const Two (a : Type) (b : Type) : Type = (x : a) × b
+fn by (n : Int) : Two Int Int = (mul_int n 3, add_int n 4)";
+    Program::new(&format!(
+        "{two}{NUMBERS}
+const Handler : Type = Two Int Int → Int
+fn go (n : Nat) : Handler =
+  λp. match n {{ Zero ↦ p.1; Suc m ↦ add_int p.2 (go m (p.1, add_int p.2 1)) }}
+fn answer (n : Nat) : Int = go n (by (number n))"
+    ))
+    .answers("the first argument", [3, 12, 24, 39]);
+    Program::new(&format!(
+        "{two}{NUMBERS}
+const Handler : Type = Two Int Int → Int
+const Step : Type = Int → Handler
+fn go (n : Nat) : Step =
+  λk p. match n {{ Zero ↦ add_int k p.1; Suc m ↦ add_int p.2 (go m (add_int k 1) p) }}
+fn answer (n : Nat) : Int = go n 5 (by (number n))"
+    ))
+    .answers("a later argument", [8, 18, 30, 44]);
+    Program::new(&format!(
+        "{two}{NUMBERS}
+const Pt : Type = Two Int Int
+fn total (x : Pt) : Int = add_int x.1 x.2
+fn go (n : Nat) (d : (f : Pt → Int) × ((x : Pt) → Equal Int (f x) (f x))) (k : Int) : Int = match n {{
+  Zero ↦ d.1 (by k); Suc m ↦ add_int (d.1 (k, 2)) (go m d (add_int k 1)) }}
+axiom same : (x : Pt) → Equal Int (total x) (total x)
+fn answer (n : Nat) : Int = go n (total, same) (number n)"
+    ))
+    .answers("a half of a pair", [8, 20, 35]);
+}
+
+/// A function that answers a pair is an argument, and its body has the answer's type.
+#[test]
+fn a_function_that_answers_a_pair_behind_a_let_is_an_argument() {
+    made(
+        "fn rep (f : Int → Two2) (n : Nat) (acc : Int) : Int =
+  match n { Zero ↦ (f acc).low; Suc m ↦ rep f m (add_int acc (f acc).high) }",
+        "rep (λx. by x) n (number n)",
+    )
+    .answers("a function", [3, 24, 72, 180]);
+}
+
+/// AC-4, for LANG-NATIVE-PAIR-FROM-A-MATCH-ARM: a pair that is an arm of a match, answered
+/// by a recursive function, read in halves, given to a function, put into a list, and with a
+/// division in one half behind a constructor.
+#[test]
+fn a_pair_from_the_arm_of_a_match_is_read_and_handed_on() {
+    Program::new(&format!(
+        "{NUMBERS}
+fn f (n : Nat) (x : Int) : Pair Int Int = match n {{
+  Zero ↦ mk_pair Int Int x (add_int x 1); Suc m ↦ f m (add_int x 2) }}
+fn arm (x : Int) : Pair Int Int =
+  match eq_int x 2 {{ True ↦ mk_pair Int Int x 5; False ↦ mk_pair Int Int x 9 }}
+fn half (p : Pair Int Int) : Int = sub_int (mul_int 2 (pair_snd Int Int p)) (pair_fst Int Int p)
+fn tag (n : Nat) (k : Int) : List (Pair Int Bool) = match n {{
+  Zero ↦ Cons (Pair Int Bool) (mk_pair Int Bool 9 True) (Nil (Pair Int Bool));
+  Suc m ↦ Cons (Pair Int Bool) (match eq_int (number m) 1 {{
+    True ↦ mk_pair Int Bool 5 False; False ↦ mk_pair Int Bool k (eq_int k 7) }}) (tag m k) }}
+fn total (ps : List (Pair Int Bool)) (t : Int) : Int = match ps {{
+  Nil ↦ t;
+  Cons p r ↦ total r (match pair_snd Int Bool p {{
+    True ↦ add_int t (pair_fst Int Bool p); False ↦ sub_int t (pair_fst Int Bool p) }}) }}
+fn parts (n : Nat) (k : Int) : List (Pair Int Int) = match n {{
+  Zero ↦ Nil (Pair Int Int);
+  Suc m ↦ Cons (Pair Int Int) (mk_pair Int Int k (div_int 6 (number m))) (parts m k) }}
+fn firsts (ps : List (Pair Int Int)) (t : Int) : Int =
+  match ps {{ Nil ↦ t; Cons p r ↦ firsts r (add_int t (pair_fst Int Int p)) }}
+fn answer (n : Nat) : Int =
+  weigh (Cons Int (pair_snd Int Int (f n 0)) (Cons Int (half (f n 1))
+    (Cons Int (half (arm (number n))) (Cons Int (total (tag n 7) 0)
+    (Cons Int (firsts (parts n 7) 0) (Nil Int)))))) 1"
+    ))
+    // 1 + 3·2 + 17·3 + 9·4; 3 + 5·2 + 8·3 + 4·4 + 7·5; 5 + 7·2 + 15·3 + 11·4 + 14·5.
+    .answers("arms", [94, 88, 178]);
+    Program::new(&format!(
+        "{NUMBERS}
+const P : Type = Pair Int (Pair Int (List Int))
+fn grow (n : Nat) (x : Int) : List Int = match n {{ Zero ↦ Nil Int; Suc m ↦ Cons Int x (grow m x) }}
+fn make (n : Nat) (x : Int) : Pair Int (List Int) =
+  match n {{ Zero ↦ mk_pair Int (List Int) x (Nil Int); Suc m ↦ make2 m x n }}
+fn make2 (m : Nat) (x : Int) (n : Nat) : Pair Int (List Int) = mk_pair Int (List Int) x (grow n x)
+fn pairs (n : Nat) (x : Int) : List P = match n {{
+  Zero ↦ Nil P;
+  Suc m ↦ Cons P (mk_pair Int (Pair Int (List Int)) x (mk_pair Int (List Int) x (grow n x))) (pairs m x) }}
+fn head (ps : List P) : Int = match ps {{
+  Nil ↦ 3; Cons p _ ↦ weigh (pair_snd Int (List Int) (pair_snd Int (Pair Int (List Int)) p)) 1 }}
+fn answer (n : Nat) : Int =
+  add_int (weigh (pair_snd Int (List Int) (make n 7)) 1) (mul_int 2 (head (pairs n 5)))"
+    ))
+    // 0 + 3·2; 7 + 5·2; 7·3 + 5·3·2.
+    .answers("a half of a half", [6, 17, 51]);
 }

@@ -3916,12 +3916,17 @@ fn decode_supported_body_term_after_tag(
         }
         BodyChildren::Let(value_type) => BodySecondChild::Let {
             inner_context: extend_body_type_context(&value_type, type_context),
+            expected: expected_type_in_a_let(owner, expected_type)?,
             value_type,
         },
     };
     let (child_context, child_expected) = match &second {
         BodySecondChild::Argument(expected) => (type_context, expected.as_deref()),
-        BodySecondChild::Let { inner_context, .. } => (inner_context.as_slice(), expected_type),
+        BodySecondChild::Let {
+            inner_context,
+            expected,
+            ..
+        } => (inner_context.as_slice(), expected.as_deref()),
     };
     let child = decode_supported_body_term(
         cursor,
@@ -3969,7 +3974,21 @@ enum BodySecondChild {
     Let {
         value_type: Vec<u8>,
         inner_context: Vec<Vec<u8>>,
+        expected: Option<Vec<u8>>,
     },
+}
+
+/// An expected type stands in the scope of its term, and the body of a `let` stands one
+/// binder deeper than the `let`.
+#[inline(never)]
+fn expected_type_in_a_let(
+    owner: &StableSymbol,
+    expected_type: Option<&[u8]>,
+) -> Result<Option<Vec<u8>>, CheckedCoreBodyViewError> {
+    expected_type
+        .map(|ty| rewrite_canonical_term(ty, CanonicalTypeEdit::Lift(1)))
+        .transpose()
+        .map_err(|reason| malformed_body(owner, reason))
 }
 
 #[inline(never)]
@@ -4200,14 +4219,15 @@ fn prepare_body_argument(
             CheckedCoreBodyTerm::CarriedTypeArgument { term },
         ));
     }
-    let mut peek = *cursor;
-    let expected = if peek.read_tag_ref().map_err(|e| malformed_body(owner, e))? == "pair" {
-        pair_argument_expected_type(semantic, &cursor.bytes[function_start..cursor.pos])
-            .map_err(|e| malformed_body(owner, e))?
-    } else {
-        None
+    let function = &cursor.bytes[function_start..cursor.pos];
+    let expected = match builds_a_pair(*cursor) {
+        Ok(true) => pair_argument_expected_type(semantic, type_context, function),
+        Ok(false) => Ok(None),
+        Err(reason) => Err(reason),
     };
-    Ok(BodyArgument::Decode(expected))
+    expected
+        .map(BodyArgument::Decode)
+        .map_err(|reason| malformed_body(owner, reason))
 }
 
 #[inline(never)]
@@ -4759,7 +4779,7 @@ fn decode_structural_sigma_projection(
     skip_term(&mut end).map_err(|reason| malformed_body(owner, reason))?;
     // The type comes first: a base that has none is not decoded here as well as by the
     // ordinary route, which would double the work of each projection around it.
-    if projection_base_type(semantic, type_context, &cursor.bytes[start..end.pos])
+    if checked_type(semantic, type_context, &cursor.bytes[start..end.pos])
         .and_then(|ty| ty.map_or(Ok(None), |ty| structural_sigma_type(semantic, &ty)))
         .map_err(|reason| malformed_body(owner, reason))?
         .is_none()
@@ -4788,21 +4808,46 @@ fn decode_structural_sigma_projection(
     }))
 }
 
-/// The checked type of the base of a projection as far as its head goes: a type from the
-/// context keeps the indices that it has there.
-fn projection_base_type(
+/// The checked type of a term as far as its head goes: a variable, a constant, a
+/// constructor, a match with one answer type or a projection, each with its arguments.
+fn checked_type(
     semantic: &CheckedCoreSemanticInputs,
     type_context: &[Vec<u8>],
-    base: &[u8],
+    term: &[u8],
 ) -> Result<Option<Vec<u8>>, String> {
-    let mut cursor = CanonicalCursor::new(base);
+    let mut cursor = CanonicalCursor::new(term);
     let tag = cursor.read_tag_ref()?;
     match tag {
-        "var" => {
-            let index = usize::try_from(cursor.read_u64()?).ok();
-            Ok(index.and_then(|index| type_context.get(index).cloned()))
+        "app" => {
+            let mut arity = 1;
+            let mut head = cursor.pos;
+            while cursor.read_tag_ref()? == "app" {
+                arity += 1;
+                head = cursor.pos;
+            }
+            cursor.pos = head;
+            skip_term(&mut cursor)?;
+            let Some(ty) = checked_type(semantic, type_context, &term[head..cursor.pos])? else {
+                return Ok(None);
+            };
+            let mut arguments = Vec::with_capacity(arity);
+            for _ in 0..arity {
+                let start = cursor.pos;
+                skip_term(&mut cursor)?;
+                arguments.push(&term[start..cursor.pos]);
+            }
+            canonical_applied_type(semantic, &ty, &BTreeMap::new(), &arguments)
         }
-        "const" | "app" => applied_type(semantic, base),
+        "var" => {
+            let index = cursor.read_u64()?;
+            let ty = usize::try_from(index)
+                .ok()
+                .and_then(|index| type_context.get(index));
+            // A binder's type names the binders outside of it.
+            ty.map(|ty| rewrite_canonical_term(ty, CanonicalTypeEdit::Lift(index + 1)))
+                .transpose()
+        }
+        "const" | "constructor_ref" => applied_type(semantic, term),
         "elim" => {
             let family = decode_stable_symbol(&mut cursor)?;
             let Some(data) = semantic.data_metadata.get(&family) else {
@@ -4814,7 +4859,7 @@ fn projection_base_type(
             constant_motive_answer(&motive, data.index_count + 1)
         }
         "proj1" | "proj2" => {
-            let ty = projection_base_type(semantic, type_context, &base[cursor.pos..])?;
+            let ty = checked_type(semantic, type_context, &term[cursor.pos..])?;
             let sigma = ty.map_or(Ok(None), |ty| structural_sigma_type(semantic, &ty))?;
             let Some(sigma) = sigma else {
                 return Ok(None);
@@ -5245,19 +5290,19 @@ fn decode_supported_dictionary_construction(
     ))
 }
 
-/// The answer type of the function type that `ty` is, or that a name with its
-/// arguments stands for, as in `def Handler = Int → Hidden`. `None` if `ty` needs
-/// another step than putting in such a name.
-fn function_answer_type(
+/// The function type that `ty` is, or that a name with its arguments stands for, as in
+/// `def Handler = Int → Hidden`. `None` if `ty` needs another step than putting in such a
+/// name.
+fn function_type<'a>(
     semantic: &CheckedCoreSemanticInputs,
-    ty: &[u8],
-) -> Result<Option<Vec<u8>>, String> {
+    ty: &'a [u8],
+) -> Result<Option<std::borrow::Cow<'a, [u8]>>, String> {
     // No checked type has a cycle of names; a limit ends one all the same.
     const NAMES: usize = 1 << 10;
     let mut current = std::borrow::Cow::Borrowed(ty);
     for _ in 0..NAMES {
-        if let Some(answer) = canonical_pi_codomain(&current)? {
-            return Ok(Some(answer));
+        if CanonicalCursor::new(&current).read_tag_ref()? == "pi" {
+            return Ok(Some(current));
         }
         let Some(unfolded) = unfold_type_name(semantic, &current)? else {
             return Ok(None);
@@ -5265,6 +5310,24 @@ fn function_answer_type(
         current = std::borrow::Cow::Owned(unfolded);
     }
     Ok(None)
+}
+
+/// The type of the parameter of a [`function_type`].
+fn function_parameter_type(
+    semantic: &CheckedCoreSemanticInputs,
+    ty: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
+    let function = function_type(semantic, ty)?;
+    function.map_or(Ok(None), |function| canonical_pi_domain(&function))
+}
+
+/// The type of the answer of a [`function_type`].
+fn function_answer_type(
+    semantic: &CheckedCoreSemanticInputs,
+    ty: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
+    let function = function_type(semantic, ty)?;
+    function.map_or(Ok(None), |function| canonical_pi_codomain(&function))
 }
 
 /// A transparent constant at the head of a type, unfolded once, with its arguments
@@ -6306,16 +6369,30 @@ fn delivered_constructor_signature(
     Ok(signature.map(|ty| (levels, ty)))
 }
 
+/// Whether the term at the cursor is a pair, or gives one behind `let`s and binders.
+fn builds_a_pair(mut cursor: CanonicalCursor<'_>) -> Result<bool, String> {
+    loop {
+        match cursor.read_tag_ref()? {
+            "pair" => return Ok(true),
+            "let" => {
+                skip_term(&mut cursor)?; // the type of the value
+                skip_term(&mut cursor)?; // the value
+            }
+            "lam" => skip_term(&mut cursor)?, // the type of the binder
+            _ => return Ok(false),
+        }
+    }
+}
+
 /// In `app(f, pair)`, consume every preceding argument of `f`, including
 /// type arguments, before taking the domain of its next checked Pi.
 fn pair_argument_expected_type(
     semantic: &CheckedCoreSemanticInputs,
+    type_context: &[Vec<u8>],
     function: &[u8],
 ) -> Result<Option<Vec<u8>>, String> {
-    let Some(ty) = applied_type(semantic, function)? else {
-        return Ok(None);
-    };
-    canonical_pi_domain(&ty)
+    let ty = checked_type(semantic, type_context, function)?;
+    ty.map_or(Ok(None), |ty| function_parameter_type(semantic, &ty))
 }
 
 fn canonical_pi_domain(ty: &[u8]) -> Result<Option<Vec<u8>>, String> {
@@ -6405,7 +6482,7 @@ fn applied_type(
         return Ok(None);
     };
     let levels = spine.level_arguments(level_params)?;
-    canonical_applied_type(&ty, &levels, &spine.arguments)
+    canonical_applied_type(semantic, &ty, &levels, &spine.arguments)
 }
 
 fn capture_level_arguments<'a>(cursor: &mut CanonicalCursor<'a>) -> Result<Vec<&'a [u8]>, String> {
@@ -6418,19 +6495,20 @@ fn capture_level_arguments<'a>(cursor: &mut CanonicalCursor<'a>) -> Result<Vec<&
     Ok(levels)
 }
 
+/// `ty` without a parameter for each argument, or `None` if it has too few. A name for a
+/// function type is put in where a parameter is needed.
 fn canonical_applied_type(
+    semantic: &CheckedCoreSemanticInputs,
     ty: &[u8],
     levels: &BTreeMap<u64, &[u8]>,
     preceding_args: &[&[u8]],
 ) -> Result<Option<Vec<u8>>, String> {
     let mut ty = rewrite_canonical_term(ty, CanonicalTypeEdit::Levels(levels))?;
-    for arg in preceding_args {
-        let mut cursor = CanonicalCursor::new(&ty);
-        if cursor.read_tag_ref()? != "pi" {
+    for argument in preceding_args {
+        let Some(answer) = function_answer_type(semantic, &ty)? else {
             return Ok(None);
-        }
-        skip_term(&mut cursor)?;
-        ty = rewrite_canonical_term(&ty[cursor.pos..], CanonicalTypeEdit::Substitute(arg))?;
+        };
+        ty = rewrite_canonical_term(&answer, CanonicalTypeEdit::Substitute(argument))?;
     }
     Ok(Some(ty))
 }
@@ -7870,7 +7948,8 @@ mod tests {
         levels: &BTreeMap<u64, &[u8]>,
         preceding: &[&[u8]],
     ) -> Result<Option<Vec<u8>>, String> {
-        let ty = canonical_applied_type(ty, levels, preceding)?;
+        let semantic = CheckedCoreSemanticInputs::default();
+        let ty = canonical_applied_type(&semantic, ty, levels, preceding)?;
         ty.map_or(Ok(None), |ty| canonical_pi_domain(&ty))
     }
 
@@ -8613,6 +8692,78 @@ fn target (n : Int) : Int = n
             .record_sigma_metadata
             .insert(names[0].clone(), metadata);
         assert_eq!(found(&semantic, &call(constant(1), &[x, y])), None);
+    }
+
+    /// LANG-NATIVE-PAIR-BEHIND-A-LET. Source: `spec/10-kernel/11-syntax.md` sections 2 and 5
+    /// (de Bruijn indices, and substitution without capture). Promise class: durable
+    /// invariant. MEASURED: the type of the next parameter of a variable that is called, and
+    /// of a projection. CLAIMED: the type of a binder is lifted to the place of the call, so
+    /// that `a` keeps its meaning there. GAP: one free variable.
+    #[test]
+    fn the_type_of_a_variable_that_is_called_stands_at_the_call() {
+        let names = ["two", "int", "handler", "step"].map(decl_symbol);
+        let ids: Vec<_> = (1..).map(GlobalId).zip(names.iter().cloned()).collect();
+        let table = table_many(&ids);
+        let constant = |id| Term::Const {
+            id: GlobalId(id),
+            level_args: Vec::new(),
+        };
+        let bytes = |t: &Term| canonical_term_bytes(t, &table).unwrap();
+        let ty = || Term::Type(Level::zero());
+        let int = || constant(2);
+        let two = |a| Term::app(Term::app(constant(1), a), int());
+        let handler = |a| Term::app(constant(3), a);
+        let step = |a| Term::app(constant(4), a);
+        // handler = λa. two a int → int, and step = λa. int → handler a.
+        let mut semantic = CheckedCoreSemanticInputs::default();
+        for (id, body) in [
+            (3, Term::pi(two(Term::var(0)), int())),
+            (4, Term::pi(int(), handler(Term::var(1)))),
+        ] {
+            let decl = Decl::Transparent {
+                id: GlobalId(id),
+                level_params: Vec::new(),
+                ty: Term::pi(ty(), ty()),
+                body: Term::lam(ty(), body),
+            };
+            let bytes = canonical_decl_bytes(&decl, &table).unwrap();
+            let name = names[id as usize - 1].clone();
+            semantic.declarations.insert(name, bytes);
+        }
+        // a : Type, f, and one binder more: at the call `a` is 2 and `f` is 1.
+        for (binder, function) in [
+            (Term::pi(two(Term::var(0)), int()), Term::var(1)),
+            (
+                Term::pi(int(), Term::pi(two(Term::var(1)), int())),
+                Term::app(Term::var(1), Term::var(0)),
+            ),
+            (handler(Term::var(0)), Term::var(1)),
+            (
+                Term::pi(int(), handler(Term::var(1))),
+                Term::app(Term::var(1), Term::var(0)),
+            ),
+            (step(Term::var(0)), Term::app(Term::var(1), Term::var(0))),
+            (
+                Term::sigma(int(), handler(Term::var(1))),
+                Term::proj2(Term::var(1)),
+            ),
+        ] {
+            let context = [bytes(&int()), bytes(&binder), bytes(&ty())];
+            assert_eq!(
+                pair_argument_expected_type(&semantic, &context, &bytes(&function)).unwrap(),
+                Some(bytes(&two(Term::var(2)))),
+                "{function:?}"
+            );
+        }
+        // Too many arguments, and a variable that nothing binds, have no such type.
+        for function in [Term::app(Term::var(0), Term::var(0)), Term::var(3)] {
+            let context = [bytes(&int()), bytes(&int()), bytes(&ty())];
+            assert_eq!(
+                pair_argument_expected_type(&semantic, &context, &bytes(&function)).unwrap(),
+                None,
+                "{function:?}"
+            );
+        }
     }
 
     /// Promise class: durable invariant. A type of which a variable is the head, such as
