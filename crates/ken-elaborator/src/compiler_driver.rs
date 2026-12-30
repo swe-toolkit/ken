@@ -3750,7 +3750,7 @@ fn normalize_native_closure(
                 Ok(defined) => defined,
                 Err(error) => {
                     debug_assert!(
-                        matches!(error, crate::omega_erasure::NoDefinitions::RecursiveResult),
+                        !matches!(error, crate::omega_erasure::NoDefinitions::Refused(_)),
                         "a function of {symbol} is no definition: {error:?}"
                     );
                     work.set_defines(false);

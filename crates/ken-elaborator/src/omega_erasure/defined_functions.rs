@@ -163,6 +163,21 @@ impl StrictHead<'_> {
         (kept, head)
     }
 
+    /// The function `f`, called with `given` arguments. If it becomes a definition and
+    /// waits for more, it is written as a `λ`: its arguments are then bound in front of
+    /// what is left, in order, like those of a function that is written out. Otherwise the
+    /// call would pass for a function, and stand at each use with the arguments in it.
+    pub(super) fn with_parameters(&self, ctx: &Scope, f: Term, given: usize) -> Term {
+        let Term::Var(i) = f else {
+            return f;
+        };
+        let is_defined = self.work.defined.borrow().contains(&(ctx.len() - 1 - i));
+        match ctx.lookup(i) {
+            Some(ty) if is_defined && leading_arrows(ty) > given => called_inside(domains(ty), f),
+            _ => f,
+        }
+    }
+
     /// `v` with the `functions` that it reads bound inside it, each with its level, the
     /// outermost first: a choice cannot keep a function. They go under the `λ` that `v`
     /// is, or into its fields.
@@ -186,12 +201,7 @@ impl StrictHead<'_> {
                     .iter()
                     .find(|(level, _)| *level == at)
                     .expect("the variable is one of the functions");
-                let mut domains = Vec::new();
-                let mut ty = &function.ty;
-                while let Term::Pi(domain, codomain) = ty {
-                    domains.push((**domain).clone());
-                    ty = codomain;
-                }
+                let domains = domains(&function.ty);
                 let count = domains.len();
                 let call = (0..count)
                     .rev()
@@ -213,6 +223,25 @@ impl StrictHead<'_> {
             }),
         }
     }
+}
+
+/// The types of the arguments that a function of type `ty` takes, each in the scope of
+/// those before it.
+fn domains(mut ty: &Term) -> Vec<Term> {
+    let mut domains = Vec::new();
+    while let Term::Pi(domain, codomain) = ty {
+        domains.push((**domain).clone());
+        ty = codomain;
+    }
+    domains
+}
+
+/// The function `f` as a `λ` for each of `domains` around its call.
+fn called_inside(domains: Vec<Term>, f: Term) -> Term {
+    let count = domains.len();
+    let whole = weaken(&f, count as i64);
+    let whole = (0..count).rev().map(Term::var).fold(whole, Term::app);
+    under_lambdas(domains, whole)
 }
 
 /// `t` with `u` for its variable `i`, which stays in the scope.
@@ -244,8 +273,9 @@ struct Definitions {
     made: Vec<Definition>,
     /// The recursive results in scope, by level.
     results: BTreeSet<usize>,
-    /// How many arms are around here whose recursive results are not known.
-    unknown_arms: usize,
+    /// The first level inside the outermost arm around here whose recursive results are not
+    /// known: each variable from there on may be one.
+    unknown_from: Option<usize>,
 }
 
 /// Why a body cannot have its functions as definitions.
@@ -253,10 +283,15 @@ struct Definitions {
 pub(crate) enum NoDefinitions {
     /// The kernel refused one.
     Refused(KernelError),
-    /// One reads a recursive result. Native code computes that where it is read. As an
-    /// argument it is read at every call, also where the function would not read it, and
-    /// two calls would double the work with each level.
+    /// One reads a recursive result, or a call gives it one. Native code computes that
+    /// where it is read. As an argument it is read at every call, also where the function
+    /// would not read it, and two calls would double the work with each level.
     RecursiveResult,
+    /// A call has too few arguments, and one that computes. Under the `λ` for the others it
+    /// would be computed at each call. [`StrictHead::with_parameters`] leaves no such call
+    /// where it is asked, but a function that is reduced without its shared bindings can
+    /// hold one.
+    ArgumentWaits,
 }
 
 impl From<KernelError> for NoDefinitions {
@@ -318,7 +353,7 @@ impl Definitions {
                 Term::lam((**domain).clone(), self.under(env, scope, domain, body)?)
             }
             Term::App(..) => self.application(env, scope, t)?,
-            Term::Const { .. } => self.with_all_arguments(t.clone()),
+            Term::Const { .. } => self.with_all_arguments(t.clone())?,
             Term::Pair(a, b) => Term::pair(self.walk(env, scope, a)?, self.walk(env, scope, b)?),
             Term::Proj1(x) => Term::proj1(self.walk(env, scope, x)?),
             Term::Proj2(x) => Term::proj2(self.walk(env, scope, x)?),
@@ -416,13 +451,16 @@ impl Definitions {
                 .as_ref()
                 .is_some_and(|binders| leading_lambdas(method) >= binders[i]);
             let levels: Vec<_> = results.keys().map(|binder| scope.len() + binder).collect();
-            self.unknown_arms += usize::from(!known);
+            let unknown_from = self.unknown_from;
+            if !known {
+                self.unknown_from.get_or_insert(scope.len());
+            }
             self.results.extend(&levels);
             let method = self.walk(env, scope, method)?;
             for level in &levels {
                 self.results.remove(level);
             }
-            self.unknown_arms -= usize::from(!known);
+            self.unknown_from = unknown_from;
             walked.push(method);
         }
         Ok(walked)
@@ -443,27 +481,41 @@ impl Definitions {
         for a in &args {
             call = Term::app(call, self.walk(env, scope, a)?);
         }
-        Ok(self.with_all_arguments(call))
+        let (head, args) = peel_app(&call);
+        let is_made = matches!(head, Term::Const { id, .. } if self.parameters.contains_key(&id));
+        if is_made && args.iter().any(|a| self.reads_result(scope.len(), a)) {
+            return Err(NoDefinitions::RecursiveResult);
+        }
+        self.with_all_arguments(call)
+    }
+
+    /// Whether `t`, under `depth` binders, reads a recursive result or may read one.
+    fn reads_result(&self, depth: usize, t: &Term) -> bool {
+        captures(t).into_iter().any(|i| {
+            let level = depth - 1 - i;
+            self.results.contains(&level) || self.unknown_from.is_some_and(|from| level >= from)
+        })
     }
 
     /// A call of a definition with too few arguments, as a `λ`: native code takes a
     /// function only like that.
-    fn with_all_arguments(&self, call: Term) -> Term {
+    fn with_all_arguments(&self, call: Term) -> Defining<Term> {
         let (head, args) = peel_app(&call);
         let Term::Const { id, .. } = head else {
-            return call;
+            return Ok(call);
         };
         let Some(missing) = self
             .parameters
             .get(&id)
             .and_then(|types| types.get(args.len()..))
         else {
-            return call;
+            return Ok(call);
         };
-        let count = missing.len();
-        let whole = weaken(&call, count as i64);
-        let whole = (0..count).rev().map(Term::var).fold(whole, Term::app);
-        under_lambdas(missing.to_vec(), whole)
+        let is_plain = |a: &Term| matches!(a, Term::Var(_) | Term::IntLit(_) | Term::Const { .. });
+        if !missing.is_empty() && !args.iter().all(is_plain) {
+            return Err(NoDefinitions::ArgumentWaits);
+        }
+        Ok(called_inside(missing.to_vec(), call))
     }
 
     /// Defines the function `val : ty` of `scope` and answers what stands for it there.
@@ -475,8 +527,7 @@ impl Definitions {
         val: &Term,
     ) -> Defining<Term> {
         let read = captures(val);
-        let is_result = |i: &usize| self.results.contains(&(scope.len() - 1 - i));
-        if self.unknown_arms > 0 || read.iter().any(is_result) {
+        if self.reads_result(scope.len(), val) {
             return Err(NoDefinitions::RecursiveResult);
         }
         let mut types: Vec<_> = read
@@ -495,11 +546,7 @@ impl Definitions {
             ty: whole,
             body,
         });
-        let mut rest = ty;
-        while let Term::Pi(domain, codomain) = rest {
-            types.push((**domain).clone());
-            rest = codomain;
-        }
+        types.extend(domains(ty));
         self.parameters.insert(id, types);
         Ok(read
             .into_iter()

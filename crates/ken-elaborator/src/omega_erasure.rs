@@ -1802,6 +1802,7 @@ impl StrictHead<'_> {
                     let (f, args) = peel_app(&cur);
                     let f = self.reduce(ctx, &mut kept, &f);
                     let by = (ctx.len() - depth) as i64;
+                    let f = self.with_parameters(ctx, f, args.len());
                     let mut args = args.iter().map(|a| weaken(a, by));
                     let apply =
                         |f: Term, args: &mut dyn Iterator<Item = Term>| args.fold(f, Term::app);
@@ -3683,18 +3684,20 @@ fn normalize_components(
             return normal;
         }
     }
-    let kept = match application_head(&h) {
-        Term::Const { id, .. } => work.kept.functions.get(id),
-        _ => None,
+    let (kept, is_bound) = match application_head(&h) {
+        Term::Const { id, .. } => (work.kept.functions.get(id), false),
+        Term::Var(i) => (None, work.defined.borrow().contains(&(ctx.len() - 1 - i))),
+        _ => (None, false),
     };
-    // A call that stays keeps its function whole: part of a call is not written out.
-    if let Some(function) = kept {
+    // A call that stays keeps its function whole: part of a call is not written out, and
+    // part of a call of a bound function would get the other arguments again.
+    if kept.is_some() || is_bound {
         let (head, args) = peel_app(&h);
         let args: Vec<_> = args
             .iter()
             .map(|a| normalize_in(env, checked, ctx, a, folds, work, memo))
             .collect();
-        if !memo.in_type {
+        if let Some(function) = kept.filter(|_| !memo.in_type) {
             memo.call_stays(function, &args, ctx.len());
         }
         return args.into_iter().fold(head, Term::app);
@@ -5169,6 +5172,72 @@ mod tests {
                 if peel_app(val).1.first() == Some(&Term::IntLit(7.into())));
             assert_eq!(binds_the_argument, bound_first, "{inner:?}");
         }
+    }
+
+    /// Durable invariant (`42 §2`; Architect evt_1bpn4ygysg727). A function of three numbers
+    /// that is used more than once is bound, and becomes a definition. It gets two of its
+    /// arguments, which both divide. MEASURED: the order of the divisions in the normalized
+    /// body, and that the function is still bound there. CLAIMED: the arguments are bound in
+    /// front of what is left of the function, the first one first. THE GAP: as in the row
+    /// above, this reads the normalized term, since native code reports every division by
+    /// zero alike.
+    #[test]
+    fn the_given_arguments_of_a_bound_function_keep_their_order() {
+        let mut elaborated = ElabEnv::new().expect("checked prelude");
+        let part = |a: &str, b: &str| format!("(add_int (mul_int {a} {b}) (add_int {a} {b}))");
+        let large = [
+            part("y", "w"),
+            part("w", "z"),
+            part("z", "y"),
+            part("y", "y"),
+        ];
+        let large = large.iter().fold("n".to_string(), |sum, part| {
+            format!("(add_int {sum} (add_int {part} {part}))")
+        });
+        elaborated
+            .elaborate_file(&format!(
+                "fn probe (d : Int) (e : Int) (n : Int) : Int =
+                 let g : Int → Int → Int → Int = λy. λw. λz. {large} in
+                 let h : Int → Int = g (div_int (6 : Int) d) (div_int (7 : Int) e) in
+                 add_int (g n n n) (add_int (h (1 : Int)) (h (2 : Int)))"
+            ))
+            .expect("checked declarations");
+        let env = &elaborated.env;
+        let probe = elaborated.globals["probe"];
+        let (_, body) = env.transparent_body(probe).expect("probe has a body");
+        let folds = BTreeSet::new();
+        let families = ChoiceFamilies::of(&elaborated.prelude_env);
+        let tree = elaborated.prelude_env.itree_id;
+        let numbers = &elaborated.numeric_env;
+        let (kept, normal_env) = kept_functions(
+            env,
+            Vec::new(),
+            &BTreeSet::from([probe]),
+            probe,
+            &[numbers.int_id],
+            &[numbers.float_id],
+            &folds,
+            tree,
+            families,
+        )
+        .expect("the functions that are compiled once");
+        let bodies = [(probe, &body)];
+        let families = ChoiceFamilies::of(&elaborated.prelude_env);
+        let mut work = KeptWork::of(env, &normal_env, &bodies, &folds, tree, kept, families);
+        work.enter_definition(probe);
+        let normalized = normalize_runtime_body(
+            &normal_env,
+            env,
+            &mut Context::new(),
+            &body,
+            &folds,
+            &work,
+            &mut ClassifyMemo::new(),
+        );
+        assert!(binds_functions(&normalized), "{normalized:?}");
+        let found = dividends_in_order(&normalized, elaborated.globals["div_int"]);
+        let expected = [6, 7].map(|n| Term::IntLit(n.into())).to_vec();
+        assert_eq!(found, [expected], "{normalized:?}");
     }
 
     /// The `let`s of `t` outside types, motives and proofs.
