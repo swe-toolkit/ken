@@ -6173,13 +6173,17 @@ impl<'a> Lowering<'a> {
                             // reads the field through the same one binder authority
                             // the run is assembled from, so there is no second
                             // reading of `args` here to drift from it.
+                            // ⭐ `AC-C4` clause 1 — the SPECIALIZED caller
+                            // wraps explicitly, so the phase is stated at the
+                            // call site rather than inferred by the callee.
+                            let child = LoweringOperand::Specialized(operand.clone().specialized_at(
+                                "a computational recursor's selected recursive argument",
+                            )?);
+                            let child = self.child_of_ih_slot(
+                                builder, child, eliminator.cases, case_index, slot_index, eliminator.static_origin,
+                            )?;
                             let induction_hypothesis = self.make_computational_recursor(
-                                // ⭐ `AC-C4` clause 1 — the SPECIALIZED caller
-                                // wraps explicitly, so the phase is stated at the
-                                // call site rather than inferred by the callee.
-                                LoweringOperand::Specialized(operand.clone().specialized_at(
-                                    "a computational recursor's selected recursive argument",
-                                )?),
+                                child,
                                 eliminator.cases.to_vec(),
                                 eliminator.default.clone(),
                                 eliminator.env.to_vec(),
@@ -9792,8 +9796,21 @@ impl<'a> Lowering<'a> {
                 });
                 for (slot_index, position) in (0..case.ih_binder_count()).rev().zip(case.ih_positions().rev()) {
                     let slot_template_id = ih_slots[slot_index];
+                    // No Ken program passes here with a slot whose result returns to an
+                    // enclosing match (a lifted slot), so with a pair around a child.
+                    // Such a match reads a field of the case around it. It meets the
+                    // constructor itself, as here, only if that case was put off too,
+                    // and so on out to the match the slot returns to. That match has then
+                    // entered no case, and `lifted_host_of` refuses the slot below.
+                    // Tried: a list whose rest, and a container whose flag, is chosen at
+                    // run time and matched at once. The build is refused before it
+                    // comes here, with a pair around the child and without one.
+                    let child = self.child_of_ih_slot(
+                        builder, constructor_args[position].clone(), frame.cases, alternative, slot_index,
+                        frame.static_origin,
+                    )?;
                     let induction_hypothesis = self.make_computational_recursor(
-                        constructor_args[position].clone(),
+                        child,
                         frame.cases.to_vec(),
                         frame.default.clone(),
                         outer_tail.clone(),
@@ -18467,8 +18484,12 @@ impl<'a> Lowering<'a> {
                         }
                         None => {}
                     }
+                    let child = self.child_of_ih_slot(
+                        builder, children[position].clone(), eliminator.cases, index, slot_index,
+                        eliminator.static_origin,
+                    )?;
                     let induction_hypothesis = self.make_computational_recursor(
-                        children[position].clone(),
+                        child,
                         eliminator.cases.to_vec(),
                         eliminator.default.clone(),
                         eliminator.env.to_vec(),

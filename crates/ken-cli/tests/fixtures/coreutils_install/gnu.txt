@@ -1986,6 +1986,163 @@ given file n {a*70000}c 755 1.000000000 2.000000000
 > removed 'n'
 > 'k' -> 'n'
 made file n {a*70000}b 755 now now
+$ -Cv su n
+given file n su 755 60.000000000 60.000000000
+> removed 'n'
+> 'su' -> 'n'
+made file n su 755 now now
+$ -Cv st n
+given file st aaa 1644 60.000000000 60.000000000
+given file n aaa 755 60.000000000 60.000000000
+> removed 'n'
+> 'st' -> 'n'
+made file n aaa 755 now now
+$ -Cv sg n
+given file sg aaa 2644 60.000000000 60.000000000
+given file n aaa 755 60.000000000 60.000000000
+> removed 'n'
+> 'sg' -> 'n'
+made file n aaa 755 now now
+$ -Cv a n
+given file n aaa 755 60.000000000 60.000000000
+$ -Cv su su e
+> 'su' -> 'e/su'
+! install: will not overwrite just-created 'e/su' with 'su'
+made file e/su su 755 now now
+exit 1
+$ -Cv a a e
+> 'a' -> 'e/a'
+made file e/a aaa 755 now now
+$ -C -m 751 su n
+given file n su 751 60.000000000 60.000000000
+made file n su 751 now now
+== a folder through a link
+$ -v new_d/cur cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'new_d/cur' -> 'cur/cur'
+made file cur text 755 now now
+$ -bv new_d/cur cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'new_d/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made file cur text 755 now now
+made link cur~ . now 60.000000000
+$ -v --backup=numbered new_d/cur cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'new_d/cur' -> 'cur/cur' (backup: 'cur/cur.~1~')
+made file cur text 755 now now
+made link cur.~1~ . now 60.000000000
+$ -v new_d/cur cur/
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'new_d/cur' -> 'cur/cur'
+made file cur text 755 now now
+$ -bv new_d/cur cur/.
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'new_d/cur' -> 'cur/./cur' (backup: 'cur/./cur~')
+made file cur text 755 now now
+made link cur~ . now 60.000000000
+$ -v new_d/cur a cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'new_d/cur' -> 'cur/cur'
+! install: 'a' and 'cur/a' are the same file
+made file cur text 755 now now
+exit 1
+$ -v new_d/cur e/x cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'new_d/cur' -> 'cur/cur'
+> 'e/x' -> 'cur/x'
+made file cur text 755 now now
+made file x ex 755 now now
+$ -v new_d/cur e/x -t cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur d 60.000000000
+given link d/cur ../e/s 60.000000000
+> removed 'cur/cur'
+> 'new_d/cur' -> 'cur/cur'
+> removed 'cur/x'
+> 'e/x' -> 'cur/x'
+made file d/cur text 755 now now
+made file d/x ex 755 now now
+$ -v -t cur new_d/cur new_d/cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'new_d/cur' -> 'cur/cur'
+! install: will not overwrite just-created 'cur/cur' with 'new_d/cur'
+made file cur text 755 now now
+exit 1
+$ -v new_d/cur d/cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link d/cur ../d 60.000000000
+> removed 'd/cur/cur'
+> 'new_d/cur' -> 'd/cur/cur'
+made file d/cur text 755 now now
+$ -v new_d/loop cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/loop text 644 60.000000000 60.000000000
+given link cur loop 60.000000000
+given link loop . 60.000000000
+> removed 'cur/loop'
+> 'new_d/loop' -> 'cur/loop'
+made file loop text 755 now now
+$ -Dv new_d/cur cur/cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur/cur'
+> 'new_d/cur' -> 'cur/cur/cur'
+made file cur text 755 now now
+$ -Tv new_d/cur cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur'
+> 'new_d/cur' -> 'cur'
+made file cur text 755 now now
+$ -Tv new_d/cur cur/cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'new_d/cur' -> 'cur/cur'
+! install: cannot create regular file 'cur/cur': No such file or directory
+gone cur
+exit 1
+$ -Tbv new_d/cur cur/cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'new_d/cur' -> 'cur/cur' (backup: 'cur/cur~')
+! install: cannot create regular file 'cur/cur': No such file or directory
+! install: cannot un-backup 'cur/cur': No such file or directory
+gone cur
+made link cur~ . now 60.000000000
+exit 1
+$ -Cv new_d/cur cur
+given dir new_d 755 60.000000000 60.000000000
+given file new_d/cur text 644 60.000000000 60.000000000
+given link cur d 60.000000000
+given file d/cur text 755 60.000000000 60.000000000
 == times
 $ -p a n
 made file n aaa 755 90.000000001 100.123456789

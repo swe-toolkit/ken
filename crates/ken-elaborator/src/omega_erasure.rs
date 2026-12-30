@@ -11,7 +11,7 @@ use ken_kernel::inductive::{
 use ken_kernel::subst::{shift, subst0, subst_levels, subst_outer, subst_tel, subst_var, weaken};
 use ken_kernel::{
     infer, whnf, ConstructorDecl, Context, Decl, GlobalEnv, GlobalId, InductiveDecl, KernelError,
-    Level, PrimReduction, Term,
+    Level, ParameterPolarity, PrimReduction, Term,
 };
 
 mod defined_functions;
@@ -3956,6 +3956,84 @@ pub fn erase_constructor_type_for_interpreter(
         Some(&mut interpreter),
     )?;
     rewrite(env, &constructor.type_, &plan, Some(&interpreter), &mut 0)
+}
+
+/// `constructor` of `family` with the types of its fields as the interpreter stores
+/// their values: a pair whose second part is a proof is its first part alone, whether
+/// the type is written out or stands behind a name such as a class. `None` if no field
+/// has such a pair where a nested family can stand (`14 §3.2`).
+///
+/// Only the shape of these types is meant to be read. A type to the right of such a
+/// pair can still project from it.
+pub fn stored_constructor_for_interpreter(
+    env: &GlobalEnv,
+    family: &InductiveDecl,
+    constructor: &ConstructorDecl,
+) -> Option<ConstructorDecl> {
+    let mut ctx = Context::from_types(family.params.iter().cloned());
+    let mut stored = Vec::with_capacity(constructor.args.len());
+    let mut differs = false;
+    for field in &constructor.args {
+        let as_stored = stored_type(env, &mut ctx, field);
+        differs |= as_stored.is_some();
+        stored.push(as_stored.unwrap_or_else(|| field.clone()));
+        ctx.push(field.clone());
+    }
+    differs.then(|| ConstructorDecl {
+        args: stored,
+        ..constructor.clone()
+    })
+}
+
+/// `ty` as [`stored_constructor_for_interpreter`] states it, or `None` for `ty` itself.
+/// The steps into the type are those of the kernel's recursive shape. A second part that
+/// cannot be classified stays; erasure refuses to build a pair of that type.
+fn stored_type(env: &GlobalEnv, ctx: &mut Context, ty: &Term) -> Option<Term> {
+    fn under<T>(ctx: &mut Context, domain: &Term, read: impl FnOnce(&mut Context) -> T) -> T {
+        ctx.push(domain.clone());
+        let read = read(ctx);
+        ctx.pop();
+        read
+    }
+    match whnf(env, ctx, ty) {
+        Term::Pi(domain, codomain) => under(ctx, &domain, |ctx| stored_type(env, ctx, &codomain))
+            .map(|codomain| Term::pi(*domain, codomain)),
+        Term::Sigma(first, second) => {
+            let stored_first = stored_type(env, ctx, &first);
+            let (proof, stored_second) = under(ctx, &first, |ctx| {
+                match is_omega_classified(env, ctx, &second) {
+                    Ok(true) => (true, None),
+                    _ => (false, stored_type(env, ctx, &second)),
+                }
+            });
+            if proof {
+                return Some(stored_first.unwrap_or(*first));
+            }
+            (stored_first.is_some() || stored_second.is_some()).then(|| {
+                Term::sigma(
+                    stored_first.unwrap_or(*first),
+                    stored_second.unwrap_or(*second),
+                )
+            })
+        }
+        applied => {
+            let (head, mut arguments) = peel_app(&applied);
+            let Term::IndFormer { id, .. } = &head else {
+                return None;
+            };
+            let polarities = &env.inductive(*id)?.parameter_polarities;
+            let mut differs = false;
+            for (argument, polarity) in arguments.iter_mut().zip(polarities) {
+                if *polarity == ParameterPolarity::StrictlyPositive {
+                    if let Some(stored) = stored_type(env, ctx, argument) {
+                        *argument = stored;
+                        differs = true;
+                    }
+                }
+            }
+            differs.then(|| arguments.into_iter().fold(head, Term::app))
+        }
+    }
 }
 
 /// The checked equation for J, preferring the elaborator's recorded Eq

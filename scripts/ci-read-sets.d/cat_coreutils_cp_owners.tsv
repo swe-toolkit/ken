@@ -1,0 +1,4 @@
+crates/ken-cli/tests/cat_coreutils_cp_owners.rs	catalog/packages/	ken-cli::cat_coreutils_cp_owners
+crates/ken-cli/tests/cat_coreutils_cp_owners.rs	examples/cp/cp.ken.md	ken-cli::cat_coreutils_cp_owners
+crates/ken-cli/tests/cat_coreutils_cp_owners.rs	membership:examples	ken-cli::cat_coreutils_cp_owners
+crates/ken-cli/tests/cat_coreutils_cp_owners.rs	membership:examples/cp	ken-cli::cat_coreutils_cp_owners

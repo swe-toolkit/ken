@@ -35,6 +35,7 @@ fn emitted_lane(
         convoy_erased_proof_binder: false,
         support_elimination: None,
         lifted_host_match_ordinal: None,
+        checked_node_id: None,
     };
     let owner = family("probe");
     let lowered = lower_match_view(

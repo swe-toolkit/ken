@@ -3422,11 +3422,16 @@ impl RecursiveInvocationOccurrence {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct CheckedComputationalIHSlotSeed {
     pub slot_template_id: u64,
     pub owner: StableSymbol,
+    /// The match's place in the checked count, which the plan states. Erasure
+    /// does not look it up: the count and the lowering differ in order.
     pub match_ordinal: u64,
+    /// The match's id in the owner's checked body preorder; erasure finds this
+    /// seed by the same id on the decoded match.
+    pub checked_node_id: u32,
     pub branch_ordinal: usize,
     pub constructor: StableSymbol,
     pub recursive_position: usize,
@@ -3434,6 +3439,55 @@ pub(crate) struct CheckedComputationalIHSlotSeed {
     pub target: ken_runtime::CheckedComputationalIHSlotTarget,
     pub local_telescope: Vec<ken_runtime::CheckedAnswerInterfaceV1>,
     pub ih_interface: ken_runtime::CheckedAnswerInterfaceV1,
+}
+
+/// Slot seeds by owner, checked match node, branch and method binder.
+type ComputationalIHSlotSeeds =
+    BTreeMap<(StableSymbol, u32, usize, usize), CheckedComputationalIHSlotSeed>;
+
+fn match_node_id(
+    owner: &StableSymbol,
+    view: &checked_core::CheckedCoreMatchView,
+    lane: &'static str,
+) -> Result<u32, ErasureError> {
+    view.checked_node_id.ok_or_else(|| {
+        expression_lowering_error(owner, lane, "a computational match has no checked node id")
+    })
+}
+
+/// The slots that each fold of `body` finds, by the fold's checked node, when the folds
+/// ask from the first on or from the last on. An error if a slot is left over.
+#[cfg(test)]
+pub(crate) fn slots_found_by_matches(
+    owner: &StableSymbol,
+    body: &CheckedCoreBodyTerm,
+    seeds: Vec<CheckedComputationalIHSlotSeed>,
+    last_first: bool,
+) -> Result<BTreeMap<u32, BTreeSet<u64>>, ErasureError> {
+    let mut folds = Vec::new();
+    try_walk_checked_body(body, 0, &mut |term, _| {
+        if let CheckedCoreBodyTerm::Match(view) = term {
+            if match_uses_computational_recursive_hypothesis(view, owner)? {
+                folds.push(view.clone());
+            }
+        }
+        Ok::<_, ErasureError>(())
+    })?;
+    if last_first {
+        folds.reverse();
+    }
+    let mut plans = NativeLoweringPlanCollector::new(None, Vec::new(), seeds, Vec::new());
+    let mut found = BTreeMap::new();
+    for (index, view) in (0..).zip(&folds) {
+        let slots = plans.consume_computational_ih_slots(owner, view, &[index], index)?;
+        let node = match_node_id(owner, view, "checked_computational_ih_slot_missing")?;
+        let slots: BTreeSet<_> = slots.into_iter().flatten().map(|(slot, _)| slot).collect();
+        if !slots.is_empty() {
+            found.insert(node, slots);
+        }
+    }
+    plans.validate_total_computational_ih_seed_consumption()?;
+    Ok(found)
 }
 
 #[derive(Clone)]
@@ -3530,10 +3584,8 @@ struct NativeLoweringPlanCollector {
     recursive_invocations: BTreeMap<(StableSymbol, u32), CheckedRecursiveInvocationSeed>,
     consumed_recursive_invocations: BTreeSet<u64>,
     pending_recursive_calls: Vec<(CheckedRecursiveInvocationSeed, Vec<u64>, Option<u64>)>,
-    computational_ih_slots:
-        BTreeMap<(StableSymbol, u64, usize, usize), CheckedComputationalIHSlotSeed>,
+    computational_ih_slots: ComputationalIHSlotSeeds,
     computational_ih_calls: BTreeMap<(StableSymbol, u32), CheckedComputationalIHCallSeed>,
-    next_computational_match_ordinal: BTreeMap<StableSymbol, u64>,
     consumed_computational_ih_slots: BTreeSet<u64>,
     consumed_computational_ih_calls: BTreeSet<u64>,
     pending_computational_ih_slots: Vec<(CheckedComputationalIHSlotSeed, Vec<u64>, u64)>,
@@ -3711,7 +3763,7 @@ impl NativeLoweringPlanCollector {
                 (
                     (
                         seed.owner.clone(),
-                        seed.match_ordinal,
+                        seed.checked_node_id,
                         seed.branch_ordinal,
                         seed.method_binder_ordinal,
                     ),
@@ -3746,7 +3798,6 @@ impl NativeLoweringPlanCollector {
             pending_recursive_calls: Vec::new(),
             computational_ih_slots,
             computational_ih_calls,
-            next_computational_match_ordinal: BTreeMap::new(),
             consumed_computational_ih_slots: BTreeSet::new(),
             consumed_computational_ih_calls: BTreeSet::new(),
             pending_computational_ih_slots: Vec::new(),
@@ -4183,21 +4234,13 @@ impl NativeLoweringPlanCollector {
         })
     }
 
-    /// A direct-style bind emits no match. Retire that match's checked seeds
-    /// and advance its ordinal exactly as the ordinary match route would.
+    /// A direct-style bind emits no match. Retire that match's checked seeds.
     fn retire_performed_bind_match(
         &mut self,
         owner: &StableSymbol,
         view: &checked_core::CheckedCoreMatchView,
     ) -> Result<(), ErasureError> {
-        let ordinal = self
-            .next_computational_match_ordinal
-            .entry(owner.clone())
-            .or_default();
-        let match_ordinal = *ordinal;
-        *ordinal = ordinal
-            .checked_add(1)
-            .expect("compiler-private computational match ordinal exhausted");
+        let checked_node_id = match_node_id(owner, view, "performed_bind_slot_missing")?;
         let mut retired = BTreeSet::new();
         for (branch_ordinal, branch) in view.branches.iter().enumerate() {
             for (method_binder_ordinal, recursive_position) in branch
@@ -4209,7 +4252,7 @@ impl NativeLoweringPlanCollector {
             {
                 let key = (
                     owner.clone(),
-                    match_ordinal,
+                    checked_node_id,
                     branch_ordinal,
                     method_binder_ordinal,
                 );
@@ -4245,14 +4288,7 @@ impl NativeLoweringPlanCollector {
         occurrence_path: &[u64],
         frame_id: u64,
     ) -> Result<Vec<Vec<(u64, Vec<u64>)>>, ErasureError> {
-        let ordinal = self
-            .next_computational_match_ordinal
-            .entry(owner.clone())
-            .or_default();
-        let match_ordinal = *ordinal;
-        *ordinal = ordinal
-            .checked_add(1)
-            .expect("compiler-private computational match ordinal exhausted");
+        let checked_node_id = match_node_id(owner, view, "checked_computational_ih_slot_missing")?;
         let mut result = Vec::with_capacity(view.branches.len());
         for branch_ordinal in 0..view.branches.len() {
             let runtime_constructor = view.runtime_constructor(branch_ordinal);
@@ -4262,7 +4298,7 @@ impl NativeLoweringPlanCollector {
             {
                 let key = (
                     owner.clone(),
-                    match_ordinal,
+                    checked_node_id,
                     branch_ordinal,
                     method_binder_ordinal,
                 );
@@ -4271,7 +4307,7 @@ impl NativeLoweringPlanCollector {
                         .computational_ih_slots
                         .values()
                         .filter(|seed| seed.owner == *owner)
-                        .map(|seed| (seed.match_ordinal, seed.branch_ordinal, seed.method_binder_ordinal, seed.constructor.to_string(), seed.recursive_position))
+                        .map(|seed| (seed.checked_node_id, seed.branch_ordinal, seed.method_binder_ordinal, seed.constructor.to_string(), seed.recursive_position))
                         .collect::<Vec<_>>();
                     expression_lowering_error(
                         owner,
@@ -4760,10 +4796,7 @@ impl OrientedSubcontinuationPlanCollector {
         _recursive_invocations: BTreeMap<(StableSymbol, u32), CheckedRecursiveInvocationSeed>,
         consumed_recursive_invocations: BTreeSet<u64>,
         pending_recursive_calls: Vec<(CheckedRecursiveInvocationSeed, Vec<u64>, Option<u64>)>,
-        computational_ih_slot_seeds: BTreeMap<
-            (StableSymbol, u64, usize, usize),
-            CheckedComputationalIHSlotSeed,
-        >,
+        computational_ih_slot_seeds: ComputationalIHSlotSeeds,
         computational_ih_call_seeds: BTreeMap<(StableSymbol, u32), CheckedComputationalIHCallSeed>,
         consumed_computational_ih_slots: BTreeSet<u64>,
         consumed_computational_ih_calls: BTreeSet<u64>,
@@ -6998,7 +7031,46 @@ fn lower_body_term_with_plans(
                 args,
             })
         }
-        _ => lower_data_without_plans(
+        // So may one in a part of a pair or a record, or in what a projection reads.
+        CheckedCoreBodyTerm::StructuralPair { .. }
+        | CheckedCoreBodyTerm::StructuralFirstProjection(_)
+        | CheckedCoreBodyTerm::StructuralSecondProjection(_)
+        | CheckedCoreBodyTerm::RecordSigmaConstruction(_)
+        | CheckedCoreBodyTerm::RecordSigmaProjection(_)
+        | CheckedCoreBodyTerm::DictionaryConstruction(_) => {
+            refuse_host_call_as_data(
+                term, true, false, &owner, declarations, semantic, root, context_depth,
+                branch_remap, path, native_plans,
+            )?;
+            lower_product(term, root, &mut |child, index| {
+                let mut child_path = path.to_vec();
+                child_path.extend([22, index]);
+                lower_body_term_with_plans(
+                    child,
+                    declarations,
+                    semantic,
+                    stack,
+                    root,
+                    context_depth,
+                    branch_remap,
+                    &child_path,
+                    native_plans,
+                    parent_oriented_frame,
+                )
+            })
+        }
+        // Leaves: none has a subterm that could hold a fold.
+        CheckedCoreBodyTerm::Variable { .. }
+        | CheckedCoreBodyTerm::IntegerLiteral { .. }
+        | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
+        | CheckedCoreBodyTerm::RecursiveDeclarationCall(_)
+        | CheckedCoreBodyTerm::ImportedDeclarationCall(_)
+        | CheckedCoreBodyTerm::PrimitiveLiteral(_)
+        | CheckedCoreBodyTerm::ConstructorReference(_)
+        | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+        | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
+        | CheckedCoreBodyTerm::ErasedOmegaSubterm
+        | CheckedCoreBodyTerm::Unreachable => lower_data_without_plans(
             term,
             declarations,
             semantic,
@@ -10094,9 +10166,42 @@ fn lower_body_term_inner(
             context_depth,
             branch_remap,
         ),
+        CheckedCoreBodyTerm::StructuralPair { .. }
+        | CheckedCoreBodyTerm::StructuralFirstProjection(_)
+        | CheckedCoreBodyTerm::StructuralSecondProjection(_)
+        | CheckedCoreBodyTerm::RecordSigmaConstruction(_)
+        | CheckedCoreBodyTerm::RecordSigmaProjection(_)
+        | CheckedCoreBodyTerm::DictionaryConstruction(_) => {
+            lower_product(term, root_symbol, &mut |child, _| {
+                lower_body_term_inner(
+                    child,
+                    declarations,
+                    semantic,
+                    stack,
+                    root_symbol,
+                    context_depth,
+                    branch_remap,
+                )
+            })
+        }
+    }
+}
+
+/// Lowers a direct subterm. The number says which one of the term's it is.
+type LowerChild<'a> =
+    dyn FnMut(&CheckedCoreBodyTerm, u64) -> Result<RuntimeExpr, ErasureError> + 'a;
+
+/// Lower a pair, a record, a dictionary or a projection of one. `lower_child` is
+/// the caller's own route, so a fold in a field gets its plans if the caller has them.
+fn lower_product(
+    term: &CheckedCoreBodyTerm,
+    root_symbol: &StableSymbol,
+    lower_child: &mut LowerChild<'_>,
+) -> Result<RuntimeExpr, ErasureError> {
+    match term {
         CheckedCoreBodyTerm::StructuralPair { first, second } => {
             let mut fields = Vec::with_capacity(2);
-            for (name, child) in [("first", first), ("second", second)] {
+            for (index, name, child) in [(0, "first", first), (1, "second", second)] {
                 // The checked decoder marks exactly the plan-classified Ω
                 // subtree. A retained Sigma never gives it a runtime slot.
                 if matches!(**child, CheckedCoreBodyTerm::ErasedOmegaSubterm) {
@@ -10104,15 +10209,7 @@ fn lower_body_term_inner(
                 }
                 fields.push((
                     name.into(),
-                    lower_body_term_inner(
-                        child,
-                        declarations,
-                        semantic,
-                        stack,
-                        root_symbol,
-                        context_depth,
-                        branch_remap,
-                    )?,
+                    lower_child(child, index)?,
                 ));
             }
             if fields.is_empty() {
@@ -10131,15 +10228,7 @@ fn lower_body_term_inner(
             } else {
                 "second"
             };
-            let record = lower_body_term_inner(
-                pair,
-                declarations,
-                semantic,
-                stack,
-                root_symbol,
-                context_depth,
-                branch_remap,
-            )?;
+            let record = lower_child(pair, 0)?;
             // The proof-first pair's first field is absent. Even a malformed
             // view forced to project it must refuse before emitting a runtime
             // Project that would read a missing field.
@@ -10156,33 +10245,16 @@ fn lower_body_term_inner(
                 field: field.into(),
             })
         }
-        CheckedCoreBodyTerm::RecordSigmaConstruction(view) => lower_record_sigma_construction(
-            view,
-            declarations,
-            semantic,
-            stack,
-            root_symbol,
-            context_depth,
-            branch_remap,
-        ),
-        CheckedCoreBodyTerm::RecordSigmaProjection(view) => lower_record_sigma_projection(
-            view,
-            declarations,
-            semantic,
-            stack,
-            root_symbol,
-            context_depth,
-            branch_remap,
-        ),
-        CheckedCoreBodyTerm::DictionaryConstruction(view) => lower_dictionary_construction(
-            view,
-            declarations,
-            semantic,
-            stack,
-            root_symbol,
-            context_depth,
-            branch_remap,
-        ),
+        CheckedCoreBodyTerm::RecordSigmaConstruction(view) => {
+            lower_record_sigma_construction(view, root_symbol, lower_child)
+        }
+        CheckedCoreBodyTerm::RecordSigmaProjection(view) => {
+            lower_record_sigma_projection(view, root_symbol, lower_child)
+        }
+        CheckedCoreBodyTerm::DictionaryConstruction(view) => {
+            lower_dictionary_construction(view, root_symbol, lower_child)
+        }
+        _ => unreachable!("only a product or a projection of one is lowered here"),
     }
 }
 
@@ -10821,12 +10893,8 @@ fn lower_imported_declaration_call(
 
 fn lower_dictionary_construction(
     view: &checked_core::CheckedCoreDictionaryConstructionView,
-    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
-    semantic: &checked_core::CheckedCoreSemanticInputs,
-    stack: &mut Vec<StableSymbol>,
     root_symbol: &StableSymbol,
-    context_depth: usize,
-    branch_remap: Option<&BranchBinderRemap>,
+    lower_child: &mut LowerChild<'_>,
 ) -> Result<RuntimeExpr, ErasureError> {
     require_expression_supported(
         root_symbol,
@@ -10849,7 +10917,7 @@ fn lower_dictionary_construction(
     }
 
     let mut runtime_fields = Vec::new();
-    for (expected, value) in view.dictionary.fields.iter().zip(&view.fields) {
+    for (index, (expected, value)) in view.dictionary.fields.iter().zip(&view.fields).enumerate() {
         match value {
             checked_core::CheckedCoreDictionaryFieldValue::Runtime { field, value } => {
                 require_same_dictionary_field(root_symbol, expected, field)?;
@@ -10865,15 +10933,7 @@ fn lower_dictionary_construction(
                 }
                 runtime_fields.push((
                     field.name.clone(),
-                    lower_body_term_inner(
-                        value,
-                        declarations,
-                        semantic,
-                        stack,
-                        root_symbol,
-                        context_depth,
-                        branch_remap,
-                    )?,
+                    lower_child(value, index as u64)?,
                 ));
             }
             checked_core::CheckedCoreDictionaryFieldValue::Erased { field, .. } => {
@@ -10937,12 +10997,8 @@ fn require_same_dictionary_field(
 
 fn lower_record_sigma_construction(
     view: &checked_core::CheckedCoreRecordSigmaConstructionView,
-    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
-    semantic: &checked_core::CheckedCoreSemanticInputs,
-    stack: &mut Vec<StableSymbol>,
     root_symbol: &StableSymbol,
-    context_depth: usize,
-    branch_remap: Option<&BranchBinderRemap>,
+    lower_child: &mut LowerChild<'_>,
 ) -> Result<RuntimeExpr, ErasureError> {
     require_expression_supported(
         root_symbol,
@@ -10965,7 +11021,7 @@ fn lower_record_sigma_construction(
     }
 
     let mut runtime_fields = Vec::new();
-    for (expected, value) in view.record.fields.iter().zip(&view.fields) {
+    for (index, (expected, value)) in view.record.fields.iter().zip(&view.fields).enumerate() {
         match value {
             checked_core::CheckedCoreRecordSigmaFieldValue::Runtime { field, value } => {
                 require_same_record_field(root_symbol, expected, field)?;
@@ -10978,15 +11034,7 @@ fn lower_record_sigma_construction(
                 }
                 runtime_fields.push((
                     field.name.clone(),
-                    lower_body_term_inner(
-                        value,
-                        declarations,
-                        semantic,
-                        stack,
-                        root_symbol,
-                        context_depth,
-                        branch_remap,
-                    )?,
+                    lower_child(value, index as u64)?,
                 ));
             }
             checked_core::CheckedCoreRecordSigmaFieldValue::Erased { field, .. } => {
@@ -11012,12 +11060,8 @@ fn lower_record_sigma_construction(
 
 fn lower_record_sigma_projection(
     view: &checked_core::CheckedCoreRecordSigmaProjectionView,
-    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
-    semantic: &checked_core::CheckedCoreSemanticInputs,
-    stack: &mut Vec<StableSymbol>,
     root_symbol: &StableSymbol,
-    context_depth: usize,
-    branch_remap: Option<&BranchBinderRemap>,
+    lower_child: &mut LowerChild<'_>,
 ) -> Result<RuntimeExpr, ErasureError> {
     require_expression_supported(
         root_symbol,
@@ -11065,15 +11109,7 @@ fn lower_record_sigma_projection(
     }
 
     Ok(RuntimeExpr::Project {
-        record: Box::new(lower_body_term_inner(
-            &view.base,
-            declarations,
-            semantic,
-            stack,
-            root_symbol,
-            context_depth,
-            branch_remap,
-        )?),
+        record: Box::new(lower_child(&view.base, 0)?),
         field: view.field.name.clone(),
     })
 }
@@ -11468,6 +11504,7 @@ fn runtime_lifted_host_positions(
 ) -> Vec<ken_runtime::RuntimeLiftedHostPosition> {
     view.lifted_host_positions(branch).iter().map(|leaf| ken_runtime::RuntimeLiftedHostPosition {
         source_position: leaf.source_position,
+        child_path: leaf.child_path.iter().map(|part| part.runtime_field().to_string()).collect(),
         owner: owner.to_string(),
         host_match_ordinal: leaf.host_match_ordinal,
     }).collect()
@@ -13083,6 +13120,7 @@ mod px7l_tests {
             slot_template_id: 7,
             owner: owner.clone(),
             match_ordinal: 0,
+            checked_node_id: 0,
             branch_ordinal: 0,
             constructor,
             recursive_position: 0,
@@ -13180,6 +13218,7 @@ mod px7l_tests {
             slot_template_id: 7,
             owner: owner.clone(),
             match_ordinal: 0,
+            checked_node_id: 0,
             branch_ordinal: 0,
             constructor,
             recursive_position: 0,
@@ -13971,6 +14010,7 @@ mod px7l_tests {
             convoy_erased_proof_binder: false,
             support_elimination: None,
             lifted_host_match_ordinal: None,
+            checked_node_id: None,
         }
     }
 
@@ -14732,6 +14772,7 @@ mod px7l_tests {
             convoy_erased_proof_binder: false,
             support_elimination: None,
             lifted_host_match_ordinal: None,
+            checked_node_id: None,
         })
     }
 
@@ -15011,6 +15052,7 @@ mod px7l_tests {
         let leaf = checked_core::CheckedLiftedHostPosition {
             evidence_binder: 2,
             source_position: 1,
+            child_path: Vec::new(),
             host_match_ordinal: 0,
         };
         assert_eq!(enter(&split(3), &[leaf]), Err("match_branch_arity_mismatch"));

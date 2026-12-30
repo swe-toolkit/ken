@@ -100,6 +100,16 @@ fn comparison_matches_gnu() {
     check_group("comparison_matches_gnu", "comparison");
 }
 
+/// APP-COREUTILS-CP-AND-INSTALL-SET-OWNERS AC-7. Promise class: normative compatibility vector.
+/// The copy takes the place of the link that leads to its directory.
+#[test]
+fn a_folder_through_a_link_matches_gnu() {
+    check_group(
+        "a_folder_through_a_link_matches_gnu",
+        "a folder through a link",
+    );
+}
+
 /// AC-1. Promise class: normative compatibility vector. `-p`.
 #[test]
 fn times_match_gnu() {
@@ -193,12 +203,6 @@ fn each_divergence_is_as_stated() {
     let long = "n".repeat(255);
     let made = "made file n aaa 755 now now";
     let rows = [
-        // GNU changes the owner or the group, or says that it may not.
-        row("-o node a n").fails(&refused("-o")),
-        row("--owner=node a n").fails(&refused("--owner")),
-        row("-g node a b").fails(&refused("-g")),
-        row("--group node a n").fails(&refused("--group")),
-        row("-d -o node n").fails(&refused("-o")),
         // GNU runs `strip`.
         row("-s a n").fails(&refused("-s")),
         row("--strip a b").fails(&refused("--strip")),

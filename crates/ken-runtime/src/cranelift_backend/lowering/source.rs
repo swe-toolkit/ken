@@ -2938,15 +2938,19 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
             let qold = control.selected.as_active(&control.selected_lineage);
             for (slot_index, position) in (0..case.ih_binder_count()).rev().zip(case.ih_positions().rev()) {
                 let slot_template_id = ih_slots[slot_index];
+                let child = LoweringOperand::Specialized(
+                    args[position]
+                        .specialized_at(
+                            "a source-machine computational recursor's \
+                             selected recursive argument",
+                        )?
+                        .clone(),
+                );
+                let child = self.child_of_ih_slot(
+                    builder, child, &cases, case_index, slot_index, static_origin,
+                )?;
                 let induction_hypothesis = self.make_computational_recursor(
-                    LoweringOperand::Specialized(
-                        args[position]
-                            .specialized_at(
-                                "a source-machine computational recursor's \
-                                 selected recursive argument",
-                            )?
-                            .clone(),
-                    ),
+                    child,
                     cases.clone(),
                     default.clone(),
                     env.clone(),

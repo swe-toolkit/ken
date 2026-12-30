@@ -1,0 +1,688 @@
+# What GNU coreutils 9.7 `cp` gave with LC_ALL=C and mask 022, each command in a new folder with
+# this tree, behind `coreutils_chown/owners.c`, which states the accounts and the owners. A line
+# is one of these:
+#   + LINE        an entry of the tree, as after `given`
+#   == NAME       the rows of a group follow
+#   $ ARGUMENTS   a command. "" is an empty argument, \s a space and \n a new line.
+#   umask MASK    another mask
+#   given LINE    one more entry, or another mode or owner for one, or a line of `OWNERS_STATED`
+#   > LINE        on standard output, and ! LINE on standard error. Neither has an order.
+#   made LINE     a new entry, and now LINE for one that has changed
+#   call NAME USER GROUP            a change of the owner. `-` leaves a number as it is.
+#   refused NAME USER GROUP ERRNO   a change that was not made
+#   exit CODE     if it is not 0
+# An entry is `file NAME TEXT MODE`, `dir NAME MODE` or `link NAME TEXT`, then its access time and
+# its modification time (one time stands for both after `link`). `same NAME OTHER` is another name
+# of a file, and `owner NAME USER GROUP` is who has it, if not 1000 and 1000. A time during the
+# run is `now`.
++ file f x 644 60.000000000 60.000000000
++ file g x 644 60.000000000 60.000000000
++ file s x 6755 60.000000000 60.000000000
++ file t x 2745 60.000000000 60.000000000
++ dir d 755 60.000000000 60.000000000
++ dir d/sub 755 60.000000000 60.000000000
++ dir od 755 60.000000000 60.000000000
++ file d/a x 644 60.000000000 60.000000000
++ file d/sub/b x 644 60.000000000 60.000000000
++ file od/z x 644 60.000000000 60.000000000
++ file out x 644 60.000000000 60.000000000
++ link l f 60.000000000
++ link n nowhere 60.000000000
++ link d/lo ../out 60.000000000
++ link d/ld ../od 60.000000000
++ link top d 60.000000000
++ file other x 644 60.000000000 60.000000000
++ same hard other
++ owner other 1000 996
+== commands of the frame
+$ other c
+made file c x 644 now now
+$ -p other c
+made file c x 644 60.000000000 60.000000000
+call c 1000 996
+$ -a other c
+made file c x 644 60.000000000 60.000000000
+call c 1000 996
+$ --preserve=ownership other c
+made file c x 644 now now
+call c 1000 996
+$ --preserve=mode,timestamps other c
+made file c x 644 60.000000000 60.000000000
+$ --preserve other c
+made file c x 644 60.000000000 60.000000000
+call c 1000 996
+$ --preserve=all other c
+made file c x 644 60.000000000 60.000000000
+call c 1000 996
+$ -p --no-preserve=ownership other c
+made file c x 644 60.000000000 60.000000000
+$ -p other f
+call f 1000 996
+$ -pv other f
+> 'other' -> 'f'
+call f 1000 996
+$ -rp d e
+made dir e 755 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od 60.000000000 60.000000000
+made link e/lo ../out 60.000000000 60.000000000
+made dir e/sub 755 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+call e/sub 1000 1000
+call e/lo 1000 1000
+call e/ld 1000 1000
+call e 1000 1000
+$ -rp d e
+given owner d 1000 996
+given owner d/sub 1000 996
+given owner d/sub/b 1000 996
+made dir e 755 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od 60.000000000 60.000000000
+made link e/lo ../out 60.000000000 60.000000000
+made dir e/sub 755 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+call e/sub/b 1000 996
+call e/sub 1000 996
+call e/lo 1000 1000
+call e/ld 1000 1000
+call e 1000 996
+$ -r d e
+given owner d 1000 996
+given owner d/sub 1000 996
+given owner d/sub/b 1000 996
+made dir e 755 now now
+made file e/a x 644 now now
+made link e/ld ../od now now
+made link e/lo ../out now now
+made dir e/sub 755 now now
+made file e/sub/b x 644 now now
+$ -a d e
+given owner d 1000 996
+given owner d/sub 1000 996
+given owner d/sub/b 1000 996
+given owner out 1000 996
+given owner d/lo 1000 996
+made dir e 755 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od 60.000000000 60.000000000
+made link e/lo ../out 60.000000000 60.000000000
+made dir e/sub 755 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+call e/sub/b 1000 996
+call e/sub 1000 996
+call e/lo 1000 996
+call e/ld 1000 1000
+call e 1000 996
+$ -p s c
+given owner s 1000 996
+made file c x 6755 60.000000000 60.000000000
+call c 1000 996
+$ --preserve=mode s c
+given owner s 1000 996
+made file c x 6755 now now
+$ --preserve=ownership s c
+given owner s 1000 996
+made file c x 755 now now
+call c 1000 996
+$ -p t c
+given owner t 1000 996
+made file c x 2745 60.000000000 60.000000000
+call c 1000 996
+$ -p root c
+given file root x 644 60.000000000 60.000000000
+given owner root 0 0
+made file c x 644 60.000000000 60.000000000
+refused c 0 0 1
+refused c - 0 1
+$ --preserve=ownership root c
+given file root x 644 60.000000000 60.000000000
+given owner root 0 0
+made file c x 644 now now
+refused c 0 0 1
+refused c - 0 1
+$ -a root c
+given file root x 644 60.000000000 60.000000000
+given owner root 0 0
+made file c x 644 60.000000000 60.000000000
+refused c 0 0 1
+refused c - 0 1
+$ -p --attributes-only other f
+call f 1000 996
+$ -pu other c
+made file c x 644 60.000000000 60.000000000
+call c 1000 996
+== files
+$ -p t c
+given owner t 1001 996
+made file c x 745 60.000000000 60.000000000
+refused c 1001 996 1
+call c - 996
+$ -p s c
+given owner s 1001 1001
+made file c x 755 60.000000000 60.000000000
+refused c 1001 1001 1
+refused c - 1001 1
+$ -p s c
+given owner s 0 996
+made file c x 755 60.000000000 60.000000000
+refused c 0 996 1
+call c - 996
+$ -p s c
+given owner s 0 996
+given as 0
+made file c x 6755 60.000000000 60.000000000
+call c 0 996
+$ -p f c
+given owner f 1001 996
+given as 0
+made file c x 644 60.000000000 60.000000000
+call c 1001 996
+$ -p s c
+given as 1001
+made file c x 755 60.000000000 60.000000000
+refused c 1000 1000 1
+call c - 1000
+$ -p f s
+now file s x 644 60.000000000 60.000000000
+$ -p f other
+call hard 1000 1000
+$ -p f s
+given owner s 1001 1001
+given mode s 6757
+! cp: preserving times for 's': Operation not permitted
+now file s x 757 60.000000000 now
+exit 1
+$ -p other l
+call f 1000 996
+$ -pf other f
+given mode f 444
+made file f x 644 60.000000000 60.000000000
+call f 1000 996
+$ -p --remove-destination other f
+made file f x 644 60.000000000 60.000000000
+call f 1000 996
+$ -bp other f
+made file f x 644 60.000000000 60.000000000
+made file f~ x 644 60.000000000 60.000000000
+call f 1000 996
+$ -p --backup=numbered other f
+made file f x 644 60.000000000 60.000000000
+made file f.~1~ x 644 60.000000000 60.000000000
+call f 1000 996
+$ -p other f g od
+made file od/f x 644 60.000000000 60.000000000
+made file od/g x 644 60.000000000 60.000000000
+made file od/other x 644 60.000000000 60.000000000
+call od/other 1000 996
+$ -a other hard od
+made file od/hard x 644 60.000000000 60.000000000
+made same od/other od/hard
+call od/hard 1000 996
+$ -p --no-preserve=mode s c
+given owner s 1000 996
+made file c x 644 60.000000000 60.000000000
+call c 1000 996
+$ -p --no-preserve=mode other c
+umask 077
+made file c x 600 60.000000000 60.000000000
+call c 1000 996
+$ --preserve=ownership other c
+umask 027
+made file c x 640 now now
+call c 1000 996
+$ --preserve=ownership other s
+now file s x 755 60.000000000 now
+call s 1000 996
+$ --preserve=ownership s t
+given owner s 1000 996
+now file t x 2745 60.000000000 now
+call t 1000 996
+$ --preserve=ownership s f
+given owner s 1001 996
+umask 077
+now file f x 644 60.000000000 now
+refused f 1001 996 1
+call f - 996
+$ --preserve=ownership other f
+given owner f 1001 1001
+given mode f 6766
+now file f x 2766 60.000000000 now
+refused f 1000 996 1
+refused f - 996 1
+$ --preserve=ownership --no-preserve=mode other f
+now file f x 644 60.000000000 now
+call f 1000 996
+$ --preserve=ownership --no-preserve=mode s c
+given owner s 1000 996
+made file c x 644 now now
+call c 1000 996
+== folders and links
+$ -a l c
+given owner l 1000 996
+made link c f 60.000000000 60.000000000
+call c 1000 996
+$ -a l c
+given owner l 0 0
+made link c f 60.000000000 60.000000000
+refused c 0 0 1
+$ -a l c
+made link c f 60.000000000 60.000000000
+call c 1000 1000
+$ -P --preserve=ownership l c
+given owner l 1000 996
+made link c f now now
+call c 1000 996
+$ -sp f c
+given owner f 1000 996
+made link c f 60.000000000 60.000000000
+$ -lp other c
+made same c hard
+$ -al d e
+given owner d 1000 996
+made dir e 755 60.000000000 60.000000000
+made same e/a d/a
+made same e/ld d/ld
+made same e/lo d/lo
+made dir e/sub 755 60.000000000 60.000000000
+made same e/sub/b d/sub/b
+call e/sub 1000 1000
+call e 1000 996
+$ -rl --preserve=ownership d e
+given owner d 1000 996
+made dir e 755 now now
+made same e/a d/a
+made dir e/ld 755 now now
+made same e/ld/z od/z
+made same e/lo out
+made dir e/sub 755 now now
+made same e/sub/b d/sub/b
+call e/sub 1000 1000
+call e/ld 1000 1000
+call e 1000 996
+$ -a d e
+given owner d 1000 996
+given owner d/sub 1000 996
+given mode d 2750
+made dir e 2750 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od 60.000000000 60.000000000
+made link e/lo ../out 60.000000000 60.000000000
+made dir e/sub 755 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+call e/sub 1000 996
+call e/lo 1000 1000
+call e/ld 1000 1000
+call e 1000 996
+$ -a d e
+given owner d 1001 996
+given mode d 6755
+given as 0
+made dir e 6755 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od 60.000000000 60.000000000
+made link e/lo ../out 60.000000000 60.000000000
+made dir e/sub 755 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+call e/sub 1000 1000
+call e/lo 1000 1000
+call e/ld 1000 1000
+call e 1001 996
+$ -a d e
+given owner d 1000 996
+given owner d/sub 1000 996
+given as 1001
+made dir e 755 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od 60.000000000 60.000000000
+made link e/lo ../out 60.000000000 60.000000000
+made dir e/sub 755 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+refused e/sub/b 1000 1000 1
+call e/sub/b - 1000
+refused e/sub 1000 996 1
+call e/sub - 996
+refused e/a 1000 1000 1
+call e/a - 1000
+refused e/lo 1000 1000 1
+refused e/ld 1000 1000 1
+refused e 1000 996 1
+call e - 996
+$ -rp d e
+given owner d 0 0
+made dir e 755 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od 60.000000000 60.000000000
+made link e/lo ../out 60.000000000 60.000000000
+made dir e/sub 755 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+call e/sub 1000 1000
+call e/lo 1000 1000
+call e/ld 1000 1000
+refused e 0 0 1
+refused e - 0 1
+$ -rp d e
+given owner d 1001 996
+given mode d 2755
+made dir e 755 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od 60.000000000 60.000000000
+made link e/lo ../out 60.000000000 60.000000000
+made dir e/sub 755 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+call e/sub 1000 1000
+call e/lo 1000 1000
+call e/ld 1000 1000
+refused e 1001 996 1
+call e - 996
+$ -r --preserve=ownership d e
+given owner d 1000 996
+given mode d 2750
+given owner d/a 1000 996
+made dir e 750 now now
+made file e/a x 644 now now
+made link e/ld ../od now now
+made link e/lo ../out now now
+made dir e/sub 755 now now
+made file e/sub/b x 644 now now
+call e/sub 1000 1000
+call e/a 1000 996
+call e/lo 1000 1000
+call e/ld 1000 1000
+call e 1000 996
+$ -r --preserve=ownership d e
+given owner d 1000 996
+umask 027
+made dir e 750 now now
+made file e/a x 640 now now
+made link e/ld ../od now now
+made link e/lo ../out now now
+made dir e/sub 750 now now
+made file e/sub/b x 640 now now
+call e/sub 1000 1000
+call e/lo 1000 1000
+call e/ld 1000 1000
+call e 1000 996
+$ -r --preserve=ownership --no-preserve=mode d e
+given owner d 1000 996
+given mode d 2750
+made dir e 755 now now
+made file e/a x 644 now now
+made link e/ld ../od now now
+made link e/lo ../out now now
+made dir e/sub 755 now now
+made file e/sub/b x 644 now now
+call e/sub 1000 1000
+call e/lo 1000 1000
+call e/ld 1000 1000
+call e 1000 996
+$ -rpT d od
+given owner d 1000 996
+given mode od 2755
+now dir od 755 60.000000000 60.000000000
+made file od/a x 644 60.000000000 60.000000000
+made link od/ld ../od 60.000000000 60.000000000
+made link od/lo ../out 60.000000000 60.000000000
+made dir od/sub 755 60.000000000 60.000000000
+made file od/sub/b x 644 60.000000000 60.000000000
+call od/sub 1000 1000
+call od/lo 1000 1000
+call od/ld 1000 1000
+call od 1000 996
+$ -rp d/. od
+given owner d 1000 996
+made file od/a x 644 60.000000000 60.000000000
+made link od/ld ../od 60.000000000 60.000000000
+made link od/lo ../out 60.000000000 60.000000000
+made dir od/sub 755 60.000000000 60.000000000
+made file od/sub/b x 644 60.000000000 60.000000000
+call od/sub 1000 1000
+call od/lo 1000 1000
+call od/ld 1000 1000
+call od 1000 996
+$ -rp d od/
+given owner d 1000 996
+made dir od/d 755 60.000000000 60.000000000
+made file od/d/a x 644 60.000000000 60.000000000
+made link od/d/ld ../od 60.000000000 60.000000000
+made link od/d/lo ../out 60.000000000 60.000000000
+made dir od/d/sub 755 60.000000000 60.000000000
+made file od/d/sub/b x 644 60.000000000 60.000000000
+call od/d/sub 1000 1000
+call od/d/lo 1000 1000
+call od/d/ld 1000 1000
+call od/d 1000 996
+$ -r --preserve=ownership -T d od
+given owner d 1000 996
+given mode od 2755
+made file od/a x 644 now now
+made link od/ld ../od now now
+made link od/lo ../out now now
+made dir od/sub 2755 now now
+made file od/sub/b x 644 now now
+call od/sub 1000 1000
+call od/lo 1000 1000
+call od/ld 1000 1000
+call od 1000 996
+$ -rT --preserve=ownership,mode d od
+given owner d 0 996
+given mode d 2755
+made file od/a x 644 now now
+made link od/ld ../od now now
+made link od/lo ../out now now
+made dir od/sub 755 now now
+made file od/sub/b x 644 now now
+call od/sub 1000 1000
+call od/lo 1000 1000
+call od/ld 1000 1000
+refused od 0 996 1
+call od - 996
+$ -rpT --copy-contents --keep-directory-symlink d lod
+given link lod od 60.000000000
+given owner d 1000 996
+made file od/a x 644 60.000000000 60.000000000
+made link od/ld ../od 60.000000000 60.000000000
+made link od/lo ../out 60.000000000 60.000000000
+made dir od/sub 755 60.000000000 60.000000000
+made file od/sub/b x 644 60.000000000 60.000000000
+call od/sub 1000 1000
+call od/lo 1000 1000
+call od/ld 1000 1000
+call lod 1000 996
+$ -rT --preserve=ownership,mode --copy-contents --keep-directory-symlink d lod/
+given link lod od 60.000000000
+given owner d 1000 996
+made file od/a x 644 now now
+made link od/ld ../od now now
+made link od/lo ../out now now
+made dir od/sub 755 now now
+made file od/sub/b x 644 now now
+call od/sub 1000 1000
+call od/lo 1000 1000
+call od/ld 1000 1000
+call od 1000 996
+$ -rnp d od
+given owner d 1000 996
+made dir od/d 755 60.000000000 60.000000000
+made file od/d/a x 644 60.000000000 60.000000000
+made link od/d/ld ../od 60.000000000 60.000000000
+made link od/d/lo ../out 60.000000000 60.000000000
+made dir od/d/sub 755 60.000000000 60.000000000
+made file od/d/sub/b x 644 60.000000000 60.000000000
+call od/d/sub 1000 1000
+call od/d/lo 1000 1000
+call od/d/ld 1000 1000
+call od/d 1000 996
+$ -p --parents d/sub/b od
+given owner d 1000 996
+given owner d/sub 1000 996
+given mode d/sub 700
+made dir od/d 755 60.000000000 60.000000000
+made dir od/d/sub 700 60.000000000 60.000000000
+made file od/d/sub/b x 644 60.000000000 60.000000000
+call od/d/sub 1000 996
+call od/d 1000 996
+$ -p --parents d/sub/b od
+given owner d 0 996
+given owner d/sub 1000 996
+given dir od/d 700 60.000000000 60.000000000
+now dir od/d 755 60.000000000 60.000000000
+made dir od/d/sub 755 60.000000000 60.000000000
+made file od/d/sub/b x 644 60.000000000 60.000000000
+call od/d/sub 1000 996
+refused od/d 0 996 1
+call od/d - 996
+$ -p --parents d/sub/b od
+given owner d 0 0
+given mode d 6755
+made dir od/d 6755 60.000000000 60.000000000
+made dir od/d/sub 755 60.000000000 60.000000000
+made file od/d/sub/b x 644 60.000000000 60.000000000
+call od/d/sub 1000 1000
+refused od/d 0 0 1
+refused od/d - 0 1
+$ --preserve=ownership --parents d/sub/b od
+given owner d 1000 996
+given owner d/sub 1000 996
+made dir od/d 755 now now
+made dir od/d/sub 755 now now
+made file od/d/sub/b x 644 now now
+call od/d/sub 1000 996
+call od/d 1000 996
+== refusals and errors
+$ -p other c
+given fails 1
+made file c x 644 60.000000000 60.000000000
+refused c 1000 996 1
+refused c - 996 1
+$ -p other c
+given fails 22
+made file c x 644 60.000000000 60.000000000
+refused c 1000 996 22
+refused c - 996 22
+$ -p other c
+given fails 5
+! cp: failed to preserve ownership for 'c': Input/output error
+made file c x 600 60.000000000 60.000000000
+refused c 1000 996 5
+exit 1
+$ -p other f
+given fails 5
+! cp: failed to preserve ownership for 'f': Input/output error
+now file f x 600 60.000000000 60.000000000
+refused f 1000 996 5
+exit 1
+$ --preserve=ownership other f
+given fails 30
+! cp: failed to preserve ownership for 'f': Read-only file system
+now file f x 644 60.000000000 now
+refused f 1000 996 30
+exit 1
+$ -p --remove-destination other f
+given fails 5
+! cp: failed to preserve ownership for 'f': Input/output error
+made file f x 600 60.000000000 60.000000000
+refused f 1000 996 5
+exit 1
+$ -a other hard od
+given fails 5
+! cp: failed to preserve ownership for 'od/other': Input/output error
+! cp: failed to preserve ownership for 'od/hard': Input/output error
+made file od/hard x 600 now 60.000000000
+made file od/other x 600 60.000000000 60.000000000
+refused od/other 1000 996 5
+refused od/hard 1000 996 5
+exit 1
+$ -a l c
+given owner l 1000 996
+given fails 5
+! cp: failed to preserve ownership for c: Input/output error
+made link c f now now
+refused c 1000 996 5
+exit 1
+$ -rp d e
+given owner d 1000 996
+given fails 5
+! cp: failed to preserve ownership for 'e/sub': Input/output error
+! cp: failed to preserve ownership for e/lo: Input/output error
+! cp: failed to preserve ownership for e/ld: Input/output error
+! cp: failed to preserve ownership for 'e': Input/output error
+made dir e 700 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od now now
+made link e/lo ../out now now
+made dir e/sub 700 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+refused e/sub 1000 1000 5
+refused e/lo 1000 1000 5
+refused e/ld 1000 1000 5
+refused e 1000 996 5
+exit 1
+$ -rp d e
+given owner d 1000 996
+given fails 1
+made dir e 755 60.000000000 60.000000000
+made file e/a x 644 60.000000000 60.000000000
+made link e/ld ../od 60.000000000 60.000000000
+made link e/lo ../out 60.000000000 60.000000000
+made dir e/sub 755 60.000000000 60.000000000
+made file e/sub/b x 644 60.000000000 60.000000000
+refused e/sub 1000 1000 1
+refused e/sub - 1000 1
+refused e/lo 1000 1000 1
+refused e/ld 1000 1000 1
+refused e 1000 996 1
+refused e - 996 1
+$ -p --parents d/sub/b od
+given owner d 1000 996
+given owner d/sub 1000 996
+given fails 5
+! cp: failed to preserve ownership for 'od/d/sub': Input/output error
+made dir od/d 700 now now
+made dir od/d/sub 700 60.000000000 60.000000000
+made file od/d/sub/b x 644 60.000000000 60.000000000
+refused od/d/sub 1000 996 5
+exit 1
+$ -p other f
+given owner f 1001 996
+given mode f 666
+! cp: preserving times for 'f': Operation not permitted
+now file f x 666 60.000000000 now
+exit 1
+$ --preserve=ownership other f
+given owner f 1001 996
+given mode f 666
+now file f x 666 60.000000000 now
+refused f 1000 996 1
+refused f - 996 1
+$ --preserve=mode f g
+given owner g 1001 996
+given mode g 666
+! cp: preserving permissions for 'g': Operation not permitted
+now file g x 666 60.000000000 now
+exit 1
+$ -r --preserve=ownership -T d od
+given owner od 1001 996
+given mode od 777
+made file od/a x 644 now now
+made link od/ld ../od now now
+made link od/lo ../out now now
+made dir od/sub 755 now now
+made file od/sub/b x 644 now now
+call od/sub 1000 1000
+call od/lo 1000 1000
+call od/ld 1000 1000
+refused od 1000 1000 1
+refused od - 1000 1
+$ -p --no-preserve=timestamps f g
+given owner g 1000 996
+now file g x 644 60.000000000 now
+call g 1000 1000
+$ -p --parents d/a od
+given dir od/d 777 60.000000000 60.000000000
+given owner od/d 1001 996
+made file od/d/a x 644 60.000000000 60.000000000
+$ -p other c
+given broken
+made file c x 644 60.000000000 60.000000000
+call c 1000 996

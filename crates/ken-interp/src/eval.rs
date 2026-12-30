@@ -133,6 +133,9 @@ struct ErasureScope {
     values: HashMap<(GlobalId, bool), HashMap<Vec<Projection>, EvalVal>>,
     /// Each constructor's erased type, or `None` where erasure refuses it.
     constructors: HashMap<GlobalId, Option<Rc<Term>>>,
+    /// Each constructor of a nested family with a pair on the way to a child, with
+    /// its fields' types as their values are stored; `None` where nothing differs.
+    stored: HashMap<GlobalId, Option<Rc<ken_kernel::ConstructorDecl>>>,
     /// How a constructor enters its method, by the method's address inside a body
     /// that the store holds. `None` where its recursive fields have no shape. The
     /// answer depends on the declarations, so it is kept here and not in the store.
@@ -1115,6 +1118,32 @@ fn erased_constructor_type(
             .or_insert_with(erase)
             .clone(),
         None => erase(),
+    }
+}
+
+/// `constructor` of `family` with its fields' types as their values are stored, or
+/// `None` where nothing differs.
+fn stored_constructor(
+    family: &ken_kernel::env::InductiveDecl,
+    constructor: &ken_kernel::ConstructorDecl,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Option<Rc<ken_kernel::ConstructorDecl>> {
+    let read = || {
+        ken_elaborator::omega_erasure::stored_constructor_for_interpreter(
+            globals,
+            family,
+            constructor,
+        )
+        .map(Rc::new)
+    };
+    match store.scope_of(globals) {
+        Some(scope) => scope
+            .stored
+            .entry(constructor.id)
+            .or_insert_with(read)
+            .clone(),
+        None => read(),
     }
 }
 
@@ -3933,6 +3962,7 @@ pub fn with_program_scope<R>(
         bodies: HashMap::new(),
         values: HashMap::new(),
         constructors: HashMap::new(),
+        stored: HashMap::new(),
         arms: HashMap::new(),
     });
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(store)));

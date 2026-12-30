@@ -928,6 +928,9 @@ pub enum CheckedComputationalIHSlotTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeLiftedHostPosition {
     pub source_position: usize,
+    /// The record fields to read, one inside the other, from the field at
+    /// `source_position` to the child. Empty where the field is the child.
+    pub child_path: Vec<RuntimeSymbol>,
     pub owner: RuntimeSymbol,
     pub host_match_ordinal: u64,
 }
@@ -1137,6 +1140,10 @@ pub fn compiler_private_match_frame_header_fingerprint(
                     push_u64(&mut encoded, header.lifted_host_positions.len() as u64);
                     for position in header.lifted_host_positions {
                         push_u64(&mut encoded, position.source_position as u64);
+                        push_u64(&mut encoded, position.child_path.len() as u64);
+                        for field in &position.child_path {
+                            push_len_prefixed(&mut encoded, field.as_bytes());
+                        }
                         push_len_prefixed(&mut encoded, position.owner.as_bytes());
                         push_u64(&mut encoded, position.host_match_ordinal);
                     }

@@ -13,14 +13,14 @@
 //!
 //! A test of owners runs behind the library of `support/stated_owners.rs`, which states the
 //! accounts and who has each file. The changes of owners that a run has asked for are then
-//! among the lines that are compared.
+//! among the lines that are compared, and so is [their order](same_order_of_calls).
 //!
 //! A `ken run` of a tool spends most of its time checking it. So a row test checks the tool
 //! once, forks, and runs the checked program in one child for each row, on the real host, with
 //! the library function behind `ken run`.
 #![allow(dead_code)] // Each including test binary uses a subset.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CString, OsStr};
 use std::fs::{File, Permissions};
 use std::io::Write;
@@ -37,6 +37,7 @@ use super::{FIXTURES, IN_ORDER, TOOL};
 
 #[path = "stated_owners.rs"]
 pub mod stated_owners;
+use stated_owners::Rights;
 
 // One row in a forked child, without the checking.
 pub const ROW: Duration = Duration::from_secs(120);
@@ -299,6 +300,7 @@ impl Place {
             faults: Vec::new(),
             stated: Vec::new(),
         };
+        place.is_owned("1000 1000", &place.inner.clone());
         let tree = FIXTURES[0].lines();
         let tree = tree.filter_map(|line| line.strip_prefix("+ "));
         let bare = given.iter().any(|step| step == "bare");
@@ -318,6 +320,13 @@ impl Place {
         for (path, times) in self.times.iter().rev() {
             reached(&self.inner, path, || set_times(path, *times));
         }
+    }
+
+    /// States who has the file. The library takes a file without such a line for a new one.
+    fn is_owned(&mut self, owner: &str, path: &Path) {
+        let (device, inode) = file_of(path);
+        let line = format!("owner {device} {inode} {owner}");
+        self.stated.push(line);
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -365,9 +374,7 @@ impl Place {
                 (None, None)
             }
             ["owner", _, user, group] => {
-                let (device, inode) = file_of(&path);
-                let line = format!("owner {device} {inode} {user} {group}");
-                self.stated.push(line);
+                self.is_owned(&format!("{user} {group}"), &path);
                 (None, None)
             }
             ["mode", _, mode] => {
@@ -384,6 +391,9 @@ impl Place {
             }
             _ => panic!("given: {line}"),
         };
+        if let "dir" | "file" | "fifo" | "socket" | "link" = words[0] {
+            self.is_owned("1000 1000", &path);
+        }
         if let Some(mode) = mode {
             self.modes.push((path.clone(), octal(mode)));
         }
@@ -599,8 +609,52 @@ pub fn agree(found: &[String], expected: &[String]) -> bool {
     found.len() == expected.len() && found.iter().zip(expected).all(line)
 }
 
+/// Whether two runs that asked for the same changes of owners asked for them in the same order.
+///
+/// With `IN_ORDER` the order is the same throughout. Without it, two entries of one folder may
+/// change places, with all that is below them, if the folder itself changed hands: then the tool
+/// went through the folder, and took them in the order of the host. An entry never changes places
+/// with one below it, two calls for one entry never do, and neither do two operands.
+pub fn same_order_of_calls(found: &[String], expected: &[String]) -> bool {
+    fn calls(lines: &[String]) -> Vec<(&str, &str)> {
+        let words = lines.iter().map(|line| (line, line.split(' ')));
+        let calls = words.filter_map(|(line, mut words)| match words.next() {
+            Some("call" | "refused") => Some((words.next()?, line.as_str())),
+            _ => None,
+        });
+        calls.collect()
+    }
+    let (found, expected) = (calls(found), calls(expected));
+    if IN_ORDER {
+        return found == expected;
+    }
+    let names: BTreeSet<&str> = expected.iter().map(|(name, _)| *name).collect();
+    let is_free = |one: &str, other: &str| {
+        let parts = |name: &str| -> Vec<String> {
+            let parts = name.split('/').filter(|part| *part != ".");
+            parts.map(str::to_owned).collect()
+        };
+        let (one, other) = (parts(one), parts(other));
+        let shared = one.iter().zip(&other).take_while(|(a, b)| a == b).count();
+        let folder = match shared {
+            0 => ".".to_owned(),
+            _ => one[..shared].join("/"),
+        };
+        shared < one.len() && shared < other.len() && names.contains(folder.as_str())
+    };
+    let of_two = |calls: &[(&str, &str)], one: &str, other: &str| -> Vec<String> {
+        let calls = calls.iter().filter(|(name, _)| [one, other].contains(name));
+        calls.map(|(_, line)| line.to_string()).collect()
+    };
+    names.iter().all(|one| {
+        names.range::<&str, _>(*one..).all(|other| {
+            is_free(one, other) || of_two(&found, one, other) == of_two(&expected, one, other)
+        })
+    })
+}
+
 impl Answer {
-    /// Whether a run gave this answer.
+    /// Whether a run gave this answer. The order of its changes does not count here.
     pub fn takes(&self, gave: &Answer) -> bool {
         let sorted = |lines: &[String]| {
             let mut lines = lines.to_vec();
@@ -910,7 +964,7 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
     let after = entries(&place.inner);
     drop(held);
     let mut found = changes(&before, &after, start, end);
-    found.extend(changed_owners(&place, &before, &seen));
+    found.extend(changed_owners(&place, &[&before, &after], &seen));
     let outside_kept = outside() == before_outside;
     open_up(&place.inner);
 
@@ -920,7 +974,18 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
         changes: found,
         exit: *seen.exit.as_ref().unwrap_or(&-1),
     };
-    if outside_kept && row.answers.iter().any(|answer| answer.takes(&gave)) {
+    // With these options a tool goes through a folder by a link to it. Then the calls do not show
+    // which entries it took in the order of the host.
+    let through_links = row.args.iter().any(|arg| {
+        let is_letters = arg.starts_with(b"-") && !arg.starts_with(b"--");
+        is_letters && arg.iter().any(|letter| b"LH".contains(letter))
+            || arg == b"--keep-directory-symlink"
+    });
+    let is_given = |answer: &Answer| {
+        answer.takes(&gave)
+            && (through_links || same_order_of_calls(&gave.changes, &answer.changes))
+    };
+    if outside_kept && row.answers.iter().any(is_given) {
         return None;
     }
     let args: Vec<String> = row.args.iter().map(|arg| escaped(arg)).collect();
@@ -943,23 +1008,59 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
     Some(text)
 }
 
-/// The changes of owners in their order, as the fixture writes them.
+/// Runs each row, which must end with exit 0 and make something that changes hands, and checks
+/// the claim for each new entry. It is given the rights that the entry had one after the other,
+/// from the first change of its owner or its mode to the end.
+pub fn check_rights(rows: &[Row], claim: fn(&[Rights]) -> bool) {
+    // Who makes every file.
+    let maker = (1000, 1000);
+    let work = || {
+        let mut program = Some(checked_tool());
+        for row in rows {
+            let place = Place::new(&row.given);
+            let before = entries(&place.inner);
+            let held = held(&place.inner, &before);
+            let seen = run(&mut program, row, &place);
+            drop(held);
+            let after = entries(&place.inner);
+            let args: Vec<String> = row.args.iter().map(|arg| escaped(arg)).collect();
+            assert_eq!(seen.exit, Ok(0), "{args:?}");
+            let new = after.iter().filter(|(name, _)| !before.contains_key(*name));
+            let mut handed_over = 0;
+            for (name, entry) in new.filter(|(_, entry)| entry.kind != "link") {
+                let states = stated_owners::rights_of(entry, &seen, maker);
+                assert!(claim(&states), "{args:?}: {}: {states:?}", escaped(name));
+                let last = states[states.len() - 1];
+                handed_over += usize::from((last.user, last.group) != maker);
+            }
+            assert!(handed_over > 0, "{args:?}: nothing changed hands");
+        }
+    };
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new().stack_size(STACK);
+        let worker = worker.spawn_scoped(scope, work).unwrap();
+        worker.join().expect("the rights are as claimed");
+    });
+}
+
+/// The changes of owners in their order, as the fixture writes them. A file is named as in the
+/// first of `looks` that has it.
 pub fn changed_owners(
     place: &Place,
-    before: &BTreeMap<Vec<u8>, Entry>,
+    looks: &[&BTreeMap<Vec<u8>, Entry>],
     seen: &Seen,
 ) -> Vec<String> {
     let name_of = |file: (u64, u64)| match file_of(&place.inner) == file {
         true => ".".to_owned(),
         false => {
-            let mut entries = before.iter();
+            let mut entries = looks.iter().flat_map(|look| look.iter());
             let known = entries.find(|(_, entry)| entry.file == file);
             escaped(known.expect("a file of the row").0)
         }
     };
     let line = |line: &str| {
         let words: Vec<&str> = line.split(' ').collect();
-        let [device, inode, user, group, errno] = words[..] else {
+        let [device, inode, user, group, errno, _mode] = words[..] else {
             panic!("owners: {line}");
         };
         let name = name_of((device.parse().unwrap(), inode.parse().unwrap()));
@@ -974,7 +1075,8 @@ pub fn changed_owners(
         }
     };
     let noted = String::from_utf8(seen.owners.clone()).unwrap();
-    noted.lines().map(line).collect()
+    let owners = noted.lines().filter(|line| !line.starts_with("mode "));
+    owners.map(line).collect()
 }
 
 /// Lets the harness remove every folder below `dir`.

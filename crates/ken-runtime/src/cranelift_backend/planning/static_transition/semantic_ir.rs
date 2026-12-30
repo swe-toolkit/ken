@@ -890,6 +890,8 @@ pub(super) enum SemanticAtomKind {
     CaseBinders,
     CaseBinder,
     CaseRecursivePosition,
+    /// One record field on the way from a constructor field to a lifted child.
+    CaseChildField,
     /// Trap material.
     TrapCode,
     TrapMessage,
@@ -1989,7 +1991,9 @@ impl SemanticPlane {
                 SemanticAtomKind::ConstructorSymbol
                 | SemanticAtomKind::CaseConstructor
                 | SemanticAtomKind::ValueConstructor => Name::Constructor,
-                SemanticAtomKind::RecordFieldName | SemanticAtomKind::ProjectField => Name::Field,
+                SemanticAtomKind::RecordFieldName
+                | SemanticAtomKind::ProjectField
+                | SemanticAtomKind::CaseChildField => Name::Field,
                 _ => continue,
             };
             spans.insert(name(self.spelling(atom.content)?), atom.content);
@@ -2346,6 +2350,28 @@ impl SemanticPlane {
             origin,
             SemanticAtomKind::ProjectField,
             0,
+        )?)
+    }
+
+    /// The artifact-static field identity of one step to a lifted child: the atoms of
+    /// a match list the steps of all its cases in order.
+    pub(super) fn child_field_identity(
+        &self,
+        origin: StaticOriginId,
+        cases: &[crate::RuntimeComputationalMatchCase],
+        case: usize,
+        leaf: usize,
+        step: usize,
+    ) -> Result<FieldIdentity, CraneliftBackendError> {
+        let steps = |leaves: &[crate::RuntimeLiftedHostPosition]| {
+            leaves.iter().map(|leaf| leaf.child_path.len()).sum::<usize>()
+        };
+        let before = cases[..case].iter().map(|case| steps(&case.lifted_host_positions)).sum::<usize>()
+            + steps(&cases[case].lifted_host_positions[..leaf]);
+        self.numbered_field(self.identity_span(
+            origin,
+            SemanticAtomKind::CaseChildField,
+            before + step,
         )?)
     }
 
@@ -3441,6 +3467,9 @@ fn emit_expression_atoms(
                         checked_u64(*position)?,
                     )?;
                 }
+                for field in case.lifted_host_positions.iter().flat_map(|leaf| &leaf.child_path) {
+                    arena.push_named(SemanticAtomKind::CaseChildField, field, 0)?;
+                }
             }
         }
         RuntimeExpr::Record { fields } => {
@@ -3729,7 +3758,8 @@ fn source_material_elements(expr: &RuntimeExpr) -> Result<u32, CraneliftBackendE
             for case in cases {
                 add_material_sum(
                     &mut total,
-                    &[3, case.argument_binders, case.recursive_positions.len()],
+                    &[3, case.argument_binders, case.recursive_positions.len(),
+                        case.lifted_host_positions.iter().map(|leaf| leaf.child_path.len()).sum()],
                 )?;
             }
         }

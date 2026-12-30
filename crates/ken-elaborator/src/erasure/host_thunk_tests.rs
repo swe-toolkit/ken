@@ -909,6 +909,7 @@ fn r6_a_containers_result_is_a_binder_of_its_case() {
             recursive_positions: Vec::new(),
             lifted_host_positions: vec![RuntimeLiftedHostPosition {
                 source_position: 1,
+                child_path: Vec::new(),
                 owner: "decl:pkg::walk".into(),
                 host_match_ordinal: 0,
             }],

@@ -171,7 +171,7 @@ fn contents_are_changed_before_their_folder() {
             let before = entries(&place.inner);
             let seen = run(&mut program, &row(args), &place);
             assert_eq!(seen.exit, Ok(0), "{args}");
-            let calls = changed_owners(&place, &before, &seen);
+            let calls = changed_owners(&place, &[&before], &seen);
             let place_of = |name: &str| {
                 let line = format!("call {name} - 996");
                 let at = calls.iter().position(|call| *call == line);

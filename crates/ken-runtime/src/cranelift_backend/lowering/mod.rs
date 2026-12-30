@@ -15192,6 +15192,49 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    /// The value that result slot `slot_index` of case `case` folds: `field`, the
+    /// constructor field at the slot's position, or the child in the pairs it holds.
+    fn child_of_ih_slot(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        field: LoweringOperand,
+        cases: &[crate::RuntimeComputationalMatchCase],
+        case: usize,
+        slot_index: usize,
+        match_origin: StaticOriginId,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let Some(leaf) = slot_index.checked_sub(cases[case].recursive_positions.len()) else {
+            return Ok(field);
+        };
+        let mut child = field;
+        for (step, name) in cases[case].lifted_host_positions[leaf].child_path.iter().enumerate() {
+            child = match child {
+                LoweringOperand::Carried(word) => {
+                    let identity = self.static_transition_plan
+                        .child_field_identity(match_origin, cases, case, leaf, step)?
+                        .name_abi_word()?;
+                    LoweringOperand::Carried(self.emit_carrier_record_field(builder, word, identity)?)
+                }
+                LoweringOperand::Specialized(Lowered::Record { fields, .. }) => fields
+                    .into_iter()
+                    .find_map(|held| (held.name == *name).then_some(held.value))
+                    .map(LoweringOperand::Specialized)
+                    .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
+                        "LiftedHostReentry", format!("a pair around a child has no part {name}")))?,
+                LoweringOperand::Specialized(_) => {
+                    return Err(unsupported(LoweringCause::Fragment,
+                        "LiftedHostReentry", "a child is read from a value that is no record"));
+                }
+                LoweringOperand::Residual(_) => {
+                    return Err(CraneliftBackendError::ResidualRepresentationRequired {
+                        site: "a pair around a child",
+                    });
+                }
+            };
+        }
+        Ok(child)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn make_computational_recursor(
         &mut self,

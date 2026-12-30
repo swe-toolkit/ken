@@ -1,0 +1,225 @@
+//! APP-COREUTILS-CP-AND-INSTALL-SET-OWNERS: `examples/cp/cp.ken.md`, checked
+//! and run with `-p`, `-a` and `--preserve=ownership`.
+//!
+//! `fixtures/coreutils_cp/owners.txt` has a tree of names, the arguments, and what GNU
+//! coreutils 9.7 `cp` gave for them in that tree with `LC_ALL=C`: both streams, the exit code,
+//! each entry that is new or has changed, and each change of an owner that it asked the system
+//! for. No test runs a `cp` program.
+//!
+//! GNU ran behind the library `fixtures/coreutils_chown/owners.c`, and so does the tool here. The
+//! library states the accounts, who asks, and who has each file, and answers a change as Linux
+//! does. So the rows do not depend on the user of the test, who may have one group only.
+#![cfg(all(target_os = "linux", target_arch = "x86_64"))]
+
+#[path = "support/recorded_rows.rs"]
+mod recorded_rows;
+
+use recorded_rows::stated_owners::{
+    is_behind_owners, is_closed_when_it_changes_hands, no_right_is_lent,
+};
+use recorded_rows::{check_group, check_rights, check_rows, gnu_rows, same_order_of_calls, Row};
+
+const TOOL: &str = "cp";
+
+const IN_ORDER: bool = false;
+
+const FIXTURES: [&str; 1] = [include_str!("fixtures/coreutils_cp/owners.txt")];
+
+/// The groups of the fixture, each with its test.
+const GROUPS: [(&str, &str); 4] = [
+    (
+        "the_commands_of_the_frame_match_gnu",
+        "commands of the frame",
+    ),
+    ("files_match_gnu", "files"),
+    ("folders_and_links_match_gnu", "folders and links"),
+    ("refusals_and_errors_match_gnu", "refusals and errors"),
+];
+
+fn check(test: &str) {
+    if is_behind_owners(test) {
+        let (_, group) = GROUPS.iter().find(|(name, _)| *name == test).unwrap();
+        check_group(test, group);
+    }
+}
+
+/// AC-1 and AC-2. Promise class: normative compatibility vector. The commands that the frame
+/// measured. Its file of root was `/etc/hostname`, and here it is one in the folder.
+#[test]
+fn the_commands_of_the_frame_match_gnu() {
+    check("the_commands_of_the_frame_match_gnu");
+}
+
+/// AC-1. Promise class: normative compatibility vector. Files of others, special bits, masks, and
+/// files that are there already.
+#[test]
+fn files_match_gnu() {
+    check("files_match_gnu");
+}
+
+/// AC-1. Promise class: normative compatibility vector. Folders, those on the way with
+/// `--parents`, and links.
+#[test]
+fn folders_and_links_match_gnu() {
+    check("folders_and_links_match_gnu");
+}
+
+/// AC-1. Promise class: normative compatibility vector. What is said, and what is left, when the
+/// system refuses a change or fails.
+#[test]
+fn refusals_and_errors_match_gnu() {
+    check("refusals_and_errors_match_gnu");
+}
+
+/// Promise class: durable invariant. A group without a test would never run.
+#[test]
+fn every_recorded_row_belongs_to_a_test() {
+    let known = |group| GROUPS.iter().any(|(_, known)| *known == group);
+    assert!(gnu_rows().iter().all(|row| known(row.group)));
+}
+
+/// AC-2. Promise class: durable invariant of the comparison itself. MEASURED: which exchanges of
+/// two calls it takes, in the order that GNU gave for `-a d e` and for `-a other hard od`.
+/// CLAIMED: only entries of one folder that was copied may change places, since the host lists
+/// them. THE GAP: an operand that is a folder, with a name like one of its own entries, counts
+/// as such an entry.
+#[test]
+fn the_order_of_the_calls_counts() {
+    let lines = |calls: &[&str]| -> Vec<String> {
+        let calls = calls.iter().map(|call| format!("call {call} 1000 996"));
+        calls.collect()
+    };
+    let tree = lines(&["e/sub/b", "e/sub", "e/lo", "e/ld", "e"]);
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &tree);
+    assert!(same(&["e/sub/b", "e/sub", "e/lo", "e/ld", "e"]));
+    assert!(same(&["e/ld", "e/lo", "e/sub/b", "e/sub", "e"]));
+    assert!(!same(&["e/sub", "e/sub/b", "e/lo", "e/ld", "e"]));
+    assert!(!same(&["e/sub/b", "e/sub", "e/lo", "e", "e/ld"]));
+    assert!(!same(&["e/sub/b", "e", "e/sub", "e/lo", "e/ld"]));
+
+    let operands = lines(&["od/other", "od/hard"]);
+    assert!(same_order_of_calls(&operands, &operands));
+    assert!(!same_order_of_calls(
+        &lines(&["od/hard", "od/other"]),
+        &operands
+    ));
+
+    let twice = ["refused c 1000 996 1", "refused c - 996 1"].map(str::to_owned);
+    let turned = [twice[1].clone(), twice[0].clone()];
+    assert!(same_order_of_calls(&twice, &twice) && !same_order_of_calls(&turned, &twice));
+}
+
+/// AC-2. Promise class: durable invariant. A row whose calls were recorded in the order of the
+/// alphabet would pass with a tool that has no order.
+#[test]
+fn some_recorded_calls_are_in_another_order_than_their_names() {
+    let mut rows = gnu_rows();
+    for row in &mut rows {
+        for answer in &mut row.answers {
+            answer
+                .changes
+                .retain(|line| !line.starts_with("made ") && !line.starts_with("now "));
+        }
+    }
+    let is_told = |row: &&Row| {
+        let calls = &row.answers[0].changes;
+        let mut sorted = calls.clone();
+        sorted.sort();
+        !same_order_of_calls(&sorted, calls)
+    };
+    assert!(rows.iter().filter(is_told).count() > 0);
+}
+
+fn row(args: &str) -> Row {
+    Row::new("", args)
+}
+
+/// AC-3. Promise class: durable invariant. MEASURED: owner, group and mode of each new entry at
+/// every change of one of them, and in the end. CLAIMED: nobody but the user who runs the tool
+/// can do more with a copy for a while than in the end, and the special bits come when it has
+/// changed hands. THE GAP: the mode of the source is kept in each row. The next test has rows
+/// without that.
+#[test]
+fn no_right_is_lent_on_the_way() {
+    if !is_behind_owners("no_right_is_lent_on_the_way") {
+        return;
+    }
+    let rows = [
+        row("-p s c").given("owner s 1000 996"),
+        row("-p other c").given("mode other 640"),
+        row("-p s c").given("owner s 1001 996").given("as 0"),
+        row("-a d e")
+            .given("owner d 1000 996")
+            .given("mode d 2750")
+            .given("owner d/sub 1000 995")
+            .given("mode d/sub 770")
+            .given("owner d/a 1000 996")
+            .given("mode d/a 660"),
+        row("-p --parents d/sub/b od")
+            .given("owner d 1000 996")
+            .given("mode d 2770")
+            .given("owner d/sub/b 1000 996")
+            .given("mode d/sub/b 6750"),
+    ];
+    check_rights(&rows, no_right_is_lent);
+}
+
+/// Promise class: durable invariant. MEASURED: the mode of each new entry when it changes hands,
+/// with `--preserve=ownership` and without the mode. CLAIMED: until then its group and all others
+/// get nothing from it. THE GAP: a file or a folder has the usual mode while it is empty, since
+/// only that shows the mask. The page states it.
+#[test]
+fn a_copy_is_closed_when_it_changes_hands() {
+    if !is_behind_owners("a_copy_is_closed_when_it_changes_hands") {
+        return;
+    }
+    let rows = [
+        row("--preserve=ownership other c"),
+        row("-p --no-preserve=mode other c"),
+        row("-r --preserve=ownership d e")
+            .given("owner d 1000 996")
+            .given("mode d 2770")
+            .given("owner d/sub/b 1000 995")
+            .given("mode d/sub/b 660"),
+        row("-r --preserve=ownership --no-preserve=mode d e").given("owner d 1000 996"),
+        row("--preserve=ownership --parents d/sub/b od")
+            .given("owner d 1000 996")
+            .given("owner d/sub 1000 995"),
+    ];
+    check_rights(&rows, is_closed_when_it_changes_hands);
+}
+
+/// Promise class: normative compatibility vector, for what the tool itself says. GNU exits with 1
+/// too, without a message about the mode. The last row is a transition sentinel: with `-b` GNU
+/// takes the copy away if its owner cannot be set, and gives the old file its name back.
+#[test]
+fn each_divergence_is_as_stated() {
+    if !is_behind_owners("each_divergence_is_as_stated") {
+        return;
+    }
+    let refused =
+        |what: &str, name: &str| format!("preserving {what} for '{name}': Operation not permitted");
+    let time = "60.000000000 60.000000000";
+    let rows = [
+        row("-p --no-preserve=timestamps f g")
+            .given("owner g 1001 996")
+            .given("mode g 666")
+            .fails(&refused("permissions", "g"))
+            .changes("now file g x 666 60.000000000 now")
+            .changes("refused g 1000 1000 1")
+            .changes("refused g - 1000 1"),
+        row("-rpT d/sub od")
+            .given("owner od 1001 996")
+            .given("mode od 777")
+            .fails(&refused("permissions", "od"))
+            .fails(&refused("times", "od"))
+            .changes(&format!("made file od/b x 644 {time}")),
+        row("-bp other f")
+            .given("fails 5")
+            .fails("failed to preserve ownership for 'f': Input/output error")
+            .changes(&format!("made file f x 600 {time}"))
+            .changes(&format!("made file f~ x 644 {time}"))
+            .changes("refused f 1000 996 5"),
+    ];
+    check_rows("each_divergence_is_as_stated", &rows);
+}

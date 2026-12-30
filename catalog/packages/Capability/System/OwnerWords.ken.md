@@ -626,5 +626,6 @@ answer for each part that is there, and none of them leaves the part out.
 All declarations are transparent checked terms over the operations of
 [`Capability.System.Host`](Host.ken.md). The look-ups visit `System` only. The
 package adds no postulate and no primitive, so its `trusted_base()` delta is
-empty. The consumer is
-[`Capability.Filesystem.OwnerChange`](../Filesystem/OwnerChange.ken.md).
+empty. The consumers are
+[`Capability.Filesystem.OwnerChange`](../Filesystem/OwnerChange.ken.md) and
+`examples/install`.
