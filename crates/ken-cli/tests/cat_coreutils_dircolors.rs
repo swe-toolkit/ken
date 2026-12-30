@@ -122,6 +122,14 @@ fn the_printed_database_is_the_one_that_counts() {
     });
 }
 
+/// The colours for this terminal from a database of a `TERM` line and `DIR 1`.
+fn for_terminal(terminal: &str, line: &str, colours: &str) -> Row {
+    let mut row = row("-b -").answers(&format!("{line}\nDIR 1\n"));
+    row.environment.insert("TERM", terminal.into());
+    row.prints(&format!("LS_COLORS='{colours}';"))
+        .prints("export LS_COLORS")
+}
+
 /// Promise class: normative compatibility vector, for what the tool itself says. The page
 /// states each of these differences from GNU.
 #[test]
@@ -135,6 +143,11 @@ fn each_divergence_is_as_stated() {
         row("-b out")
             .given("link out ../else/f 100.000000000")
             .fails("out: Capability denied"),
+        // GNU prints `LS_COLORS='';` for the first and the last, and `LS_COLORS='di=1:';`
+        // for the other.
+        for_terminal("[a-", "TERM [a-", "di=1:"),
+        for_terminal("[[=", "TERM [[=", ""),
+        for_terminal("a", "TERM [a[=]", "di=1:"),
     ];
     check_rows("each_divergence_is_as_stated", &rows);
 }

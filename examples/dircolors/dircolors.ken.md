@@ -1003,6 +1003,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
 
 - **The comments of the database** that `-p` prints are this tool's own. The
   settings and the terminals are the same, in the same order.
+- **Patterns with a list that is not well formed,** such as `[a-` or `[a[=]`,
+  can get another answer than from GNU. The design notes of
+  `Data.Text.ShellPattern` say which.
 - **`--help` and `--version`** print this tool's own text.
 - **Only paths under the working directory.** An absolute path, a path through
   `..` and a symbolic link that leads out of that directory fail with `Capability

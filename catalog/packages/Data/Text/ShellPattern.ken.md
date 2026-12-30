@@ -1,7 +1,8 @@
 # The patterns of the shell
 
 `Data.Text.ShellPattern` says whether a name fits a pattern such as `*.gz`,
-`file?` or `[a-z]*`, as the C library's `fnmatch` does for the C locale.
+`file?` or `[a-z]*`, as the C library's `fnmatch` does for the C locale for
+patterns that are well formed.
 
 ## Contents
 
@@ -201,8 +202,9 @@ fn in_ranges (ranges : List Range) (octet : Int) : Bool =
 A `[` begins a list only if a `]` ends it. Otherwise it stands for itself. A `]`
 or a `-` at the start of the list stands for itself too, `!` or `^` before it
 all turns the list round, and `[:alpha:]` and the like name a kind of octet. A
-pattern with a kind that does not exist fits nothing, and neither does one that
-ends in a single `\`.
+pattern with a kind that does not exist fits nothing. Neither does one that ends
+in a single `\`, or in `[=` where a member of a list begins, or that has a `[.`
+there without one octet and `.]` behind it.
 
 ```ken
 fn read_pattern (octets : List UInt8) : List Piece = read_pieces Zero octets
@@ -944,6 +946,12 @@ pub proof star_fits_all for fits (name : List UInt8) : IsTrue (fits ByAnyPiece s
   each length for each `*` multiplies the lengths instead.
 - **A list that is not closed is no mistake.** `[` alone is a common name of a
   program, and a `[` without a `]` has to fit it.
+- **Lists that are not well formed** can get another answer than from the C
+  library. A pattern that ends in the middle of a range, as `[a-` does, fits
+  itself here and nothing there. One that ends in `[=` where a member begins, as
+  `[[=` does, fits nothing here and can fit itself there. And if `[=` begins no
+  kind, as in `[a[=]`, the C library does not find the `a` before it, and this
+  package does.
 - **Lists of octets, not `Bytes`.** The laws go through the pattern octet by
   octet, and the reader does so too.
 - **Not here:** braces such as `{a,b}` and the pieces `+(...)` and `?(...)` of
