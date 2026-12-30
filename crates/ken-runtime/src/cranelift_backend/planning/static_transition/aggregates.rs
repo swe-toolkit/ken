@@ -14105,6 +14105,10 @@ mod tests {
                 if backwards {
                     asked.reverse();
                 }
+                // The occurrence that ends a question is not read below.
+                SEARCH_STEPS.with(|steps| steps.set(0));
+                assert!(checked_ih_escape_subtree_contains(&plan, root, root).unwrap());
+                assert_eq!(SEARCH_STEPS.with(|steps| steps.get()), 0);
                 SEARCH_STEPS.with(|steps| steps.set(0));
                 let mut subtree = EscapeSubtree::of(root);
                 for origin in &asked {
