@@ -35,7 +35,8 @@ ways, and hands every one of them to the caller.
 walk goes in, or takes it like a file, or keeps out and reports it as barred.
 
 ```ken
-import Capability.Filesystem.Authority (FS, file_metadata, withDirectory)
+import Capability.Filesystem.Authority
+  (FS, file_metadata, withCapabilityAt, withDirectory, withEntryCapabilityAt)
 
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
@@ -64,9 +65,11 @@ import Capability.System.Resource
     resource_bracket_end,
     withResource)
 
-import Core.Classes.LawfulClasses (bool_and)
+import Core.Classes.LawfulClasses (bool_and, bool_or)
 
 import Core.Logic.Transport (cong)
+
+import Data.Collections.Derived (reverse)
 
 import Data.Filesystem.Metadata
   (metadata_device_major, metadata_device_minor, metadata_inode, metadata_kind)
@@ -108,7 +111,8 @@ export Met, MetLeadingNowhere, NotSeen, NotRead, NotEntered
 `s` is what the caller keeps from one entry to the next. The walk holds a list
 of what is left to do and takes one step at a time, so it needs no deep
 recursion for a deep tree. A folder is read to its end and closed before
-anything in it is visited, so the walk holds one folder open at most.
+anything in it is visited. So the walk holds two folders open at most: the one
+that the operand names, and the one that it reads.
 
 **The number of steps is bounded** by `loop_doublings`, 2 to the power 63. At a
 million steps a second that is 292,000 years. If the bound is reached all the
@@ -119,14 +123,160 @@ pub data Walked s = Finished s | Unfinished s
 
 export Finished, Unfinished
 
+-- An entry as the host is to be asked for it: a capability, and the name from there.
+
+pub data Place (a : Auth) : Type where {
+  MkPlace : Cap a → Bytes → Place a
+}
+
+export MkPlace
+
 pub proc walk_tree
       (a : Auth)
       (s : Type)
       (cap : Cap a)
       (follows : Follows)
       (entering : FileMetadata → Entering)
-      (visit : Meeting → s → HostIO a s)
+      (visit : Place a → Meeting → s → HostIO a s)
       (operand : Bytes)
+      (state : s)
+    : HostIO a (Walked s)
+    visits [FS] =
+  match follows {
+    NoLinks ↦ walk_operand a s cap False entering visit operand state;
+    OperandLinks ↦ walk_operand a s cap True entering visit operand state;
+    AllLinks ↦
+      walk_from
+        a
+        s
+        cap
+        True
+        entering
+        visit
+        (Cons
+          Task
+          (Look (MkSpot operand operand) (None FileKind) (Nil FileMetadata))
+          (Nil Task))
+        state
+  }
+
+-- Without -L. Only the operand itself is asked for by its name from the working folder.
+proc walk_operand
+      (a : Auth)
+      (s : Type)
+      (cap : Cap a)
+      (followed : Bool)
+      (entering : FileMetadata → Entering)
+      (visit : Place a → Meeting → s → HostIO a s)
+      (operand : Bytes)
+      (state : s)
+    : HostIO a (Walked s)
+    visits [FS] =
+  let ended : Meeting → HostIO a (Walked s) =
+    λmeeting. only_met a s visit (MkPlace a cap operand) meeting state
+  in
+    host_bind
+      a
+      Sight
+      (Walked s)
+      (look a cap followed operand)
+      (λsight.
+        match sight {
+          Unseen cause ↦ ended (NotSeen operand (None FileKind) cause);
+          Nowhere link ↦ ended (MetLeadingNowhere operand link);
+          Seen through metadata ↦
+            match what_next (entering metadata) (Nil FileMetadata) metadata {
+              TakeAsEntry ↦ ended (Met operand metadata);
+              KeepOut ↦ ended (NotEntered operand);
+              GoIn ↦
+                host_bind
+                  a
+                  (Result FileError (ResourceBracketResult (Walked s) (Walked s)))
+                  (Walked s)
+                  (at_folder
+                    a
+                    (Walked s)
+                    (bool_or through (names_what_is_there operand))
+                    cap
+                    operand
+                    (λinner. walk_inside a s cap inner entering visit operand state))
+                  (λleft.
+                    match left {
+                      Err problem ↦ ended (NotRead operand (file_error_cause problem));
+                      Ok bracket ↦ host_pure a (Walked s) (what_was_walked s state bracket)
+                    })
+            }
+        })
+
+fn only_met
+      (a : Auth)
+      (s : Type)
+      (visit : Place a → Meeting → s → HostIO a s)
+      (place : Place a)
+      (meeting : Meeting)
+      (state : s)
+    : HostIO a (Walked s) =
+  host_bind
+    a
+    s
+    (Walked s)
+    (visit place meeting state)
+    (λlater. host_pure a (Walked s) (Finished s later))
+
+-- The body of the bracket always gives its result as an error, which is kept if the folder
+-- cannot be closed.
+fn what_was_walked
+      (s : Type) (state : s) (bracket : ResourceBracketResult (Walked s) (Walked s))
+    : Walked s =
+  match resource_bracket_end (Walked s) bracket {
+    ResourceReleased walked ↦ walked;
+    ResourceUnreleased walked _ ↦ walked;
+    ResourceNoValue _ ↦ Unfinished s state
+  }
+
+-- What is left to do: to look at an entry, to go on with a folder, or to visit a folder
+-- whose contents are done. The list has the folders above, with what they are.
+data Task =
+  Look Spot (Option FileKind) (List FileMetadata)
+  | Contents Spot (List DirEntry) (List FileMetadata)
+  | Leave Spot FileMetadata
+
+-- The name that the caller sees, and the one that the host is asked for.
+data Spot = MkSpot Bytes Bytes
+
+fn shown (spot : Spot) : Bytes =
+  match spot {
+    MkSpot name _ ↦ name
+  }
+
+fn asked (spot : Spot) : Bytes =
+  match spot {
+    MkSpot _ name ↦ name
+  }
+
+fn spot_inside (folder : Spot) (name : Bytes) : Spot =
+  match folder {
+    MkSpot seen from ↦ MkSpot (name_inside seen name) (asked_inside from name)
+  }
+
+-- The name of an entry of the folder `folder`, from the open folder that both are in.
+
+pub fn asked_inside (folder : Bytes) (name : Bytes) : Bytes =
+  match folder {
+    b"." ↦ name;
+    _ ↦ name_inside folder name
+  }
+
+data Progress s = MkProgress (List Task) s
+
+proc walk_from
+      (a : Auth)
+      (s : Type)
+      (cap : Cap a)
+      (followed : Bool)
+      (entering : FileMetadata → Entering)
+      (visit : Place a → Meeting → s → HostIO a s)
+      (tasks : List Task)
       (state : s)
     : HostIO a (Walked s)
     visits [FS] =
@@ -138,22 +288,10 @@ pub proc walk_tree
       a
       (Progress s)
       s
-      (walk_step a s cap follows entering visit)
+      (walk_step a s cap followed entering visit)
       loop_doublings
-      (MkProgress
-        s
-        (Cons Task (Look operand (None FileKind) (Nil FileMetadata)) (Nil Task))
-        state))
+      (MkProgress s tasks state))
     (λturn. host_pure a (Walked s) (walk_end s turn))
-
--- What is left to do: to look at an entry, to go on with a folder, or to visit a folder
--- whose contents are done. The list has the folders above, with what they are.
-data Task =
-  Look Bytes (Option FileKind) (List FileMetadata)
-  | Contents Bytes (List DirEntry) (List FileMetadata)
-  | Leave Bytes FileMetadata
-
-data Progress s = MkProgress (List Task) s
 
 fn walk_end (s : Type) (turn : Turn (Progress s) s) : Walked s =
   match turn {
@@ -168,9 +306,9 @@ proc walk_step
       (a : Auth)
       (s : Type)
       (cap : Cap a)
-      (follows : Follows)
+      (followed : Bool)
       (entering : FileMetadata → Entering)
-      (visit : Meeting → s → HostIO a s)
+      (visit : Place a → Meeting → s → HostIO a s)
       (progress : Progress s)
     : HostIO a (Turn (Progress s) s)
     visits [FS] =
@@ -185,38 +323,59 @@ proc walk_step
                 a
                 (Turn (Progress s) s)
                 (go_on s (next_entry folder entries above rest) state);
-            Leave name metadata ↦ visited a s visit (Met name metadata) rest state;
-            Look name kind above ↦
+            Leave spot metadata ↦
+              visited a s cap visit spot (Met (shown spot) metadata) rest state;
+            Look spot kind above ↦
               host_bind
                 a
                 Sight
                 (Turn (Progress s) s)
-                (look a cap (is_followed follows kind) name)
+                (look a cap followed (asked spot))
                 (λsight.
                   match sight {
-                    Unseen cause ↦ visited a s visit (NotSeen name kind cause) rest state;
+                    Unseen cause ↦
+                      visited a s cap visit spot (NotSeen (shown spot) kind cause) rest state;
                     Nowhere metadata ↦
-                      visited a s visit (MetLeadingNowhere name metadata) rest state;
-                    Seen metadata ↦
+                      visited
+                        a
+                        s
+                        cap
+                        visit
+                        spot
+                        (MetLeadingNowhere (shown spot) metadata)
+                        rest
+                        state;
+                    Seen _ metadata ↦
                       match what_next (entering metadata) above metadata {
-                        TakeAsEntry ↦ visited a s visit (Met name metadata) rest state;
-                        KeepOut ↦ visited a s visit (NotEntered name) rest state;
+                        TakeAsEntry ↦
+                          visited a s cap visit spot (Met (shown spot) metadata) rest state;
+                        KeepOut ↦
+                          visited a s cap visit spot (NotEntered (shown spot)) rest state;
                         GoIn ↦
                           host_bind
                             a
                             (Result IOError (List DirEntry))
                             (Turn (Progress s) s)
-                            (read_folder a cap name)
+                            (read_folder a cap (asked spot))
                             (λread.
                               match read {
-                                Err cause ↦ visited a s visit (NotRead name cause) rest state;
+                                Err cause ↦
+                                  visited
+                                    a
+                                    s
+                                    cap
+                                    visit
+                                    spot
+                                    (NotRead (shown spot) cause)
+                                    rest
+                                    state;
                                 Ok entries ↦
                                   host_pure
                                     a
                                     (Turn (Progress s) s)
                                     (go_on
                                       s
-                                      (into_folder name metadata entries above rest)
+                                      (into_folder spot metadata entries above rest)
                                       state)
                               })
                       }
@@ -231,7 +390,9 @@ fn go_on (s : Type) (tasks : List Task) (state : s) : Turn (Progress s) s =
 fn visited
       (a : Auth)
       (s : Type)
-      (visit : Meeting → s → HostIO a s)
+      (cap : Cap a)
+      (visit : Place a → Meeting → s → HostIO a s)
+      (spot : Spot)
       (meeting : Meeting)
       (rest : List Task)
       (state : s)
@@ -240,33 +401,140 @@ fn visited
     a
     s
     (Turn (Progress s) s)
-    (visit meeting state)
+    (visit (MkPlace a cap (asked spot)) meeting state)
     (λlater. host_pure a (Turn (Progress s) s) (go_on s rest later))
 
 fn into_folder
-      (name : Bytes)
+      (folder : Spot)
       (metadata : FileMetadata)
       (entries : List DirEntry)
       (above : List FileMetadata)
       (rest : List Task)
     : List Task =
-  Cons Task (Contents name entries (Cons FileMetadata metadata above))
-  (Cons Task (Leave name metadata)
+  Cons Task (Contents folder entries (Cons FileMetadata metadata above))
+  (Cons Task (Leave folder metadata)
   rest)
 
 fn next_entry
-      (folder : Bytes) (entries : List DirEntry) (above : List FileMetadata) (rest : List Task)
+      (folder : Spot) (entries : List DirEntry) (above : List FileMetadata) (rest : List Task)
     : List Task =
   match entries {
     Nil ↦ rest;
     Cons entry more ↦
       match entry {
         DirEntry.MkDirEntry name kind ↦
-          Cons Task (Look (name_inside folder name) (Some FileKind kind) above)
+          Cons Task (Look (spot_inside folder name) (Some FileKind kind) above)
           (Cons Task (Contents folder more above)
           rest)
       }
   }
+```
+
+**Without `-L` nobody can lead the walk elsewhere.** It opens the folder that
+the operand names once, and asks for everything in it from there, with a
+capability at that folder that follows no link. If somebody else puts a link in
+the place of a folder of the tree, the walk refuses the link. So the caller has
+to use the `Place` that comes with a meeting for whatever it does with the
+entry. The name in the meeting begins with the operand, and is for messages.
+
+Two things are done with care at the operand itself:
+
+- The walk looks at the folder again once it is open, and asks the caller about
+  that. The name can have come to stand for another one since the first look.
+- The list of its entries is read by its name from the working folder. To read
+  it from inside would need the right to search the folder. A wrong list does no
+  harm, since the entries are asked for in the open folder.
+
+```ken
+-- The body gets a capability at the folder. What is there at `path` counts if a link was
+-- followed or if the name says so. Otherwise a link is no folder.
+
+pub proc at_folder
+      (a : Auth)
+      (r : Type)
+      (through : Bool)
+      (cap : Cap a)
+      (path : Bytes)
+      (body : Cap a → HostIO a r)
+    : HostIO a (Result FileError (ResourceBracketResult r r))
+    visits [FS] =
+  match through {
+    True ↦ withCapabilityAt a r r cap path (λinner. resource_as_error a r (body inner));
+    False ↦ withEntryCapabilityAt a r r cap path (λinner. resource_as_error a r (body inner))
+  }
+
+-- `d/` and `d/.` name a folder, also if `d` is a link to it.
+
+pub fn names_what_is_there (name : Bytes) : Bool =
+  match reverse UInt8 (bytes_to_list name) {
+    Nil ↦ False;
+    Cons last rest ↦
+      match uint8_to_int last {
+        47 ↦ True;
+        46 ↦ begins_with_slash rest;
+        _ ↦ False
+      }
+  }
+
+pub fn begins_with_slash (octets : List UInt8) : Bool =
+  match octets {
+    Nil ↦ False;
+    Cons octet _ ↦ eq_int (uint8_to_int octet) 47
+  }
+
+proc walk_inside
+      (a : Auth)
+      (s : Type)
+      (cap : Cap a)
+      (inner : Cap a)
+      (entering : FileMetadata → Entering)
+      (visit : Place a → Meeting → s → HostIO a s)
+      (operand : Bytes)
+      (state : s)
+    : HostIO a (Walked s)
+    visits [FS] =
+  let ended : Meeting → HostIO a (Walked s) =
+    λmeeting. only_met a s visit (MkPlace a inner b".") meeting state
+  in
+    host_bind
+      a
+      (Result IOError FileMetadata)
+      (Walked s)
+      (entry_metadata a inner b".")
+      (λfound.
+        match found {
+          Err cause ↦ ended (NotSeen operand (None FileKind) cause);
+          Ok metadata ↦
+            match what_next (entering metadata) (Nil FileMetadata) metadata {
+              TakeAsEntry ↦ ended (Met operand metadata);
+              KeepOut ↦ ended (NotEntered operand);
+              GoIn ↦
+                host_bind
+                  a
+                  (Result IOError (List DirEntry))
+                  (Walked s)
+                  (read_folder a cap operand)
+                  (λread.
+                    match read {
+                      Err cause ↦ ended (NotRead operand cause);
+                      Ok entries ↦
+                        walk_from
+                          a
+                          s
+                          inner
+                          False
+                          entering
+                          visit
+                          (into_folder
+                            (MkSpot operand b".")
+                            metadata
+                            entries
+                            (Nil FileMetadata)
+                            (Nil Task))
+                          state
+                    })
+            }
+        })
 ```
 
 **A folder that the walk is in is not entered again.** Such a folder is met
@@ -349,17 +617,6 @@ fn is_same_number (one : Option Int) (other : Option Int) : Bool =
       match other {
         None ↦ False;
         Some another ↦ eq_int number another
-      }
-  }
-
-fn is_followed (follows : Follows) (kind : Option FileKind) : Bool =
-  match follows {
-    NoLinks ↦ False;
-    AllLinks ↦ True;
-    OperandLinks ↦
-      match kind {
-        None ↦ True;
-        Some _ ↦ False
       }
   }
 ```
@@ -463,7 +720,8 @@ fn resource_error_cause (problem : ResourceError) : IOError =
     None ↦ IOError.Other 5
   }
 
-data Sight = Seen FileMetadata | Nowhere FileMetadata | Unseen IOError
+-- `Seen` says whether a link was followed to what was seen.
+data Sight = Seen Bool FileMetadata | Nowhere FileMetadata | Unseen IOError
 
 proc look
       (a : Auth) (cap : Cap a) (followed : Bool) (name : Bytes)
@@ -479,7 +737,7 @@ proc look
         Err cause ↦ host_pure a Sight (Unseen cause);
         Ok metadata ↦
           match bool_and followed (is_link metadata) {
-            False ↦ host_pure a Sight (Seen metadata);
+            False ↦ host_pure a Sight (Seen False metadata);
             True ↦
               host_bind
                 a
@@ -492,7 +750,7 @@ proc look
 
 fn sight_through (link : FileMetadata) (led : Result IOError FileMetadata) : Sight =
   match led {
-    Ok target ↦ Seen target;
+    Ok target ↦ Seen True target;
     Err cause ↦
       match is_missing cause {
         True ↦ Nowhere link;
@@ -575,7 +833,10 @@ import Capability.Process.Report (Report, complain, no_report)
 
 data Counted = MkCounted Int Report
 
-proc count_one (meeting : Meeting) (counted : Counted) : HostIO AFull Counted visits [Console] =
+proc count_one
+      (_place : Place AFull) (meeting : Meeting) (counted : Counted)
+    : HostIO AFull Counted
+    visits [Console] =
   match counted {
     MkCounted number report ↦
       match meeting {
@@ -679,11 +940,15 @@ this walk does not serve it.
 cannot look at. Only the caller knows the message for it, and whether the exit
 code changes.
 
-**Names go from the working directory.** The host resolves the name of each
-entry anew. If another process replaces a folder above it by a link, the walk
-goes through that link. The host never leaves the working directory. A walk that
-holds each folder open and goes from there would close the gap, and the host
-does not offer it.
+**With `-L` the walk can be led elsewhere.** Such a walk has to follow links, so
+it asks for every entry by its whole name from the working folder. If somebody
+else puts a link in the place of a folder above the entry, the walk goes through
+that link. The host never leaves the working folder. A tool that runs as root
+should not walk with `-L` through a tree in which somebody else can write.
+
+**One open folder is enough.** The host goes from it to each entry one name at a
+time and refuses every link on the way, however deep the entry lies. A folder
+held open on each level would take one descriptor for each.
 
 **The order is that of the host.** Sorting would need all names in memory in
 another form, and GNU's tools do not sort either.

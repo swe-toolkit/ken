@@ -121,18 +121,23 @@ const help_text : Bytes =
 
 ## What another process can change
 
-Every name goes from the working folder. If another process puts a link in the
-place of a folder while `-R` works in it, the names below lead through the link,
-and other files of the working folder get the new group. The host never leaves
-the working folder. It takes the right to write to a folder of the tree. So a
-tree that others may write to is not safe to change with `-R` while they work in
-it. That holds for root above all, who may change every file: if `ann` can write
-to a folder in `home`, then `ann` can lead a `chgrp -R` of root to any other file
-below the working folder, and no message tells. An entry that becomes a link itself
-is changed as a link, unless links are followed.
+With `-R` the tool opens the folder that an operand names, and goes on from
+there. It follows no link on the way to an entry. Somebody else who can write to
+a folder of the tree can still move entries in it and out of it while the tool
+works. But a link in the place of a folder leads nowhere: the names below it are
+refused with `Capability denied`, and the exit code is 1. An entry that becomes a
+link itself is changed as a link, or not at all.
 
-GNU holds each folder open and goes on from there, which leaves less room for
-this.
+**Two kinds of links are followed, and these can be led anywhere** in the working
+folder:
+
+- **With `-L` every link is followed**, so each name goes from the working folder,
+  through whatever is there then. If `ann` can write to a folder in `home`, then
+  `ann` can lead a `chgrp -RL` of root to any other file below the working folder,
+  and no message tells. So do not use `-RL` as root on a tree in which somebody
+  else can write, above all not with `/` as the working folder.
+- **With `-H` and without `-h`** the target of a link in the tree gets the group,
+  as with GNU. Whoever can write to the tree can make such a link.
 
 ## Divergences from GNU
 
@@ -144,11 +149,12 @@ says otherwise.
   denied`. So `/` itself is no operand, and `--preserve-root` matters only if
   `/` is the working folder. Then `.` is refused as by GNU. No test names an
   absolute path, so that part has no row.
-- **A tree in which somebody else can write.** With `-R` the tool [can be led to
+- **A tree in which somebody else can write.** With `-RL` the tool [can be led to
   other files](#what-another-process-can-change) of the working folder, without a
-  message. GNU goes on from open folders and is not led away. So do not use `-R` as
-  root on such a tree, above all not with `/` as the working folder. There is no
-  row, since it takes another process at the right moment.
+  message. GNU goes on from open folders and is not led away.
+- **A folder that somebody replaces by a link** during `-R`. The tool refuses the
+  names below it: `changing group of 'd/s/f': Capability denied`, with exit 1. GNU
+  has the folder open and goes on in it.
 - **`-v` and a link that leads nowhere.** GNU prints a number from memory that
   nothing was written to: `failed to change group of 'n' from 3921206832 to
   staff`. The tool leaves out `from` and the number.
