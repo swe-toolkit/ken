@@ -100,8 +100,7 @@ no output directory and does not invoke the linker.
   bound their checked identity. Thus the reference in U may be
   `source::Some::Kind::Kind` while L's table names the same identity
   `source::library:L::Some::Kind::Kind`; this difference is not a
-  disagreement. If U's files have not bound a referenced identity, the
-  comparison refuses it.
+  disagreement.
 - controls: The with/without program-import pair holds the library
   declarations fixed and varies only whether the program has loaded the
   file module. The U-without-import case checks the library-provided
@@ -144,14 +143,33 @@ no output directory and does not invoke the linker.
 
 - promise class: durable invariant.
 - spec: §49 §§4.3, 5, 7.5.
-- given: U uses `map plan` while L's `plan` is not fully applied. Compare
-  the same call through the source and separate-library paths.
-- expect: Both paths produce the same mapped results. No closure, frame,
-  or host-dispatch context crosses the library boundary.
-- controls: Use a list with multiple distinguishable elements so applying
-  `plan` through `map` is observable; compare against direct source use.
-- why: A partially applied function is compiled and used within a side;
-  the native library boundary carries only the admitted values.
+- given: L exports first-table `plan : Int → Int`. U exports first-table
+  `map_plan : List Int → List Int`, whose body uses `map plan` with `plan`
+  not fully applied. A program calls `map_plan` with a list containing
+  multiple distinguishable integers. Compare the mapped result with the
+  single-graph source build.
+- expect: The mapped results agree with source. Capture each actual
+  adapter invocation using the exact §4.3 call shape: `services`, `args`,
+  and `result` inputs, with status out and no additional argument. The
+  program-to-U edge has one
+  `List Int` carrier argument and result; each U-to-L `plan` edge has one
+  `Int` carrier argument and result. The `List Int` input and result
+  carriers have `word0` identifying their list nodes in the caller
+  activation and `word1 = 0`; each `Int` carrier decodes as `NativeIntV1`
+  for the corresponding element. The services pointer is the caller's
+  `GeneratedActivationServicesV1` for that activation. No other carrier,
+  closure environment, frame, or host-dispatch context appears in the
+  boundary record. The `plan` function value stays local to U's `map`
+  computation.
+- controls: Record every adapter entry's ABI operands and pointed-to
+  carrier values. An extra context argument, a non-`List Int`/`Int`
+  carrier, or a services pointer other than the caller block must mismatch
+  the record even if mapped outputs match. Keep the source and separate
+  calls identical; multiple distinct list elements make each `plan`
+  result observable.
+- why: Equal mapped values alone do not show what crossed the boundary.
+  The adapter invocation record is the structural oracle; the result
+  comparison separately checks the computation.
 
 ### runtime/native-library/theorem-using-library-checks-as-source
 
