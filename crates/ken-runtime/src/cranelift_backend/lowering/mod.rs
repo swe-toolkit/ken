@@ -605,7 +605,8 @@ pub(in crate::cranelift_backend) use super::planning::{
     RecursiveCarrierSlot, RecursiveCarrierVariant,
     RecursiveResidualChildKind,
     SynthesizedAggregateNode, SynthesizedAggregatePath, SynthesizedAggregateRoot, PlannedAggregateOwnership,
-    dead_arm_effect_trap, sleep_deadline_domain_trap, malformed_dynamic_constructor_trap,
+    dead_arm_effect_trap, joins_before_match, sleep_deadline_domain_trap, malformed_dynamic_constructor_trap,
+    produces_deforestable_aggregate_with_ih, requires_heterogeneous_deforestation,
     JoinResultRepresentation, PredeclaredFunctionId, StaticOriginId, WordJoins,
     StaticResponseContinuation, StaticResponseContinuationId, RelayHostResponseArm,
     StaticResponseArgumentBinding, StaticResponseEffectInput, StaticResponseEnvironmentBinding,
@@ -3771,8 +3772,8 @@ struct Lowering<'a> {
     /// The run-time branches whose arms are being lowered with the code after
     /// them, outermost first. `finish_planned_join` takes a branch off.
     arms_with_suffix: std::cell::RefCell<Vec<StaticOriginId>>,
-    /// The joins an earlier attempt refused; the plan has them as
-    /// `CarrierWord`.
+    /// The joins an earlier attempt refused, and those whose refusal the planner foresaw;
+    /// the plan has them as `CarrierWord`.
     forced_carrier_joins: BTreeSet<StaticOriginId>,
     /// Present on every module compile; direct inert test fixtures use None.
     refused_scalar_join: Option<&'a std::cell::RefCell<joins::ScalarJoinRefusals>>,
@@ -5186,6 +5187,15 @@ pub fn with_checked_ih_direct_application_mutation<T>(
         CHECKED_IH_DIRECT_APPLICATION_MUTATION_APPLICATIONS.with(std::cell::Cell::get);
     drop(restore);
     (result, observations, applications)
+}
+
+/// The applications counted are those of one attempt. A planted fault that is taken for a
+/// refusal begins again, and is applied again then.
+#[cfg(feature = "px8-ds-test-support")]
+fn forget_checked_ih_direct_applications_of_the_last_attempt() {
+    CHECKED_IH_DIRECT_APPLICATION_OBSERVATIONS
+        .with(|observations| observations.borrow_mut().clear());
+    CHECKED_IH_DIRECT_APPLICATION_MUTATION_APPLICATIONS.with(|applications| applications.set(0));
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -13883,15 +13893,6 @@ fn immediate_binder_eliminator(
     let field = index.checked_sub(argument_binder_offset)?;
     (field < argument_binders).then_some((field, eliminator))
 }
-fn requires_heterogeneous_deforestation(expr: &RuntimeExpr) -> bool {
-    matches!(
-        expr,
-        RuntimeExpr::Match { .. }
-            | RuntimeExpr::ComputationalMatch { .. }
-            | RuntimeExpr::If { .. }
-            | RuntimeExpr::Call { .. }
-    ) && produces_deforestable_aggregate_with_ih(expr, &BTreeSet::new())
-}
 fn reaches_environment_computational_recursor(
     expr: &RuntimeExpr,
     env: &[LoweringEnvironmentBinding],
@@ -13917,75 +13918,6 @@ fn reaches_environment_computational_recursor(
         .collect();
     produces_deforestable_aggregate_with_ih(expr, &recursive_hypotheses)
         && !produces_deforestable_aggregate_with_ih(expr, &BTreeSet::new())
-}
-fn shifted_aggregate_ihs(aggregate_ihs: &BTreeSet<usize>, by: usize) -> BTreeSet<usize> {
-    aggregate_ihs.iter().map(|index| index + by).collect()
-}
-fn produces_deforestable_aggregate_with_ih(
-    expr: &RuntimeExpr,
-    aggregate_ihs: &BTreeSet<usize>,
-) -> bool {
-    match expr {
-        RuntimeExpr::CheckedJoinSite { body, .. } => {
-            produces_deforestable_aggregate_with_ih(body, aggregate_ihs)
-        }
-        RuntimeExpr::Construct { .. } => true,
-        RuntimeExpr::Let { body, .. } => {
-            produces_deforestable_aggregate_with_ih(body, &shifted_aggregate_ihs(aggregate_ihs, 1))
-        }
-        RuntimeExpr::Match { cases, .. } => {
-            !cases.is_empty()
-                && cases.iter().all(|case| {
-                    produces_deforestable_aggregate_with_ih(
-                        &case.body,
-                        &shifted_aggregate_ihs(aggregate_ihs, case.binders),
-                    )
-                })
-        }
-        RuntimeExpr::ComputationalMatch { cases, .. } => {
-            !cases.is_empty()
-                && cases.iter().all(|case| {
-                    let mut case_ihs = (0..case.ih_binder_count()).collect::<BTreeSet<_>>();
-                    case_ihs.extend(aggregate_ihs.iter().map(|index| {
-                        index + case.ih_binder_count() + case.argument_binders
-                    }));
-                    produces_deforestable_aggregate_with_ih(&case.body, &case_ihs)
-                })
-        }
-        RuntimeExpr::If {
-            then_expr,
-            else_expr,
-            ..
-        } => {
-            produces_deforestable_aggregate_with_ih(then_expr, aggregate_ihs)
-                && produces_deforestable_aggregate_with_ih(else_expr, aggregate_ihs)
-        }
-        RuntimeExpr::Call { callee, .. } => {
-            if let RuntimeExpr::Var(index) = callee.as_ref() {
-                return usize::try_from(*index).is_ok_and(|index| aggregate_ihs.contains(&index));
-            }
-            match callee.as_ref() {
-                RuntimeExpr::Closure {
-                    captures,
-                    params,
-                    body,
-                } => produces_deforestable_aggregate_with_ih(
-                    body,
-                    &shifted_aggregate_ihs(aggregate_ihs, params.len() + captures.len()),
-                ),
-                RuntimeExpr::LexicalClosure {
-                    captures,
-                    params,
-                    body,
-                } => produces_deforestable_aggregate_with_ih(
-                    body,
-                    &shifted_aggregate_ihs(aggregate_ihs, params.len() + captures.len()),
-                ),
-                _ => false,
-            }
-        }
-        _ => false,
-    }
 }
 /// The constructors that the arms of `expr` build. It reads the forms that
 /// [`produces_deforestable_aggregate_with_ih`] accepts.

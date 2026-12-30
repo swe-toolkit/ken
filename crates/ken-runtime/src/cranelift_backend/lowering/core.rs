@@ -2601,6 +2601,8 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
+    #[cfg(feature = "px8-ds-test-support")]
+    forget_checked_ih_direct_applications_of_the_last_attempt();
     #[cfg(test)]
     {
         scale_b_reset_emission_attempt();
@@ -3401,7 +3403,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         constant_texts: Some(Default::default()),
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
-        forced_carrier_joins: word_joins.refused.clone(),
+        forced_carrier_joins: word_joins.all(),
         refused_scalar_join: Some(refused_scalar_join),
         native_join_plan,
         consumed_join_sites: BTreeSet::new(),

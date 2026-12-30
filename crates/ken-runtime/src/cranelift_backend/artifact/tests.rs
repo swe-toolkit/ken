@@ -140,12 +140,12 @@ fn scalar_join_feedback_does_not_retry_unmarked_recursive_backedge() {
 }
 
 /// Promise: durable invariant. SOURCE: the driver's own contract. MEASURED: the attempts
-/// that the driver makes, and its answer, when the planner chose a word for a host's
-/// answer and the attempt then ends in an error without a refused join. CLAIMED: the
-/// choice cannot cost a program its build or change the text of its refusal. GAP: the
-/// attempts are stand-ins; no Ken program is known that needs the second one.
+/// that the driver makes, and its answer, when foresight changed the plan and the attempt
+/// then ends in an error without a refused join. CLAIMED: foresight cannot cost a program
+/// its build or change the text of its refusal. GAP: the attempts are stand-ins; no Ken
+/// program is known that needs the second one.
 #[test]
-fn a_word_chosen_for_a_hosts_answer_is_given_up_when_the_build_ends_in_an_error() {
+fn foresight_is_given_up_when_the_build_ends_in_an_error() {
     let refusal = |reason: &'static str| {
         crate::cranelift_backend::surface::unsupported(
             LoweringCause::PlannerInvariant,
@@ -156,11 +156,11 @@ fn a_word_chosen_for_a_hosts_answer_is_given_up_when_the_build_ends_in_an_error(
     for builds_without in [true, false] {
         let mut told = Vec::new();
         let result = compile_with_scalar_join_feedback(|words, _| {
-            told.push(words.host_answers);
+            told.push(words.foresees);
             assert!(words.refused.is_empty());
-            if words.host_answers {
-                words.host_answer_chosen.set(true);
-                return Err(refusal("with the choice"));
+            if words.foresees {
+                words.changed.set(true);
+                return Err(refusal("with foresight"));
             }
             if builds_without {
                 Ok(())
@@ -180,14 +180,14 @@ fn a_word_chosen_for_a_hosts_answer_is_given_up_when_the_build_ends_in_an_error(
 }
 
 /// Promise: durable invariant. SOURCE: `refuses_the_program`. MEASURED: the attempts and
-/// the answer after an error of every kind in the first attempt, and of every cause where
-/// the kind carries one. The planner made its choice, and a second attempt would succeed.
-/// CLAIMED: the choice costs no program its build, and a second start hides no error of
+/// the answer after an error of every kind in the first attempt, and after every cause that
+/// the rule looks at. Foresight changed the plan, and a second attempt would succeed.
+/// CLAIMED: foresight costs no program its build, and a second start hides no error of
 /// the compiler, of its target or of a resource. GAP: the attempts are stand-ins, and the
 /// last three kinds come only from running a program, so no attempt gives them today.
 /// `rt_parity_native` puts real faults into finished bodies.
 #[test]
-fn only_a_refusal_of_the_program_begins_again_without_the_choice() {
+fn only_a_refusal_of_the_program_begins_again_without_foresight() {
     use crate::cranelift_backend::surface::{backend_module, unsupported};
     use LoweringCause::{
         Admission, Backend, Capacity, FinishedCode, Fragment, PlannerInvariant, ResourceEnforcement,
@@ -241,8 +241,8 @@ fn only_a_refusal_of_the_program_begins_again_without_the_choice() {
         let mut attempts = 0;
         let result = compile_with_scalar_join_feedback(|words, _| {
             attempts += 1;
-            if words.host_answers {
-                words.host_answer_chosen.set(true);
+            if words.foresees {
+                words.changed.set(true);
                 return Err(error.clone());
             }
             Ok(())

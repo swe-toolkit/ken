@@ -1521,15 +1521,16 @@ fn r2_process_carrier_domain_keeps_persistent_match_child_owners() {
     in_large_stack_thread("rt-escape-r2-process-carrier-owners", || {
         let root = output_dir("r2-process-carrier-owners");
         let (compiled, diagnostics) =
+            // With foresight these children have a word at once, and none is left to look at.
             ken_runtime::with_static_response_feasibility_diagnostics(|| {
-                ken_cli::build_native_program_with_roots(
+                ken_runtime::without_join_foresight(|| ken_cli::build_native_program_with_roots(
                     &r2_inside_a_bind(),
                     ken_cli::SourceFormat::Ken,
         &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
                     "rt_escape_r2_cross_buffer_freeze",
                     root.path(),
                     ken_runtime::boundary_resource_profile::starter_smoke_profile(),
-                )
+                ))
             });
         compiled.expect("r2 compiles to an artifact before inspecting its owner plan");
         assert!(!diagnostics.is_empty(), "a completed r2 source ownership plan");

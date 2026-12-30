@@ -2360,6 +2360,11 @@ pub(super) fn record_checked_ih_generated_entry_confluences(
         CheckedIhGeneratedEntryConfluence,
     >,
 ) {
+    // A planted fault that lowering takes for a refusal begins again with a new plan, and
+    // the proofs counted for it are those of the last one.
+    FORWARD_RET_AUTHORITY_OBSERVATIONS.with(|observations| observations.borrow_mut().clear());
+    FORWARD_RET_AUTHORITY_APPLICATIONS.with(|count| count.set(0));
+    FORWARD_RET_AUTHORITY_POPULATION_SOURCES.with(|sources| sources.borrow_mut().clear());
     if !GENERATED_ENTRY_OBSERVATION_ACTIVE.with(Cell::get) {
         return;
     }
@@ -4455,7 +4460,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_answers_a_
 }
 
 /// Closed recipe for a synthesized result of a registry primitive.
-fn primitive_result_recipe(expr: &RuntimeExpr) -> Option<SynthesizedAggregateNode> {
+pub(super) fn primitive_result_recipe(expr: &RuntimeExpr) -> Option<SynthesizedAggregateNode> {
     use SynthesizedAggregateNode as N;
     use SynthesizedFixedConstructorRole as R;
     const SCALAR_LIST: SynthesizedAggregateNode =
