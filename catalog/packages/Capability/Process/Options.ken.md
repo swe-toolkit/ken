@@ -341,6 +341,89 @@ fn on_argument
   }
 ```
 
+### What was read before the end
+
+Some options do something at once, such as printing a warning, also if a later
+argument ends the run. `read_up_to_ending` gives the ending and the state before
+the argument that brings it. It reads the arguments as `read_valued_arguments`
+does, and once more, one at a time, if they end the run.
+
+```ken
+pub data Reading s = MkReading s (Option Ending)
+
+export MkReading
+
+pub fn read_up_to_ending
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (names : List (ValuedName a))
+      (takes : UInt8 → Takes)
+      (first_ends : Bool)
+      (step : s → Given a → Result Ending s)
+      (seen : s)
+      (argv : List Bytes)
+    : Reading s =
+  reading_of
+    s
+    first_ends
+    (read_valued_arguments a s tool names takes first_ends step)
+    seen
+    argv
+    (read_valued_arguments a s tool names takes first_ends step seen argv)
+
+fn reading_of
+      (s : Type)
+      (first_ends : Bool)
+      (read : s → List Bytes → Result Ending s)
+      (seen : s)
+      (argv : List Bytes)
+      (whole : Result Ending s)
+    : Reading s =
+  match whole {
+    Ok state ↦ MkReading s state (None Ending);
+    Err ending ↦ up_to_ending s first_ends read ending seen argv
+  }
+
+-- An option is one argument, or two if the second is its value. `read` tells which.
+fn up_to_ending
+      (s : Type)
+      (first_ends : Bool)
+      (read : s → List Bytes → Result Ending s)
+      (ending : Ending)
+      (seen : s)
+      (argv : List Bytes)
+    : Reading s =
+  match argv {
+    Nil ↦ MkReading s seen (Some Ending ending);
+    Cons first rest ↦
+      match begins_operands first_ends (shape_of first) {
+        True ↦ MkReading s seen (Some Ending ending);
+        False ↦
+          match read seen (Cons Bytes first (Nil Bytes)) {
+            Ok later ↦ up_to_ending s first_ends read ending later rest;
+            Err _ ↦
+              match rest {
+                Nil ↦ MkReading s seen (Some Ending ending);
+                Cons value more ↦
+                  match read seen (Cons Bytes first (Cons Bytes value (Nil Bytes))) {
+                    Ok later ↦ up_to_ending s first_ends read ending later more;
+                    Err _ ↦ MkReading s seen (Some Ending ending)
+                  }
+              }
+          }
+      }
+  }
+
+fn begins_operands (first_ends : Bool) (shape : Shape) : Bool =
+  match shape {
+    TwoDashes ↦ True;
+    Plain ↦ first_ends;
+    LongText _ ↦ False;
+    Letters _ ↦ False
+  }
+```
+
 ### Long names
 
 A long option may be shortened to any start that fits one name only. If a start
@@ -897,6 +980,42 @@ theorem operands_are_kept
   }
 ```
 
+If no argument ends the run, `read_up_to_ending` has the state of
+`read_valued_arguments`, and no ending.
+
+```ken
+pub proof reads_the_same for read_up_to_ending
+      (a : Type)
+      (s : Type)
+      (tool : Bytes)
+      (names : List (ValuedName a))
+      (takes : UInt8 → Takes)
+      (first_ends : Bool)
+      (step : s → Given a → Result Ending s)
+      (seen : s)
+      (argv : List Bytes)
+      (state : s)
+    : Equal
+        (Result Ending s)
+        (read_valued_arguments a s tool names takes first_ends step seen argv)
+        (Ok Ending s state)
+      → Equal
+        (Reading s)
+        (read_up_to_ending a s tool names takes first_ends step seen argv)
+        (MkReading s state (None Ending)) =
+  cong
+    (Result Ending s)
+    (Reading s)
+    (read_valued_arguments a s tool names takes first_ends step seen argv)
+    (Ok Ending s state)
+    (reading_of
+      s
+      first_ends
+      (read_valued_arguments a s tool names takes first_ends step)
+      seen
+      argv)
+```
+
 ## Design notes
 
 **A state and a step, not a list of options.** A list would be simpler to go
@@ -929,4 +1048,5 @@ All declarations are transparent checked terms over `List`, `Bytes` and
 `Result`. The package adds no postulate and no primitive, so its
 `trusted_base()` delta is empty. The types `Split`, `Found` and `LettersRead`,
 `find_long` and what it calls are private. The consumers are `examples/id`,
-`examples/whoami`, `examples/groups`, `examples/ls` and `examples/install`.
+`examples/whoami`, `examples/groups`, `examples/ls`, `examples/install` and
+[`Capability.Filesystem.OwnerChange`](../Filesystem/OwnerChange.ken.md).

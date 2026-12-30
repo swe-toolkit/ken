@@ -1,0 +1,1144 @@
+# What GNU coreutils 9.7 gave with LC_ALL=C and mask 022, each command in a new folder with this
+# tree, behind `owners.c`, which states the accounts and the owners. A line is one of these:
+#   + LINE        an entry of the tree, as after `given`
+#   == NAME       the rows of a group follow
+#   $ ARGUMENTS   a command. "" is an empty argument, \s a space and \n a new line.
+#   given LINE    one more entry, or another mode for one, or a line of `OWNERS_STATED`
+#   > LINE        on standard output, and ! LINE on standard error. With -R the entries of a
+#                 folder come in the order of the file system, so the order is not compared.
+#   now LINE      an entry whose mode has changed
+#   call NAME USER GROUP            a change that was made. `-` leaves a number as it is.
+#   refused NAME USER GROUP ERRNO   a change that was not made
+#   exit CODE     if it is not 0
+# An entry is `file NAME TEXT MODE`, `dir NAME MODE`, `fifo NAME MODE`, `socket NAME MODE` or
+# `link NAME TEXT`, then its access time and its modification time (one time stands for both
+# after `link`). `same NAME OTHER` is another name of a file, and `owner NAME USER GROUP` is who
+# has it, if not 1000 and 1000.
++ file f x 644 60.000000000 60.000000000
++ file g x 644 60.000000000 60.000000000
++ file s x 6755 60.000000000 60.000000000
++ file t x 2745 60.000000000 60.000000000
++ dir d 755 60.000000000 60.000000000
++ dir d/sub 755 60.000000000 60.000000000
++ dir od 755 60.000000000 60.000000000
++ file d/a x 644 60.000000000 60.000000000
++ file d/sub/b x 644 60.000000000 60.000000000
++ file od/z x 644 60.000000000 60.000000000
++ file out x 644 60.000000000 60.000000000
++ link l f 60.000000000
++ link n nowhere 60.000000000
++ link d/lo ../out 60.000000000
++ link d/ld ../od 60.000000000
++ link top d 60.000000000
++ file other x 644 60.000000000 60.000000000
++ same hard other
++ owner other 1000 996
+== commands of the frame
+$ node f
+call f 1000 -
+$ 1000 f
+call f 1000 -
+$ root f
+! chown: changing ownership of 'f': Operation not permitted
+refused f 0 - 1
+exit 1
+$ -v root f
+> failed to change ownership of 'f' from node to root
+! chown: changing ownership of 'f': Operation not permitted
+refused f 0 - 1
+exit 1
+$ 0 f
+! chown: changing ownership of 'f': Operation not permitted
+refused f 0 - 1
+exit 1
+$ node:python f
+call f 1000 996
+$ -v node:python f
+> changed ownership of 'f' from node:node to node:python
+call f 1000 996
+$ -c node:python f
+> changed ownership of 'f' from node:node to node:python
+call f 1000 996
+$ -v node f
+> ownership of 'f' retained as node
+call f 1000 -
+$ -v node:node f
+> ownership of 'f' retained as node:node
+call f 1000 1000
+$ :python f
+call f - 996
+$ -v :python f
+> changed ownership of 'f' from node:node to :python
+call f - 996
+$ node: f
+call f 1000 1000
+$ node: other
+call hard 1000 1000
+$ -v node: other
+> changed ownership of 'other' from node:python to node:node
+call hard 1000 1000
+$ : f
+call f - -
+$ -v : f
+> ownership of 'f' retained
+call f - -
+$ "" f
+call f - -
+$ -v "" f
+> ownership of 'f' retained
+call f - -
+$ node.python f
+! chown: warning: '.' should be ':': 'node.python'
+call f 1000 996
+$ .python f
+! chown: warning: '.' should be ':': '.python'
+call f - 996
+$ 1000.996 f
+! chown: warning: '.' should be ':': '1000.996'
+call f 1000 996
+$ node.nosuch f
+! chown: invalid user: 'node.nosuch'
+exit 1
+$ nosuch f
+! chown: invalid user: 'nosuch'
+exit 1
+$ nosuch:python f
+! chown: invalid user: 'nosuch:python'
+exit 1
+$ node:nosuch f
+! chown: invalid group: 'node:nosuch'
+exit 1
+$ 1000: other
+! chown: invalid spec: '1000:'
+exit 1
+$ 12345: f
+! chown: invalid spec: '12345:'
+exit 1
+$ +1000:+996 f
+call f 1000 996
+$ root:python f
+! chown: changing ownership of 'f': Operation not permitted
+refused f 0 996 1
+exit 1
+$ -v root:python f
+> failed to change ownership of 'f' from node:node to root:python
+! chown: changing ownership of 'f': Operation not permitted
+refused f 0 996 1
+exit 1
+$ 4294967295 f
+! chown: invalid user: '4294967295'
+exit 1
+$ 4294967294 f
+! chown: changing ownership of 'f': Operation not permitted
+refused f 4294967294 - 1
+exit 1
+$ 4294967296:996 f
+! chown: invalid user: '4294967296:996'
+exit 1
+$ -- -1:996 f
+! chown: invalid user: '-1:996'
+exit 1
+$ node:python:x f
+! chown: invalid group: 'node:python:x'
+exit 1
+$ --from=node :python f
+call f - 996
+$ --from=root :python f
+$ --from=node:node :python f
+call f - 996
+$ --from=:python node:npm f other
+call hard 1000 999
+$ --from=root -v :python f
+> ownership of 'f' retained as node:node
+$ --from=node -v :python f
+> changed ownership of 'f' from node:node to :python
+call f - 996
+$ --from=1000:1000 :python f
+call f - 996
+$ --from= :python f
+call f - 996
+$ --reference=other f
+call f 1000 996
+$ --reference=other -v f
+> changed ownership of 'f' from node:node to node:python
+call f 1000 996
+$ --reference=l -v other
+> changed ownership of 'other' from node:python to node:node
+call hard 1000 1000
+$ -h :python l
+call l - 996
+$ -R :python d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -Rv :python d
+> changed ownership of 'd/ld' from node:node to :python
+> changed ownership of 'd/a' from node:node to :python
+> changed ownership of 'd/lo' from node:node to :python
+> changed ownership of 'd/sub/b' from node:node to :python
+> changed ownership of 'd/sub' from node:node to :python
+> changed ownership of 'd' from node:node to :python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -R node d
+call d/ld 1000 -
+call d/a 1000 -
+call d/lo 1000 -
+call d/sub/b 1000 -
+call d/sub 1000 -
+call d 1000 -
+$ -Rv node d
+> ownership of 'd/ld' retained as node
+> ownership of 'd/a' retained as node
+> ownership of 'd/lo' retained as node
+> ownership of 'd/sub/b' retained as node
+> ownership of 'd/sub' retained as node
+> ownership of 'd' retained as node
+call d/ld 1000 -
+call d/a 1000 -
+call d/lo 1000 -
+call d/sub/b 1000 -
+call d/sub 1000 -
+call d 1000 -
+$ -v node s
+> ownership of 's' retained as node
+now file s x 755 60.000000000 60.000000000
+call s 1000 -
+$ node s t
+now file s x 755 60.000000000 60.000000000
+call s 1000 -
+call t 1000 -
+$ : s
+now file s x 755 60.000000000 60.000000000
+call s - -
+$ node:node s t
+now file s x 755 60.000000000 60.000000000
+call s 1000 1000
+call t 1000 1000
+$
+! chown: missing operand
+! Try 'chown --help' for more information.
+exit 1
+$ node
+! chown: missing operand after 'node'
+! Try 'chown --help' for more information.
+exit 1
+$ nosuch
+! chown: missing operand after 'nosuch'
+! Try 'chown --help' for more information.
+exit 1
+$ :python zz f
+! chown: cannot access 'zz': No such file or directory
+call f - 996
+exit 1
+$ -v :python zz
+> failed to change ownership of 'zz' to :python
+! chown: cannot access 'zz': No such file or directory
+exit 1
+$ -Rv :python zz
+> failed to change ownership of 'zz' to :python
+! chown: cannot access 'zz': No such file or directory
+exit 1
+$ -vh :root l
+> failed to change ownership of 'l' from node:node to :root
+! chown: changing group of 'l': Operation not permitted
+refused l - 0 1
+exit 1
+$ -v root:root f
+> failed to change ownership of 'f' from node:node to root:root
+! chown: changing ownership of 'f': Operation not permitted
+refused f 0 0 1
+exit 1
+$ -f root f
+refused f 0 - 1
+exit 1
+$ -f nosuch f
+! chown: invalid user: 'nosuch'
+exit 1
+$ --from=:node -hv :python l
+> changed ownership of 'l' from node:node to :python
+call l - 996
+$ --dereference -v :python l
+> changed ownership of 'l' from node:node to :python
+call f - 996
+$ -hR --dereference :python d
+! chown: -R --dereference requires either -H or -L
+exit 1
+$ -RL -h -v :python d
+> changed ownership of 'd/ld/z' from node:node to :python
+> changed ownership of 'd/ld' from node:node to :python
+> changed ownership of 'd/a' from node:node to :python
+> changed ownership of 'd/lo' from node:node to :python
+> changed ownership of 'd/sub/b' from node:node to :python
+> changed ownership of 'd/sub' from node:node to :python
+> changed ownership of 'd' from node:node to :python
+call od/z - 996
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -R -v :python f f
+> changed ownership of 'f' from node:node to :python
+> ownership of 'f' retained as node:python
+call f - 996
+call f - 996
+$ -P :python l
+call f - 996
+$ -L :python l
+call f - 996
+$ -RLP :python top
+call top - 996
+$ -RPL :python top
+call od/z - 996
+call od - 996
+call d/a - 996
+call out - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -RHLP :python top
+call top - 996
+$ --from=node.node :python f
+! chown: warning: '.' should be ':': 'node.node'
+call f - 996
+$ --from=nosuch: :python f
+! chown: invalid spec: 'nosuch:'
+exit 1
+$ --from=:nosuch :python f
+! chown: invalid group: ':nosuch'
+exit 1
+$ --from=1000: :python f
+! chown: invalid spec: '1000:'
+exit 1
+$ --reference=other --from=node f
+call f 1000 996
+$ --reference=n f
+! chown: failed to get attributes of 'n': No such file or directory
+exit 1
+$ --reference=other --reference=f f
+call f 1000 1000
+$ -v 1000:996 f
+> changed ownership of 'f' from node:node to 1000:996
+call f 1000 996
+$ -v 1000 f
+> ownership of 'f' retained as node
+call f 1000 -
+$ -v :996 f
+> changed group of 'f' from node to 996
+call f - 996
+$ -c : f
+call f - -
+$ :python: f
+! chown: invalid group: ':python:'
+exit 1
+$ :+996 f
+call f - 996
+$ +node f
+! chown: invalid user: '+node'
+exit 1
+$ \s1000 f
+call f 1000 -
+$ 01000:0996 f
+call f 1000 996
+$ :python\s f
+! chown: invalid group: ':python '
+exit 1
+$ -v :python d/sub d/sub/b
+> changed ownership of 'd/sub' from node:node to :python
+> changed ownership of 'd/sub/b' from node:node to :python
+call d/sub - 996
+call d/sub/b - 996
+$ :python f/
+! chown: cannot access 'f/': Not a directory
+exit 1
+$ :python l/
+! chown: cannot access 'l/': Not a directory
+exit 1
+$ :python top/
+call d - 996
+$ :python .
+call . - 996
+$ -R --preserve-root :python d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ -R --no-preserve-root :python d
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+$ f :python
+! chown: invalid user: 'f'
+exit 1
+$ -- :python f
+call f - 996
+$ :python -- -v
+! chown: cannot access '-v': No such file or directory
+exit 1
+$ :python -v f
+> changed ownership of 'f' from node:node to :python
+call f - 996
+$ --v :python f
+! chown: option '--v' is ambiguous; possibilities: '--verbose' '--version'
+! Try 'chown --help' for more information.
+exit 1
+$ --from=node:node -Rc :python d f
+> changed ownership of 'd/ld' from node:node to :python
+> changed ownership of 'd/a' from node:node to :python
+> changed ownership of 'd/lo' from node:node to :python
+> changed ownership of 'd/sub/b' from node:node to :python
+> changed ownership of 'd/sub' from node:node to :python
+> changed ownership of 'd' from node:node to :python
+> changed ownership of 'f' from node:node to :python
+call d/ld - 996
+call d/a - 996
+call d/lo - 996
+call d/sub/b - 996
+call d/sub - 996
+call d - 996
+call f - 996
+== words and lines
+$ -v :+996 f
+> changed group of 'f' from node to 996
+call f - 996
+$ -v :996 f f
+> changed group of 'f' from node to 996
+> group of 'f' retained as python
+call f - 996
+call f - 996
+$ -v +1000: f
+! chown: invalid spec: '+1000:'
+exit 1
+$ -v 1000:python f
+> changed ownership of 'f' from node:node to :python
+call f 1000 996
+$ -v node:996 f
+> changed ownership of 'f' from node:node to node:996
+call f 1000 996
+$ -v +1000:+996 f f
+> changed ownership of 'f' from node:node to 1000:996
+> ownership of 'f' retained as node:python
+call f 1000 996
+call f 1000 996
+$ -v :node f
+> ownership of 'f' retained as node:node
+call f - 1000
+$ -v :1000 f
+> group of 'f' retained as node
+call f - 1000
+$ -v :12345 f
+> failed to change group of 'f' from node to 12345
+! chown: changing group of 'f': Operation not permitted
+refused f - 12345 1
+exit 1
+$ -v :0 f
+> failed to change group of 'f' from node to 0
+! chown: changing group of 'f': Operation not permitted
+refused f - 0 1
+exit 1
+$ -v 0 f
+> failed to change ownership of 'f' from node to 0
+! chown: changing ownership of 'f': Operation not permitted
+refused f 0 - 1
+exit 1
+$ -v 0:0 f
+> failed to change ownership of 'f' from node:node to 0:0
+! chown: changing ownership of 'f': Operation not permitted
+refused f 0 0 1
+exit 1
+$ -v 77 f
+> failed to change ownership of 'f' from node to 77
+! chown: changing ownership of 'f': Operation not permitted
+refused f 77 - 1
+exit 1
+$ -v 77 f f
+given as 0
+> changed ownership of 'f' from node to 77
+> ownership of 'f' retained as 77
+call f 77 -
+call f 77 -
+$ -v ann f f
+given as 0
+> changed ownership of 'f' from node to ann
+> ownership of 'f' retained as ann
+call f 1001 -
+call f 1001 -
+$ -v ann: f f
+given as 0
+> changed ownership of 'f' from node:node to ann:python
+> ownership of 'f' retained as ann:python
+call f 1001 996
+call f 1001 996
+$ -v ann:npm f f
+given as 0
+> changed ownership of 'f' from node:node to ann:npm
+> ownership of 'f' retained as ann:npm
+call f 1001 999
+call f 1001 999
+$ -v ann:777 f f
+given as 0
+> changed ownership of 'f' from node:node to ann:777
+> ownership of 'f' retained as ann:777
+call f 1001 777
+call f 1001 777
+$ -v 777:777 f f
+given as 0
+> changed ownership of 'f' from node:node to 777:777
+> ownership of 'f' retained as 777:777
+call f 777 777
+call f 777 777
+$ -v :777 f f
+given as 0
+> changed group of 'f' from node to 777
+> group of 'f' retained as 777
+call f - 777
+call f - 777
+$ -v : f
+given owner f 777 778
+> ownership of 'f' retained
+call f - -
+$ -v node f
+given owner f 777 778
+> failed to change ownership of 'f' from 777 to node
+! chown: changing ownership of 'f': Operation not permitted
+refused f 1000 - 1
+exit 1
+$ -v :node f
+given owner f 777 778
+> failed to change ownership of 'f' from 777:778 to :node
+! chown: changing group of 'f': Operation not permitted
+refused f - 1000 1
+exit 1
+$ -v :python f
+given owner f 1000 778
+> changed ownership of 'f' from node:778 to :python
+call f - 996
+$ -v 1003 f
+given as 0
+> changed ownership of 'f' from node to 1003
+call f 1004 -
+$ -v +1003 f
+given as 0
+> changed ownership of 'f' from node to 1003
+call f 1003 -
+$ -v a.b f
+given as 0
+> changed ownership of 'f' from node to a.b
+call f 1002 -
+$ -v a.npm f
+given as 0
+! chown: invalid user: 'a.npm'
+exit 1
+$ -v node.b.c f
+given as 0
+> changed ownership of 'f' from node:node to node:b.c
+! chown: warning: '.' should be ':': 'node.b.c'
+call f 1000 995
+$ -v a.b.npm f
+given as 0
+! chown: invalid user: 'a.b.npm'
+exit 1
+$ -v node:b.c f
+given as 0
+> changed ownership of 'f' from node:node to node:b.c
+call f 1000 995
+$ -v 1000.b.c f
+given as 0
+> changed ownership of 'f' from node:node to :b.c
+! chown: warning: '.' should be ':': '1000.b.c'
+call f 1000 995
+$ -v ..b.c f
+given as 0
+! chown: invalid user: '..b.c'
+exit 1
+$ -v . f
+given as 0
+> ownership of 'f' retained
+! chown: warning: '.' should be ':': '.'
+call f - -
+$ -v node. f
+given as 0
+> ownership of 'f' retained as node:node
+! chown: warning: '.' should be ':': 'node.'
+call f 1000 1000
+$ -v 1000. f
+given as 0
+! chown: invalid user: '1000.'
+exit 1
+$ -v ann. f
+given as 0
+> changed ownership of 'f' from node:node to ann:python
+! chown: warning: '.' should be ':': 'ann.'
+call f 1001 996
+$ --reference=other -v f
+given owner other 777 778
+given as 0
+> changed ownership of 'f' from node:node to 777:778
+call f 777 778
+$ -v 1003:997 f f
+given as 0
+> changed ownership of 'f' from node:node to 1003:997
+> ownership of 'f' retained as 1003:997
+call f 1004 998
+call f 1004 998
+$ -v 1003: f f
+given as 0
+> changed ownership of 'f' from node:node to 1003:python
+> ownership of 'f' retained as 1003:python
+call f 1004 996
+call f 1004 996
+$ -v o'x\s\n:o'x\s\n f f
+given as 0
+> changed ownership of 'f' from node:node to o'x\s
+> :o'x\s
+>
+> ownership of 'f' retained as o'x\s
+> :o'x\s
+>
+call f 1005 1005
+call f 1005 1005
+$ -v o'x\s\n: f f
+given as 0
+> changed ownership of 'f' from node:node to o'x\s
+> :5555
+> ownership of 'f' retained as o'x\s
+> :5555
+call f 1005 5555
+call f 1005 5555
+$ -v o'x\s\nz f f
+given as 0
+! chown: invalid user: 'o\\'x \\nz'
+exit 1
+$ node f
+given broken
+! chown: invalid user: 'node'
+exit 1
+$ -v 1000:996 f
+given broken
+> changed ownership of 'f' from 1000:1000 to 1000:996
+call f 1000 996
+== spellings
+$ -v : zz
+> failed to change ownership of 'zz'
+! chown: cannot access 'zz': No such file or directory
+exit 1
+$ -Rv : zz n d/sub/b
+> failed to change ownership of 'zz'
+> ownership of 'n' retained
+> ownership of 'd/sub/b' retained
+! chown: cannot access 'zz': No such file or directory
+call n - -
+call d/sub/b - -
+exit 1
+$ -v "" zz
+> failed to change ownership of 'zz'
+! chown: cannot access 'zz': No such file or directory
+exit 1
+$ -v 1000:996 zz
+> failed to change ownership of 'zz' to 1000:996
+! chown: cannot access 'zz': No such file or directory
+exit 1
+$ -v 1000 zz
+> failed to change ownership of 'zz' to 1000
+! chown: cannot access 'zz': No such file or directory
+exit 1
+$ -v :996 zz
+> failed to change group of 'zz' to 996
+! chown: cannot access 'zz': No such file or directory
+exit 1
+$ -v 1000:python zz
+> failed to change ownership of 'zz' to :python
+! chown: cannot access 'zz': No such file or directory
+exit 1
+$ -v --reference=other zz
+> failed to change ownership of 'zz' to node:python
+! chown: cannot access 'zz': No such file or directory
+exit 1
+$ -v --reference=other f
+given owner other 1 77
+given as 0
+> changed ownership of 'f' from node:node to 1:77
+call f 1 77
+$ --from node :python f
+call f - 996
+$ --from
+! chown: option '--from' requires an argument
+! Try 'chown --help' for more information.
+exit 1
+$ --reference
+! chown: option '--reference' requires an argument
+! Try 'chown --help' for more information.
+exit 1
+$ --from= --from=nosuch f
+! chown: invalid user: 'nosuch'
+exit 1
+$ -Rcv --from=1000 +1000:+999 od
+> changed ownership of 'od/z' from node:node to 1000:999
+> changed ownership of 'od' from node:node to 1000:999
+call od/z 1000 999
+call od 1000 999
+$ -hvR --from=:+1000 ann:+77 l od
+given as 0
+> changed ownership of 'l' from node:node to ann:77
+> changed ownership of 'od/z' from node:node to ann:77
+> changed ownership of 'od' from node:node to ann:77
+call l 1001 77
+call od/z 1001 77
+call od 1001 77
+$ -RcfvhHLP node f
+> ownership of 'f' retained as node
+call f 1000 -
+$ -vcfcv node f
+> ownership of 'f' retained as node
+call f 1000 -
+$ --changes --quiet --silent --verbose --recursive --no-dereference :python od
+> changed ownership of 'od/z' from node:node to :python
+> changed ownership of 'od' from node:node to :python
+call od/z - 996
+call od - 996
+$ --ver node f
+! chown: option '--ver' is ambiguous; possibilities: '--verbose' '--version'
+! Try 'chown --help' for more information.
+exit 1
+$ --verb node f
+> ownership of 'f' retained as node
+call f 1000 -
+$ --deref :python l
+call f - 996
+$ --der -R -L :python l
+call f - 996
+$ --pre --no-p --rec :python od
+call od/z - 996
+call od - 996
+$ --help=x node f
+! chown: option '--help' doesn't allow an argument
+! Try 'chown --help' for more information.
+exit 1
+$ -vv node f
+> ownership of 'f' retained as node
+call f 1000 -
+$ -Z node f
+! chown: invalid option -- 'Z'
+! Try 'chown --help' for more information.
+exit 1
+$ --from=a:b:c :python f
+! chown: invalid user: 'a:b:c'
+exit 1
+$ --from=node:python:x :python f
+! chown: invalid group: 'node:python:x'
+exit 1
+$ --from=1x :python f
+! chown: invalid user: '1x'
+exit 1
+$ 1000:1x f
+! chown: invalid group: '1000:1x'
+exit 1
+$ 1000x: f
+! chown: invalid spec: '1000x:'
+exit 1
+$ 1000\s f
+! chown: invalid user: '1000 '
+exit 1
+$ \s\s1000:\s996 -v f
+> changed ownership of 'f' from node:node to 1000:996
+call f 1000 996
+$ \n1000:996 -v f
+> changed ownership of 'f' from node:node to 1000:996
+call f 1000 996
+$ \x091000:\x0b996 -v f
+> changed ownership of 'f' from node:node to 1000:996
+call f 1000 996
+$ \s+1000:996 -v f
+> changed ownership of 'f' from node:node to 1000:996
+call f 1000 996
+$ +\s1000:996 -v f
+! chown: invalid user: '+ 1000:996'
+exit 1
+$ +:996 -v f
+! chown: invalid user: '+:996'
+exit 1
+$ +1000:+ -v f
+! chown: invalid group: '+1000:+'
+exit 1
+$ ++1000 -v f
+! chown: invalid user: '++1000'
+exit 1
+$ +-1 -v f
+! chown: invalid user: '+-1'
+exit 1
+$ 00000000000000000001000:996 -v f
+> changed ownership of 'f' from node:node to 1000:996
+call f 1000 996
+$ 18446744073709551616 -v f
+! chown: invalid user: '18446744073709551616'
+exit 1
+$ 0x3e8 -v f
+! chown: invalid user: '0x3e8'
+exit 1
+$ 1e3 -v f
+! chown: invalid user: '1e3'
+exit 1
+$ 4294967294:4294967294 -v f
+given as 0
+> changed ownership of 'f' from node:node to 4294967294:4294967294
+call f 4294967294 4294967294
+$ :4294967295 -v f
+given as 0
+! chown: invalid group: ':4294967295'
+exit 1
+$ -v ann f
+given owner f 4294967294 4294967294
+given as 0
+> changed ownership of 'f' from 4294967294 to ann
+call f 1001 -
+$ 1000:996: f
+! chown: invalid group: '1000:996:'
+exit 1
+$ node:: f
+! chown: invalid group: 'node::'
+exit 1
+$ ::python f
+! chown: invalid group: '::python'
+exit 1
+$  :  f
+call f - -
+$ node:\s996 -v f
+> changed ownership of 'f' from node:node to node:996
+call f 1000 996
+$ \snode:996 -v f
+! chown: invalid user: ' node:996'
+exit 1
+$ node.python.x f
+! chown: invalid user: 'node.python.x'
+exit 1
+$ 1000.python.x f
+! chown: invalid user: '1000.python.x'
+exit 1
+$ .996 -v f
+> changed group of 'f' from node to 996
+! chown: warning: '.' should be ':': '.996'
+call f - 996
+$ 1000.996 -v f
+> changed ownership of 'f' from node:node to 1000:996
+! chown: warning: '.' should be ':': '1000.996'
+call f 1000 996
+$ +1000.996 -v f
+> changed ownership of 'f' from node:node to 1000:996
+! chown: warning: '.' should be ':': '+1000.996'
+call f 1000 996
+$ .1x f
+! chown: invalid user: '.1x'
+exit 1
+$ node.: f
+! chown: invalid spec: 'node.:'
+exit 1
+$ a.b:npm -v f
+given as 0
+> changed ownership of 'f' from node:node to a.b:npm
+call f 1002 999
+$ a.b. -v f
+given as 0
+! chown: invalid user: 'a.b.'
+exit 1
+$ a.b.996 -v f
+given as 0
+! chown: invalid user: 'a.b.996'
+exit 1
+$ node.python\s f
+! chown: invalid user: 'node.python '
+exit 1
+$ x\ny f
+! chown: invalid user: 'x\\ny'
+exit 1
+$ x\ny.z f
+! chown: invalid user: 'x\\ny.z'
+exit 1
+$ node.b.c\n f
+! chown: invalid user: 'node.b.c\\n'
+exit 1
+== --from, --reference and refusals
+$ 1000:python -v f f
+> changed ownership of 'f' from node:node to :python
+> ownership of 'f' retained as node:python
+call f 1000 996
+call f 1000 996
+$ : f
+given fails 30
+! chown: changing group of 'f': Read-only file system
+refused f - - 30
+exit 1
+$ -v : f
+given fails 30
+> failed to change ownership of 'f'
+! chown: changing group of 'f': Read-only file system
+refused f - - 30
+exit 1
+$ -v :python f
+given fails 30
+> failed to change ownership of 'f' from node:node to :python
+! chown: changing group of 'f': Read-only file system
+refused f - 996 30
+exit 1
+$ -v node:python f
+given fails 30
+> failed to change ownership of 'f' from node:node to node:python
+! chown: changing ownership of 'f': Read-only file system
+refused f 1000 996 30
+exit 1
+$ -f node.python f
+! chown: warning: '.' should be ':': 'node.python'
+call f 1000 996
+$ --from=node.node node.python f
+! chown: warning: '.' should be ':': 'node.node'
+! chown: warning: '.' should be ':': 'node.python'
+call f 1000 996
+$ --from=nosuch -x node f
+! chown: invalid user: 'nosuch'
+exit 1
+$ -x --from=nosuch node f
+! chown: invalid option -- 'x'
+! Try 'chown --help' for more information.
+exit 1
+$ --from=nosuch
+! chown: invalid user: 'nosuch'
+exit 1
+$ --from=nosuch -R --dereference
+! chown: invalid user: 'nosuch'
+exit 1
+$ -R --dereference
+! chown: -R --dereference requires either -H or -L
+exit 1
+$ -R --dereference nosuch f
+! chown: -R --dereference requires either -H or -L
+exit 1
+$ -R --dereference node
+! chown: -R --dereference requires either -H or -L
+exit 1
+$ --from=nosuch --help
+! chown: invalid user: 'nosuch'
+exit 1
+$ --from=nosuch --bad
+! chown: invalid user: 'nosuch'
+exit 1
+$ --from=nosuch --from=node :python f
+! chown: invalid user: 'nosuch'
+exit 1
+$ --from=node --from=:node :python f
+call f - 996
+$ --from=:node --from=node :python f
+given owner f 1000 999
+$ --from=root --from=:node :python f
+$ --from=node:node --from=: :python f
+given owner f 1000 999
+$ --from=node. :python f
+! chown: warning: '.' should be ':': 'node.'
+call f - 996
+$ --reference=zz --from=nosuch f
+! chown: invalid user: 'nosuch'
+exit 1
+$ --reference=zz
+! chown: missing operand
+! Try 'chown --help' for more information.
+exit 1
+$ --reference= f
+! chown: failed to get attributes of '': No such file or directory
+exit 1
+$ --reference=other --reference=zz f
+! chown: failed to get attributes of 'zz': No such file or directory
+exit 1
+$ --reference=zz --reference=other f
+call f 1000 996
+$ --reference=other
+! chown: missing operand
+! Try 'chown --help' for more information.
+exit 1
+$ --reference=other nosuch:zz
+! chown: cannot access 'nosuch:zz': No such file or directory
+exit 1
+$ --reference=top/ -v f
+> ownership of 'f' retained as node:node
+call f 1000 1000
+$ --reference=d/sub/b -v f
+given mode d/sub 0
+! chown: failed to get attributes of 'd/sub/b': Permission denied
+exit 1
+$ -v : s
+> ownership of 's' retained
+now file s x 755 60.000000000 60.000000000
+call s - -
+$ -v node s t
+given owner s 0 0
+> failed to change ownership of 's' from root to node
+> ownership of 't' retained as node
+! chown: changing ownership of 's': Operation not permitted
+refused s 1000 - 1
+call t 1000 -
+exit 1
+$ -c node: s t
+now file s x 755 60.000000000 60.000000000
+call s 1000 1000
+call t 1000 1000
+$ -v --from=node --from=:python :npm f other
+> ownership of 'f' retained as node:node
+> changed ownership of 'other' from node:python to :npm
+call hard - 999
+$ -v --from=root:python --from=node :npm f other
+> ownership of 'f' retained as node:node
+> changed ownership of 'other' from node:python to :npm
+call hard - 999
+$ -v --from=node --from= :npm f other
+> changed ownership of 'f' from node:node to :npm
+> changed ownership of 'other' from node:python to :npm
+call f - 999
+call hard - 999
+$ -v --from=:python --from=:node :npm f other
+> changed ownership of 'f' from node:node to :npm
+> ownership of 'other' retained as node:python
+call f - 999
+$ -v --from=node: --from=:python :npm f other
+> ownership of 'f' retained as node:node
+> changed ownership of 'other' from node:python to :npm
+call hard - 999
+== the root
+$ -R --preserve-root -v node .
+given root
+! chown: it is dangerous to operate recursively on '.' (same as '/')
+! chown: use --no-preserve-root to override this failsafe
+exit 1
+$ -R --preserve-root -v node d
+given root
+> ownership of 'd/ld' retained as node
+> ownership of 'd/a' retained as node
+> ownership of 'd/lo' retained as node
+> ownership of 'd/sub/b' retained as node
+> ownership of 'd/sub' retained as node
+> ownership of 'd' retained as node
+call d/ld 1000 -
+call d/a 1000 -
+call d/lo 1000 -
+call d/sub/b 1000 -
+call d/sub 1000 -
+call d 1000 -
+$ --preserve-root -v node .
+given root
+> ownership of '.' retained as node
+call . 1000 -
+$ -R --no-preserve-root -c node:npm d/sub .
+given root
+> changed ownership of 'd/sub/b' from node:node to node:npm
+> changed ownership of 'd/sub' from node:node to node:npm
+> changed ownership of './l' from node:node to node:npm
+> changed ownership of './out' from node:node to node:npm
+> changed ownership of './od/z' from node:node to node:npm
+> changed ownership of './od' from node:node to node:npm
+> changed ownership of './n' from node:node to node:npm
+> changed ownership of './top' from node:node to node:npm
+> changed ownership of './other' from node:python to node:npm
+> changed ownership of './d/ld' from node:node to node:npm
+> changed ownership of './d/a' from node:node to node:npm
+> changed ownership of './d/lo' from node:node to node:npm
+> changed ownership of './d' from node:node to node:npm
+> changed ownership of './t' from node:node to node:npm
+> changed ownership of './f' from node:node to node:npm
+> changed ownership of './s' from node:node to node:npm
+> changed ownership of './g' from node:node to node:npm
+> changed ownership of '.' from node:node to node:npm
+now file s x 755 60.000000000 60.000000000
+call d/sub/b 1000 999
+call d/sub 1000 999
+call l 1000 999
+call out 1000 999
+call od/z 1000 999
+call od 1000 999
+call n 1000 999
+call top 1000 999
+call hard 1000 999
+call d/ld 1000 999
+call d/a 1000 999
+call d/lo 1000 999
+call d/sub/b 1000 999
+call d/sub 1000 999
+call d 1000 999
+call t 1000 999
+call f 1000 999
+call s 1000 999
+call hard 1000 999
+call g 1000 999
+call . 1000 999
+$ -R --preserve-root --no-preserve-root -c node:npm d/sub
+given root
+> changed ownership of 'd/sub/b' from node:node to node:npm
+> changed ownership of 'd/sub' from node:node to node:npm
+call d/sub/b 1000 999
+call d/sub 1000 999
+$ -R --preserve-root -v nosuch .
+given root
+! chown: invalid user: 'nosuch'
+exit 1
+$ -R --preserve-root -v node nosuch . f
+given root
+> failed to change ownership of 'nosuch' to node
+> ownership of 'f' retained as node
+! chown: cannot access 'nosuch': No such file or directory
+! chown: it is dangerous to operate recursively on '.' (same as '/')
+! chown: use --no-preserve-root to override this failsafe
+call f 1000 -
+exit 1
+$ -R --preserve-root -v node r
+given root
+given link r . 60.000000000
+> ownership of 'r' retained as node
+call r 1000 -
+$ -RH --preserve-root -v node r
+given root
+given link r . 60.000000000
+! chown: it is dangerous to operate recursively on 'r' (same as '/')
+! chown: use --no-preserve-root to override this failsafe
+exit 1
+$ -RL --preserve-root -v node r
+given root
+given link r . 60.000000000
+! chown: it is dangerous to operate recursively on 'r' (same as '/')
+! chown: use --no-preserve-root to override this failsafe
+exit 1
+$ -RL --preserve-root -v node d/sub
+given root
+given link d/sub/r ../.. 60.000000000
+> ownership of 'd/sub/b' retained as node
+> ownership of 'd/sub' retained as node
+! chown: it is dangerous to operate recursively on 'd/sub/r' (same as '/')
+! chown: use --no-preserve-root to override this failsafe
+call d/sub/b 1000 -
+call d/sub 1000 -
+exit 1
+$ -RH --preserve-root -v node d/sub
+given root
+given link d/sub/r ../.. 60.000000000
+> ownership of 'd/sub/b' retained as node
+> ownership of 'd/sub/r' retained as node
+> ownership of 'd/sub' retained as node
+call d/sub/b 1000 -
+call . 1000 -
+call d/sub 1000 -
+$ -RLf --preserve-root -v node r f
+given root
+given link r . 60.000000000
+> ownership of 'f' retained as node
+! chown: it is dangerous to operate recursively on 'r' (same as '/')
+! chown: use --no-preserve-root to override this failsafe
+call f 1000 -
+exit 1
