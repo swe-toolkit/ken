@@ -503,6 +503,14 @@ $ --print
 ! dircolors: option '--print' is ambiguous; possibilities: '--print-database' '--print-ls-colors'
 ! Try 'dircolors --help' for more information.
 exit 1
+$ --=
+! dircolors: option '--=' is ambiguous; possibilities: '--bourne-shell' '--csh' '--c-shell' '--print-database' '--print-ls-colors' '--help' '--version'
+! Try 'dircolors --help' for more information.
+exit 1
+$ -b --=x plain
+! dircolors: option '--=x' is ambiguous; possibilities: '--bourne-shell' '--csh' '--c-shell' '--print-database' '--print-ls-colors' '--help' '--version'
+! Try 'dircolors --help' for more information.
+exit 1
 $ --sh=1
 ! dircolors: option '--sh' doesn't allow an argument
 ! Try 'dircolors --help' for more information.

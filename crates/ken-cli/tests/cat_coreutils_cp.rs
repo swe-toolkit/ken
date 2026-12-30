@@ -2877,18 +2877,19 @@ fn a_copy_that_comes_to_lie_in_its_source_ends() {
     symlink("d/s", root.join("z")).unwrap();
     let before = left(root);
     let library = name_swap::functions("", looked_through);
-    let ran = ken_run(root, &["-r", "d", "up"], Some(&library), "");
+    // With `up` alone the tool would not take the way through the link again.
+    let ran = ken_run(root, &["-r", "d", "up/n"], Some(&library), "");
     assert_eq!(
         (ran.code, ran.stderr.as_str()),
         (
             Some(1),
-            "cp: cannot copy a directory, 'd', into itself, 'up/d'\n"
+            "cp: cannot copy a directory, 'd', into itself, 'up/n'\n"
         )
     );
     let made = [
-        "d/s/d 755/",
-        "d/s/d/i 644 I\n",
-        "d/s/d/s 755/",
+        "d/s/n 755/",
+        "d/s/n/i 644 I\n",
+        "d/s/n/s 755/",
         "up -> d/s",
         "z -> y",
     ];

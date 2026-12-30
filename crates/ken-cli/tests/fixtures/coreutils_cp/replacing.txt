@@ -5027,3 +5027,632 @@ given file w/f f 644 64.000000000 65.000000000
 ! cp: failed to get attributes of 'w/no': No such file or directory
 made dir e/w 700 now now
 exit 1
+== a link to the folder
+$ -v in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+! cp: cannot overwrite directory 'cur/cur' with non-directory 'in/cur'
+exit 1
+$ -v --remove-destination in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'in/cur' -> 'cur/cur'
+made file cur n 644 now now
+$ -bv in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+$ -v --backup=numbered in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur.~1~')
+made file cur n 644 now now
+made link cur.~1~ . now 60.000000000
+$ -bv in/cur cur/
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+$ -bv in/cur cur/.
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/./cur' (backup: 'cur/./cur~')
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+$ -bfv in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+$ -bPv in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+$ -abv in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made file cur n 644 60.000000000 60.000000000
+made link cur~ . now 60.000000000
+$ -bpv in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made file cur n 644 60.000000000 60.000000000
+made link cur~ . now 60.000000000
+$ -buv in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+$ -bv -t cur in/cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+$ -bv -S .o in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur.o')
+made file cur n 644 now now
+made link cur.o . now 60.000000000
+$ -lv --remove-destination in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'in/cur' -> 'cur/cur'
+made same cur in/cur
+$ -lbv in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made same cur in/cur
+made link cur~ . now 60.000000000
+$ -sbv in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made link cur in/cur now now
+made link cur~ . now 60.000000000
+$ -bvT in/cur cur/cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+! cp: cannot create regular file 'cur/cur': No such file or directory
+! cp: cannot un-backup 'cur/cur': No such file or directory
+gone cur
+made link cur~ . now 60.000000000
+exit 1
+$ -vT --backup=numbered in/cur cur/cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur.~1~')
+! cp: cannot create regular file 'cur/cur': No such file or directory
+! cp: cannot un-backup 'cur/cur': No such file or directory
+gone cur
+made link cur.~1~ . now 60.000000000
+exit 1
+$ -lbvT in/cur cur/cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+! cp: cannot create hard link 'cur/cur' to 'in/cur': No such file or directory
+! cp: cannot un-backup 'cur/cur': No such file or directory
+gone cur
+made link cur~ . now 60.000000000
+exit 1
+$ -sbvT in/cur cur/cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+! cp: cannot create symbolic link 'cur/cur' to 'in/cur': No such file or directory
+! cp: cannot un-backup 'cur/cur': No such file or directory
+gone cur
+made link cur~ . now 60.000000000
+exit 1
+$ -bPvT in/cur cur/cur
+given dir in 755 60.000000000 60.000000000
+given link in/cur q 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+! cp: cannot create symbolic link 'cur/cur': No such file or directory
+! cp: cannot un-backup 'cur/cur': No such file or directory
+gone cur
+made link cur~ . now 60.000000000
+exit 1
+$ -rbvT in/cur cur/cur
+given dir in 755 60.000000000 60.000000000
+given dir in/cur 755 60.000000000 60.000000000
+given file in/cur/q q 644 60.000000000 60.000000000
+given link cur . 60.000000000
+! cp: cannot create directory 'cur/cur': No such file or directory
+! cp: cannot un-backup 'cur/cur': No such file or directory
+gone cur
+made link cur~ . now 60.000000000
+exit 1
+$ -bv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z'
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+$ -v --remove-destination in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'in/cur' -> 'cur/cur'
+> 'in/z' -> 'cur/z'
+made file cur n 644 now now
+made file z zz 644 now now
+$ -v --remove-destination in/cur a in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'in/cur' -> 'cur/cur'
+> 'in/z' -> 'cur/z'
+! cp: 'a' and 'cur/a' are the same file
+made file cur n 644 now now
+made file z zz 644 now now
+exit 1
+$ -v --backup=numbered in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur.~1~')
+> 'in/z' -> 'cur/z'
+made file cur n 644 now now
+made link cur.~1~ . now 60.000000000
+made file z zz 644 now now
+$ -bv in/z in/cur cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/z' -> 'cur/z'
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+$ -bv in/cur in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z'
+! cp: will not overwrite just-created 'cur/cur' with 'in/cur'
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+exit 1
+$ -v --remove-destination in/cur in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'in/cur' -> 'cur/cur'
+> 'in/z' -> 'cur/z'
+! cp: warning: source file 'in/cur' specified more than once
+made file cur n 644 now now
+made file z zz 644 now now
+$ -v --backup=numbered in/cur in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur.~1~')
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur.~2~')
+> 'in/z' -> 'cur/z'
+made file cur n 644 now now
+made link cur.~1~ . now 60.000000000
+made file cur.~2~ n 644 now now
+made file z zz 644 now now
+$ -lbv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z'
+made same cur in/cur
+made link cur~ . now 60.000000000
+made same z in/z
+$ -sbv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z'
+made link cur in/cur now now
+made link cur~ . now 60.000000000
+made link z in/z now now
+$ -sfv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur'
+> 'in/z' -> 'cur/z'
+made link cur in/cur now now
+made link z in/z now now
+$ -abv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given same in/z in/cur
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z'
+made file cur n 644 60.000000000 60.000000000
+made link cur~ . now 60.000000000
+made same z cur
+$ -av --remove-destination in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given same in/z in/cur
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'in/cur' -> 'cur/cur'
+> 'in/z' -> 'cur/z'
+made file cur n 644 60.000000000 60.000000000
+made same z cur
+$ -Pbv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given link in/cur q 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z'
+made link cur q now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+$ -Pv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given link in/cur q 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/cur'
+> 'in/cur' -> 'cur/cur'
+> 'in/z' -> 'cur/z'
+made link cur q now now
+made file z zz 644 now now
+$ -rbv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given dir in/cur 755 60.000000000 60.000000000
+given file in/cur/q q 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur'
+> 'in/cur/q' -> 'cur/cur/q'
+> 'in/z' -> 'cur/z'
+made dir cur 755 now now
+made file cur/q q 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+$ -rbv --preserve=timestamps in/cur cur
+given dir in 755 60.000000000 60.000000000
+given dir in/cur 755 60.000000000 60.000000000
+given file in/cur/q q 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur'
+> 'in/cur/q' -> 'cur/cur/q'
+made dir cur 755 60.000000000 60.000000000
+made file cur/q q 644 60.000000000 60.000000000
+made link cur~ . now 60.000000000
+$ -rv --remove-destination in/cur cur
+given dir in 755 60.000000000 60.000000000
+given dir in/cur 755 60.000000000 60.000000000
+given file in/cur/q q 644 60.000000000 60.000000000
+given link cur . 60.000000000
+! cp: cannot overwrite non-directory 'cur/cur' with directory 'in/cur'
+exit 1
+$ -rv in/cur cur
+given dir in 755 60.000000000 60.000000000
+given dir in/cur 755 60.000000000 60.000000000
+given file in/cur/q q 644 60.000000000 60.000000000
+given link cur . 60.000000000
+! cp: cannot overwrite non-directory 'cur/cur' with directory 'in/cur'
+exit 1
+$ -rbvT in cur
+given dir in 755 60.000000000 60.000000000
+given dir in/cur 755 60.000000000 60.000000000
+given file in/cur/q q 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in' -> 'cur'
+> 'in/cur' -> 'cur/cur'
+> 'in/cur/q' -> 'cur/cur/q'
+made dir cur 755 now now
+made dir cur/cur 755 now now
+made file cur/cur/q q 644 now now
+made link cur~ . 60.000000000 60.000000000
+$ -rbv in/. cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/./cur' -> 'cur/./cur' (backup: 'cur/./cur~')
+> 'in/./z' -> 'cur/./z'
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+$ -rv --remove-destination in/. cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> removed 'cur/./cur'
+> 'in/./cur' -> 'cur/./cur'
+> 'in/./z' -> 'cur/./z'
+made file cur n 644 now now
+made file z zz 644 now now
+$ -rbvT in cur/.
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/./cur' (backup: 'cur/./cur~')
+! cp: cannot create regular file 'cur/./cur': No such file or directory
+! cp: cannot un-backup 'cur/./cur': No such file or directory
+gone cur
+made link cur~ . now 60.000000000
+exit 1
+$ -bv in/cur in/z k
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given link k cur 60.000000000
+> 'in/cur' -> 'k/cur' (backup: 'k/cur~')
+> 'in/z' -> 'k/z'
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+$ -v --remove-destination in/cur in/z k
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given link k cur 60.000000000
+> removed 'k/cur'
+> 'in/cur' -> 'k/cur'
+> 'in/z' -> 'k/z'
+made file cur n 644 now now
+made file z zz 644 now now
+$ -bv in/k in/z k
+given dir in 755 60.000000000 60.000000000
+given file in/k n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given link k cur 60.000000000
+> 'in/k' -> 'k/k' (backup: 'k/k~')
+> 'in/z' -> 'k/z'
+made file k n 644 now now
+made link k~ cur now 60.000000000
+made file z zz 644 now now
+$ -bv in/cur in/z ./cur//
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> './cur/cur' (backup: './cur/cur~')
+> 'in/z' -> './cur/z'
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+$ -bv in/cur in/z cur/cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur/cur' (backup: 'cur/cur/cur~')
+> 'in/z' -> 'cur/cur/z'
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+$ -bv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur e 60.000000000
+given link e/cur ../d 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z'
+made file e/cur n 644 now now
+made link e/cur~ ../d 60.000000000 60.000000000
+made file e/z zz 644 now now
+$ -abv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given dir in/cur 755 60.000000000 60.000000000
+given file in/cur/q q 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur e 60.000000000
+given link e/cur ../d 60.000000000
+> 'in/cur' -> 'cur/cur'
+> 'in/cur/q' -> 'cur/cur/q'
+> 'in/z' -> 'cur/z'
+made dir e/cur 755 60.000000000 60.000000000
+made file e/cur/q q 644 60.000000000 60.000000000
+made link e/cur~ ../d 60.000000000 60.000000000
+made file e/z zz 644 60.000000000 60.000000000
+$ --parents -bv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur e 60.000000000
+> in -> cur/in
+> 'in/cur' -> 'cur/in/cur'
+> 'in/z' -> 'cur/in/z'
+made dir e/in 755 now now
+made file e/in/cur n 644 now now
+made file e/in/z zz 644 now now
+$ --parents -abv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur e 60.000000000
+given dir e/in 755 60.000000000 60.000000000
+given link e/in/cur ../../d 60.000000000
+> 'in/cur' -> 'cur/in/cur' (backup: 'cur/in/cur~')
+> 'in/z' -> 'cur/in/z'
+made file e/in/cur n 644 60.000000000 60.000000000
+made link e/in/cur~ ../../d 60.000000000 60.000000000
+made file e/in/z zz 644 60.000000000 60.000000000
+$ -rv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given dir in/cur 755 60.000000000 60.000000000
+given file in/cur/q q 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur e 60.000000000
+given mode e 555
+> 'in/z' -> 'cur/z'
+! cp: cannot create directory 'cur/cur': Permission denied
+! cp: cannot create regular file 'cur/z': Permission denied
+exit 1
+$ -fv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur e 60.000000000
+given file e/cur o 444 60.000000000 60.000000000
+> 'in/cur' -> 'cur/cur'
+> removed 'cur/cur'
+> 'in/z' -> 'cur/z'
+made file e/cur n 644 now now
+made file e/z zz 644 now now
+$ -bv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur e 60.000000000
+given file e/cur o 644 60.000000000 60.000000000
+given mode e 300
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z'
+made file e/cur n 644 now now
+made file e/cur~ o 644 60.000000000 60.000000000
+made file e/z zz 644 now now
+$ -rbv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given dir in/cur 750 60.000000000 60.000000000
+given file in/cur/q q 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur'
+> 'in/cur/q' -> 'cur/cur/q'
+> 'in/z' -> 'cur/z'
+made dir cur 750 now now
+made file cur/q q 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+$ -abv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given link in/cur q 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z'
+made link cur q 60.000000000 60.000000000
+made link cur~ . now 60.000000000
+made file z zz 644 60.000000000 60.000000000
+$ --parents -bv a in/z d/a
+given dir in 755 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link d/a . 60.000000000
+> 'a' -> 'd/a/a' (backup: 'd/a/a~')
+> in -> d/a/in
+> 'in/z' -> 'd/a/in/z'
+made file d/a aaa 640 now now
+made link d/a~ . now 60.000000000
+made dir d/in 755 now now
+made file d/in/z zz 644 now now
+$ -biv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+stdin y\ny\n
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given file z o 644 60.000000000 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z' (backup: 'cur/z~')
+! cp: overwrite 'cur/cur'? cp: overwrite 'cur/z'?\s\c
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+made file z~ o 644 60.000000000 60.000000000
+$ -iv --remove-destination in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+stdin y\nn\n
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given file z o 644 60.000000000 60.000000000
+> removed 'cur/cur'
+> 'in/cur' -> 'cur/cur'
+! cp: overwrite 'cur/cur'? cp: overwrite 'cur/z'?\s\c
+made file cur n 644 now now
+exit 1
+$ -uv --remove-destination in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 50.000000000
+given link cur . 60.000000000
+given file z o 644 60.000000000 60.000000000
+$ --parents -bpv a in/z d/a
+given dir in 755 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link d/a . 60.000000000
+given dir d/in 700 50.000000000 50.000000000
+> 'a' -> 'd/a/a' (backup: 'd/a/a~')
+> 'in/z' -> 'd/a/in/z'
+made file d/a aaa 640 90.000000001 100.123456789
+made link d/a~ . now 60.000000000
+made file d/in/z zz 644 60.000000000 60.000000000
+$ -biv in/cur in/z cur
+given dir in 755 60.000000000 60.000000000
+stdin y\ny\n
+given file in/cur n 644 60.000000000 60.000000000
+given file in/z zz 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given file z o 444 60.000000000 60.000000000
+> 'in/cur' -> 'cur/cur' (backup: 'cur/cur~')
+> 'in/z' -> 'cur/z' (backup: 'cur/z~')
+! cp: overwrite 'cur/cur'? cp: unwritable 'cur/z' (mode 0444, r--r--r--); try anyway?\s\c
+made file cur n 644 now now
+made link cur~ . now 60.000000000
+made file z zz 644 now now
+made file z~ o 444 60.000000000 60.000000000

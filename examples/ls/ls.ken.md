@@ -7215,9 +7215,9 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 - **A link that cannot be read** although it can be looked at has no `->`. GNU
   reports it. It takes a link that is replaced between the two looks, so no row
   has this.
-- **Patterns with a list that is not well formed,** such as `[a-` or `[a[=]`,
-  can get another answer than from GNU. The design notes of
-  `Data.Text.ShellPattern` say which.
+- **Some patterns with a list,** such as `[a-`, `[[.a.]-]` or `[a[:foo:]]`, can get
+  another answer than from GNU. `Data.Text.ShellPattern` says which, under
+  "Lists with another answer than in C".
 - **`--help` and `--version`** print the tool's own texts.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word.
   `ken` ignores that signal, so the tool goes on, reports `write error: Broken

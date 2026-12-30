@@ -143,13 +143,40 @@ fn each_divergence_is_as_stated() {
         row("-b out")
             .given("link out ../else/f 100.000000000")
             .fails("out: Capability denied"),
-        // GNU prints `LS_COLORS='';` for the first and the last, and `LS_COLORS='di=1:';`
-        // for the other.
-        for_terminal("[a-", "TERM [a-", "di=1:"),
-        for_terminal("[[=", "TERM [[=", ""),
-        for_terminal("a", "TERM [a[=]", "di=1:"),
     ];
     check_rows("each_divergence_is_as_stated", &rows);
+}
+
+/// Promise class: normative compatibility vector, for what the package itself says.
+///
+/// MEASURED: whether a database with one pattern sets colours for one terminal. CLAIMED: each
+/// line of the table in `Data.Text.ShellPattern` gives the first answer here, and GNU coreutils
+/// 9.7 `dircolors` with GNU C library 2.41 gave the second. THE GAP: one example stands for each
+/// line, and GNU's answer is recorded and not run again.
+#[test]
+fn lists_with_another_answer_than_in_c_are_as_stated() {
+    let recorded = [
+        ("[a-", "[a-", true, false),
+        ("[[=", "[[=", false, true),
+        ("[a[=]", "a", true, false),
+        ("[a[=]", "=", true, true),
+        ("[[.a.]-]", "a", true, false),
+        ("[[.a.]-]", "-", true, true),
+        ("[a[:foo:]]", "a", false, true),
+        ("[a[.foo.]]", "a", false, true),
+        ("[a!-[:space:]]", "a", false, true),
+        ("[a!-[:space:]]", "a]", true, false),
+        ("[a!-[:space:]]", "-]", true, true),
+    ];
+    for (pattern, ..) in recorded {
+        let same = |row: &(&str, &str, bool, bool)| row.0 != pattern || row.2 == row.3;
+        assert!(!recorded.iter().all(same), "{pattern}");
+    }
+    let rows = recorded.map(|(pattern, terminal, here, _gnu)| {
+        let colours = if here { "di=1:" } else { "" };
+        for_terminal(terminal, &format!("TERM {pattern}"), colours)
+    });
+    check_rows("lists_with_another_answer_than_in_c_are_as_stated", &rows);
 }
 
 /// Runs the tool with `ken run` in `dir`. A shell applies `redirection`. Gives the exit code and

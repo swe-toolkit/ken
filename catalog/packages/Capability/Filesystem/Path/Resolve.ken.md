@@ -82,7 +82,7 @@ import Core.Classes.LawfulClasses
 
 import Core.Logic.Compare (list_eq)
 
-import Core.Logic.Transport (cong, trans)
+import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Collections.Derived (list_append, map, reverse, reverse_onto)
 
@@ -166,6 +166,59 @@ proc follow
     : HostIO a Answer
     visits [FS] =
   walk a job bound bound (MkWay here Directory no_chain) steps
+```
+
+A program that is to come back to a file later, when a link on the way may be
+gone, needs a path without links that the host takes. `path_without_links` gives
+the one below the working directory. That directory itself is `.`, and a file
+that is not below it gives `Capability denied`, as the host does.
+
+```ken
+pub proc path_without_links
+      (a : Auth) (cap : Cap a) (directory : Bytes) (path : Bytes)
+    : HostIO a (Result IOError Bytes)
+    visits [FS] =
+  host_bind
+    a
+    Answer
+    (Result IOError Bytes)
+    (resolve a (job_in a cap LastMayMiss directory) Follow path)
+    (λanswer.
+      host_pure
+        a
+        (Result IOError Bytes)
+        (match answer {
+          Fails reason ↦ Err IOError Bytes reason;
+          CannotTell ↦ Err IOError Bytes IOError.CapabilityDenied;
+          Resolved place _ ↦
+            match names_after (names_of directory) (reverse Name place) {
+              None ↦ Err IOError Bytes IOError.CapabilityDenied;
+              Some names ↦ Ok IOError Bytes (text_below names)
+            }
+        }))
+
+-- What the names of a place are after those of a directory, both from the root down.
+fn names_after (directory : List Name) (place : List Name) : Option (List Name) =
+  match directory {
+    Nil ↦ Some (List Name) place;
+    Cons first rest ↦
+      match place {
+        Nil ↦ None (List Name);
+        Cons name more ↦ found_if (same_name first name) (names_after rest more)
+      }
+  }
+
+fn found_if (good : Bool) (names : Option (List Name)) : Option (List Name) =
+  match good {
+    True ↦ names;
+    False ↦ None (List Name)
+  }
+
+fn text_below (names : List Name) : Bytes =
+  match names {
+    Nil ↦ b".";
+    Cons _ _ ↦ path_render (MkPath False (segments_of names))
+  }
 ```
 
 For a path that has to name a directory, `must_be_directory` makes an error of a
@@ -1432,6 +1485,88 @@ pub proof sound for same_name (a : Name) (b : Name) : IsTrue (same_name a b) →
   }
 ```
 
+**A path below the working directory leads to the same place.** The names that
+`names_after` gives are those that the place has after the directory's own.
+
+```ken
+theorem names_after_lead
+      (directory : List Name)
+    : (place : List Name)
+      → (names : List Name)
+      → Equal (Option (List Name)) (names_after directory place) (Some (List Name) names)
+      → Equal (List Name) place (list_append Name directory names) =
+  match directory {
+    Nil ↦ λplace. λnames. λfound. found;
+    Cons first rest ↦
+      λplace.
+        match place {
+          Nil ↦ λnames. λfound. absurd found;
+          Cons name more ↦
+            λnames.
+              one_more_name
+                first
+                rest
+                name
+                more
+                names
+                (same_name first name)
+                (same_name::sound first name)
+                (names_after_lead rest more names)
+        }
+  }
+
+theorem one_more_name
+      (first : Name)
+      (rest : List Name)
+      (name : Name)
+      (more : List Name)
+      (names : List Name)
+      (same : Bool)
+    : (IsTrue same → Equal Name first name)
+      → (Equal
+          (Option (List Name))
+          (names_after rest more)
+          (Some (List Name) names)
+          → Equal
+          (List Name)
+          more
+          (list_append Name rest names))
+      → Equal
+        (Option (List Name))
+        (found_if same (names_after rest more))
+        (Some (List Name) names)
+      → Equal
+        (List Name)
+        (Cons Name name more)
+        (Cons Name first (list_append Name rest names)) =
+  match same {
+    True ↦
+      λsound.
+        λlater.
+          λfound.
+            trans
+              (List Name)
+              (Cons Name name more)
+              (Cons Name first more)
+              (Cons Name first (list_append Name rest names))
+              (cong
+                Name
+                (List Name)
+                name
+                first
+                (λone. Cons Name one more)
+                (sym Name first name (sound Proved)))
+              (cong
+                (List Name)
+                (List Name)
+                more
+                (list_append Name rest names)
+                (λothers. Cons Name first others)
+                (later found));
+    False ↦ λsound. λlater. λfound. absurd found
+  }
+```
+
 ## Design notes
 
 - **The kinds of names and the steps are abstract.** A caller learns whether a
@@ -1476,12 +1611,14 @@ pub proof sound for same_name (a : Name) (b : Name) : IsTrue (same_name a b) →
   back.
 - **Public types:** `Job`, `Kind`, `Name` and `Step`, without their
   constructors; `Presence`, `Links`, `Answer` and `LinkText`, with them.
-- **Public functions:** `job_in`, `resolve`, `must_be_directory`, `link_text`;
-  `whole_text`, `segments_of`, `one_segment`, `same_name`, `here_segment`,
-  `up_segment`; `steps_of`, `steps_in`, `travel`.
+- **Public functions:** `job_in`, `resolve`, `path_without_links`,
+  `must_be_directory`, `link_text`; `whole_text`, `segments_of`, `one_segment`,
+  `same_name`, `here_segment`, `up_segment`; `steps_of`, `steps_in`, `travel`.
 - **Public laws:** `whole_text::has_these_names`, `segments_of::valid`,
-  `same_name::sound`, `names_lead`, `rendered_steps`. All other proofs are steps
-  of these.
+  `same_name::sound`, `names_lead`, `rendered_steps`. `names_after_lead` is about a
+  private function, the one that `path_without_links` uses. All other proofs are
+  steps of these.
 - **Evidence:** the laws are checked. That the answers are those of GNU is a
   finite comparison of command lines, not a theorem.
-- **Users:** the tools `realpath` and `readlink`.
+- **Users:** the tools `realpath`, `readlink`, `ln`, `ls`, `cp` and `install`. The
+  last two take `path_without_links`.
