@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PLANNER-VISITS-EACH-EDGE-ONCE
 title: "A native build of a large program spends a third of its time in two searches that start again from the beginning"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T2

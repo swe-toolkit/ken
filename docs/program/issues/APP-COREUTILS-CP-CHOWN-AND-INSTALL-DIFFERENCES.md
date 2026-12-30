@@ -65,6 +65,13 @@ without rights.
   (`changes_hands`), a folder is not (`settle_directory`). GNU does make the call for
   a folder that it has just made. Commands and answers:
   `/workspaces/ken/tmp/adversary-scratch/cp-changes-an-owner-that-is-right/`.
+- **As root that is worse** (Adversary, `evt_5bs5xjy7vz5ch`). Since the tools run as
+  root, a root without `CAP_CHOWN` gets `failed to preserve ownership` and exit 1
+  where GNU ends with 0. After the refused call the tool gives no mode either, so
+  a folder that was there with mode 755 stays open although its source has 700. The
+  page says that the copy stays closed then, which holds only for a new folder.
+  Commands:
+  `/workspaces/ken/tmp/adversary-scratch/cp-as-root-and-a-folder-with-the-right-owner/`.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
@@ -93,7 +100,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-8.** `cp -rp s/. d` and `cp -a -T s d` with `d` there and of the right owner
   make no call that changes an owner, and end with 0 where the host refuses such a
   call; for a new folder the call and its message stay. Rows with the stated owners
-  of the test. Mutation: leave the question out; a row is red.
+  of the test. One row runs as root with the change refused, the owner right and the
+  source folder of mode 700: exit 0, and the folder has 700, as with GNU. The page
+  says what a folder keeps that was there, has another owner and may not get the new
+  one; a row recorded from GNU shows it. Mutation: leave the question out; a row is
+  red.
 
 ## Stop
 
