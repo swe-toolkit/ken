@@ -568,7 +568,15 @@ pub fn act (n : Int) : At (past never n) = MkAt (past never n) n
         .split_inclusive('\n')
         .filter(|line| line.starts_with("note: "));
     assert_eq!(notes.collect::<String>(), expected.concat());
-    assert_eq!(String::from_utf8(built.stdout).unwrap().lines().count(), 5);
+    // The library brings the instance too, since the type of `at` has it. The shorter name
+    // of an export comes first.
+    let files = String::from_utf8(built.stdout).unwrap();
+    let files = files.lines().filter_map(|line| line.rsplit_once('/'));
+    let files = files.map(|(_, file)| file).collect::<Vec<_>>();
+    let exports =
+        ["L.at", "L.act", "L.Tagged_instance_Bool"].map(|name| format!("{name}.kenexport"));
+    let [at, act, instance] = &exports;
+    assert_eq!(files, ["libL.a", "L.kenlib", at, act, instance]);
     let companion = Companion::read(&std::fs::read(folder.path("lib/L.kenlib")).unwrap());
     let types = companion.types.iter().map(|(name, _)| name.as_str());
     assert_eq!(types.collect::<Vec<_>>(), ["Act", "At", "Tagged"]);

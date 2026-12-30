@@ -400,6 +400,19 @@ impl DeclaredNames {
         prelude.map(|(id, symbol)| (symbol, id)).collect()
     }
 
+    /// What `roots` assume that is not the prelude's: what a program would refuse, unless it
+    /// assumes the same itself.
+    pub(crate) fn assumed(
+        &self,
+        env: &GlobalEnv,
+        roots: impl IntoIterator<Item = GlobalId>,
+    ) -> Result<BTreeSet<StableSymbol>, SavedExportError> {
+        let reached = Reached::from(env, &self.0, roots)?;
+        let all = assumptions(env, &self.0, &reached)?.into_iter();
+        let symbols = all.map(|assumption| assumption.symbol);
+        Ok(symbols.filter(|symbol| !is_of_prelude(symbol)).collect())
+    }
+
     /// Every declaration that `roots` reach through types and bodies, support families
     /// included and literals not, with the octets of its payload.
     pub(crate) fn reached(

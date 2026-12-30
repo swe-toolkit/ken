@@ -681,10 +681,18 @@ fn native_build_library(
                     ),
                 }
             }
-            for name in &output.unfound_instances {
+            for unfound in &output.unfound_instances {
                 eprintln!(
-                    "note: a program that imports {module} does not find {name} with `where`: \
-                     its class has no parameter"
+                    "note: a program that imports {module} does not find {} with `where`, though \
+                     it does from source: {}",
+                    unfound.name, unfound.reason
+                );
+            }
+            for missing in &output.missing_instances {
+                eprintln!(
+                    "note: a program that imports {module} does not find the instance {}, though \
+                     it does from source: {}",
+                    missing.name, missing.reason
                 );
             }
             println!("{}", output.archive_path.display());

@@ -45,6 +45,20 @@ pub struct DeclaredInstance {
     pub rows: Vec<Labels>,
 }
 
+/// The name by which a program imports the instance with this symbol. The symbol has the
+/// full name of the class and that of the type, or the type itself if it is no declaration;
+/// the source names an instance after the last part of each (`33 §5.3`).
+pub(super) fn instance_name(symbol: &StableSymbol) -> Option<String> {
+    let last = |name: &str| name.rsplit('.').next().unwrap_or(name).to_string();
+    let path = symbol.components.get(1..)?.join(".");
+    let (class, head) = path.split_once("_instance_")?;
+    let head = match head.starts_with('(') {
+        true => head.to_string(),
+        false => last(head),
+    };
+    Some(format!("{}_instance_{head}", last(class)))
+}
+
 /// For which type an instance is, as far as its checked type does not say it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstanceHead {
@@ -484,7 +498,6 @@ pub(super) fn register_instances(
         let by_name = classes.instances.entry((info.class_name.clone(), head));
         by_name.or_insert_with(|| info.clone());
         classes.instances_by_id.insert(key, info);
-        classes.source_instance_packages.insert(package);
     }
     Ok(())
 }

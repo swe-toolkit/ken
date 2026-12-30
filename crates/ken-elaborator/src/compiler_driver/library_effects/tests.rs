@@ -74,6 +74,49 @@ fn the_rest_of_an_unknown_pair_makes_every_field_count() {
     assert_eq!(fields(&read), all);
 }
 
+/// Promise class: durable invariant. A body whose pairs do not go on to the end of the record
+/// counts as a whole: which field stands behind a name in it is not known, so an effect
+/// there must not be missed. The same instance written out counts by its fields.
+#[test]
+fn a_body_that_is_no_whole_chain_counts_as_a_whole() {
+    let source = "class Acts a { size : Int ; go : Int → Int → Int }
+instance Acts Bool { size = 7 ; go = add_int }";
+    let mut env = ElabEnv::new().unwrap();
+    env.elaborate_file_v1(source).unwrap();
+    let whole = env.globals["Acts_instance_Bool"];
+    let console = EffectRow::from_effects(["Console".to_string()]);
+    let adds = env.globals["add_int"];
+    env.effect_rows_by_id
+        .insert(adds, RowType::concrete(console));
+
+    let Some(Decl::Transparent { ty, body, .. }) = env.env.lookup(whole).cloned() else {
+        unreachable!()
+    };
+    let Term::Pair(first, rest) = body else {
+        unreachable!()
+    };
+    let Term::Sigma(_, rest_type) = whnf(&env.env, &Context::new(), &ty) else {
+        unreachable!()
+    };
+    let rest_type = ken_kernel::subst::subst0(&rest_type, &first);
+    let mut declare = |name: &str, ty: Term, body: Term| {
+        let id = ken_kernel::declare_def(&mut env.env, Vec::new(), ty, body).unwrap();
+        env.globals.insert(name.to_string(), id);
+        id
+    };
+    let rest = declare("rest", rest_type, *rest);
+    let split = Term::Pair(first, Box::new(constant(rest)));
+    let split = declare("split", ty, split);
+
+    let names = DeclaredNames::of(&env).unwrap();
+    let mut bodies = Bodies::new(&env, &names, BTreeSet::from([whole, split]));
+    let reached =
+        |bodies: &mut Bodies<'_>, id| [0, 1].map(|field| bodies.reached_by_field(id, field));
+    let acts = Labels::from(["Console".to_string()]);
+    assert_eq!(reached(&mut bodies, whole), [Labels::new(), acts.clone()]);
+    assert_eq!(reached(&mut bodies, split), [acts.clone(), acts]);
+}
+
 /// Promise class: normative compatibility vector. The octets of section 2.2, written from
 /// its text, and back.
 #[test]

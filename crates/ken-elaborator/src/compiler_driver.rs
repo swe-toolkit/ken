@@ -39,6 +39,7 @@ mod delegated_tests;
 mod library_classes;
 mod library_effects;
 mod library_import;
+mod library_instances;
 mod library_modules;
 mod library_types;
 #[cfg(test)]
@@ -58,6 +59,7 @@ pub use library_effects::{DeclaredEffects, DeclaredFact, Premises};
 pub use library_import::{
     import_libraries, ImportedLibraries, ImportingProgram, LibraryImport, LibraryImportCheck,
 };
+pub use library_instances::MissingInstance;
 pub use native_library::{
     build_native_library, CheckedLibraryExport, MissingIntroduction, NativeLibraryBuildOutput,
     NativeLibraryCompanion, NativeLibraryExport, UnnamedReason, UnnamedType,

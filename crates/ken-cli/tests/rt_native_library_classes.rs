@@ -14,8 +14,13 @@
 //! **MEASURED:** standard output of the linked program and of the build from source; the
 //! text of each refusal; the declaration table. **CLAIMED:** what the program finds for a
 //! class and a type is what the library was checked with. **GAP:** the listed modules. The
-//! rows with the catalog's `Ord` are in `cat_rt_native_library_classes`. Instances that a
-//! library exports are of LANG-NATIVE-LIBRARY-INSTANCES.
+//! rows with the catalog's `Ord` are in `cat_rt_native_library_classes`.
+//!
+//! The rows from `a_program_finds_a_librarys_own_instance` on are of
+//! LANG-NATIVE-LIBRARY-INSTANCES: the instances that a library declares itself. **MEASURED:**
+//! what the program answers with the library and from source, the builder's notes and the
+//! second table. **CLAIMED:** a program finds each public instance that it finds from source,
+//! or the builder has said which it does not find. **GAP:** the listed shapes.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -583,6 +588,30 @@ pub fn h (n : Int) : Int = match Keep n (reused n) { Keep m _ ↦ div_int m (2 :
     }
 }
 
+/// A program that has the module in another version is not told to import it.
+#[test]
+fn an_assumption_that_the_programs_module_does_not_make_is_refused_as_such() {
+    let theorem = "import Some.Even (reused)
+data Kept : Type where { Keep : (n : Int) → Equal Int n n → Kept }
+pub fn h (n : Int) : Int = match Keep n (reused n) { Keep m _ ↦ m }
+";
+    let library = Library::new("T", theorem, &["h"], &[("Some/Even", ASSUMES)]);
+    let program = "import Some.Even (Other)
+import T (h)
+fn answer (n : Int) : Int = h n
+";
+    let folder = Folder::new(&[("Some/Even", "pub data Other = Another\n")]);
+    let error = refusal(&folder, program, &[library.pinned()]);
+    has(
+        &error,
+        &[
+            "assumption refused: decl:T::h rests on decl:source::Some::Even::trusted",
+            "nobody proved; the module Some.Even of this program does not have it",
+        ],
+    );
+    assert!(!error.contains("assumes it itself"), "{error}");
+}
+
 /// The same, by identity: an assumption of the library's own with the saved name of one
 /// that the program makes is another one.
 #[test]
@@ -758,8 +787,8 @@ pub fn big (n : Int) : Int = add_int n (plain n)
 }
 
 /// Section 6, step 4: the program finds the instances that a library brings of a module,
-/// one for a type, one with a premise and one for all types. That one is found under the name of its parameter
-/// alone, as from source.
+/// one for a type, one with a premise and one for all types. That one is found under the
+/// name of its parameter alone, as from source.
 #[test]
 fn a_program_finds_the_instances_that_a_library_brings() {
     let tag = "pub class Tag a { tag : a → Int }
@@ -841,8 +870,8 @@ pub fn all (k : Two Int) (n : Int) : Int = add_int (two_of k (Odd_instance_k k))
     let output = Library::attempt(&folder, "L", library, &exports, &[]);
     let notes = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{notes}");
-    let note = "note: a program that imports L does not find Cfg_instance_Int with `where`: its \
-                class has no parameter";
+    let note = "note: a program that imports L does not find Cfg_instance_Int with `where`, \
+                though it does from source: its class has no parameter";
     assert!(notes.lines().any(|line| line == note), "{notes}");
 
     let mut built = Library::new("L", library, &exports, &[]);
@@ -932,4 +961,403 @@ fn the_programs_file_declares_no_instance_for_another_module() {
     let own = instance.replace("C Bool", "C Own").replace("λb.", "λo.");
     let program = format!("{z}{a}data Own = Mine\n{own}");
     answers(&Folder::new(&modules), &program, &[], "3\n8\n");
+}
+
+/// Linked with the libraries and from source, a program that admits the instances of
+/// `admitted` answers `expected`. Each library is built with those before it. The builder's
+/// notes on each.
+#[track_caller]
+fn both_find(
+    admitted: &str,
+    libraries: &[(&str, &str, &[&str])],
+    modules: &[(&str, &str)],
+    program: &str,
+    expected: &str,
+) -> Vec<String> {
+    let header = format!("program admits {admitted} capabilities");
+    let text = whole_program(program).replace("program capabilities", &header);
+    let (mut folders, mut notes, mut pins) = (Vec::new(), Vec::new(), Vec::new());
+    for (module, library, exports) in libraries {
+        let folder = Folder::new(modules);
+        let output = Library::attempt(&folder, module, library, exports, &pins);
+        notes.push(String::from_utf8(output.stderr).unwrap());
+        assert!(
+            output.status.success(),
+            "{module}: {}",
+            notes.last().unwrap()
+        );
+        let lines = String::from_utf8(output.stdout).unwrap();
+        let hash = lines
+            .lines()
+            .last()
+            .unwrap()
+            .strip_prefix("companion_hash ");
+        let companion = folder.path("lib").join(format!("{module}.kenlib"));
+        pins.push((companion, hash.unwrap().to_string()));
+        folders.push(folder);
+    }
+    let of_libraries = libraries.iter().map(|(module, text, _)| (*module, *text));
+    let sources = modules
+        .iter()
+        .copied()
+        .chain(of_libraries)
+        .collect::<Vec<_>>();
+    for (modules, pins) in [(modules, &pins[..]), (&sources[..], &[][..])] {
+        let folder = Folder::new(modules);
+        folder.write("main.ken", &text);
+        let mut command = folder.ken();
+        for (companion, hash) in pins {
+            command.arg("--import-library").arg(companion).arg(hash);
+        }
+        let paths = ["main.ken", "out"].map(|name| folder.path(name));
+        let profile = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE);
+        let output = command.args(paths).arg(profile).output().unwrap();
+        assert!(output.status.success(), "{} linked: {output:?}", pins.len());
+        let run = folder.run(&["3", "8"]);
+        let answers = String::from_utf8_lossy(&run.stdout);
+        assert_eq!(answers, expected, "{} linked: {run:?}", pins.len());
+    }
+    notes
+}
+
+/// The instances that the builder says no program finds, without the common words.
+fn unfound(notes: &str) -> Vec<&str> {
+    let notes = notes.lines().filter(|line| line.contains("does not find"));
+    notes
+        .map(|note| {
+            note.strip_prefix("note: a program that imports L does not find ")
+                .unwrap()
+        })
+        .collect()
+}
+
+/// AC-1. The library's own class at the library's own instance, by its name and through
+/// `where`, beside an instance of the program's. Nobody asked for the export.
+#[test]
+fn a_program_finds_a_librarys_own_instance() {
+    let library = "pub class Shows a { shows : a → Int }
+instance Shows Bool { shows = λb. match b { True ↦ (7 : Int); False ↦ (1 : Int) } }
+pub fn shown (a : Type) (d : Shows a) (x : a) : Int = d.shows x
+";
+    let program = "import L (Shows, Shows_instance_Bool, shown)
+data Own = Mine Int
+instance Shows Own { shows = λo. match o { Mine n ↦ n } }
+fn found (n : Int) : Int where Shows Bool = d.shows False
+fn answer (n : Int) : Int = add_int (found n)
+  (add_int (shown Bool Shows_instance_Bool True) (shown Own Shows_instance_Own (Mine n)))
+";
+    let notes = both_find("L", &[("L", library, &["shown"])], &[], program, "11\n16\n");
+    assert!(unfound(&notes[0]).is_empty(), "{}", notes[0]);
+}
+
+/// AC-1. The class of a module at types of the library, which is a module of the catalog
+/// itself. The symbol of such an instance ends in the name of its type, so two for one type
+/// and the type itself are three exports with one last part. One is for a type of functions.
+#[test]
+fn a_program_finds_the_instances_for_a_librarys_type() {
+    let before = "pub class Before a { before : a → a → Bool }\n";
+    let library = "import Some.Before (Before)
+pub data Colour = Red | Blue Int
+export Red, Blue
+pub class Shows a { shows : a → Int }
+instance Before Colour { before = λx. λy. match x { Red ↦ True; Blue n ↦ False } }
+instance Shows Colour { shows = λx. match x { Red ↦ (1 : Int); Blue n ↦ n } }
+instance Shows (Int → Int) { shows = λf. f (2 : Int) }
+pub fn red (n : Int) : Colour = Blue n
+";
+    let program =
+        "import My.L (Colour, Red, Shows, red, Before_instance_Colour, Shows_instance_Colour)
+import Some.Before (Before)
+fn first (a : Type) (d : Before a) (x : a) : Int =
+  match d.before x x { True ↦ (1 : Int); False ↦ (0 : Int) }
+fn second (a : Type) (d : Shows a) (x : a) : Int = d.shows x
+fn found (x : Colour) : Int where Before Colour =
+  match d.before x x { True ↦ (10 : Int); False ↦ (0 : Int) }
+fn applied (f : Int → Int) : Int where Shows (Int → Int) = d.shows f
+fn answer (n : Int) : Int = add_int (add_int (applied (λx. mul_int x (100 : Int))) (found Red))
+  (add_int (first Colour Before_instance_Colour Red) (second Colour Shows_instance_Colour (red n)))
+";
+    let header = "program admits My.L, Some.Before capabilities";
+    let text = whole_program(program).replace("program capabilities", header);
+    let modules = [("Some/Before", before), ("My/L", library)];
+    let folder = Folder::new(&modules);
+    let paths = ["catalog/packages/My/L.ken", "lib"].map(|name| folder.path(name));
+    let built = folder
+        .ken()
+        .args(["--library", "red", "Colour"])
+        .args(paths)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let lines = String::from_utf8(built.stdout).unwrap();
+    let hash = lines
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("companion_hash ");
+    let companion = folder.path("lib/My.L.kenlib");
+    for is_linked in [true, false] {
+        let folder = Folder::new(&modules[..if is_linked { 1 } else { 2 }]);
+        folder.write("main.ken", &text);
+        let mut command = folder.ken();
+        if is_linked {
+            command
+                .arg("--import-library")
+                .arg(&companion)
+                .arg(hash.unwrap());
+        }
+        let paths = ["main.ken", "out"].map(|name| folder.path(name));
+        let profile = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE);
+        let output = command.args(paths).arg(profile).output().unwrap();
+        assert!(output.status.success(), "{is_linked}: {output:?}");
+        let run = folder.run(&["3", "8"]);
+        let answers = String::from_utf8_lossy(&run.stdout);
+        assert_eq!(answers, "214\n219\n", "{is_linked}");
+    }
+}
+
+/// AC-1 with two libraries: the class of the first at a type of the second, and an instance
+/// that the second one derives.
+#[test]
+fn a_program_finds_an_instance_of_another_librarys_class() {
+    let classes = "pub class Shows a { shows : a → Int }
+pub class Marker a { }
+pub fn shown (a : Type) (d : Shows a) (x : a) : Int = d.shows x
+";
+    let colours = "import L (Shows, Marker)
+pub data Colour = Red | Blue Int
+export Red, Blue
+instance Shows Colour { shows = λc. match c { Red ↦ (1 : Int); Blue n ↦ n } }
+derive Marker for Colour
+pub fn blue (n : Int) : Colour = Blue n
+";
+    let program = "import U (blue, Colour, Red, Shows_instance_Colour, Marker_instance_Colour)
+import L (Shows, Marker, shown)
+fn found (c : Colour) : Int where Shows Colour = d.shows c
+fn marked (n : Int) : Int where Marker Colour = add_int n (1 : Int)
+fn answer (n : Int) : Int =
+  marked (add_int (shown Colour Shows_instance_Colour (blue n)) (found Red))
+";
+    let libraries: &[(&str, &str, &[&str])] = &[
+        ("L", classes, &["shown", "Shows", "Marker"]),
+        ("U", colours, &["blue"]),
+    ];
+    both_find("L, U", libraries, &[], program, "5\n10\n");
+}
+
+/// AC-1. An instance with a premise, for which the program finds another one.
+#[test]
+fn a_program_finds_an_instance_with_a_premise() {
+    let library = "pub class Shows a { shows : a → Int }
+instance Shows Int { shows = λn. add_int n (100 : Int) }
+instance Shows (List a) where Shows a {
+  shows = λxs. match xs { Nil ↦ (0 : Int); Cons x _ ↦ d.shows x } }
+pub fn shown (a : Type) (d : Shows a) (x : a) : Int = d.shows x
+";
+    let program = "import L (Shows)
+fn answer (n : Int) : Int where Shows (List Int) = d.shows (Cons Int n (Nil Int))
+";
+    both_find(
+        "L",
+        &[("L", library, &["shown"])],
+        &[],
+        program,
+        "103\n108\n",
+    );
+}
+
+/// AC-1 and the mutation. `Inner Bool` is brought only because `Outer Int` needs it: the
+/// type of the one export that was asked for has neither `Inner` nor `Bool`.
+#[test]
+fn an_instance_that_another_one_needs_is_brought() {
+    let library = "pub class Inner a { inner : a → Int }
+pub class Outer a { outer : a → Int }
+instance Inner Bool { inner = λb. (10 : Int) }
+instance Outer Int where (i : Inner Bool) { outer = λn. add_int n (i.inner True) }
+pub fn run (a : Type) (o : Outer a) (x : a) : Int = o.outer x
+";
+    let program = "import L (Outer)
+fn answer (n : Int) : Int where Outer Int = d.outer n
+";
+    let notes = both_find("L", &[("L", library, &["run"])], &[], program, "13\n18\n");
+    assert!(unfound(&notes[0]).is_empty(), "{}", notes[0]);
+}
+
+/// AC-2. An instance is public if its class is, whatever its type is. One of a private class
+/// is no export, by request neither, and one that needs such an instance is noted.
+#[test]
+fn an_instance_has_the_visibility_of_its_class() {
+    let library = "class Hidden a { hidden : a → Int }
+data Secret = Kept
+pub class Open a { open_ : a → Int }
+instance Hidden Bool { hidden = λb. (5 : Int) }
+instance Hidden Int { hidden = λn. n }
+instance Open Secret { open_ = λs. (3 : Int) }
+instance Open Int where (h : Hidden Bool) { open_ = λn. h.hidden True }
+pub const secret : Secret = Kept
+fn hide (a : Type) (d : Hidden a) (x : a) : Int = d.hidden x
+pub fn opened (a : Type) (d : Open a) (x : a) : Int = d.open_ x
+pub fn plain (n : Int) : Int = hide Int Hidden_instance_Int n
+";
+    // No program can write the type `Secret`.
+    let program = "import L (Open_instance_Secret, plain, secret)
+fn answer (n : Int) : Int = add_int (plain n) ((Open_instance_Secret).open_ secret)
+";
+    let exports = ["opened", "plain", "secret"];
+    let notes = both_find("L", &[("L", library, &exports)], &[], program, "6\n11\n");
+    let note =
+        "Open_instance_Int with `where`, though it does from source: it needs an instance of \
+                the class Hidden, which is not declared `pub`";
+    assert_eq!(unfound(&notes[0]), [note], "{}", notes[0]);
+
+    let mut companion = Library::new("L", library, &exports, &[]).companion();
+    let is_hidden = |symbol: &[u8]| symbol.windows(6).any(|part| part == b"Hidden");
+    assert!(!companion
+        .checked
+        .iter()
+        .any(|export| is_hidden(&export.symbol)));
+    // A body holds this one, so its rows are stated all the same.
+    entry(&mut companion, "instance", "Hidden_instance_Int");
+
+    let built = Library::new("L", library, &exports, &[]);
+    let program = "import L (Hidden_instance_Int)\nfn answer (n : Int) : Int = n\n";
+    let error = refusal(&Folder::new(&[]), program, &[built.pinned()]);
+    has(&error, &["Hidden_instance_Int"]);
+    let ask = |name| Library::attempt(&Folder::new(&[]), "L", library, &["plain", name], &[]);
+    let refused = ask("Hidden_instance_Int");
+    let error = String::from_utf8(refused.stderr).unwrap();
+    assert_eq!(refused.status.code(), Some(1), "{error}");
+    let reason = "library export Hidden_instance_Int: its class is not declared `pub`";
+    has(&error, &["E0092", reason]);
+    let asked = ask("Open_instance_Secret");
+    assert!(asked.status.success(), "{asked:?}");
+}
+
+/// AC-2. An instance that rests on what nobody proved is left out, or no program could take
+/// the library. If an export that was asked for rests on the same, a program that takes the
+/// library assumes it itself, and has the instance.
+#[test]
+fn an_instance_with_an_unproved_law_is_left_out() {
+    let library = "pub class Fact a { size : Int ; fact : (x : a) → Equal a x x }
+axiom trusted : (x : Int) → Equal Int x x
+theorem same (b : Bool) : Equal Bool b b = Refl
+instance Fact Int { size = 3 ; fact = trusted }
+instance Fact Bool { size = 4 ; fact = same }
+pub fn size_of (a : Type) (d : Fact a) : Int = d.size
+";
+    let program = "import L (Fact, Fact_instance_Bool, size_of)
+fn answer (n : Int) : Int = add_int n (size_of Bool Fact_instance_Bool)
+";
+    let libraries: &[(&str, &str, &[&str])] = &[("L", library, &["size_of"])];
+    let notes = both_find("L", libraries, &[], program, "7\n12\n");
+    let note = "the instance Fact_instance_Int, though it does from source: it rests on trusted, \
+                which nobody proved";
+    assert_eq!(unfound(&notes[0]), [note], "{}", notes[0]);
+
+    let of_module = "import Some.Even (reused, trusted)
+export trusted
+pub class Fact a { size : Int ; fact : (x : a) → Equal a x x }
+instance Fact Int { size = 3 ; fact = trusted }
+data Kept : Type where { Keep : (n : Int) → Equal Int n n → Kept }
+pub fn h (n : Int) : Int = match Keep n (reused n) { Keep m _ ↦ m }
+pub fn size_of (a : Type) (d : Fact a) : Int = d.size
+";
+    let program = "import Some.Even (Even)
+import L (Fact_instance_Int, h, size_of)
+fn answer (n : Int) : Int = add_int (h n) (size_of Int Fact_instance_Int)
+";
+    let libraries: &[(&str, &str, &[&str])] = &[("L", of_module, &["h", "size_of"])];
+    let modules = [("Some/Even", ASSUMES)];
+    let notes = both_find("L", libraries, &modules, program, "6\n11\n");
+    assert!(unfound(&notes[0]).is_empty(), "{}", notes[0]);
+}
+
+/// AC-4 and `33 §5.3`. The program owns neither the class nor the type, and hears whose the
+/// instance is that it has.
+#[test]
+fn a_program_that_declares_a_librarys_instance_again_hears_whose_it_is() {
+    let library = "pub class Shows a { shows : a → Int }
+instance Shows Int { shows = λn. n }
+pub fn shown (a : Type) (d : Shows a) (x : a) : Int = d.shows x
+";
+    let program = "import L (Shows)
+instance Shows Int { shows = λn. n }
+fn answer (n : Int) : Int = n
+";
+    let built = Library::new("L", library, &["shown"], &[]);
+    let error = refusal(&Folder::new(&[]), program, &[built.pinned()]);
+    has(
+        &error,
+        &[
+            "E0047",
+            "OrphanInstance",
+            "the instance of the library L is there already",
+        ],
+    );
+    let other = program.replace("Shows Int", "Shows Bool");
+    let error = refusal(&Folder::new(&[]), &other, &[built.pinned()]);
+    has(&error, &["E0047", "OrphanInstance"]);
+    assert!(!error.contains("there already"), "{error}");
+}
+
+/// `33 §5.5.1`. A module that admits nobody may use the instances of the only other package
+/// that has any before it. A library gives the instances of a module where an import comes
+/// to it, as its source does, whichever library was read last. So does a library that its
+/// exports use, and not one that was only named when it was built.
+#[test]
+fn an_import_of_a_library_counts_the_packages_that_its_source_leads_to() {
+    let tag = "pub class Tag a { tag : a → Int }
+instance Tag Bool { tag = λb. (9 : Int) }
+pub fn tagged (a : Type) (t : Tag a) (x : a) : Int = t.tag x
+";
+    let size = "pub class Size a { size : a → Int }
+instance Size Bool { size = λb. (5 : Int) }
+pub fn sized (a : Type) (t : Size a) (x : a) : Int = t.size x
+";
+    let passes_tag = "import Some.Tag (Tag, Tag_instance_Bool, tagged)
+export Tag
+pub fn four (n : Int) : Int = add_int n (tagged Bool Tag_instance_Bool True)
+pub fn given (d : Tag Int) (n : Int) : Int = d.tag n
+";
+    let has_size = "import Some.Size (Size_instance_Bool, sized)
+pub fn five (n : Int) : Int = add_int n (sized Bool Size_instance_Bool True)
+";
+    let alone = "pub fn one (n : Int) : Int = add_int n (1 : Int)\n";
+    let uses = "import N (five)\npub fn one (n : Int) : Int = five n\n";
+    let nine = "import L (Tag)
+import K (one)
+pub fn nine (n : Int) : Int where Tag Bool = add_int (one n) (d.tag True)
+";
+    let program = "import Some.V (nine)\nfn answer (n : Int) : Int = nine n\n";
+    let modules = [("Some/Tag", tag), ("Some/Size", size), ("Some/V", nine)];
+    // The program has the libraries and not the modules that they were built from.
+    let linked = || Folder::new(&modules[2..]);
+    let source = |k| {
+        Folder::new(
+            &[
+                &modules[..],
+                &[("N", has_size), ("L", passes_tag), ("K", k)],
+            ]
+            .concat(),
+        )
+    };
+
+    let l = Library::new("L", passes_tag, &["four", "given"], &modules[..1]);
+    let n = Library::new("N", has_size, &["five"], &modules[1..2]);
+    let on = |k, libraries: &[_]| Library::on(Folder::new(&[]), "K", k, &["one"], libraries);
+
+    let k = on(alone, &[]);
+    answers(&linked(), program, &[l.pinned(), k.pinned()], "13\n18\n");
+    let k = on(alone, &[n.pinned()]);
+    let pins = [n.pinned(), l.pinned(), k.pinned()];
+    answers(&linked(), program, &pins, "13\n18\n");
+    answers(&source(alone), program, &[], "13\n18\n");
+
+    // Now `Some.Size` comes before the module too, and neither is the only one.
+    let k = on(uses, &[n.pinned()]);
+    let pins = [n.pinned(), l.pinned(), k.pinned()];
+    for (folder, pins) in [(linked(), &pins[..]), (source(uses), &[][..])] {
+        let error = refusal(&folder, program, pins);
+        has(&error, &["E0049", "UnadmittedInstance", "Some.Tag"]);
+    }
 }

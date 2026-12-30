@@ -234,6 +234,7 @@ fn tables(elab: &ElabEnv) -> BTreeMap<&'static str, Vec<String>> {
         prelude_numbers,
         unit_numbers,
         instances_ahead,
+        library_providers,
         library_names,
         root_export_ids,
         root_scope,
@@ -321,6 +322,7 @@ fn tables(elab: &ElabEnv) -> BTreeMap<&'static str, Vec<String>> {
         ("package homes", table(package_home_ids)),
         ("numbers of units", table(unit_numbers)),
         ("instances ahead", set(instances_ahead)),
+        ("library providers", table(library_providers)),
         ("names of libraries", table(library_names)),
         (
             "public numbers of the program",
@@ -432,6 +434,7 @@ fn every_kind_of_declaration_loads_as_from_source() {
             "constructors of libraries",
             // Only a build with a library loads a module ahead of its import.
             "instances ahead",
+            "library providers",
             "literate sources",
             "names of libraries",
             "package homes",

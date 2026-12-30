@@ -655,9 +655,9 @@ impl Uses {
     }
 }
 
-/// The fields of an instance's body, `λ a. … (f, (g, …))`. The last part is the end of the
-/// record and no field.
-fn instance_fields(mut body: &Term) -> Vec<&Term> {
+/// The fields of an instance's body, `λ a. … (f, (g, … end))`, where `end` is that of every
+/// record. None for another body, of which it is not known what a field is.
+fn instance_fields(mut body: &Term, end: GlobalId) -> Option<Vec<&Term>> {
     while let Term::Lam(_, inner) = body {
         body = inner;
     }
@@ -666,22 +666,23 @@ fn instance_fields(mut body: &Term) -> Vec<&Term> {
         fields.push(&**field);
         body = rest;
     }
-    fields
+    matches!(body, Term::Const { id, .. } if *id == end).then_some(fields)
 }
 
 impl<'a> Bodies<'a> {
     fn new(env: &'a ElabEnv, names: &'a DeclaredNames, instances: BTreeSet<GlobalId>) -> Self {
-        // Of another body it is not known what a field is, so all of it counts.
-        let is_pair = |id: &GlobalId| match env.env.lookup(*id) {
+        // Another body counts as a whole.
+        let end = env.class_env.record_nil_val_id;
+        let is_chain = |id: &GlobalId| match env.env.lookup(*id) {
             Some(Decl::Transparent { ty, body, .. }) => {
-                !instance_fields(body).is_empty() || is_proof(env, ty)
+                instance_fields(body, end).is_some() || is_proof(env, ty)
             }
             _ => false,
         };
         Self {
             env,
             names,
-            instances: instances.into_iter().filter(is_pair).collect(),
+            instances: instances.into_iter().filter(is_chain).collect(),
             met: HashMap::new(),
         }
     }
@@ -701,8 +702,11 @@ impl<'a> Bodies<'a> {
 
     fn reached_from(&mut self, start: Part) -> Labels {
         let env = self.env;
-        let body = |id| match env.env.lookup(id) {
-            Some(Decl::Transparent { body, .. }) => instance_fields(body).len(),
+        let end = env.class_env.record_nil_val_id;
+        let count = |id| match env.env.lookup(id) {
+            Some(Decl::Transparent { body, .. }) => {
+                instance_fields(body, end).map_or(0, |fields| fields.len())
+            }
             _ => 0,
         };
         let mut all = Uses::default();
@@ -714,7 +718,7 @@ impl<'a> Bodies<'a> {
                 all.add(uses);
                 open.extend(uses.parts.iter().copied().filter(|part| seen.insert(*part)));
             }
-            let passed = all.fields_of_passed(body).into_iter();
+            let passed = all.fields_of_passed(count).into_iter();
             open.extend(passed.filter(|part| seen.insert(*part)));
         }
         all.effects
@@ -755,7 +759,8 @@ fn uses_of(
             match part {
                 Part::Whole(_) => uses.of(body, instances),
                 Part::Field(_, field) => {
-                    if let Some(field) = instance_fields(body).get(field) {
+                    let fields = instance_fields(body, env.class_env.record_nil_val_id);
+                    if let Some(field) = fields.and_then(|fields| fields.get(field).copied()) {
                         uses.of(field, instances);
                     }
                 }

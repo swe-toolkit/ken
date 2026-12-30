@@ -20,7 +20,7 @@
 //! unit-local collision admission) → rewrite (qualify free `RCon`/pattern-ctor
 //! references via the active import scope) → `elaborate_rdecl_v1` (unchanged).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -164,6 +164,10 @@ pub struct ModuleState {
     /// ordinary load comes to an import of it. Which instance a module may use without
     /// a word depends on the packages before it.
     instances_ahead: HashSet<String>,
+    /// Compiled library → the modules whose instances it brings, and the libraries of which
+    /// its saved exports hold a declaration. An import of its source leads to all of them. A
+    /// module among them need not be loaded.
+    library_providers: HashMap<String, BTreeSet<String>>,
     /// The names that the declarations and constructors of imported libraries have in the
     /// saved exports of others (46 section 1.3). What is made of a library's source here
     /// has another name, which depends on the order of the imports.
@@ -295,6 +299,11 @@ impl ModuleState {
         let own = |(_, (first, after)): &(&String, &(u32, u32))| (*first..*after).contains(&id.0);
         let mut units = self.unit_numbers.iter();
         units.find(own).map(|(module, _)| module.as_str())
+    }
+
+    /// Whether this run loaded the file module from its source.
+    pub(crate) fn has_loaded(&self, module: &str) -> bool {
+        self.unit_numbers.contains_key(module)
     }
 
     /// Whether the prelude keeps `id` from every source.
@@ -3186,6 +3195,9 @@ pub(crate) struct LibraryUnit {
     pub(crate) declarations: Vec<(ken_kernel::GlobalId, crate::compiler_driver::DeclaredFact)>,
     /// The names of all constructors as in a build from source, for messages.
     pub(crate) constructor_names: Vec<(ken_kernel::GlobalId, String)>,
+    /// The modules whose instances it brings, itself among them if it has one, and the
+    /// libraries that its exports use.
+    pub(crate) providers: BTreeSet<String>,
     /// All declarations of the library, by which a report knows whose they are.
     pub(crate) results: Vec<crate::elab::ElabResult>,
 }
@@ -3204,6 +3216,7 @@ pub(crate) fn install_library_unit(
         records,
         declarations,
         constructor_names,
+        providers,
         results,
     } = unit;
     let owner = ModuleUnitOwner::File(module.to_string());
@@ -3320,6 +3333,9 @@ pub(crate) fn install_library_unit(
     state
         .loaded_unit_dependencies
         .insert(module.clone(), Vec::new());
+    // They count where an import comes to the library, as those of a module do.
+    state.instances_ahead.extend(providers.iter().cloned());
+    state.library_providers.insert(module.clone(), providers);
     state.record_module_paths([module], &owner);
     Ok(())
 }

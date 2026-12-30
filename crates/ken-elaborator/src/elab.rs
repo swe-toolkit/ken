@@ -22082,7 +22082,7 @@ pub(crate) fn instance_head_key(
 
 /// Follows a head constant through aliases whose body is itself a bare head
 /// constant. Any other body (a type function such as `Pair`) is its own head.
-fn alias_head_root(env: &GlobalEnv, mut id: GlobalId) -> GlobalId {
+pub(crate) fn alias_head_root(env: &GlobalEnv, mut id: GlobalId) -> GlobalId {
     loop {
         match env.transparent_body(id) {
             Some((levels, Term::Const { id: next, .. } | Term::IndFormer { id: next, .. }))
