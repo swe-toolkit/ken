@@ -27,7 +27,7 @@ const IN_ORDER: bool = false;
 const FIXTURES: [&str; 1] = [include_str!("fixtures/coreutils_cp/owners.txt")];
 
 /// The groups of the fixture, each with its test.
-const GROUPS: [(&str, &str); 5] = [
+const GROUPS: [(&str, &str); 6] = [
     (
         "the_commands_of_the_frame_match_gnu",
         "commands of the frame",
@@ -36,6 +36,10 @@ const GROUPS: [(&str, &str); 5] = [
     ("folders_and_links_match_gnu", "folders and links"),
     ("refusals_and_errors_match_gnu", "refusals and errors"),
     ("answers_to_root_match_gnu", "as root"),
+    (
+        "folders_that_are_there_match_gnu",
+        "folders that are there",
+    ),
 ];
 
 fn check(test: &str) {
@@ -79,6 +83,15 @@ fn refusals_and_errors_match_gnu() {
 #[test]
 fn answers_to_root_match_gnu() {
     check("answers_to_root_match_gnu");
+}
+
+/// AC-8 of APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES. Promise class: normative compatibility
+/// vector. A folder that was there and has the right owner is not given it again, so nothing can
+/// refuse that. A new one is, and so is one on the way to a copy. One that has another owner and
+/// may not get the new one keeps at most the permissions of its owner, if the mode is to be kept.
+#[test]
+fn folders_that_are_there_match_gnu() {
+    check("folders_that_are_there_match_gnu");
 }
 
 /// Promise class: durable invariant. A group without a test would never run.
@@ -284,6 +297,10 @@ fn each_divergence_is_as_stated() {
             .fails(&refused("permissions", "od"))
             .fails(&refused("times", "od"))
             .changes(&format!("made file od/b x 644 {time}")),
+        // GNU asks for the mode that is there already, and is refused.
+        row("--preserve=mode f g")
+            .given("owner g 1001 996")
+            .changes("now file g x 644 60.000000000 now"),
         row("-bp other f")
             .given("fails 5")
             .fails("failed to preserve ownership for 'f': Input/output error")

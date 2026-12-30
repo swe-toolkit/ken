@@ -5646,6 +5646,175 @@ made file cur n 644 now now
 made link cur~ . now 60.000000000
 made file z zz 644 now now
 made file z~ o 444 60.000000000 60.000000000
+$ --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -bv --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -v --backup=numbered --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -fv --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -v --remove-destination --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -lv --parents x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+$ -bv --parents x y cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+! cp: 'y' and 'cur/y' are the same file
+exit 1
+$ -v --parents d/a x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'd/a' and 'cur/d/a' are the same file
+! cp: 'x' and 'cur/x' are the same file
+exit 1
+$ -bv --parents d/a cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'd/a' and 'cur/d/a' are the same file
+exit 1
+$ -bv --parents d/up/a cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'd/up/a' and 'cur/d/up/a' are the same file
+exit 1
+$ -v --parents x cur/cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/cur/x' are the same file
+exit 1
+$ -bv --parents d/s/b cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'd/s/b' and 'cur/d/s/b' are the same file
+exit 1
+$ -bv x cur
+bare
+given file x x 644 60.000000000 60.000000000
+given file y x 644 60.000000000 60.000000000
+given link cur . 60.000000000
+given dir d 755 60.000000000 60.000000000
+given file d/a x 644 60.000000000 60.000000000
+given link d/up . 60.000000000
+given dir d/s 755 60.000000000 60.000000000
+given file d/s/b x 644 60.000000000 60.000000000
+given link d/s/back .. 60.000000000
+! cp: 'x' and 'cur/x' are the same file
+exit 1
 == a file onto itself through a link
 $ -s --remove-destination l/f .
 bare

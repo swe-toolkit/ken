@@ -349,7 +349,7 @@ fn a_target_folder_that_becomes_a_link_takes_nothing() {
     };
     let refused = [
         "cannot create regular file 'to/d/s/x': Capability denied",
-        "cannot stat 'to/d/s/y': Capability denied",
+        "cannot create regular file 'to/d/s/y': Capability denied",
     ];
     let a = [("a", "d/a"), ("s", "")];
     copies(
@@ -361,8 +361,8 @@ fn a_target_folder_that_becomes_a_link_takes_nothing() {
         &a,
     );
     let refused = [
+        "cannot create regular file 'to/d/a': Capability denied",
         refused[0],
-        "cannot stat 'to/d/a': Capability denied",
         refused[1],
     ];
     copies(

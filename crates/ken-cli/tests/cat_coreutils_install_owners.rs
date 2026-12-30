@@ -24,7 +24,7 @@ const IN_ORDER: bool = true;
 const FIXTURES: [&str; 1] = [include_str!("fixtures/coreutils_install/owners.txt")];
 
 /// The groups of the fixture, each with its test.
-const GROUPS: [(&str, &str); 5] = [
+const GROUPS: [(&str, &str); 6] = [
     (
         "the_commands_of_the_frame_match_gnu",
         "commands of the frame",
@@ -33,6 +33,7 @@ const GROUPS: [(&str, &str); 5] = [
     ("the_order_of_refusals_matches_gnu", "the order of refusals"),
     ("files_and_folders_match_gnu", "files and folders"),
     ("answers_to_root_match_gnu", "as root"),
+    ("names_of_folders_match_gnu", "folders and their names"),
 ];
 
 fn check(test: &str) {
@@ -74,6 +75,13 @@ fn files_and_folders_match_gnu() {
 #[test]
 fn answers_to_root_match_gnu() {
     check("answers_to_root_match_gnu");
+}
+
+/// AC-4 of APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES. Promise class: normative compatibility
+/// vector. With `-o` or `-g` every failure on a folder is told as one of its owner and its mode.
+#[test]
+fn names_of_folders_match_gnu() {
+    check("names_of_folders_match_gnu");
 }
 
 /// Promise class: durable invariant. A group without a test would never run.
@@ -128,6 +136,30 @@ fn the_number_that_means_no_change_is_refused() {
             refused("-g +4294967295 f c", "group '+4294967295'"),
             refused("-g 0xffffffff f c", "group '0xffffffff'"),
             refused("-d -o 037777777777 nd", "user '037777777777'"),
+        ],
+    );
+}
+
+/// AC-4 of APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES. Promise class: normative compatibility
+/// vector, for a folder that nobody but its maker can enter. GNU has made it with the bits of MODE
+/// for the owner and the sticky bit, so it leaves 1700, 400 and 0.
+#[test]
+fn a_new_folder_is_private_if_its_owner_is_refused() {
+    if !is_behind_owners("a_new_folder_is_private_if_its_owner_is_refused") {
+        return;
+    }
+    let refused = |args: &str, owner: &str| {
+        row(args)
+            .fails("cannot change owner and permissions of 'new': Operation not permitted")
+            .changes("made dir new 700 now now")
+            .changes(&format!("refused new {owner} 1"))
+    };
+    check_rows(
+        "a_new_folder_is_private_if_its_owner_is_refused",
+        &[
+            refused("-d -m 1777 -g 0 new", "- 0"),
+            refused("-d -m 444 -g 0 new", "- 0"),
+            refused("-d -m 77 -o 0 new", "0 -"),
         ],
     );
 }

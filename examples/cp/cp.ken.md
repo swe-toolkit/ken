@@ -332,12 +332,12 @@ record Spot {
 data Side = Inside | Outside | Opening
 
 -- What is to be copied: where it was found, its name, what it is, the name of the
--- copy, where that is made and how, whether it is written through a link that is there, and
--- the backup of what was there. Messages have `source` and `name`, and the operations take
--- `from` and `at`.
+-- copy, where that is made and how, whether this run has just made the directory that it goes
+-- into, whether it is written through a link that is there, and the backup of what was there.
+-- Messages have `source` and `name`, and the operations take `from` and `at`.
 record Task {
   tree :
-    Tree, source : Bytes, entry : Entry, name : Bytes, from : Spot, at : Spot, side : Side, linked : Bool, aside : Option
+    Tree, source : Bytes, entry : Entry, name : Bytes, from : Spot, at : Spot, side : Side, fresh : Bool, linked : Bool, aside : Option
     OldName
 }
 ```
@@ -1920,7 +1920,7 @@ fn task_for
       (name : Bytes)
       (at : Spot)
     : Task =
-  {tree = tree, source = source, entry = entry, name = name, from = from, at = at, side = side, linked = False, aside = None
+  {tree = tree, source = source, entry = entry, name = name, from = from, at = at, side = side, fresh = False, linked = False, aside = None
   OldName}
 
 fn with_taken (task : Task) (progress : Progress) : Progress =
@@ -1951,7 +1951,10 @@ proc cp_entry
     AFull
     InTheWay
     Progress
-    (examine tools (looks_behind tools.manner task) task.at)
+    (match task.fresh {
+      True ↦ host_pure AFull InTheWay Free;
+      False ↦ examine tools (looks_behind tools.manner task) task.at
+    })
     (λmet.
       match task.entry.kind {
         Directory ↦ cp_directory tools rounds levels task met progress;
@@ -2563,6 +2566,7 @@ proc finish_passed
                     (settle_directory
                       tools
                       True
+                      (λ_. True)
                       name
                       at
                       source
@@ -2873,6 +2877,12 @@ file that is copied:
 9. With `--remove-destination`, and with `--preserve=links` for a file with other
    names, the file is not written into. A new one takes its place.
 
+**In a directory that this run has just made, every name counts as free**, as with
+GNU, and the tool does not look. If something has come there all the same, it stays:
+the tool says `File exists`, with `-b`, `-f`, `-n` and `--remove-destination` too, and
+copies the rest. Only a link that `-f` makes and the second name of a copy take its
+place.
+
 A link that leads nowhere is refused: the copy would appear wherever the link
 points. An empty name is refused too. GNU finds both out only when it opens the
 copy, after the source, so here the refusal waits until then as well. Under `-f` a
@@ -2914,7 +2924,21 @@ proc cp_file
   in
     match met {
       Unseen cause ↦ go (Refuse (cannot_stat task.name cause));
-      Free ↦ go (new_plan tools.manner task progress);
+      Free ↦
+        match bool_and task.fresh (replaces_unasked tools.manner task progress) {
+          False ↦ go (new_plan tools.manner task progress);
+          True ↦
+            host_bind
+              AFull
+              (Result IOError Entry)
+              Progress
+              (look_at task.at.place)
+              (λfound.
+                match found {
+                  Err _ ↦ go (new_plan tools.manner task progress);
+                  Ok _ ↦ go (beside_plan tools.manner task progress)
+                })
+        };
       Occupied there ↦ meet_entry tools task (standing there there False) progress go;
       Linked link led ↦
         match goes_into tools.manner task {
@@ -2935,6 +2959,15 @@ proc cp_file
             }
         }
     }
+
+-- In a directory that this run has just made, GNU takes every name for a free one. If
+-- something has come there all the same, only a second name of a copy takes its place, and a
+-- link with `-f`.
+fn replaces_unasked (manner : Manner) (task : Task) (progress : Progress) : Bool =
+  match earlier_copy manner task progress {
+    Some _ ↦ True;
+    None ↦ bool_and manner.existing.forced (bool_not (is_copied_file manner task))
+  }
 
 fn standing (itself : Entry) (behind : Entry) (linked : Bool) : Standing =
   {itself = itself, behind = behind, linked = linked}
@@ -2967,6 +3000,9 @@ fn beside_plan (manner : Manner) (task : Task) (progress : Progress) : Plan =
     None ↦ Supplant False
   }
 
+fn through_dangling_link (task : Task) : Bytes =
+  bytes_concat b"not writing through dangling symlink " (shell_escape_always_bytes task.name)
+
 -- What to do about a link that leads nowhere.
 fn nowhere_plan (manner : Manner) (task : Task) (cause : IOError) (progress : Progress) : Plan =
   match is_errno 2 cause {
@@ -2976,11 +3012,7 @@ fn nowhere_plan (manner : Manner) (task : Task) (cause : IOError) (progress : Pr
         False ↦
           match earlier_copy manner task progress {
             Some earlier ↦ Share True earlier;
-            None ↦
-              RefuseOpened
-                (bytes_concat
-                  b"not writing through dangling symlink "
-                  (shell_escape_always_bytes task.name))
+            None ↦ RefuseOpened (through_dangling_link task)
           }
       };
     False ↦
@@ -4962,6 +4994,27 @@ proc when_ready
               })
       })
 
+-- Something has come under a name that was free. GNU says of every link that it leads nowhere.
+proc name_was_taken (task : Task) (cause : IOError) : HostIO AFull Outcome visits [FS] =
+  host_bind
+    AFull
+    (Result IOError Entry)
+    Outcome
+    (look_at task.at.place)
+    (λfound.
+      host_pure
+        AFull
+        Outcome
+        (trouble
+          (match found {
+            Err _ ↦ cannot_create task.name cause;
+            Ok there ↦
+              match is_link there.kind {
+                True ↦ through_dangling_link task;
+                False ↦ cannot_create task.name cause
+              }
+          })))
+
 -- The host's reason, but for two spellings of a name that is free. `n/` asks for
 -- a directory, and `n/.` for one that is there.
 proc not_created
@@ -4972,7 +5025,11 @@ proc not_created
     True ↦ host_pure AFull Outcome (trouble (cannot_create task.name IOError.NotFound));
     False ↦
       match bool_and (ends_in_slash task.name) (is_errno 2 cause) {
-        False ↦ host_pure AFull Outcome (trouble (cannot_create task.name cause));
+        False ↦
+          match is_errno 17 cause {
+            False ↦ host_pure AFull Outcome (trouble (cannot_create task.name cause));
+            True ↦ name_was_taken task cause
+          };
         True ↦
           host_bind
             AFull
@@ -5253,12 +5310,21 @@ source. A user may give an own file to a group that they are in, and may not giv
 to another user. **If the system does not allow a user a change, it is no failure and
 there is no message**, as with GNU: the copy stays with the user who runs the tool.
 The group alone is tried then, but not for a link. Any other error is reported, and
-then the mode is not given either, so that the copy stays closed.
+then the mode is not given either, so that a new copy stays closed.
 
 **Root may give a file to anybody.** If the system still refuses it, that is an error
 like any other, as with GNU: `failed to preserve ownership for 'c': Operation not
 permitted`, and exit 1. A process with the right `CAP_CHOWN` that is not root counts
 as a user here.
+
+**A file or a directory that was there is not given an owner that it has already.** So
+nothing can be refused, and it gets its mode. For a new directory the system is always
+asked, and for one on the way to a copy with `--parents` too, as with GNU.
+
+A directory that was there and has another owner is filled as it is. If it may not get
+the new owner, it keeps the old one and gets no mode from the source. With `-p` and
+`-a` it has lost the permissions of its group and of all others by then, so 777 is left
+as 700. With `--preserve=ownership` alone it keeps its mode.
 
 The owner comes after the contents and before the mode:
 
@@ -5459,10 +5525,12 @@ proc ask_for_owner
 -- Gives a directory its owner, if that is kept, and its last mode. As with GNU, a link in the
 -- way to a directory gets the owner itself, unless the name ends in a slash or a dot. `copy` is
 -- what the directory was before it was filled, `now` is its mode, and `wanted` tells the last
--- mode from what the directory is then. `name` is for the messages.
+-- mode from what the directory is then. `asked` tells from that whether the host is asked for
+-- the owner. `name` is for the messages.
 proc settle_directory
       (tools : Tools)
       (through : Bool)
+      (asked : Entry → Bool)
       (name : Bytes)
       (at : Spot)
       (source : Entry)
@@ -5490,15 +5558,19 @@ proc settle_directory
                 at
                 (entry_mode there)
                 (mode_to_change_hands tools.manner source there))
-              (give_owner
-                tools
-                (match bool_or (names_itself name) (ends_in_slash name) {
-                  True ↦ WhatItNames;
-                  False ↦ EntryItself
-                })
-                (shell_escape_always_bytes name)
-                at
-                source)))
+              (match asked there {
+                False ↦ host_pure AFull (Option Bytes) (None Bytes);
+                True ↦
+                  give_owner
+                    tools
+                    (match bool_or (names_itself name) (ends_in_slash name) {
+                      True ↦ WhatItNames;
+                      False ↦ EntryItself
+                    })
+                    (shell_escape_always_bytes name)
+                    at
+                    source
+              })))
         (with_directory_still
           tools
           through
@@ -6228,7 +6300,13 @@ proc make_directory
                           AFull
                           Progress
                           Progress
-                          (fill tools rounds levels (below task empty.identity) opened ready)
+                          (fill
+                            tools
+                            rounds
+                            levels
+                            (below task empty.identity)
+                            ({opened | fresh = True} : Task)
+                            ready)
                           (finish_directory tools opened False empty filling usual))))
       })
 
@@ -6302,6 +6380,7 @@ proc finish_directory
       (settle_directory
         tools
         through
+        (asks_for_owner tools.manner through task.entry)
         task.name
         task.at
         task.entry
@@ -6320,6 +6399,14 @@ proc finish_directory
             (give_times through task.name task.at task.entry)
             (λproblem. reported problem done)
       })
+
+-- As with GNU, a directory that was there keeps an owner that is right, and a new one is always
+-- given its own.
+fn asks_for_owner (manner : Manner) (was_there : Bool) (source : Entry) (copy : Entry) : Bool =
+  match was_there {
+    True ↦ changes_hands manner source copy;
+    False ↦ True
+  }
 
 -- Changes the mode of a directory if it is another one.
 proc with_mode
@@ -6498,19 +6585,22 @@ proc cp_children
                   match seen {
                     Err cause ↦ fail (cannot_stat path cause) progress;
                     Ok entry ↦
-                      cp_entry
-                        tools
-                        rounds
-                        levels
-                        (task_for
+                      let below_it : Task =
+                        task_for
                           tree
                           directory.side
                           path
                           (spot_below directory.from child)
                           entry
                           (inside directory.name child)
-                          (spot_below directory.at child))
-                        progress
+                          (spot_below directory.at child)
+                      in
+                        cp_entry
+                          tools
+                          rounds
+                          levels
+                          {below_it | fresh = directory.fresh}
+                          progress
                   }))
               (λnext. cp_children tools rounds levels tree directory rest next)
       }
@@ -7325,7 +7415,10 @@ it says otherwise:
   cannot be set since it is another user's. If the owner is to be kept too, and the
   times are not, GNU exits with 1 and gives no reason. The tool says `preserving
   permissions for 'g': Operation not permitted`. For a directory it says that beside
-  the message about the times.
+  the message about the times. If the file has the right mode already, as with `cp
+  --preserve=mode a b`, there is nothing to do and the exit is 0. GNU asks for the mode
+  all the same, and ends with `preserving permissions for 'b': Operation not permitted`
+  and exit 1.
 - **Only paths under the working directory.** An absolute path, a path through
   `..` and a symbolic link that leads out of that directory fail with
   `Capability denied`. A link that is copied as a link may lead anywhere.
@@ -7389,6 +7482,13 @@ it says otherwise:
     then finds no source.
   - `cp -b b a`, where `a~` is another name of `a`, works. GNU says `File exists`,
     since a rename between two names of one file does nothing.
+  - `cp -dvb --backup=numbered b b l`, where `b` has a second name and `l` is a
+    directory, makes the copy and gives it a second name, `l/b.~1~`. GNU renames the copy
+    and then does not find it: `cannot create hard link 'l/b' to 'l/b': No such file or
+    directory`, exit 1.
+  - `cp -rvub --backup=numbered -L d e`, where `d/up` is a link back to `d` and `e/d/up`
+    is a file, refuses the link before the file is renamed. GNU renames the file first and
+    gives it its name back, so it has one more line, with `(unbackup)`.
   - `cp -bl l a`, where `l` leads to `a~`, makes `a` a name of the older backup. GNU
     makes it one of the old `a`, and the older backup is lost.
   - `cp -bs l a` with such a link is refused with `backing up 'a' might destroy
@@ -7400,6 +7500,8 @@ it says otherwise:
   - If the mode, the times or the owner cannot be set, the copy stays, with exit 1,
     and the old file is the backup. GNU takes the copy away and gives the old file
     its name back.
+- **The reason at a link with a slash.** `cp -T -f -b b e/ld/`, where `ld` leads to a
+  directory, says `cannot remove 'e/ld/': Is a directory`. GNU says `Not a directory`.
 - **A number that is taken.** In a directory that may be searched but not listed, GNU
   does not end if `a.~1~` is there. The tool says `cannot backup 'd/a': File exists`.
 - **A name that gets too long** with the suffix of a backup is an error, `File
@@ -7408,7 +7510,8 @@ it says otherwise:
 - **`--parents` after a directory was made.** Once GNU has made a directory on the
   way, it takes the names of all later sources for new ones, and fails with `File
   exists` if one is there. Here each name is looked at, and `-b`, `-i` and `-n`
-  count for it.
+  count for it. So `cp -r --parents s/. e` copies what is in `s`. GNU makes `e/s` for the
+  way, says `cannot create directory 'e/s/.': File exists`, and copies nothing.
 - **Whether a file can be written**, in the question of `-i`: a directory or a
   special file counts as writable if its mode lets anyone write.
 - **A directory that is its own copy through a link.** With `--remove-destination` or

@@ -2708,6 +2708,114 @@ fn a_file_that_was_replaced_is_not_read_or_written() {
     }
 }
 
+/// AC-6 of APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES. Promise class: normative compatibility
+/// vector: GNU 9.7 gave each message and each exit code here.
+///
+/// MEASURED: the messages, the exit code and all entries, when an entry comes into the folder
+/// `e` after the tool has made it and before the next system call that opens something.
+/// CLAIMED: GNU takes each name in a folder that it has just made for a free one, and so does
+/// the tool. So what has come there stays, with `-b`, `-f`, `-n` and `--remove-destination` too.
+/// Only a link that `-f` makes and the second name of a copy take its place. THE GAP: an entry
+/// that comes just before a link is put in its place.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn what_comes_into_a_new_folder_stays() {
+    let appears = r#"
+        struct stat about;
+        if (!lstat("e", &about) && !lstat("mine", &about))
+          syscall(SYS_renameat2, AT_FDCWD, "mine", AT_FDCWD, NAME, 1 /* RENAME_NOREPLACE */);"#;
+    let exists = |what: &str| format!("cp: cannot create {what}: File exists\n");
+    let file = || exists("regular file 'e/a'");
+    let link = || exists("symbolic link 'e/l'");
+    let folder = || exists("directory 'e/s'");
+    let dangling = || "cp: not writing through dangling symlink 'e/a'\n".to_owned();
+    let taken = || "cp: cannot create hard link 'e/a' to 'd/a': File exists\n".to_owned();
+    // What comes, under which name, the options, and the message. Without one it is replaced.
+    for (kind, name, options, message) in [
+        ("file", "e/a", "-r", Some(file())),
+        ("file", "e/a", "-a", Some(file())),
+        ("file", "e/a", "-rb", Some(file())),
+        ("file", "e/a", "-rf", Some(file())),
+        ("file", "e/a", "-rn", Some(file())),
+        ("file", "e/a", "-ru", Some(file())),
+        ("file", "e/a", "-r --remove-destination", Some(file())),
+        ("link", "e/a", "-r", Some(dangling())),
+        ("file", "e/a", "-rl", Some(taken())),
+        ("file", "e/a", "-rlf", None),
+        ("file", "e/l", "-r", Some(link())),
+        ("file", "e/l", "-rf", None),
+        ("folder", "e/s", "-r", Some(folder())),
+        ("folder", "e/s", "-rb", Some(folder())),
+        ("file", "e/s", "-r", Some(folder())),
+    ] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let root = dir.path();
+        let mine = root.join("mine");
+        std::fs::create_dir_all(root.join("d/s")).unwrap();
+        for (name, text) in [("d/a", "A"), ("d/s/b", "B")] {
+            std::fs::write(root.join(name), text).unwrap();
+        }
+        symlink("a", root.join("d/l")).unwrap();
+        match kind {
+            "file" => std::fs::write(&mine, "mine").unwrap(),
+            "link" => symlink("d/s/b", &mine).unwrap(),
+            _ => std::fs::create_dir(&mine).unwrap(),
+        }
+        let came = std::fs::symlink_metadata(&mine).unwrap().ino();
+        let library = name_swap::functions(&appears.replace("NAME", &format!("\"{name}\"")), "");
+        let args: Vec<&str> = options.split(' ').chain(["d", "e"]).collect();
+        let ran = ken_run(root, &args, Some(&library), "");
+        let expected = (
+            Some(message.is_some().into()),
+            message.clone().unwrap_or_default(),
+        );
+        assert_eq!((ran.code, ran.stderr), expected, "{kind} {name} {options}");
+        let there = std::fs::symlink_metadata(root.join(name)).unwrap().ino();
+        assert_eq!(there == came, message.is_some(), "{kind} {name} {options}");
+        if kind == "file" && message.is_some() {
+            let text = std::fs::read_to_string(root.join(name)).unwrap();
+            assert_eq!(text, "mine", "{kind} {name} {options}");
+        }
+        // All others are copied.
+        let copied = |name: &str| std::fs::symlink_metadata(root.join(name)).is_ok();
+        assert!(["e/a", "e/l", "e/s"].into_iter().all(copied), "{options}");
+        assert_eq!(copied("e/s/b"), name != "e/s", "{kind} {name} {options}");
+    }
+}
+
+/// AC-6. Promise class: normative compatibility vector. Of two names of one file GNU makes the
+/// copy under the first, and the second name of the copy takes the place of what has come there.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn the_second_name_of_a_copy_replaces_what_comes_into_a_new_folder() {
+    for second in [false, true] {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("d")).unwrap();
+        std::fs::write(root.join("d/h1"), "H").unwrap();
+        std::fs::hard_link(root.join("d/h1"), root.join("d/h2")).unwrap();
+        std::fs::write(root.join("mine"), "mine").unwrap();
+        // Two names of one file are copied in the order in which the host lists them.
+        let name = format!("e/{}", listed(&root.join("d"))[usize::from(second)].1);
+        let appears = format!(
+            r#"struct stat about;
+        if (!lstat("e", &about))
+          syscall(SYS_renameat2, AT_FDCWD, "mine", AT_FDCWD, "{name}", 1);"#
+        );
+        let library = name_swap::functions(&appears, "");
+        let ran = ken_run(root, &["-a", "d", "e"], Some(&library), "");
+        let text = |name: &str| std::fs::read_to_string(root.join(name)).unwrap();
+        let message = match second {
+            true => String::new(),
+            false => format!("cp: cannot create regular file '{name}': File exists\n"),
+        };
+        assert_eq!((ran.code, ran.stderr), (Some((!second).into()), message));
+        assert_eq!(text(&name), if second { "H" } else { "mine" });
+        let same = |name: &str| std::fs::metadata(root.join(name)).unwrap().ino();
+        assert_eq!(same("e/h1") == same("e/h2"), second);
+    }
+}
+
 /// RT-FS-CHANGE-MODE-OF-THE-ENTRY AC-3. Promise class: durable invariant.
 ///
 /// MEASURED: the messages, the exit code and all entries when the new copy, a file

@@ -5573,16 +5573,15 @@ most 54.
 - **Copied code.** The option loop, the numbers and the messages follow
   `examples/head`, and the environment `examples/uniq`. No catalog package holds
   an option parser.
-- **There is no native program.** `ken native-build` checks the tool, and after
-  about eight minutes of processor time it refuses:
+- **There is no native program.** `ken native-build` checks the tool and then
+  refuses it:
 
   ```text
   error[E0079]: ken native-build: unsupported checked-core expression lowering
-  for decl:native-program::repeat_more [host_answer_member_not_performed]:
-  decl:native-program::Capability::System::IO::repeat_turns requires a
-  host-lowered closure at formal parameter 4
+  for decl:native-program::tail_each [host_computation_as_data]: the call at
+  checked path [...] performs a HostIO computation where it is built; native code
+  cannot keep the computation as data
   ```
 
-  The loop hands its own step on to `repeat_turns`. Before the tool had this
-  loop and followed files, the build was refused with `host_computation_as_data`
-  in `tail_each`. The tool runs in the interpreter and makes no native claim.
+  This is the first refusal. The tool runs in the interpreter and makes no native
+  claim.

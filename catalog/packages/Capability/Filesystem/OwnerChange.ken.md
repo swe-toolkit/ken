@@ -811,16 +811,25 @@ fn is_not_operand (asked : Bytes) : Bool =
   }
 
 -- GNU does not look at an entry of a folder if nothing depends on what it is. Then it is the
--- change that fails.
+-- change that fails. With -L it looks at what each link leads to.
 fn needs_no_look (job : Job) (kind : Option FileKind) : Bool =
   match job {
     MkJob _ switches followed from _ ↦
       match switches {
-        MkSwitches _ _ _ says _ _ ↦
+        MkSwitches _ follows _ says _ _ ↦
           bool_and
             (bool_and (says_nothing says) (bool_not followed))
-            (bool_and (asks_for_nobody from) (is_no_folder kind))
+            (bool_and
+              (bool_and (asks_for_nobody from) (is_no_folder kind))
+              (bool_not (bool_and (follows_all follows) (is_link_kind kind))))
       }
+  }
+
+fn follows_all (follows : Follows) : Bool =
+  match follows {
+    NoLinks ↦ False;
+    OperandLinks ↦ False;
+    AllLinks ↦ True
   }
 
 fn asks_for_nobody (owner : NewOwner) : Bool =
@@ -841,6 +850,22 @@ fn says_nothing (says : Says) : Bool =
     Nothing ↦ True;
     Changes ↦ False;
     Everything ↦ False
+  }
+
+fn is_link_kind (kind : Option FileKind) : Bool =
+  match kind {
+    None ↦ False;
+    Some known ↦
+      match known {
+        FileKind.KDirectory ↦ False;
+        FileKind.KFile ↦ False;
+        FileKind.KSymlink ↦ True;
+        FileKind.KOther ↦ False;
+        FileKind.KFifo ↦ False;
+        FileKind.KSocket ↦ False;
+        FileKind.KBlockDevice ↦ False;
+        FileKind.KCharDevice ↦ False
+      }
   }
 
 fn is_no_folder (kind : Option FileKind) : Bool =

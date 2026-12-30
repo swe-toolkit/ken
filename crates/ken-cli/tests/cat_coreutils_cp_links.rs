@@ -354,6 +354,7 @@ fn each_divergence_is_as_stated() {
     let inside =
         |from: &str, to: &str| format!("cannot copy a directory, '{from}', into itself, '{to}'");
     let no_times = |name: &str| format!("preserving times for '{name}': Operation not permitted");
+    let folder = |name: &str| format!("dir {name} 755 60.000000000 60.000000000");
     let rows = [
         // GNU makes a pipe.
         row("-a p n").fails(pipe),
@@ -414,6 +415,36 @@ fn each_divergence_is_as_stated() {
             .fails(&no_times("n/q"))
             .changes("made dir n 555 now now")
             .changes("made file n/q q 644 now now"),
+        // GNU has made `h/g` for the way and makes it once more for the copy: `cannot create
+        // directory 'h/g/.': File exists`, exit 1, and `h/g` stays empty.
+        row("-r --parents g/. h")
+            .given(&folder("g"))
+            .given(&folder("h"))
+            .given("file g/f one 644 60.000000000 60.000000000")
+            .changes("made dir h/g 755 now now")
+            .changes("made file h/g/f one 644 now now"),
+        // GNU gives `h/a` its name back and ends with 1: `cannot create hard link 'h/a' to 'h/a':
+        // No such file or directory`.
+        row("-dvb --backup=numbered a a h")
+            .given(&folder("h"))
+            .prints("'a' -> 'h/a'")
+            .prints("'a' -> 'h/a' (backup: 'h/a.~1~')")
+            .changes("made file h/a aaa 640 now now")
+            .changes("made same h/a.~1~ h/a"),
+        // GNU: `cannot remove 'h/ld/': Not a directory`.
+        row("-T -f -b a h/ld/")
+            .given(&folder("h"))
+            .given("link h/ld ../d 60.000000000")
+            .fails("cannot remove 'h/ld/': Is a directory"),
+        // GNU has renamed `h/g/up` first, and gives it its name back with one more line, `'h/g/up~'
+        // -> 'h/g/up' (unbackup)`.
+        row("-rvub -L g h")
+            .given(&folder("g"))
+            .given("link g/up . 60.000000000")
+            .given(&folder("h"))
+            .given(&folder("h/g"))
+            .given("file h/g/up old 644 50.000000000 50.000000000")
+            .fails("cannot copy cyclic symbolic link 'g/up'"),
     ];
     check_rows("each_divergence_is_as_stated", &rows);
 }
