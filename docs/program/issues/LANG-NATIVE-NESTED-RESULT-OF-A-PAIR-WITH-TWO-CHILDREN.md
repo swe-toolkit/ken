@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-NESTED-RESULT-USED-IN-A-RUN-TIME-ARM]
-blocks: []
+blocks: [LANG-NATIVE-FOLD-WHOSE-ANSWER-CARRIES-A-PROOF, LANG-NATIVE-UNREAD-CHILD-RESULT-HIDES-A-FAULT, LANG-NATIVE-WRITTEN-OUT-PAIR-WITH-A-RUN-TIME-CHILD]
 github: null
 origin: "Named by foundation-implementer in LANG-NATIVE-NESTED-RESULT-USED-IN-A-RUN-TIME-ARM; foundation-qa asked for a tracked successor (evt_4beavcywgv7a6). Measured and Steward-framed 2026-12-30. L3."
 ---
@@ -58,7 +58,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 ## Stop
 
 - The results of the children would have to be computed when nobody reads them, and
-  that changes an answer or a fault.
+  that changes an answer. Amended 2026-12-30: a fault in a result that nobody reads
+  may stay out for now; `LANG-NATIVE-UNREAD-CHILD-RESULT-HIDES-A-FAULT` repairs it.
 
 Checks: 7 fired: `two_ch` and `two_first` were refused and `plain` was right, on one
 compiler. 3 fired: the issue files were searched for `nested_lifted_ih_use`; none

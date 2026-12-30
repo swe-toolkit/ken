@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-EFFECT-TRACE-KEPT-WITHOUT-OBSERVER, RT-NATIVE-PER-ITERATION-NODE-RELEASE]
-blocks: []
+blocks: [RT-NATIVE-LOOP-RELEASE-WALKS-ALL-IT-KEEPS]
 github: null
 origin: "Found by the Steward 2026-12-26 while measuring RT-NATIVE-EFFECT-TRACE-KEPT-WITHOUT-OBSERVER. L1 runtime, Linux ABI program."
 ---

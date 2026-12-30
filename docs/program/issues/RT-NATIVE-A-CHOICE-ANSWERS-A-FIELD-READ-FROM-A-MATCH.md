@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-A-CHOICE-ANSWERS-A-FIELD-READ-FROM-A-MATCH
 title: "A native build refuses a program that built before: a choice writes in one arm, and its answer holds a field read from the result of a match"
-status: ready
+status: active
 owner: verify
 size: S
 tier: T1

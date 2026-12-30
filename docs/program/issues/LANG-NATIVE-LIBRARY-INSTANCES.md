@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-INSTANCES
 title: "A program that is built with a compiled library does not find the instances that the library declares"
-status: ready
+status: active
 owner: language
 size: S
 tier: T1

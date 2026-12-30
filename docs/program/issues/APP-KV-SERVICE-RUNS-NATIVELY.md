@@ -6,7 +6,7 @@ owner: foundation
 size: M
 tier: T1
 gate: architect
-depends_on: [APP-KV-SERVICE-STARTS-FROM-A-LONG-LOG, LANG-NATIVE-CHOICE-BETWEEN-PAIRS-HOLDS-A-NESTED-FOLD, LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON, LANG-NATIVE-NESTED-FOLD-INSIDE-TWO-BRACKETS, LANG-NATIVE-NESTED-RESULT-USED-IN-A-RUN-TIME-ARM, RT-NATIVE-STACK-OF-A-STATED-SIZE]
+depends_on: [RT-NATIVE-LOOP-RELEASE-WALKS-ALL-IT-KEEPS, RT-NATIVE-PLANNER-VISITS-EACH-EDGE-ONCE, APP-KV-SERVICE-STARTS-FROM-A-LONG-LOG, LANG-NATIVE-CHOICE-BETWEEN-PAIRS-HOLDS-A-NESTED-FOLD, LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON, LANG-NATIVE-NESTED-FOLD-INSIDE-TWO-BRACKETS, LANG-NATIVE-NESTED-RESULT-USED-IN-A-RUN-TIME-ARM, RT-NATIVE-STACK-OF-A-STATED-SIZE]
 blocks: []
 github: null
 origin: "Split by the Steward 2026-12-29 from APP-KV-SERVICE-STARTS-FROM-A-LONG-LOG after its AC-0, evt_6xsd0rf78wrt9. L3."
@@ -32,6 +32,19 @@ seconds, and keeps the guarantees G1 to G4.
 - **The prototype took 15 minutes to build** with one store.
 - Programs: `/workspaces/ken/tmp/fi-log-ev/` (`fused.ken`, `stages.ken`, `nb.sh`).
 
+**Measured 2026-12-30** (AC-0, `evt_3gg3dvm82792a`; programs in
+`/workspaces/ken/tmp/fi-kvn-ev/`). The service builds with all refusals repaired, in
+535 s of processor time, and answers as `ken run` does, also after a restart.
+
+- **The conversion** slows down in the run-time support, not in the program:
+  `RT-NATIVE-LOOP-RELEASE-WALKS-ALL-IT-KEEPS`.
+- **The build** loses 180 s in two searches:
+  `RT-NATIVE-PLANNER-VISITS-EACH-EDGE-ONCE`. It is lowered twice, and that costs
+  another 225 s: `RT-NATIVE-MOST-PROGRAMS-ARE-LOWERED-TWICE`.
+- **The start** from 16,000 records takes 8.3 s, and 4.1 s with the first repair.
+  Most of the rest is the comparison of keys. A cheaper order takes it to 2.8 s, on a
+  busy machine and with 974 MiB.
+
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
@@ -43,8 +56,12 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-2.** It starts from 16,000 records in less than two seconds and 1 GiB, with
   the profile that the example ships. From 4,000 to 16,000 records the time grows by
   a factor of five at most.
-- **AC-3.** A mutation that makes the conversion as it is today turns the row on
-  growth red. CI is green.
+- **AC-3.** A mutation that takes the cheaper order of keys back turns a named row
+  red. The conversion has its row in the package of its own. CI is green.
+- **Amended:** what is left here is the order of keys with its proofs, the profile of
+  the example, and the rows of AC-1 and AC-2 once the packages in front have landed.
+  AC-2 is measured on a quiet machine. If it takes more than two seconds then, the
+  handoff says where they go, and the Steward decides.
 
 ## Stop
 

@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-NODES-DOUBLE-PER-CONNECTION]
-blocks: []
+blocks: [LANG-NATIVE-UNREAD-CHILD-RESULT-HIDES-A-FAULT]
 github: null
 origin: "Architect evt_3nj5q11qskac0, review of RT-NATIVE-NODES-DOUBLE-PER-CONNECTION. L1b (operator 2026-11-27). Steward-framed 2026-12-22."
 ---
