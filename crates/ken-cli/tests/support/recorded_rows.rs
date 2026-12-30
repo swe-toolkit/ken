@@ -615,7 +615,15 @@ pub fn agree(found: &[String], expected: &[String]) -> bool {
 /// change places, with all that is below them, if the folder itself changed hands: then the tool
 /// went through the folder, and took them in the order of the host. An entry never changes places
 /// with one below it, two calls for one entry never do, and neither do two operands.
-pub fn same_order_of_calls(found: &[String], expected: &[String]) -> bool {
+///
+/// `links` are the links that the tool can go through, each with the entry that it leads to. That
+/// entry, and each one below it, then has a name through the link too, and counts under all of
+/// its names: with a link `d/ld` to `od`, the entry `od/z` is `d/ld/z`, one in `d`.
+pub fn same_order_of_calls(
+    found: &[String],
+    expected: &[String],
+    links: &[(String, String)],
+) -> bool {
     fn calls(lines: &[String]) -> Vec<(&str, &str)> {
         let words = lines.iter().map(|line| (line, line.split(' ')));
         let calls = words.filter_map(|(line, mut words)| match words.next() {
@@ -624,23 +632,46 @@ pub fn same_order_of_calls(found: &[String], expected: &[String]) -> bool {
         });
         calls.collect()
     }
+    // The working folder has no part.
+    fn parts(name: &str) -> Vec<&str> {
+        name.split('/').filter(|part| *part != ".").collect()
+    }
+    // Each link is used once at most, so a link back to a folder above it adds no names for ever.
+    fn all_names<'a>(
+        name: Vec<&'a str>,
+        links: &[(&'a str, &'a str)],
+        known: &mut BTreeSet<Vec<&'a str>>,
+    ) {
+        for (at, &(link, leads_to)) in links.iter().enumerate() {
+            if let Some(below) = name.strip_prefix(&parts(leads_to)[..]) {
+                let others = [&links[..at], &links[at + 1..]].concat();
+                all_names([&parts(link)[..], below].concat(), &others, known);
+            }
+        }
+        known.insert(name);
+    }
     let (found, expected) = (calls(found), calls(expected));
     if IN_ORDER {
         return found == expected;
     }
     let names: BTreeSet<&str> = expected.iter().map(|(name, _)| *name).collect();
+    let links: Vec<_> = links.iter().map(|(link, to)| (link.as_str(), to.as_str())).collect();
+    let names_of: BTreeMap<&str, BTreeSet<Vec<&str>>> = names
+        .iter()
+        .map(|name| {
+            let mut known = BTreeSet::new();
+            all_names(parts(name), &links, &mut known);
+            (*name, known)
+        })
+        .collect();
+    let changed_hands: BTreeSet<&[&str]> = names_of.values().flatten().map(Vec::as_slice).collect();
+    let are_in_one_folder = |one: &[&str], other: &[&str]| {
+        let shared = one.iter().zip(other).take_while(|(a, b)| a == b).count();
+        shared < one.len() && shared < other.len() && changed_hands.contains(&one[..shared])
+    };
     let is_free = |one: &str, other: &str| {
-        let parts = |name: &str| -> Vec<String> {
-            let parts = name.split('/').filter(|part| *part != ".");
-            parts.map(str::to_owned).collect()
-        };
-        let (one, other) = (parts(one), parts(other));
-        let shared = one.iter().zip(&other).take_while(|(a, b)| a == b).count();
-        let folder = match shared {
-            0 => ".".to_owned(),
-            _ => one[..shared].join("/"),
-        };
-        shared < one.len() && shared < other.len() && names.contains(folder.as_str())
+        let others = &names_of[other];
+        names_of[one].iter().any(|one| others.iter().any(|other| are_in_one_folder(one, other)))
     };
     let of_two = |calls: &[(&str, &str)], one: &str, other: &str| -> Vec<String> {
         let calls = calls.iter().filter(|(name, _)| [one, other].contains(name));
@@ -651,6 +682,23 @@ pub fn same_order_of_calls(found: &[String], expected: &[String]) -> bool {
             is_free(one, other) || of_two(&found, one, other) == of_two(&expected, one, other)
         })
     })
+}
+
+/// The links of a row, each with the name of the entry that it leads to, as `same_order_of_calls`
+/// takes them. A link that leads nowhere is left out.
+fn followed_links(place: &Place, before: &BTreeMap<Vec<u8>, Entry>) -> Vec<(String, String)> {
+    let leads_to = |name: &[u8]| {
+        let path = place.inner.join(OsStr::from_bytes(name));
+        let seen = reached(&place.inner, &path, || path.metadata()).ok()?;
+        let file = (seen.dev(), seen.ino());
+        if file == file_of(&place.inner) {
+            return Some(".".to_owned());
+        }
+        let known = before.iter().find(|(_, entry)| entry.file == file);
+        known.map(|(name, _)| escaped(name))
+    };
+    let links = before.iter().filter(|(_, entry)| entry.kind == "link");
+    links.filter_map(|(name, _)| Some((escaped(name), leads_to(name)?))).collect()
 }
 
 impl Answer {
@@ -956,6 +1004,16 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
             .collect::<Vec<_>>()
     };
     let before_outside = outside();
+    // With these options a tool goes through a folder by a link to it.
+    let goes_through_links = row.args.iter().any(|arg| {
+        let is_letters = arg.starts_with(b"-") && !arg.starts_with(b"--");
+        is_letters && arg.iter().any(|letter| b"LH".contains(letter))
+            || arg == b"--keep-directory-symlink"
+    });
+    let links = match goes_through_links {
+        true => followed_links(&place, &before),
+        false => Vec::new(),
+    };
     let held = held(&place.inner, &before);
     place.stamp();
     let start = clock(libc::CLOCK_REALTIME_COARSE);
@@ -974,16 +1032,8 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
         changes: found,
         exit: *seen.exit.as_ref().unwrap_or(&-1),
     };
-    // With these options a tool goes through a folder by a link to it. Then the calls do not show
-    // which entries it took in the order of the host.
-    let through_links = row.args.iter().any(|arg| {
-        let is_letters = arg.starts_with(b"-") && !arg.starts_with(b"--");
-        is_letters && arg.iter().any(|letter| b"LH".contains(letter))
-            || arg == b"--keep-directory-symlink"
-    });
     let is_given = |answer: &Answer| {
-        answer.takes(&gave)
-            && (through_links || same_order_of_calls(&gave.changes, &answer.changes))
+        answer.takes(&gave) && same_order_of_calls(&gave.changes, &answer.changes, &links)
     };
     if outside_kept && row.answers.iter().any(is_given) {
         return None;
