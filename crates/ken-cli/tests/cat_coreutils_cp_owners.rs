@@ -106,6 +106,14 @@ fn the_order_of_the_calls_counts() {
     assert!(!same(&["e/a", "e/b", "e/b/y", "e/a/x", "e"]));
     assert!(!same(&["e/a", "e/b", "e/a/x", "e/b/y", "e"]));
 
+    // The owners of `e/a` and `e/b` are right already, so neither has a call.
+    let quiet = lines(&["e/a/x", "e/a/y", "e/b/z", "e"]);
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &quiet, &[]);
+    assert!(same(&["e/b/z", "e/a/x", "e/a/y", "e"]));
+    assert!(!same(&["e/a/x", "e/b/z", "e/a/y", "e"]));
+    // Without a call for `e/a` nothing says that the tool went through it.
+    assert!(!same(&["e/a/y", "e/a/x", "e/b/z", "e"]));
+
     let operands = lines(&["od/other", "od/hard"]);
     assert!(same_order_of_calls(&operands, &operands, &[]));
     assert!(!same_order_of_calls(

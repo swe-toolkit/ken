@@ -615,9 +615,9 @@ pub fn agree(found: &[String], expected: &[String]) -> bool {
 /// change places, with all that is below them, if the folder itself changed hands: then the tool
 /// went through the folder, and took them in the order of the host. An entry never changes places
 /// with one below it, two calls for one entry never do, and neither do two operands. The calls
-/// for a folder and all that is below it stay together, if they are together in `expected`. This
-/// is not asked where an entry in the folder was met twice, by two names or through a link: how
-/// the other visit falls depends on the host too.
+/// for a folder and all that is below it stay together, if they are together in `expected`, also
+/// if the folder has no call of its own. This is not asked where an entry in the folder was met
+/// twice, by two names or through a link: how the other visit falls depends on the host too.
 ///
 /// `links` are the links that the tool can go through, each with the entry that it leads to. That
 /// entry, and each one below it, then has a name through the link too, and counts under all of
@@ -724,8 +724,13 @@ pub fn same_order_of_calls(
         let is_met_once = visits.into_iter().all(|visit| met.insert(visit[0].0));
         !is_met_once || stretches(&expected, folder) != 1 || stretches(&found, folder) == 1
     };
-    let mut folders = changed_hands.iter().filter(|path| differ(path, path.len() + 1));
-    pairs_agree && folders.all(|folder| stays_together(folder))
+    // Every folder on the way to a call, also one that makes none, since it has its owner already.
+    let folders: BTreeSet<&[&str]> = changed_hands
+        .iter()
+        .flat_map(|path| (1..=path.len()).map(|end| &path[..end]))
+        .collect();
+    let mut folders = folders.into_iter().filter(|path| differ(path, path.len() + 1));
+    pairs_agree && folders.all(stays_together)
 }
 
 /// The links of a row, each with the name of the entry that it leads to, as `same_order_of_calls`
