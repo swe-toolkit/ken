@@ -64,8 +64,9 @@ pub fn with_scalar_join_feedback_attempts<T>(
 /// The planner takes a word at once for a join that returns a host's answer, which
 /// saves an attempt. That choice may not cost a program its build: an attempt can end
 /// at an error before it refuses a join, and then there is nothing to retry with. If
-/// the attempts end in an error and the choice was made, they begin again without it.
-/// So a program builds, or is refused with the text, that it has without the choice.
+/// the attempts end in a refusal and the choice was made, they begin again without it.
+/// So a program builds, or is refused with the text, that it has without the choice. An
+/// error of the compiler itself ends the build: a second start would hide it.
 fn compile_with_scalar_join_feedback<T>(
     mut attempt: impl FnMut(
         &WordJoins,
@@ -93,7 +94,8 @@ fn compile_with_scalar_join_feedback<T>(
             continue;
         }
         let outcome = refusals.outcome(outcome);
-        if outcome.is_err() && words.host_answer_chosen.get() {
+        let refused = outcome.as_ref().is_err_and(CraneliftBackendError::refuses_the_program);
+        if refused && words.host_answer_chosen.get() {
             words = WordJoins::only_refused();
             continue;
         }

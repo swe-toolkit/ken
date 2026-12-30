@@ -2365,6 +2365,8 @@ pub(super) fn record_checked_ih_generated_entry_confluences(
     }
     GENERATED_ENTRY_OBSERVATIONS.with(|observations| {
         let mut observations = observations.borrow_mut();
+        // The rows are of the last plan, as those of the admissions are.
+        observations.clear();
         for (coordinate, confluence) in confluences {
             observations.push(CheckedIhGeneratedEntryObservation {
                 context: coordinate.context.0,

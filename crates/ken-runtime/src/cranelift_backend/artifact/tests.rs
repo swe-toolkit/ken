@@ -179,6 +179,43 @@ fn a_word_chosen_for_a_hosts_answer_is_given_up_when_the_build_ends_in_an_error(
     }
 }
 
+/// Promise: durable invariant. SOURCE: `refuses_the_program`. MEASURED: the attempts and
+/// the answer after each kind of error in the first attempt, where the planner made its
+/// choice and a second attempt would succeed. CLAIMED: the choice costs no program its
+/// build, and a second start hides no error of the compiler. GAP: the attempts are
+/// stand-ins; `rt_parity_native` puts real faults into finished bodies.
+#[test]
+fn only_a_refusal_of_the_program_begins_again_without_the_choice() {
+    use crate::cranelift_backend::surface::{backend_module, unsupported};
+    use LoweringCause::{Capacity, FinishedCode, Fragment, PlannerInvariant};
+    let module = |cause| backend_module(cause, "the first attempt".to_string());
+    let shape = |cause| unsupported(cause, "Join", "the first attempt");
+    let planner = BackendFailure::PlannerInvariant("the first attempt".to_string());
+    let verifier = BackendFailure::Verifier("the first attempt".to_string());
+    for (error, begins_again) in [
+        (shape(Fragment), true),
+        (shape(PlannerInvariant), true),
+        (module(Fragment), true),
+        (module(Capacity), true),
+        (module(PlannerInvariant), false),
+        (module(FinishedCode), false),
+        (backend(planner), false),
+        (backend(verifier), false),
+    ] {
+        let mut attempts = 0;
+        let result = compile_with_scalar_join_feedback(|words, _| {
+            attempts += 1;
+            if words.host_answers {
+                words.host_answer_chosen.set(true);
+                return Err(error.clone());
+            }
+            Ok(())
+        });
+        assert_eq!(attempts, if begins_again { 2 } else { 1 }, "{error:?}");
+        assert_eq!(result, if begins_again { Ok(()) } else { Err(error) });
+    }
+}
+
 #[test]
 fn px8i_jit_and_object_construct_identical_local_helper_clif() {
     let mut jit = new_jit_module().expect("JIT module constructs");
