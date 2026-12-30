@@ -369,6 +369,9 @@ runner/elaborator-side, there is no Ken-callable `attenuate`, and write stays
 — this ADR is about what the driver enforces on a *minted* cap, not how the
 operator grants one.
 
+Amended 2026-12-30: the directory bracket (62 §3.3) attenuates for its body.
+`attenuate` itself stays unbound.
+
 ## Consequences
 
 - I-5 proceeds as a **Runtime build WP**, not an operator decision. The Steward
