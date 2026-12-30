@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON
 title: "A function that passes its own function parameter straight on to another I/O function is refused by native-build with E0079, while the same call with an explicit lambda builds"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
@@ -34,6 +34,13 @@ builds natively like `inner fuel n (λm. next m)`.
   (`direct-bare.ken`), because the checker has already unfolded it.
   `io-thunk.ken` has its own tag, `host_thunk_formal_unadmitted`.
 
+- **Again true** (Steward, 2026-12-30) with the compiler of
+  `wp/LANG-NATIVE-CHOICE-BETWEEN-PAIRS-HOLDS-A-NESTED-FOLD`: both programs are
+  refused in the same words, both `-eta` twins build and equal `ken run` for 0, 1 and
+  2 arguments. Programs and `b.sh NAME...`:
+  `/workspaces/ken/tmp/stw-loopfold.1mqK/`.
+- **Why now:** this refusal stops `serve_loop` of the native key-value service.
+
 Treat anchors as perishable. If a fixed input is false on the landed base,
 stop and report the mismatch.
 
@@ -48,6 +55,10 @@ the refusal.
 - **AC-1.** Both programs build natively and equal `ken run`.
 - **AC-2.** A parameter whose arity differs from the callee's is still
   refused, in a unit row if no source program reaches it.
+- **AC-3.** The handoff says what the key-value service (`fused.ken`, `nb.sh` in
+  `/workspaces/ken/tmp/fi-log-ev/`) meets next after this repair: the first refusal
+  with its text, or that it builds, or that the build did not finish with the time.
+  One run, outside the test files.
 - **Mutation.** Removing the new case turns AC-1 red with the text above.
 
 ## Stop

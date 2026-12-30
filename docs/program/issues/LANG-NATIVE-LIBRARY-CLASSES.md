@@ -1,13 +1,13 @@
 ---
 id: LANG-NATIVE-LIBRARY-CLASSES
 title: "A compiled library cannot export a function whose type has a class in it, nor a class or its instances"
-status: ready
+status: active
 owner: language
 size: L
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-LIBRARY-EFFECTFUL-EXPORTS, LANG-NATIVE-LIBRARY-SHARES-CATALOG-TYPES]
-blocks: []
+blocks: [LANG-NATIVE-LIBRARY-INSTANCES]
 github: null
 origin: "Operator 2026-12-29: proceed with filling the library gaps, except shared libraries and calls from C. Steward-framed the same day. L1."
 ---
@@ -37,6 +37,16 @@ Compiler of UNION-51, `L.ken` in `/workspaces/ken/tmp/stw-libio.S4Cd/`.
   instances do not fit.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
+
+## Narrowed 2026-12-30
+
+AC-0 is ruled (`evt_79p35a9mm2x6c`). This package is part A of it: classes and
+instances in the companion, two versions of one instance refused, `big`, assumptions
+of a module that the program has loaded, and the orphan check for the program's own
+file (33 §5.3). A library's own instances for the program are part B,
+`LANG-NATIVE-LIBRARY-INSTANCES`; the program of the objective that uses the library's
+instance belongs there. Also here: the note for a proposition that a library passes
+on (Adversary, `evt_2eyhe53mg2hpb`, point 1).
 
 ## Deliverable
 

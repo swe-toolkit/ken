@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-DEFINED-FUNCTION-MOVES-ITS-ARGUMENT
 title: "A native program answers where it must stop with a division by zero, and another one no longer ends: an argument of a local function that became a definition runs at the wrong time or too often"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

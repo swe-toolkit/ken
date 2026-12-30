@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-A-CHOICE-THAT-WRITES-ANSWERS-A-RECORD
 title: "A native build refuses a program that built before: a choice writes in one arm and answers a record or a pair, and a buffer or a file follows"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1

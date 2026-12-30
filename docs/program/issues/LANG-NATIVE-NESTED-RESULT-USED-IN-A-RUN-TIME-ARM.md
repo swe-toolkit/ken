@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: []
-blocks: [APP-KV-SERVICE-RUNS-NATIVELY]
+blocks: [APP-KV-SERVICE-RUNS-NATIVELY, LANG-NATIVE-CHILDREN-CHOSEN-AT-RUN-TIME, LANG-NATIVE-NESTED-RESULT-OF-A-PAIR-WITH-TWO-CHILDREN]
 github: null
 origin: "foundation-implementer 2026-12-29, evt_6xsd0rf78wrt9 section 4. Cause corrected by foundation-implementer 2026-12-30, evt_3gg71kd12v5j0. L1b."
 ---

@@ -1,7 +1,7 @@
 ---
 id: RT-HOST-NICENESS
 title: "A Ken program can start other programs and cannot give them a lower priority: nice cannot be written"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T1
