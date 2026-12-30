@@ -480,20 +480,26 @@ claim with no conformance case is a claim no one can rely on
 - `runtime/seed-checked-core-literal-values.md` — Chapter 46 literal payload
   values in `core_semantic_hash`, module and native-name propagation, term
   controls, and earlier-v0 inspection.
-- `runtime/seed-native-library-contract.md` — Chapter 49's companion v6:
+- `runtime/seed-native-library-contract.md` — Chapter 49's companion v7:
   separate-object import, pinned refusals, trust lanes, fixity, and effect-row
   and charged-position declaration-table checks.
-- `runtime/seed-native-library-data-values.md` — Chapter 49's companion v6:
+- `runtime/seed-native-library-data-values.md` — Chapter 49's companion v7:
   data-value and erasure cases, second-table Float, function-field and
   applied-pair exports, stable constructor identity, canonical inputs, and
-  refusal of companion versions 0 through 5.
+  refusal of companion versions 0 through 6.
 - `runtime/seed-native-library-generic-and-higher-order-exports.md` — Chapter
   49's consumer-compiled generic/higher-order exports, second-table ordering,
-  name reach, producer refusals, and trust-report distinction.
+  name reach, the `big` field-effect walk, producer refusals, and trust-report
+  distinction.
 - `runtime/seed-native-library-records-and-type-names.md` — Chapter 46's
   checked field-name metadata and Chapter 49's declared-type name reach,
-  private-record projection, class exclusion, effect-row type inclusion and
-  preservation, field-table validation, and field-bound native names.
+  private-record projection, public class type names and class-entry metadata
+  separate from record fields, effect-row type inclusion, field-table
+  validation, and field-bound native names.
+- `runtime/seed-native-library-classes-and-instances.md` — Chapter 49's v7
+  class and instance encodings, class-name reach, class-signature exports,
+  effect-walk controls, identity and assumption checks; only automatic
+  instance rows are gated by `LANG-NATIVE-LIBRARY-INSTANCES`.
 - `runtime/seed-native-library-shared-catalog-types.md` — Chapter 49's
   catalog file-module identity sharing, refusal and load-order boundaries,
   prelude pass-through, and module constructor-number rule.

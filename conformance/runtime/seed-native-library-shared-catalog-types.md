@@ -1,8 +1,8 @@
 # Native library sharing of catalog types — conformance seed
 
 Format: `../README.md`.
-Spec: Chapter 49 §§2.2, 2.3, 3.2, 6, and 7.4 at exact tip
-`8ba2b50776c17a780a072fdc561984dcdde6d18c`.
+Spec: Chapter 49 §§2.2, 2.3, 3.2, 6, and 7.4 at exact Spec tip
+`7d270be4e4bf0b9cd84631377d6381181a37fa6e`.
 Ruling: `evt_wmw3fcef35q8`.
 
 These are authored expectations, not execution results. The fixtures compare
@@ -180,7 +180,7 @@ Only Ken's first-party spec and catalog are used.
 
 - spec: §49 §§2.2, 2.3, 6.
 - promise class: durable invariant.
-- given: start from an accepted v6 fixture whose first-table and
+- given: start from an accepted v7 fixture whose first-table and
   second-table exports each have declared types reaching file-module
   declarations; the second-table type also reaches a private declaration.
   Keep one module entry per saved symbol even when both roots reach it.
@@ -241,7 +241,7 @@ Only Ken's first-party spec and catalog are used.
 - spec: §49 §2.3; §49 §6.
 - promise class: durable invariant.
 - given: start from the accepted prelude pass-through fixture. In separate
-  v6 variants, point a type-table name at (a) a well-formed prelude symbol
+  v7 variants, point a type-table name at (a) a well-formed prelude symbol
   absent from the consumer prelude, or (b) a prelude declaration in the
   consumer's `private_ids` set. Recompute each companion hash and pin.
 - expect: the accepted fixture builds. Both variants are refused at step 4
@@ -269,7 +269,7 @@ Only Ken's first-party spec and catalog are used.
 
 - spec: §49 §2.2; §49 §6.
 - promise class: normative compatibility vector.
-- given: start from a valid v6 declaration table with both `effects` and
+- given: start from a valid v7 declaration table with both `effects` and
   `module` entries for the same saved symbol, in canonical UTF-8 kind
   order. Make fresh variants that reverse those entries or duplicate the
   `module` key. Recompute each companion hash and independent pin; keep all
@@ -283,16 +283,16 @@ Only Ken's first-party spec and catalog are used.
 
 - spec: §49 §§2.2, 6.
 - promise class: normative compatibility vector.
-- given: start from a valid v6 companion whose `module` entry content is
+- given: start from a valid v7 companion whose `module` entry content is
   `enc("Data.Sums.Validation")`. Compare with fresh variants whose content
   has a truncated `enc` length or has a trailing octet. Recompute each
   companion hash and request pin; keep every other field valid. Also
-  change the version from 6 to 7 in a separate variant and repin.
-- expect: the valid v6 fixture is accepted. Each malformed-content
-  variant and the v7 variant is refused at step 1 as an invalid
+  change the version from 7 to 6 in a separate variant and repin.
+- expect: the valid v7 fixture is accepted. Each malformed-content
+  variant and the v6 variant is refused at step 1 as an invalid
   companion/profile.
-- why: version 6 recognizes `module`, but only with its exact canonical
-  path encoding; the version does not advance for the new kind.
+- why: version 7 recognizes `module`, but only with its exact canonical
+  path encoding; the v6 version is no longer admitted.
 
 ### runtime/native-library/catalog-function-is-not-reexported-as-export
 
