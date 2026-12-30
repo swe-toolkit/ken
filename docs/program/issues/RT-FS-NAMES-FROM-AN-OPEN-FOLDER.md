@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: [APP-COREUTILS-RUN-AS-ROOT]
-blocks: []
+blocks: [APP-COREUTILS-ABSOLUTE-PATHS]
 github: null
 origin: "Architect 2026-12-30, evt_3wq4e61484z5g, asked by the Steward after the operator allowed the coreutils tools to run as root. Steward-framed the same day. L3b."
 ---

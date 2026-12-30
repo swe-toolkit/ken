@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LOOPS-THAT-READ-TWICE-IN-ONE-ROUND
 title: "A loop that reads twice beside a helper that calls itself is refused, and each such loop makes a build lower the whole program once more"
-status: ready
+status: closed
 owner: verify
 size: S
 tier: T1
@@ -90,3 +90,6 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 Checks: 7 fired: `a_lost` was built here: UNION-50 7, 7, 7 as `ken run`, UNION-59
 refused. 2 fired: the function has one caller, the loop. 9 fired: `b_N` has the same
 loops and reads and needs no extra round.
+
+**Closed 2026-12-30, not built:** `RT-NATIVE-A-CALLEE-WITH-TWO-ROOTS` removes the
+check that both packages worked around, and takes over their programs.

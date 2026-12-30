@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-AND-INSTALL-SET-OWNERS
 title: "cp -p loses the group of a file, and install refuses -o and -g"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2

@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-NICE
 title: "No coreutils tool of Ken runs a command with a lower priority. Build examples/nice"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2

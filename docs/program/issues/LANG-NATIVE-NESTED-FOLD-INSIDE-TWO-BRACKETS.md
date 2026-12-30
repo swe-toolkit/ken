@@ -64,6 +64,12 @@ report the mismatch; do not build around it.
 - **AC-4.** The five controls keep their objects.
 - **AC-5.** One mutation of the repair, red on a named row. CI is green.
 
+- **AC-6 (added 2026-12-30, `evt_599dafbevcj6m`).** No native program performs an
+  action that it only stores in a list, an option or a pair: it keeps the action as
+  data or is refused with a stated text. The first repair let such a program build,
+  and it ended in SIGILL; three others wrote what `ken run` never writes, on main
+  too. Programs: `/workspaces/ken/tmp/stw-u68.8Mlm/`.
+
 ## Stop
 
 - The repair needs a second population beside the one that the planner has.
