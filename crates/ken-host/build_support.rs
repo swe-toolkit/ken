@@ -63,8 +63,14 @@ fn derive_producer_inventory(
         .ok_or_else(|| "cannot isolate the PosixHost consumer".to_owned())?;
 
     let mut host_syscalls = call_identifiers_after(production, "fs::", Some("std::"));
-    // rustix leaves out the `f` of these two system calls.
-    for (spelled, name) in [("chmodat", "fchmodat"), ("chownat", "fchownat")] {
+    // rustix leaves out the `f` of the first two system calls, and gives `fcntl` one
+    // function for each of its commands.
+    for (spelled, name) in [
+        ("chmodat", "fchmodat"),
+        ("chownat", "fchownat"),
+        ("fcntl_getfl", "fcntl"),
+        ("fcntl_setfl", "fcntl"),
+    ] {
         if host_syscalls.remove(spelled) {
             host_syscalls.insert(name.to_owned());
         }

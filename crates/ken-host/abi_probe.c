@@ -33,6 +33,7 @@ int main(void) {
     printf("O_EXCL=%lld\n", (long long)O_EXCL);
     printf("O_TRUNC=%lld\n", (long long)O_TRUNC);
     printf("O_NONBLOCK=%lld\n", (long long)O_NONBLOCK);
+    printf("O_NOCTTY=%lld\n", (long long)O_NOCTTY);
     printf("O_DIRECTORY=%lld\n", (long long)O_DIRECTORY);
     printf("O_NOFOLLOW=%lld\n", (long long)O_NOFOLLOW);
     printf("O_PATH=%lld\n", (long long)O_PATH);
@@ -56,6 +57,7 @@ int main(void) {
     printf("SYS_FCHOWNAT=%lld\n", (long long)SYS_fchownat);
     printf("SYS_STATX=%lld\n", (long long)SYS_statx);
     printf("SYS_FSTATFS=%lld\n", (long long)SYS_fstatfs);
+    printf("SYS_FCNTL=%lld\n", (long long)SYS_fcntl);
     printf("SYS_GETDENTS64=%lld\n", (long long)SYS_getdents64);
     printf("SYS_MMAP=%lld\n", (long long)SYS_mmap);
     printf("SYS_MUNMAP=%lld\n", (long long)SYS_munmap);

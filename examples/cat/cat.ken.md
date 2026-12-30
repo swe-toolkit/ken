@@ -2,8 +2,7 @@
 
 `cat [OPTION]... [FILE]...` writes each FILE to standard output in argument
 order, as GNU `cat` does with `LC_ALL=C`. With no FILE, or where FILE is
-`-`, it reads standard input. Run it from the directory that holds the
-files:
+`-`, it reads standard input. FILE is any path:
 
 ```sh
 ken run examples/cat/cat.ken.md -- [OPTION]... [FILE]...
@@ -42,14 +41,14 @@ unfinished last line carry over from each operand to the next.
 
 ## The entry point
 
-The program declares `program capabilities FS APartial FollowWithinScope`: it
-can read files under the working directory and cannot write them. It follows a
-symbolic link that stays there. `RootExecution Allow` lets root run it. `main`
+The program declares `program capabilities FS APartial "/" FollowWithinScope`: it
+can read any file that its user can read, and cannot write one. It follows every
+symbolic link. `RootExecution Allow` lets root run it. `main`
 reads the arguments, then prints a text of its own, refuses the arguments, or
 writes the operands.
 
 ```ken
-program capabilities FS APartial FollowWithinScope, RootExecution Allow
+program capabilities FS APartial "/" FollowWithinScope, RootExecution Allow
 
 import Capability.Console.Text (write)
 
@@ -70,7 +69,7 @@ import Capability.System.IO
     InputOctets,
     Turn,
     loop_doublings,
-    readFileChunk,
+    readNextChunk,
     readStdinChunk,
     repeat_turns)
 
@@ -698,7 +697,7 @@ proc cat_operand
     : HostIO APartial Outcome
     visits [FS, Console] =
   match is_dash name {
-    True ↦ copy options (λ_. readStdinChunk APartial) cursor;
+    True ↦ copy options (readStdinChunk APartial) cursor;
     False ↦ cat_file cap buffer options name cursor
   }
 
@@ -752,8 +751,10 @@ proc emit
 
 ## Reading
 
-A file and standard input are read alike, a chunk of at most 4096 octets at a time,
-and each chunk is written before the next is read. A read that fails part way
+A file and standard input are read alike, in order, a chunk of at most 4096 octets at a
+time, and each chunk is written before the next is read. So FILE may also be a pipe or
+a terminal: `cat p`, `cat <(cmd)` and `cat /dev/stdin` wait for their writer, as GNU's
+do. A read that fails part way
 returns the cursor after the last chunk, so the next operand's first line gets the
 right number. A second `-` finds standard input at its end and adds nothing.
 
@@ -761,74 +762,57 @@ right number. A second `-` finds standard input at its end and adds nothing.
 not reached by any real input, and an input that long would be refused.
 
 ```ken
--- The offset of the next chunk, and the cursor. Standard input has no offset and
--- its source ignores it.
-data Copying = MkCopying Int Cursor
-
 proc copy
-      (options : Options) (source : Int → HostIO APartial InputChunk) (cursor : Cursor)
+      (options : Options) (source : HostIO APartial InputChunk) (cursor : Cursor)
     : HostIO APartial Outcome
     visits [FS, Console] =
   host_bind
     APartial
-    (Turn Copying Outcome)
+    (Turn Cursor Outcome)
     Outcome
-    (repeat_turns
-      APartial
-      Copying
-      Outcome
-      (copy_chunk options source)
-      loop_doublings
-      (MkCopying (0 : Int) cursor))
+    (repeat_turns APartial Cursor Outcome (copy_chunk options source) loop_doublings cursor)
     (λturn.
       host_pure
         APartial
         Outcome
         (match turn {
           Done outcome ↦ outcome;
-          Again (MkCopying _ reached) ↦ Failed reached too_large
+          Again reached ↦ Failed reached too_large
         }))
 
 proc copy_chunk
-      (options : Options) (source : Int → HostIO APartial InputChunk) (copying : Copying)
-    : HostIO APartial (Turn Copying Outcome)
+      (options : Options) (source : HostIO APartial InputChunk) (cursor : Cursor)
+    : HostIO APartial (Turn Cursor Outcome)
     visits [FS, Console] =
-  match copying {
-    MkCopying offset cursor ↦
-      host_bind
-        APartial
-        InputChunk
-        (Turn Copying Outcome)
-        (source offset)
-        (λchunk.
-          match chunk {
-            InputEnd ↦
-              host_pure APartial (Turn Copying Outcome) (Done Copying Outcome (Written cursor));
-            InputFailed e ↦
+  host_bind
+    APartial
+    InputChunk
+    (Turn Cursor Outcome)
+    source
+    (λchunk.
+      match chunk {
+        InputEnd ↦
+          host_pure APartial (Turn Cursor Outcome) (Done Cursor Outcome (Written cursor));
+        InputFailed e ↦
+          host_pure
+            APartial
+            (Turn Cursor Outcome)
+            (Done Cursor Outcome (Failed cursor (resource_reason e)));
+        InputOctets octets ↦
+          host_bind
+            APartial
+            (Result IOError Cursor)
+            (Turn Cursor Outcome)
+            (emit options cursor octets)
+            (λwritten.
               host_pure
                 APartial
-                (Turn Copying Outcome)
-                (Done Copying Outcome (Failed cursor (resource_reason e)));
-            InputOctets octets ↦
-              host_bind
-                APartial
-                (Result IOError Cursor)
-                (Turn Copying Outcome)
-                (emit options cursor octets)
-                (λwritten.
-                  host_pure
-                    APartial
-                    (Turn Copying Outcome)
-                    (match written {
-                      Err cause ↦ Done Copying Outcome (WriteFailed cause);
-                      Ok next ↦
-                        Again
-                          Copying
-                          Outcome
-                          (MkCopying (add_int offset (bytes_length octets)) next)
-                    }))
-          })
-  }
+                (Turn Cursor Outcome)
+                (match written {
+                  Err cause ↦ Done Cursor Outcome (WriteFailed cause);
+                  Ok next ↦ Again Cursor Outcome next
+                }))
+      })
 ```
 
 ## Opening a file
@@ -861,7 +845,7 @@ proc cat_file
         resource_as_error
           APartial
           Outcome
-          (copy options (readFileChunk APartial file buffer) cursor)))
+          (copy options (readNextChunk APartial file buffer) cursor)))
     (λopened.
       host_pure
         APartial
@@ -998,12 +982,6 @@ otherwise.
   chunk written is there to be read. GNU prints
   `cat: f: input file is output file` and exits 1. Ken's Console says nothing
   about which file standard output is, so the tool cannot compare them.
-- **Files outside the working directory.** Ken's host opens files only under the
-  directory the tool was started in. An absolute path, a path with `..` and a
-  symbolic link that leaves that directory print `Capability denied`. GNU reads
-  them.
-- **Named pipes.** A file is read at an offset, which a pipe refuses:
-  `cat: p: Illegal seek`. GNU reads the pipe. Standard input may be a pipe.
 - **An empty name** names the working directory here, so it prints
   `cat: '': Is a directory`. GNU prints `No such file or directory`.
 - **A pipe whose reader has gone.** GNU is ended by `SIGPIPE`, which a shell

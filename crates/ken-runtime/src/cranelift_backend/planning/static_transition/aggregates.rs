@@ -4156,8 +4156,8 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
             N::nullary(R::DirectoryEnd),
         ]));
     const UNIT: SynthesizedAggregateNode = N::nullary(R::Unit);
-    /// `ResourceStreamRead` success: the `FsReadAt` shape, with the span bound
-    /// to the seat's operand 1 (the stream read's buffer token).
+    /// `ResourceStreamRead` and `FsReadNext` success: the `FsReadAt` shape, with
+    /// the span bound to the seat's operand 1 (their buffer token).
     const STREAM_READ_PROGRESS: SynthesizedAggregateNode =
         N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
             N::nullary(R::ReadEof),
@@ -4430,8 +4430,10 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
             (RESOURCE_SURFACE, UNIT)
         }
         Op::ProcessWait => (RESOURCE_SURFACE, CHILD_EXIT),
-        Op::ResourceStreamRead | Op::NetReceive => (RESOURCE_SURFACE, STREAM_READ_PROGRESS),
-        Op::ResourceStreamWrite | Op::NetSend => (RESOURCE_SURFACE, WROTE),
+        Op::FsReadNext | Op::ResourceStreamRead | Op::NetReceive => {
+            (RESOURCE_SURFACE, STREAM_READ_PROGRESS)
+        }
+        Op::FsWriteNext | Op::ResourceStreamWrite | Op::NetSend => (RESOURCE_SURFACE, WROTE),
         Op::NetListen | Op::NetConnect | Op::NetAccept => (RESOURCE_SURFACE, N::Absent),
         Op::NetShutdown => (RESOURCE_SURFACE, UNIT),
         Op::NetLocalAddress | Op::NetDatagramLocalAddress => (RESOURCE_SURFACE, SOCKET_ADDRESS),

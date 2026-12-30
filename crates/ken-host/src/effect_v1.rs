@@ -98,6 +98,8 @@ pub enum HostOpV1 {
     FsSetTimes = 0x031B,
     FsChangeOwner = 0x031C,
     FsEnterDirectory = 0x031D,
+    FsReadNext = 0x031E,
+    FsWriteNext = 0x031F,
     ResourceRelease = 0x0401,
     BufferAllocate = 0x0402,
     BufferFreeze = 0x0403,
@@ -251,7 +253,9 @@ impl HostOpV1 {
             Self::FsCreateHardLink => Some(Self::FsSetTimes),
             Self::FsSetTimes => Some(Self::FsChangeOwner),
             Self::FsChangeOwner => Some(Self::FsEnterDirectory),
-            Self::FsEnterDirectory => Some(Self::ResourceRelease),
+            Self::FsEnterDirectory => Some(Self::FsReadNext),
+            Self::FsReadNext => Some(Self::FsWriteNext),
+            Self::FsWriteNext => Some(Self::ResourceRelease),
             Self::ResourceRelease => Some(Self::BufferAllocate),
             Self::BufferAllocate => Some(Self::BufferFreeze),
             Self::BufferFreeze => Some(Self::MappingAllocate),
@@ -353,6 +357,8 @@ impl HostOpV1 {
             Self::FsSetTimes => HostOpAvailabilityV1::NativeTested,
             Self::FsChangeOwner => HostOpAvailabilityV1::NativeTested,
             Self::FsEnterDirectory => HostOpAvailabilityV1::NativeTested,
+            Self::FsReadNext => HostOpAvailabilityV1::NativeTested,
+            Self::FsWriteNext => HostOpAvailabilityV1::NativeTested,
             Self::FsCreateDirectory => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveFile => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveDirectory => HostOpAvailabilityV1::NativeTested,
@@ -463,6 +469,8 @@ impl HostOpV1 {
             Self::FsSetTimes => false,
             Self::FsChangeOwner => false,
             Self::FsEnterDirectory => false,
+            Self::FsReadNext => false,
+            Self::FsWriteNext => false,
             Self::FsCreateDirectory => false,
             Self::FsRemoveFile => false,
             Self::FsRemoveDirectory => false,
@@ -545,7 +553,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 90] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 92] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -577,6 +585,8 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 90] = [
     HostOpV1::FsSetTimes,
     HostOpV1::FsChangeOwner,
     HostOpV1::FsEnterDirectory,
+    HostOpV1::FsReadNext,
+    HostOpV1::FsWriteNext,
     HostOpV1::ResourceRelease,
     HostOpV1::BufferAllocate,
     HostOpV1::BufferFreeze,
@@ -1012,13 +1022,13 @@ pub fn host_effect_wire_layout_v1(
             checked_u32(field("length")?)?,
             checked_u32(field("span_origin")?)?,
         ],
-        HostOpV1::ResourceStreamRead => vec![
+        HostOpV1::FsReadNext | HostOpV1::ResourceStreamRead => vec![
             checked_u32(field("stream")?)?,
             checked_u32(field("buffer")?)?,
             checked_u32(field("buffer_start")?)?,
             checked_u32(field("length")?)?,
         ],
-        HostOpV1::ResourceStreamWrite => vec![
+        HostOpV1::FsWriteNext | HostOpV1::ResourceStreamWrite => vec![
             checked_u32(field("stream")?)?,
             checked_u32(field("buffer")?)?,
             checked_u32(field("buffer_start")?)?,
@@ -3693,6 +3703,24 @@ pub trait HostEffectBackendV1 {
             .map_err(|error| io_error_identity_v1(&error.into_io_error()))
     }
 
+    fn fs_resource_read_next(
+        &mut self,
+        handle: &crate::ResourceHandleV1,
+        bytes: &mut [u8],
+    ) -> Result<usize, IoErrorIdentityV1> {
+        crate::resource_read_next_v1(handle, bytes)
+            .map_err(|error| io_error_identity_v1(&error.into_io_error()))
+    }
+
+    fn fs_resource_write_next(
+        &mut self,
+        handle: &crate::ResourceHandleV1,
+        bytes: &[u8],
+    ) -> Result<usize, IoErrorIdentityV1> {
+        crate::resource_write_next_v1(handle, bytes)
+            .map_err(|error| io_error_identity_v1(&error.into_io_error()))
+    }
+
     fn fs_resource_set_length(
         &mut self,
         handle: &crate::ResourceHandleV1,
@@ -3897,6 +3925,8 @@ impl HostOpV1 {
             | Self::FsReadDirectoryBatch
             | Self::FsReadAt
             | Self::FsWriteAt
+            | Self::FsReadNext
+            | Self::FsWriteNext
             | Self::FsSetLength
             | Self::FsSync
             | Self::ResourceRelease
@@ -3986,9 +4016,9 @@ impl HostOpV1 {
             | Self::BufferThaw
             | Self::ReadinessWait => ResourceAdmissionRequirementV1::Target,
             Self::ReadinessRegister => ResourceAdmissionRequirementV1::ReadinessMember,
-            Self::FsReadAt | Self::ResourceStreamRead | Self::NetReceive | Self::NetReceiveNonblocking
+            Self::FsReadAt | Self::FsReadNext | Self::ResourceStreamRead | Self::NetReceive | Self::NetReceiveNonblocking
             | Self::NetDatagramReceiveFrom | Self::NetDatagramReceiveFromNonblocking => ResourceAdmissionRequirementV1::FileBuffer,
-            Self::FsWriteAt | Self::ResourceStreamWrite | Self::NetSend | Self::NetSendNonblocking
+            Self::FsWriteAt | Self::FsWriteNext | Self::ResourceStreamWrite | Self::NetSend | Self::NetSendNonblocking
             | Self::NetDatagramSendTo | Self::NetDatagramSendToNonblocking => ResourceAdmissionRequirementV1::FileBufferSpan,
             Self::FsSetLength | Self::FsSync => ResourceAdmissionRequirementV1::Target,
             Self::ConsoleRead
@@ -4257,8 +4287,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             HostOpV1::MappingReadView | HostOpV1::MappingWriteView,
             ResourceInputsV1::MappingSpanTarget { .. }
         ) | (HostOpV1::MappingAcquireFile, ResourceInputsV1::Target(_))
-            | (HostOpV1::FsReadAt | HostOpV1::ResourceStreamRead | HostOpV1::NetReceive | HostOpV1::NetReceiveNonblocking | HostOpV1::NetDatagramReceiveFrom | HostOpV1::NetDatagramReceiveFromNonblocking, ResourceInputsV1::FileBuffer { .. })
-            | (HostOpV1::FsWriteAt | HostOpV1::ResourceStreamWrite | HostOpV1::NetSend | HostOpV1::NetSendNonblocking | HostOpV1::NetDatagramSendTo | HostOpV1::NetDatagramSendToNonblocking, ResourceInputsV1::FileBufferSpan { .. })
+            | (HostOpV1::FsReadAt | HostOpV1::FsReadNext | HostOpV1::ResourceStreamRead | HostOpV1::NetReceive | HostOpV1::NetReceiveNonblocking | HostOpV1::NetDatagramReceiveFrom | HostOpV1::NetDatagramReceiveFromNonblocking, ResourceInputsV1::FileBuffer { .. })
+            | (HostOpV1::FsWriteAt | HostOpV1::FsWriteNext | HostOpV1::ResourceStreamWrite | HostOpV1::NetSend | HostOpV1::NetSendNonblocking | HostOpV1::NetDatagramSendTo | HostOpV1::NetDatagramSendToNonblocking, ResourceInputsV1::FileBufferSpan { .. })
             | (HostOpV1::ProcessPlanPush | HostOpV1::ProcessSpawn | HostOpV1::ProcessTakePipe | HostOpV1::ProcessWait | HostOpV1::ProcessSignal | HostOpV1::NetAccept | HostOpV1::NetAcceptNonblocking | HostOpV1::NetShutdown | HostOpV1::NetLocalAddress | HostOpV1::NetDatagramLocalAddress | HostOpV1::NetStreamOptionSet | HostOpV1::NetStreamOptionGet, ResourceInputsV1::Target(_))
             | (HostOpV1::ReadinessRegister, ResourceInputsV1::ReadinessMember { .. })
             | (HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm | HostOpV1::ReadinessWait
@@ -4447,6 +4477,11 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             )
             | (HostOpV1::FsReadAt, CanonicalRequestV1::FsReadAt { .. })
             | (HostOpV1::FsWriteAt, CanonicalRequestV1::FsWriteAt { .. })
+            | (HostOpV1::FsReadNext, CanonicalRequestV1::FsReadNext { .. })
+            | (
+                HostOpV1::FsWriteNext,
+                CanonicalRequestV1::FsWriteNext { .. }
+            )
             | (
                 HostOpV1::FsSetLength,
                 CanonicalRequestV1::FsSetLength { .. }
@@ -5062,11 +5097,22 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
         (
             HostOpV1::FsReadAt,
             CanonicalRequestV1::FsReadAt {
-                file_offset,
+                buffer_start,
+                length,
+                ..
+            },
+        )
+        | (
+            HostOpV1::FsReadNext,
+            CanonicalRequestV1::FsReadNext {
                 buffer_start,
                 length,
             },
         ) => {
+            let file_offset = match request {
+                CanonicalRequestV1::FsReadAt { file_offset, .. } => Some(*file_offset),
+                _ => None,
+            };
             let ResourceInputsV1::FileBuffer { file, buffer } = resource else {
                 unreachable!("resource shape validated")
             };
@@ -5082,22 +5128,23 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     let (start, effective) =
                         checked_buffer_range(region.capacity(), *buffer_start, *length)
                             .map_err(SemanticErrorV1::Resource)?;
-                    file_offset
-                        .checked_add(effective as u64)
-                        .filter(|end| *end <= FILE_POSITION_MAX_V1)
-                        .ok_or(ResourceErrorV1::InvalidOffset)
-                        .map_err(SemanticErrorV1::Resource)?;
+                    if let Some(offset) = file_offset {
+                        offset
+                            .checked_add(effective as u64)
+                            .filter(|end| *end <= FILE_POSITION_MAX_V1)
+                            .ok_or(ResourceErrorV1::InvalidOffset)
+                            .map_err(SemanticErrorV1::Resource)?;
+                    }
                     region.clear_window();
-                    let read = backend
-                        .fs_resource_read_at(
-                            handle,
-                            *file_offset,
-                            &mut region.bytes[start..start + effective],
-                        )
-                        .map_err(|error| {
-                            region.clear_window();
-                            SemanticErrorV1::Io(error)
-                        })?;
+                    let bytes = &mut region.bytes[start..start + effective];
+                    let read = match file_offset {
+                        Some(offset) => backend.fs_resource_read_at(handle, offset, bytes),
+                        None => backend.fs_resource_read_next(handle, bytes),
+                    }
+                    .map_err(|error| {
+                        region.clear_window();
+                        SemanticErrorV1::Io(error)
+                    })?;
                     if read > effective {
                         region.clear_window();
                         return Err(SemanticErrorV1::Resource(ResourceErrorV1::InvalidBounds));
@@ -5121,11 +5168,22 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
         (
             HostOpV1::FsWriteAt,
             CanonicalRequestV1::FsWriteAt {
-                file_offset,
+                buffer_start,
+                length,
+                ..
+            },
+        )
+        | (
+            HostOpV1::FsWriteNext,
+            CanonicalRequestV1::FsWriteNext {
                 buffer_start,
                 length,
             },
         ) => {
+            let file_offset = match request {
+                CanonicalRequestV1::FsWriteAt { file_offset, .. } => Some(*file_offset),
+                _ => None,
+            };
             let ResourceInputsV1::FileBufferSpan {
                 file,
                 target_buffer,
@@ -5146,11 +5204,13 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     let (start, effective) =
                         checked_buffer_range(region.capacity(), *buffer_start, *length)
                             .map_err(SemanticErrorV1::Resource)?;
-                    file_offset
-                        .checked_add(effective as u64)
-                        .filter(|end| *end <= FILE_POSITION_MAX_V1)
-                        .ok_or(ResourceErrorV1::InvalidOffset)
-                        .map_err(SemanticErrorV1::Resource)?;
+                    if let Some(offset) = file_offset {
+                        offset
+                            .checked_add(effective as u64)
+                            .filter(|end| *end <= FILE_POSITION_MAX_V1)
+                            .ok_or(ResourceErrorV1::InvalidOffset)
+                            .map_err(SemanticErrorV1::Resource)?;
+                    }
                     if let Err(error) = checked_span_origin(target_buffer, span_origin) {
                         // PX8-SPAN-PROV: foreign-acquisition span. Reject after
                         // existing host-width admission (`InvalidOffset`) and
@@ -5161,9 +5221,11 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     let bytes = region
                         .initialized_slice(start, effective)
                         .map_err(SemanticErrorV1::Resource)?;
-                    let written = backend
-                        .fs_resource_write_at(handle, *file_offset, bytes)
-                        .map_err(SemanticErrorV1::Io)?;
+                    let written = match file_offset {
+                        Some(offset) => backend.fs_resource_write_at(handle, offset, bytes),
+                        None => backend.fs_resource_write_next(handle, bytes),
+                    }
+                    .map_err(SemanticErrorV1::Io)?;
                     if written == 0 {
                         return Err(SemanticErrorV1::Resource(ResourceErrorV1::NoProgress));
                     }
@@ -6063,6 +6125,15 @@ pub enum CanonicalRequestV1 {
     },
     FsWriteAt {
         file_offset: u64,
+        buffer_start: u64,
+        length: u64,
+    },
+    /// At the file's own position (spec 38 §1.7.1).
+    FsReadNext {
+        buffer_start: u64,
+        length: u64,
+    },
+    FsWriteNext {
         buffer_start: u64,
         length: u64,
     },
@@ -7378,6 +7449,8 @@ mod tests {
             HostOpV1::FsHandleMetadata,
             HostOpV1::FsReadAt,
             HostOpV1::FsWriteAt,
+            HostOpV1::FsReadNext,
+            HostOpV1::FsWriteNext,
             HostOpV1::FsSetLength,
             HostOpV1::FsSync,
             HostOpV1::ResourceRelease,
@@ -7470,6 +7543,8 @@ mod tests {
             HostOpV1::FsSetLength,
             HostOpV1::FsSync,
             HostOpV1::FsReadDirectoryBatch,
+            HostOpV1::FsReadNext,
+            HostOpV1::FsWriteNext,
             HostOpV1::BufferFreeze,
             HostOpV1::MappingReadView,
             HostOpV1::MappingWriteView,
@@ -8326,6 +8401,8 @@ mod tests {
             HostOpV1::FsHandleMetadata,
             HostOpV1::FsReadAt,
             HostOpV1::FsWriteAt,
+            HostOpV1::FsReadNext,
+            HostOpV1::FsWriteNext,
             HostOpV1::FsSetLength,
             HostOpV1::FsSync,
             HostOpV1::ResourceRelease,
@@ -9245,6 +9322,8 @@ mod tests {
             HostOpV1::ConsoleRead,
             HostOpV1::FsReadAt,
             HostOpV1::FsWriteAt,
+            HostOpV1::FsReadNext,
+            HostOpV1::FsWriteNext,
             HostOpV1::FsSetLength,
             HostOpV1::FsSync,
             HostOpV1::ResourceRelease,
@@ -9532,6 +9611,8 @@ mod tests {
             "FsSetTimes|031b|native|FsSetTimesRequestV1|5|HostReplyV1|1",
             "FsChangeOwner|031c|native|FsChangeOwnerRequestV1|5|HostReplyV1|1",
             "FsEnterDirectory|031d|native|FsEnterDirectoryRequestV1|3|HostReplyV1|1",
+            "FsReadNext|031e|native|ResourceStreamReadRequestV1|4|HostReplyV1|1",
+            "FsWriteNext|031f|native|ResourceStreamWriteRequestV1|5|HostReplyV1|1",
             "ResourceRelease|0401|native|ResourceRequestV1|1|HostReplyV1|1",
             "BufferAllocate|0402|native|BufferAllocateRequestV1|1|HostReplyV1|1",
             "BufferFreeze|0403|native|BufferFreezeRequestV1|4|HostReplyV1|1",
@@ -13311,46 +13392,68 @@ mod tests {
 
         let write = |resources: &mut ResourceTableV1,
                      backend: &mut PositionedBackend,
+                     in_order: bool,
                      span_origin: ResourceTokenV1| {
+            let (operation, request) = if in_order {
+                let request = CanonicalRequestV1::FsWriteNext {
+                    buffer_start: 2,
+                    length: 4,
+                };
+                (HostOpV1::FsWriteNext, request)
+            } else {
+                let request = CanonicalRequestV1::FsWriteAt {
+                    file_offset: 0,
+                    buffer_start: 2,
+                    length: 4,
+                };
+                (HostOpV1::FsWriteAt, request)
+            };
             dispatch_host_op_v1(
                 backend,
                 &capabilities,
                 &revocation,
                 resources,
-                HostOpV1::FsWriteAt,
+                operation,
                 None,
                 ResourceInputsV1::FileBufferSpan {
                     file: target_token,
                     target_buffer: token_b,
                     span_origin,
                 },
-                &CanonicalRequestV1::FsWriteAt {
-                    file_offset: 0,
-                    buffer_start: 2,
-                    length: 4,
-                },
+                &request,
             )
             .unwrap()
             .outcome
         };
         // Foreign write: InvalidBounds and zero backend writes (target unchanged).
-        assert_eq!(
-            write(&mut resources, &mut backend, token_a),
-            CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(ResourceErrorV1::InvalidBounds))
-        );
+        for in_order in [false, true] {
+            assert_eq!(
+                write(&mut resources, &mut backend, in_order, token_a),
+                CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(
+                    ResourceErrorV1::InvalidBounds
+                ))
+            );
+        }
         assert_eq!(
             std::fs::read(root.join("target.bin")).unwrap(),
             b"00000000",
             "foreign-span write must issue zero backend writes"
         );
-        // Own-span control: one backend write of exactly B's bytes.
-        assert!(matches!(
-            write(&mut resources, &mut backend, token_b),
-            CanonicalOutcomeV1::Success(CanonicalReplyV1::WriteProgress(WriteProgressV1::Wrote(
-                ref count
-            ))) if count.get() == 4
-        ));
-        assert_eq!(std::fs::read(root.join("target.bin")).unwrap(), b"BBBB0000");
+        // Own-span control: one backend write of exactly B's bytes. The write at offset
+        // 0 leaves the position at 0, and the first one in order moves it to 4.
+        for (in_order, written) in [
+            (false, b"BBBB0000"),
+            (true, b"BBBB0000"),
+            (true, b"BBBBBBBB"),
+        ] {
+            assert!(matches!(
+                write(&mut resources, &mut backend, in_order, token_b),
+                CanonicalOutcomeV1::Success(CanonicalReplyV1::WriteProgress(
+                    WriteProgressV1::Wrote(ref count)
+                )) if count.get() == 4
+            ));
+            assert_eq!(std::fs::read(root.join("target.bin")).unwrap(), written);
+        }
 
         resources.finalize_all_with(&mut |owner| {
             crate::close_resource_v1(owner)

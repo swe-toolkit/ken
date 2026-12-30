@@ -23636,7 +23636,8 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         | FsCreateDirectory | FsRemoveFile | FsRemoveDirectory | FsRename | FsChangeMode | FsReadLink
         | FsOpenStandardStream | FsCreateSymbolicLink | FsCreateHardLink | FsSetTimes
         | FsChangeOwner | FsEnterDirectory
-        | FsOpen | FsHandleMetadata | FsReadAt | FsWriteAt | FsSetLength | FsSync
+        | FsOpen | FsHandleMetadata | FsReadAt | FsWriteAt | FsReadNext | FsWriteNext
+        | FsSetLength | FsSync
         | ResourceRelease
         | BufferAllocate | BufferFreeze | MappingAllocate | MappingReadView
         | MappingWriteView | MappingAcquireFile | ResourceStreamRead | ResourceStreamWrite

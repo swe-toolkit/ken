@@ -1,0 +1,282 @@
+import Capability.Console.Text (read, write)
+import Capability.Filesystem.Authority (FS, append_file, read_bytes, write_file)
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw)
+import Capability.System.ErrorText (io_error_text)
+import Capability.System.IO (readAt, readNext, setLength, spanBytes, writeAt, writeNext)
+import Capability.System.Readiness (Nonblocking, Signal, signal_claim_take, with_signal_claim)
+import Capability.System.Resource
+  (ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError,
+   ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError,
+   ResourceBracketResult, resourceMetadata, withBuffer, withResource, withStandardStream)
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+-- `MODE PATH STEP...` opens PATH as MODE says and takes the steps on that opening, each
+-- with a buffer of eight octets. A line says what the opening gave, and one what each
+-- step gave. `claimed` claims SIGTERM for the whole run.
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Bracket : Type = ResourceBracketResult Unit Unit
+
+const Read : Type = Result ResourceError ReadProgress
+
+fn t (text : String) : Bytes = bytes_encode text
+
+fn is (word : Bytes) (text : String) : Bool = bytes_deceq_eq word (t text)
+
+fn resource_text (error : ResourceError) : Bytes =
+  match error {
+    ResourceError.ResourceHostIO cause |-> io_error_text cause;
+    ResourceError.RightNotHeld _ _ |-> t "RightNotHeld";
+    ResourceError.InvalidBounds |-> t "InvalidBounds";
+    ResourceError.InvalidOffset |-> t "InvalidOffset";
+    ResourceError.NoProgress |-> t "NoProgress";
+    ResourceError.Closed |-> t "Closed";
+    ResourceError.MalformedResource |-> t "MalformedResource";
+    ResourceError.ReleaseFailed _ _ _ |-> t "ReleaseFailed";
+    ResourceError.ResourceKindMismatch _ _ |-> t "ResourceKindMismatch";
+    ResourceError.BufferLimit |-> t "BufferLimit";
+    ResourceError.AllocationFailed |-> t "AllocationFailed";
+    ResourceError.MappingLimit |-> t "MappingLimit"
+  }
+
+proc say (line : Bytes) : HostIO AFull Unit visits [Console] =
+  host_bind AFull (Result IOError Unit) Unit
+    (host_console AFull (Result IOError Unit)
+      (write ConsoleStream.Stdout (bytes_concat line (t "\n"))))
+    (\_. host_pure AFull Unit MkUnit)
+
+fn bytes_text (answer : Result ResourceError Bytes) : Bytes =
+  match answer { Err error |-> resource_text error; Ok bytes |-> bytes }
+
+fn unit_text (answer : Result ResourceError Unit) : Bytes =
+  match answer { Err error |-> resource_text error; Ok _ |-> t "done" }
+
+fn wrote_text (answer : Result ResourceError WriteProgress) : Bytes =
+  match answer { Err error |-> resource_text error; Ok _ |-> t "wrote" }
+
+-- The octets that a read gave, `end`, or the error.
+proc shown (buffer : BufferHandle) (answer : Read) : HostIO AFull Bytes visits [FS] =
+  match answer {
+    Err error |-> host_pure AFull Bytes (resource_text error);
+    Ok progress |->
+      match progress {
+        ReadProgress.ReadEof |-> host_pure AFull Bytes (t "end");
+        ReadProgress.ReadSome span _ |->
+          host_bind AFull (Result ResourceError Bytes) Bytes (spanBytes AFull buffer span)
+            (\copied. host_pure AFull Bytes (bytes_text copied))
+      }
+  }
+
+proc next (file : File) (buffer : BufferHandle) (start : Int) (length : Int)
+  : HostIO AFull Bytes visits [FS] =
+  host_bind AFull Read Bytes (readNext AFull file buffer (MkBufferWindow start length))
+    (shown buffer)
+
+proc first_three (file : File) (buffer : BufferHandle) : HostIO AFull Bytes visits [FS] =
+  host_bind AFull Read Bytes
+    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (3 : Int)))
+    (shown buffer)
+
+proc console_three : HostIO AFull Bytes visits [Console] =
+  host_bind AFull (Result IOError ReadResult) Bytes
+    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (3 : Int)))
+    (\answer. host_pure AFull Bytes
+      (match answer {
+        Err error |-> io_error_text error;
+        Ok found |->
+          match found { ReadResult.Eof |-> t "end"; ReadResult.Chunk octets |-> octets }
+      }))
+
+-- Puts `x` into the buffer and writes it in order, or at offset 0.
+proc written (in_order : Bool) (file : File) (buffer : BufferHandle)
+  : HostIO AFull Bytes visits [FS] =
+  host_bind AFull (Result ResourceError BufferSpan) Bytes
+    (thaw AFull buffer (0 : Int) (t "x"))
+    (\staged.
+      match staged {
+        Err error |-> host_pure AFull Bytes (resource_text error);
+        Ok span |->
+          host_bind AFull (Result ResourceError WriteProgress) Bytes
+            (match in_order {
+              True |-> writeNext AFull file buffer span;
+              False |-> writeAt AFull file (0 : Int) buffer span
+            })
+            (\answer. host_pure AFull Bytes (wrote_text answer))
+      })
+
+fn bracket_text (outcome : Bracket) : Bytes =
+  match outcome {
+    ResourceBracketOk _ |-> t "closed";
+    ResourceBracketBodyError _ |-> t "body error";
+    ResourceBracketReleaseError _ |-> t "release error";
+    ResourceBracketBodyAndReleaseError _ _ |-> t "body and release errors"
+  }
+
+fn acquired_text (answer : Result ResourceError Bracket) : Bytes =
+  match answer { Err error |-> resource_text error; Ok outcome |-> bracket_text outcome }
+
+fn opened_text (answer : Result FileError Bracket) : Bytes =
+  match answer {
+    Err error |-> match error { MkFileError _ _ cause |-> io_error_text cause };
+    Ok outcome |-> bracket_text outcome
+  }
+
+proc buffered (step : BufferHandle -> HostIO AFull Body) : HostIO AFull Body visits [FS] =
+  host_bind AFull (Result ResourceError Bracket) Body
+    (withBuffer AFull Unit Unit (8 : Int) step)
+    (\_. host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit))
+
+-- A second opening of the same path, read once in order.
+proc again (cap : Cap AFull) (path : Bytes) : HostIO AFull Bytes visits [FS, Console] =
+  host_bind AFull (Result FileError Bracket) Bytes
+    (withResource AFull Unit Unit cap path ResourceOpenMode.ResourceRead
+      (\file. buffered (\buffer.
+        host_bind AFull Bytes Body (next file buffer (0 : Int) (3 : Int))
+          (\line. host_bind AFull Unit Body (say line)
+            (\_. host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit))))))
+    (\answer. host_pure AFull Bytes (opened_text answer))
+
+proc step (cap : Cap AFull) (path : Bytes) (file : File) (buffer : BufferHandle) (word : Bytes)
+  : HostIO AFull Bytes visits [FS, Console] =
+  match is word "next" { True |-> next file buffer (0 : Int) (99 : Int); False |->
+  match is word "next3" { True |-> next file buffer (0 : Int) (3 : Int); False |->
+  match is word "tail" { True |-> next file buffer (6 : Int) (99 : Int); False |->
+  match is word "beyond" { True |-> next file buffer (9 : Int) (1 : Int); False |->
+  match is word "nothing" { True |-> next file buffer (8 : Int) (1 : Int); False |->
+  match is word "at" { True |-> first_three file buffer; False |->
+  match is word "console" { True |-> console_three; False |->
+  match is word "again" { True |-> again cap path; False |->
+  match is word "write" { True |-> written True file buffer; False |->
+  match is word "write-at" { True |-> written False file buffer; False |->
+  match is word "cut" {
+    True |->
+      host_bind AFull (Result ResourceError Unit) Bytes (setLength AFull file (1 : Int))
+        (\answer. host_pure AFull Bytes (unit_text answer));
+    False |-> host_pure AFull Bytes (t "no such step")
+  }}}}}}}}}}}
+
+proc steps (cap : Cap AFull) (path : Bytes) (file : File) (buffer : BufferHandle)
+    (words : List Bytes)
+  : HostIO AFull Body visits [FS, Console] =
+  match words {
+    Nil |-> host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit);
+    Cons word rest |->
+      host_bind AFull Bytes Body (step cap path file buffer word)
+        (\line. host_bind AFull Unit Body (say line)
+          (\_. steps cap path file buffer rest))
+  }
+
+proc on_file (cap : Cap AFull) (path : Bytes) (words : List Bytes) (file : File)
+  : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Unit Body (say (t "open"))
+    (\_. buffered (\buffer. steps cap path file buffer words))
+
+proc opened (cap : Cap AFull) (path : Bytes) (mode : ResourceOpenMode) (words : List Bytes)
+  : HostIO AFull Bytes visits [FS, Console] =
+  host_bind AFull (Result FileError Bracket) Bytes
+    (withResource AFull Unit Unit cap path mode (on_file cap path words))
+    (\answer. host_pure AFull Bytes (opened_text answer))
+
+proc held (cap : Cap AFull) (path : Bytes) (words : List Bytes)
+  : HostIO AFull Bytes visits [FS, Console] =
+  host_bind AFull (Result IOError Bracket) Bytes
+    (withStandardStream AFull Unit Unit ConsoleStream.Stdin (on_file cap path words))
+    (\answer. host_pure AFull Bytes
+      (match answer { Err error |-> io_error_text error; Ok outcome |-> bracket_text outcome }))
+
+fn file_text (error : FileError) : Bytes =
+  match error { MkFileError _ _ cause |-> io_error_text cause }
+
+proc whole (action : FS AFull (Result FileError Bytes)) : HostIO AFull Bytes visits [FS] =
+  host_bind AFull (Result FileError Bytes) Bytes (host_fs AFull (Result FileError Bytes) action)
+    (\answer. host_pure AFull Bytes
+      (match answer { Err error |-> file_text error; Ok octets |-> octets }))
+
+proc done_by (action : FS AFull (Result FileError Unit)) : HostIO AFull Bytes visits [FS] =
+  host_bind AFull (Result FileError Unit) Bytes (host_fs AFull (Result FileError Unit) action)
+    (\answer. host_pure AFull Bytes
+      (match answer { Err error |-> file_text error; Ok _ |-> t "done" }))
+
+proc perform (cap : Cap AFull) (mode : Bytes) (path : Bytes) (words : List Bytes)
+  : HostIO AFull Bytes visits [FS, Console] =
+  match is mode "read" {
+    True |-> opened cap path ResourceOpenMode.ResourceRead words;
+    False |->
+  match is mode "over" {
+    True |-> opened cap path ResourceOpenMode.ResourceWriteExisting words;
+    False |->
+  match is mode "make" {
+    True |->
+      opened cap path (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate) words;
+    False |->
+  match is mode "new" {
+    True |->
+      opened cap path (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNew) words;
+    False |->
+  match is mode "describe" {
+    True |-> opened cap path ResourceOpenMode.ResourceMetadata words;
+    False |->
+  match is mode "held" { True |-> held cap path words; False |->
+  match is mode "whole" { True |-> whole (read_bytes AFull cap path); False |->
+  match is mode "replace" {
+    True |-> done_by (write_file AFull cap path CreatePolicy.CreateOrTruncate (t "x"));
+    False |->
+  match is mode "append" {
+    True |-> done_by (append_file AFull cap path (t "x"));
+    False |-> host_pure AFull Bytes (t "no such mode")
+  }}}}}}}}}
+
+proc ran (cap : Cap AFull) (arguments : List Bytes)
+  : HostIO AFull Bytes visits [FS, Console] =
+  match arguments {
+    Nil |-> host_pure AFull Bytes (t "no mode");
+    Cons mode after |->
+      match after {
+        Nil |-> host_pure AFull Bytes (t "no path");
+        Cons path words |->
+          host_bind AFull Unit Bytes (say (t "start"))
+            (\_. host_bind AFull Bytes Bytes (perform cap mode path words)
+              (\line. host_bind AFull Unit Bytes (say line)
+                (\_. host_pure AFull Bytes (t "ended"))))
+      }
+  }
+
+fn taken_text (answer : Result ResourceError (Nonblocking Signal)) : Bytes =
+  match answer {
+    Err error |-> resource_text error;
+    Ok found |->
+      match found { Nonblocking.WouldBlock |-> t "no signal"; Nonblocking.Completed _ |-> t "signal" }
+  }
+
+-- Holds the end signal back until the rest is done, and says whether it came.
+proc claiming (cap : Cap AFull) (arguments : List Bytes) (claim : Resource ResourceKind.SignalClaim)
+  : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Bytes Body (ran cap arguments)
+    (\_. host_bind AFull (Result ResourceError (Nonblocking Signal)) Body
+      (signal_claim_take AFull claim)
+      (\answer. host_bind AFull Unit Body (say (taken_text answer))
+        (\_. host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit))))
+
+proc plain (cap : Cap AFull) (arguments : List Bytes)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Bytes ExitCode (ran cap arguments)
+    (\_. host_pure AFull ExitCode ExitCode.Success)
+
+proc claimed (cap : Cap AFull) (arguments : List Bytes)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result ResourceError Bracket) ExitCode
+    (with_signal_claim AFull Unit Unit (Cons Signal Signal.Terminate (Nil Signal))
+      (claiming cap arguments))
+    (\_. host_pure AFull ExitCode ExitCode.Success)
+
+-- The test puts one of the two above in the place of the word.
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      match input { MkProcessInput arguments _ _ |-> RUN cap arguments }
+  }

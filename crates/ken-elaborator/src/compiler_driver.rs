@@ -5500,6 +5500,14 @@ fn checked_host_operation_pairs(
             ken_host::HostOpV1::FsWriteAt,
         ),
         (
+            prelude.private_fs_read_next_id,
+            ken_host::HostOpV1::FsReadNext,
+        ),
+        (
+            prelude.private_fs_write_next_id,
+            ken_host::HostOpV1::FsWriteNext,
+        ),
+        (
             prelude.private_buffer_freeze_id,
             ken_host::HostOpV1::BufferFreeze,
         ),

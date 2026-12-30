@@ -309,6 +309,8 @@ fn hidden_roster_sweeps_all_kernel_constructor_identities() {
         p.private_buffer_allocate_id,
         p.private_fs_read_at_id,
         p.private_fs_write_at_id,
+        p.private_fs_read_next_id,
+        p.private_fs_write_next_id,
         p.private_buffer_freeze_id,
         p.private_buffer_thaw_id,
         p.private_mapping_allocate_id,

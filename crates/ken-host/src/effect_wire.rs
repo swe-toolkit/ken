@@ -360,6 +360,22 @@ fn put_request(
             put_u64(out, *length);
             put_mapping_protection(out, *protection);
         }
+        CanonicalRequestV1::FsReadNext {
+            buffer_start,
+            length,
+        } => {
+            put_u8(out, 95);
+            put_u64(out, *buffer_start);
+            put_u64(out, *length);
+        }
+        CanonicalRequestV1::FsWriteNext {
+            buffer_start,
+            length,
+        } => {
+            put_u8(out, 96);
+            put_u64(out, *buffer_start);
+            put_u64(out, *length);
+        }
         CanonicalRequestV1::ResourceStreamRead { buffer_start, length } => {
             put_u8(out, 35); put_u64(out, *buffer_start); put_u64(out, *length);
         }
@@ -1300,6 +1316,14 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
             length: cursor.u64()?,
             protection: get_mapping_protection(cursor)?,
         },
+        95 => CanonicalRequestV1::FsReadNext {
+            buffer_start: cursor.u64()?,
+            length: cursor.u64()?,
+        },
+        96 => CanonicalRequestV1::FsWriteNext {
+            buffer_start: cursor.u64()?,
+            length: cursor.u64()?,
+        },
         35 => CanonicalRequestV1::ResourceStreamRead { buffer_start: cursor.u64()?, length: cursor.u64()? },
         36 => CanonicalRequestV1::ResourceStreamWrite { buffer_start: cursor.u64()?, length: cursor.u64()? },
         37 => CanonicalRequestV1::ProcessPlanOpen { program: cursor.bytes()? },
@@ -1405,6 +1429,7 @@ fn validate_transfer_request_bound(
         None => Ok(()),
         Some(crate::TransferRequestBoundV1::ReadAt(transferred)) => match request {
             CanonicalRequestV1::FsReadAt { length, .. }
+            | CanonicalRequestV1::FsReadNext { length, .. }
             | CanonicalRequestV1::ResourceStreamRead { length, .. }
             | CanonicalRequestV1::NetReceive { length, .. }
             | CanonicalRequestV1::NetReceiveNonblocking { length, .. }
@@ -1418,6 +1443,7 @@ fn validate_transfer_request_bound(
         },
         Some(crate::TransferRequestBoundV1::WriteAt(transferred)) => match request {
             CanonicalRequestV1::FsWriteAt { length, .. }
+            | CanonicalRequestV1::FsWriteNext { length, .. }
             | CanonicalRequestV1::ResourceStreamWrite { length, .. }
             | CanonicalRequestV1::NetSend { length, .. }
             | CanonicalRequestV1::NetSendNonblocking { length, .. }
@@ -3035,6 +3061,46 @@ mod tests {
                 position: 0,
             };
             assert!(get_file_time(&mut cursor).is_err(), "{time:?}");
+        }
+    }
+
+    /// Promise class: normative compatibility vector. MEASURED: each transfer at the
+    /// file's own position has a wire tag of its own, with the range after it, and a cut
+    /// request is rejected. CLAIMED: an observed transfer keeps its direction and range at
+    /// the canonical wire boundary. THE GAP: the codec moves no octet.
+    #[test]
+    fn requests_for_a_transfer_in_order_round_trip() {
+        let range = [3, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0];
+        for (tag, request) in [
+            (
+                95,
+                CanonicalRequestV1::FsReadNext {
+                    buffer_start: 3,
+                    length: 5,
+                },
+            ),
+            (
+                96,
+                CanonicalRequestV1::FsWriteNext {
+                    buffer_start: 3,
+                    length: 5,
+                },
+            ),
+        ] {
+            let mut encoded = Vec::new();
+            put_request(&mut encoded, &request).unwrap();
+            assert_eq!(encoded, [&[tag][..], &range].concat());
+            let mut cursor = Cursor {
+                bytes: &encoded,
+                position: 0,
+            };
+            assert_eq!(get_request(&mut cursor), Ok(request));
+            assert_eq!(cursor.position, encoded.len());
+            let mut cut = Cursor {
+                bytes: &encoded[..16],
+                position: 0,
+            };
+            assert_eq!(get_request(&mut cut), Err(EffectTraceWireError));
         }
     }
 

@@ -3539,7 +3539,7 @@ unsafe fn decode_native_request_v1(
                 CanonicalRequestV1::ProcessChangeNiceness { change },
             )
         }
-        HostOpV1::ResourceStreamRead
+        HostOpV1::FsReadNext | HostOpV1::ResourceStreamRead
             if request_size == std::mem::size_of::<ResourceStreamReadRequestV1>() =>
         {
             if !request.cast::<ResourceStreamReadRequestV1>().is_aligned() {
@@ -3552,13 +3552,20 @@ unsafe fn decode_native_request_v1(
                     file: crate::ResourceTokenV1::from_erased_identity(wire.stream),
                     buffer: crate::ResourceTokenV1::from_erased_identity(wire.buffer),
                 },
-                CanonicalRequestV1::ResourceStreamRead {
-                    buffer_start: wire.buffer_start,
-                    length: wire.length,
+                if op == HostOpV1::FsReadNext {
+                    CanonicalRequestV1::FsReadNext {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                    }
+                } else {
+                    CanonicalRequestV1::ResourceStreamRead {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                    }
                 },
             )
         }
-        HostOpV1::ResourceStreamWrite
+        HostOpV1::FsWriteNext | HostOpV1::ResourceStreamWrite
             if request_size == std::mem::size_of::<ResourceStreamWriteRequestV1>() =>
         {
             if !request.cast::<ResourceStreamWriteRequestV1>().is_aligned() {
@@ -3572,9 +3579,16 @@ unsafe fn decode_native_request_v1(
                     target_buffer: crate::ResourceTokenV1::from_erased_identity(wire.buffer),
                     span_origin: crate::ResourceTokenV1::from_erased_identity(wire.span_origin),
                 },
-                CanonicalRequestV1::ResourceStreamWrite {
-                    buffer_start: wire.buffer_start,
-                    length: wire.length,
+                if op == HostOpV1::FsWriteNext {
+                    CanonicalRequestV1::FsWriteNext {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                    }
+                } else {
+                    CanonicalRequestV1::ResourceStreamWrite {
+                        buffer_start: wire.buffer_start,
+                        length: wire.length,
+                    }
                 },
             )
         }

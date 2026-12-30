@@ -150,6 +150,8 @@ operation|FsCreateHardLink|031A|native|FsRenameRequestV1|3|HostReplyV1|1
 operation|FsSetTimes|031B|native|FsSetTimesRequestV1|5|HostReplyV1|1
 operation|FsChangeOwner|031C|native|FsChangeOwnerRequestV1|5|HostReplyV1|1
 operation|FsEnterDirectory|031D|native|FsEnterDirectoryRequestV1|3|HostReplyV1|1
+operation|FsReadNext|031E|native|ResourceStreamReadRequestV1|4|HostReplyV1|1
+operation|FsWriteNext|031F|native|ResourceStreamWriteRequestV1|5|HostReplyV1|1
 operation|ResourceRelease|0401|native|ResourceRequestV1|1|HostReplyV1|1
 operation|BufferAllocate|0402|native|BufferAllocateRequestV1|1|HostReplyV1|1
 operation|BufferFreeze|0403|native|BufferFreezeRequestV1|4|HostReplyV1|1

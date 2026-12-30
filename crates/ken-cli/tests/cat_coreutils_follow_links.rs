@@ -4,9 +4,9 @@
 //! Each row names its tool. What a tool prints, how it exits and which files it
 //! changes is what GNU coreutils 9.7 did with `LC_ALL=C` for the same arguments
 //! and files, recorded as constants; no test runs a GNU program. Two things are
-//! the tools' own: a link that leaves the working directory is refused, where GNU
-//! follows it, and some tools report every file that they cannot open as
-//! `cannot read file: NAME`.
+//! the tools' own: every tool but `cat` refuses a link that leaves the working
+//! directory, where GNU follows it, and some tools report every file that they
+//! cannot open as `cannot read file: NAME`.
 //!
 //! A tool is checked once. Then a forked child runs each of its rows on the real
 //! host, with the library function behind `ken run`.
@@ -118,7 +118,8 @@ const READING: &[Row] = &[
         "cat: loop: Too many levels of symbolic links\n",
         &[],
     ),
-    ("cat", "away", 1, "", "cat: away: Capability denied\n", &[]),
+    // `cat` may open any file, so it follows this link as GNU does.
+    ("cat", "away", 0, "outside\n", "", &[]),
     ("cksum", "-a crc32b l", 0, "764275105 4 l\n", "", &[]),
     ("cksum", "-a crc32b ld/f", 0, "764275105 4 ld/f\n", "", &[]),
     (

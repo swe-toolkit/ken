@@ -731,7 +731,8 @@ fn a_renamed_start_folder_is_still_the_start() {
         let mut rest = String::new();
         printed.read_to_string(&mut rest).unwrap();
         assert!(child.wait().unwrap().success(), "{lane:?}");
-        assert_eq!(rest, "ESPIPE\nold/start/mark\nnew/parent\n", "{lane:?}: after");
+        // The FIFO gave no octet, so its line is empty.
+        assert_eq!(rest, "\nold/start/mark\nnew/parent\n", "{lane:?}: after");
     }
 }
 
@@ -877,12 +878,12 @@ fn a_link_on_proc_leads_to_a_file_without_a_name() {
 /// MEASURED: in both lanes, the answers for the names `/dev/stdin` and
 /// `/dev/stdout` with a pipe behind each, and what is in the pipes afterwards.
 /// CLAIMED: the pipe is reached, described and opened, and refuses an offset as a
-/// named one does, without moving an octet. THE GAP: transfers in order are not
-/// part of Ken's file operations.
+/// named one does, without moving an octet. THE GAP: what reads it is in
+/// `cat_rt_fs_transfers_in_order`.
 #[test]
 fn a_link_on_proc_leads_to_a_pipe() {
     let program =
-        Program::new(WHOLE, &["hold", "open", "read", "over", "append", "write", "keep"]);
+        Program::new(WHOLE, &["hold", "open", "over", "append", "write", "keep"]);
     let tree = Tree::new(&["start/here"]);
     for lane in LANES {
         finds_its_mark(&program, lane, &tree, &tree.at("start"));
@@ -891,7 +892,7 @@ fn a_link_on_proc_leads_to_a_pipe() {
         let mut command = program.command(lane);
         command
             .current_dir(tree.at("start"))
-            .args(["hold", "/dev/stdin", "", "open", "/dev/stdin", "", "read", "/dev/stdin", ""])
+            .args(["hold", "/dev/stdin", "", "open", "/dev/stdin", ""])
             .args(["over", "/dev/stdout", "x", "append", "/dev/stdout", "x"])
             .args(["write", "/dev/stdout", "x", "keep", "/dev/stdout", "x"])
             .stdin(kept.try_clone().unwrap())
@@ -900,7 +901,7 @@ fn a_link_on_proc_leads_to_a_pipe() {
         assert!(ended.status.success(), "{lane:?}");
         assert_eq!(
             String::from_utf8(ended.stdout).unwrap(),
-            "KFifo\nESPIPE\nESPIPE\nESPIPE\nESPIPE\nInvalidInput\ndone\n",
+            "KFifo\nESPIPE\nESPIPE\nESPIPE\nInvalidInput\ndone\n",
             "{lane:?}"
         );
         drop(writer);

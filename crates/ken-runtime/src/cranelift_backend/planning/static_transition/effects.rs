@@ -524,7 +524,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 90] = [
+    [ken_host::HostOpV1; 92] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -593,6 +593,8 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::FsSetLength,
     ken_host::HostOpV1::FsSync,
     ken_host::HostOpV1::FsWriteAt,
+    ken_host::HostOpV1::FsReadNext,
+    ken_host::HostOpV1::FsWriteNext,
     ken_host::HostOpV1::ResourceRelease,
     ken_host::HostOpV1::BufferAllocate,
     ken_host::HostOpV1::BufferFreeze,
@@ -680,6 +682,8 @@ fn host_effect_seat_contract(
                 | Op::FsHandleMetadata
                 | Op::FsReadAt
                 | Op::FsWriteAt
+                | Op::FsReadNext
+                | Op::FsWriteNext
                 | Op::FsSetLength
                 | Op::FsSync
                 | Op::ResourceRelease
@@ -882,27 +886,27 @@ fn host_effect_seat_contract(
         | (Op::ProcessTakePipe, 0)
         | (Op::ProcessWait, 0)
         | (Op::ProcessSignal, 0)
-        | (Op::ResourceStreamRead | Op::NetReceive | Op::NetReceiveNonblocking
+        | (Op::FsReadNext | Op::ResourceStreamRead | Op::NetReceive | Op::NetReceiveNonblocking
             | Op::NetDatagramReceiveFrom | Op::NetDatagramReceiveFromNonblocking, 0)
-        | (Op::ResourceStreamRead | Op::NetReceive | Op::NetReceiveNonblocking
+        | (Op::FsReadNext | Op::ResourceStreamRead | Op::NetReceive | Op::NetReceiveNonblocking
             | Op::NetDatagramReceiveFrom | Op::NetDatagramReceiveFromNonblocking, 1)
-        | (Op::ResourceStreamWrite | Op::NetSend | Op::NetSendNonblocking
+        | (Op::FsWriteNext | Op::ResourceStreamWrite | Op::NetSend | Op::NetSendNonblocking
             | Op::NetDatagramSendTo | Op::NetDatagramSendToNonblocking, 0)
-        | (Op::ResourceStreamWrite | Op::NetSend | Op::NetSendNonblocking
+        | (Op::FsWriteNext | Op::ResourceStreamWrite | Op::NetSend | Op::NetSendNonblocking
             | Op::NetDatagramSendTo | Op::NetDatagramSendToNonblocking, 1)
-        | (Op::ResourceStreamWrite | Op::NetSend | Op::NetSendNonblocking
+        | (Op::FsWriteNext | Op::ResourceStreamWrite | Op::NetSend | Op::NetSendNonblocking
             | Op::NetDatagramSendTo | Op::NetDatagramSendToNonblocking, 4) => Some(phase_bearing_resource),
         (Op::ProcessPlanPush, 1)
         | (Op::ProcessPlanPush, 4)
         | (Op::ProcessTakePipe, 1)
         | (Op::ProcessSignal, 1)
-        | (Op::ResourceStreamRead | Op::NetReceive | Op::NetReceiveNonblocking
+        | (Op::FsReadNext | Op::ResourceStreamRead | Op::NetReceive | Op::NetReceiveNonblocking
             | Op::NetDatagramReceiveFrom | Op::NetDatagramReceiveFromNonblocking, 2)
-        | (Op::ResourceStreamRead | Op::NetReceive | Op::NetReceiveNonblocking
+        | (Op::FsReadNext | Op::ResourceStreamRead | Op::NetReceive | Op::NetReceiveNonblocking
             | Op::NetDatagramReceiveFrom | Op::NetDatagramReceiveFromNonblocking, 3)
-        | (Op::ResourceStreamWrite | Op::NetSend | Op::NetSendNonblocking
+        | (Op::FsWriteNext | Op::ResourceStreamWrite | Op::NetSend | Op::NetSendNonblocking
             | Op::NetDatagramSendTo | Op::NetDatagramSendToNonblocking, 2)
-        | (Op::ResourceStreamWrite | Op::NetSend | Op::NetSendNonblocking
+        | (Op::FsWriteNext | Op::ResourceStreamWrite | Op::NetSend | Op::NetSendNonblocking
             | Op::NetDatagramSendTo | Op::NetDatagramSendToNonblocking, 3) => Some(carried_exact_int),
         // PROVED carried, per seat (PX10 B2): narrowing Push Argument(2)
         // or Argument(3) independently makes the native smoke, operation-pair,
@@ -1002,6 +1006,8 @@ fn host_effect_seat_contract(
                 | Op::FsHandleMetadata
             | Op::FsReadAt
             | Op::FsWriteAt
+            | Op::FsReadNext
+            | Op::FsWriteNext
             | Op::FsSetLength
             | Op::FsSync
             | Op::ResourceRelease
