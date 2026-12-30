@@ -17,6 +17,8 @@
 
 #[path = "support/exact_environment.rs"]
 mod exact_environment;
+#[path = "support/refused_start.rs"]
+mod refused_start;
 
 use std::fs::File;
 use std::os::unix::fs::PermissionsExt;
@@ -467,6 +469,42 @@ fn an_empty_path_entry_means_the_working_directory() {
         );
         check(&args, &ran, 0, b"here\n", b"");
     }
+}
+
+/// Promise class: normative compatibility vector. A file without a first line such as
+/// `#!/bin/sh` is no program for the system. GNU `env` gives it to `/bin/sh`, with the path at
+/// which it was found.
+#[test]
+fn a_script_without_a_first_line_runs_in_the_shell() {
+    let (args, ran) = run_with(
+        |root| {
+            std::fs::create_dir(root.join("own")).unwrap();
+            script(&root.join("own/plain"), "echo plain \"$0\" \"$@\"\n", true);
+            ["-i", "PATH=/nonexist:own", "plain", "x", "y z"].map(str::to_owned).to_vec()
+        },
+        None,
+        false,
+    );
+    check(&args, &ran, 0, b"plain own/plain x y z\n", b"");
+}
+
+/// Promise class: normative compatibility vector. GNU goes on to the next
+/// directory if a file server has the file no more.
+#[test]
+fn a_directory_that_is_gone_is_passed_over() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    fixture(dir.path());
+    let args = ["-i", "PATH=gone:bin", "hello", "x"];
+    let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+    command.arg("run").arg(source()).arg("--").args(args).current_dir(dir.path());
+    refused_start::refuse_start(&mut command, dir.path(), "gone/hello", libc::ESTALE);
+    let output = command.output().unwrap();
+    let ran = Ran {
+        code: output.status.code().unwrap(),
+        stdout: output.stdout,
+        stderr: output.stderr,
+    };
+    check(&shown(&args), &ran, 0, b"found x\n", b"");
 }
 
 /// The child reads the tool's standard input and writes to its standard

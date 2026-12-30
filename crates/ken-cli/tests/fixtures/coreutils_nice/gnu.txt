@@ -1,0 +1,569 @@
+# What GNU coreutils 9.7 `nice` gave with LC_ALL=C, for a user who may not lower a niceness.
+# Each command ran in a new folder with this tree, from three nicenesses. A line is one of these:
+#   + LINE        an entry of the tree
+#   == NAME       the rows of a group follow
+#   $ ARGUMENTS   a command. "" is an empty argument, \s a space, \n a new line, {x*3} xxx
+#   env           a variable of the environment. PATH is bin:/bin if there is none here, and is
+#                 not set if it is -
+#   > LINE        on standard output, and ! LINE on standard error, in this order
+#   exit CODE     if it is not 0, and as a shell shows it: 128 and N for a command that signal N
+#                 has ended
+# A line `> +5` stands for the niceness at the start and 5 more, or 19 if that is less.
+# The rows with GET and SET ran behind the library priorities.c, which says what they mean.
+# An entry is `file NAME TEXT MODE` or `dir NAME MODE`, and then its access time and its
+# modification time, or `link NAME TEXT` and one time for both. `own` prints its niceness.
++ dir bin 755 100.000000000 100.000000000
++ file bin/own #!/bin/sh\nread\s-r\sline\s</proc/$$/stat\nset\s--\s$line\nshift\s18\necho\s$1\n 755 100.000000000 100.000000000
++ file bin/none echo\snot\shere\n 644 100.000000000 100.000000000
++ file bin/script echo\sscript\s"$0"\s"$@"\n 755 100.000000000 100.000000000
++ file bin/empty "" 755 100.000000000 100.000000000
++ file bin/lost #!/nosuch/interpreter\n 755 100.000000000 100.000000000
++ dir box 755 100.000000000 100.000000000
++ file here #!/bin/sh\necho\shere\s"$0"\s"$@"\n 755 100.000000000 100.000000000
++ file text echo\stext\s"$0"\s"$@"\n 755 100.000000000 100.000000000
++ link loop loop 100.000000000
+== the niceness
+$
+> +0
+$ own
+> +10
+$ -n 5 own
+> +5
+$ -n 0 own
+> +0
+$ -n -0 own
+> +0
+$ -n 100 own
+> +19
+$ -n 19 own
+> +19
+$ -n -1 own
+> +0
+! nice: cannot set niceness: Permission denied
+$ -n -100 own
+> +0
+! nice: cannot set niceness: Permission denied
+$ -n -1 nosuch
+! nice: cannot set niceness: Permission denied
+! nice: 'nosuch': No such file or directory
+exit 127
+$ -n 5 sh -c own;\sown
+> +5
+> +5
+$ --
+> +0
+$ -- own
+> +10
+== numbers
+$ -n +4 own
+> +4
+$ -n \s4 own
+> +4
+$ -n \x09\n\x0b\x0c\x0d\s+4 own
+> +4
+$ -n 05 own
+> +5
+$ -n -00 own
+> +0
+$ -n 9223372036854775807 own
+> +19
+$ -n 9223372036854775808 own
+> +19
+$ -n -9223372036854775809 own
+> +0
+! nice: cannot set niceness: Permission denied
+$ -n 4294967297 own
+> +19
+$ -n {9*300} own
+> +19
+$ -n -{9*300} own
+> +0
+! nice: cannot set niceness: Permission denied
+$ -n x own
+! nice: invalid adjustment 'x'
+exit 125
+$ -n "" own
+! nice: invalid adjustment ''
+exit 125
+$ -n \s own
+! nice: invalid adjustment ' '
+exit 125
+$ -n 4x own
+! nice: invalid adjustment '4x'
+exit 125
+$ -n 4\s own
+! nice: invalid adjustment '4 '
+exit 125
+$ -n 0x5 own
+! nice: invalid adjustment '0x5'
+exit 125
+$ -n 1.5 own
+! nice: invalid adjustment '1.5'
+exit 125
+$ -n - own
+! nice: invalid adjustment '-'
+exit 125
+$ -n + own
+! nice: invalid adjustment '+'
+exit 125
+$ -n +-5 own
+! nice: invalid adjustment '+-5'
+exit 125
+$ -n -+5 own
+! nice: invalid adjustment '-+5'
+exit 125
+$ -n +\s5 own
+! nice: invalid adjustment '+ 5'
+exit 125
+$ -n -\s5 own
+! nice: invalid adjustment '- 5'
+exit 125
+$ -n --5 own
+! nice: invalid adjustment '--5'
+exit 125
+$ -n 1e1 own
+! nice: invalid adjustment '1e1'
+exit 125
+$ -n 5_5 own
+! nice: invalid adjustment '5_5'
+exit 125
+$ -n \xa05 own
+! nice: invalid adjustment '\\2405'
+exit 125
+$ -n it's own
+! nice: invalid adjustment 'it\\'s'
+exit 125
+$ -n a\nb own
+! nice: invalid adjustment 'a\\nb'
+exit 125
+== options
+$ -n5 own
+> +5
+$ --adjustment=5 own
+> +5
+$ --adjustment 5 own
+> +5
+$ --adj 5 own
+> +5
+$ --a=5 own
+> +5
+$ -5 own
+> +5
+$ -+3 own
+> +3
+$ --5 own
+> +0
+! nice: cannot set niceness: Permission denied
+$ --0 own
+> +0
+$ -00012 own
+> +12
+$ -3 -4 own
+> +4
+$ -n 5 -n 7 own
+> +7
+$ -n 2 -5 own
+> +5
+$ -5 -n3 own
+> +3
+$ -5 --adj=2 own
+> +2
+$ -n2 -n x -n 3 own
+> +3
+$ -n "" -n 2 own
+> +2
+$ -1 -2 -n 9 --3 own
+> +0
+! nice: cannot set niceness: Permission denied
+$ -n 3 -n x own
+! nice: invalid adjustment 'x'
+exit 125
+$ -n -n -n 3 own
+> +3
+$ -3 -- own
+> +3
+$ -n 3 -- own
+> +3
+$ -- -5 own
+! nice: '-5': No such file or directory
+exit 127
+$ -3 -- -4 own
+! nice: '-4': No such file or directory
+exit 127
+$ -3 - own
+! nice: '-': No such file or directory
+exit 127
+$ - own
+! nice: '-': No such file or directory
+exit 127
+$ -n -- own
+! nice: invalid adjustment '--'
+exit 125
+$ -n 5
+! nice: a command must be given with an adjustment
+! Try 'nice --help' for more information.
+exit 125
+$ -5
+! nice: a command must be given with an adjustment
+! Try 'nice --help' for more information.
+exit 125
+$ --5
+! nice: a command must be given with an adjustment
+! Try 'nice --help' for more information.
+exit 125
+$ -n 5 --
+! nice: a command must be given with an adjustment
+! Try 'nice --help' for more information.
+exit 125
+$ -n x
+! nice: invalid adjustment 'x'
+exit 125
+$ -5x
+! nice: invalid adjustment '5x'
+exit 125
+$ --adjustment=
+! nice: invalid adjustment ''
+exit 125
+$ -5x own
+! nice: invalid adjustment '5x'
+exit 125
+$ -+3x own
+! nice: invalid adjustment '+3x'
+exit 125
+$ --5x own
+! nice: invalid adjustment '-5x'
+exit 125
+$ --5=3 own
+! nice: invalid adjustment '-5=3'
+exit 125
+$ -5n own
+! nice: invalid adjustment '5n'
+exit 125
+$ -n=5 own
+! nice: invalid adjustment '=5'
+exit 125
+$ -+ own
+! nice: invalid option -- '+'
+! Try 'nice --help' for more information.
+exit 125
+$ -+x own
+! nice: invalid option -- '+'
+! Try 'nice --help' for more information.
+exit 125
+$ ---5 own
+! nice: unrecognized option '---5'
+! Try 'nice --help' for more information.
+exit 125
+$ --+5 own
+! nice: unrecognized option '--+5'
+! Try 'nice --help' for more information.
+exit 125
+$ -x own
+! nice: invalid option -- 'x'
+! Try 'nice --help' for more information.
+exit 125
+$ -x5 own
+! nice: invalid option -- 'x'
+! Try 'nice --help' for more information.
+exit 125
+$ -\xc3 own
+! nice: invalid option -- '\xc3'
+! Try 'nice --help' for more information.
+exit 125
+$ -nx -y own
+! nice: invalid option -- 'y'
+! Try 'nice --help' for more information.
+exit 125
+$ --foo own
+! nice: unrecognized option '--foo'
+! Try 'nice --help' for more information.
+exit 125
+$ --adjustmentx=3 own
+! nice: unrecognized option '--adjustmentx=3'
+! Try 'nice --help' for more information.
+exit 125
+$ -5 --foo
+! nice: unrecognized option '--foo'
+! Try 'nice --help' for more information.
+exit 125
+$ -n
+! nice: option requires an argument -- 'n'
+! Try 'nice --help' for more information.
+exit 125
+$ -5 -n
+! nice: option requires an argument -- 'n'
+! Try 'nice --help' for more information.
+exit 125
+$ -n3 -n
+! nice: option requires an argument -- 'n'
+! Try 'nice --help' for more information.
+exit 125
+$ --adjustment
+! nice: option '--adjustment' requires an argument
+! Try 'nice --help' for more information.
+exit 125
+$ --adj
+! nice: option '--adjustment' requires an argument
+! Try 'nice --help' for more information.
+exit 125
+$ --adjustment own
+! nice: invalid adjustment 'own'
+exit 125
+$ -n --help own
+! nice: invalid adjustment '--help'
+exit 125
+$ --help=x
+! nice: option '--help' doesn't allow an argument
+! Try 'nice --help' for more information.
+exit 125
+$ --h=x
+! nice: option '--help' doesn't allow an argument
+! Try 'nice --help' for more information.
+exit 125
+$ --vers=1
+! nice: option '--version' doesn't allow an argument
+! Try 'nice --help' for more information.
+exit 125
+$ -- --help
+! nice: '--help': No such file or directory
+exit 127
+$ -n 3 script --help
+> script bin/script --help
+$ -n 2 script -n 3
+env POSIXLY_CORRECT 1
+> script bin/script -n 3
+== commands
+$ here a b\sc
+! nice: 'here': No such file or directory
+exit 127
+$ ./here a
+> here ./here a
+$ script
+> script bin/script
+$ script a b\sc
+> script bin/script a b c
+$ ./text a
+> text ./text a
+$ bin/script
+> script bin/script
+$ empty
+$ none
+! nice: 'none': Permission denied
+exit 126
+$ ./bin/none
+! nice: './bin/none': Permission denied
+exit 126
+$ lost
+! nice: 'lost': No such file or directory
+exit 127
+$ ./loop
+! nice: './loop': Too many levels of symbolic links
+exit 126
+$ ./box
+! nice: './box': Permission denied
+exit 126
+$ box
+! nice: 'box': No such file or directory
+exit 127
+$ /tmp
+! nice: '/tmp': Permission denied
+exit 126
+$ nosuch
+! nice: 'nosuch': No such file or directory
+exit 127
+$ ./nosuch/x
+! nice: './nosuch/x': No such file or directory
+exit 127
+$ ./text/x
+! nice: './text/x': Not a directory
+exit 126
+$ ""
+! nice: '': No such file or directory
+exit 127
+$ it's
+! nice: 'it\\'s': No such file or directory
+exit 127
+$ a\nb
+! nice: 'a\\nb': No such file or directory
+exit 127
+$ a\sb
+! nice: 'a b': No such file or directory
+exit 127
+$ \x01\xe9
+! nice: '\\001\\351': No such file or directory
+exit 127
+$ {x*300}
+! nice: '{x*300}': File name too long
+exit 126
+$ ./{x*300}
+! nice: './{x*300}': File name too long
+exit 126
+$ sh -c exit\s7
+exit 7
+$ sh -c exit\s255
+exit 255
+$ sh -c kill\s-9\s$$
+exit 137
+$ sh -c kill\s-TERM\s$$
+exit 143
+$ sh -c echo\sout;\secho\serr\s>&2;\sexit\s3
+> out
+! err
+exit 3
+$ sh -c echo\s"$A"
+env A 1\s2
+> 1 2
+== the search
+$ here
+env PATH ""
+> here here
+$ here
+env PATH :
+> here here
+$ here
+env PATH bin:
+> here here
+$ here
+env PATH :bin
+> here here
+$ here
+env PATH bin::/bin
+> here here
+$ none
+env PATH bin
+! nice: 'none': Permission denied
+exit 126
+$ none
+env PATH bin:/nosuch
+! nice: 'none': Permission denied
+exit 126
+$ none
+env PATH /nosuch:bin:text
+! nice: 'none': Permission denied
+exit 126
+$ own
+env PATH /nosuch:bin
+> +10
+$ own
+env PATH box:text:bin
+> +10
+$ own
+env PATH bin:box
+> +10
+$ x
+env PATH text
+! nice: 'x': Not a directory
+exit 126
+$ x
+env PATH text:/nosuch
+! nice: 'x': No such file or directory
+exit 127
+$ x
+env PATH /nosuch:text
+! nice: 'x': Not a directory
+exit 126
+$ loop
+env PATH ""
+! nice: 'loop': Too many levels of symbolic links
+exit 126
+$ loop
+env PATH :bin
+! nice: 'loop': Too many levels of symbolic links
+exit 126
+$ loop
+env PATH bin:
+! nice: 'loop': Too many levels of symbolic links
+exit 126
+$ here
+env PATH bin/
+! nice: 'here': No such file or directory
+exit 127
+$ own
+env PATH bin/
+> +10
+$ script
+env PATH bin/
+> script bin//script
+$ sh -c echo\sok
+env PATH -
+> ok
+$ here
+env PATH -
+! nice: 'here': No such file or directory
+exit 127
+$ own
+env PATH {/n*2048}:bin
+> +10
+$ nosuch
+env PATH {/n*2048}:bin
+! nice: 'nosuch': No such file or directory
+exit 127
+$ own
+env PATH {/n*2048}
+! nice: 'own'
+exit 126
+$ ""
+env PATH {/n*2048}
+! nice: '': No such file or directory
+exit 127
+$ ./here
+env PATH {/n*2048}
+> here ./here
+$ own
+env PATH /{/n*2047}:bin
+! nice: 'own': File name too long
+exit 126
+$ ./here
+env PATH bin
+> here ./here
+$ box
+env PATH ""
+! nice: 'box': Permission denied
+exit 126
+$ box
+env PATH :bin
+! nice: 'box': Permission denied
+exit 126
+== stated answers
+$
+env GET -5
+env SET 0
+> -5
+$
+env GET -20
+env SET 0
+> -20
+$ -n 3 ./here
+env GET -5
+env SET 0
+> here ./here
+$ -n 3 ./here
+env GET 0
+env SET 1
+> here ./here
+! nice: cannot set niceness: Operation not permitted
+$ -n 0 ./here
+env GET 0
+env SET 13
+> here ./here
+! nice: cannot set niceness: Permission denied
+$ -n 3 ./here
+env GET 0
+env SET 22
+! nice: cannot set niceness: Invalid argument
+exit 125
+$ -n 3 ./here
+env GET e1
+env SET 0
+! nice: cannot get niceness: Operation not permitted
+exit 125
+$
+env GET e1
+env SET 0
+! nice: cannot get niceness: Operation not permitted
+exit 125
+$ -n x ./here
+env GET e1
+env SET 0
+! nice: invalid adjustment 'x'
+exit 125
