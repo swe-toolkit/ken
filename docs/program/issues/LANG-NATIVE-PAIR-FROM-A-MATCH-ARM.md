@@ -42,6 +42,7 @@ Measured on verify-implementer's prototype for LIST-OF-PAIRS, which is main
 | `c_mixed`: such a match as an element of a list that a recursion builds | refused, 1 |
 | `d_fault`: `mk_pair` with a division in one half, in the same place | refused, 1 |
 | `w_fn`, `w_nested`: `pair_snd` of a call with several arguments, and of a half of a pair | refused, 2 |
+| `call_field`, `call_let`: a record written out as the argument of a function that a match takes out of a data value (Steward, 2026-12-30) | refused, 1 |
 | `a_snd_call`, `b_fst_call`, `j_let`, `g_nest`: a pair that is the whole body of a function | builds, equal |
 | `m_someopt`: a pair under `Some` in an arm | builds, equal |
 | `l_data`: the recursive `f` with a constructor of two fields in place of the pair | builds, equal |
@@ -56,6 +57,7 @@ Measured on verify-implementer's prototype for LIST-OF-PAIRS, which is main
   - `decode_structural_sigma_projection` accepts a base only if it starts with a
     variable or a constant. It takes the pair's type from there.
 - **Programs:** `/workspaces/ken/tmp/stw-pairread.Lfz2/` (`one.sh NAME`),
+  `/workspaces/ken/tmp/stw-loopfold.1mqK/` (`call_field`, `call_let`),
   `/workspaces/ken/.scratch/arch-rec/` (`c_mixed`, `d_fault`) and
   `/workspaces/ken/tmp/tagseat/rec/` (`w_fn`, `w_nested`).
 

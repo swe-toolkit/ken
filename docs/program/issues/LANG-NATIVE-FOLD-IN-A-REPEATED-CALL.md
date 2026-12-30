@@ -2,7 +2,7 @@
 id: LANG-NATIVE-FOLD-IN-A-REPEATED-CALL
 title: "A loop that adds the result of a tree fold to its running total is refused natively with an internal error (N0003, exact checked frame sequence)"
 status: ready
-owner: language
+owner: verify
 size: S
 tier: T1
 gate: architect
@@ -48,6 +48,22 @@ fn total (trees : List T) (s : Int) : Int =
 - The shape was refused before UNION-25 as well, for another reason. It is a gap and
   never a wrong answer.
 
+- **Measured again** (Steward, 2026-12-30) with the compiler of
+  `CHOICE-BETWEEN-PAIRS-HOLDS-A-NESTED-FOLD`, `b.sh NAME...` in
+  `/workspaces/ken/tmp/stw-loopfold.1mqK/`, 0 to 2 arguments:
+
+| What the loop hands on | Native |
+|---|---|
+| `int_state`: a number plus a fold; `data_state`: the same in a data value | refused, the words above |
+| `one_fold`, `second_only`, `fold_noread`: a fold in a field of a record | refused, the words above |
+| `let_first`: the fold under a `let` first; `step_fn`: a helper builds the record | refused, the words above |
+| `int_two`, `two_folds`: two folds | refused, E0079 `oriented_segment_split` |
+| `len_field`: a recursive function over a list; `tree_fold`: a tree with two direct children | equal |
+| `built`: the folds after the recursive call; `rec_arg`: no loop | equal |
+
+  So neither the record nor the running total matters: it is a fold over a tree with
+  a list of children in an argument of the loop's own call.
+
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
@@ -56,7 +72,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   after the call has it. Say whether `RT-NATIVE-TWO-FOLDS-AFTER-A-RECURSIVE-CALL`
   or `LANG-NATIVE-FOLD-OVER-A-RESULT` has the same cause; if so, take their rows in.
 - **AC-1.** The six refused programs equal `ken run` for 0 to 3 arguments. The four
-  controls still do.
+  controls still do. So do the nine programs that the second table refuses, and its
+  four controls keep their objects.
 - **AC-2.** `function` with 20,000 trees runs on a stated 8 MiB stack: the loop stays
   a loop.
 - **Mutation.** The repair undone brings the refusal back. CI is green.

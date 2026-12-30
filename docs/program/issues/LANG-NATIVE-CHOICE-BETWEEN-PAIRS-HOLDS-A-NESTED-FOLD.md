@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CHOICE-BETWEEN-PAIRS-HOLDS-A-NESTED-FOLD
 title: "A native build refuses with E0079 a choice between two pairs when one of them holds a fold over a tree with a list of children"
-status: active
+status: merged
 owner: verify
 size: S
 tier: T1
