@@ -55,8 +55,8 @@ points, never silently:
    drop/alias. **Distinct** from the partial-primitive class (case 2): the
    program stays logically total — this is a runtime *resource* bound, so Ken
    generates **no** static "never exhausts" obligation (the stance is
-   detect-and-fail-loud, `44 §2`). True OS memory exhaustion is the
-   loud-*fatal* variant (`44 §2`).
+   detect-and-fail-loud, `44 §2`). True OS memory exhaustion and an exhausted
+   control stack of a compiled program are the loud-*fatal* variants (`44 §2`).
 
 ## 3. The honest statement
 
@@ -66,11 +66,11 @@ points, never silently:
 > primitives (→ obligation, then fault/`unknown`), the FFI/effect boundary (→
 > listed postulate), and opt-in opaque non-total definitions — plus,
 > **distinct** from these, **resource-limit exhaustion** (`CapacityExhausted`,
-> `44 §2`), a **loud** runtime resource bound that halts at the `space` boundary
-> rather than returning a wrong or `unknown` value. Every one is *marked* — in
-> the type, the obligation set, the trusted base, or the loud `space`-boundary
-> fault — so a reviewer or agent can see exactly where totality is not
-> guaranteed.
+> `44 §2`), a **loud** runtime resource bound that halts at the `space` boundary,
+> or ends the process where `44 §2` says so, rather than returning a wrong or
+> `unknown` value. Every one is *marked* — in the type, the obligation set, the
+> trusted base, or the loud fault — so a reviewer or agent can see exactly where
+> totality is not guaranteed.
 
 This is stronger than "tests pass" (L0) and honest about the boundary, which is
 the posture a *verified* language must take.
