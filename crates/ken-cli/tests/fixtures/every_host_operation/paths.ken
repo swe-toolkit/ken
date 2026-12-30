@@ -3,6 +3,7 @@ program capabilities FS AFull, RootExecution Allow
 import Capability.Filesystem.Authority
   (append_file,
     change_mode,
+    change_owner,
     create_directory,
     create_hard_link,
     create_symbolic_link,
@@ -192,5 +193,17 @@ proc main
                                 FileTime.Now
                                 (FileTime.At (Instant.MkInstant (7 : Int)))))
                             (40 : UInt8)
-                            (λ_. read_back cap))))))
+                            (λ_.
+                              and_then
+                                (host_fs
+                                  AFull
+                                  Done
+                                  (change_owner
+                                    AFull
+                                    cap
+                                    (t "made/moved")
+                                    (None Int)
+                                    (None Int)))
+                                (41 : UInt8)
+                                (λ_. read_back cap)))))))
   }

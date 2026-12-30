@@ -96,6 +96,7 @@ pub enum HostOpV1 {
     FsCreateSymbolicLink = 0x0319,
     FsCreateHardLink = 0x031A,
     FsSetTimes = 0x031B,
+    FsChangeOwner = 0x031C,
     ResourceRelease = 0x0401,
     BufferAllocate = 0x0402,
     BufferFreeze = 0x0403,
@@ -245,7 +246,8 @@ impl HostOpV1 {
             Self::FsOpenStandardStream => Some(Self::FsCreateSymbolicLink),
             Self::FsCreateSymbolicLink => Some(Self::FsCreateHardLink),
             Self::FsCreateHardLink => Some(Self::FsSetTimes),
-            Self::FsSetTimes => Some(Self::ResourceRelease),
+            Self::FsSetTimes => Some(Self::FsChangeOwner),
+            Self::FsChangeOwner => Some(Self::ResourceRelease),
             Self::ResourceRelease => Some(Self::BufferAllocate),
             Self::BufferAllocate => Some(Self::BufferFreeze),
             Self::BufferFreeze => Some(Self::MappingAllocate),
@@ -343,6 +345,7 @@ impl HostOpV1 {
             Self::FsCreateSymbolicLink => HostOpAvailabilityV1::NativeTested,
             Self::FsCreateHardLink => HostOpAvailabilityV1::NativeTested,
             Self::FsSetTimes => HostOpAvailabilityV1::NativeTested,
+            Self::FsChangeOwner => HostOpAvailabilityV1::NativeTested,
             Self::FsCreateDirectory => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveFile => HostOpAvailabilityV1::NativeTested,
             Self::FsRemoveDirectory => HostOpAvailabilityV1::NativeTested,
@@ -449,6 +452,7 @@ impl HostOpV1 {
             Self::FsCreateSymbolicLink => false,
             Self::FsCreateHardLink => false,
             Self::FsSetTimes => false,
+            Self::FsChangeOwner => false,
             Self::FsCreateDirectory => false,
             Self::FsRemoveFile => false,
             Self::FsRemoveDirectory => false,
@@ -529,7 +533,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 86] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 87] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -559,6 +563,7 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 86] = [
     HostOpV1::FsCreateSymbolicLink,
     HostOpV1::FsCreateHardLink,
     HostOpV1::FsSetTimes,
+    HostOpV1::FsChangeOwner,
     HostOpV1::ResourceRelease,
     HostOpV1::BufferAllocate,
     HostOpV1::BufferFreeze,
@@ -915,6 +920,14 @@ pub fn host_effect_wire_layout_v1(
                 destination[0],
                 destination[1],
             ]
+        }
+        HostOpV1::FsChangeOwner => {
+            let path = slice("path")?;
+            let mut offsets = vec![checked_u32(field("capability")?)?, path[0], path[1]];
+            for name in ["owner", "owner_kind", "group", "group_kind", "entry"] {
+                offsets.push(checked_u32(field(name)?)?);
+            }
+            offsets
         }
         HostOpV1::FsSetTimes => {
             let path = slice("path")?;
@@ -1377,9 +1390,9 @@ impl CapabilityGrantV1 {
     }
 }
 
-pub const RIGHT_READ_V1: u8 = crate::RightSet::READ.bits();
-pub const RIGHT_WRITE_V1: u8 = crate::RightSet::WRITE.union(crate::RightSet::CREATE).bits();
-pub const RIGHT_CHANGE_MODE_V1: u8 = crate::RightSet::CHANGE_MODE.bits();
+pub const RIGHT_READ_V1: u16 = crate::RightSet::READ.bits();
+pub const RIGHT_WRITE_V1: u16 = crate::RightSet::WRITE.union(crate::RightSet::CREATE).bits();
+pub const RIGHT_CHANGE_MODE_V1: u16 = crate::RightSet::CHANGE_MODE.bits();
 
 #[derive(Clone, Debug, Default)]
 pub struct CapabilityTableV1 {
@@ -1566,8 +1579,8 @@ pub enum ResourceErrorV1 {
         actual: ResourceKindV1,
     },
     RightNotHeld {
-        required: u8,
-        held: u8,
+        required: u16,
+        held: u16,
     },
     ReleaseFailed {
         schema_version: u16,
@@ -3385,6 +3398,19 @@ pub trait HostEffectBackendV1 {
     ) -> Result<(), FileErrorCauseV1> {
         Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
     }
+    /// Under `entry` the entry that `path` names gets the owner and the group, also
+    /// if that is a link; otherwise a final link is put to the policy. The
+    /// dispatcher hands over no number that is out of range.
+    fn fs_change_owner(
+        &mut self,
+        _grant: &CapabilityGrantV1,
+        _path: &[u8],
+        _owner: crate::OwnerNumberV1,
+        _group: crate::OwnerNumberV1,
+        _entry: bool,
+    ) -> Result<(), FileErrorCauseV1> {
+        Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
+    }
     /// Under `entry` the mode of the entry that `path` names is changed, and a
     /// link there is `Unsupported`; otherwise a final link is put to the policy.
     fn fs_change_mode(
@@ -3713,6 +3739,10 @@ impl HostOpV1 {
                 crate::FsCapabilityOperation::SetTimes,
                 crate::AUTH_FULL,
             ),
+            Self::FsChangeOwner => CapabilityRequirementV1::Fixed(
+                crate::FsCapabilityOperation::ChangeOwner,
+                crate::AUTH_FULL,
+            ),
             Self::FsChangeMode => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::ChangeMode,
                 crate::AUTH_FULL,
@@ -3852,6 +3882,7 @@ impl HostOpV1 {
             | Self::FsCreateSymbolicLink
             | Self::FsCreateHardLink
             | Self::FsSetTimes
+            | Self::FsChangeOwner
             | Self::FsChangeMode
             | Self::FsOpen
             | Self::ProcessPlanOpen
@@ -3971,18 +4002,24 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
     resource: ResourceInputsV1,
     request: &CanonicalRequestV1,
 ) -> Result<HostDispatchReplyV1, TerminalErrorV1> {
-    // A time that no host can be asked for is refused before any right is checked.
-    if let (
-        HostOpV1::FsSetTimes,
-        CanonicalRequestV1::FsSetTimes {
-            accessed, modified, ..
-        },
-    ) = (operation, request)
-    {
-        if [accessed, modified].contains(&&crate::FileTimeV1::OutOfRange) {
-            let cause = FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput);
-            return Ok(path_denied(operation, request, cause));
-        }
+    // A time or a number that no host can be asked for is refused before any right
+    // is checked.
+    let out_of_range = match (operation, request) {
+        (
+            HostOpV1::FsSetTimes,
+            CanonicalRequestV1::FsSetTimes {
+                accessed, modified, ..
+            },
+        ) => [accessed, modified].contains(&&crate::FileTimeV1::OutOfRange),
+        (
+            HostOpV1::FsChangeOwner,
+            CanonicalRequestV1::FsChangeOwner { owner, group, .. },
+        ) => [owner, group].contains(&&crate::OwnerNumberV1::OutOfRange),
+        _ => false,
+    };
+    if out_of_range {
+        let cause = FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput);
+        return Ok(path_denied(operation, request, cause));
     }
     let required_net = match (operation.capability_requirement(), request) {
         (CapabilityRequirementV1::Net, CanonicalRequestV1::NetListen { address } | CanonicalRequestV1::NetListenReusable { address } | CanonicalRequestV1::NetConnect { address } | CanonicalRequestV1::NetDatagramBind { address }) => Some(address),
@@ -4129,6 +4166,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::FsCreateSymbolicLink
                     | HostOpV1::FsCreateHardLink
                     | HostOpV1::FsSetTimes
+                    | HostOpV1::FsChangeOwner
                     | HostOpV1::FsChangeMode
                     | HostOpV1::FsOpen
                     | HostOpV1::ProcessPlanOpen
@@ -4218,6 +4256,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 CanonicalRequestV1::FsCreateHardLink { .. }
             )
             | (HostOpV1::FsSetTimes, CanonicalRequestV1::FsSetTimes { .. })
+            | (HostOpV1::FsChangeOwner, CanonicalRequestV1::FsChangeOwner { .. })
             | (
                 HostOpV1::FsChangeMode,
                 CanonicalRequestV1::FsChangeMode { .. }
@@ -4559,6 +4598,20 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
         ) => {
             let grant = grant.expect("validated FS capability");
             backend.fs_set_times(grant, path, *accessed, *modified, *entry)
+        }
+        .map(|()| CanonicalReplyV1::Unit)
+        .map_err(|cause| file_error(operation, path, cause)),
+        (
+            HostOpV1::FsChangeOwner,
+            CanonicalRequestV1::FsChangeOwner {
+                path,
+                owner,
+                group,
+                entry,
+            },
+        ) => {
+            let grant = grant.expect("validated FS capability");
+            backend.fs_change_owner(grant, path, *owner, *group, *entry)
         }
         .map(|()| CanonicalReplyV1::Unit)
         .map_err(|cause| file_error(operation, path, cause)),
@@ -5596,6 +5649,9 @@ fn map_capability_denial(error: crate::CapabilityDenied) -> CapabilityDeniedV1 {
                         FsCapabilityOperationV1::CreateHardLink
                     }
                     crate::FsCapabilityOperation::SetTimes => FsCapabilityOperationV1::SetTimes,
+                    crate::FsCapabilityOperation::ChangeOwner => {
+                        FsCapabilityOperationV1::ChangeOwner
+                    }
                 },
                 held_rights,
             }
@@ -5630,6 +5686,7 @@ fn request_path(request: &CanonicalRequestV1) -> Vec<u8> {
         CanonicalRequestV1::FsCreateSymbolicLink { path, .. } => path.clone(),
         CanonicalRequestV1::FsCreateHardLink { existing, .. } => existing.clone(),
         CanonicalRequestV1::FsSetTimes { path, .. }
+        | CanonicalRequestV1::FsChangeOwner { path, .. }
         | CanonicalRequestV1::FsChangeMode { path, .. }
         | CanonicalRequestV1::FsOpen { path, .. } => path.clone(),
         _ => Vec::new(),
@@ -5801,6 +5858,12 @@ pub enum CanonicalRequestV1 {
         modified: crate::FileTimeV1,
         entry: bool,
     },
+    FsChangeOwner {
+        path: Vec<u8>,
+        owner: crate::OwnerNumberV1,
+        group: crate::OwnerNumberV1,
+        entry: bool,
+    },
     FsChangeMode {
         path: Vec<u8>,
         mode: u16,
@@ -5928,6 +5991,7 @@ pub enum FsCapabilityOperationV1 {
     CreateSymbolicLink,
     CreateHardLink,
     SetTimes,
+    ChangeOwner,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -5974,7 +6038,7 @@ pub fn io_error_identity_v1(error: &io::Error) -> IoErrorIdentityV1 {
 pub enum CapabilityDeniedV1 {
     RightNotHeld {
         operation: FsCapabilityOperationV1,
-        held_rights: u8,
+        held_rights: u16,
     },
     AuthorityInsufficient,
     ScopeEscape,
@@ -6922,6 +6986,17 @@ mod tests {
             self.0.push(HostOpV1::FsSetTimes);
             Ok(())
         }
+        fn fs_change_owner(
+            &mut self,
+            _: &CapabilityGrantV1,
+            _: &[u8],
+            _: crate::OwnerNumberV1,
+            _: crate::OwnerNumberV1,
+            _: bool,
+        ) -> Result<(), FileErrorCauseV1> {
+            self.0.push(HostOpV1::FsChangeOwner);
+            Ok(())
+        }
         fn fs_change_mode(
             &mut self,
             _: &CapabilityGrantV1,
@@ -7073,6 +7148,7 @@ mod tests {
             HostOpV1::FsCreateSymbolicLink,
             HostOpV1::FsCreateHardLink,
             HostOpV1::FsSetTimes,
+            HostOpV1::FsChangeOwner,
             HostOpV1::ProcessPlanOpen,
             HostOpV1::NetListen,
             HostOpV1::NetConnect,
@@ -7407,6 +7483,91 @@ mod tests {
             assert_eq!(outcome, answer, "{rights:?} {authority:?} {times:?}");
             let reached = matches!(answer, CanonicalOutcomeV1::Success(_));
             assert_eq!(calls.len(), usize::from(reached), "{rights:?} {times:?}");
+        }
+    }
+
+    /// Promise class: durable capability invariant (spec 38 §1.12).
+    ///
+    /// MEASURED: at the dispatcher, the answer to a request for an owner and a group and
+    /// the calls that reach the backend, for a grant with the change-owner right alone,
+    /// with every right, with every right but that one, with partial authority, and
+    /// without any right; for a number and none in each of the two places, and for one out
+    /// of range in each. CLAIMED: this right is needed and enough, and a number out of
+    /// range is refused before any right is looked at. THE GAP: the backend is a recorder;
+    /// no owner is changed.
+    #[test]
+    fn changing_an_owner_needs_the_change_owner_right_alone() {
+        use crate::OwnerNumberV1::{Number, OutOfRange, Unchanged};
+        use crate::RightSet;
+        let one = Number(crate::OwnerIdV1::new(1).unwrap());
+        let operation = HostOpV1::FsChangeOwner;
+        let changed = CanonicalOutcomeV1::Success(CanonicalReplyV1::Unit);
+        let refused = |cause| {
+            CanonicalOutcomeV1::Error(SemanticErrorV1::File(FileErrorIdentityV1 {
+                operation,
+                relative_path: b"f".to_vec(),
+                cause,
+            }))
+        };
+        let all_but_this = RightSet::from_bits(
+            RightSet::ALL.union(RightSet::EXECUTE).bits() & !RightSet::CHANGE_OWNER.bits(),
+        );
+        let not_held = refused(FileErrorCauseV1::Capability(
+            CapabilityDeniedV1::RightNotHeld {
+                operation: FsCapabilityOperationV1::ChangeOwner,
+                held_rights: 0xff,
+            },
+        ));
+        let insufficient = CapabilityDeniedV1::AuthorityInsufficient;
+        let invalid = refused(FileErrorCauseV1::Io(IoErrorIdentityV1::InvalidInput));
+        for (rights, authority, numbers, answer) in [
+            (
+                RightSet::CHANGE_OWNER,
+                crate::AUTH_FULL,
+                [one, Unchanged],
+                changed.clone(),
+            ),
+            (
+                RightSet::ALL,
+                crate::AUTH_FULL,
+                [Unchanged, one],
+                changed,
+            ),
+            (
+                all_but_this,
+                crate::AUTH_FULL,
+                [Unchanged, Unchanged],
+                not_held,
+            ),
+            (
+                RightSet::ALL,
+                crate::AUTH_PARTIAL,
+                [Unchanged, Unchanged],
+                refused(FileErrorCauseV1::Capability(insufficient)),
+            ),
+            (
+                RightSet::NONE,
+                crate::AUTH_FULL,
+                [OutOfRange, Unchanged],
+                invalid.clone(),
+            ),
+            (
+                RightSet::NONE,
+                crate::AUTH_FULL,
+                [one, OutOfRange],
+                invalid,
+            ),
+        ] {
+            let request = CanonicalRequestV1::FsChangeOwner {
+                path: b"f".to_vec(),
+                owner: numbers[0],
+                group: numbers[1],
+                entry: false,
+            };
+            let (outcome, calls) = answer_of_a_grant(rights, authority, operation, &request);
+            assert_eq!(outcome, answer, "{rights:?} {authority:?} {numbers:?}");
+            let reached = matches!(answer, CanonicalOutcomeV1::Success(_));
+            assert_eq!(calls.len(), usize::from(reached), "{rights:?} {numbers:?}");
         }
     }
 
@@ -7752,7 +7913,7 @@ mod tests {
                 crate::AUTH_FULL,
                 "FS",
                 crate::FsScope::root(
-                    crate::RightSet::from_bits(u8::MAX),
+                    crate::RightSet::ALL.union(crate::RightSet::EXECUTE),
                     crate::FsHandle::Virtual(0),
                     crate::FsIdentity::Virtual(0),
                     crate::SymlinkPolicy::NoFollow,
@@ -7884,6 +8045,15 @@ mod tests {
                     path: b"a".to_vec(),
                     accessed: crate::FileTimeV1::Unchanged,
                     modified: crate::FileTimeV1::Now,
+                    entry: false,
+                },
+            ),
+            (
+                HostOpV1::FsChangeOwner,
+                CanonicalRequestV1::FsChangeOwner {
+                    path: b"a".to_vec(),
+                    owner: crate::OwnerNumberV1::Unchanged,
+                    group: crate::OwnerNumberV1::of(Some(Some(1))),
                     entry: false,
                 },
             ),
@@ -9141,6 +9311,7 @@ mod tests {
             "FsCreateSymbolicLink|0319|native|FsRenameRequestV1|3|HostReplyV1|1",
             "FsCreateHardLink|031a|native|FsRenameRequestV1|3|HostReplyV1|1",
             "FsSetTimes|031b|native|FsSetTimesRequestV1|5|HostReplyV1|1",
+            "FsChangeOwner|031c|native|FsChangeOwnerRequestV1|5|HostReplyV1|1",
             "ResourceRelease|0401|native|ResourceRequestV1|1|HostReplyV1|1",
             "BufferAllocate|0402|native|BufferAllocateRequestV1|1|HostReplyV1|1",
             "BufferFreeze|0403|native|BufferFreezeRequestV1|4|HostReplyV1|1",
@@ -9158,6 +9329,7 @@ mod tests {
             "layout=OFFSET_FsChangeModeRequestV1_mode|24",
             "layout=OFFSET_FsChangeModeRequestV1_entry|32",
             "layout=OFFSET_FsSetTimesRequestV1_modified|56",
+            "layout=OFFSET_FsChangeOwnerRequestV1_group|40",
             "layout=OFFSET_FileTimeWireV1_negative|8",
             "layout=OFFSET_ResourceRequestV1_resource|0",
             "layout=SIZE_HostReplyV1|",

@@ -2496,8 +2496,14 @@ fn performed_split_bind_ret(
     thunk_scrutinee: bool,
     context_depth: usize,
     branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
 ) -> Result<Option<usize>, ErasureError> {
-    if !computational || !view.computational_recursive_hypotheses {
+    if !computational
+        || !view.computational_recursive_hypotheses
+        || plans
+            .splits_left_as_data
+            .contains(&plans.planned_place(owner, path))
+    {
         return Ok(None);
     }
     let Some(ret) = checked_bind_ret_case(view, &spine.ret) else {
@@ -3264,6 +3270,7 @@ pub(crate) struct CheckedHostSpineV1 {
     pub file_operation_create_symbolic_link: StableSymbol,
     pub file_operation_create_hard_link: StableSymbol,
     pub file_operation_set_times: StableSymbol,
+    pub file_operation_change_owner: StableSymbol,
     pub user_account: StableSymbol,
     pub group_account: StableSymbol,
     pub resource_kind_symbols: [StableSymbol; ken_host::RESOURCE_KIND_COUNT_V1],
@@ -3470,6 +3477,9 @@ struct PerformedMemberAuthority {
     ret: StableSymbol,
 }
 
+/// A declaration as the plan names it, and a checked path in it.
+type PlannedPlace = (String, Vec<u64>);
+
 #[derive(Clone)]
 struct NativeLoweringPlanCollector {
     performed_members: Option<PerformedMemberAuthority>,
@@ -3487,6 +3497,12 @@ struct NativeLoweringPlanCollector {
     /// While the continuation of a host operation stored as data is lowered. A
     /// region performed there runs outside the step that its own steps answer to.
     in_stored_continuation: bool,
+    /// The binds that rule two performed. The value of such a bind lies below its
+    /// path in one direction and its Ret arm in another.
+    performed_splits: BTreeSet<PlannedPlace>,
+    /// The binds that rule two leaves as data although it could perform them. See
+    /// [`Self::performed_split_around_roots`].
+    splits_left_as_data: BTreeSet<PlannedPlace>,
     host_scrutinee_spine: Option<CheckedHostSpineV1>,
     host_answer_family: Option<StableSymbol>,
     /// The host spine while a HostIO root is lowered. Arity-0 HostIO formals
@@ -3712,6 +3728,8 @@ impl NativeLoweringPlanCollector {
             ends_host_continuation: false,
             performed_here: false,
             in_stored_continuation: false,
+            performed_splits: BTreeSet::new(),
+            splits_left_as_data: BTreeSet::new(),
             host_scrutinee_spine: None,
             host_answer_family: None,
             host_thunk_spine: None,
@@ -3989,6 +4007,56 @@ impl NativeLoweringPlanCollector {
                 self.pending_computational_ih_calls,
             )?,
         ))
+    }
+
+    fn planned_place(&self, owner: &StableSymbol, path: &[u64]) -> PlannedPlace {
+        (self.plan_declaration(owner).to_string(), path.to_vec())
+    }
+
+    /// An invocation of a recursively called declaration may not run two root
+    /// oriented matches: `finish` refuses two that are not in different branches
+    /// of one match. If a performed bind around both stays data, its own match is
+    /// the one root above them. For each such pair this looks at the nearest one,
+    /// which may have a root in its value and one in its Ret arm, or both in one
+    /// of these; the outermost of all is the answer.
+    fn performed_split_around_roots(&self) -> Option<PlannedPlace> {
+        let called = self
+            .pending_recursive_calls
+            .iter()
+            .map(|(seed, _, _)| seed.callee.to_string())
+            .collect::<BTreeSet<_>>();
+        let mut found: Option<PlannedPlace> = None;
+        for callee in called {
+            let roots = self
+                .oriented
+                .frames
+                .iter()
+                .filter(|frame| {
+                    frame.declaration == callee
+                        && frame.control_witness
+                            == ken_runtime::OrientedControlWitnessV1::DistinguishedRoot
+                })
+                .map(|frame| &frame.checked_occurrence_path)
+                .collect::<Vec<_>>();
+            for (index, first) in roots.iter().enumerate() {
+                for second in &roots[index + 1..] {
+                    if self.oriented.in_different_branches(&callee, first, second) {
+                        continue;
+                    }
+                    let nearest = (0..=shared_beginning(first, second))
+                        .rev()
+                        .map(|length| (callee.clone(), first[..length].to_vec()))
+                        .find(|place| self.performed_splits.contains(place));
+                    if let Some(place) = nearest {
+                        let outer = |(_, path): &PlannedPlace| place.1.len() < path.len();
+                        if found.as_ref().is_none_or(outer) {
+                            found = Some(place);
+                        }
+                    }
+                }
+            }
+        }
+        found
     }
 
     fn owner_has_computational_ih(&self, owner: &StableSymbol) -> bool {
@@ -4588,7 +4656,26 @@ struct PendingOrientedFrame {
     control_witness: ken_runtime::OrientedControlWitnessV1,
 }
 
+/// How many steps two checked paths have in common at their beginning.
+fn shared_beginning(a: &[u64], b: &[u64]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
 impl OrientedSubcontinuationPlanCollector {
+    /// Whether two places of `declaration` lie in different branches of one checked
+    /// `match`: what the paths share ends at that match's branch edge
+    /// (`path ++ [1, branch]`), and both go on past it.
+    fn in_different_branches(&self, declaration: &str, a: &[u64], b: &[u64]) -> bool {
+        let shared = shared_beginning(a, b);
+        shared >= 1
+            && shared < a.len()
+            && shared < b.len()
+            && a[shared - 1] == 1
+            && self
+                .case_split_paths
+                .contains(&(declaration.to_string(), a[..shared - 1].to_vec()))
+    }
+
     fn begin_match(
         &mut self,
         owner: &StableSymbol,
@@ -4768,9 +4855,8 @@ impl OrientedSubcontinuationPlanCollector {
                 .sort_by_key(|(_, frames)| position(frames.last().expect("segment nonempty")));
             if alternatives.len() > 1 {
                 // More than one root is admitted only when every pair of roots
-                // sits in different branches of one checked `match`: the
-                // longest common prefix ends at that match's branch edge
-                // (`path ++ [1, branch]`) and both paths continue past it.
+                // sits in different branches of one checked `match`.
+                // `performed_split_around_roots` asks the same question before.
                 let roots = alternatives
                     .iter()
                     .map(|(_, frames)| {
@@ -4783,19 +4869,9 @@ impl OrientedSubcontinuationPlanCollector {
                             .checked_occurrence_path
                     })
                     .collect::<Vec<_>>();
-                let exclusive = |a: &[u64], b: &[u64]| {
-                    let shared = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-                    shared >= 1
-                        && shared < a.len()
-                        && shared < b.len()
-                        && a[shared - 1] == 1
-                        && self
-                            .case_split_paths
-                            .contains(&(callee.clone(), a[..shared - 1].to_vec()))
-                };
                 for (index, first) in roots.iter().enumerate() {
                     for second in &roots[index + 1..] {
-                        if !exclusive(first, second) {
+                        if !self.in_different_branches(&callee, first, second) {
                             return Err(expression_lowering_error(
                                 &seed.callee,
                                 "oriented_segment_split",
@@ -5145,20 +5221,29 @@ pub(crate) fn erase_checked_host_package_for_target_with_join_plan<'a>(
             "checked bracket constructor identity is absent",
         )
     })?;
-    let mut collector = NativeLoweringPlanCollector::new(
+    let mut seeds = NativeLoweringPlanCollector::new(
         Some(answer_symbols),
         recursive_invocations,
         computational_ih_slots,
         computational_ih_calls,
     )
     .with_bracket_regions(bracket_constructor.clone(), bracket_regions)?;
-    let mut program = erase_checked_package_with_host_root(
-        package,
-        targets,
-        None,
-        Some((root, spine)),
-        Some(&mut collector),
-    )?;
+    // Each round but the last leaves one more bind as data, so this ends. A
+    // program without two such roots takes one round.
+    let (mut program, collector) = loop {
+        let mut collector = seeds.clone();
+        let program = erase_checked_package_with_host_root(
+            package,
+            targets.clone(),
+            None,
+            Some((root, spine)),
+            Some(&mut collector),
+        )?;
+        match collector.performed_split_around_roots() {
+            Some(place) => seeds.splits_left_as_data.insert(place),
+            None => break (program, collector),
+        };
+    };
     collector.validate_total_computational_ih_seed_consumption()?;
     collector.validate_bracket_regions_bound(root)?;
     let expected_brackets = collector.consumed_brackets.clone();
@@ -6618,11 +6703,14 @@ fn lower_body_term_with_plans(
                     false,
                     context_depth,
                     branch_remap,
+                    path,
                 )?
                 .map(|ret| (spine, ret)),
                 _ => None,
             };
             let direct = if let Some((spine, ret)) = rule_two {
+                let place = native_plans.planned_place(&owner, path);
+                native_plans.performed_splits.insert(place);
                 native_plans.retire_performed_bind_match(&owner, view)?;
                 let value = lower_checked_host_computation(
                     &view.scrutinee, declarations, semantic, stack, root, context_depth,
@@ -8101,8 +8189,11 @@ fn lower_checked_host_match(
             thunk_scrutinee,
             context_depth,
             branch_remap,
+            path,
         )? {
             refuse_dropped_after_ret(root, after)?;
+            let place = plans.planned_place(&owner, path);
+            plans.performed_splits.insert(place);
             // Retire first, so the per-owner match ordinals are unchanged.
             plans.retire_performed_bind_match(&owner, view)?;
             let call = lower_checked_host_computation(
@@ -14408,6 +14499,10 @@ mod px7l_tests {
                 &family("FileOperation"),
                 "SetTimes",
             ),
+            file_operation_change_owner: StableSymbol::constructor(
+                &family("FileOperation"),
+                "ChangeOwner",
+            ),
             user_account: StableSymbol::constructor(&family("UserAccount"), "MkUserAccount"),
             group_account: StableSymbol::constructor(&family("GroupAccount"), "MkGroupAccount"),
             process_take_pipe_write_constructor: StableSymbol::constructor(
@@ -15625,6 +15720,7 @@ mod d1b_role_b_decoder_alignment {
             file_operation_create_symbolic_link: sentinel("file_operation_create_symbolic_link"),
             file_operation_create_hard_link: sentinel("file_operation_create_hard_link"),
             file_operation_set_times: sentinel("file_operation_set_times"),
+            file_operation_change_owner: sentinel("file_operation_change_owner"),
             user_account: sentinel("user_account"),
             group_account: sentinel("group_account"),
             process_take_pipe_write_constructor: sentinel("take_stdin"),
@@ -15793,6 +15889,10 @@ mod d1b_role_b_decoder_alignment {
             (
                 spine.file_operation_set_times.as_str(),
                 "file_operation_set_times",
+            ),
+            (
+                spine.file_operation_change_owner.as_str(),
+                "file_operation_change_owner",
             ),
             (spine.user_account.as_str(), "user_account"),
             (spine.group_account.as_str(), "group_account"),

@@ -4609,6 +4609,7 @@ pub(super) fn static_response_shape_matches(
         | Op::FsCreateSymbolicLink
         | Op::FsCreateHardLink
         | Op::FsSetTimes
+        | Op::FsChangeOwner
         | Op::FsChangeMode
         | Op::FsOpen
         | Op::FsOpenStandardStream

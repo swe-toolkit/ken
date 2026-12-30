@@ -524,7 +524,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 86] = [
+    [ken_host::HostOpV1; 87] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -581,6 +581,7 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::FsCreateSymbolicLink,
     ken_host::HostOpV1::FsCreateHardLink,
     ken_host::HostOpV1::FsSetTimes,
+    ken_host::HostOpV1::FsChangeOwner,
     ken_host::HostOpV1::FsChangeMode,
     ken_host::HostOpV1::FsOpen,
     ken_host::HostOpV1::FsOpenStandardStream,
@@ -651,6 +652,7 @@ fn host_effect_seat_contract(
                 | Op::FsCreateSymbolicLink
                 | Op::FsCreateHardLink
                 | Op::FsSetTimes
+                | Op::FsChangeOwner
                 | Op::FsChangeMode
                 | Op::FsOpen
                 | Op::ProcessPlanOpen
@@ -761,7 +763,9 @@ fn host_effect_seat_contract(
         | (Op::ReadinessRegister, 2) => Some(phase_bearing_resource),
         (Op::ReadinessRegister, 1 | 3 | 4) => Some(tag),
         // ARCH-D0: the deadline is read field by field in either phase.
+        // An `Option Int` too, as a period, an owner or a group.
         (Op::ReadinessWait | Op::MonotonicTimerArm, 1) | (Op::MonotonicTimerArm, 2)
+        | (Op::FsChangeOwner, 1 | 2)
         | (Op::ClockSleepUntil, 0) =>
             Some((tag.0, tag.1, Avail::EITHER_PHASE)),
         // Open folds the checked list in either phase.
@@ -830,12 +834,13 @@ fn host_effect_seat_contract(
         | (Op::FsCreateSymbolicLink, 1)
         | (Op::FsCreateHardLink, 0)
         | (Op::FsSetTimes, 0)
+        | (Op::FsChangeOwner, 0)
         | (Op::FsChangeMode, 0)
         | (Op::FsOpen, 0) => Some(bytes),
         // The `recursive` flag. A carried `Bool` has no constructor identity.
         (Op::FsRemoveDirectory, 0) => Some(carried_bool),
         // The `entry` flag, a `Bool` as well.
-        (Op::FsChangeMode, 2) | (Op::FsSetTimes, 3) => Some(carried_bool),
+        (Op::FsChangeMode, 2) | (Op::FsSetTimes | Op::FsChangeOwner, 3) => Some(carried_bool),
         // The `private` flag, likewise.
         (Op::FsCreateDirectory, 1) => Some(carried_bool),
         (Op::FsRemoveDirectory, 1) => Some(bytes),
@@ -976,6 +981,7 @@ fn host_effect_seat_contract(
             | Op::FsCreateSymbolicLink
             | Op::FsCreateHardLink
             | Op::FsSetTimes
+            | Op::FsChangeOwner
             | Op::FsOpen
             | Op::FsOpenStandardStream
             | Op::FsReadDirectoryBatch

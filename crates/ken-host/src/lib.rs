@@ -36,6 +36,7 @@ mod environment_v1;
 #[cfg(target_os = "linux")]
 mod facility_v1;
 mod file_time_v1;
+mod owner_number_v1;
 #[cfg(target_os = "linux")]
 mod look_v1;
 mod mapping_v1;
@@ -62,6 +63,7 @@ pub use abi_v1::{
 pub use capability::*;
 pub use effect_v1::*;
 pub use file_time_v1::FileTimeV1;
+pub use owner_number_v1::{OwnerIdV1, OwnerNumberV1};
 #[cfg(target_os = "linux")]
 pub use net_v1::{
     DatagramReceivedV1, DatagramSocketV1, SocketAddressV1, SocketFamilyV1, StreamOptionV1,
@@ -775,6 +777,23 @@ mod linux {
             AtFlags::empty(),
         )
         .map_err(io::Error::from)
+    }
+
+    /// Acts on the held entry itself, also on a held link. An empty path with
+    /// `AT_EMPTY_PATH` takes an `O_PATH` descriptor, so `/proc` is not needed.
+    pub(super) fn change_owner(
+        handle: &Handle,
+        owner: OwnerNumberV1,
+        group: OwnerNumberV1,
+    ) -> io::Result<()> {
+        let asked = |number| match number {
+            OwnerNumberV1::Unchanged => Ok(None),
+            OwnerNumberV1::Number(number) => Ok(Some(number.get())),
+            OwnerNumberV1::OutOfRange => Err(io::Error::from(io::ErrorKind::InvalidInput)),
+        };
+        let owner = asked(owner)?.map(fs::Uid::from_raw);
+        let group = asked(group)?.map(fs::Gid::from_raw);
+        fs::chownat(&*handle.0, "", owner, group, AtFlags::EMPTY_PATH).map_err(io::Error::from)
     }
 
     /// Linux answers `ENOENT` to a read of a directory that has been removed.
@@ -1776,6 +1795,25 @@ pub fn set_times(
     }
 }
 
+/// Sets the owner and the group of the held entry in one call, also if that is a
+/// link. The call is made even if both numbers stay as they are.
+pub fn change_owner(
+    handle: &RootedHandle,
+    owner: OwnerNumberV1,
+    group: OwnerNumberV1,
+) -> HostResult<()> {
+    assert_current_target_abi()?;
+    #[cfg(target_os = "linux")]
+    {
+        linux::change_owner(&handle.inner, owner, group).map_err(Into::into)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (handle, owner, group);
+        unsupported()
+    }
+}
+
 /// Changes only permission/set-id/sticky bits on an already-authorized handle.
 pub fn change_mode(handle: &RootedHandle, mode: u16) -> HostResult<()> {
     assert_current_target_abi()?;
@@ -2259,7 +2297,7 @@ mod tests {
         // trips `parse_probe`'s "duplicate probe fact". Those pre-existing gates
         // are the real first line for duplicates; this anchor is not, and does
         // not claim to be.
-        const EXPECTED_ABI_FACT_NAMES: [&str; 50] = [
+        const EXPECTED_ABI_FACT_NAMES: [&str; 51] = [
             "POINTER_WIDTH",
             "POINTER_ALIGNMENT",
             "C_CHAR_WIDTH",
@@ -2304,6 +2342,7 @@ mod tests {
             "SYS_LINKAT",
             "SYS_FCHMODAT",
             "SYS_UTIMENSAT",
+            "SYS_FCHOWNAT",
             "SYS_STATX",
             "SYS_GETDENTS64",
             "SYS_MMAP",

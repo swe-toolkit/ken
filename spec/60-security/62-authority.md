@@ -473,6 +473,11 @@ same write and create rights as `CreatePolicy.CreateNew`, in both
 right (`WRITE`), not the change-mode right. `FileTime.Now` does not add a
 `Clock` effect or a clock authority demand.
 
+`change_owner` and `change_entry_owner` (§38 §1.12) require `AFull` and
+the change-owner right (`CHANGE_OWNER`). No other right implies it, and
+it implies no other. The right lets a program ask. It is no privilege of
+the host: whether the process may make the change is the host's decision.
+
 ```ken
 -- No ambient authority: a no-cap/no-row fn is inert by its type.
 fn classify (x : Record) : Tag = …

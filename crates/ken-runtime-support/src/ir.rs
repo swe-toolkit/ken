@@ -378,6 +378,8 @@ runtime_host_spine_v1! {
     // The answers of the account look-ups append after it.
     user_account,
     group_account,
+    // The operation that changes an owner appends after them.
+    file_operation_change_owner,
 }
 
 /// The decoded, validated checked-runtime role record.

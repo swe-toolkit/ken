@@ -3949,6 +3949,11 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         SOME_SITE_PATH,
         IO_ERRORS,
     ];
+    const CHANGE_OWNER_ERROR_CHILDREN: &[SynthesizedAggregateNode] = &[
+        N::nullary(R::FileOperationChangeOwner),
+        SOME_SITE_PATH,
+        IO_ERRORS,
+    ];
     const CREATE_HARD_LINK_ERROR_CHILDREN: &[SynthesizedAggregateNode] = &[
         N::nullary(R::FileOperationCreateHardLink),
         SOME_SITE_PATH,
@@ -4005,6 +4010,10 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
     const SET_TIMES_ERROR: SynthesizedAggregateNode = N::Fixed {
         role: R::FileError,
         children: SET_TIMES_ERROR_CHILDREN,
+    };
+    const CHANGE_OWNER_ERROR: SynthesizedAggregateNode = N::Fixed {
+        role: R::FileError,
+        children: CHANGE_OWNER_ERROR_CHILDREN,
     };
     const CREATE_HARD_LINK_ERROR: SynthesizedAggregateNode = N::Fixed {
         role: R::FileError,
@@ -4379,6 +4388,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::FsCreateSymbolicLink => (CREATE_SYMBOLIC_LINK_ERROR, UNIT),
         Op::FsCreateHardLink => (CREATE_HARD_LINK_ERROR, UNIT),
         Op::FsSetTimes => (SET_TIMES_ERROR, UNIT),
+        Op::FsChangeOwner => (CHANGE_OWNER_ERROR, UNIT),
         Op::FsChangeMode => (CHANGE_MODE_ERROR, UNIT),
         Op::BufferAllocate | Op::BufferFreeze | Op::MappingAllocate | Op::MappingReadView
         | Op::MappingAcquireFile => {
@@ -14714,6 +14724,13 @@ mod tests {
                     .chain(unit())
                     .collect(),
             ),
+            (
+                Op::FsChangeOwner,
+                file_error(R::FileOperationChangeOwner)
+                    .into_iter()
+                    .chain(unit())
+                    .collect(),
+            ),
             // The `Unit` row is the emitter's `else` branch, which the flat
             // use table this tree replaced had missed.
             (
@@ -15632,6 +15649,7 @@ mod tests {
             Op::FsCreateSymbolicLink,
             Op::FsCreateHardLink,
             Op::FsSetTimes,
+            Op::FsChangeOwner,
             Op::BufferAllocate,
             Op::BufferFreeze,
             Op::FsHandleMetadata,

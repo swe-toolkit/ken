@@ -1669,7 +1669,7 @@ also enter the scoped floor. Native metadata and directory replies select
 their checked constructors; source uses only `FileKind.KFile` and its seven
 sibling qualified cases, `FileMetadata.MkFileMetadata` and
 `DirEntry.MkDirEntry`.
-`FileOperation` has fourteen exact checked path-operation cases and is named
+`FileOperation` has fifteen exact checked path-operation cases and is named
 by source in `Capability.System.Error` (§33 §3.3). It moved from that
 package home to the scoped floor in Increment 3a. Its complete cases
 are available as `FileOperation.OpReadFile`, `FileOperation.OpWriteFile`,
@@ -1678,7 +1678,8 @@ are available as `FileOperation.OpReadFile`, `FileOperation.OpWriteFile`,
 `FileOperation.OpRemoveFile`, `FileOperation.OpRemoveDirectory`,
 `FileOperation.OpRename`, `FileOperation.OpChangeMode`,
 `FileOperation.OpReadLink`, `FileOperation.OpCreateSymbolicLink`,
-`FileOperation.OpCreateHardLink`, and `FileOperation.OpSetTimes`.
+`FileOperation.OpCreateHardLink`, `FileOperation.OpSetTimes`, and
+`FileOperation.OpChangeOwner`.
 `FileOperation` names only path operations; handle operations report through
 `ResourceError` and have no `FileOperation` case.
 `FileTime` is a scoped operand family with the exact cases
@@ -1686,11 +1687,11 @@ are available as `FileOperation.OpReadFile`, `FileOperation.OpWriteFile`,
 Only these six I/O family names enter the counted floor from this
 section; none of their constructor leaves joins bare protected B.
 `StateOp.Get` and `StateOp.Put` are likewise scoped (§36 §4.2).
-The thirteen prior path-operation cases keep their native stable-symbol
+The fourteen prior path-operation cases keep their native stable-symbol
 leaves and runtime IDs. `OpCreateSymbolicLink` and `OpCreateHardLink`
-follow `OpReadLink` in that order; `OpSetTimes` is appended after
-`OpCreateHardLink`. The six retired leaves have no stable symbol or
-runtime ID.
+follow `OpReadLink` in that order; `OpSetTimes` follows `OpCreateHardLink`,
+and `OpChangeOwner` is appended after `OpSetTimes`. The six retired leaves
+have no stable symbol or runtime ID.
 
 `FileMetadata` grows in place, retaining its scoped-floor family and the
 qualified `FileMetadata.MkFileMetadata` constructor. The complete
@@ -1764,9 +1765,10 @@ subject to the policy below. A non-directory target gives `NotDirectory`.
 The grant's symlink policy (`33 §3.2.1`) applies to every earlier component,
 including for `CreatePolicy.CreateNew` and `CreatePolicy.CreateNewPrivate`.
 It also applies to a final symlink when the operation opens what the path
-names: reads, directory opens, `change_mode`, `set_times`, `append_file`,
-writes other than `CreatePolicy.CreateNew` or `CreatePolicy.CreateNewPrivate`,
-the metadata cases just listed, and `read_link` with a trailing `/` or `/.`.
+names: reads, directory opens, `change_mode`, `set_times`, `change_owner`,
+`append_file`, writes other than `CreatePolicy.CreateNew` or
+`CreatePolicy.CreateNewPrivate`, the metadata cases just listed, and
+`read_link` with a trailing `/` or `/.`.
 Where such an operand has either suffix, the result of resolution must be
 a directory.
 
@@ -1783,9 +1785,9 @@ a directory.
   with that error.
 
 If an operand or the text of a followed link ends in `/.`, any operation
-that opens, describes, or changes the mode or the times of what the path
-names also requires permission to search that directory; without it the
-answer is `PermissionDenied`.
+that opens, describes, or changes the mode, the times, or the ownership of
+what the path names also requires permission to search that directory;
+without it the answer is `PermissionDenied`.
 
 A `..` in the text of a followed link requires permission to search the
 directory it leaves; without that permission the answer is `PermissionDenied`,
@@ -1794,17 +1796,18 @@ as for a last `/.`, before checking whether the step would leave the FS root.
 The operand `.` and a followed link that resolves to the FS root name the
 same directory. An empty operand counts as `.`. Once the usual authority
 and access checks pass, opening the root for read or listing succeeds,
-metadata describes it, and `change_mode` and `set_times` act on it. Reading
-file bytes from it returns `IsDirectory`, and writes to it return
-`InvalidInput`. A write through a followed link that resolves to an already
-held directory below the root returns `IsDirectory`.
+metadata describes it, and `change_mode`, `set_times`, and `change_owner`
+act on it. Reading file bytes from it returns `IsDirectory`, and writes to
+it return `InvalidInput`. A write through a followed link that resolves to
+an already held directory below the root returns `IsDirectory`.
 
 The root is held from the program's start. An operand that names no entry
 (empty, `.`, `./`, `./.`) looks nothing up. Describing the root, or changing
-its mode or its times, through such an operand therefore requires no
-permission to search it, even where the operand ends in `/.`. If a program
-takes that permission from its own root, an operation that looks up a name
-in the root, also that of a link back to it, answers `PermissionDenied`.
+its mode, its times, or its ownership, through such an operand therefore
+requires no permission to search it, even where the operand ends in `/.`.
+If a program takes that permission from its own root, an operation that
+looks up a name in the root, also that of a link back to it, answers
+`PermissionDenied`.
 `change_mode` on `.` can still give the permission back.
 
 `create_directory`, `create_private_directory`, `remove_file`,
@@ -1856,6 +1859,44 @@ request `FsSetTimes { path, accessed, modified, entry }`.
 The checked operation `SetTimes cap path accessed modified entry` is
 appended to `FSOp` after the hard-link operation. Its `Bool` flag is
 `False` for `set_times` and `True` for `set_entry_times`.
+
+`change_owner (a : Auth) (cap : Cap a) (path : Bytes) (owner : Option Int)
+(group : Option Int) : FS a (Result FileError Unit)` visits `FS` and sets
+the numeric owner and group of one entry in one host call. It requires
+`AFull` and the change-owner right. `None` leaves a number as it is. A
+final symlink is put to the grant's policy, as for `change_mode`.
+`change_entry_owner` has the same type and rules, but acts on the final
+entry itself under either policy: it changes a symlink, not what the
+symlink leads to. With a trailing `/` or `/.`, a symlink gives it
+`NotDirectory`. Both accept the FS root.
+
+A number below 0 or above 4294967294 gives `InvalidInput`, before any right
+is checked or the path is looked at. 4294967295 is no number here, because
+Linux uses it for "leave it".
+
+**The host decides who may change what.** Ken has no model of users, of
+privileges or of user namespaces. The numbers are those of the user
+namespace of the process, as in fields 12 and 13 of `FileMetadata`. On
+Linux, a process without privilege may give an entry that it owns to a
+group that it is in, and may name the numbers that the entry has. Any
+other change gives `IOError.Other 1`. A number that the user namespace
+does not have gives `InvalidInput`.
+
+The host call is made even if both numbers are `None`. **On Linux, every
+successful call clears the set-user bit of a regular file, and its
+set-group bit if its group may execute it**, whether or not a number
+changed. A directory keeps both. Each successful call sets the
+status-change time. The answer does not report the bits: a program that
+must know reads the mode, and one that wants them sets the mode after the
+owner.
+
+Errors carry `FileOperation.OpChangeOwner` and `Some path`;
+`Capability.System.Error` classifies the operation as `Idempotent`. The
+host operation, labeled `FS`, is `FsChangeOwner` (`0x031C`), with the
+canonical request `FsChangeOwner { path, owner, group, entry }`. The
+checked operation `ChangeOwner cap path owner group entry` is appended
+to `FSOp` last. Its `Bool` flag is `False` for `change_owner` and `True`
+for `change_entry_owner`.
 
 `read_link (a : Auth) (cap : Cap a) (path : Bytes) : FS a (Result FileError
 Bytes)` visits `FS` and answers with every octet of the symlink's text,
@@ -1921,11 +1962,12 @@ creation call receives a trailing `/` on `path` and answers for that name
 without a separate lookup. The host hard-link call does not receive a
 trailing `/` on `existing` and does not follow the final symlink there.
 
-Fourteen checked FS wrappers (`append_file`, `change_mode`,
+Sixteen checked FS wrappers (`append_file`, `change_mode`,
 `change_entry_mode`, `create_directory`, `create_private_directory`,
 `remove_directory`, `remove_file`, `rename_file`, `file_metadata`,
-`read_link`, `create_symbolic_link`, `create_hard_link`, `set_times` and
-`set_entry_times`) are homed in `Capability.Filesystem.Authority`;
+`read_link`, `create_symbolic_link`, `create_hard_link`, `set_times`,
+`set_entry_times`, `change_owner`, and `change_entry_owner`) are homed in
+`Capability.Filesystem.Authority`;
 `writeAt` and `writeAll` in `Capability.System.IO`; `freeze` in
 `Capability.System.Buffer`;
 `resourceMetadata` in `Capability.System.Resource`; `flush` and

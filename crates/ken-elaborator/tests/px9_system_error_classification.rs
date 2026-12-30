@@ -250,6 +250,7 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
             "FileOperation.OpCreateSymbolicLink",
             "FileOperation.OpCreateHardLink",
             "FileOperation.OpSetTimes",
+            "FileOperation.OpChangeOwner",
         ]
     );
     assert_eq!(
@@ -443,6 +444,7 @@ theorem px9_read_link : Equal Idempotence (operation_idempotence (FilesystemOp F
 theorem px9_create_symbolic_link : Equal Idempotence (operation_idempotence (FilesystemOp FileOperation.OpCreateSymbolicLink)) NonIdempotent = Proved
 theorem px9_create_hard_link : Equal Idempotence (operation_idempotence (FilesystemOp FileOperation.OpCreateHardLink)) NonIdempotent = Proved
 theorem px9_set_times : Equal Idempotence (operation_idempotence (FilesystemOp FileOperation.OpSetTimes)) NonIdempotent = Proved
+theorem px9_change_owner : Equal Idempotence (operation_idempotence (FilesystemOp FileOperation.OpChangeOwner)) Idempotent = Proved
 theorem px9_signal_child : Equal Idempotence (operation_idempotence (ProcessOp SignalChild)) NonIdempotent = Proved
 theorem px11_connect_socket : Equal Idempotence (operation_idempotence (SocketOp ConnectSocket)) NonIdempotent = Proved
 theorem px11_local_socket_address : Equal Idempotence (operation_idempotence (SocketOp LocalSocketAddress)) Idempotent = Proved

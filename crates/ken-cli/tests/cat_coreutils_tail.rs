@@ -623,6 +623,15 @@ impl HostHandler for ScriptedHost {
         self.posix.fs_set_times_at(handle, accessed, modified)
     }
 
+    fn fs_change_owner_at(
+        &mut self,
+        handle: &Self::Handle,
+        owner: ken_host::OwnerNumberV1,
+        group: ken_host::OwnerNumberV1,
+    ) -> io::Result<()> {
+        self.posix.fs_change_owner_at(handle, owner, group)
+    }
+
     fn fs_change_mode_at(&mut self, handle: &Self::Handle, mode: u16) -> io::Result<()> {
         self.posix.fs_change_mode_at(handle, mode)
     }

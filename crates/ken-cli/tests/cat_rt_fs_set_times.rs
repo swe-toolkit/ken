@@ -98,7 +98,8 @@ fn of_set_times (operation : FileOperation) : Bool =
     FileOperation.OpReadLink |-> False;
     FileOperation.OpCreateSymbolicLink |-> False;
     FileOperation.OpCreateHardLink |-> False;
-    FileOperation.OpSetTimes |-> True
+    FileOperation.OpSetTimes |-> True;
+    FileOperation.OpChangeOwner |-> False
   }
 
 fn names (operand : Option Bytes) (path : Bytes) : Bool =

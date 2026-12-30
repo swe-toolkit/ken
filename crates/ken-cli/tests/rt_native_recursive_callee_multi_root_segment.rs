@@ -6,8 +6,10 @@
 //! marker, the row lists every root segment of the callee as a checked
 //! alternative, and more than one alternative is admitted only when the roots
 //! sit in different case branches of one checked `match`. Two roots in sequence
-//! in one body are refused with `oriented_segment_split`. A host operation that
-//! is performed where it stands leaves no root, so two of those in sequence build
+//! in one body are refused with `oriented_segment_split`, unless a performed bind
+//! stands around both, which is then left as data
+//! (RT-NATIVE-LOOP-THAT-READS-TWICE-LOST-A-BUILD). A host operation that is
+//! performed where it stands leaves no root, so two of those in sequence build
 //! (since RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND).
 //!
 //! THE GAP, stated for every row here: these programs reach planning, plan

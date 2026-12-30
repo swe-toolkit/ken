@@ -101,6 +101,12 @@ pub enum ExpectedFsEffect {
         modified: ken_host::FileTimeV1,
         entry: bool,
     },
+    ChangeOwner {
+        path: Vec<u8>,
+        owner: ken_host::OwnerNumberV1,
+        group: ken_host::OwnerNumberV1,
+        entry: bool,
+    },
 }
 
 impl ExpectedFsEffect {
@@ -119,6 +125,7 @@ impl ExpectedFsEffect {
             Self::Rename { .. } => HostOpV1::FsRename,
             Self::ChangeMode { .. } => HostOpV1::FsChangeMode,
             Self::SetTimes { .. } => HostOpV1::FsSetTimes,
+            Self::ChangeOwner { .. } => HostOpV1::FsChangeOwner,
         }
     }
 
@@ -139,6 +146,7 @@ impl ExpectedFsEffect {
             | (Self::RemoveFile { path }, FsOpKind::RemoveFile)
             | (Self::RemoveDirectory { path, .. }, FsOpKind::RemoveDirectory)
             | (Self::SetTimes { path, .. }, FsOpKind::SetTimes)
+            | (Self::ChangeOwner { path, .. }, FsOpKind::ChangeOwner)
             | (Self::ChangeMode { path, .. }, FsOpKind::ChangeMode) => {
                 Some((path, true))
             }
@@ -496,10 +504,13 @@ impl HostHandler for ScriptedPosixHost {
         let expected = self.expected_fs.front().cloned();
         let mut completes_expected = true;
         let second = std::mem::take(&mut self.first_path_resolved);
-        if let Some(ExpectedFsEffect::SetTimes { entry, .. }) = &expected {
+        if let Some(
+            ExpectedFsEffect::SetTimes { entry, .. } | ExpectedFsEffect::ChangeOwner { entry, .. },
+        ) = &expected
+        {
             if ken_host::LastLinkV1::of_change(*entry) != last {
                 self.fail_assertion(format!(
-                    "interpreter FS set times takes a last link otherwise: \
+                    "interpreter FS change of an entry takes a last link otherwise: \
                      expected={expected:?}, last={last:?}"
                 ));
             }
@@ -736,6 +747,26 @@ impl HostHandler for ScriptedPosixHost {
             ));
         }
         self.inner.fs_set_times_at(handle, accessed, modified)
+    }
+
+    fn fs_change_owner_at(
+        &mut self,
+        handle: &Self::Handle,
+        owner: ken_host::OwnerNumberV1,
+        group: ken_host::OwnerNumberV1,
+    ) -> io::Result<()> {
+        let expected = self.take_pending(HostOpV1::FsChangeOwner);
+        if !matches!(
+            expected,
+            Some(ExpectedFsEffect::ChangeOwner { owner: first, group: second, .. })
+                if first == owner && second == group
+        ) {
+            self.fail_assertion(format!(
+                "interpreter FS change owner payload diverged: expected={expected:?}, \
+                 owner={owner:?}, group={group:?}"
+            ));
+        }
+        self.inner.fs_change_owner_at(handle, owner, group)
     }
 }
 

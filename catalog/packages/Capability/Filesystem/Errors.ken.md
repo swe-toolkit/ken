@@ -5,7 +5,7 @@ The built-in FS algebra keeps paths as raw `Bytes` and returns structured
 host driver, and adds zero entries to `trusted_base()`.
 
 Security boundary: filesystem operations are authorized per operation by the
-seven named rights in `RightSet`. `rights_for_authority` maps `Full`, `Partial`,
+named rights in `RightSet`. `rights_for_authority` maps `Full`, `Partial`,
 and `None` authority to those rights; `Full` retains all rights, including write
 and delete, but exercises them only within its `FsScope`. Each `FsScope` is
 rooted in a `ResourceKind.FsHandle` resource and records its `FsIdentity`

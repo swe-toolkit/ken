@@ -4121,6 +4121,7 @@ fn emit_native_program_preparation(
                     .file_operation_create_hard_link
                     .to_string(),
                 file_operation_set_times: host_spine.file_operation_set_times.to_string(),
+                file_operation_change_owner: host_spine.file_operation_change_owner.to_string(),
                 user_account: host_spine.user_account.to_string(),
                 group_account: host_spine.group_account.to_string(),
                 resource_kind_symbols: host_spine.resource_kind_symbols.clone().map(|symbol| symbol.to_string()),
@@ -5374,6 +5375,7 @@ fn checked_host_operation_pairs(
         (roles.op_fs_create_symbolic_link, ken_host::HostOpV1::FsCreateSymbolicLink),
         (roles.op_fs_create_hard_link, ken_host::HostOpV1::FsCreateHardLink),
         (roles.op_fs_set_times, ken_host::HostOpV1::FsSetTimes),
+        (roles.op_fs_change_owner, ken_host::HostOpV1::FsChangeOwner),
         (prelude.private_fs_open_id, ken_host::HostOpV1::FsOpen),
         (prelude.private_fs_open_directory_id, ken_host::HostOpV1::FsOpenDirectory),
         (prelude.private_fs_read_directory_batch_id, ken_host::HostOpV1::FsReadDirectoryBatch),
@@ -5622,6 +5624,7 @@ fn checked_host_spine_v1(
         file_operation_create_symbolic_link: resolve_id(roles.file_operation_create_symbolic_link)?,
         file_operation_create_hard_link: resolve_id(roles.file_operation_create_hard_link)?,
         file_operation_set_times: resolve_id(roles.file_operation_set_times)?,
+        file_operation_change_owner: resolve_id(roles.file_operation_change_owner)?,
         user_account: resolve_id(roles.user_account)?,
         group_account: resolve_id(roles.group_account)?,
         process_take_pipe_write_constructor: resolve_id(prelude.px10_op_ids[3])?,
@@ -5975,6 +5978,8 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         // The answers of the account look-ups append after it.
         &spine.user_account,
         &spine.group_account,
+        // The operation that changes an owner appends after them.
+        &spine.file_operation_change_owner,
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());
@@ -11599,6 +11604,10 @@ mod d1b_role_c1_roster_identity {
                 "file_operation_set_times",
                 record.spine.file_operation_set_times.clone(),
             ),
+            (
+                "file_operation_change_owner",
+                record.spine.file_operation_change_owner.clone(),
+            ),
             ("user_account", record.spine.user_account.clone()),
             ("group_account", record.spine.group_account.clone()),
             ("file_error", record.spine.file_error.clone()),
@@ -11774,6 +11783,7 @@ mod d1b_role_c1_roster_identity {
             "op_fs_create_symbolic_link",
             "op_fs_create_hard_link",
             "op_fs_set_times",
+            "op_fs_change_owner",
         ] {
             let expected = canonical
                 .get(field)
@@ -11810,6 +11820,7 @@ mod d1b_role_c1_roster_identity {
             "op_fs_create_symbolic_link",
             "op_fs_create_hard_link",
             "op_fs_set_times",
+            "op_fs_change_owner",
         ]);
         let uncovered: Vec<&&'static str> = canonical
             .keys()

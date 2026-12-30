@@ -210,6 +210,7 @@ fn selected_host_fixture() -> SelectedHostFixture {
         file_operation_create_symbolic_link: unused.clone(),
         file_operation_create_hard_link: unused.clone(),
         file_operation_set_times: unused.clone(),
+        file_operation_change_owner: unused.clone(),
         user_account: unused.clone(),
         group_account: unused.clone(),
         process_take_pipe_write_constructor: unused.clone(),

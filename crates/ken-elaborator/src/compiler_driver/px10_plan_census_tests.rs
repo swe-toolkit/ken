@@ -326,7 +326,9 @@ fn px10_live_alternative_writer_returns_through_host_binder_fields() {
     // RT-FS-SET-TIMES: +12, the arm of the five-operand `SetTimes` (was 855/861).
     // RT-HOST-ACCOUNT-NAMES: +28, the arms of `SystemUser` and `SystemGroup`, with
     // three operands each, and of `SystemUserGroups` with one (was 867/873).
-    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 895, 901);
+    // RT-FS-CHANGE-OWNER: +12, the arm of the five-operand `ChangeOwner` (was
+    // 895/901).
+    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 907, 913);
 }
 
 /// Transition sentinel for the BC host-route population: three emitted copies
@@ -649,7 +651,8 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
             // `let` in front and one name behind the exit (was 1051/1086).
             // RT-FS-SET-TIMES: +12, as above (was 1052/1088).
             // RT-HOST-ACCOUNT-NAMES: +28, as above (was 1064/1100).
-            &[(ReturnFold, 1092, 12), (ReturnedVisSettlement, 1092, 1128)],
+            // RT-FS-CHANGE-OWNER: +12, as above (was 1092/1128).
+            &[(ReturnFold, 1104, 12), (ReturnedVisSettlement, 1104, 1140)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -696,7 +699,8 @@ fn px10_g_erasure_argv_returns_through_host_binder_fields() {
     // RT-NATIVE-THAW-USES-A-CELL-FOR-EACH-OCTET: +2, for the length of the one span
     // that `spanBytes` takes: the sum in its tail call, and the 0 that it starts from
     // (was 1019/1025).
-    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1021, 1027);
+    // RT-FS-CHANGE-OWNER: +12, the arm of `ChangeOwner` (was 1021/1027).
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1033, 1039);
 }
 
 #[test]

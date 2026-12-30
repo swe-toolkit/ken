@@ -228,7 +228,7 @@ fn assert_one_denial(
     lane: &EffectObservation,
     operation: HostOpV1,
     request: &CanonicalRequestV1,
-    [required, held]: [u8; 2],
+    [required, held]: [u16; 2],
 ) {
     let events: Vec<_> = lane
         .effect_trace

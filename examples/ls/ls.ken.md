@@ -143,14 +143,31 @@ import Capability.System.Resource
 import Capability.Time.WallClock (wall_now)
 
 import Core.Classes.LawfulClasses
-  (IsTrue, bool_and, bool_not, bool_or, bytes_deceq_eq, bytes_ord_leq, leq_nat)
+  (DecEq_instance_UInt8,
+    IsTrue,
+    bool_and,
+    bool_not,
+    bool_or,
+    bytes_deceq_eq,
+    bytes_ord_leq,
+    leq_nat)
 
 import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Binary.BytesJoin (bytes_join)
 
 import Data.Collections.Derived
-  (Perm, concat_map, count, count_cons, filter, is_sorted, list_append, map, reverse, sort)
+  (Perm,
+    concat_map,
+    contains,
+    count,
+    count_cons,
+    filter,
+    is_sorted,
+    list_append,
+    map,
+    reverse,
+    sort)
 
 import Data.Collections.List (length, list_concat)
 
@@ -191,7 +208,6 @@ import Data.Text.ShellEscape
   (shell_escape_always_bytes,
     shell_escape_bytes,
     shell_escape_double,
-    shell_escape_needs_quote,
     shell_escape_operand_needs_quote)
 
 import Data.Text.VersionOrder (version_key, version_key_leq)
@@ -1717,6 +1733,11 @@ both, and `BLOCKSIZE` for blocks only. `-k` leaves the environment out for
 blocks, but not for sizes. What remains are octets for sizes and 1,024 octets
 for blocks, or 512 if `POSIXLY_CORRECT` is set. A size is always rounded up.
 
+A value of the environment is never refused. `10x` counts as `10` and `1KBx` as
+`1KB`, up to the first letter that does not fit. A unit that is too large counts
+as 2^64 - 1. A value that names no unit, such as `foo` or `0`, stands for the
+unit that blocks have without any setting, for sizes too.
+
 ```ken
 fn block_unit (environment : Environment) (sizing : Sizing) : SizeUnit =
   match sizing {
@@ -1765,7 +1786,12 @@ fn unit_for_both (environment : Environment) : Option SizeUnit =
 fn unit_or_usual (environment : Environment) (text : Bytes) : SizeUnit =
   match read_unit text {
     Ok found ↦ found;
-    Err _ ↦ usual_unit environment
+    Err problem ↦
+      match problem {
+        NoSize ↦ usual_unit environment;
+        WrongLetters before ↦ before;
+        TooLarge ↦ largest_unit
+      }
   }
 
 fn usual_unit (environment : Environment) : SizeUnit =
@@ -1794,7 +1820,8 @@ after each number that is printed. A `'` before it all asks for groups of
 digits, which the C locale does not have.
 
 ```ken
-data SizeProblem = NoSize | WrongLetters | TooLarge
+-- With wrong letters goes the unit that the text before them names.
+data SizeProblem = NoSize | WrongLetters SizeUnit | TooLarge
 
 fn read_unit (text : Bytes) : Result SizeProblem SizeUnit =
   let rest : List UInt8 =
@@ -1845,10 +1872,10 @@ fn unit_of_count (count : Int) (letters : List UInt8) : Result SizeProblem SizeU
     Nil ↦ in_range (Units count b"");
     Cons first rest ↦
       match power_of first {
-        None ↦ Err SizeProblem SizeUnit WrongLetters;
+        None ↦ wrong_after count;
         Some power ↦
           match factor_of power rest {
-            None ↦ Err SizeProblem SizeUnit WrongLetters;
+            None ↦ wrong_after (mul_int count (begun_factor power rest));
             Some factor ↦
               match factor {
                 MkFactor size _ ↦ in_range (Units (mul_int count size) b"")
@@ -1864,12 +1891,12 @@ fn unit_of_letters (letters : List UInt8) : Result SizeProblem SizeUnit =
       match power_of first {
         None ↦
           match is_small_power first {
-            True ↦ Err SizeProblem SizeUnit WrongLetters;
+            True ↦ wrong_after 1;
             False ↦ Err SizeProblem SizeUnit NoSize
           };
         Some power ↦
           match factor_of power rest {
-            None ↦ Err SizeProblem SizeUnit WrongLetters;
+            None ↦ wrong_after (begun_factor power rest);
             Some factor ↦
               match factor {
                 MkFactor size after ↦ in_range (Units size after)
@@ -1882,11 +1909,25 @@ fn in_range (unit : SizeUnit) : Result SizeProblem SizeUnit =
   match unit {
     Powers _ ↦ Ok SizeProblem SizeUnit unit;
     Units size _ ↦
-      match leq_int size 18446744073709551615 {
+      match leq_int size largest_size {
         True ↦ Ok SizeProblem SizeUnit unit;
         False ↦ Err SizeProblem SizeUnit TooLarge
       }
   }
+
+const largest_size : Int = 18446744073709551615
+
+const largest_unit : SizeUnit = Units largest_size b""
+
+fn wrong_after (size : Int) : Result SizeProblem SizeUnit =
+  Err
+    SizeProblem
+    SizeUnit
+    (WrongLetters
+      (match leq_int size largest_size {
+        True ↦ Units size b"";
+        False ↦ largest_unit
+      }))
 
 -- The power that a letter stands for, and the letter as it is printed.
 data Power = MkPower Nat Bytes
@@ -1936,6 +1977,21 @@ fn factor_of (power : Power) (rest : List UInt8) : Option Factor =
       }
   }
 
+-- What the letters stand for if wrong ones come after them.
+fn begun_factor (power : Power) (rest : List UInt8) : Int =
+  match power {
+    MkPower times _ ↦
+      match rest {
+        Nil ↦ to_the 1024 times;
+        Cons first _ ↦
+          match first {
+            66 ↦ to_the 1000 times;
+            68 ↦ to_the 1000 times;
+            _ ↦ to_the 1024 times
+          }
+      }
+  }
+
 -- The thousand has a small letter, as in `kB`.
 fn of_thousand (letter : Bytes) : Bytes =
   match letter {
@@ -1961,7 +2017,7 @@ fn size_problem (problem : SizeProblem) (given : Bytes) : Bytes =
   in
     match problem {
       NoSize ↦ bytes_concat b"invalid " named;
-      WrongLetters ↦ bytes_concat b"invalid suffix in " named;
+      WrongLetters _ ↦ bytes_concat b"invalid suffix in " named;
       TooLarge ↦ bytes_concat named b" too large"
     }
 ```
@@ -2773,7 +2829,7 @@ proc list_found
         APartial
         Run
         ExitCode
-        (print_entries how (operands_of how) entries entries run)
+        (print_entries how True (operands_of how) entries entries run)
         (λlater. finish how later);
     False ↦
       let
@@ -2807,7 +2863,7 @@ proc print_files
         APartial
         Run
         Run
-        (print_entries how (operands_of how) all files run)
+        (print_entries how True (operands_of how) all files run)
         (λlater.
           match directories {
             Nil ↦ host_pure APartial Run later;
@@ -3043,7 +3099,7 @@ proc print_and_go_on
         APartial
         Run
         Run
-        (print_entries how (names_of entries) entries entries after_total)
+        (print_entries how (waits_for_all how) (names_of entries) entries entries after_total)
         (λprinted.
           match recursive (choice_of how) {
             False ↦ host_pure APartial Run printed;
@@ -3425,11 +3481,16 @@ proc look_at_entry
             })
     }
 
--- Messages name an entry of the working directory without `./`, though a header has it.
+-- Messages name an entry of the working directory without `./`, though a header has it. They
+-- keep all slashes at the end of an operand.
 fn short_path (directory : Bytes) (name : Bytes) : Bytes =
   match directory {
     b"." ↦ name;
-    _ ↦ joined directory name
+    _ ↦
+      match ends_in_slash directory {
+        True ↦ bytes_concat directory name;
+        False ↦ joined directory name
+      }
   }
 
 -- A directory that is no link lies in the one where it is listed.
@@ -3739,14 +3800,28 @@ fn error_of (failure : ResourceError) : IOError =
     None ↦ IOError.InvalidInput
   }
 
--- A path to an entry: the directory's own path, a slash unless it ends in one, and the name.
+-- A path to an entry: the directory's own path without the slashes at its end, a slash, and the
+-- name.
 fn joined (directory : Bytes) (name : Bytes) : Bytes =
   bytes_concat
-    directory
     (match ends_in_slash directory {
-      True ↦ name;
-      False ↦ bytes_concat b"/" name
+      True ↦ without_last_slashes directory;
+      False ↦ directory
     })
+    (bytes_concat b"/" name)
+
+fn without_last_slashes (path : Bytes) : Bytes =
+  list_to_bytes (reverse UInt8 (after_slashes (reverse UInt8 (bytes_to_list path))))
+
+fn after_slashes (octets : List UInt8) : List UInt8 =
+  match octets {
+    Nil ↦ octets;
+    Cons first rest ↦
+      match first {
+        47 ↦ after_slashes rest;
+        _ ↦ octets
+      }
+  }
 
 fn ends_in_slash (path : Bytes) : Bool =
   match bytes_slice path (sub_int (bytes_length path) 1) 1 {
@@ -4078,10 +4153,15 @@ theorem in_sequence
 
 With `-l`, `-s`, `-i` or `-Z` cells stand before each name: inode, blocks, mode,
 links, owner, group, author, security context, size. A cell is as wide as the
-widest of its column, and a number stands on the right. With `-m` a cell is only
-as wide as it has to be. The time and the name come after the cells and have no
-fixed width. The files among the operands are printed without the directories,
-but the directories count for the width of the columns.
+widest of its column, and a number stands on the right. The time and the name
+come after the cells and have no fixed width. The files among the operands are
+printed without the directories, but the directories count for the width of the
+columns.
+
+With `-m` a cell is only as wide as it has to be. So it is with `-i` for a
+directory in no order, `-U` or `-f`, if each name has its own line. GNU prints
+such a line before it reads the next entry. With `-s` it needs the total first,
+and with `-R` and in every other layout it waits too, so the cells line up.
 
 The tool cannot ask for a security context, so `-Z` prints a `?` for each entry.
 GNU does so too on a system without contexts.
@@ -4111,10 +4191,11 @@ fn part_text (part : Part) : Bytes =
 
 fn just (part : Part) : List Part = Cons Part part (Nil Part)
 
--- Prints `entries`. The columns are as wide as `measured` needs them, and `names` decides
--- whether there is a space before names without quotes.
+-- Prints `entries`. The columns are as wide as `measured` needs them if GNU `waits` for all
+-- entries, and `names` decides whether there is a space before names without quotes.
 proc print_entries
       (how : How)
+      (waits : Bool)
       (names : List Bytes)
       (measured : List Entry)
       (entries : List Entry)
@@ -4122,7 +4203,8 @@ proc print_entries
     : HostIO APartial Run
     visits [System, Clock, Console] =
   match shows Long (columns_of how) {
-    False ↦ put_parts (listing how no_names 0 (some_quoted how names) measured entries) run;
+    False ↦
+      put_parts (listing how waits no_names 0 (some_quoted how names) measured entries) run;
     True ↦
       host_bind
         APartial
@@ -4141,6 +4223,7 @@ proc print_entries
                   put_parts
                     (listing
                       how
+                      waits
                       (known_names knowing)
                       now
                       (some_quoted how names)
@@ -4152,6 +4235,7 @@ proc print_entries
 
 fn listing
       (how : How)
+      (waits : Bool)
       (known : Known)
       (now : Int)
       (aligned : Bool)
@@ -4161,15 +4245,41 @@ fn listing
   let
     devices : Devices = device_widths measured;
     rows : List (List Cell) = map Entry (List Cell) (cells how known devices) measured;
-    widths : List Int = widths_in (layout_of how) (column_widths rows);
+    widths : List Int = widths_in (layout_of how) waits (column_widths rows);
     days : List Day = all_days (times_shown how entries) (Nil Day)
   in
     arranged how (map Entry Item (item how known now days devices widths aligned) entries)
 
-fn widths_in (layout : Layout) (widths : List Int) : List Int =
+-- Whether GNU reads a directory to its end before it prints a line, if each name has its own.
+fn waits_for_all (how : How) : Bool =
+  bool_or
+    (bool_not (is_as_listed how))
+    (bool_or (shows Blocks (columns_of how)) (recursive (choice_of how)))
+
+fn is_as_listed (how : How) : Bool =
+  match order_of how {
+    MkOrder key _ _ _ ↦
+      match key {
+        AsListed ↦ True;
+        ByName ↦ False;
+        ByTime ↦ False;
+        BySize ↦ False;
+        ByVersion ↦ False;
+        ByExtension ↦ False;
+        ByWidth ↦ False
+      }
+  }
+
+fn no_widths (widths : List Int) : List Int = map Int Int (λ_. 0) widths
+
+fn widths_in (layout : Layout) (waits : Bool) (widths : List Int) : List Int =
   match layout {
-    WithCommas ↦ map Int Int (λ_. 0) widths;
-    OneEach ↦ widths;
+    WithCommas ↦ no_widths widths;
+    OneEach ↦
+      match waits {
+        True ↦ widths;
+        False ↦ no_widths widths
+      };
     InLong ↦ widths;
     Downwards ↦ widths;
     Across ↦ widths
@@ -5528,7 +5638,7 @@ proc learn
 
 ## Names
 
-A name is written in one of nine styles. `-q` then puts a `?` in the place of
+A name is written in one of ten styles. `-q` then puts a `?` in the place of
 each octet that cannot be printed, if the style has left any.
 
 | Style | What it does |
@@ -5541,8 +5651,19 @@ each octet that cannot be printed, if the style has left any.
 | `escape` (`-b`) | the escapes of C, and one for a space, without quotes |
 | `locale` | the escapes of C in single quotes |
 
-In the header of a directory a `:` could be taken for the end of the name. So
-the styles with escapes write `\:` there, and the others quote the name for it.
+A sign in a name could be taken for what the tool puts after it. With `-F` a
+file `e@` would look like a marked link `e`. So these signs count as special,
+wherever they stand in a name or in the target of a link:
+
+- with the marks of `-F`: `=`, `>`, `@` and `|`;
+- with those of `--file-type`: the same and `*`;
+- in the header of a directory: only `:`.
+
+`escape`, `c`, `clocale` and `locale` write a `\` before such a sign. `shell`,
+`shell-escape` and `c-maybe` quote the name for it. The two styles that always
+have the quotes of the shell write the `\` too, but only between double quotes.
+`literal` leaves the name alone, so there a file and a marked link can look the
+same.
 
 In the long format and in columns, names that need no quotes get a space before
 them if another name of the listing has quotes. So the names stand below each
@@ -5566,16 +5687,31 @@ fn written_name (how : How) (name : Bytes) : Bytes = text_octets (written how Fa
 
 fn written (how : How) (is_header : Bool) (name : Bytes) : Text =
   match look_of how {
-    MkLook _ quoting hidden _ ↦
-      match hidden {
-        False ↦ in_style quoting is_header name;
-        True ↦
-          match in_style quoting is_header name {
-            MkText octets quotes ↦
-              MkText
-                (list_to_bytes (map UInt8 UInt8 hide_control (bytes_to_list octets)))
-                quotes
-          }
+    MkLook mark quoting hidden _ ↦
+      let text : Text =
+        in_style quoting is_header (special_signs is_header mark) name
+      in
+        match hidden {
+          False ↦ text;
+          True ↦
+            match text {
+              MkText octets quotes ↦
+                MkText
+                  (list_to_bytes (map UInt8 UInt8 hide_control (bytes_to_list octets)))
+                  quotes
+            }
+        }
+  }
+
+fn special_signs (is_header : Bool) (mark : Mark) : List UInt8 =
+  match is_header {
+    True ↦ bytes_to_list b":";
+    False ↦
+      match mark {
+        NoMark ↦ Nil UInt8;
+        Slashes ↦ Nil UInt8;
+        KindMarks ↦ bytes_to_list b"*=>@|";
+        AllMarks ↦ bytes_to_list b"=>@|"
       }
   }
 
@@ -5585,63 +5721,67 @@ fn hide_control (octet : UInt8) : UInt8 =
     False ↦ (63 : UInt8)
   }
 
-fn in_style (quoting : Quoting) (is_header : Bool) (name : Bytes) : Text =
-  let octets : List UInt8 =
-    bytes_to_list name
+fn in_style (quoting : Quoting) (is_header : Bool) (signs : List UInt8) (name : Bytes) : Text =
+  let
+    octets : List UInt8 = bytes_to_list name;
+    has_sign : Bool = has_one_of signs octets
   in
     match quoting {
       Literal ↦ MkText name False;
-      Escape ↦ MkText (escaped False (bool_not is_header) is_header octets) False;
-      CStyle ↦ MkText (in_c_quotes is_header octets) False;
-      CLocale ↦ MkText (in_c_quotes is_header octets) False;
-      LocaleStyle ↦ MkText (colons_escaped is_header (quote_operand_bytes name)) False;
+      Escape ↦ MkText (escaped False (bool_not is_header) signs octets) False;
+      CStyle ↦ MkText (in_c_quotes signs octets) False;
+      CLocale ↦ MkText (in_c_quotes signs octets) False;
+      LocaleStyle ↦ MkText (signs_escaped signs (quote_operand_bytes name)) False;
       CIfNeeded ↦
-        match bool_or (needs_c_quotes octets) (bool_and is_header (has_code 58 octets)) {
-          True ↦ MkText (in_c_quotes False octets) True;
+        match bool_or has_sign (needs_c_quotes octets) {
+          True ↦ MkText (in_c_quotes (Nil UInt8) octets) True;
           False ↦ MkText name False
         };
-      ShellAlways ↦ MkText (always_quoted is_header octets (in_shell_quotes octets)) False;
+      ShellAlways ↦ MkText (always_quoted signs octets (in_shell_quotes octets)) False;
       ShellEscapeAlways ↦
-        MkText (always_quoted is_header octets (shell_escape_always_bytes name)) False;
+        MkText (always_quoted signs octets (shell_escape_always_bytes name)) False;
       Shell ↦
-        match needs_shell_quotes is_header (map UInt8 UInt8 plain_control octets) {
+        match bool_or has_sign
+          (shell_escape_operand_needs_quote (map UInt8 UInt8 plain_control octets)) {
           True ↦ MkText (in_shell_quotes octets) True;
           False ↦ MkText name False
         };
       ShellEscape ↦
-        match needs_shell_quotes is_header octets {
+        match bool_or has_sign (shell_escape_operand_needs_quote octets) {
           True ↦ MkText (shell_escape_always_bytes name) True;
           False ↦ MkText name False
         }
     }
 
-fn has_code (code : Int) (octets : List UInt8) : Bool =
+fn has_one_of (signs : List UInt8) (octets : List UInt8) : Bool =
   match octets {
     Nil ↦ False;
-    Cons first rest ↦ bool_or (is_code code first) (has_code code rest)
+    Cons first rest ↦ bool_or (is_one_of signs first) (has_one_of signs rest)
   }
+
+fn is_one_of (signs : List UInt8) (octet : UInt8) : Bool =
+  contains UInt8 DecEq_instance_UInt8 octet signs
 ```
 
 The escapes of C:
 
 ```ken
-fn in_c_quotes (escapes_colon : Bool) (octets : List UInt8) : Bytes =
-  bytes_concat b"\"" (bytes_concat (escaped True False escapes_colon octets) b"\"")
+fn in_c_quotes (signs : List UInt8) (octets : List UInt8) : Bytes =
+  bytes_concat b"\"" (bytes_concat (escaped True False signs octets) b"\"")
 
 fn escaped
-      (in_quotes : Bool) (escapes_space : Bool) (escapes_colon : Bool) (octets : List UInt8)
+      (in_quotes : Bool) (escapes_space : Bool) (signs : List UInt8) (octets : List UInt8)
     : Bytes =
-  bytes_join (map UInt8 Bytes (escaped_octet in_quotes escapes_space escapes_colon) octets)
+  bytes_join (map UInt8 Bytes (escaped_octet in_quotes escapes_space signs) octets)
 
 fn escaped_octet
-      (in_quotes : Bool) (escapes_space : Bool) (escapes_colon : Bool) (octet : UInt8)
+      (in_quotes : Bool) (escapes_space : Bool) (signs : List UInt8) (octet : UInt8)
     : Bytes =
   match octet {
     34 ↦ after_backslash_if in_quotes b"\"";
     32 ↦ after_backslash_if escapes_space b" ";
-    58 ↦ after_backslash_if escapes_colon b":";
     39 ↦ b"'";
-    _ ↦ list_to_bytes (quote_operand_byte octet)
+    _ ↦ after_backslash_if (is_one_of signs octet) (list_to_bytes (quote_operand_byte octet))
   }
 
 fn after_backslash_if (escapes : Bool) (text : Bytes) : Bytes =
@@ -5657,17 +5797,15 @@ fn needs_c_quotes (octets : List UInt8) : Bool =
       bool_or (bool_or (is_code 34 first) (bool_not (is_printable first))) (needs_c_quotes rest)
   }
 
-fn colons_escaped (escapes : Bool) (text : Bytes) : Bytes =
-  match escapes {
-    False ↦ text;
-    True ↦ bytes_join (map UInt8 Bytes escaped_colon (bytes_to_list text))
+-- In a text that has its quotes already.
+fn signs_escaped (signs : List UInt8) (text : Bytes) : Bytes =
+  match signs {
+    Nil ↦ text;
+    Cons _ _ ↦ bytes_join (map UInt8 Bytes (sign_escaped signs) (bytes_to_list text))
   }
 
-fn escaped_colon (octet : UInt8) : Bytes =
-  match octet {
-    58 ↦ b"\\:";
-    _ ↦ list_to_bytes (Cons UInt8 octet (Nil UInt8))
-  }
+fn sign_escaped (signs : List UInt8) (octet : UInt8) : Bytes =
+  after_backslash_if (is_one_of signs octet) (list_to_bytes (Cons UInt8 octet (Nil UInt8)))
 ```
 
 The quotes of the shell are those of `Data.Text.ShellEscape`. `shell` differs
@@ -5676,12 +5814,6 @@ stand for themselves, and only a tab, a newline and a carriage return ask for
 quotes.
 
 ```ken
-fn needs_shell_quotes (is_header : Bool) (octets : List UInt8) : Bool =
-  match is_header {
-    True ↦ shell_escape_needs_quote octets;
-    False ↦ shell_escape_operand_needs_quote octets
-  }
-
 -- A letter in the place of a control octet that needs no quotes.
 fn plain_control (octet : UInt8) : UInt8 =
   match octet {
@@ -5710,9 +5842,12 @@ fn in_single_quotes (octet : UInt8) : Bytes =
     _ ↦ list_to_bytes (Cons UInt8 octet (Nil UInt8))
   }
 
--- Between double quotes a `:` of a header gets a backslash too.
-fn always_quoted (is_header : Bool) (octets : List UInt8) (text : Bytes) : Bytes =
-  colons_escaped (bool_and is_header (shell_escape_double octets)) text
+-- Only between double quotes a special sign gets a backslash.
+fn always_quoted (signs : List UInt8) (octets : List UInt8) (text : Bytes) : Bytes =
+  match shell_escape_double octets {
+    True ↦ signs_escaped signs text;
+    False ↦ text
+  }
 ```
 
 A mark says what kind of entry it is. After `->` it is that of the target, if

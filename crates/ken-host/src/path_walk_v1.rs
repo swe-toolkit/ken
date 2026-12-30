@@ -47,8 +47,8 @@ pub enum LastLinkV1 {
     /// create-directory, the two that make a link, remove and rename. It never
     /// follows.
     Entry,
-    /// `change_entry_mode` and `set_entry_times`: they hold the entry itself and
-    /// never follow.
+    /// `change_entry_mode`, `set_entry_times` and `change_entry_owner`: they hold
+    /// the entry itself and never follow.
     HoldEntry,
     /// The operation describes the entry: `file_metadata` and `read_link`. It
     /// follows only when the path asks for a directory (`x/`, `x/.`).
@@ -71,8 +71,9 @@ impl LastLinkV1 {
         }
     }
 
-    /// The rule of a change to an entry: `change_entry_mode` and `set_entry_times`
-    /// if `entry` is set, and otherwise `change_mode` and `set_times`.
+    /// The rule of a change to an entry: `change_entry_mode`, `set_entry_times` and
+    /// `change_entry_owner` if `entry` is set, and otherwise `change_mode`,
+    /// `set_times` and `change_owner`.
     pub fn of_change(entry: bool) -> Self {
         if entry {
             Self::HoldEntry

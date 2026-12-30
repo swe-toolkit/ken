@@ -587,9 +587,9 @@ is a **surface error** (`24`) — it never reaches the kernel:
   `FileError` is unscoped: `MkFileError` remains bare and reserved with
   its exact parent. `ReadResult`, `FileKind`, `FileMetadata`, `DirEntry`
   and `FileOperation` are scoped complete families: their public cases
-  use `T.C` only, never a bare reservation. `FileOperation` has fourteen
-  exact checked path-operation cases (§38 §1.12), with `OpSetTimes`
-  appended after `OpCreateHardLink`. The thirteen prior cases keep their
+  use `T.C` only, never a bare reservation. `FileOperation` has fifteen
+  exact checked path-operation cases (§38 §1.12), with `OpChangeOwner`
+  appended after `OpSetTimes`. The fourteen prior cases keep their
   checked identities, native stable-symbol leaves and runtime IDs; the six
   retired leaves have no stable symbol or runtime ID.
   `ConsoleOp` is scoped as the complete
