@@ -141,7 +141,7 @@ netted **solely** by conformance (the kernel is blind to the export bytes).
   node. Closure pins that `T`/`G` range only over real events.
 
 ### export/read-next-binds-file-and-buffer-in-order (EX-C2, AC4/I3)
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER + PX8-V export route**
+- status: **PX8-V export route**
 - spec: `38 §1.7.1`; `spec/70-behavioral/71-assumption-boundary.md §2.3/§3.1`
 - given: a checked target that opens an `FsHandle`, allocates a buffer,
   calls `readNext`, and releases both resources; it does not call `readAt`,

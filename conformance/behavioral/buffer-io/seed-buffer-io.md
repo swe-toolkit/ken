@@ -20,8 +20,6 @@ The PX8-X train supplies the sole observation and export route:
   ResourceRelease, BufferAllocate, BufferFreeze}` and
   `ResourceKindV1::{FsHandle, Buffer}` are real in
   `crates/ken-host/src/effect_v1.rs`;
-- `FsReadNext` and `FsWriteNext` are specified in `38 §1.7.1`, but remain RED
-  until RT-FS-TRANSFERS-IN-ORDER supplies their host and export producers;
 - the sole `EffectEvent.resource_bindings` carries ordered
   `(ResourceBindingRole, ResourceTraceIdentityV1)` pairs;
 - the direct `ResourceLifetimeObligation` and its canonical `T`-hash route are
@@ -1083,11 +1081,9 @@ or a result that claims success with a nonempty remainder does not conform.
 ## FS-ORDER. Per-opening transfers and pipe behavior
 
 These cases are authored contract roots from `38 §1.3.1/§1.7.1/§1.7.2/§1.18`.
-They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-A. buffer-io/read-next-pipe-through-eof-in-order
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER**
 - spec: `38 §1.3.1/§1.7.1/§1.7.2`
 - given: a FIFO writer sends `ABCDEF` then closes. The target opens it with
   `ResourceOpenMode.ResourceRead` and uses a fresh capacity-`2` buffer with a
@@ -1105,7 +1101,6 @@ They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-B. buffer-io/positioned-pipe-read-does-not-consume
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER**
 - spec: `38 §1.7.1`
 - given: a FIFO writer supplies `AB` and remains open. The target opens the
   read end and uses a positive one-byte window.
@@ -1118,7 +1113,6 @@ They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-C. buffer-io/regular-file-read-next-around-read-at
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER**
 - spec: `38 §1.7.1/§1.7.2`
 - given: a regular file contains `ABCDE`; one read handle and a one-byte
   buffer window are used for `readNext`, then `readAt file 4`, then
@@ -1131,7 +1125,6 @@ They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-D. buffer-io/separate-openings-have-independent-positions
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER**
 - spec: `38 §1.7.1`
 - given: a regular file contains `AB`. Open it twice with separate
   `ResourceOpenMode.ResourceRead` acquisitions, each with its own position
@@ -1143,7 +1136,6 @@ They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-E. buffer-io/held-stdin-shares-console-read-position
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER**
 - spec: `38 §1.7.1/§1.18`; Console `read` contract in `38 §2.3`
 - given: standard input is a pipe containing `AB`.
   `read ConsoleStream.Stdin 1` returns `ReadResult.Chunk` containing `A`;
@@ -1157,7 +1149,6 @@ They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-F. buffer-io/write-next-waits-for-room-on-full-pipe
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER**
 - spec: `38 §1.3.1/§1.7.1/§1.7.2`
 - given: with full FS authority, a named pipe has a reader and is filled
   until no room remains. A `ResourceOpenMode.ResourceWriteExisting` acquisition
@@ -1185,7 +1176,6 @@ They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-G. buffer-io/write-next-after-reader-departure-is-broken-pipe
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER**
 - spec: `38 §1.7.1/§1.7.2`
 - given: with full FS authority, open a pipe for writing with
   `ResourceOpenMode.ResourceWriteExisting` while a reader exists, then have
@@ -1198,7 +1188,6 @@ They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-H. buffer-io/in-order-transfers-require-their-rights
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER**
 - spec: `38 §1.7.1/§1.7.2`
 - given: call `readNext` on a handle opened with
   `ResourceOpenMode.ResourceMetadata` and `writeNext` on a handle opened with
@@ -1213,7 +1202,6 @@ They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-I. buffer-io/pipe-waits-and-nonwaiting-opens
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER**
 - spec: `38 §1.3.1/§1.7.1`
 - given: with the authority required by each operation, run each pipe action
   in a fresh process with the counterpart gated absent until the test releases
@@ -1248,7 +1236,6 @@ They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-J. buffer-io/read-file-on-pipe-reads-through-end
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER**
 - spec: `38 §1.3.1`
 - given: start `readFile` on a named pipe before a writer exists. Then open
   the writer, send `pipe-data`, and close it.
@@ -1260,7 +1247,7 @@ They are not claims that the new host operations or their consumers are built.
 
 ### FS-ORDER-K. buffer-io/open-terminal-does-not-acquire-controlling-terminal
 
-- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER; native-only**
+- status: **native-only**
 - spec: `38 §1.3.1`
 - given: a native test process starts without a controlling terminal. The
   harness creates a PTY and opens its fixture endpoints with `O_NOCTTY`; the
