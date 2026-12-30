@@ -30,6 +30,8 @@ and says what to do until its end. `until_its_end` is the body of a tool that
 only waits.
 
 ```ken
+import Capability.Filesystem.Path.Posix (path_slash_byte)
+
 import Capability.Process.Child
   (ChildInherit,
     SpawnPlan,
@@ -57,13 +59,15 @@ import Capability.System.Resource
     ResourceBracketReleaseError,
     ResourceBracketBodyAndReleaseError)
 
-import Core.Classes.LawfulClasses (bool_or)
+import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bool_or)
 
 import Core.Logic.Transport (cong)
 
-import Data.Collections.Derived (reverse)
+import Data.Collections.Derived (contains, map)
 
 import Data.Numeric.FixedWidth (intToUInt8)
+
+import Data.Text.Lines (split_fields)
 
 -- The answer of the body, or why no command was started: the error, if the system has given
 -- one. `CommandLost` is a command that ran and could not be waited for.
@@ -179,7 +183,8 @@ pub fn command_paths (name : Bytes) (environment : List (Prod Bytes Bytes)) : Li
 fn paths_of (name : Bytes) (octets : List UInt8) (folders : List Bytes) : List Bytes =
   match octets {
     Nil ↦ Nil Bytes;
-    Cons _ _ ↦ path_or_search name (has_slash octets) folders
+    Cons _ _ ↦
+      path_or_search name (contains UInt8 DecEq_instance_UInt8 path_slash_byte octets) folders
   }
 
 fn path_or_search (name : Bytes) (is_path : Bool) (folders : List Bytes) : List Bytes =
@@ -188,32 +193,15 @@ fn path_or_search (name : Bytes) (is_path : Bool) (folders : List Bytes) : List 
     False ↦ in_each folders name
   }
 
-pub fn has_slash (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons first rest ↦
-      match first {
-        47 ↦ True;
-        _ ↦ has_slash rest
-      }
-  }
-
 fn folders (environment : List (Prod Bytes Bytes)) : List Bytes =
   match environment_value b"PATH" environment {
-    None ↦ entries (Nil UInt8) (bytes_to_list b"/bin:/usr/bin");
-    Some path ↦ entries (Nil UInt8) (bytes_to_list path)
+    None ↦ entries b"/bin:/usr/bin";
+    Some path ↦ entries path
   }
 
--- The entries between the colons. `entry` holds the octets since the last one, the last first.
-fn entries (entry : List UInt8) (octets : List UInt8) : List Bytes =
-  match octets {
-    Nil ↦ Cons Bytes (list_to_bytes (reverse UInt8 entry)) (Nil Bytes);
-    Cons first rest ↦
-      match first {
-        58 ↦ Cons Bytes (list_to_bytes (reverse UInt8 entry)) (entries (Nil UInt8) rest);
-        _ ↦ entries (Cons UInt8 first entry) rest
-      }
-  }
+-- The entries between the colons.
+fn entries (path : Bytes) : List Bytes =
+  map (List UInt8) Bytes (λentry. list_to_bytes entry) (split_fields 58 (bytes_to_list path))
 
 fn in_each (folders : List Bytes) (name : Bytes) : List Bytes =
   match folders {
@@ -486,13 +474,16 @@ who gives `./build` never gets another `build`.
 pub proof path_is_itself for command_paths
       (name : Bytes)
       (environment : List (Prod Bytes Bytes))
-      (slash : Equal Bool (has_slash (bytes_to_list name)) True)
+      (slash : Equal
+        Bool
+        (contains UInt8 DecEq_instance_UInt8 path_slash_byte (bytes_to_list name))
+        True)
     : Equal (List Bytes) (command_paths name environment) (Cons Bytes name (Nil Bytes)) =
   only_the_path name (bytes_to_list name) (folders environment) slash
 
 theorem only_the_path
       (name : Bytes) (octets : List UInt8) (searched : List Bytes)
-    : Equal Bool (has_slash octets) True
+    : Equal Bool (contains UInt8 DecEq_instance_UInt8 path_slash_byte octets) True
       → Equal (List Bytes) (paths_of name octets searched) (Cons Bytes name (Nil Bytes)) =
   match octets {
     Nil ↦ λslash. absurd slash;
@@ -501,7 +492,7 @@ theorem only_the_path
         cong
           Bool
           (List Bytes)
-          (has_slash (Cons UInt8 first rest))
+          (contains UInt8 DecEq_instance_UInt8 path_slash_byte (Cons UInt8 first rest))
           True
           (λis_path. path_or_search name is_path searched)
           slash
