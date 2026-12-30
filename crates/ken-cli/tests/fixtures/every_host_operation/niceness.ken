@@ -1,0 +1,53 @@
+program capabilities FS AFull, Process, RootExecution Allow
+
+-- Adds nothing to the niceness of the program, which every user may do, and reads
+-- it before and after.
+import Capability.Process.Child (change_niceness)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Host (niceness)
+
+fn same (before : Int) (after : Result IOError Int) : ExitCode =
+  match after {
+    Err _ ↦ ExitCode.Failure (3 : UInt8);
+    Ok number ↦
+      match eq_int before number {
+        True ↦ ExitCode.Success;
+        False ↦ ExitCode.Failure (4 : UInt8)
+      }
+  }
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [Process, System] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result IOError Int)
+        ExitCode
+        (niceness AFull)
+        (λread.
+          match read {
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8));
+            Ok before ↦
+              host_bind
+                AFull
+                (Result ResourceError Unit)
+                ExitCode
+                (change_niceness AFull cap (0 : Int))
+                (λchanged.
+                  match changed {
+                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (2 : UInt8));
+                    Ok _ ↦
+                      host_bind
+                        AFull
+                        (Result IOError Int)
+                        ExitCode
+                        (niceness AFull)
+                        (λafter. host_pure AFull ExitCode (same before after))
+                  })
+          })
+  }

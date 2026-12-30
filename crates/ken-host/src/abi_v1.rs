@@ -484,6 +484,13 @@ struct ProcessWaitRequestV1 { child: u64 }
 struct ProcessSignalRequestV1 { child: u64, signal: u64 }
 
 #[repr(C)]
+struct ProcessChangeNicenessRequestV1 {
+    capability: u64,
+    lowers: u64,
+    amount: u64,
+}
+
+#[repr(C)]
 struct SocketAddressRecordV1 {
     family: u64,
     bytes: SliceV1,
@@ -750,6 +757,7 @@ const REPLY_PROCESS_IDENTITY: u64 = 19;
 const REPLY_USER_ACCOUNT: u64 = 20;
 const REPLY_GROUP_ACCOUNT: u64 = 21;
 const REPLY_USER_GROUPS: u64 = 22;
+const REPLY_NICENESS: u64 = 23;
 
 struct ProcessContext {
     _posture: ProcessPostureV1,
@@ -1114,6 +1122,17 @@ impl HostEffectBackendV1 for ProcessHost {
         name: &std::ffi::CStr,
     ) -> Result<Option<Vec<u32>>, IoErrorIdentityV1> {
         crate::user_groups_v1(name)
+    }
+
+    fn niceness(&mut self) -> Result<crate::NicenessV1, IoErrorIdentityV1> {
+        crate::niceness_v1()
+    }
+
+    fn change_niceness(
+        &mut self,
+        change: crate::NicenessChangeV1,
+    ) -> Result<(), IoErrorIdentityV1> {
+        crate::change_niceness_v1(change)
     }
 
     fn console_write(
@@ -2435,6 +2454,11 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
             let groups = groups.map(|groups| (groups, Vec::new()));
             set_encoded_reply(reply, REPLY_USER_GROUPS, account_reply(groups), context);
         }
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::Niceness(niceness)) => {
+            // In two's complement, as native code reads it.
+            reply.tag = REPLY_NICENESS;
+            reply.detail = niceness.get() as u64;
+        }
         CanonicalOutcomeV1::Success(CanonicalReplyV1::WouldBlock) => {
             reply.tag = REPLY_WOULD_BLOCK;
         }
@@ -3417,6 +3441,25 @@ unsafe fn decode_native_request_v1(
                 },
             )
         }
+        HostOpV1::ProcessChangeNiceness
+            if request_size == std::mem::size_of::<ProcessChangeNicenessRequestV1>() =>
+        {
+            if !request.cast::<ProcessChangeNicenessRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<ProcessChangeNicenessRequestV1>() };
+            let lowers = match wire.lowers {
+                0 => false,
+                1 => true,
+                _ => return Err(-1),
+            };
+            let change = crate::NicenessChangeV1::of(lowers, wire.amount).ok_or(-1)?;
+            (
+                Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
+                crate::ResourceInputsV1::None,
+                CanonicalRequestV1::ProcessChangeNiceness { change },
+            )
+        }
         HostOpV1::ResourceStreamRead
             if request_size == std::mem::size_of::<ResourceStreamReadRequestV1>() =>
         {
@@ -3506,6 +3549,7 @@ unsafe fn decode_native_request_v1(
             )
         }
         HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity
+        | HostOpV1::SystemNiceness
             if request_size == std::mem::size_of::<UnitRequestV1>() =>
         {
             if !request.cast::<UnitRequestV1>().is_aligned() {
@@ -3514,6 +3558,7 @@ unsafe fn decode_native_request_v1(
             let request = match op {
                 HostOpV1::SystemNames => CanonicalRequestV1::SystemNames,
                 HostOpV1::SystemProcessors => CanonicalRequestV1::SystemProcessors,
+                HostOpV1::SystemNiceness => CanonicalRequestV1::SystemNiceness,
                 _ => CanonicalRequestV1::SystemIdentity,
             };
             (None, crate::ResourceInputsV1::None, request)
@@ -4530,6 +4575,7 @@ mod tests {
         assert_eq!(effect_binding("tag", "reply.user_account"), REPLY_USER_ACCOUNT);
         assert_eq!(effect_binding("tag", "reply.group_account"), REPLY_GROUP_ACCOUNT);
         assert_eq!(effect_binding("tag", "reply.user_groups"), REPLY_USER_GROUPS);
+        assert_eq!(effect_binding("tag", "reply.niceness"), REPLY_NICENESS);
         assert_eq!(
             effect_binding("tag", "metadata_present.mode"),
             METADATA_PRESENT_MODE

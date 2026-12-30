@@ -379,10 +379,10 @@ pub fn empty_prelude_env() -> PreludeEnv {
         private_mapping_read_view_id: z,
         private_mapping_write_view_id: z,
         private_mapping_acquire_file_id: z,
-        px10_op_ids: [z; 9],
+        px10_op_ids: [z; 10],
         px11_op_ids: [z; 14],
         resolve_op_id: z,
-        system_op_ids: [z; 6],
+        system_op_ids: [z; 7],
         px12_op_ids: [z; 5],
         px12_counter_op_ids: [z; 3],
         px12_timer_op_ids: [z; 4],
@@ -579,14 +579,14 @@ pub struct PreludeEnv {
     pub private_mapping_read_view_id: GlobalId,
     pub private_mapping_write_view_id: GlobalId,
     pub private_mapping_acquire_file_id: GlobalId,
-    pub px10_op_ids: [GlobalId; 9],
+    pub px10_op_ids: [GlobalId; 10],
     pub px11_op_ids: [GlobalId; 14],
     /// `PrivateResolveName` (spec 38 §1.13.3). Kept apart from
     /// `px11_op_ids`, which stays the fourteen Net constructors in code order.
     pub resolve_op_id: GlobalId,
     /// Spec 38 §1.17, in code order: names, processors, identity, a user, a group,
     /// the groups of a user.
-    pub system_op_ids: [GlobalId; 6],
+    pub system_op_ids: [GlobalId; 7],
     pub px12_op_ids: [GlobalId; 5],
     pub px12_counter_op_ids: [GlobalId; 3],
     pub px12_timer_op_ids: [GlobalId; 4],
@@ -1001,10 +1001,10 @@ struct PreludeOperationIds {
     private_mapping_read_view_id: GlobalId,
     private_mapping_write_view_id: GlobalId,
     private_mapping_acquire_file_id: GlobalId,
-    px10_op_ids: [GlobalId; 9],
+    px10_op_ids: [GlobalId; 10],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
-    system_op_ids: [GlobalId; 6],
+    system_op_ids: [GlobalId; 7],
     px12_op_ids: [GlobalId; 5],
     px12_counter_op_ids: [GlobalId; 3],
     px12_timer_op_ids: [GlobalId; 4],
@@ -1031,10 +1031,10 @@ struct PreludeResourceIds {
     private_mapping_read_view_id: GlobalId,
     private_mapping_write_view_id: GlobalId,
     private_mapping_acquire_file_id: GlobalId,
-    px10_op_ids: [GlobalId; 9],
+    px10_op_ids: [GlobalId; 10],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
-    system_op_ids: [GlobalId; 6],
+    system_op_ids: [GlobalId; 7],
     px12_kind_ids: [GlobalId; 4],
     px12_signal_ids: [GlobalId; 5],
     px12_signal_type_id: GlobalId,
@@ -2798,8 +2798,13 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                     bytes_t.clone(),
                     optional_int_t.clone(),
                     optional_int_t,
-                    bool_t,
+                    bool_t.clone(),
                 ]),
+                // Spec 38 §1.17: the niceness has no operand.
+                named(vec![]),
+                // Spec 38 §1.11.5: the capability, whether the niceness goes down, and
+                // by how much it changes.
+                named(vec![cap_a(), bool_t, int_t.clone()]),
             ]
         },
     })
@@ -2895,6 +2900,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateSystemGroup",
         "PrivateSystemUserGroups",
         "ChangeOwner",
+        "PrivateSystemNiceness",
+        "PrivateProcessChangeNiceness",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2923,7 +2930,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateProcessPlanOpen", "PrivateProcessPlanPush", "PrivateProcessSpawn",
         "PrivateProcessTakePipeWrite", "PrivateProcessTakePipeRead",
         "PrivateProcessWait", "PrivateResourceStreamRead", "PrivateResourceStreamWrite",
-        "PrivateProcessSignal",
+        "PrivateProcessSignal", "PrivateProcessChangeNiceness",
     ].map(|name| elab.globals[name]);
     let px11_op_ids = [
         "PrivateNetListen", "PrivateNetAccept", "PrivateNetConnect", "PrivateNetReceive",
@@ -2940,6 +2947,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateSystemUser",
         "PrivateSystemGroup",
         "PrivateSystemUserGroups",
+        "PrivateSystemNiceness",
     ]
     .map(|name| elab.globals[name]);
     let px12_nonblocking_op_ids = [
@@ -3152,7 +3160,9 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateSystemUser by_name number name |-> Result IOError (Option UserAccount); \
            PrivateSystemGroup by_name number name |-> Result IOError (Option GroupAccount); \
            PrivateSystemUserGroups name |-> Result IOError (Option (List Int)); \
-           ChangeOwner cap path owner group entry |-> Result FileError Unit \
+           ChangeOwner cap path owner group entry |-> Result FileError Unit; \
+           PrivateSystemNiceness |-> Result IOError Int; \
+           PrivateProcessChangeNiceness cap lowers amount |-> Result ResourceError Unit \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3762,6 +3772,7 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateResourceStreamRead",
         "PrivateResourceStreamWrite",
         "PrivateProcessSignal",
+        "PrivateProcessChangeNiceness",
         "PrivateNetListen",
         "PrivateNetAccept",
         "PrivateNetConnect",
@@ -3805,6 +3816,7 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateSystemUser",
         "PrivateSystemGroup",
         "PrivateSystemUserGroups",
+        "PrivateSystemNiceness",
         "PrivateFsOpenStandardStream",
         "private_with_standard_stream_after_open",
         "private_thaw_refused",
@@ -3819,6 +3831,8 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "private_process_read_result",
         "process_stdio_scalar",
         "process_signal_scalar",
+        "private_niceness_lowers",
+        "private_niceness_amount",
         "private_process_then",
         "private_process_push_arguments",
         "private_process_push_environment",

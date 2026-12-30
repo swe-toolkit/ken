@@ -524,13 +524,14 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 87] = [
+    [ken_host::HostOpV1; 89] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
     ken_host::HostOpV1::ProcessTakePipe,
     ken_host::HostOpV1::ProcessWait,
     ken_host::HostOpV1::ProcessSignal,
+    ken_host::HostOpV1::ProcessChangeNiceness,
     ken_host::HostOpV1::ResourceStreamRead,
     ken_host::HostOpV1::ResourceStreamWrite,
     ken_host::HostOpV1::NetListen,
@@ -612,6 +613,7 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::SystemUser,
     ken_host::HostOpV1::SystemGroup,
     ken_host::HostOpV1::SystemUserGroups,
+    ken_host::HostOpV1::SystemNiceness,
 ];
 
 /// The seat contract of one admitted operation at one semantic ordinal.
@@ -656,6 +658,7 @@ fn host_effect_seat_contract(
                 | Op::FsChangeMode
                 | Op::FsOpen
                 | Op::ProcessPlanOpen
+                | Op::ProcessChangeNiceness
                 | Op::NetListen
                 | Op::NetConnect
                 | Op::NetListenReusable
@@ -711,7 +714,8 @@ fn host_effect_seat_contract(
         | Op::SignalClaimOpen | Op::SignalClaimTake | Op::BufferThaw
                 | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking
                 | Op::SystemNames | Op::SystemProcessors | Op::SystemIdentity
-                | Op::SystemUser | Op::SystemGroup | Op::SystemUserGroups => None,
+                | Op::SystemUser | Op::SystemGroup | Op::SystemUserGroups
+                | Op::SystemNiceness => None,
             };
         }
         EffectSeatSlot::Argument(ordinal) => ordinal,
@@ -864,6 +868,10 @@ fn host_effect_seat_contract(
         // to SPECIALIZED_ONLY makes F argv/null/live and R-NODES refuse
         // precisely this BytesPointerLength seat in CarriedWord.
         (Op::ProcessPlanOpen, 0) => Some(carried_bytes),
+        // Spec 38 §1.11.5: whether the change lowers the niceness, and its size. Both are
+        // computed from an `Int` of the program.
+        (Op::ProcessChangeNiceness, 0) => Some(carried_bool),
+        (Op::ProcessChangeNiceness, 1) => Some(carried_exact_int),
         (Op::ProcessPlanPush, 0)
         | (Op::ProcessSpawn, 0)
         | (Op::ProcessTakePipe, 0)
@@ -1005,6 +1013,7 @@ fn host_effect_seat_contract(
             | Op::ProcessTakePipe
             | Op::ProcessWait
             | Op::ProcessSignal
+            | Op::ProcessChangeNiceness
             | Op::NetListen
             | Op::NetAccept
             | Op::NetConnect
@@ -1027,7 +1036,8 @@ fn host_effect_seat_contract(
         | Op::SignalClaimOpen | Op::SignalClaimTake | Op::BufferThaw
                 | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking
             | Op::SystemNames | Op::SystemProcessors | Op::SystemIdentity
-            | Op::SystemUser | Op::SystemGroup | Op::SystemUserGroups,
+            | Op::SystemUser | Op::SystemGroup | Op::SystemUserGroups
+            | Op::SystemNiceness,
             _,
         ) => None,
     }

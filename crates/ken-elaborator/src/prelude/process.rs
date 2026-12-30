@@ -233,6 +233,34 @@ pub(super) fn register_prelude_process(elab: &mut ElabEnv) -> Result<(), ElabErr
               (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
               (Result ResourceError Unit) response)
     "#)?;
+    // A change of 39 goes from any niceness to either end of its range, so a larger
+    // one is cut here, where every `Int` has its sign. The host reads one that is
+    // longer than two limbs as 0, without the sign.
+    checked(elab, "private_niceness_lowers", r#"
+        fn private_niceness_lowers (change : Int) : Bool =
+          match leq_int (0 : Int) change { True |-> False; False |-> True }
+    "#)?;
+    checked(elab, "private_niceness_amount", r#"
+        fn private_niceness_amount (change : Int) : Int =
+          let size : Int = match leq_int (0 : Int) change {
+              True |-> change;
+              False |-> sub_int (0 : Int) change
+            } in
+            match leq_int size (39 : Int) { True |-> size; False |-> (39 : Int) }
+    "#)?;
+    checked(elab, "change_niceness", r#"
+        proc change_niceness (a : Auth) (cap : Cap a) (change : Int)
+          : HostIO a (Result ResourceError Unit) visits [Process] =
+          Vis (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (Result ResourceError Unit)
+            (InL (FSOp a) AmbientOp
+              (PrivateProcessChangeNiceness a cap (private_niceness_lowers change)
+                (private_niceness_amount change)))
+            (\response. Ret (Coproduct (FSOp a) AmbientOp)
+              (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+              (Result ResourceError Unit) response)
+    "#)?;
     checked(elab, "private_process_read_result", r#"
         fn private_process_read_result (a : Auth) (response : Result ResourceError ReadProgress)
           : HostIO a (Result ResourceError ReadProgress) =

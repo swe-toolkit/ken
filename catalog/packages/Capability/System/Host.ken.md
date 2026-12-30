@@ -1,7 +1,8 @@
 # Capability.System.Host
 
 Ask the system what it is, how many processors this process may use, as which
-user it runs, and which name belongs to the number of a user or a group.
+user it runs, how much it gives way to other programs, and which name belongs
+to the number of a user or a group.
 
 ## Contents
 
@@ -32,10 +33,11 @@ export system_names,
   user_by_name,
   group_by_number,
   group_by_name,
-  user_groups
+  user_groups,
+  niceness
 ```
 
-The eight checked prelude identities have these shapes:
+The nine checked prelude identities have these shapes:
 
 ```text
 proc system_names (a : Auth)
@@ -54,6 +56,8 @@ proc group_by_name (a : Auth) (name : Bytes)
   : HostIO a (Result IOError (Option GroupAccount)) visits [System]
 proc user_groups (a : Auth) (name : Bytes)
   : HostIO a (Result IOError (Option (List Int))) visits [System]
+proc niceness (a : Auth)
+  : HostIO a (Result IOError Int) visits [System]
 ```
 
 There is one reader for each part, in the order of the record.
@@ -201,6 +205,36 @@ effective group, and it can hold a number twice.
 A system can refuse such a call. The answer is then `Err` with the error of
 the system, never a made-up name or number. `Err Unsupported` stands for a
 number of installed processors that the system does not know.
+
+### How much the program gives way
+
+`niceness` gives a number from -20 to 19. Among programs that all want to
+compute, one with a higher number gets less of the processors: it is nicer to
+the others. Most programs run at 0. A child begins with the number of the
+program that starts it.
+
+```ken example
+import Capability.Process.Exit (host_bind, host_pure)
+
+proc gives_way : HostIO ANone Bool visits [System] =
+  host_bind
+    ANone
+    (Result IOError Int)
+    Bool
+    (niceness ANone)
+    (λanswer.
+      match answer {
+        Err _ ↦ host_pure ANone Bool False;
+        Ok number ↦ host_pure ANone Bool (leq_int (1 : Int) number)
+      })
+```
+
+Reading the number needs no right, and changing it does: that is
+`change_niceness` in [Capability.Process.Child](../Process/Child.ken.md).
+
+Linux keeps a number for each thread. The answer is that of the thread which
+runs the program and starts its children. Under `ken run` that is not the first
+thread of the process, so `ps` can show another number.
 
 ### Names of users and groups
 
@@ -452,10 +486,12 @@ not through a path.
   [getgrnam(3)](https://man7.org/linux/man-pages/man3/getgrnam.3.html) and
   [getgrouplist(3)](https://man7.org/linux/man-pages/man3/getgrouplist.3.html),
   the same project: the look-ups of users and groups.
+- [getpriority(2)](https://man7.org/linux/man-pages/man2/getpriority.2.html),
+  the same project: the niceness.
 
 ## Trust & derivation
 
-The eight exports keep their checked prelude identities. Each reader is one
+The nine exports keep their checked prelude identities. Each reader is one
 match on a prelude constructor, and each law is `Refl`. The package adds no
 postulate and no primitive, so its `trusted_base()` delta is empty. That an
 answer is what the system reported is a property of the host and outside these

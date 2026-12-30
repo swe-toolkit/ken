@@ -42,6 +42,7 @@ tag|reply.process_identity|19
 tag|reply.user_account|20
 tag|reply.group_account|21
 tag|reply.user_groups|22
+tag|reply.niceness|23
 tag|signal.Hangup|0
 tag|signal.Interrupt|1
 tag|signal.User1|2
@@ -163,6 +164,7 @@ operation|ProcessSpawn|0603|native|ProcessSpawnRequestV1|1|HostReplyV1|1
 operation|ProcessTakePipe|0604|native|ProcessTakePipeRequestV1|2|HostReplyV1|1
 operation|ProcessWait|0605|native|ProcessWaitRequestV1|1|HostReplyV1|1
 operation|ProcessSignal|0606|native|ProcessSignalRequestV1|2|HostReplyV1|1
+operation|ProcessChangeNiceness|0607|native|ProcessChangeNicenessRequestV1|3|HostReplyV1|1
 operation|NetListen|0701|native|NetListenRequestV1|2|HostReplyV1|1
 operation|NetAccept|0702|native|NetAcceptRequestV1|1|HostReplyV1|1
 operation|NetConnect|0703|native|NetConnectRequestV1|2|HostReplyV1|1
@@ -204,3 +206,4 @@ operation|SystemIdentity|0A03|native|UnitRequestV1|0|HostReplyV1|1
 operation|SystemUser|0A04|native|AccountRequestV1|3|HostReplyV1|1
 operation|SystemGroup|0A05|native|AccountRequestV1|3|HostReplyV1|1
 operation|SystemUserGroups|0A06|native|AccountNameRequestV1|1|HostReplyV1|1
+operation|SystemNiceness|0A07|native|UnitRequestV1|0|HostReplyV1|1

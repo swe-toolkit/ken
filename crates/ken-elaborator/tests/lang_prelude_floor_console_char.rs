@@ -12,7 +12,7 @@ use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{GlobalId, Term};
 
 const MODES: [&str; 3] = ["strict-roots", "legacy-roots", "legacy-file"];
-const PACKAGED: [(&str, &str); 121] = [
+const PACKAGED: [(&str, &str); 122] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -140,6 +140,7 @@ const PACKAGED: [(&str, &str); 121] = [
     ("Capability.Process.Child", "SignalUser2"),
     ("Capability.Process.Child", "SignalTerminate"),
     ("Capability.Process.Child", "signal_child"),
+    ("Capability.Process.Child", "change_niceness"),
 ];
 
 fn load(env: &mut ElabEnv, source: &str, mode: &str) -> Result<(), ElabError> {
@@ -363,6 +364,7 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
         "group_by_number",
         "group_by_name",
         "user_groups",
+        "niceness",
     ] {
         expected_added.insert(("Capability.System.Host".to_string(), name.to_string()));
     }

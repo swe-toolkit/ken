@@ -436,7 +436,7 @@ fn every_question_reads_the_system_again() {
     assert_eq!(stated, expected, "{}", stated.escape_ascii());
 }
 
-/// Durable invariant (spec 38 §1.17). MEASURED: for each of the eight operations, a
+/// Durable invariant (spec 38 §1.17). MEASURED: for each of the nine operations, a
 /// function that asks, with the label, without it, and without the import. CLAIMED: a
 /// function cannot ask the system without showing `System` in its row, and the
 /// operation comes only by its import, as the one that the compiler has. THE GAP: none
@@ -454,6 +454,7 @@ fn a_function_that_asks_shows_the_label() {
         ("group_by_number", ZERO, "(Option GroupAccount)"),
         ("group_by_name", NAME, "(Option GroupAccount)"),
         ("user_groups", NAME, "(Option (List Int))"),
+        ("niceness", "", "Int"),
     ];
     let function = |(operation, operand, answer): (&str, &str, &str), row: &str| {
         format!(

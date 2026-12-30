@@ -64,6 +64,7 @@ struct ProcessSpawnRequestV1 { uint64_t plan; };
 struct ProcessTakePipeRequestV1 { uint64_t child; uint64_t fd; };
 struct ProcessWaitRequestV1 { uint64_t child; };
 struct ProcessSignalRequestV1 { uint64_t child; uint64_t signal; };
+struct ProcessChangeNicenessRequestV1 { uint64_t capability; uint64_t lowers; uint64_t amount; };
 struct SocketAddressRecordV1 { uint64_t family; struct SliceV1 bytes; uint64_t port; };
 struct NetListenRequestV1 { uint64_t capability; struct SocketAddressRecordV1 address; };
 struct NetAcceptRequestV1 { uint64_t listener; };
@@ -150,6 +151,7 @@ int main(void) {
     printf("REPLY_USER_ACCOUNT=%d\n", 20);
     printf("REPLY_GROUP_ACCOUNT=%d\n", 21);
     printf("REPLY_USER_GROUPS=%d\n", 22);
+    printf("REPLY_NICENESS=%d\n", 23);
     printf("SIGNAL_HANGUP=%d\n", 0);
     printf("SIGNAL_INTERRUPT=%d\n", 1);
     printf("SIGNAL_USER1=%d\n", 2);
@@ -199,6 +201,7 @@ int main(void) {
     FACT_SIZE(ProcessTakePipeRequestV1); FACT_ALIGN(ProcessTakePipeRequestV1); FACT_OFFSET(ProcessTakePipeRequestV1, child); FACT_OFFSET(ProcessTakePipeRequestV1, fd);
     FACT_SIZE(ProcessWaitRequestV1); FACT_ALIGN(ProcessWaitRequestV1); FACT_OFFSET(ProcessWaitRequestV1, child);
     FACT_SIZE(ProcessSignalRequestV1); FACT_ALIGN(ProcessSignalRequestV1); FACT_OFFSET(ProcessSignalRequestV1, child); FACT_OFFSET(ProcessSignalRequestV1, signal);
+    FACT_SIZE(ProcessChangeNicenessRequestV1); FACT_ALIGN(ProcessChangeNicenessRequestV1); FACT_OFFSET(ProcessChangeNicenessRequestV1, capability); FACT_OFFSET(ProcessChangeNicenessRequestV1, lowers); FACT_OFFSET(ProcessChangeNicenessRequestV1, amount);
     FACT_SIZE(SocketAddressRecordV1); FACT_ALIGN(SocketAddressRecordV1); FACT_OFFSET(SocketAddressRecordV1, family); FACT_OFFSET(SocketAddressRecordV1, bytes); FACT_OFFSET(SocketAddressRecordV1, port);
     FACT_SIZE(NetListenRequestV1); FACT_ALIGN(NetListenRequestV1); FACT_OFFSET(NetListenRequestV1, capability); FACT_OFFSET(NetListenRequestV1, address);
     FACT_SIZE(NetAcceptRequestV1); FACT_ALIGN(NetAcceptRequestV1); FACT_OFFSET(NetAcceptRequestV1, listener);

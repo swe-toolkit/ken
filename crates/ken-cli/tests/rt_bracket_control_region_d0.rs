@@ -211,7 +211,8 @@ fn normalize_outcome(
                 | CanonicalReplyV1::ProcessIdentity(_)
                 | CanonicalReplyV1::UserAccount(_)
                 | CanonicalReplyV1::GroupAccount(_)
-                | CanonicalReplyV1::UserGroups(_) => {
+                | CanonicalReplyV1::UserGroups(_)
+                | CanonicalReplyV1::Niceness(_) => {
                     NormalizedReply::Other(reply.clone())
                 }
             })

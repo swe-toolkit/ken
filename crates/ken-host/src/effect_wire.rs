@@ -370,6 +370,11 @@ fn put_request(
         CanonicalRequestV1::ProcessTakePipe { fd } => { put_u8(out, 40); put_u64(out, *fd); }
         CanonicalRequestV1::ProcessWait => put_u8(out, 41),
         CanonicalRequestV1::ProcessSignal { signal } => { put_u8(out, 42); put_u64(out, *signal); },
+        CanonicalRequestV1::ProcessChangeNiceness { change } => {
+            put_u8(out, 92);
+            put_u8(out, u8::from(change.lowers()));
+            put_u64(out, change.amount());
+        }
         CanonicalRequestV1::NetListen { address } => { put_u8(out, 43); put_socket_address(out, address)?; }
         CanonicalRequestV1::NetAccept => put_u8(out, 44),
         CanonicalRequestV1::NetConnect { address } => { put_u8(out, 45); put_socket_address(out, address)?; }
@@ -406,6 +411,7 @@ fn put_request(
             put_u8(out, 90);
             put_bytes(out, name)?;
         }
+        CanonicalRequestV1::SystemNiceness => put_u8(out, 93),
         CanonicalRequestV1::FsOpenStandardStream { stream } => {
             put_u8(out, 84);
             put_u8(out, stream_tag(*stream));
@@ -659,6 +665,10 @@ fn put_reply(out: &mut Vec<u8>, reply: &CanonicalReplyV1) -> Result<(), EffectTr
             if let Some(groups) = groups {
                 put_group_numbers(out, groups)?;
             }
+        }
+        CanonicalReplyV1::Niceness(niceness) => {
+            put_u8(out, 30);
+            put_u64(out, niceness.get() as u64);
         }
         CanonicalReplyV1::WouldBlock => put_u8(out, 21),
         CanonicalReplyV1::Readiness(outcome) => {
@@ -1342,6 +1352,11 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         88 => CanonicalRequestV1::SystemUser { account: get_account_key(cursor)? },
         89 => CanonicalRequestV1::SystemGroup { account: get_account_key(cursor)? },
         90 => CanonicalRequestV1::SystemUserGroups { name: cursor.bytes()? },
+        92 => CanonicalRequestV1::ProcessChangeNiceness {
+            change: crate::NicenessChangeV1::of(get_bool(cursor)?, cursor.u64()?)
+                .ok_or(EffectTraceWireError)?,
+        },
+        93 => CanonicalRequestV1::SystemNiceness,
         84 => CanonicalRequestV1::FsOpenStandardStream {
             stream: get_stream(cursor)?,
         },
@@ -1710,6 +1725,9 @@ fn get_reply(cursor: &mut Cursor<'_>) -> Result<CanonicalReplyV1, EffectTraceWir
             })
         })?),
         29 => CanonicalReplyV1::UserGroups(get_option(cursor, get_group_numbers)?),
+        30 => CanonicalReplyV1::Niceness(
+            crate::NicenessV1::new(cursor.u64()? as i64).ok_or(EffectTraceWireError)?,
+        ),
         20 => CanonicalReplyV1::Readiness(match cursor.u8()? {
             0 => crate::ReadinessOutcomeV1::Expired,
             1 => {
@@ -3526,6 +3544,52 @@ mod tests {
         wide[1 + 4] = 1;
         for bytes in [long, wide] {
             assert_eq!(get_reply(&mut Cursor { bytes: &bytes, position: 0 }), Err(EffectTraceWireError));
+        }
+    }
+
+    /// Promise class: normative compatibility vector (spec 38 §1.11.5 and §1.17).
+    ///
+    /// MEASURED: a change of either sign, of nothing and of the largest size, both ends of
+    /// the niceness, and the malformed neighbours of each. CLAIMED: an observed change keeps
+    /// its sign and its size, and no trace holds a change or a niceness that cannot be. THE
+    /// GAP: the system is not asked here.
+    #[test]
+    fn a_niceness_and_its_change_round_trip_fail_closed() {
+        use crate::{NicenessChangeV1, NicenessV1};
+        let whole = |bytes: &[u8]| {
+            let mut cursor = Cursor { bytes, position: 0 };
+            let request = get_request(&mut cursor)?;
+            assert_eq!(cursor.remaining(), 0);
+            Ok::<_, EffectTraceWireError>(request)
+        };
+        let words = |head: &[u8], word: i64| [head, &word.to_le_bytes()].concat();
+        for (lowers, amount) in [(false, 0), (false, 39), (true, 1), (true, 39)] {
+            let change = NicenessChangeV1::of(lowers, amount).unwrap();
+            let request = CanonicalRequestV1::ProcessChangeNiceness { change };
+            let mut bytes = Vec::new();
+            put_request(&mut bytes, &request).unwrap();
+            assert_eq!(bytes, words(&[92, u8::from(lowers)], amount as i64));
+            assert_eq!(whole(&bytes), Ok(request));
+            assert_eq!(whole(&bytes[..bytes.len() - 1]), Err(EffectTraceWireError));
+        }
+        for malformed in [words(&[92, 0], 40), words(&[92, 1], 0), words(&[92, 2], 1)] {
+            assert_eq!(whole(&malformed), Err(EffectTraceWireError), "{malformed:?}");
+        }
+        let mut bytes = Vec::new();
+        put_request(&mut bytes, &CanonicalRequestV1::SystemNiceness).unwrap();
+        assert_eq!(bytes, [93]);
+        assert_eq!(whole(&bytes), Ok(CanonicalRequestV1::SystemNiceness));
+
+        let answer = |bytes: &[u8]| get_reply(&mut Cursor { bytes, position: 0 });
+        for niceness in [-20, -1, 0, 19] {
+            let reply = CanonicalReplyV1::Niceness(NicenessV1::new(niceness).unwrap());
+            let mut bytes = Vec::new();
+            put_reply(&mut bytes, &reply).unwrap();
+            assert_eq!(bytes, words(&[30], niceness));
+            assert_eq!(answer(&bytes), Ok(reply));
+        }
+        for beyond in [-21, 20, 255] {
+            assert_eq!(answer(&words(&[30], beyond)), Err(EffectTraceWireError), "{beyond}");
         }
     }
 

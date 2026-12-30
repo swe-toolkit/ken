@@ -39,6 +39,7 @@ fn px11_native_net_layout_matches_c_and_stream_offsets_pairwise() {
     record!(ResolveNameRequestV1; capability, name, port);
     record!(AccountRequestV1; by_name, number, name);
     record!(AccountNameRequestV1; name);
+    record!(ProcessChangeNicenessRequestV1; capability, lowers, amount);
     record!(ReadinessRegisterRequestV1; set, member, member_kind, interest, mode, tag);
     record!(ReadinessDeregisterRequestV1; set, tag);
     record!(ReadinessWaitRequestV1; set, deadline, deadline_in_domain);
@@ -981,6 +982,7 @@ fn counter_native_request_and_reply_known_answers() {
         assert_eq!(layout.reply_user_account_tag, fact("REPLY_USER_ACCOUNT"));
         assert_eq!(layout.reply_group_account_tag, fact("REPLY_GROUP_ACCOUNT"));
         assert_eq!(layout.reply_user_groups_tag, fact("REPLY_USER_GROUPS"));
+        assert_eq!(layout.reply_niceness_tag, fact("REPLY_NICENESS"));
     }
     assert_eq!(
         unsafe { decode(Op::EventCounterOpen, &UnitRequestV1 { reserved: 0 }) },
@@ -1302,4 +1304,134 @@ fn readiness_native_records_dispatch_and_reply_known_answers() {
     assert_eq!((tag, detail), (REPLY_RESOURCE_ERROR, 0));
     // Malformed domain flag is refused by the decoder.
     assert_eq!(unsafe { decode(HostOpV1::ReadinessWait, &ReadinessWaitRequestV1 { set, deadline: 0, deadline_in_domain: 2 }) }.err(), Some(-1));
+}
+
+/// Promise class: normative compatibility vector (spec 38 §1.11.5 and §1.17).
+///
+/// MEASURED: the request words of a change of the niceness, well-formed and not, the request
+/// for the niceness, and the reply word of a negative one. CLAIMED: native code can ask for no
+/// change that Ken does not send, and the answer keeps its sign. THE GAP: that native code
+/// reads the sign is seen in `cat_host_niceness`.
+#[test]
+fn native_niceness_requests_and_answer_known_answers() {
+    use crate::{NicenessChangeV1, NicenessV1};
+    let request = |lowers, amount| ProcessChangeNicenessRequestV1 { capability: 7, lowers, amount };
+    for (lowers, amount) in [(0, 0), (0, 39), (1, 1), (1, 39)] {
+        let change = NicenessChangeV1::of(lowers == 1, amount).unwrap();
+        assert_eq!(
+            unsafe { decode(HostOpV1::ProcessChangeNiceness, &request(lowers, amount)) },
+            Ok((
+                Some(CapabilityTokenV1::from_erased_identity(7)),
+                ResourceInputsV1::None,
+                CanonicalRequestV1::ProcessChangeNiceness { change },
+            ))
+        );
+    }
+    for (lowers, amount) in [(1, 0), (0, 40), (1, u64::MAX), (2, 1)] {
+        let malformed = request(lowers, amount);
+        let decoded = unsafe { decode(HostOpV1::ProcessChangeNiceness, &malformed) };
+        assert_eq!(decoded.err(), Some(-1), "{lowers} {amount}");
+    }
+    assert_eq!(
+        unsafe { decode(HostOpV1::SystemNiceness, &UnitRequestV1 { reserved: 0 }) },
+        Ok((None, ResourceInputsV1::None, CanonicalRequestV1::SystemNiceness)),
+    );
+
+    let mut context = initialize_process_context(
+        RootPath::new(std::env::current_dir().unwrap()).unwrap(),
+        FsRootSpec::default(),
+        SymlinkPolicy::NoFollow,
+        AUTH_FULL,
+        47,
+        false,
+        crate::NetScopeV1::default(),
+        None,
+        &[],
+        establish_process_posture_v1(Ok(EffectiveUidSnapshotV1::scripted(1000)), true),
+        Some(EffectiveUidSnapshotV1::scripted(1000)),
+    )
+    .unwrap();
+    for (niceness, word) in [(-20, u64::MAX - 19), (-1, u64::MAX), (0, 0), (19, 19)] {
+        let mut reply = HostReplyV1 {
+            tag: 0,
+            detail: 0,
+            bytes: SliceV1 { data: std::ptr::null(), len: 0 },
+            resource_error: ResourceErrorReplyV1::default(),
+            effective_request: 0,
+            metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
+        };
+        let answer = CanonicalReplyV1::Niceness(NicenessV1::new(niceness).unwrap());
+        set_reply(&mut reply, CanonicalOutcomeV1::Success(answer), &mut context);
+        assert_eq!((reply.tag, reply.detail), (23, word), "{niceness}");
+    }
+}
+
+/// Promise class: durable authority invariant (spec 38 §1.11.5).
+///
+/// MEASURED: the reply of the entry that native code calls to a change of the niceness by 1, and
+/// the niceness of this thread around it: for a program that declares no Process grant, for one
+/// that does, and for that one after its grant was revoked. CLAIMED: a refused change is a plain
+/// host error and changes nothing. THE GAP: checked source can neither lack the right nor revoke
+/// a grant; that native code gives a host error to the program is seen in `cat_host_niceness`.
+#[test]
+fn a_native_change_of_the_niceness_without_the_right_changes_nothing() {
+    let start = |process_declared| {
+        initialize_process_context(
+            RootPath::new(std::env::current_dir().unwrap()).unwrap(),
+            FsRootSpec::default(),
+            SymlinkPolicy::NoFollow,
+            AUTH_FULL,
+            47,
+            process_declared,
+            crate::NetScopeV1::default(),
+            None,
+            &[],
+            establish_process_posture_v1(Ok(EffectiveUidSnapshotV1::scripted(1000)), true),
+            Some(EffectiveUidSnapshotV1::scripted(1000)),
+        )
+        .unwrap()
+    };
+    let change = |context: &mut ProcessContext| {
+        let request = ProcessChangeNicenessRequestV1 {
+            capability: context.capability.erased_identity(),
+            lowers: 0,
+            amount: 1,
+        };
+        let mut reply = HostReplyV1 {
+            tag: 0,
+            detail: 0,
+            bytes: SliceV1 { data: std::ptr::null(), len: 0 },
+            resource_error: ResourceErrorReplyV1::default(),
+            effective_request: 0,
+            metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
+        };
+        let status = unsafe {
+            ken_host_dispatch_v1(
+                std::ptr::from_mut(context).cast(),
+                u64::from(HostOpV1::ProcessChangeNiceness as u16),
+                std::ptr::from_ref(&request).cast(),
+                std::mem::size_of_val(&request),
+                std::ptr::from_mut(&mut reply).cast(),
+            )
+        };
+        assert_eq!(status, 0);
+        (reply.tag, reply.detail, crate::niceness_v1().unwrap().get())
+    };
+    // The change stays with the thread that makes it.
+    let row = move || {
+        let before = crate::niceness_v1().unwrap().get();
+        let denied = io_error_tag(crate::IoErrorIdentityV1::CapabilityDenied);
+        assert_eq!(change(&mut start(false)), (REPLY_ERROR, denied, before));
+        let mut declared = start(true);
+        let raised = (before + 1).min(19);
+        assert_eq!(change(&mut declared), (REPLY_UNIT, 0, raised));
+        let context = &mut *declared;
+        let grant = context.capabilities.resolve(context.capability).unwrap();
+        assert!(grant.revoke(&mut context.revocation));
+        let revoked = io_error_tag(crate::IoErrorIdentityV1::Revoked);
+        assert_eq!(change(&mut declared), (REPLY_ERROR, revoked, raised));
+    };
+    std::thread::spawn(row).join().unwrap();
 }

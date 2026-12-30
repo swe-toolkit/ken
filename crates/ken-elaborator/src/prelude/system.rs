@@ -60,6 +60,7 @@ pub(super) fn register_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
             "(Option (List Int))",
             "PrivateSystemUserGroups a name",
         ),
+        ("niceness", "", "Int", "PrivateSystemNiceness a"),
     ] {
         checked(
             elab,

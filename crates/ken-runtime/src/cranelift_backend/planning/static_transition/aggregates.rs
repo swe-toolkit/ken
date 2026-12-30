@@ -4376,6 +4376,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::SystemUser => (IO_ERRORS, OPTIONAL_USER),
         Op::SystemGroup => (IO_ERRORS, OPTIONAL_GROUP),
         Op::SystemUserGroups => (IO_ERRORS, OPTIONAL_GROUP_LIST),
+        Op::SystemNiceness => (IO_ERRORS, N::native_int()),
         Op::FsReadFile => (READ_FILE_ERROR, N::Absent),
         Op::FsOpen => (READ_FILE_ERROR, N::Absent),
         // ⚠ The `ok` arm here is the emitter's `else` branch, which is `Unit`.
@@ -4410,7 +4411,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::ProcessPlanOpen | Op::ProcessSpawn | Op::ProcessTakePipe => {
             (RESOURCE_SURFACE, N::Absent)
         }
-        Op::ProcessPlanPush | Op::ProcessSignal => (RESOURCE_SURFACE, UNIT),
+        Op::ProcessPlanPush | Op::ProcessSignal | Op::ProcessChangeNiceness => {
+            (RESOURCE_SURFACE, UNIT)
+        }
         Op::ProcessWait => (RESOURCE_SURFACE, CHILD_EXIT),
         Op::ResourceStreamRead | Op::NetReceive => (RESOURCE_SURFACE, STREAM_READ_PROGRESS),
         Op::ResourceStreamWrite | Op::NetSend => (RESOURCE_SURFACE, WROTE),

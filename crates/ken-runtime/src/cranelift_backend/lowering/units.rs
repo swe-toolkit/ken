@@ -4635,6 +4635,8 @@ pub(super) fn static_response_shape_matches(
         | Op::ProcessTakePipe
         | Op::ProcessWait
         | Op::ProcessSignal
+        | Op::ProcessChangeNiceness
+        | Op::SystemNiceness
         | Op::NetListen
         | Op::NetAccept
         | Op::NetConnect

@@ -645,7 +645,8 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::ProcessSpawn
         | ken_host::HostOpV1::ProcessTakePipe
         | ken_host::HostOpV1::ProcessWait
-        | ken_host::HostOpV1::ProcessSignal => HostOpFamilyV1::Process,
+        | ken_host::HostOpV1::ProcessSignal
+        | ken_host::HostOpV1::ProcessChangeNiceness => HostOpFamilyV1::Process,
         ken_host::HostOpV1::NetListen | ken_host::HostOpV1::NetAccept
         | ken_host::HostOpV1::NetConnect | ken_host::HostOpV1::NetReceive
         | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetShutdown
@@ -668,7 +669,8 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::SystemIdentity
         | ken_host::HostOpV1::SystemUser
         | ken_host::HostOpV1::SystemGroup
-        | ken_host::HostOpV1::SystemUserGroups => HostOpFamilyV1::System,
+        | ken_host::HostOpV1::SystemUserGroups
+        | ken_host::HostOpV1::SystemNiceness => HostOpFamilyV1::System,
         ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::ReadinessRegister
         | ken_host::HostOpV1::ReadinessDeregister | ken_host::HostOpV1::ReadinessWait | ken_host::HostOpV1::ReadinessRearm
         | ken_host::HostOpV1::EventCounterOpen | ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake
@@ -781,6 +783,7 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::ProcessTakePipe => "ProcessTakePipe",
         ken_host::HostOpV1::ProcessWait => "ProcessWait",
         ken_host::HostOpV1::ProcessSignal => "ProcessSignal",
+        ken_host::HostOpV1::ProcessChangeNiceness => "ProcessChangeNiceness",
         ken_host::HostOpV1::NetListen => "NetListen",
         ken_host::HostOpV1::NetAccept => "NetAccept",
         ken_host::HostOpV1::NetConnect => "NetConnect",
@@ -802,6 +805,7 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::SystemUser => "SystemUser",
         ken_host::HostOpV1::SystemGroup => "SystemGroup",
         ken_host::HostOpV1::SystemUserGroups => "SystemUserGroups",
+        ken_host::HostOpV1::SystemNiceness => "SystemNiceness",
         ken_host::HostOpV1::ReadinessOpen => "ReadinessOpen",
         ken_host::HostOpV1::ReadinessRegister => "ReadinessRegister",
         ken_host::HostOpV1::ReadinessDeregister => "ReadinessDeregister",
