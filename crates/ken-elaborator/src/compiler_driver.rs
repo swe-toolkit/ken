@@ -3756,6 +3756,11 @@ fn normalize_native_closure(
     // takes the environment to stay as it is.
     let mut finished = Vec::new();
     let mut checked = std::borrow::Cow::Borrowed(&env.env);
+    // Each definition by its symbol, with the one that it is a form of, its signature and
+    // the body to normalize.
+    let mut forms = Vec::new();
+    let mut taken_apart = BTreeMap::new();
+    let mut with_parts = Vec::new();
     for symbol in &executable_declarations {
         let id = symbols
             .iter()
@@ -3783,7 +3788,32 @@ fn normalize_native_closure(
             ));
         };
         let body = root.body_of(*id, body);
-        work.enter_definition(*id);
+        let checked_as = (*id, level_params.clone(), ty.clone());
+        forms.push((symbol.clone(), *id, checked_as, std::borrow::Cow::Borrowed(body)));
+        // Another object calls the root under its own signature.
+        if *id == root.id || !level_params.is_empty() || !env.env.is_recursive_transparent(*id) {
+            continue;
+        }
+        let second = crate::omega_erasure::take_apart(&mut checked, *id, ty, body);
+        debug_assert!(
+            second.is_ok(),
+            "{symbol} has no second form: {:?}",
+            second.as_ref().err()
+        );
+        // Without one its calls stay as they are.
+        if let Ok(Some((second, body))) = second {
+            // No name in a source holds a space.
+            let mut components = symbol.components.clone();
+            components.push("with parts".to_string());
+            let made = StableSymbol::new(SymbolNamespace::Declaration, components);
+            let checked_as = (second.id, Vec::new(), second.ty.clone());
+            forms.push((made.clone(), *id, checked_as, std::borrow::Cow::Owned(body)));
+            with_parts.push((symbol.clone(), made));
+            taken_apart.insert(*id, second);
+        }
+    }
+    for (symbol, form_of, checked_as, body) in &forms {
+        work.enter_definition(*form_of);
         let mut normalize = |work: &crate::omega_erasure::KeptWork| {
             let mut normalize = |body: &Term| {
                 crate::omega_erasure::normalize_runtime_body(
@@ -3829,8 +3859,7 @@ fn normalize_native_closure(
         } else {
             (bound, Vec::new())
         };
-        let checked_as = (*id, level_params.clone(), ty.clone());
-        finished.push((symbol.clone(), checked_as, normalized_body));
+        finished.push((symbol.clone(), checked_as.clone(), normalized_body));
         for (at, definition) in defined.into_iter().enumerate() {
             // No name in a source holds a space.
             let mut components = symbol.components.clone();
@@ -3838,6 +3867,12 @@ fn normalize_native_closure(
             let made = StableSymbol::new(SymbolNamespace::Declaration, components);
             let checked_as = (definition.id, Vec::new(), definition.ty);
             finished.push((made, checked_as, definition.body));
+        }
+    }
+    // Every body is a normal form now, so an argument shows whether it is a pair.
+    if !taken_apart.is_empty() {
+        for (_, _, body) in &mut finished {
+            *body = crate::omega_erasure::pass_parts(body, &taken_apart);
         }
     }
     let mut names = (symbols.clone(), symbol_table.clone());
@@ -3855,9 +3890,22 @@ fn normalize_native_closure(
     }
     let (symbols, symbol_table) = (&names.0, &names.1);
     barriers.extend(made.iter().map(|(id, _)| *id));
-    let made: Vec<_> = made.into_iter().map(|(_, symbol)| symbol).collect();
     let semantic = &mut normalized.artifact.semantic;
-    add_kept_function_metadata(&manifest.package_name, "MadeFunction", &made, semantic);
+    // The second form of a function recurs with it, and no other made one recurs.
+    for (symbol, second) in &with_parts {
+        for group in semantic.recursion_metadata.values_mut() {
+            if group.group_members.contains(symbol) {
+                group.group_members.push(second.clone());
+            }
+        }
+    }
+    let made: Vec<_> = made.into_iter().map(|(_, symbol)| symbol).collect();
+    let alone: Vec<_> = made
+        .iter()
+        .filter(|symbol| !with_parts.iter().any(|(_, second)| second == *symbol))
+        .cloned()
+        .collect();
+    add_kept_function_metadata(&manifest.package_name, "MadeFunction", &alone, semantic);
     executable_declarations.extend(made.iter().cloned());
     closure.reachable_declarations = executable_declarations.clone();
     closure.report.reachable_declarations = executable_declarations.clone();

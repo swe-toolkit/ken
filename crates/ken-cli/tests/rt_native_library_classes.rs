@@ -129,6 +129,36 @@ fn answer (n : Int) : Int = add_int (shown Colour Shows_instance_Colour (Blue n)
     );
 }
 
+/// AC-2 of LANG-NATIVE-CLASS-WITH-TWO-FIELDS-HANDED-ON. The library's functions recur and
+/// hand on the dictionary of a class with a function and a value; the program compiles them
+/// for an instance of its own (49 section 6).
+#[test]
+fn a_library_sorts_by_a_programs_instance_of_a_class_with_two_fields() {
+    let library = "pub class Before a { before : a → a → Bool ; last : a }
+fn put (a : Type) (d : Before a) (x : a) (xs : List a) : List a = match xs {
+  Nil ↦ Cons a x (Nil a);
+  Cons y ys ↦ match d.before x y { True ↦ Cons a x (Cons a y ys); False ↦ Cons a y (put a d x ys) } }
+pub fn sorted (a : Type) (d : Before a) (xs : List a) : List a =
+  match xs { Nil ↦ Cons a d.last (Nil a); Cons y ys ↦ put a d y (sorted a d ys) }
+";
+    let program = "import L (Before, sorted)
+data Turned = Turn Int
+fn of (t : Turned) : Int = match t { Turn n ↦ n }
+instance Before Turned { before = λx y. leq_int (of y) (of x) ; last = Turn 1 }
+fn weigh (xs : List Turned) (w : Int) : Int =
+  match xs { Nil ↦ 0; Cons x r ↦ add_int (mul_int w (of x)) (weigh r (mul_int w (10 : Int))) }
+fn answer (n : Int) : Int = weigh (sorted Turned Before_instance_Turned
+  (Cons Turned (Turn 5) (Cons Turned (Turn n) (Cons Turned (Turn 6) (Nil Turned))))) 1
+";
+    // 6, 5, 3, 1 and 8, 6, 5, 1, the first one last in the number.
+    both_answer(
+        &[("L", library, &["sorted", "Before"])],
+        &[],
+        program,
+        &[(&["3", "8"], "1356\n1568\n")],
+    );
+}
+
 /// AC-4 and section 2.2: the entries themselves. A private class has one too, so nobody
 /// takes it for a record, and its values keep the names of their fields.
 #[test]
