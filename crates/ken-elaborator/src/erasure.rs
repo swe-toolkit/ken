@@ -2113,6 +2113,18 @@ fn lower_emitted_member_call(
             continue;
         }
         let arity = required.get(&index).copied();
+        // Without a spine the call's answer is read as data, so nothing is
+        // certified, whatever the argument is.
+        let passed_on = match (arity, spine) {
+            (Some(arity), Some(spine)) => {
+                let owner = stack.last().expect("expression lowering stack always has an owner");
+                passes_certified_formal(
+                    argument, arity, owner, declarations, semantic, context_depth, branch_remap,
+                    &spine.host_io,
+                )?
+            }
+            _ => false,
+        };
         let (argument, certified) = match spine {
             Some(spine)
                 if matches!(argument, CheckedCoreBodyTerm::Lambda { .. })
@@ -2128,7 +2140,7 @@ fn lower_emitted_member_call(
                 &child_path, native_plans, parent_oriented_frame,
             )?, false),
         };
-        if arity.is_some() && !certified {
+        if arity.is_some() && !certified && !passed_on {
             return Err(refuse_uncertified_host_argument(root, symbol, index));
         }
         refuse_performing_argument(
@@ -15167,6 +15179,108 @@ mod px7l_tests {
         assert!(!partial_member_is_certified(&[true, false], Some(1)), "erased binders count");
         assert!(!partial_member_is_certified(&[false], Some(2)), "one operand too many");
         assert!(!partial_member_is_certified(&[false], None), "no formal asked for a closure");
+    }
+
+    /// Lower `inner next` in the body of `outer`, whose only formal is `next`.
+    /// `inner` calls its formal with `needed` arguments. `outer` itself calls
+    /// `next` with `called` arguments, or else its body is `inner next`. The
+    /// variable passed is `argument`, under `binders` binders of `outer`'s body.
+    fn passed_on(
+        needed: usize,
+        called: Option<usize>,
+        argument: usize,
+        binders: usize,
+        spine: Option<&CheckedHostSpineV1>,
+    ) -> Result<(), &'static str> {
+        let (inner, outer, host_io) = (family("inner"), family("outer"), family("HostIO"));
+        let tag = |tag: &str| [&(tag.len() as u64).to_be_bytes(), tag.as_bytes()].concat();
+        let data = [tag("type"), tag("level_zero")].concat();
+        let host = [
+            tag("const"),
+            checked_core::canonical_symbol_bytes(&host_io),
+            0u64.to_be_bytes().to_vec(),
+        ]
+        .concat();
+        let to = |domain: &[u8], codomain: &[u8]| [&tag("pi"), domain, codomain].concat();
+        let apply = |head, arguments: Vec<CheckedCoreBodyTerm>| {
+            arguments.into_iter().fold(head, |function, argument| CheckedCoreBodyTerm::Application {
+                function: Box::new(function),
+                argument: Box::new(argument),
+            })
+        };
+        // A member with one formal, which takes `arity` arguments to `HostIO`.
+        let member = |symbol: &StableSymbol, arity: usize, body| {
+            let formal = (0..arity).fold(host.clone(), |answer, _| to(&data, &answer));
+            let declaration = checked_core::CheckedCoreDeclarationBodyView {
+                symbol: symbol.clone(),
+                level_params: Vec::new(),
+                checked_type: to(&formal, &host),
+                body: arch_nest_lambda(body),
+            };
+            (symbol.clone(), declaration)
+        };
+        let call = |arity| apply(variable(0), vec![erased(); arity]);
+        let passes = |argument| {
+            let callee = CheckedCoreBodyTerm::DirectDeclarationCall {
+                symbol: inner.clone(),
+                level_args: Vec::new(),
+            };
+            apply(callee, vec![variable(argument)])
+        };
+        let body = called.map_or_else(|| passes(0), call);
+        let declarations = BTreeMap::from([
+            member(&inner, needed, call(needed)),
+            member(&outer, called.unwrap_or(needed), body),
+        ]);
+        let semantic = checked_core::CheckedCoreSemanticInputs {
+            recursion_metadata: BTreeMap::from([(
+                inner.clone(),
+                checked_core::RecursionMetadata {
+                    group_members: vec![inner.clone()],
+                    admission: checked_core::RecursionAdmission::AcceptedStructural,
+                    scc_index: 0,
+                    lowerability: LowerabilityStatus::Supported,
+                },
+            )]),
+            ..Default::default()
+        };
+        let mut plans = NativeLoweringPlanCollector::new(None, vec![], vec![], vec![]);
+        plans.host_answer_family = Some(host_io);
+        let lowered = lower_emitted_member_call(
+            &passes(argument), &declarations, &semantic, &mut vec![outer.clone()], &outer,
+            1 + binders, None, &[], &mut plans, None, spine,
+        )
+        .map_err(lane)?;
+        let Some(RuntimeExpr::Call { args, .. }) = lowered else {
+            panic!("a full call of an emitted member is lowered as a call: {lowered:?}");
+        };
+        assert!(
+            matches!(args.as_slice(), [RuntimeExpr::Var(index)] if *index as usize == argument),
+            "{args:?}"
+        );
+        Ok(())
+    }
+
+    // Source: LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON AC-2.
+    // Durable invariant. MEASURED: a caller's own formal is passed on as it is
+    // when the callee calls it with the number of arguments that the caller's
+    // callers certified, and is refused when the two numbers differ, when the
+    // variable is not a formal, and where the call's answer is read as data.
+    // CLAIMED: a formal that the callee performs always holds a closure lowered
+    // for that call. GAP: typing forces the two numbers to agree, so source
+    // cannot reach the unequal rows; they guard the comparison.
+    #[test]
+    fn a_formal_is_passed_on_only_at_the_arity_it_is_certified_for() {
+        let spine = spine();
+        let refused = Err("host_answer_member_not_performed");
+        assert_eq!(passed_on(1, None, 0, 0, Some(&spine)), Ok(()), "only passed on");
+        assert_eq!(passed_on(2, None, 0, 0, Some(&spine)), Ok(()), "two arguments");
+        assert_eq!(passed_on(1, Some(1), 0, 0, Some(&spine)), Ok(()), "called by the caller itself");
+        assert_eq!(passed_on(1, None, 1, 1, Some(&spine)), Ok(()), "under a binder");
+        assert_eq!(passed_on(2, Some(1), 0, 0, Some(&spine)), refused, "one argument too many");
+        assert_eq!(passed_on(1, Some(2), 0, 0, Some(&spine)), refused, "one argument too few");
+        assert_eq!(passed_on(1, None, 0, 1, Some(&spine)), refused, "bound in the body");
+        assert_eq!(passed_on(1, None, 0, 0, None), refused, "read as data");
     }
 
     // Durable invariant: the fallback has dynamic scope, including on Err.

@@ -234,6 +234,7 @@ fn tables(elab: &ElabEnv) -> BTreeMap<&'static str, Vec<String>> {
         prelude_numbers,
         unit_numbers,
         instances_ahead,
+        library_names,
         root_export_ids,
         root_scope,
         // Only the fences of an entry read these, and an entry is never loaded
@@ -320,6 +321,7 @@ fn tables(elab: &ElabEnv) -> BTreeMap<&'static str, Vec<String>> {
         ("package homes", table(package_home_ids)),
         ("numbers of units", table(unit_numbers)),
         ("instances ahead", set(instances_ahead)),
+        ("names of libraries", table(library_names)),
         (
             "public numbers of the program",
             sorted(root_export_ids.iter().map(|(unit, ids)| row((unit, table(ids))))),
@@ -431,6 +433,7 @@ fn every_kind_of_declaration_loads_as_from_source() {
             // Only a build with a library loads a module ahead of its import.
             "instances ahead",
             "literate sources",
+            "names of libraries",
             "package homes",
             "prelude",
             "spaces",

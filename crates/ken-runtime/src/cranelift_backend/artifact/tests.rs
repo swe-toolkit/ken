@@ -118,9 +118,9 @@ mod define_size_capacity {
 fn scalar_join_feedback_does_not_retry_unmarked_recursive_backedge() {
     let mut entered = 0;
     let (result, observed) = with_scalar_join_feedback_attempts(|| {
-        compile_with_scalar_join_feedback(|forced, refused| {
+        compile_with_scalar_join_feedback(|words, refused| {
             entered += 1;
-            assert!(forced.is_empty());
+            assert!(words.refused.is_empty());
             assert!(refused.borrow().origins().is_empty());
             Err::<(), _>(crate::cranelift_backend::surface::unsupported(LoweringCause::PlannerInvariant,
                 "RecursiveBackedge",
@@ -137,6 +137,122 @@ fn scalar_join_feedback_does_not_retry_unmarked_recursive_backedge() {
     assert_eq!(observed[0].attempts, 1);
     assert!(observed[0].forced_origins.is_empty());
     assert!(observed[0].refused_origins.is_empty());
+}
+
+/// Promise: durable invariant. SOURCE: the driver's own contract. MEASURED: the attempts
+/// that the driver makes, and its answer, when the planner chose a word for a host's
+/// answer and the attempt then ends in an error without a refused join. CLAIMED: the
+/// choice cannot cost a program its build or change the text of its refusal. GAP: the
+/// attempts are stand-ins; no Ken program is known that needs the second one.
+#[test]
+fn a_word_chosen_for_a_hosts_answer_is_given_up_when_the_build_ends_in_an_error() {
+    let refusal = |reason: &'static str| {
+        crate::cranelift_backend::surface::unsupported(
+            LoweringCause::PlannerInvariant,
+            "Join",
+            reason,
+        )
+    };
+    for builds_without in [true, false] {
+        let mut told = Vec::new();
+        let result = compile_with_scalar_join_feedback(|words, _| {
+            told.push(words.host_answers);
+            assert!(words.refused.is_empty());
+            if words.host_answers {
+                words.host_answer_chosen.set(true);
+                return Err(refusal("with the choice"));
+            }
+            if builds_without {
+                Ok(())
+            } else {
+                Err(refusal("without it"))
+            }
+        });
+        assert_eq!(told, [true, false]);
+        match result {
+            Ok(()) => assert!(builds_without),
+            Err(error) => {
+                assert!(!builds_without);
+                assert!(error.to_string().contains("without it"), "{error}");
+            }
+        }
+    }
+}
+
+/// Promise: durable invariant. SOURCE: `refuses_the_program`. MEASURED: the attempts and
+/// the answer after an error of every kind in the first attempt, and of every cause where
+/// the kind carries one. The planner made its choice, and a second attempt would succeed.
+/// CLAIMED: the choice costs no program its build, and a second start hides no error of
+/// the compiler, of its target or of a resource. GAP: the attempts are stand-ins, and the
+/// last three kinds come only from running a program, so no attempt gives them today.
+/// `rt_parity_native` puts real faults into finished bodies.
+#[test]
+fn only_a_refusal_of_the_program_begins_again_without_the_choice() {
+    use crate::cranelift_backend::surface::{backend_module, unsupported};
+    use LoweringCause::{
+        Admission, Backend, Capacity, FinishedCode, Fragment, PlannerInvariant, ResourceEnforcement,
+    };
+    let text = || "the first attempt".to_string();
+    let module = |cause| backend_module(cause, text());
+    let shape = |cause| unsupported(cause, "Join", text());
+    let cases = [
+        (shape(Fragment), true),
+        (shape(Capacity), true),
+        (shape(PlannerInvariant), true),
+        (CraneliftBackendError::ResidualRepresentationRequired { site: "Join" }, true),
+        (module(Fragment), true),
+        (module(Capacity), true),
+        (module(PlannerInvariant), false),
+        (module(FinishedCode), false),
+        (module(Admission), false),
+        (module(Backend), false),
+        (module(ResourceEnforcement), false),
+        (backend(BackendFailure::PlannerInvariant(text())), false),
+        (backend(BackendFailure::Verifier(text())), false),
+        (backend(BackendFailure::Target(text())), false),
+        (backend(BackendFailure::NativeResultDecode { token: 7 }), false),
+        (
+            CraneliftBackendError::CapacityExhausted(ken_host::CapacityExhaustedV1 {
+                scope: ken_host::CapacityScopeV1::Runtime,
+                resource: ken_host::CapacityResourceV1::InvocationEpochs,
+                limit: 1,
+                requested: 2,
+            }),
+            false,
+        ),
+        (
+            CraneliftBackendError::SelectedCallIntegrity(
+                ken_host::SelectedCallIntegrityFaultV1::Spent,
+            ),
+            false,
+        ),
+        (
+            CraneliftBackendError::ProfileMismatch(
+                crate::boundary_activation::InvocationEpochProfileMismatchV2 {
+                    authorized: 1,
+                    attempted: 2,
+                },
+            ),
+            false,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (error, begins_again) in cases {
+        let mut attempts = 0;
+        let result = compile_with_scalar_join_feedback(|words, _| {
+            attempts += 1;
+            if words.host_answers {
+                words.host_answer_chosen.set(true);
+                return Err(error.clone());
+            }
+            Ok(())
+        });
+        let expected = if begins_again { (2, Ok(())) } else { (1, Err(error.clone())) };
+        if (attempts, result) != expected {
+            wrong.push(format!("{error:?}: {attempts} attempts, expected {}", expected.0));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

@@ -187,6 +187,14 @@ fn mixed_options_match_gnu() {
     check_group("mixed_options_match_gnu", "mixed");
 }
 
+/// CP-INTO-A-LINK-TO-ITS-FOLDER AC-1 and AC-2. Promise class: normative compatibility vector.
+/// The target folder is named by a link, and the copy takes the place of that link or of one
+/// beside it. The rows compare every name that is left, so a spare name would show.
+#[test]
+fn a_link_to_the_folder_matches_gnu() {
+    check_group("a_link_to_the_folder_matches_gnu", "a link to the folder");
+}
+
 /// Promise class: durable invariant of the comparison itself. MEASURED: which access times it
 /// takes for the folder `n/ls` of `-aL d n`, whose source is `d/s`. CLAIMED: only GNU's `now`
 /// and the time of that source. Three other folders have the same modification time.
@@ -359,12 +367,12 @@ fn each_divergence_is_as_stated() {
             .changes("made link n ../else/f 60.000000000 60.000000000"),
         row("-s d/../a n").fails(&denied("d/../a")),
         row("-l a ../else/n").fails(&denied("../else/n")),
-        // GNU gives `d/e/s` the access time 103.000000013. Here the tool has read `e/s`
+        // GNU gives `d/n/s` the access time 103.000000013. Here the tool has read `e/s`
         // before, unless the file system does not keep access times.
-        row("-a e ld/.")
-            .changes("made dir d/e 755 98.000000009 140.000000000")
-            .changes("made dir d/e/s 755 now/103.000000013 150.000000000")
-            .changes("made file d/e/x ex 644 104.000000014 400.000000000"),
+        row("-a e ld/n")
+            .changes("made dir d/n 755 98.000000009 140.000000000")
+            .changes("made dir d/n/s 755 now/103.000000013 150.000000000")
+            .changes("made file d/n/x ex 644 104.000000014 400.000000000"),
         // GNU gives no mode if the times cannot be set: 600 for `a`, and 700 for `ro_d`.
         row("-p a n")
             .given("fault utimensat 1")
@@ -386,6 +394,126 @@ fn each_divergence_is_as_stated() {
             .changes("made file n/q q 644 now now"),
     ];
     check_rows("each_divergence_is_as_stated", &rows);
+}
+
+/// CP-INTO-A-LINK-TO-ITS-FOLDER AC-1. Promise class: normative compatibility vector, for what
+/// the tool itself says.
+///
+/// MEASURED: the exit, both streams and all that is left when a copy takes the place of the link
+/// `cur`, which leads to the working folder. CLAIMED: the copy is made where GNU loses the
+/// link, and a folder in the place of the link gets its own mode, and no entry in it does. THE
+/// GAP: GNU's answers are in the comments, as recorded.
+#[test]
+fn a_link_to_the_folder_is_as_stated() {
+    let old = "60.000000000 60.000000000";
+    let row = |args: &str| {
+        Row::new("", args)
+            .given(&format!("dir in 755 {old}"))
+            .given("link cur . 60.000000000")
+    };
+    let file = |args: &str| row(args).given(&format!("file in/cur n 644 {old}"));
+    let closed = |args: &str| {
+        Row::new("", args)
+            .given(&format!("dir in 755 {old}"))
+            .given(&format!("file in/cur n 644 {old}"))
+            .given("link cur e 60.000000000")
+            .given(&format!("file e/cur o 644 {old}"))
+            .given("mode e 555")
+    };
+    let line = "'in/cur' -> 'cur/cur'";
+    let mut rows = vec![
+        // GNU removes `cur`, cannot make the copy, and exits with 1.
+        file("-vT --remove-destination in/cur cur/cur")
+            .prints(line)
+            .prints("removed 'cur/cur'")
+            .changes("made file cur n 644 now now"),
+        file("-lvT --remove-destination in/cur cur/cur")
+            .prints(line)
+            .prints("removed 'cur/cur'")
+            .changes("made same cur in/cur"),
+        file("-svT --remove-destination in/cur cur/cur")
+            .prints(line)
+            .prints("removed 'cur/cur'")
+            .changes("made link cur in/cur now now"),
+        row("-PvT in/cur cur/cur")
+            .given("link in/cur q 60.000000000")
+            .prints(line)
+            .prints("removed 'cur/cur'")
+            .changes("made link cur q now now"),
+        file("-rvT --remove-destination in cur/.")
+            .prints("'in/cur' -> 'cur/./cur'")
+            .prints("removed 'cur/./cur'")
+            .changes("made file cur n 644 now now"),
+        // GNU does the same and then says `preserving permissions for 'cur/.': Not a directory`.
+        file("-abv in/. cur")
+            .prints("'in/./cur' -> 'cur/./cur' (backup: 'cur/./cur~')")
+            .changes(&format!("made file cur n 644 {old}"))
+            .changes("made link cur~ . now 60.000000000")
+            .changes(&format!("now dir . 755 {old}")),
+        // GNU copies `d` into itself first, as without the link.
+        Row::new("", "-rbv a d d/cur")
+            .given("link d/cur . 60.000000000")
+            .prints("'a' -> 'd/cur/a'")
+            .fails("cannot copy a directory, 'd', into itself, 'd/cur/d'")
+            .changes("made file d/a aaa 640 now now"),
+        file("-rbv in/cur d d/cur")
+            .given("link d/cur . 60.000000000")
+            .prints("'in/cur' -> 'd/cur/cur' (backup: 'd/cur/cur~')")
+            .fails("cannot copy a directory, 'd', into itself, 'd/cur/d'")
+            .changes("made file d/cur n 644 now now")
+            .changes("made link d/cur~ . now 60.000000000"),
+        // GNU does not print the line of the copy that cannot be made.
+        closed("-bv in/cur cur")
+            .prints("'in/cur' -> 'cur/cur' (backup: 'cur/cur~')")
+            .fails("cannot backup 'cur/cur': Permission denied"),
+        closed("-v --remove-destination in/cur cur")
+            .prints(line)
+            .fails("cannot remove 'cur/cur': Permission denied"),
+    ];
+    for (args, backup, times) in [
+        ("-abv in/cur cur", "cur~", old),
+        ("-rbpv in/cur cur", "cur~", old),
+        ("-rbv --preserve=mode in/cur cur", "cur~", "now now"),
+        ("-av --backup=numbered in/cur cur", "cur.~1~", old),
+    ] {
+        let folder = |mode: &str| {
+            row(args)
+                .given(&format!("dir in/cur {mode} {old}"))
+                .prints(line)
+                .changes(&format!("made dir cur {mode} {times}"))
+                .changes(&format!("made link {backup} . now 60.000000000"))
+        };
+        // GNU says `preserving permissions for 'cur/cur': No such file or directory`, exits with
+        // 1, and leaves the folder with the mode that it was made with: 700 where the owner is
+        // kept too.
+        rows.push(
+            folder("750")
+                .given(&format!("file in/cur/q q 644 {old}"))
+                .prints("'in/cur/q' -> 'cur/cur/q'")
+                .changes(&format!("made file cur/q q 644 {times}")),
+        );
+        // GNU exits with 0, and gives the mode of the folder to the private file in it.
+        rows.push(
+            folder("755")
+                .given(&format!("file in/cur/cur in 600 {old}"))
+                .prints("'in/cur/cur' -> 'cur/cur/cur'")
+                .changes(&format!("made file cur/cur in 600 {times}")),
+        );
+    }
+    // GNU looks for `d/s` too at a name inside the new folder, `cur/s`, does not find it, and
+    // leaves it with 700.
+    rows.push(
+        row("-abv in/cur d/s cur")
+            .given(&format!("dir in/cur 750 {old}"))
+            .prints(line)
+            .prints("'d/s' -> 'cur/s'")
+            .prints("'d/s/y' -> 'cur/s/y'")
+            .changes(&format!("made dir cur 750 {old}"))
+            .changes("made link cur~ . now 60.000000000")
+            .changes("made dir s 755 99.000000010 140.000000000")
+            .changes("made file s/y yy 644 102.000000012 120.000000000"),
+    );
+    check_rows("a_link_to_the_folder_is_as_stated", &rows);
 }
 
 /// Promise class: transition sentinel for the divergences in the tool's text that belong to

@@ -115,7 +115,7 @@ impl fmt::Display for CliError {
             ),
             Self::NativeBuildLibraryWithImport => write!(
                 f,
-                "ken native-build --library: a library cannot import another library"
+                "ken native-build --library: --import-library stands before --library"
             ),
             Self::NativeBuildSourceRead(path, error) => {
                 write!(

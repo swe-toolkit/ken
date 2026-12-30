@@ -15,7 +15,6 @@
 //! `lowering/mod.rs` (item 14's territory); see the `D0` ledger's frozen-
 //! predicate application in `docs/program/issues/RT-PLANNER-JOINS-TRAPS-SPLIT.md`.
 
-#[cfg(any(test, feature = "px8-ds-test-support"))]
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
@@ -24,6 +23,7 @@ use super::{
     CraneliftBackendError, DeclarationCallTargetClass, EdgeKind, PredeclaredFunctionId,
     StaticOriginId, StaticTransitionPlan,
 };
+use super::aggregates::host_answers_a_scalar;
 use super::construction::Planner;
 use crate::{RuntimeExpr, RuntimePartiality, RuntimeTrap, RuntimeTrapCode, RuntimeValue};
 
@@ -184,6 +184,10 @@ struct ResultPhaseSummary {
     /// without weakening the value's specialized closure representation.
     callable_result: Option<ResultPhase>,
     scalar_spill: JoinScalarSpill,
+    /// The answer of a host operation, as a whole, and no plain number. A join that
+    /// returns it has no scalar lanes. Lowering would refuse them, and the program
+    /// would be lowered once more to take a word.
+    is_host_answer: bool,
 }
 
 impl ResultPhaseSummary {
@@ -192,6 +196,7 @@ impl ResultPhaseSummary {
         continues: false,
         callable_result: None,
         scalar_spill: JoinScalarSpill::SpillFree,
+        is_host_answer: false,
     };
 
     const SPECIALIZED: Self = Self {
@@ -199,6 +204,7 @@ impl ResultPhaseSummary {
         continues: true,
         callable_result: None,
         scalar_spill: JoinScalarSpill::MaySpill,
+        is_host_answer: false,
     };
 
     fn carrier() -> Self {
@@ -207,6 +213,7 @@ impl ResultPhaseSummary {
             continues: true,
             callable_result: None,
             scalar_spill: JoinScalarSpill::MaySpill,
+            is_host_answer: false,
         }
     }
 
@@ -216,6 +223,7 @@ impl ResultPhaseSummary {
             continues: true,
             callable_result: Some(result),
             scalar_spill: JoinScalarSpill::MaySpill,
+            is_host_answer: false,
         }
     }
 
@@ -225,6 +233,7 @@ impl ResultPhaseSummary {
             continues: self.continues || other.continues,
             callable_result: self.callable_result.max(other.callable_result),
             scalar_spill: self.scalar_spill.max(other.scalar_spill),
+            is_host_answer: self.is_host_answer || other.is_host_answer,
         }
     }
 
@@ -236,6 +245,7 @@ impl ResultPhaseSummary {
             // therefore not an effect to accumulate from the left.
             callable_result: other.callable_result,
             scalar_spill: other.scalar_spill,
+            is_host_answer: other.is_host_answer,
         }
     }
 }
@@ -410,6 +420,7 @@ fn summarize_result_phase(
     origin: StaticOriginId,
     functionized_units: bool,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    host_answer_chosen: Option<&Cell<bool>>,
     environment: &[ResultPhaseSummary],
     joins: &mut [Option<PlannedJoinResult>],
 ) -> Result<ResultPhaseSummary, CraneliftBackendError> {
@@ -441,6 +452,7 @@ fn summarize_result_phase(
             child_origin,
             functionized_units,
             forced_carrier_joins,
+            host_answer_chosen,
             &child_environment,
             joins,
         )?;
@@ -503,6 +515,7 @@ fn summarize_result_phase(
                 case_environment.extend((0..case.binders).map(|_| ResultPhaseSummary {
                     continues: true,
                     scalar_spill: JoinScalarSpill::MaySpill,
+                    is_host_answer: false,
                     ..scrutinee
                 }));
                 case_environment.extend_from_slice(environment);
@@ -553,6 +566,7 @@ fn summarize_result_phase(
                     continues: true,
                     callable_result: scrutinee_summary.callable_result,
                     scalar_spill: JoinScalarSpill::MaySpill,
+                    is_host_answer: false,
                 }));
                 case_environment.extend_from_slice(environment);
                 result = result.join(summarize_child(1 + index, &case_environment, joins)?);
@@ -611,6 +625,7 @@ fn summarize_result_phase(
             {
                 result.phase = ResultPhase::CarrierRequired;
             }
+            result.is_host_answer = false;
             result.scalar_spill = if args.is_empty()
                 && matches!(expr, RuntimeExpr::Construct { .. })
                 && plan.semantic.is_bool_constructor(origin)?
@@ -630,9 +645,13 @@ fn summarize_result_phase(
             )?;
             result.callable_result = None;
             result.scalar_spill = JoinScalarSpill::MaySpill;
+            result.is_host_answer = false;
             result
         }
-        RuntimeExpr::Project { .. } => summarize_child(0, environment, joins)?,
+        RuntimeExpr::Project { .. } => ResultPhaseSummary {
+            is_host_answer: false,
+            ..summarize_child(0, environment, joins)?
+        },
         RuntimeExpr::Call { args, .. } => {
             let callee = summarize_child(0, environment, joins)?;
             let mut result = callee;
@@ -646,6 +665,7 @@ fn summarize_result_phase(
             // higher-order provenance of values returned by an opaque call.
             result.callable_result = None;
             result.scalar_spill = JoinScalarSpill::MaySpill;
+            result.is_host_answer = false;
             result
         }
         RuntimeExpr::Var(index) => {
@@ -704,15 +724,25 @@ fn summarize_result_phase(
             scalar_spill: JoinScalarSpill::SpillFree,
             ..ResultPhaseSummary::SPECIALIZED
         },
-        RuntimeExpr::Value(_)
-        | RuntimeExpr::ImportedDeclarationRef { .. }
-        | RuntimeExpr::Effect { .. } => ResultPhaseSummary::SPECIALIZED,
+        RuntimeExpr::Effect { operation, .. } => ResultPhaseSummary {
+            is_host_answer: !host_answers_a_scalar(*operation),
+            ..ResultPhaseSummary::SPECIALIZED
+        },
+        RuntimeExpr::Value(_) | RuntimeExpr::ImportedDeclarationRef { .. } => {
+            ResultPhaseSummary::SPECIALIZED
+        }
     };
     if is_source_join(expr) {
         if forced_carrier_joins.contains(&origin) {
             // Propagate lowering's previous admission refusal as carrier phase
             // through the same lattice used by naturally carried joins.
             summary.phase = ResultPhase::CarrierRequired;
+        }
+        if summary.is_host_answer && summary.phase == ResultPhase::SpecializedOnly {
+            if let Some(chosen) = host_answer_chosen {
+                chosen.set(true);
+                summary.phase = ResultPhase::CarrierRequired;
+            }
         }
         #[cfg(feature = "px8-ds-test-support")]
         let forced_match = summary.phase == ResultPhase::SpecializedOnly
@@ -876,16 +906,49 @@ fn exit_code_answer_joins(
     Ok(joins)
 }
 
+/// The joins that an attempt plans as words although their arms alone would give them
+/// scalar lanes.
+#[derive(Debug)]
+pub(in crate::cranelift_backend) struct WordJoins {
+    /// The joins whose scalar lanes an earlier attempt refused.
+    pub refused: BTreeSet<StaticOriginId>,
+    /// Whether the planner also takes the joins that return a host's answer.
+    pub host_answers: bool,
+    /// Set by the planner: `host_answers` made a word of a join that would have had
+    /// scalar lanes.
+    pub host_answer_chosen: Cell<bool>,
+}
+
+impl WordJoins {
+    /// What the first attempt of a build is told.
+    pub(in crate::cranelift_backend) fn first() -> Self {
+        Self {
+            refused: BTreeSet::new(),
+            host_answers: true,
+            host_answer_chosen: Cell::new(false),
+        }
+    }
+
+    /// No join yet, and none by the planner's own choice.
+    pub(in crate::cranelift_backend) fn only_refused() -> Self {
+        Self {
+            host_answers: false,
+            ..Self::first()
+        }
+    }
+}
+
 pub(super) fn build_join_result_plan(
     plan: &StaticTransitionPlan<'_>,
     functionized_units: bool,
-    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    word_joins: &WordJoins,
 ) -> Result<Vec<Option<PlannedJoinResult>>, CraneliftBackendError> {
-    let mut carrier_joins = forced_carrier_joins.clone();
+    let mut carrier_joins = word_joins.refused.clone();
     if functionized_units {
         carrier_joins.extend(exit_code_answer_joins(plan)?);
     }
     let forced_carrier_joins = &carrier_joins;
+    let host_answer_chosen = word_joins.host_answers.then_some(&word_joins.host_answer_chosen);
     let mut joins = vec![None; plan.source_occurrences.len()];
     for descriptor in &plan.abi.descriptors {
         // The carried body occurrence, with NO root special case. This is
@@ -896,7 +959,13 @@ pub(super) fn build_join_result_plan(
         let root = descriptor.body_occurrence;
         let environment = result_phase_environment_for_owner(plan, root, functionized_units)?;
         summarize_result_phase(
-            plan, root, functionized_units, forced_carrier_joins, &environment, &mut joins,
+            plan,
+            root,
+            functionized_units,
+            forced_carrier_joins,
+            host_answer_chosen,
+            &environment,
+            &mut joins,
         )?;
     }
     for occurrence in plan.source_occurrences.iter().flatten() {
@@ -911,6 +980,7 @@ pub(super) fn build_join_result_plan(
                 occurrence.static_origin,
                 functionized_units,
                 forced_carrier_joins,
+                host_answer_chosen,
                 &environment,
                 &mut joins,
             )?;
@@ -1394,18 +1464,21 @@ mod tests {
             borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let symbols = crate::NativeProcessSymbols::legacy_prelude();
-        let plan = |forced: &BTreeSet<StaticOriginId>| {
+        let plan = |forced: BTreeSet<StaticOriginId>| {
             super::super::plan_static_transition_graph_with_symbols_and_forced_carrier(
                 &expr,
                 &BTreeMap::new(),
                 &symbols,
                 AbiRootIngress::Value,
                 true,
-                forced,
+                &WordJoins {
+                    refused: forced,
+                    ..WordJoins::first()
+                },
             )
             .expect("fixture plans")
         };
-        let initial = plan(&BTreeSet::new());
+        let initial = plan(BTreeSet::new());
         let outer = initial.root_static_origin().expect("outer source origin");
         let inner = initial.semantic.child_origin(outer, 1).expect("inner origin");
         for origin in [inner, outer] {
@@ -1414,7 +1487,7 @@ mod tests {
                 JoinResultRepresentation::NativeScalarPair
             );
         }
-        let forced = plan(&BTreeSet::from([inner]));
+        let forced = plan(BTreeSet::from([inner]));
         // Parent first: a missing phase propagation fails at the enclosing
         // join, even if the forced child's own result pin would also fail.
         for origin in [outer, inner] {
@@ -1807,6 +1880,69 @@ mod tests {
             .join_plan_token(all_trap_plan.root_static_origin().expect("all-trap root"))
             .expect("all-trap join token");
         assert!(!all_trap_token.has_continuing_predecessor);
+    }
+
+    /// Durable invariant. SOURCE: `36 §2.4`, a host operation answers its response type.
+    /// MEASURED: the planned storage of a match with an operation's answer in one arm and
+    /// a number in the other, for an operation that answers a `Result` and for the one
+    /// that answers a truth value, and of a match that takes a field out of the answer.
+    /// CLAIMED: the planner takes a word where lowering would refuse scalar lanes, and
+    /// only there. THE GAP: the arms are built here; `rt_native_service_loop_constant_stack`
+    /// has a program that is lowered once because of it.
+    #[test]
+    fn a_join_that_returns_a_hosts_answer_is_a_word_at_the_first_attempt() {
+        let number = || RuntimeExpr::Value(RuntimeValue::Int(7.into()));
+        use ken_host::HostOpV1::{BufferThaw, ConsoleIsTerminal};
+        let answer = |operation| RuntimeExpr::Effect {
+            family: "decl:fixture::FSOp".to_string(),
+            operation,
+            capability: None,
+            args: match operation {
+                // The buffer, the start and the octets. The buffer is part of the answer.
+                BufferThaw => vec![number(), number(), number()],
+                _ => vec![number()],
+            },
+            bracket_acquire: None,
+        };
+        let choice = |chosen: RuntimeExpr, other: RuntimeExpr| RuntimeExpr::Match {
+            scrutinee: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(true))),
+            cases: [("True", chosen), ("False", other)]
+                .map(|(name, body)| RuntimeMatchCase {
+                    constructor: format!("ctor:fixture::Bool::{name}"),
+                    binders: 0,
+                    body,
+                })
+                .into(),
+            default: trap("no case"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+        };
+        let bound = |operation| RuntimeExpr::Let {
+            value: Box::new(answer(operation)),
+            body: Box::new(RuntimeExpr::Var(0)),
+        };
+        let field = |operation| RuntimeExpr::Match {
+            scrutinee: Box::new(answer(operation)),
+            cases: vec![RuntimeMatchCase {
+                constructor: "ctor:fixture::Result::Ok".to_string(),
+                binders: 1,
+                body: RuntimeExpr::Var(0),
+            }],
+            default: trap("no case"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+        };
+        let truth = || RuntimeExpr::Value(RuntimeValue::Bool(false));
+        for (label, expr, expected) in [
+            ("an answer", choice(answer(BufferThaw), number()), JoinResultRepresentation::CarrierWord),
+            ("the other arm", choice(number(), answer(BufferThaw)), JoinResultRepresentation::CarrierWord),
+            ("a bound answer", choice(bound(BufferThaw), number()), JoinResultRepresentation::CarrierWord),
+            ("a truth value", choice(answer(ConsoleIsTerminal), truth()), JoinResultRepresentation::NativeScalarPair),
+            ("a field", field(BufferThaw), JoinResultRepresentation::NativeScalarPair),
+        ] {
+            let plan = d8_functionized_plan(&expr).expect("the join plans");
+            let root = plan.root_static_origin().expect("a root");
+            let token = plan.join_plan_token(root).expect("a planned join");
+            assert_eq!(token.representation, expected, "{label}");
+        }
     }
 
     #[test]

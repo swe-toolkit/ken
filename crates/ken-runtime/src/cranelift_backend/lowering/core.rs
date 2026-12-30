@@ -2378,7 +2378,7 @@ pub(in crate::cranelift_backend) fn compile_expr_into_module<'a, M: Module>(
         &crate::CheckedBinderIhFields::default(),
         native_join_plan,
         oriented_subcontinuation_plan,
-        &BTreeSet::new(),
+        &WordJoins::only_refused(),
         &refused,
         &mut source_exprs,
     )
@@ -2423,7 +2423,7 @@ pub(in crate::cranelift_backend) fn compile_expr_into_object_module<'a, M: Modul
         &crate::CheckedBinderIhFields::default(),
         native_join_plan,
         oriented_subcontinuation_plan,
-        &BTreeSet::new(),
+        &WordJoins::only_refused(),
         &refused,
         &mut source_exprs,
     )
@@ -2437,8 +2437,9 @@ pub(in crate::cranelift_backend) enum RootAdapter<'s> {
     /// The process input and the capability of a checked `main`, and the functions
     /// of the libraries that the program is linked with.
     Process(&'s crate::LibraryFunctions),
-    /// The carriers of one library export.
-    Library(&'s crate::LibraryExportShape),
+    /// The carriers of one library export, and the functions of the libraries with
+    /// which it was built.
+    Library(&'s crate::LibraryExportShape, &'s crate::LibraryFunctions),
 }
 
 impl RootAdapter<'_> {
@@ -2481,7 +2482,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_module<'a, M: Modu
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
-    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    word_joins: &WordJoins,
     refused_scalar_join: &std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
@@ -2498,7 +2499,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_module<'a, M: Modu
         binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
-        forced_carrier_joins,
+        word_joins,
         refused_scalar_join,
         source_exprs,
     )
@@ -2519,7 +2520,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
-    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    word_joins: &WordJoins,
     refused_scalar_join: &std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
@@ -2536,7 +2537,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
         binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
-        forced_carrier_joins,
+        word_joins,
         refused_scalar_join,
         source_exprs,
     )
@@ -2556,7 +2557,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
-    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    word_joins: &WordJoins,
     refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
@@ -2573,7 +2574,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
-        forced_carrier_joins,
+        word_joins,
         refused_scalar_join,
         source_exprs,
     );
@@ -2596,7 +2597,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
-    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    word_joins: &WordJoins,
     refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
@@ -2659,14 +2660,14 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         match root {
             RootAdapter::Value { .. } => AbiRootIngress::Value,
             RootAdapter::Process(_) => AbiRootIngress::Process,
-            RootAdapter::Library(shape) => {
+            RootAdapter::Library(shape, _) => {
                 AbiRootIngress::Arguments(super::library_export::argument_count(shape)?)
             },
         },
         true,
-        forced_carrier_joins,
+        word_joins,
     )?;
-    static_transition_plan.check_forced_source_expr_identity(forced_carrier_joins, source_exprs)?;
+    static_transition_plan.check_forced_source_expr_identity(&word_joins.refused, source_exprs)?;
     // No full compilation may execute Boxed R until a graph-authorized
     // consumer and a discriminating execution witness exist. The planner
     // still issues its complete slot schema; this boundary is before every
@@ -3123,10 +3124,10 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     )?;
     let process_mode = matches!(root, RootAdapter::Process(_));
     let library_calls = match root {
-        RootAdapter::Process(functions) => {
+        RootAdapter::Process(functions) | RootAdapter::Library(_, functions) => {
             super::library_call::define_library_calls(&mut module, functions)?
         }
-        RootAdapter::Value { .. } | RootAdapter::Library(_) => Default::default(),
+        RootAdapter::Value { .. } => Default::default(),
     };
     let host_dispatch = if process_mode {
         let mut host_sig = module.make_signature();
@@ -3157,7 +3158,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     ticket_sig.params.push(AbiParam::new(module.target_config().pointer_type()));
     ticket_sig.returns.push(AbiParam::new(types::I64));
     // A library's import set holds neither selected-call helper.
-    let selects_calls = !matches!(root, RootAdapter::Library(_));
+    let selects_calls = !matches!(root, RootAdapter::Library(..));
     let selected_call_issue = selects_calls
         .then(|| module.declare_function("ken_selected_call_v1_issue", Linkage::Import, &ticket_sig))
         .transpose()
@@ -3400,7 +3401,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         constant_texts: Some(Default::default()),
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
-        forced_carrier_joins: forced_carrier_joins.clone(),
+        forced_carrier_joins: word_joins.refused.clone(),
         refused_scalar_join: Some(refused_scalar_join),
         native_join_plan,
         consumed_join_sites: BTreeSet::new(),
@@ -3422,7 +3423,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         assumptions: BTreeSet::new(),
         unsupported: Vec::new(),
         process_object: process_mode,
-        library_object: matches!(root, RootAdapter::Library(_)),
+        library_object: matches!(root, RootAdapter::Library(..)),
         process_symbols: process_symbols.clone(),
         binder_ih_fields: binder_ih_fields.clone(),
         sealed_binder_field_trap: None,
@@ -3616,7 +3617,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         compiler.finish_grafted_spine_control_graph()?;
         compiler.require_complete_join_plan_consumption()?;
         compiler.require_complete_dynamic_splice_edge_consumption()?;
-        if matches!(root, RootAdapter::Library(_))
+        if matches!(root, RootAdapter::Library(..))
             && !matches!(
                 root_result.decoder,
                 Some(super::ResultDecoder::Boundary | super::ResultDecoder::TrapOnly)
@@ -8443,8 +8444,15 @@ impl<'a> Lowering<'a> {
         // IS a match), so that body's origin is their parent.
         let bridge =
             immediate_binder_eliminator(case_body.expr, argument_binder_offset, args.len());
-        let bridge =
-            bridge.filter(|(field, _)| requires_heterogeneous_deforestation(&args[*field]));
+        // The match whose case a bridge passes by.
+        let host = match eliminator {
+            EliminatorFrame::Computational(frame) => frame.checked_frame_id,
+            _ => None,
+        };
+        let bridge = bridge.filter(|(field, consumer)| {
+            requires_heterogeneous_deforestation(&args[*field])
+                && !self.an_arm_returns_to(&args[*field], *consumer, host)
+        });
 
         if let Some((field, consumer)) = bridge {
             if before_join {
@@ -9796,21 +9804,19 @@ impl<'a> Lowering<'a> {
                 });
                 for (slot_index, position) in (0..case.ih_binder_count()).rev().zip(case.ih_positions().rev()) {
                     let slot_template_id = ih_slots[slot_index];
-                    // No Ken program passes here with a slot whose result returns to an
-                    // enclosing match (a lifted slot), so with a pair around a child.
-                    // Such a match reads a field of the case around it. It meets the
-                    // constructor itself, as here, only if that case was put off too,
-                    // and so on out to the match the slot returns to. That match has then
-                    // entered no case, and `lifted_host_of` refuses the slot below.
-                    // Tried: a list whose rest, and a container whose flag, is chosen at
-                    // run time and matched at once. The build is refused before it
-                    // comes here, with a pair around the child and without one.
-                    let child = self.child_of_ih_slot(
-                        builder, constructor_args[position].clone(), frame.cases, alternative, slot_index,
-                        frame.static_origin,
-                    )?;
+                    // A slot whose result returns to an enclosing match (a lifted slot) has
+                    // no place here. Such a match reads a field of the case around it. It
+                    // meets the constructor itself, as here, only if that case was put off
+                    // too, and so on out to the match the slot returns to, which has then
+                    // entered no case. A pair around a child stands only at such a slot.
+                    if slot_index >= case.recursive_positions.len() {
+                        return Err(unsupported(LoweringCause::PlannerInvariant,
+                            "LiftedHostReentry",
+                            "a lifted slot stands in a case that was put off with its host",
+                        ));
+                    }
                     let induction_hypothesis = self.make_computational_recursor(
-                        child,
+                        constructor_args[position].clone(),
                         frame.cases.to_vec(),
                         frame.default.clone(),
                         outer_tail.clone(),

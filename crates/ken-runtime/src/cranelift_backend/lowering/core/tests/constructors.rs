@@ -33,6 +33,86 @@ use crate::cranelift_backend::artifact::native_isa_for_lowering_tests as native_
 use crate::cranelift_backend::artifact::native_platform_target_name_for_lowering_tests as native_platform_target_name;
 use crate::fnv1a_64;
 
+/// Durable invariant. MEASURED: for each form of a field that a bridge takes, the
+/// constructors that its arms build. CLAIMED: whether an arm holds a child is asked of
+/// each arm that can run. THE GAP: a form that a bridge learns to take later needs a
+/// line here.
+#[test]
+fn the_constructors_of_a_field_are_those_of_all_its_arms() {
+    use std::collections::BTreeSet;
+    let built = |constructor: &str| RuntimeExpr::Construct {
+        constructor: constructor.into(),
+        args: Vec::new(),
+    };
+    let default = || RuntimeTrap {
+        code: RuntimeTrapCode::ExplicitTrap,
+        message: "no case".into(),
+    };
+    let arm = |constructor: &str, body: RuntimeExpr| crate::RuntimeMatchCase {
+        constructor: constructor.into(),
+        binders: 0,
+        body,
+    };
+    let two = || RuntimeExpr::If {
+        scrutinee: Box::new(RuntimeExpr::Var(0)),
+        then_expr: Box::new(built("One")),
+        else_expr: Box::new(built("Two")),
+    };
+    let choice = || RuntimeExpr::Match {
+        scrutinee: Box::new(RuntimeExpr::Var(0)),
+        cases: vec![arm("Zero", built("Three")), arm("Suc", two())],
+        default: default(),
+        borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
+    };
+    // The second arm answers the result of the match itself.
+    let fold = RuntimeExpr::ComputationalMatch {
+        scrutinee: Box::new(RuntimeExpr::Var(0)),
+        cases: vec![
+            crate::RuntimeComputationalMatchCase {
+                constructor: "Zero".into(),
+                argument_binders: 0,
+                recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
+                body: two(),
+            },
+            crate::RuntimeComputationalMatchCase {
+                constructor: "Suc".into(),
+                argument_binders: 1,
+                recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
+                body: RuntimeExpr::Call { callee: Box::new(RuntimeExpr::Var(0)), args: Vec::new() },
+            },
+        ],
+        default: default(),
+    };
+    let call = |callee: RuntimeExpr| RuntimeExpr::Call { callee: Box::new(callee), args: Vec::new() };
+    let closure = RuntimeExpr::Closure { captures: Vec::new(), params: Vec::new(), body: Box::new(two()) };
+    let lexical = RuntimeExpr::LexicalClosure { captures: Vec::new(), params: Vec::new(), body: Box::new(two()) };
+    for (field, expected) in [
+        (two(), vec!["One", "Two"]),
+        (choice(), vec!["One", "Three", "Two"]),
+        (fold, vec!["One", "Two"]),
+        (call(closure), vec!["One", "Two"]),
+        (call(lexical), vec!["One", "Two"]),
+        (
+            call(RuntimeExpr::Closure {
+                captures: Vec::new(),
+                params: Vec::new(),
+                body: Box::new(RuntimeExpr::Let {
+                    value: Box::new(RuntimeExpr::Var(0)),
+                    body: Box::new(RuntimeExpr::CheckedJoinSite { site_id: 0, body: Box::new(choice()) }),
+                }),
+            }),
+            vec!["One", "Three", "Two"],
+        ),
+    ] {
+        assert!(requires_heterogeneous_deforestation(&field), "{field:?}");
+        let mut found = BTreeSet::new();
+        constructors_of_arms(&field, &mut found);
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), expected, "{field:?}");
+    }
+}
+
 /// Promise class: durable invariant. The number of `Let`s in front of a value is
 /// no limit: a value behind 0, 64, 65 and 66 of them compiles whole.
 /// The compile at depth 64 or 65 overflows a stated 4 MiB test thread but passes at

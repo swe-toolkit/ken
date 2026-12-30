@@ -187,8 +187,13 @@ GNU takes `--c`, though two names begin so, because both are the same option. So
 it is a name of its own here. With a value GNU refuses it under its first full
 name, `--csh`, and `after_argument` does that.
 
+`--=` gives a value to no name at all, so it could be any option. GNU lists seven
+names then. It leaves out `--sh`, which means the same as the first of them. For
+this the two dashes alone are a name here. They reach it only with a `=`, since
+without one they end the options.
+
 ```ken
-data Flag = ForShell Shell | PrintsDatabase | PrintsTable | PrintsText Bytes
+data Flag = ForShell Shell | PrintsDatabase | PrintsTable | PrintsText Bytes | AnyOption
 
 const long_names : List (ValuedName Flag) =
   Cons (ValuedName Flag) (MkValuedName Flag b"--bourne-shell" NoValue (ForShell Bourne))
@@ -200,7 +205,8 @@ const long_names : List (ValuedName Flag) =
   (Cons (ValuedName Flag) (MkValuedName Flag b"--print-ls-colors" NoValue PrintsTable)
   (Cons (ValuedName Flag) (MkValuedName Flag b"--help" NoValue (PrintsText help_text))
   (Cons (ValuedName Flag) (MkValuedName Flag b"--version" NoValue (PrintsText version_text))
-  (Nil (ValuedName Flag))))))))))
+  (Cons (ValuedName Flag) (MkValuedName Flag b"--" MayTake AnyOption)
+  (Nil (ValuedName Flag)))))))))))
 
 fn no_letter_takes (_letter : UInt8) : Takes = NoValue
 
@@ -215,8 +221,7 @@ fn after_argument (seen : Settings) (argument : Given Flag) : Result Ending Sett
     GivenLong flag value ↦
       match value {
         None ↦ with_flag seen flag;
-        Some _ ↦
-          Err Ending Settings (misuse b"dircolors" b"option '--csh' doesn't allow an argument")
+        Some text ↦ Err Ending Settings (misuse b"dircolors" (valued flag text))
       };
     GivenLetter letter _ ↦
       match letter {
@@ -235,6 +240,22 @@ fn after_argument (seen : Settings) (argument : Given Flag) : Result Ending Sett
       }
   }
 
+-- Why a value is wrong, for the two names that get as far as this with one.
+fn valued (flag : Flag) (value : Bytes) : Bytes =
+  let not_for_csh : Bytes =
+    b"option '--csh' doesn't allow an argument"
+  in
+    match flag {
+      ForShell _ ↦ not_for_csh;
+      PrintsDatabase ↦ not_for_csh;
+      PrintsTable ↦ not_for_csh;
+      PrintsText _ ↦ not_for_csh;
+      AnyOption ↦
+        bytes_concat
+          (bytes_concat b"option '--=" value)
+          b"' is ambiguous; possibilities: '--bourne-shell' '--csh' '--c-shell' '--print-database' '--print-ls-colors' '--help' '--version'"
+    }
+
 fn with_flag (seen : Settings) (flag : Flag) : Result Ending Settings =
   match seen {
     MkSettings shell prints_database prints_table operands ↦
@@ -246,7 +267,8 @@ fn with_flag (seen : Settings) (flag : Flag) : Result Ending Settings =
             (MkSettings (Some Shell named) prints_database prints_table operands);
         PrintsDatabase ↦ Ok Ending Settings (MkSettings shell True prints_table operands);
         PrintsTable ↦ Ok Ending Settings (MkSettings shell prints_database True operands);
-        PrintsText text ↦ Err Ending Settings (OwnText text)
+        PrintsText text ↦ Err Ending Settings (OwnText text);
+        AnyOption ↦ Ok Ending Settings seen
       }
   }
 
@@ -1003,9 +1025,9 @@ Measured against coreutils 9.7 with `LC_ALL=C`. All but the last have test rows:
 
 - **The comments of the database** that `-p` prints are this tool's own. The
   settings and the terminals are the same, in the same order.
-- **Patterns with a list that is not well formed,** such as `[a-` or `[a[=]`,
-  can get another answer than from GNU. The design notes of
-  `Data.Text.ShellPattern` say which.
+- **Some patterns with a list,** such as `[a-`, `[[.a.]-]` or `[a[:foo:]]`, can get
+  another answer than from GNU. `Data.Text.ShellPattern` says which, under
+  "Lists with another answer than in C".
 - **`--help` and `--version`** print this tool's own text.
 - **Only paths under the working directory.** An absolute path, a path through
   `..` and a symbolic link that leads out of that directory fail with `Capability

@@ -272,6 +272,27 @@ impl CraneliftBackendError {
     pub fn code(&self) -> ken_diagnostic::Code {
         self.cause().code()
     }
+
+    /// Whether this error refuses the program: it has a shape or a size that this
+    /// lowering does not take. Another plan of the same program may avoid that. Every
+    /// other error says that the compiler or its target failed. No other plan may hide
+    /// it.
+    pub(super) fn refuses_the_program(&self) -> bool {
+        match self {
+            Self::Unsupported(_) | Self::ResidualRepresentationRequired { .. } => true,
+            Self::Backend(failure) => match failure.cause() {
+                LoweringCause::Fragment | LoweringCause::Capacity => true,
+                LoweringCause::PlannerInvariant
+                | LoweringCause::FinishedCode
+                | LoweringCause::Admission
+                | LoweringCause::Backend
+                | LoweringCause::ResourceEnforcement => false,
+            },
+            Self::CapacityExhausted(_)
+            | Self::SelectedCallIntegrity(_)
+            | Self::ProfileMismatch(_) => false,
+        }
+    }
 }
 
 impl BackendFailure {

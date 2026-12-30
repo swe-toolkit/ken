@@ -115,7 +115,7 @@ use super::effects::{
 use super::immediate_bridge::publish_immediate_bridge_realization_plan;
 #[allow(unused_imports)]
 use super::joins_traps::{
-    build_join_result_plan, planned_partiality_trap, JoinPlanToken, JoinResultRepresentation,
+    build_join_result_plan, planned_partiality_trap, JoinPlanToken, JoinResultRepresentation, WordJoins,
     PlannedJoinResult,
 };
 use super::occurrences::{
@@ -1339,7 +1339,7 @@ impl<'src> Planner<'src> {
         symbols: &crate::NativeProcessSymbols,
         root_ingress: AbiRootIngress,
         functionized_units: bool,
-        forced_carrier_joins: &BTreeSet<StaticOriginId>,
+        word_joins: &WordJoins,
     ) -> Result<StaticTransitionPlan<'src>, CraneliftBackendError> {
         self.reconcile_realized_checked_ih_recursors()?;
         let (synthesized_identities, synthesized_io_roles) =
@@ -1457,7 +1457,7 @@ impl<'src> Planner<'src> {
         self.finish_after_static_response_context_plan(
             &causal_contexts,
             functionized_units,
-            forced_carrier_joins,
+            word_joins,
         )
         .map_err(|error| {
             #[cfg(feature = "px8-ds-test-support")]
@@ -1471,7 +1471,7 @@ impl<'src> Planner<'src> {
         &mut self,
         causal_contexts: &[PlannedContinuationContext],
         functionized_units: bool,
-        forced_carrier_joins: &BTreeSet<StaticOriginId>,
+        word_joins: &WordJoins,
     ) -> Result<(), CraneliftBackendError> {
         let mut causal_abi = self.plan.abi.clone();
         install_continuation_context_abi(&mut causal_abi, causal_contexts)?;
@@ -1500,7 +1500,7 @@ impl<'src> Planner<'src> {
         // pre-schema and post-ownership transport stages consume this record.
         self.plan.k_call_placements = build_k_call_placement_plan(&self.plan)?;
         self.plan.join_results =
-            build_join_result_plan(&self.plan, functionized_units, forced_carrier_joins)?;
+            build_join_result_plan(&self.plan, functionized_units, word_joins)?;
         // The host effect seat plane reads only `source_occurrences` (fixed at
         // scheduling) and `occurrence_authorities` (written once, above), so it
         // is final here. It must precede the aggregate ownership plan: ownership

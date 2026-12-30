@@ -1256,7 +1256,7 @@ pub(super) fn bind_bracket_contexts(
 /// Walk the supplied runtime tree, not the occurrence table populated during
 /// planning. This order is the semantic plane's child order; mismatches refuse
 /// rather than borrowing the original table's cached expression at an origin.
-pub(super) fn direct_children(expr: &RuntimeExpr) -> Vec<&RuntimeExpr> {
+pub(in crate::cranelift_backend) fn direct_children(expr: &RuntimeExpr) -> Vec<&RuntimeExpr> {
     match expr {
         RuntimeExpr::CheckedBracketFinalizer { body, .. }
         | RuntimeExpr::CheckedJoinSite { body, .. }

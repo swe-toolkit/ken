@@ -19,16 +19,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ken_kernel::{whnf, Context, Decl, GlobalId, InductiveDecl, Term};
 
 use super::collect_term_constants;
-use super::library_modules::ModuleTable;
+use super::library_modules::{LibraryTable, ModuleTable};
 use super::library_types::reached_from_types;
+use super::native_library::library_key;
 use crate::checked_core::{canonical_symbol_bytes, CanonicalCursor, CanonicalSink, StableSymbol};
 use crate::effects::{EffectRow, RowType};
 use crate::omega_erasure::is_omega_classified;
-use crate::saved_export::{is_of_prelude, DeclaredNames, SavedExportError};
+use crate::saved_export::{is_of_prelude, is_own, DeclaredNames, SavedExportError};
 use crate::ElabEnv;
 
 /// The kinds of an entry in the declaration table.
 const EFFECTS: &str = "effects";
+const LIBRARY: &str = "library";
 const MODULE: &str = "module";
 const REQUIRES: &str = "requires";
 
@@ -66,6 +68,9 @@ pub struct Premises {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeclaredFact {
     Effects(DeclaredEffects),
+    /// The `companion_hash` of a library with which this one was built. The entry is that
+    /// of the library and not of a declaration.
+    Library([u8; 32]),
     /// The path of the file module that declares it.
     Module(String),
     Requires(Premises),
@@ -220,6 +225,7 @@ impl DeclaredFact {
     fn kind(&self) -> &'static str {
         match self {
             Self::Effects(_) => EFFECTS,
+            Self::Library(_) => LIBRARY,
             Self::Module(_) => MODULE,
             Self::Requires(_) => REQUIRES,
         }
@@ -228,6 +234,7 @@ impl DeclaredFact {
     fn content(&self) -> Vec<u8> {
         match self {
             Self::Effects(effects) => effects.encode(),
+            Self::Library(hash) => hash.to_vec(),
             Self::Module(module) => {
                 let mut out = CanonicalSink::new();
                 out.str(module);
@@ -248,6 +255,12 @@ impl DeclaredFact {
     fn of_kind(kind: &str, content: &[u8]) -> Result<Self, String> {
         match kind {
             EFFECTS => DeclaredEffects::read(content).map(Self::Effects),
+            LIBRARY => {
+                let hash = content.try_into();
+                Ok(Self::Library(hash.map_err(|_| {
+                    "the hash of a library does not have 32 octets"
+                })?))
+            }
             MODULE => {
                 let cursor = &mut CanonicalCursor::new(content);
                 let module = cursor.read_str()?;
@@ -298,7 +311,8 @@ pub(super) fn read_fact(
 }
 
 /// What the declaration table has an entry for: each export, and what of the library the
-/// types of the exports reach (section 2.3).
+/// types of the exports reach (section 2.3). What is another library's stands in the
+/// companion of that one.
 pub(super) fn described(
     env: &ElabEnv,
     names: &DeclaredNames,
@@ -308,38 +322,43 @@ pub(super) fn described(
     for id in exports {
         described.insert(names.symbol(*id)?.clone(), *id);
     }
-    let of_library = described
-        .into_iter()
-        .filter(|(symbol, _)| !is_of_prelude(symbol));
+    let of_library = described.into_iter().filter(|(symbol, _)| is_own(symbol));
     Ok(of_library
         .map(|(symbol, id)| (canonical_symbol_bytes(&symbol), (symbol, id)))
         .collect())
 }
 
 /// The table of a library, as its source states the facts and with the check that a
-/// program makes of them. `modules` are what file modules declare.
+/// program makes of them. `modules` are what file modules declare, which can be more than
+/// what is `described`, and `libraries` those with which it was built.
 pub(super) fn library_declarations(
     env: &ElabEnv,
     names: &DeclaredNames,
     exports: &[GlobalId],
     described: &Described,
     modules: &ModuleTable,
+    libraries: &LibraryTable,
 ) -> Result<DeclarationTable, Refused> {
     let mut table = Vec::with_capacity(described.len());
+    let modules = modules.iter();
+    let modules = modules.map(|(symbol, m)| (symbol.clone(), DeclaredFact::Module(m.clone())));
+    let libraries = libraries.iter();
+    let libraries = libraries.map(|(path, hash)| (library_key(path), DeclaredFact::Library(*hash)));
+    table.extend(modules.chain(libraries));
     for (symbol, id) in described.values() {
         let facts = DeclaredFact::of_source(env, *id);
-        let mut facts = facts.map_err(|reason| (symbol.clone(), reason))?;
-        facts.extend(modules.get(symbol).cloned().map(DeclaredFact::Module));
-        facts.sort_by_key(DeclaredFact::kind);
+        let facts = facts.map_err(|reason| (symbol.clone(), reason))?;
         table.extend(facts.into_iter().map(|fact| (symbol.clone(), fact)));
     }
+    table.sort_by_cached_key(|(symbol, fact)| (canonical_symbol_bytes(symbol), fact.kind()));
     checked_declarations(env, names, exports, described, &table)?;
     Ok(table)
 }
 
 /// Step 4 of section 6: `table` states the effects of each declaration that it must
 /// describe, and nothing of any other, and says no less than the checked declarations
-/// show. The entries by identity, without the modules, which `check_modules` holds.
+/// show. The entries by identity, without the modules, which `check_modules` holds, and the
+/// libraries, which step 2 did.
 pub(super) fn checked_declarations(
     env: &ElabEnv,
     names: &DeclaredNames,
@@ -367,7 +386,7 @@ pub(super) fn checked_declarations(
                     .map_err(refused)?;
                 checked.push((id, fact.clone()));
             }
-            DeclaredFact::Module(_) => {}
+            DeclaredFact::Library(_) | DeclaredFact::Module(_) => {}
             DeclaredFact::Requires(premises) => {
                 let id = stated()?;
                 // A data type takes no premise.

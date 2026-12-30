@@ -10,6 +10,8 @@
 #   call NAME USER GROUP            a change that was made. `-` leaves a number as it is.
 #   refused NAME USER GROUP ERRNO   a change that was not made
 #   exit CODE     if it is not 0
+#   or            another whole answer follows, from a folder that lists its entries in another
+#                 order: of two names of one file, the first that is met has the change
 # An entry is `file NAME TEXT MODE`, `dir NAME MODE`, `fifo NAME MODE`, `socket NAME MODE` or
 # `link NAME TEXT`, then its access time and its modification time (one time stands for both
 # after `link`). `same NAME OTHER` is another name of a file, and `owner NAME USER GROUP` is who
@@ -1078,6 +1080,47 @@ call f 1000 999
 call s 1000 999
 call hard 1000 999
 call g 1000 999
+call . 1000 999
+or
+> changed ownership of 'd/sub/b' from node:node to node:npm
+> changed ownership of 'd/sub' from node:node to node:npm
+> changed ownership of './hard' from node:python to node:npm
+> changed ownership of './top' from node:node to node:npm
+> changed ownership of './n' from node:node to node:npm
+> changed ownership of './l' from node:node to node:npm
+> changed ownership of './out' from node:node to node:npm
+> changed ownership of './od/z' from node:node to node:npm
+> changed ownership of './od' from node:node to node:npm
+> changed ownership of './d/ld' from node:node to node:npm
+> changed ownership of './d/lo' from node:node to node:npm
+> changed ownership of './d/a' from node:node to node:npm
+> changed ownership of './d' from node:node to node:npm
+> changed ownership of './t' from node:node to node:npm
+> changed ownership of './s' from node:node to node:npm
+> changed ownership of './g' from node:node to node:npm
+> changed ownership of './f' from node:node to node:npm
+> changed ownership of '.' from node:node to node:npm
+now file s x 755 60.000000000 60.000000000
+call d/sub/b 1000 999
+call d/sub 1000 999
+call hard 1000 999
+call hard 1000 999
+call top 1000 999
+call n 1000 999
+call l 1000 999
+call out 1000 999
+call od/z 1000 999
+call od 1000 999
+call d/ld 1000 999
+call d/lo 1000 999
+call d/a 1000 999
+call d/sub/b 1000 999
+call d/sub 1000 999
+call d 1000 999
+call t 1000 999
+call s 1000 999
+call g 1000 999
+call f 1000 999
 call . 1000 999
 $ -R --preserve-root --no-preserve-root -c node:npm d/sub
 given root

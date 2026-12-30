@@ -210,7 +210,9 @@ impl ImmediateBridgeRealization {
 
 /// Classify only the four ruled immediate-bridge spellings. This function is
 /// pure: it reads source structure and returns borrowed source components, but
-/// stores no expression and creates no identity.
+/// stores no expression and creates no identity. Lowering asks one more question,
+/// about results that return to the match around (`Lowering::an_arm_returns_to`),
+/// for which it needs the checked plan.
 pub(in crate::cranelift_backend) fn classify_immediate_bridge<'a>(
     body: &'a RuntimeExpr,
     producer_args: &'a [RuntimeExpr],

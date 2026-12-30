@@ -1,8 +1,8 @@
 # The patterns of the shell
 
 `Data.Text.ShellPattern` says whether a name fits a pattern such as `*.gz`,
-`file?` or `[a-z]*`, as the C library's `fnmatch` does for the C locale for
-patterns that are well formed.
+`file?` or `[a-z]*`, as the C library's `fnmatch` does for the C locale. [A few
+unusual lists](#lists-with-another-answer-than-in-c) get another answer.
 
 ## Contents
 
@@ -946,17 +946,27 @@ pub proof star_fits_all for fits (name : List UInt8) : IsTrue (fits ByAnyPiece s
   each length for each `*` multiplies the lengths instead.
 - **A list that is not closed is no mistake.** `[` alone is a common name of a
   program, and a `[` without a `]` has to fit it.
-- **Lists that are not well formed** can get another answer than from the C
-  library. A pattern that ends in the middle of a range, as `[a-` does, fits
-  itself here and nothing there. One that ends in `[=` where a member begins, as
-  `[[=` does, fits nothing here and can fit itself there. And if `[=` begins no
-  kind, as in `[a[=]`, the C library does not find the `a` before it, and this
-  package does.
 - **Lists of octets, not `Bytes`.** The laws go through the pattern octet by
   octet, and the reader does so too.
 - **Not here:** braces such as `{a,b}` and the pieces `+(...)` and `?(...)` of
   some shells. `fnmatch` does not know the first, and the others only as an
   extension.
+
+### Lists with another answer than in C
+
+The C library stops at the first member that an octet fits, and then only looks
+for the end of the list. This package reads the whole list before it compares
+anything. That explains the last two of these differences from GNU C library
+2.41:
+
+| List | For example | Fits here | Fits in the C library |
+|---|---|---|---|
+| The pattern ends in the middle of a range. | `[a-` | itself | nothing |
+| The pattern ends in `[=` where a member begins. | `[[=` | nothing | itself |
+| `[=` begins no kind. The C library loses the member before it. | `[a[=]` | `a`, `[` and `=` | `[` and `=` |
+| A `-` stands at the end, right behind an octet in `[.` and `.]`. This list is well formed, and the C library loses that octet. | `[[.a.]-]` | `a` and `-` | `-` |
+| A kind or a symbol that does not exist stands behind a member that fits. | `[a[:foo:]]` | nothing | `a` |
+| `[:` or `[=` ends a range, behind a member that fits. Here the `[` ends the range, and the next `]` the list. The C library passes over a whole kind. | `[a!-[:space:]]` | `a]`, not `a` | `a`, not `a]` |
 
 ## References
 

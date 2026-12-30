@@ -102,22 +102,7 @@ import Capability.Filesystem.Backup
 
 import Capability.Filesystem.Path.Name (base_name, dir_name)
 
-import Capability.Filesystem.Path.Posix (MkPath, path_render)
-
-import Capability.Filesystem.Path.Resolve
-  (Answer,
-    CannotTell,
-    Fails,
-    Follow,
-    LastMayMiss,
-    Name,
-    Resolved,
-    job_in,
-    resolve,
-    same_name,
-    segments_of,
-    steps_of,
-    travel)
+import Capability.Filesystem.Path.Resolve (path_without_links)
 
 import Capability.Parsing.Numeric (render_decimal)
 
@@ -1272,43 +1257,17 @@ proc real_place
     visits [FS] =
   host_bind
     AFull
-    Answer
+    (Result IOError Bytes)
     Bytes
-    (resolve AFull (job_in AFull cap LastMayMiss working) Follow directory)
-    (λanswer.
+    (path_without_links AFull cap working directory)
+    (λfound.
       host_pure
         AFull
         Bytes
-        (match answer {
-          Fails _ ↦ directory;
-          CannotTell ↦ directory;
-          Resolved place _ ↦
-            match path_between
-              (reverse Name (travel (Nil Name) (steps_of working)))
-              (reverse Name place) {
-              Some found ↦ found;
-              None ↦ directory
-            }
+        (match found {
+          Err _ ↦ directory;
+          Ok place ↦ place
         }))
-
--- What the names of a place are after those of the working directory.
-fn path_between (from : List Name) (place : List Name) : Option Bytes =
-  match from {
-    Nil ↦
-      match place {
-        Nil ↦ Some Bytes b".";
-        Cons _ _ ↦ Some Bytes (path_render (MkPath False (segments_of place)))
-      };
-    Cons first rest ↦
-      match place {
-        Nil ↦ None Bytes;
-        Cons name more ↦
-          match same_name first name {
-            True ↦ path_between rest more;
-            False ↦ None Bytes
-          }
-      }
-  }
 
 fn nothing_made (report : Report) : Progress =
   {report = report, made = empty Int Made Ord_instance_Int}
@@ -3267,5 +3226,5 @@ number.
 - **`ken fmt` puts a whole record on one line**, so two of them here are wider
   than 100 columns.
 - **Copied code.** `look`, `follow` and what stands around them follow
-  `examples/cp`, as do `path_between` and the messages. The modes, the names of
+  `examples/cp`, as do `real_place` and the messages. The modes, the names of
   backups, the options and the report come from the catalog.

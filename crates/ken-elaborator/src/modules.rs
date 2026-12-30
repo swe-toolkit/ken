@@ -164,6 +164,10 @@ pub struct ModuleState {
     /// ordinary load comes to an import of it. Which instance a module may use without
     /// a word depends on the packages before it.
     instances_ahead: HashSet<String>,
+    /// The names that the declarations and constructors of imported libraries have in the
+    /// saved exports of others (46 section 1.3). What is made of a library's source here
+    /// has another name, which depends on the order of the imports.
+    pub(crate) library_names: HashMap<ken_kernel::GlobalId, crate::checked_core::StableSymbol>,
     /// The saved modules of this run. Without them every module is checked from
     /// source, and nothing is written.
     pub saved_modules: Option<SavedModules>,
@@ -347,6 +351,7 @@ impl ModuleState {
             !removed.contains(parent)
         });
         self.private_ids.retain(|id| !removed.contains(id));
+        self.library_names.retain(|id, _| !removed.contains(id));
         self.scoped_constructor_types
             .retain(|id| !removed.contains(id));
         self.prelude_floor_ids.retain(|_, id| !removed.contains(id));
@@ -3249,8 +3254,9 @@ pub(crate) fn install_library_unit(
         }
         let effects = match fact {
             crate::compiler_driver::DeclaredFact::Effects(effects) => effects,
-            // `check_modules` has read it.
-            crate::compiler_driver::DeclaredFact::Module(_) => continue,
+            // The import of the library has read them.
+            crate::compiler_driver::DeclaredFact::Library(_)
+            | crate::compiler_driver::DeclaredFact::Module(_) => continue,
             crate::compiler_driver::DeclaredFact::Requires(premises) => {
                 let counts = (premises.parameters, premises.premises);
                 elab.preconditions.insert(id, counts);

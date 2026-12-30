@@ -778,24 +778,17 @@ fn a_request_that_is_not_complete_is_refused() {
     // Without the option there is no library, and no source either.
     let output = folder.build(CALLS_F, &[]);
     assert!(!output.status.success());
-    // A library that imports a library.
+    // The libraries stand before the option.
     folder.write("M.ken", SUCCESSOR);
-    for order in [0, 1] {
-        let mut command = folder.ken();
-        let import = |command: &mut Command| {
-            command.arg("--import-library").arg(&companion).arg(&hash);
-        };
-        if order == 0 {
-            import(&mut command);
-        }
-        command.args(["--library", "f"]);
-        if order == 1 {
-            import(&mut command);
-        }
-        let output = command
-            .args(["M.ken", "out"].map(|name| folder.path(name)))
-            .output()
-            .unwrap();
-        assert!(String::from_utf8(output.stderr).unwrap().contains("C0028"));
-    }
+    let output = folder
+        .ken()
+        .args(["--library", "f", "--import-library"])
+        .arg(&companion)
+        .arg(&hash)
+        .args(["M.ken", "out"].map(|name| folder.path(name)))
+        .output()
+        .unwrap();
+    let error = String::from_utf8(output.stderr).unwrap();
+    let reason = "--import-library stands before --library";
+    assert!(error.contains("C0028") && error.contains(reason), "{error}");
 }

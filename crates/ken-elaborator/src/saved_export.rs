@@ -51,6 +51,7 @@ pub const MAX_SAVED_DEPTH: usize = 512;
 
 const PRELUDE: &str = "prelude";
 const SOURCE: &str = "source";
+const LIBRARY: &str = "library:";
 
 /// Why an export is not written, or a file is not accepted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,11 +90,13 @@ pub enum SavedExportError {
     },
     /// The admitted declaration is not the one that the octets describe.
     Compare { symbol: StableSymbol },
-    /// The declaration of a file module is not the one that `holder` has.
+    /// The declaration of a file module or of a library is not the one that `holder` has.
     Differs {
         symbol: StableSymbol,
         holder: String,
     },
+    /// The file has a declaration of a library that the companion does not list.
+    Unlisted { symbol: StableSymbol },
     /// The file lists something that the root does not use, or lacks something
     /// that it does use.
     Reach { symbol: StableSymbol, listed: bool },
@@ -132,10 +135,20 @@ impl fmt::Display for SavedExportError {
                 write!(f, "{symbol} is not the declaration that was admitted")
             }
             Self::Differs { symbol, holder } => {
-                let name = symbol.components.get(1..).unwrap_or_default().join(".");
+                let own = 1 + usize::from(library_of(symbol).is_some());
+                let name = symbol.components.get(own..).unwrap_or_default().join(".");
                 write!(
                     f,
                     "the library was built with another {name} than {holder} has"
+                )
+            }
+            Self::Unlisted { symbol } => {
+                let library = library_of(symbol).unwrap_or_default();
+                let name = symbol.components.get(2..).unwrap_or_default().join(".");
+                write!(
+                    f,
+                    "it holds {name} of the library {library}, with which the companion does not \
+                     say that it was built"
                 )
             }
             Self::Reach { symbol, listed } => {
@@ -269,7 +282,8 @@ fn is_literal(env: &GlobalEnv, id: GlobalId) -> bool {
 }
 
 /// The saved name of every declaration and constructor: its package is `prelude` or
-/// `source`. A literal has another one, which only [`Named`] gives it.
+/// `source`, and one of an imported library names that too. A literal has another one,
+/// which only [`Named`] gives it.
 pub(crate) fn saved_symbols(
     env: &ElabEnv,
 ) -> Result<BTreeMap<GlobalId, StableSymbol>, CompilerDriverError> {
@@ -277,9 +291,31 @@ pub(crate) fn saved_symbols(
     for (id, symbol) in &mut symbols {
         if env.prelude_env.pre_source_names.contains_key(id) {
             symbol.components[0] = PRELUDE.into();
+        } else if let Some(name) = env.module_state.library_names.get(id) {
+            symbol.clone_from(name);
         }
     }
     Ok(symbols)
+}
+
+/// The name that a declaration or constructor of the library `module` has in the saved
+/// exports of others. `symbol` is the one that the library's own have. No source can
+/// write such a name.
+pub(crate) fn of_library(module: &str, symbol: &StableSymbol) -> StableSymbol {
+    let mut symbol = symbol.clone();
+    symbol.components.insert(1, format!("{LIBRARY}{module}"));
+    symbol
+}
+
+/// The library whose declaration has this saved name in the exports of another one.
+pub(crate) fn library_of(symbol: &StableSymbol) -> Option<&str> {
+    symbol.components.get(1)?.strip_prefix(LIBRARY)
+}
+
+/// Whether the package that `symbol` belongs to is neither the prelude nor another
+/// library.
+pub(crate) fn is_own(symbol: &StableSymbol) -> bool {
+    !is_of_prelude(symbol) && library_of(symbol).is_none()
 }
 
 /// Whether a saved name is one of the prelude's.
@@ -354,6 +390,10 @@ impl DeclaredNames {
         self.0.symbols.iter().map(|(id, symbol)| (*id, symbol))
     }
 
+    pub(crate) fn is_literal(&self, id: GlobalId) -> bool {
+        self.0.literals.contains_key(&id)
+    }
+
     /// The declarations and constructors of the prelude, by their saved names.
     pub(crate) fn of_prelude(&self) -> BTreeMap<&StableSymbol, GlobalId> {
         let prelude = self.symbols().filter(|(_, symbol)| is_of_prelude(symbol));
@@ -379,9 +419,9 @@ impl DeclaredNames {
     }
 }
 
-/// The declarations of file modules that an environment has already. A library that was
-/// built from the same modules brings no second copy of them
-/// (`49-library-artifact-contract.md` section 6).
+/// The declarations of file modules, or of one library, that an environment has already.
+/// A library that was built from the same modules, or with that library, brings no second
+/// copy of them (`49-library-artifact-contract.md` section 6).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ModuleDeclarations {
     /// Of the declarations, their constructors and the literals.
@@ -392,6 +432,7 @@ pub(crate) struct ModuleDeclarations {
 #[derive(Clone, Debug)]
 pub(crate) struct ModuleDeclaration {
     pub(crate) id: GlobalId,
+    /// The file module that declares it, or the library in a library's own table.
     pub(crate) module: String,
     /// The library that brought it, or `None` for one that the program loaded.
     pub(crate) library: Option<String>,
@@ -417,6 +458,25 @@ impl ModuleDeclaration {
 impl ModuleDeclarations {
     pub(crate) fn get(&self, symbol: &StableSymbol) -> Option<&ModuleDeclaration> {
         self.found.get(symbol)
+    }
+
+    /// All that the files of the library `module` name, with the `names` that they give,
+    /// under those that the files of others have for it. Neither the prelude's is among it
+    /// nor another library's, which has a table of its own.
+    pub(crate) fn of_library(env: &GlobalEnv, names: &DeclaredNames, module: &str) -> Self {
+        let mut named = Named::default();
+        for (id, symbol) in names.symbols() {
+            match names.0.literals.get(&id) {
+                Some(literal) => named.name_literal(id, literal.clone()),
+                None if is_own(symbol) => named.name(id, of_library(module, symbol)),
+                None => {}
+            }
+        }
+        let mut table = Self::default();
+        let of_module =
+            |_: GlobalId, symbol: &StableSymbol| library_of(symbol).map(|_| module.to_string());
+        table.add(env, &DeclaredNames(named), Some(module), of_module);
+        table
     }
 
     /// What `names` has of the file modules that `module_of` gives.
@@ -1425,8 +1485,9 @@ pub fn read_saved_export(
 
 /// The exports of one library, read into the environment of the program that calls
 /// them. The checks are those of [`read_saved_export`], but for the bare prelude:
-/// other libraries may stand in the environment already. No file can name what is
-/// theirs, because only the prelude has names here.
+/// other libraries may stand in the environment already. A file names what is theirs
+/// under [`of_library`] alone, and only [`Reader::take_of`] gives such a name a meaning:
+/// that of a library which the companion lists.
 ///
 /// The files of one library share their names. What an earlier file declared is
 /// compared and used again.
@@ -1446,15 +1507,9 @@ pub(crate) struct ReadLibrary {
 }
 
 impl<'p> LibraryReader<'p> {
-    /// `modules` has the declarations of the library that a file module declares, with
-    /// the module's path. `present` has those that stand in `env`.
-    pub(crate) fn new(
-        env: &'p ElabEnv,
-        modules: &'p BTreeMap<StableSymbol, String>,
-        present: &'p ModuleDeclarations,
-    ) -> Result<Self, SavedExportError> {
+    pub(crate) fn new(env: &'p ElabEnv, shared: Shared<'p>) -> Result<Self, SavedExportError> {
         let mut reader = Reader::new(env, Named::of_prelude(env)?);
-        reader.shared = Some(Shared { modules, present });
+        reader.shared = Some(shared);
         Ok(Self(reader))
     }
 
@@ -1535,10 +1590,16 @@ impl Known {
     }
 }
 
+/// What the files of a library may share with the environment that they are read into.
 #[derive(Clone, Copy)]
-struct Shared<'p> {
-    modules: &'p BTreeMap<StableSymbol, String>,
-    present: &'p ModuleDeclarations,
+pub(crate) struct Shared<'p> {
+    /// The declarations of the library that a file module declares, with the module's
+    /// path.
+    pub(crate) modules: &'p BTreeMap<StableSymbol, String>,
+    /// Those that stand in the environment.
+    pub(crate) present: &'p ModuleDeclarations,
+    /// The libraries with which it was built, each with what its files name.
+    pub(crate) libraries: &'p BTreeMap<&'p str, &'p ModuleDeclarations>,
 }
 
 impl<'p> Shared<'p> {
@@ -1588,9 +1649,16 @@ impl<'p> Reader<'p> {
             let mut earlier = group.declarations().into_iter();
             let known = |saved: &&Saved<'_>| self.known.0.contains_key(&saved.symbol);
             match earlier.clone().find(known) {
-                None => match self.present(group) {
-                    Some(present) => self.take(group, present)?,
-                    None => self.admit(group)?,
+                None => match (self.shared, library_of(&group.declarations()[0].symbol)) {
+                    (Some(shared), Some(library)) => self.take_of(shared, library, group)?,
+                    _ => match self.present(group) {
+                        Some((present, names)) => {
+                            self.take(group, &present, names)?;
+                            let taken = group.declarations().into_iter();
+                            self.taken.extend(taken.map(|saved| saved.symbol.clone()));
+                        }
+                        None => self.admit(group)?,
+                    },
                 },
                 Some(part) if !earlier.all(|saved| known(&saved)) => {
                     return Err(SavedExportError::Compare {
@@ -1616,7 +1684,7 @@ impl<'p> Reader<'p> {
     /// A present declaration can use one that the file has, but not as that of a module.
     /// Then the library's table is wrong, which the check of the table says: here it
     /// would look like a difference between the two declarations.
-    fn present(&self, group: &Group<'_>) -> Option<Vec<&'p ModuleDeclaration>> {
+    fn present(&self, group: &Group<'_>) -> Option<(Vec<&'p ModuleDeclaration>, &'p Named)> {
         let shared = self.shared?;
         let present = shared.same_module(group)?;
         let used = present
@@ -1628,22 +1696,42 @@ impl<'p> Reader<'p> {
             let known = symbol.and_then(|symbol| self.known.id(symbol));
             known.is_some_and(|known| known != id)
         };
-        (!used.any(is_other)).then_some(present)
+        (!used.any(is_other)).then_some((present, &shared.present.named))
+    }
+
+    /// Let the declarations of `library` stand for `group`, which names them. They are
+    /// never admitted here: the library brought them.
+    fn take_of(
+        &mut self,
+        shared: Shared<'p>,
+        library: &str,
+        group: &Group<'_>,
+    ) -> Result<(), SavedExportError> {
+        let mut present = Vec::new();
+        for saved in group.declarations() {
+            let symbol = saved.symbol.clone();
+            let Some(table) = shared.libraries.get(library) else {
+                return Err(SavedExportError::Unlisted { symbol });
+            };
+            let holder = format!("the library {library}");
+            let found = table.found.get(&symbol);
+            present.push(found.ok_or(SavedExportError::Differs { symbol, holder })?);
+        }
+        self.take(group, &present, &shared.libraries[library].named)
     }
 
     /// Let the present declarations stand for `group`, if they are the same.
     ///
-    /// Their constructors keep the names that they have. By the names of the file and
+    /// Their constructors keep the `names` that they have. By the names of the file and
     /// the places alone, `A | B` and `B | A` would be equal.
     fn take(
         &mut self,
         group: &Group<'_>,
-        present: Vec<&'p ModuleDeclaration>,
+        present: &[&'p ModuleDeclaration],
+        names: &'p Named,
     ) -> Result<(), SavedExportError> {
-        let shared = self.shared.expect("a present declaration is shared");
-        let names = &shared.present.named;
         let declarations = group.declarations();
-        for (saved, present) in declarations.iter().zip(&present) {
+        for (saved, present) in declarations.iter().zip(present) {
             let is = match self.env.inductive(present.id) {
                 Some(_) => Use::Data,
                 None => Use::Value,
@@ -1662,9 +1750,8 @@ impl<'p> Reader<'p> {
                     self.named.name_literal(id, literal.clone());
                 }
             }
-            self.taken.insert(saved.symbol.clone());
         }
-        for (saved, present) in declarations.iter().zip(&present) {
+        for (saved, present) in declarations.iter().zip(present) {
             if !self.is_same(saved, present.id) {
                 return Err(present.differs(&saved.symbol));
             }

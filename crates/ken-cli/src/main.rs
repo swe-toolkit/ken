@@ -168,10 +168,10 @@ fn dispatch() -> i32 {
             check_file(positional.first().map(OsString::as_os_str), report);
             0
         }
-        "native-build" if positional.first().is_some_and(|arg| arg == "--library") => {
-            native_build_library(&positional[1..], report)
-        }
         "native-build" => match library_imports(positional) {
+            Ok((imports, [option, positional @ ..])) if option == "--library" => {
+                native_build_library(&imports, positional, report)
+            }
             Ok((imports, positional)) => native_build_file(
                 &imports,
                 positional.first().map(OsString::as_os_str),
@@ -303,9 +303,6 @@ fn library_imports(
 ) -> Result<(Vec<ken_elaborator::compiler_driver::LibraryImport>, &[OsString]), CliError> {
     let mut imports = Vec::new();
     while let Some((option, rest)) = arguments.split_first() {
-        if option == "--library" && !imports.is_empty() {
-            return Err(CliError::NativeBuildLibraryWithImport);
-        }
         if option != "--import-library" {
             break;
         }
@@ -334,6 +331,36 @@ fn digest_of_hexadecimal(text: &str) -> Option<[u8; 32]> {
         _ => None,
     });
     octets.collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
+/// A module of a catalog, elaborated after the libraries that it calls.
+fn load_with_libraries(
+    imports: &[ken_elaborator::compiler_driver::LibraryImport],
+    root: &Path,
+    entry: &str,
+) -> Result<
+    (
+        ken_elaborator::ElabEnv,
+        ken_elaborator::compiler_driver::ImportedLibraries,
+    ),
+    ken_elaborator::compiler_driver::NativeProgramBuildError,
+> {
+    use ken_elaborator::compiler_driver::{
+        import_libraries, CompilerDriverError, ImportingProgram, NativeProgramBuildError,
+    };
+
+    let mut env = ken_elaborator::ElabEnv::new()
+        .map_err(CompilerDriverError::Elaboration)
+        .map_err(NativeProgramBuildError::Driver)?;
+    let roots = [root.to_path_buf()];
+    let program = ImportingProgram {
+        roots: &roots,
+        program: ken_elaborator::modules::Program::Unit(entry),
+    };
+    let libraries = import_libraries(&mut env, imports, &[program])?;
+    let elaborated = env.elaborate_module_from_roots_v1(&roots, entry);
+    elaborated.map_err(|error| libraries.explain(&env, error))?;
+    Ok((env, libraries))
 }
 
 fn native_build_file(
@@ -406,17 +433,7 @@ fn native_build_file(
                 NativeProgramBuildError,
             };
             (|| {
-                let mut env = ken_elaborator::ElabEnv::new()
-                    .map_err(CompilerDriverError::Elaboration)
-                    .map_err(NativeProgramBuildError::Driver)?;
-                let roots = [unit.root.clone()];
-                let program = compiler_driver::ImportingProgram {
-                    roots: &roots,
-                    program: ken_elaborator::modules::Program::Unit(&unit.entry),
-                };
-                let libraries = compiler_driver::import_libraries(&mut env, imports, &[program])?;
-                env.elaborate_module_from_roots_v1(&roots, &unit.entry)
-                    .map_err(|error| libraries.explain(&env, error))?;
+                let (env, libraries) = load_with_libraries(imports, &unit.root, &unit.entry)?;
                 let name = match format {
                     ken_cli::SourceFormat::Ken => "src/main.ken",
                     ken_cli::SourceFormat::LiterateKen => "src/main.ken.md",
@@ -512,9 +529,14 @@ fn native_build_file(
     }
 }
 
-/// `ken native-build --library <export>... <file.ken> <output-dir>`. There is no
-/// resource profile: the program that links the library owns the store.
-fn native_build_library(args: &[OsString], mut report: Option<resolution_report::ReportFile>) -> i32 {
+/// `ken native-build --library <export>... <file.ken> <output-dir>`, after the libraries
+/// that it is built with. There is no resource profile: the program that links the library
+/// owns the store.
+fn native_build_library(
+    imports: &[ken_elaborator::compiler_driver::LibraryImport],
+    args: &[OsString],
+    mut report: Option<resolution_report::ReportFile>,
+) -> i32 {
     use ken_elaborator::compiler_driver::{
         self, CompilerDriverError, CompilerSource, ElaboratedNativeProgramV1,
         NativeProgramBuildError,
@@ -552,17 +574,14 @@ fn native_build_library(args: &[OsString], mut report: Option<resolution_report:
     let source = CompilerSource::new(format!("src/library.{extension}"), text);
     let built = match &discovered.kind {
         SourcePathKind::CatalogUnit(unit) => (|| {
-            let mut env = ken_elaborator::ElabEnv::new()?;
-            env.elaborate_module_from_roots_v1(&[unit.root.clone()], &unit.entry)?;
-            Ok(env)
-        })()
-        .map_err(CompilerDriverError::Elaboration)
-        .map_err(NativeProgramBuildError::Driver)
-        .and_then(|env| ElaboratedNativeProgramV1::from_loaded_unit(env, source, &unit.entry))
-        .map(|library| (unit.entry.as_str(), library)),
+            let (env, libraries) = load_with_libraries(imports, &unit.root, &unit.entry)?;
+            let library = ElaboratedNativeProgramV1::from_loaded_unit(env, source, &unit.entry)?;
+            Ok((unit.entry.as_str(), library.with_libraries(libraries)))
+        })(),
         SourcePathKind::Isolated(root) => {
             let source = source.with_roots(root.iter().cloned().collect());
-            compiler_driver::elaborate_library_sources(vec![source]).map(|library| (stem, library))
+            compiler_driver::elaborate_native_program_with_libraries(vec![source], imports)
+                .map(|library| (stem, library))
         }
     }
     .and_then(|(name, library)| {
@@ -582,6 +601,11 @@ fn native_build_library(args: &[OsString], mut report: Option<resolution_report:
             }
             for ty in &output.unnamed_types {
                 eprintln!("note: a program that imports {module} cannot name {ty}");
+            }
+            for library in output.companion.libraries().keys() {
+                eprintln!(
+                    "note: a program that uses {module} must name the library {library} before it"
+                );
             }
             for name in &output.of_prelude {
                 eprintln!("note: {module} passes {name} on, and every program has it already");
@@ -608,7 +632,7 @@ fn native_build_library(args: &[OsString], mut report: Option<resolution_report:
 
 fn library_usage(error: CliError) -> i32 {
     emit_cli_error(error);
-    eprintln!("Usage: ken native-build --library <export>... <file.ken> <output-dir>");
+    eprintln!("Usage: ken native-build [--import-library <companion> <companion_hash>]... --library <export>... <file.ken> <output-dir>");
     1
 }
 

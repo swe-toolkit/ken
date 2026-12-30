@@ -410,7 +410,7 @@ pub(crate) fn emit_bound_process_program_object_with_cranelift(
     let native_join_plan = native_join_plan_for_program(program)?;
     let oriented_subcontinuation_plan = oriented_subcontinuation_plan_for_program(program)?;
     let mut source_exprs = BTreeMap::new();
-    let compiled = compile_with_scalar_join_feedback(|forced, refused| {
+    let compiled = compile_with_scalar_join_feedback(|words, refused| {
         compile_program_expr_into_object_module(
             new_object_module("ken-runtime-bound-process-entrypoint")?,
             &entry_symbol,
@@ -430,7 +430,7 @@ pub(crate) fn emit_bound_process_program_object_with_cranelift(
             &binder_ih_fields,
             native_join_plan.clone(),
             oriented_subcontinuation_plan.clone(),
-            forced,
+            words,
             refused,
             &mut source_exprs,
         )
@@ -495,7 +495,7 @@ pub(crate) fn emit_library_export_object_with_cranelift(
     let seed_env =
         NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
     let mut source_exprs = BTreeMap::new();
-    let mut compiled = compile_with_scalar_join_feedback(|forced, refused| {
+    let mut compiled = compile_with_scalar_join_feedback(|words, refused| {
         compile_program_expr_into_object_module(
             new_object_module(native_name)?,
             "ken_library_export",
@@ -508,12 +508,12 @@ pub(crate) fn emit_library_export_object_with_cranelift(
                 .map(|declaration| (declaration.symbol.as_str(), declaration))
                 .collect(),
             None,
-            RootAdapter::Library(shape),
+            RootAdapter::Library(shape, &program.erased_core.metadata.library_functions),
             &symbols,
             &binder_ih_fields,
             native_join_plan.clone(),
             oriented_subcontinuation_plan.clone(),
-            forced,
+            words,
             refused,
             &mut source_exprs,
         )

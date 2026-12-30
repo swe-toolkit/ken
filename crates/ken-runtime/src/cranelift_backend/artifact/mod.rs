@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cranelift_backend::lowering::joins::ScalarJoinRefusals;
-use crate::cranelift_backend::planning::StaticOriginId;
+use crate::cranelift_backend::planning::{StaticOriginId, WordJoins};
 
 #[cfg(any(test, feature = "px8-ds-test-support"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,35 +60,48 @@ pub fn with_scalar_join_feedback_attempts<T>(
 
 /// Lowering decides scalar admission, the planner decides representation, and
 /// a retry transfers only the refused joins' identities to a fresh module.
+///
+/// The planner takes a word at once for a join that returns a host's answer, which
+/// saves an attempt. That choice may not cost a program its build: an attempt can end
+/// at an error before it refuses a join, and then there is nothing to retry with. If
+/// the attempts end in a refusal and the choice was made, they begin again without it.
+/// So a program builds, or is refused with the text, that it has without the choice. An
+/// error of the compiler itself ends the build: a second start would hide it.
 fn compile_with_scalar_join_feedback<T>(
     mut attempt: impl FnMut(
-        &BTreeSet<StaticOriginId>,
+        &WordJoins,
         &RefCell<ScalarJoinRefusals>,
     ) -> Result<T, CraneliftBackendError>,
 ) -> Result<T, CraneliftBackendError> {
-    let mut forced = BTreeSet::new();
+    let mut words = WordJoins::first();
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     let mut attempts = 0;
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     let mut refused_origins = Vec::new();
     loop {
         let refusals = RefCell::new(ScalarJoinRefusals::default());
-        let outcome = attempt(&forced, &refusals);
+        let outcome = attempt(&words, &refusals);
         let refusals = refusals.into_inner();
-        let known = forced.len();
-        forced.extend(refusals.origins().iter().copied());
+        let known = words.refused.len();
+        words.refused.extend(refusals.origins().iter().copied());
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         {
             attempts += 1;
             refused_origins
                 .extend(refusals.origins().iter().map(|origin| origin.ticket_body_ordinal()));
         }
-        if forced.len() > known {
+        if words.refused.len() > known {
+            continue;
+        }
+        let outcome = refusals.outcome(outcome);
+        let refused = outcome.as_ref().is_err_and(CraneliftBackendError::refuses_the_program);
+        if refused && words.host_answer_chosen.get() {
+            words = WordJoins::only_refused();
             continue;
         }
         #[cfg(any(test, feature = "px8-ds-test-support"))]
-        record_scalar_join_feedback(attempts, &forced, &refused_origins);
-        return refusals.outcome(outcome);
+        record_scalar_join_feedback(attempts, &words.refused, &refused_origins);
+        return outcome;
     }
 }
 
@@ -179,7 +192,7 @@ fn compile_program_expr(
     admitted: crate::AdmittedNativeCompilation<'_>,
 ) -> Result<CompiledExpr, CraneliftBackendError> {
     let mut source_exprs = BTreeMap::new();
-    compile_with_scalar_join_feedback(|forced, refused| {
+    compile_with_scalar_join_feedback(|words, refused| {
         compile_program_expr_into_module(
             new_jit_module()?,
             "ken_nc6_seed",
@@ -197,7 +210,7 @@ fn compile_program_expr(
             admitted.binder_ih_fields(),
             None,
             None,
-            forced,
+            words,
             refused,
             &mut source_exprs,
         )
@@ -244,7 +257,7 @@ fn compile_program_expr_object(
     let native_join_plan = native_join_plan_for_program(program)?;
     let oriented_subcontinuation_plan = oriented_subcontinuation_plan_for_program(program)?;
     let mut source_exprs = BTreeMap::new();
-    compile_with_scalar_join_feedback(|forced, refused| {
+    compile_with_scalar_join_feedback(|words, refused| {
         compile_program_expr_into_object_module(
             new_object_module("ken-runtime-cranelift-object")?,
             entry_symbol,
@@ -262,7 +275,7 @@ fn compile_program_expr_object(
             admitted.binder_ih_fields(),
             native_join_plan.clone(),
             oriented_subcontinuation_plan.clone(),
-            forced,
+            words,
             refused,
             &mut source_exprs,
         )

@@ -1,6 +1,7 @@
 //! `Capability.Filesystem.Path.Resolve`, as a client sees it: what it adds to the trusted
 //! base, which authority it takes, what stays hidden, and what its laws say. What the walk
-//! answers on a real file system is tested through the tools `realpath` and `readlink`.
+//! answers on a real file system is tested through the tools `realpath` and `readlink`, and what
+//! `path_without_links` does with that through `cp` and `install`.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -60,13 +61,17 @@ fn the_module_adds_nothing_to_the_trusted_base() {
 fn client(authority: &str) -> String {
     format!(
         "import {MODULE}\n\
-           (Answer, Follow, Job, LastMayMiss, LinkText, job_in, link_text, resolve)\n\
+           (Answer, Follow, Job, LastMayMiss, LinkText, job_in, link_text,\n\
+            path_without_links, resolve)\n\
          proc where_to (cap : Cap {authority}) (directory : Bytes) (path : Bytes)\n\
            : HostIO {authority} Answer visits [FS] =\n\
            resolve {authority} (job_in {authority} cap LastMayMiss directory) Follow path\n\
          proc text_of (cap : Cap {authority}) (directory : Bytes) (path : Bytes)\n\
            : HostIO {authority} LinkText visits [FS] =\n\
-           link_text {authority} (job_in {authority} cap LastMayMiss directory) path\n"
+           link_text {authority} (job_in {authority} cap LastMayMiss directory) path\n\
+         proc straight_way (cap : Cap {authority}) (directory : Bytes) (path : Bytes)\n\
+           : HostIO {authority} (Result IOError Bytes) visits [FS] =\n\
+           path_without_links {authority} cap directory path\n"
     )
 }
 
@@ -107,6 +112,7 @@ fn a_client_cannot_name_what_is_hidden() {
         "look",
         "arrive",
         "octets_of",
+        "names_after",
     ] {
         let error = env
             .elaborate_file(&format!("import {MODULE} ({hidden})\n"))

@@ -10387,7 +10387,7 @@ pub(super) fn define_root_adapter<M: Module>(
         let retired = std::mem::replace(&mut compiler.function_local, function_local);
         retired.require_static_closeout()?;
         let library_result = match adapter {
-            core::RootAdapter::Library(shape) => {
+            core::RootAdapter::Library(shape, _) => {
                 let ingress = library_export::load_ingress(&mut builder, pointer_type, ingress);
                 inputs = compiler.library_arguments(&mut builder, ingress.arguments, shape)?;
                 Some((ingress.result, shape.result.carrier))

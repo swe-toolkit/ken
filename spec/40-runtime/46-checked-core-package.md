@@ -173,6 +173,20 @@ or constructor symbols. It then replaces the first component with `prelude`
 for identities in the pre-source snapshot. Prelude operation declarations
 use distinct names, not a shared primitive registry spelling.
 
+For a declaration brought into the producer's environment by importing
+library `L` (49 §6), use the saved symbol in `L`'s own file, inserting one
+component `library:L` immediately after `source`. For example,
+`source::plan` becomes `source::library:L::plan`. `L` is the full dotted
+module path in that one component. Apply the same rule to constructors
+and generated support declarations. The `library:` component is reserved
+for saved names; it is not source spelling. Use the recorded saved
+symbol, not the consumer's import spelling or a newly assigned ordinal.
+An import that reuses a declaration from a file module or another library
+retains the declaration's existing name. Literal names are unchanged.
+This naming rule does not change checked package symbols (§3.2), the
+saved-export version, or the file layout. The file still records the
+whole checked closure, including declarations named this way.
+
 #### File layout
 
 The file is, in order:
@@ -283,10 +297,12 @@ No other carrier or kind is admitted. In particular, `Int`, `Char` and
 
 #### Admission and refusal order
 
-The reader uses its own bare prelude and registrations. It works on a copy;
-refusal does not change the caller's environment. The Rust reader requires
-a 256 MiB thread stack. The wire depth limit is 512 nodes on any term path,
-counting a leaf as one, and separately 512 on any level path starting at
+The reader uses its own bare prelude and registrations. A library reader
+also receives the already checked identities it can reuse under 49 §6.
+It works on a copy; refusal does not change the caller's environment.
+The Rust reader requires a 256 MiB thread stack. The wire depth limit is
+512 nodes on any term path, counting a leaf as one, and separately 512
+on any level path starting at
 its own root. It bounds the encoded shape, not kernel computation or the
 size of reductions. The writer also checks this structural limit.
 
@@ -308,9 +324,10 @@ size of reductions. The writer also checks this structural limit.
    Failure to obtain or encode the required stable names is `Names`.
 5. **Literals.** Decode each value, check exact carrier and kind, and require
    canonical value octets; otherwise return `Literal`. Reuse an identical
-   prelude literal when present, otherwise admit a checked string or a
-   literal declaration at the verified carrier. A kernel refusal here is
-   `Kernel`. Do not install a primitive registration from the file.
+   literal already available from the prelude or an earlier imported
+   library when present. Otherwise admit a checked string or literal
+   declaration at the verified carrier. A kernel refusal here is `Kernel`.
+   Do not install a primitive registration from the file.
 6. **Groups.** In file order, resolve references against the admitted names
    and the current staging described below. `const` can name a value
    declaration (including a literal), `ind_former` and `elim` require an
@@ -321,11 +338,15 @@ size of reductions. The writer also checks this structural limit.
    their telescope; indices extend a copy of the parameter telescope.
    Constructor arguments extend the parameters, not the family indices;
    targets use the completed argument context. Kernel refusal is `Kernel`.
-7. **Comparison.** Encode each admitted source declaration at its saved name
-   and require byte equality with its payload, or return `Compare`. This
-   checks derived fields, including former and constructor types, recursive
-   positions, normalized levels, and the generated support declarations. It
-   is not a comparison of a newly written whole file to the original.
+   A group with a reserved library name must reuse the earlier library's
+   checked group as specified in 49 §6; never admit it as a fresh group.
+7. **Comparison.** Encode each admitted or reused source declaration at
+   its saved name and require byte equality with its payload, or return
+   `Compare`. This checks derived fields, including former and constructor
+   types, recursive positions, normalized levels, and generated support
+   declarations.
+   Encode a reused declaration with the names that 49 §6 gives. It is not
+   a comparison of a newly written whole file to the original.
 8. **Reach.** Resolve the root (`UnknownName` if absent). Traverse checked
    types and transparent bodies, counting a constructor under its parent
    and a generated support family under its host. For an inductive head,

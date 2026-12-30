@@ -11,8 +11,7 @@
 //!
 //! **Promise classes.** That both lanes agree is a durable invariant
 //! (`spec/40-runtime/42-evaluation.md` §6.4). Each output and status is a
-//! normative compatibility vector, read off the program. The refusal at the
-//! end is a transition sentinel, and names what retires it.
+//! normative compatibility vector, read off the program.
 //!
 //! **MEASURED:** the status, standard output and standard error of both lanes,
 //! with a one-byte and with a two-byte argument. **CLAIMED:** a bind reads the
@@ -612,10 +611,9 @@ fn a_closure_that_binds_the_outer_step_before_more_work() {
 }
 
 /// A recursive function that passes its parameter on to a second one, which
-/// binds its call, is still refused by name. Retired by
-/// `LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON`.
+/// binds its call.
 #[test]
-fn a_step_passed_on_to_a_second_loop_is_refused_by_name() {
+fn a_step_passed_on_to_a_second_loop() {
     let main = main(&format!(
         "relay {PLAIN_STEP} (Suc (Suc Zero)) (bytes_length argument)"
     ));
@@ -631,12 +629,5 @@ proc relay (step : Int → HostIO AFull Int) (turns : Nat) (n : Int)
   match turns {{ Zero ↦ loop step (Suc Zero) n; Suc less ↦ relay step less n }}
 {main}"#
     );
-    let [interpreted, native] = lanes(&program);
-    let agreed = [answer(Some(2), "x", ""), answer(Some(3), "x", "")].join("; ");
-    assert_eq!(interpreted, agreed);
-    let named = "decl:native-program::loop requires a host-lowered closure at formal parameter 1";
-    assert!(
-        native.starts_with("refused: ") && native.contains(named),
-        "{native}"
-    );
+    assert_lanes_agree(&program, [(2, "x"), (3, "x")]);
 }

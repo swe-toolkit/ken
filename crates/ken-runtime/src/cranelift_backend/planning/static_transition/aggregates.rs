@@ -2365,6 +2365,8 @@ pub(super) fn record_checked_ih_generated_entry_confluences(
     }
     GENERATED_ENTRY_OBSERVATIONS.with(|observations| {
         let mut observations = observations.borrow_mut();
+        // The rows are of the last plan, as those of the admissions are.
+        observations.clear();
         for (coordinate, confluence) in confluences {
             observations.push(CheckedIhGeneratedEntryObservation {
                 context: coordinate.context.0,
@@ -4040,6 +4042,12 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
                 ],
             },
         ]));
+    /// The `BufferThaw` success value: the span of what was copied. The host answers
+    /// `Unit`, and the span is that of the request it admitted.
+    const THAWED_SPAN: SynthesizedAggregateNode = N::Fixed {
+        role: R::PrivateBufferSpan,
+        children: &[N::SiteOperand(0), N::native_int(), N::bounded_nat()],
+    };
     const WROTE: SynthesizedAggregateNode = N::Fixed {
         role: R::Wrote,
         children: &[TRANSFER_COUNT],
@@ -4421,8 +4429,10 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::EventCounterAdd => (RESOURCE_SURFACE, NONBLOCKING_UNIT),
         Op::EventCounterTake | Op::MonotonicTimerTake => (RESOURCE_SURFACE, NONBLOCKING_U64),
         Op::MonotonicTimerArm | Op::MonotonicTimerDisarm => (RESOURCE_SURFACE, UNIT),
-        Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessRearm
-        | Op::BufferThaw => (RESOURCE_SURFACE, UNIT),
+        Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessRearm => {
+            (RESOURCE_SURFACE, UNIT)
+        }
+        Op::BufferThaw => (RESOURCE_SURFACE, THAWED_SPAN),
         Op::ReadinessWait => (RESOURCE_SURFACE, READINESS_OUTCOME),
         Op::NetAcceptNonblocking => (RESOURCE_SURFACE, NONBLOCKING_RESOURCE),
         Op::NetReceiveNonblocking => (RESOURCE_SURFACE, NONBLOCKING_READ_PROGRESS),
@@ -4432,6 +4442,15 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
     };
     SynthesizedHostResultTree { error, ok }
 }
+
+/// Whether the operation answers a truth value itself. Every other answer is a `Result`
+/// or a structure. A scalar answer that is missing here costs a word and is not wrong.
+pub(in crate::cranelift_backend::planning::static_transition) fn host_answers_a_scalar(
+    operation: ken_host::HostOpV1,
+) -> bool {
+    operation == ken_host::HostOpV1::ConsoleIsTerminal
+}
+
 /// Closed recipe for a synthesized result of a registry primitive.
 fn primitive_result_recipe(expr: &RuntimeExpr) -> Option<SynthesizedAggregateNode> {
     use SynthesizedAggregateNode as N;

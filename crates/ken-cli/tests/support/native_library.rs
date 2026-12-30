@@ -178,14 +178,19 @@ impl Library {
 
     #[track_caller]
     pub fn in_folder(folder: Folder, module: &str, text: &str, exports: &[&str]) -> Self {
-        folder.write(&format!("{module}.ken"), text);
-        let built = folder
-            .ken()
-            .arg("--library")
-            .args(exports)
-            .args([format!("{module}.ken"), "lib".into()].map(|name| folder.path(&name)))
-            .output()
-            .unwrap();
+        Self::on(folder, module, text, exports, &[])
+    }
+
+    /// Built with `libraries`.
+    #[track_caller]
+    pub fn on(
+        folder: Folder,
+        module: &str,
+        text: &str,
+        exports: &[&str],
+        libraries: &[(PathBuf, String)],
+    ) -> Self {
+        let built = Self::attempt(&folder, module, text, exports, libraries);
         assert!(built.status.success(), "{built:?}");
         // The files, and what the author of a program copies.
         let lines = String::from_utf8(built.stdout).unwrap();
@@ -196,6 +201,24 @@ impl Library {
             module: module.to_string(),
             hash,
         }
+    }
+
+    /// What the builder says of the library.
+    pub fn attempt(
+        folder: &Folder,
+        module: &str,
+        text: &str,
+        exports: &[&str],
+        libraries: &[(PathBuf, String)],
+    ) -> Output {
+        folder.write(&format!("{module}.ken"), text);
+        let mut command = folder.ken();
+        for (companion, hash) in libraries {
+            command.arg("--import-library").arg(companion).arg(hash);
+        }
+        let paths = [format!("{module}.ken"), "lib".into()].map(|name| folder.path(&name));
+        let command = command.arg("--library").args(exports).args(paths);
+        command.output().unwrap()
     }
 
     pub fn path(&self, name: &str) -> PathBuf {

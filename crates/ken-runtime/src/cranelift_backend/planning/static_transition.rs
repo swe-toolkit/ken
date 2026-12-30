@@ -18,7 +18,7 @@ pub use alternatives::{
 };
 mod brackets;
 pub(in crate::cranelift_backend) use brackets::{
-    BracketSettlement, BracketSettlementControlView, BracketSettlementId,
+    direct_children, BracketSettlement, BracketSettlementControlView, BracketSettlementId,
     BracketSettlementMode,
 };
 mod carried_recursor;
@@ -343,7 +343,7 @@ pub(in crate::cranelift_backend) use effects::{set_effect_seat_plan_mutation, Ef
 #[allow(unused_imports)]
 pub(in crate::cranelift_backend) use joins_traps::{
     dead_arm_effect_trap, sleep_deadline_domain_trap, malformed_dynamic_constructor_trap, planned_partiality_trap,
-    JoinPlanToken, JoinResultRepresentation,
+    JoinPlanToken, JoinResultRepresentation, WordJoins,
 };
 use joins_traps::PlannedJoinResult;
 
@@ -1317,7 +1317,7 @@ pub(in crate::cranelift_backend) fn plan_static_transition_graph_with_symbols<'s
     functionized_units: bool,
 ) -> Result<StaticTransitionPlan<'src>, CraneliftBackendError> {
     plan_static_transition_graph_with_symbols_and_forced_carrier(
-        entry, declarations, symbols, root_ingress, functionized_units, &BTreeSet::new(),
+        entry, declarations, symbols, root_ingress, functionized_units, &WordJoins::first(),
     )
 }
 
@@ -1327,7 +1327,7 @@ pub(in crate::cranelift_backend) fn plan_static_transition_graph_with_symbols_an
     symbols: &crate::NativeProcessSymbols,
     root_ingress: AbiRootIngress,
     functionized_units: bool,
-    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    word_joins: &WordJoins,
 ) -> Result<StaticTransitionPlan<'src>, CraneliftBackendError> {
     #[cfg(test)]
     reset_recursive_lowering_frame_count();
@@ -1387,7 +1387,7 @@ pub(in crate::cranelift_backend) fn plan_static_transition_graph_with_symbols_an
         }
     }
     planner.connect_declaration_calls(&declaration_entries)?;
-    let mut plan = planner.finish(symbols, root_ingress, functionized_units, forced_carrier_joins)?;
+    let mut plan = planner.finish(symbols, root_ingress, functionized_units, word_joins)?;
     brackets::validate_direct_rebuild(&mut plan, entry, declarations, symbols)
         .map_err(|error| plan.stored_response_refusal_precedence(error))?;
     #[cfg(feature = "px8-ds-test-support")]
