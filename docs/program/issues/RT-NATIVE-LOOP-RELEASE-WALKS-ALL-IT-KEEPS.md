@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LOOP-RELEASE-WALKS-ALL-IT-KEEPS
 title: "A native loop that builds a long list and drops a small buffer each round takes 13 times as long for four times the data, and every program pays for its memory limit at the start"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

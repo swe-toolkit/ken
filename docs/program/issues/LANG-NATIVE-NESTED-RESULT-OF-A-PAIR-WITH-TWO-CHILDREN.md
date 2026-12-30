@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-NESTED-RESULT-OF-A-PAIR-WITH-TWO-CHILDREN
 title: "Ordinary code is refused natively: a fold over a tree whose children stand two by two in the pairs of a list"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

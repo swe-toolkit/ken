@@ -79,3 +79,8 @@ Checks: 7 fired: seven programs, two refused and five built, on one compiler; ea
 control differs from `two` in one thing. 9 fired: `plain` ends with 7 for every
 count, so it shows only that it builds. 4 fired: nothing but the listed package is
 assumed.
+
+**Cut in two, 2026-12-30** (Architect `evt_nsv97hjxvamd`, Steward
+`evt_5ehnepr6g72rm`): the first candidate stands alone on main and stops native code
+from performing a step that the program only stores. The second is the rest of this
+work order on top of it.

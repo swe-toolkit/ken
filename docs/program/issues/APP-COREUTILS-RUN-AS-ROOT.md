@@ -1,13 +1,13 @@
 ---
 id: APP-COREUTILS-RUN-AS-ROOT
 title: "The coreutils tools run as root, and do there what GNU does"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-CP-KEEPS-A-FILE-NAMED-THROUGH-A-LINK, APP-COREUTILS-NICE]
-blocks: [APP-COREUTILS-ABSOLUTE-PATHS, APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES, RT-FS-NAMES-FROM-AN-OPEN-FOLDER]
+blocks: [APP-COREUTILS-A-SIGNAL-REACHES-THE-COMMAND, APP-COREUTILS-ABSOLUTE-PATHS, APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES, RT-FS-NAMES-FROM-AN-OPEN-FOLDER]
 github: null
 origin: "Operator 2026-12-30: \"yes, the coreutils tools should be able to run as root.\" Steward-framed the same day. L3b."
 ---

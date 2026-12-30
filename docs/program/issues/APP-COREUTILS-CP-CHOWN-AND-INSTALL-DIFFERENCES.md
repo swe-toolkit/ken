@@ -59,6 +59,13 @@ without rights.
   permitted`), Ken with 0, since nothing is left to do (Adversary
   `evt_22pwtgwmqr2t8`). A line in "What another user has", no repair.
 
+- **`cp -a` and `cp -rp` into a folder that is there** change its owner although it
+  is right already, and end with 1 if the system refuses the call (Adversary
+  2026-12-30, `evt_2vxhmqh4ww2dq`). GNU makes no call then. A file is asked first
+  (`changes_hands`), a folder is not (`settle_directory`). GNU does make the call for
+  a folder that it has just made. Commands and answers:
+  `/workspaces/ken/tmp/adversary-scratch/cp-changes-an-owner-that-is-right/`.
+
 If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
@@ -82,6 +89,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   alone, with GNU's message and exit 1. A row stops the copy between the two steps.
 - **AC-7.** The other rows of `cp`, `chown`, `chgrp` and `install` stay as they
   are. CI is green.
+
+- **AC-8.** `cp -rp s/. d` and `cp -a -T s d` with `d` there and of the right owner
+  make no call that changes an owner, and end with 0 where the host refuses such a
+  call; for a new folder the call and its message stay. Rows with the stated owners
+  of the test. Mutation: leave the question out; a row is red.
 
 ## Stop
 
