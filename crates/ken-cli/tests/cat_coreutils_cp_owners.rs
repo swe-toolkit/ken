@@ -78,12 +78,14 @@ fn every_recorded_row_belongs_to_a_test() {
     assert!(gnu_rows().iter().all(|row| known(row.group)));
 }
 
-/// AC-2. Promise class: durable invariant of the comparison itself. MEASURED: which exchanges of
-/// two calls it takes, in the order that GNU gave for `-a d e` and for `-a other hard od`, and for
-/// `--keep-directory-symlink d lod`, with and without the link `lod` to `od`. CLAIMED: only
-/// entries of one folder that was copied may change places, since the host lists them, also if the
-/// folder has its call under the name of a link to it. THE GAP: an operand that is a folder, with
-/// a name like one of its own entries, counts as such an entry.
+/// AC-2. Promise class: durable invariant of the comparison itself. MEASURED: which other orders
+/// it takes, beside the one that GNU gave for `-a d e`, for `-a other hard od`, and for
+/// `--keep-directory-symlink d lod`, with and without the link `lod` to `od`; and beside one with
+/// two folders in a folder. CLAIMED: only entries of one folder that was copied may change places,
+/// each with all that is below it, since the host lists them; also if the folder has its call
+/// under the name of a link to it. THE GAP: an operand that is a folder, with a name like one of
+/// its own entries, counts as such an entry; and a folder in which a walk meets one entry twice
+/// need not stay together.
 #[test]
 fn the_order_of_the_calls_counts() {
     let lines = |calls: &[&str]| -> Vec<String> {
@@ -97,6 +99,12 @@ fn the_order_of_the_calls_counts() {
     assert!(!same(&["e/sub", "e/sub/b", "e/lo", "e/ld", "e"]));
     assert!(!same(&["e/sub/b", "e/sub", "e/lo", "e", "e/ld"]));
     assert!(!same(&["e/sub/b", "e", "e/sub", "e/lo", "e/ld"]));
+
+    let folders = lines(&["e/a", "e/a/x", "e/b", "e/b/y", "e"]);
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &folders, &[]);
+    assert!(same(&["e/b", "e/b/y", "e/a", "e/a/x", "e"]));
+    assert!(!same(&["e/a", "e/b", "e/b/y", "e/a/x", "e"]));
+    assert!(!same(&["e/a", "e/b", "e/a/x", "e/b/y", "e"]));
 
     let operands = lines(&["od/other", "od/hard"]);
     assert!(same_order_of_calls(&operands, &operands, &[]));
