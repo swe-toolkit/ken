@@ -19,8 +19,11 @@ ken run examples/chown/chown.ken.md -- [OPTION]... --reference=RFILE FILE...
 
 A name counts before a number, and `+1003` is always the number.
 
-**Who may do it.** Linux lets only `root` give a file to another user. Its owner
-can give it to another group that the owner is in.
+**Who may do it.** The owner of a file can give it to another group that the
+owner is in. Linux lets only `root` and a process with the right `CAP_CHOWN`
+give it to another user, and [Ken does not run this tool as
+root](#divergences-from-gnu). So here that takes a user who is not root and has
+this right.
 
 | Option | Effect |
 |---|---|
@@ -152,6 +155,12 @@ says otherwise.
   denied`. So `/` itself is no operand, and `--preserve-root` matters only if
   `/` is the working folder. Then `.` is refused as by GNU. No test names an
   absolute path, so that part has no row.
+- **Root cannot run it.** Ken ends a program whose effective user is 0 before it
+  starts, with exit 1 and without a change, unless the program declares
+  `RootExecution Allow`. This one does not, and then only `ken` prints a
+  message. A file can still get another group that its owner is in, and another
+  user only if the process has the right `CAP_CHOWN` without being root. The
+  rule is that of every Ken program, so it has no row here.
 - **`-v` and a link that leads nowhere.** GNU prints a number from memory that
   nothing was written to: `failed to change group of 'n' from 3921206832 to
   staff`. The tool leaves out `from` and the number.

@@ -13,7 +13,9 @@ GROUP is a name or a number. A name counts before a number, and `+100` is always
 the number. An empty GROUP leaves the group as it is.
 
 **Who may do it.** Linux lets the owner of a file give it to a group that the
-owner is in, and `root` to any group.
+owner is in, and `root` and a process with the right `CAP_CHOWN` to any group.
+[Ken does not run this tool as root](#divergences-from-gnu), so here any other
+group takes a user who is not root and has this right.
 
 | Option | Effect |
 |---|---|
@@ -142,6 +144,12 @@ says otherwise.
   denied`. So `/` itself is no operand, and `--preserve-root` matters only if
   `/` is the working folder. Then `.` is refused as by GNU. No test names an
   absolute path, so that part has no row.
+- **Root cannot run it.** Ken ends a program whose effective user is 0 before it
+  starts, with exit 1 and without a change, unless the program declares
+  `RootExecution Allow`. This one does not, and then only `ken` prints a
+  message. A file can still go to a group that its owner is in, and to any other
+  one only if the process has the right `CAP_CHOWN` without being root. The rule
+  is that of every Ken program, so it has no row here.
 - **`-v` and a link that leads nowhere.** GNU prints a number from memory that
   nothing was written to: `failed to change group of 'n' from 3921206832 to
   staff`. The tool leaves out `from` and the number.
