@@ -26,21 +26,20 @@ lists the working directory.
 4. [Sizes](#sizes)
 5. [Times](#times)
 6. [Which entries](#which-entries)
-7. [Patterns](#patterns)
-8. [Operands](#operands)
-9. [A directory](#a-directory)
-10. [Looking at an entry](#looking-at-an-entry)
-11. [Order](#order)
-12. [Lines](#lines)
-13. [Columns](#columns)
-14. [Owners](#owners)
-15. [Names](#names)
-16. [Colours](#colours)
-17. [Hyperlinks](#hyperlinks)
-18. [What `-D` adds](#what--d-adds)
-19. [Output and exit codes](#output-and-exit-codes)
-20. [Divergences from GNU ls](#divergences-from-gnu-ls)
-21. [Authoring findings](#authoring-findings)
+7. [Operands](#operands)
+8. [A directory](#a-directory)
+9. [Looking at an entry](#looking-at-an-entry)
+10. [Order](#order)
+11. [Lines](#lines)
+12. [Columns](#columns)
+13. [Owners](#owners)
+14. [Names](#names)
+15. [Colours](#colours)
+16. [Hyperlinks](#hyperlinks)
+17. [What `-D` adds](#what--d-adds)
+18. [Output and exit codes](#output-and-exit-codes)
+19. [Divergences from GNU ls](#divergences-from-gnu-ls)
+20. [Authoring findings](#authoring-findings)
 
 ## The program
 
@@ -59,6 +58,8 @@ program capabilities FS APartial FollowWithinScope
 import Algorithm.Sorting.Comparators (Total, Transitive, by_key, then_by, turned)
 
 import Algorithm.Sorting.MergeSort (merge_sort, merge_sort_agrees)
+
+import Capability.Console.Terminals (shows_colours)
 
 import Capability.Console.Text (is_terminal, write)
 
@@ -209,6 +210,8 @@ import Data.Text.ShellEscape
     shell_escape_bytes,
     shell_escape_double,
     shell_escape_operand_needs_quote)
+
+import Data.Text.ShellPattern (OnlyByDot, fits)
 
 import Data.Text.VersionOrder (version_key, version_key_leq)
 
@@ -2246,6 +2249,8 @@ fn instead_of_time (times : Times) (text : Bytes) : Bytes =
 A name that begins with a dot is left out unless `-a` or `-A` is given. `-a`
 also lists `.` and `..`. The patterns of `-I` and `-B` always count, those of
 `--hide` only without `-a` and `-A`. None of this is about operands.
+`Data.Text.ShellPattern` reads the patterns, and here a dot at the start of a
+name fits only a dot in the pattern.
 
 ```ken
 fn is_chosen (choice : Choice) (name : Bytes) : Bool =
@@ -2275,393 +2280,8 @@ fn any_fits (patterns : List Bytes) (name : Bytes) : Bool =
   match patterns {
     Nil ↦ False;
     Cons first rest ↦
-      bool_or (fits (bytes_to_list first) (bytes_to_list name)) (any_fits rest name)
+      bool_or (fits OnlyByDot (bytes_to_list first) (bytes_to_list name)) (any_fits rest name)
   }
-```
-
-## Patterns
-
-A pattern is one of the shell: `*`, `?`, `[...]`, and a `\` before an octet that
-stands for itself. A dot at the start of a name fits only a dot that stands at
-the start of the pattern. `read_pattern` takes the pattern apart, and
-`ends_that_fit` goes through its pieces from the last to the first. For each end
-of the name it says whether the pieces so far fit it. So the time is the length
-of the pattern times that of the name, however many `*` there are.
-
-```ken
--- A piece of a pattern: any octets, one octet that the list allows or forbids, or nothing at
--- all.
-data Piece = AnyOctets | OneOctet Bool (List Range) | NoOctet
-
--- The octets from the first to the last number.
-data Range = MkRange Int Int
-
-fn fits (pattern : List UInt8) (name : List UInt8) : Bool =
-  let pieces : List Piece =
-    read_pattern pattern
-  in
-    match bool_and (is_dot name) (bool_not (is_dot (after_backslash pattern))) {
-      True ↦ False;
-      False ↦ first_answer (ends_that_fit pieces name)
-    }
-
-fn is_dot (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons first _ ↦
-      match first {
-        46 ↦ True;
-        _ ↦ False
-      }
-  }
-
-fn after_backslash (octets : List UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ octets;
-    Cons first rest ↦
-      match first {
-        92 ↦ rest;
-        _ ↦ octets
-      }
-  }
-
--- One answer for the whole name, one for the name without its first octet, and so on to the
--- empty end.
-fn ends_that_fit (pieces : List Piece) (name : List UInt8) : List Bool =
-  match pieces {
-    Nil ↦ only_the_empty name;
-    Cons piece rest ↦
-      let later : List Bool =
-        ends_that_fit rest name
-      in
-        match piece {
-          AnyOctets ↦ this_or_later later;
-          NoOctet ↦ map Bool Bool never later;
-          OneOctet allowed ranges ↦ one_then allowed ranges name later
-        }
-  }
-
-fn never (_answer : Bool) : Bool = False
-
-fn only_the_empty (name : List UInt8) : List Bool =
-  match name {
-    Nil ↦ Cons Bool True (Nil Bool);
-    Cons _ rest ↦ Cons Bool False (only_the_empty rest)
-  }
-
-fn this_or_later (answers : List Bool) : List Bool =
-  match answers {
-    Nil ↦ Nil Bool;
-    Cons first rest ↦
-      let later : List Bool =
-        this_or_later rest
-      in
-        Cons Bool (bool_or first (first_answer later)) later
-  }
-
-fn one_then
-      (allowed : Bool) (ranges : List Range) (name : List UInt8) (later : List Bool)
-    : List Bool =
-  match name {
-    Nil ↦ Cons Bool False (Nil Bool);
-    Cons first rest ↦
-      match later {
-        Nil ↦ Nil Bool;
-        Cons _ after ↦
-          Cons
-            Bool
-            (bool_and (first_answer after) (is_allowed allowed ranges (uint8_to_int first)))
-            (one_then allowed ranges rest after)
-      }
-  }
-
-fn first_answer (answers : List Bool) : Bool =
-  match answers {
-    Nil ↦ False;
-    Cons first _ ↦ first
-  }
-
-fn is_allowed (allowed : Bool) (ranges : List Range) (octet : Int) : Bool =
-  match in_ranges ranges octet {
-    True ↦ allowed;
-    False ↦ bool_not allowed
-  }
-
-fn in_ranges (ranges : List Range) (octet : Int) : Bool =
-  match ranges {
-    Nil ↦ False;
-    Cons first rest ↦
-      match first {
-        MkRange from to ↦
-          bool_or (bool_and (leq_int from octet) (leq_int octet to)) (in_ranges rest octet)
-      }
-  }
-```
-
-A `[` begins a list only if a `]` ends it. Otherwise it stands for itself. A `]`
-or a `-` at the start of the list stands for itself too, `!` or `^` before it
-all turns the list round, and `[:alpha:]` and the like name a kind of octet. A
-pattern with a kind that does not exist fits nothing, and neither does one that
-ends in a single `\`.
-
-```ken
-fn read_pattern (octets : List UInt8) : List Piece = read_pieces Zero octets
-
--- `skip` is how many octets have been read already, as part of the piece before.
-fn read_pieces (skip : Nat) (octets : List UInt8) : List Piece =
-  match octets {
-    Nil ↦ Nil Piece;
-    Cons first rest ↦
-      match skip {
-        Suc fewer ↦ read_pieces fewer rest;
-        Zero ↦
-          match first {
-            42 ↦ Cons Piece AnyOctets (read_pieces Zero rest);
-            63 ↦ Cons Piece (OneOctet False (Nil Range)) (read_pieces Zero rest);
-            92 ↦
-              match rest {
-                Nil ↦ Cons Piece NoOctet (Nil Piece);
-                Cons itself _ ↦ Cons Piece (exactly itself) (read_pieces once rest)
-              };
-            91 ↦
-              match read_list rest {
-                NoList ↦ Cons Piece (exactly first) (read_pieces Zero rest);
-                BadList ↦ Cons Piece NoOctet (Nil Piece);
-                AList allowed ranges used ↦
-                  Cons Piece (OneOctet allowed ranges) (read_pieces used rest)
-              };
-            _ ↦ Cons Piece (exactly first) (read_pieces Zero rest)
-          }
-      }
-  }
-
-fn exactly (octet : UInt8) : Piece = OneOctet True (Cons Range (only octet) (Nil Range))
-
-fn only (octet : UInt8) : Range = let code : Int = uint8_to_int octet in MkRange code code
-
--- A list and how many octets it takes after the `[`, no list at all, or one that makes the
--- pattern fit nothing.
-data ListRead = NoList | BadList | AList Bool (List Range) Nat
-
-fn read_list (octets : List UInt8) : ListRead =
-  match octets {
-    Nil ↦ NoList;
-    Cons first rest ↦
-      match first {
-        33 ↦ read_members False True (Nil Range) once Zero rest;
-        94 ↦ read_members False True (Nil Range) once Zero rest;
-        _ ↦ read_members True True (Nil Range) Zero Zero octets
-      }
-  }
-
--- `used` counts the octets so far, and `skip` those that belong to the member before.
-fn read_members
-      (allowed : Bool)
-      (at_start : Bool)
-      (ranges : List Range)
-      (used : Nat)
-      (skip : Nat)
-      (octets : List UInt8)
-    : ListRead =
-  match octets {
-    Nil ↦ NoList;
-    Cons first rest ↦
-      match skip {
-        Suc fewer ↦ read_members allowed at_start ranges (Suc used) fewer rest;
-        Zero ↦
-          match bool_and (is_code 93 first) (bool_not at_start) {
-            True ↦ AList allowed ranges (Suc used);
-            False ↦
-              match read_member first rest {
-                BadMember ↦ BadList;
-                MkMember more behind ↦
-                  read_members
-                    allowed
-                    False
-                    (list_append Range more ranges)
-                    (Suc used)
-                    behind
-                    rest
-              }
-          }
-      }
-  }
-
-fn is_code (code : Int) (octet : UInt8) : Bool = eq_int (uint8_to_int octet) code
-
--- The octets that a member stands for, and how many octets it takes after its first.
-data Member = MkMember (List Range) Nat | BadMember
-
-fn read_member (first : UInt8) (rest : List UInt8) : Member =
-  match read_atom True first rest {
-    BadAtom ↦ BadMember;
-    AKind ranges used ↦ MkMember ranges used;
-    AnOctet from used ↦
-      match end_of_range (without used rest) {
-        None ↦ MkMember (Cons Range (only from) (Nil Range)) used;
-        Some end ↦
-          match end {
-            BadAtom ↦ BadMember;
-            AKind _ _ ↦ BadMember;
-            AnOctet to more ↦
-              MkMember
-                (Cons Range (MkRange (uint8_to_int from) (uint8_to_int to)) (Nil Range))
-                (add (Suc (Suc used)) more)
-          }
-      }
-  }
-
-fn without (count : Nat) (octets : List UInt8) : List UInt8 =
-  match count {
-    Zero ↦ octets;
-    Suc fewer ↦
-      match octets {
-        Nil ↦ octets;
-        Cons _ rest ↦ without fewer rest
-      }
-  }
-
--- What stands after a `-`, unless that is the end of the list.
-fn end_of_range (octets : List UInt8) : Option Atom =
-  match octets {
-    Nil ↦ None Atom;
-    Cons dash rest ↦
-      match rest {
-        Nil ↦ None Atom;
-        Cons first more ↦
-          match bool_and (is_code 45 dash) (bool_not (is_code 93 first)) {
-            False ↦ None Atom;
-            True ↦ Some Atom (read_atom False first more)
-          }
-      }
-  }
-
--- One octet, or a kind of octet, and how many octets it takes after its first.
-data Atom = AnOctet UInt8 Nat | AKind (List Range) Nat | BadAtom
-
--- `kinds`: whether `[:digit:]` and `[=a=]` may stand here.
-fn read_atom (kinds : Bool) (first : UInt8) (rest : List UInt8) : Atom =
-  match first {
-    92 ↦
-      match rest {
-        Nil ↦ BadAtom;
-        Cons itself _ ↦ AnOctet itself once
-      };
-    91 ↦
-      match rest {
-        Nil ↦ AnOctet first Zero;
-        Cons second more ↦
-          match second {
-            46 ↦ read_symbol more;
-            58 ↦
-              match kinds {
-                True ↦ read_kind (list_to_bytes more);
-                False ↦ AnOctet first Zero
-              };
-            61 ↦
-              match kinds {
-                True ↦ read_equals more;
-                False ↦ AnOctet first Zero
-              };
-            _ ↦ AnOctet first Zero
-          }
-      };
-    _ ↦ AnOctet first Zero
-  }
-
--- `[.-.]` stands for the octet in it.
-fn read_symbol (octets : List UInt8) : Atom =
-  match octets {
-    Nil ↦ BadAtom;
-    Cons itself rest ↦
-      match closes 46 rest {
-        True ↦ AnOctet itself four;
-        False ↦ BadAtom
-      }
-  }
-
-fn read_equals (octets : List UInt8) : Atom =
-  match octets {
-    Nil ↦ BadAtom;
-    Cons itself rest ↦
-      match closes 61 rest {
-        True ↦ AKind (Cons Range (only itself) (Nil Range)) four;
-        False ↦ AnOctet (91 : UInt8) Zero
-      }
-  }
-
-fn closes (sign : Int) (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons first rest ↦
-      match rest {
-        Nil ↦ False;
-        Cons second _ ↦ bool_and (is_code sign first) (is_code 93 second)
-      }
-  }
-
-data NamedKind = MkNamedKind Bytes (List Range)
-
-fn read_kind (text : Bytes) : Atom =
-  match filter NamedKind (names_kind text) named_kinds {
-    Cons found _ ↦
-      match found {
-        MkNamedKind name ranges ↦ AKind ranges (Suc (length UInt8 (bytes_to_list name)))
-      };
-    Nil ↦
-      match ends_a_name (bytes_to_list text) {
-        True ↦ BadAtom;
-        False ↦ AnOctet (91 : UInt8) Zero
-      }
-  }
-
-fn names_kind (text : Bytes) (kind : NamedKind) : Bool =
-  match kind {
-    MkNamedKind name _ ↦ starts_with name text
-  }
-
--- Whether small letters and then `:]` come first.
-fn ends_a_name (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons first rest ↦
-      match in_ranges (Cons Range small_letters (Nil Range)) (uint8_to_int first) {
-        True ↦ ends_a_name rest;
-        False ↦ closes 58 octets
-      }
-  }
-
-const small_letters : Range = MkRange 97 122
-
-const capitals : Range = MkRange 65 90
-
-const digits : Range = MkRange 48 57
-
-fn ranges_2 (a : Range) (b : Range) : List Range = Cons Range a (Cons Range b (Nil Range))
-
-const named_kinds : List NamedKind =
-  Cons NamedKind (MkNamedKind b"alpha:]" (ranges_2 small_letters capitals))
-  (Cons NamedKind (MkNamedKind b"digit:]" (Cons Range digits (Nil Range)))
-  (Cons NamedKind (MkNamedKind b"alnum:]" (Cons Range digits (ranges_2 small_letters capitals)))
-  (Cons NamedKind (MkNamedKind b"upper:]" (Cons Range capitals (Nil Range)))
-  (Cons NamedKind (MkNamedKind b"lower:]" (Cons Range small_letters (Nil Range)))
-  (Cons NamedKind (MkNamedKind b"space:]" (ranges_2 (MkRange 9 13) (MkRange 32 32)))
-  (Cons NamedKind (MkNamedKind b"blank:]" (ranges_2 (MkRange 9 9) (MkRange 32 32)))
-  (Cons
-    NamedKind
-    (MkNamedKind
-      b"punct:]"
-      (list_append
-        Range
-        (ranges_2 (MkRange 33 47) (MkRange 58 64))
-        (ranges_2 (MkRange 91 96) (MkRange 123 126))))
-  (Cons NamedKind (MkNamedKind b"print:]" (Cons Range (MkRange 32 126) (Nil Range)))
-  (Cons NamedKind (MkNamedKind b"graph:]" (Cons Range (MkRange 33 126) (Nil Range)))
-  (Cons NamedKind (MkNamedKind b"cntrl:]" (ranges_2 (MkRange 0 31) (MkRange 127 127)))
-  (Cons
-    NamedKind
-    (MkNamedKind b"xdigit:]" (Cons Range digits (ranges_2 (MkRange 97 102) (MkRange 65 70))))
-  (Nil NamedKind))))))))))))
 ```
 
 ## Operands
@@ -3940,6 +3560,12 @@ fn extension (octets : List UInt8) : List UInt8 =
             False ↦ Nil UInt8
           }
       }
+  }
+
+fn is_dot (octets : List UInt8) : Bool =
+  match octets {
+    Nil ↦ False;
+    Cons first _ ↦ is_code 46 first
   }
 
 fn instant_of (stamp : Stamp) (facts : FileMetadata) : Option Instant =
@@ -5790,6 +5416,8 @@ fn after_backslash_if (escapes : Bool) (text : Bytes) : Bytes =
     False ↦ text
   }
 
+fn is_code (code : Int) (octet : UInt8) : Bool = eq_int (uint8_to_int octet) code
+
 fn needs_c_quotes (octets : List UInt8) : Bool =
   match octets {
     Nil ↦ False;
@@ -6981,55 +6609,14 @@ fn ends_in (left : Bytes) (right : Bytes) (settings : List Setting) : List NameE
   }
 ```
 
-These terminals are known to have colours. A name fits as a file name fits a
-[pattern](#patterns), and a `.` at its beginning is like any other octet. The
-list is the one that GNU's `dircolors --print-database` prints.
+`Capability.Console.Terminals` knows which terminals show colours. Its list is
+the one that GNU's `dircolors --print-database` prints.
 
 ```ken
 fn is_for_colours (environment : Environment) : Bool =
-  match value_or_nothing b"COLORTERM" environment {
-    b"" ↦
-      any_fits_whole coloured_terminals (bytes_to_list (value_or_nothing b"TERM" environment));
-    _ ↦ True
-  }
-
-fn any_fits_whole (patterns : List Bytes) (name : List UInt8) : Bool =
-  match patterns {
-    Nil ↦ False;
-    Cons first rest ↦
-      bool_or
-        (first_answer (ends_that_fit (read_pattern (bytes_to_list first)) name))
-        (any_fits_whole rest name)
-  }
-
-const coloured_terminals : List Bytes =
-  Cons Bytes b"Eterm"
-  (Cons Bytes b"ansi"
-  (Cons Bytes b"*color*"
-  (Cons Bytes b"con[0-9]*x[0-9]*"
-  (Cons Bytes b"cons25"
-  (Cons Bytes b"console"
-  (Cons Bytes b"cygwin"
-  (Cons Bytes b"*direct*"
-  (Cons Bytes b"dtterm"
-  (Cons Bytes b"gnome"
-  (Cons Bytes b"hurd"
-  (Cons Bytes b"jfbterm"
-  (Cons Bytes b"konsole"
-  (Cons Bytes b"kterm"
-  (Cons Bytes b"linux"
-  (Cons Bytes b"linux-c"
-  (Cons Bytes b"mlterm"
-  (Cons Bytes b"putty"
-  (Cons Bytes b"rxvt*"
-  (Cons Bytes b"screen*"
-  (Cons Bytes b"st"
-  (Cons Bytes b"terminator"
-  (Cons Bytes b"tmux*"
-  (Cons Bytes b"vt100"
-  (Cons Bytes b"vt220"
-  (Cons Bytes b"xterm*"
-  (Nil Bytes))))))))))))))))))))))))))
+  shows_colours
+    (value_or_nothing b"TERM" environment)
+    (value_or_nothing b"COLORTERM" environment)
 ```
 
 ## Hyperlinks
@@ -7144,15 +6731,18 @@ fn percent_octet (octet : UInt8) : Bytes =
   }
 
 fn stands_for_itself (code : Int) : Bool =
-  in_ranges
-    (Cons Range small_letters
-    (Cons Range capitals
-    (Cons Range digits
-    (Cons Range (MkRange 45 47)
-    (Cons Range (MkRange 95 95)
-    (Cons Range (MkRange 126 126)
-    (Nil Range)))))))
-    code
+  bool_or
+    (bool_or (is_between 97 122 code) (is_between 65 90 code))
+    (bool_or
+      (is_between 45 57 code)
+      (match code {
+        95 ↦ True;
+        126 ↦ True;
+        _ ↦ False
+      }))
+
+fn is_between (first : Int) (last : Int) (code : Int) : Bool =
+  bool_and (leq_int first code) (leq_int code last)
 
 -- The name as a link. If quotes line up in the listing, the link begins after the first quote
 -- and ends before the last one.
@@ -7625,6 +7215,9 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 - **A link that cannot be read** although it can be looked at has no `->`. GNU
   reports it. It takes a link that is replaced between the two looks, so no row
   has this.
+- **Patterns with a list that is not well formed,** such as `[a-` or `[a[=]`,
+  can get another answer than from GNU. The design notes of
+  `Data.Text.ShellPattern` say which.
 - **`--help` and `--version`** print the tool's own texts.
 - **A pipe whose reader has gone.** GNU is ended by SIGPIPE, without a word.
   `ken` ignores that signal, so the tool goes on, reports `write error: Broken
@@ -7673,7 +7266,7 @@ Measured against coreutils 9.7 with `LC_ALL=C` and `TZ=UTC`:
 - **Records are not used here.** They would suit the settings of this page, but
   a program with a record is refused by `ken native-build`, with `pair body has
   no package-owned expected record/Sigma type`.
-- **What other tools could share.** The patterns of `--ignore` are those of `du
-  --exclude`, the units of `--block-size` those of `du` and `df`, and the styles
-  of quoting those of `stat`. None of these tools has them yet, so they stand
-  here.
+- **What other tools could share.** The units of `--block-size` are those of `du`
+  and `df`, and the styles of quoting those of `stat`. None of these tools has
+  them yet, so they stand here. The patterns of `--ignore` and the list of
+  terminals came to the catalog when `dircolors` needed them too.
