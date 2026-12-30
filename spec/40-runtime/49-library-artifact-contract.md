@@ -856,10 +856,10 @@ If a distinct structure instance already has the same checked class
 and head key, refuse at step 4, naming the class, head, and both
 origins. This applies to two libraries and to a library and a source
 module. Reuse of the same identity is not a second instance. For a
-property class, keep the instance already selected for the key. When
-an instance in the program's own source is the second declaration,
-add to the `E0048` explanation a line giving the origin of the first
-instance.
+property class, keep the instance already selected for the key. The
+program's own source cannot declare the second instance: it may declare
+one only for a class or a head of its own (33 §5.3), and no library can
+have an instance for that.
 
 At step 4, require each second-table export to re-admit as a transparent
 or inductive declaration with no level parameters. If it is not a type,
@@ -964,7 +964,12 @@ or fill a value argument with a proof obligation.
 
 Also at step 4, each `module` entry must name a declaration in the
 `module` population of §2.3. The path's components must be a proper prefix
-of the saved symbol's components after its package component. Every
+of the saved symbol's components after its package component, except for
+a declaration with an `instance` entry and for one whose checked type is
+a proposition. An instance is named after its class and an attached proof
+after its subject (33 §8.2), and either can stand in another module.
+Refuse any entry whose declaration the consumer already has from another
+module than the one stated. Otherwise the pin binds the path. Every
 non-prelude declaration reached from a declaration with a `module` entry
 must also have a `module` entry or be taken from another listed library.
 For a reused file-module identity, compare ordered record field names
@@ -1181,7 +1186,7 @@ and `cat_rt_native_library_classes` for the catalog cases. Rows tagged
 | `LANG-NATIVE-LIBRARY-INSTANCES`: a public class with a private head, and a private class with a reached instance | The first instance's name is importable; the second has no export binding even if it has an `instance` entry. |
 | `LANG-NATIVE-LIBRARY-INSTANCES`: a public instance eligible for automatic export cannot be exported | The note gives the reason and says the consumer finds no such instance though it would from source. |
 | Use the two different versions of `Some.Rank` from the case that otherwise answers `1007`, one in the library's body and one in source | Refuse and name `Some.Rank`. With equal versions the library consumer builds and answers as from source. |
-| Use two libraries with distinct structure instances for the same class and head | Step 4 refuses the second and identifies the class, head, and both origins. If the program's own source instead declares the second instance, `E0048` explains the first origin. |
+| Use two libraries with distinct structure instances for the same class and head | Step 4 refuses the second and identifies the class, head, and both origins. |
 | Library `B` reaches a record only through an instance body; library `C` reaches that same record through an export type; import `B` before `C` | `C` supplies the previously unknown field names; the consumer reads a field by name. |
 | `big` reads only `size` of `Acts Bool`; its twin uses `const alias : Acts Bool = Acts_instance_Bool` and calls `(alias).go n` without stating `Console` | `big` builds with an empty row; the producer refuses the twin, naming the missing `Console` effect. The twin uses a source-accepted alias, not a `proc` call on a bound dictionary. |
 | In a unit row on hand-made terms, pass on `Proj2` of an unknown dictionary while a listed instance is passed on from a field. No other path reaches an effect in one of the remaining fields. | The unknown rest forces the remaining fields of the listed instance to be followed and the effect to be found. |
