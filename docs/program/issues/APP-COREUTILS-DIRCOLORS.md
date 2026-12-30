@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-DIRCOLORS
 title: "Add dircolors: write the colours of ls from a database, and give the catalog the patterns of the shell"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2
