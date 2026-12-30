@@ -9797,21 +9797,19 @@ impl<'a> Lowering<'a> {
                 });
                 for (slot_index, position) in (0..case.ih_binder_count()).rev().zip(case.ih_positions().rev()) {
                     let slot_template_id = ih_slots[slot_index];
-                    // No Ken program passes here with a slot whose result returns to an
-                    // enclosing match (a lifted slot), so with a pair around a child.
-                    // Such a match reads a field of the case around it. It meets the
-                    // constructor itself, as here, only if that case was put off too,
-                    // and so on out to the match the slot returns to. That match has then
-                    // entered no case, and `lifted_host_of` refuses the slot below.
-                    // Tried: a list whose rest, and a container whose flag, is chosen at
-                    // run time and matched at once. The build is refused before it
-                    // comes here, with a pair around the child and without one.
-                    let child = self.child_of_ih_slot(
-                        builder, constructor_args[position].clone(), frame.cases, alternative, slot_index,
-                        frame.static_origin,
-                    )?;
+                    // A slot whose result returns to an enclosing match (a lifted slot) has
+                    // no place here. Such a match reads a field of the case around it. It
+                    // meets the constructor itself, as here, only if that case was put off
+                    // too, and so on out to the match the slot returns to, which has then
+                    // entered no case. A pair around a child stands only at such a slot.
+                    if slot_index >= case.recursive_positions.len() {
+                        return Err(unsupported(LoweringCause::PlannerInvariant,
+                            "LiftedHostReentry",
+                            "a lifted slot stands in a case that was put off with its host",
+                        ));
+                    }
                     let induction_hypothesis = self.make_computational_recursor(
-                        child,
+                        constructor_args[position].clone(),
                         frame.cases.to_vec(),
                         frame.default.clone(),
                         outer_tail.clone(),
