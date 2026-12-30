@@ -420,8 +420,44 @@ fn a_full_region_can_still_release() {
     assert_eq!(running.counts()[INVOCATION], [1, 1, 0, 0]);
 }
 
-/// The work stays in proportion: a head releases only when a count has grown by
-/// what the last release kept, 256 at least.
+/// RT-NATIVE-LOOP-RELEASE-WALKS-ALL-IT-KEEPS AC-1. Durable invariant: a loop that
+/// keeps a list and drops a window of octets each turn does work in proportion to
+/// its turns. The windows fill a table of one region and the list tables of the
+/// other, so a release that the windows make due walks the whole list and frees
+/// none of it.
+///
+/// MEASURED: nodes that the releases read, for 1,000 and 4,000 turns, and the
+/// octets held at each head. CLAIMED: four times the turns take at most five
+/// times the work, on any clock, and what is held stays in proportion to the
+/// list. THE GAP: one shape of loop, driven here and not by generated code, with
+/// a data limit that is large enough.
+#[test]
+fn a_dropped_window_does_not_make_a_loop_walk_its_list_each_turn() {
+    const WINDOW: u64 = 2048;
+    let walked = |turns: u64| {
+        let mut running = Loop::new([16384, 32768, 1 << 21, 1024]);
+        let mut inputs = [IMMEDIATE];
+        assert_eq!(running.head(&mut inputs), BOUNDARY_OK);
+        for turn in 0..turns {
+            running.bytes(&[7; WINDOW as usize]);
+            let fields = [IMMEDIATE, inputs[0]];
+            inputs[0] = running.node(BoundaryTag::InvocationAggregate, turn, &fields);
+            assert_eq!(running.head(&mut inputs), BOUNDARY_OK);
+            // A list entry takes 120 octets: a node, and two words with names.
+            let held = running.counts()[PERSISTENT][DATA];
+            assert!(held <= 120 * (turn + 1) + LEAST_GROWTH + WINDOW, "turn {turn}: {held}");
+        }
+        assert_eq!(running.counts()[INVOCATION], [turns, 2 * turns, 0, 0]);
+        running.owner.walked
+    };
+    let [few, many] = [1_000, 4_000].map(walked);
+    eprintln!("1,000 turns walk {few} nodes, 4,000 turns {many}");
+    assert!(few >= 1_000, "{few} nodes");
+    assert!(many <= 5 * few, "{few} nodes, then {many}");
+}
+
+/// The work stays in proportion: a head releases only when a table has grown by
+/// the octets that the last release kept in all of them, 256 cells at least.
 #[test]
 fn a_head_waits_until_a_release_is_worth_it() {
     let mut running = Loop::new(ROOMY);
@@ -441,8 +477,9 @@ fn a_head_waits_until_a_release_is_worth_it() {
             since = 0;
         }
     }
-    // Everything survives, so each wait is as long as all that is live.
-    assert_eq!(grown, [256, 256, 512]);
+    // Everything survives, a node of 88 octets and a word of 16 each turn, so each
+    // wait is 104/88 of all that is live.
+    assert_eq!(grown, [256, 302, 659]);
 }
 
 /// Durable invariant: a cycle does not keep the head from ending. Generated code
