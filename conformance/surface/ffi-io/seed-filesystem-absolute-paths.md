@@ -2,18 +2,18 @@
 
 Format: `../../README.md`.
 Spec: `38 §1.12.1`, `33 §3.2.1`, and ADR 0017 §4.
-Rulings: `evt_6ymmxxdm252yv` and its seed-5 clarification,
-`evt_692rj6fas4ee7`.
+Rulings: `evt_6ymmxxdm252yv`, seed-5 clarification `evt_692rj6fas4ee7`,
+and seed-7 correction `evt_3jtnpr30jrzkg`.
 
 These are authored contract expectations, not execution evidence. Run
 source-level behavior in both the checked interpreter and native lane on Linux
 when those paths are available. Use a fresh test-owned directory tree `T` and
 an unprivileged user. Use `FS AFull` with the root and symlink policy
 stated in each case. Fixture changes stay inside `T`; `/` itself is only
-read. The stream case uses only the process's standard pipe descriptors. Each
-case observes public results and resulting filesystem state; a refusal is not
-established by process status alone. Each `FileError` row checks the operation,
-original operand, and cause.
+read. The proc-link case uses only the process's standard input and output
+descriptors. Each case observes public results and resulting filesystem
+state; a refusal is not established by process status alone. Each `FileError`
+row checks the operation, original operand, and cause.
 
 ## surface/ffi-io/filesystem-whole-system-operand-forms
 
@@ -165,21 +165,53 @@ original operand, and cause.
 
 ## surface/ffi-io/filesystem-proc-stream-links-under-root
 
-- promise class: durable host-behavior invariant.
-- spec: `38 §1.12.1`.
-- given: Under root `/` with the required FS rights and
-  `FollowWithinScope`, connect the program's stdin and stdout to test-owned
-  pipes. Feed a unique byte sequence to stdin. Read `/dev/stdin`, then write
-  a different unique sequence to `/dev/stdout` with the existing-entry write
-  form; capture both results at the harness boundary.
-- expect: The stdin read returns the exact fed bytes, and the stdout pipe
-  receives exactly the written bytes. The host follows the proc link directly
-  even though its text is not a pathname.
-- controls: The two byte sequences differ, and direct pipe I/O in the
-  harness confirms both endpoints are live. No filesystem entry is created,
-  removed, or changed by this case.
-- why: A proc link to a pipe is followed by the host, not interpreted as
-  ordinary link text.
+- promise class: normative compatibility vector for the Linux reference host.
+- spec: `38 §1.12`, `§1.7.1`, `§1.12.1`, and `§1.18`.
+- given: Under root `/`, `FS AFull`, and `FollowWithinScope`, run two
+  fixtures. In the regular-file fixture, attach distinct one-byte regular
+  files as stdin and stdout, opened without `O_APPEND`; fd 0 is readable and
+  fd 1 writable. Retain host handles and unlink both names before the program
+  opens `/dev/stdin` and `/dev/stdout`. Use `read_link` on `/proc/self/fd/0`
+  and `/proc/self/fd/1`,
+  then try `readFile` at each returned text. Use a live one-byte
+  `BufferHandle`, a valid one-byte `BufferWindow`, and a span minted from that
+  handle in each fixture. In separate `withResource` brackets, use
+  `ResourceOpenMode.ResourceRead` and a positive one-byte
+  `readAt` at offset 0 for `/dev/stdin`; inspect its returned span with
+  `spanBytes`. Use `ResourceOpenMode.ResourceWriteExisting` and a one-byte
+  span for `writeAt` at offset 0 on `/dev/stdout`. In the pipe fixture,
+  attach pipes to stdin and stdout. Queue one byte on stdin while keeping its
+  writer open. Keep stdout's reader open with an empty pipe, and retain a
+  duplicate stdin-pipe reader in the harness. In separate `withResource`
+  brackets, open the same paths with the same modes; query stdin's
+  `resourceMetadata`, then make positive one-byte `readAt` and `writeAt`
+  requests at offset 0. Record each acquisition outcome, body-entry marker,
+  and transfer result separately.
+- measured: For the regular-file fixture, observe both `read_link` results,
+  the follow-up `readFile` results, the returned span bytes, both acquisition
+  outcomes, body-entry markers, transfers, and retained host handles' contents.
+  For the pipe fixture, observe both bracket acquisitions, stdin metadata,
+  both transfer results, and use nonblocking reads to check whether stdin's
+  queued byte remains and stdout's reader receives a byte.
+- expect: In the regular-file fixture, both `withResource` bodies are entered.
+  Both `read_link` results end in ` (deleted)`. For each returned text,
+  `readFile` returns `Err` with `MkFileError` fields `FileOperation.OpReadFile`,
+  `Some text`, and `IOError.NotFound`. `readAt` returns
+  `Ok (ReadProgress.ReadSome span 1)`, and `spanBytes` returns `Ok` with the
+  stdin marker. `writeAt` returns `Ok (WriteProgress.Wrote 1)`; the retained
+  output handle sees the replacement byte. The proc-link operations succeed
+  although their link texts name no live pathname.
+  In the pipe fixture, both acquisitions succeed and stdin metadata is
+  `FileKind.KFifo`. `readAt` and `writeAt` each return
+  `Err (ResourceError.ResourceHostIO (IOError.Other 29))`. The queued stdin
+  byte remains queued, and stdout receives no byte.
+- controls: The detached regular files have distinct one-byte contents, and
+  the output replacement differs from its initial byte. The queued stdin byte
+  and live stdout reader distinguish positioned-transfer errors from EOF,
+  broken pipe, or a successful sequential transfer.
+- why: The host follows a proc link to its held descriptor instead of
+  interpreting the link text as a pathname. These are positioned transfers;
+  this case does not claim sequential pipe I/O by path.
 
 ## surface/ffi-io/filesystem-whole-system-without-held-start-folder
 
