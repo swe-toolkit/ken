@@ -1,15 +1,17 @@
 # Native library premises and standalone types — seed cases
 
 Format: `../README.md`.
-Spec basis: Chapter 49 §§2.2, 2.3, 4.1, 6, and 7.3 at handoff tip
-`cdfae09f37df069ec9ef5c5d3816cf5ecae598b1`; Architect ruling
+Spec basis: Chapter 49 §§2.2, 2.3, 4.1, 6, and 7.3 as composed at
+UNION-62 tip `beacaadaaedfbabefc0a8ff3b155c3922af4ee6b` (blob
+`1dc2716a64b6f7f4b1ca8022e2eccb93cdb3ca82`), following approved SHARES
+text `e0ce001996193675d2df64c6ec9459643f611e3f` (blob
+`3b1e21f5f4cd323e68581fdba3e97755750dca7e`); Architect ruling
 `evt_4r94010yrm1gn` §6; amended AC-1 `evt_24jx7wk7er4qc`.
 
-This is authored contract coverage, not executed behavior. The handoff tip
-is not the final combined Chapter 49: the approved SHARES text at
-`e0ce001996193675d2df64c6ec9459643f611e3f` must land first. The eventual
-composite must be checked against that landed text before final exact-tip
-review. This seed does not use the scratch composition blob as a candidate.
+This is authored contract coverage, not executed behavior. The Chapter 49
+basis is the UNION-62 composite: the approved SHARES text precedes the
+REQUIRES changes in that branch. This seed covers the REQUIRES additions
+and does not use a scratch composition blob as a candidate.
 
 For each source-equivalence fixture, compare the same consumer source built
 once from the library source and once with only the library archive,
@@ -315,5 +317,4 @@ and first principles. Group 6's membership is the 47 public
 separate module-level `export` block are not this population. No external
 references or `local/refs` were consulted; there was no reference contact.
 These are authored expectations. No tests, builds, runtime execution, CI,
-or official conformance-runner results are claimed. Final exact-tip review
-remains held for the SHARES-first Chapter 49 composite.
+or official conformance-runner results are claimed.
