@@ -405,8 +405,8 @@ pub fn big (n : Int) : Int = add_int n (size_of Bool Acts_instance_Bool)
     assert!(error.contains("E0092") && error.contains(reason), "{error}");
 }
 
-/// AC-4. Every public function of the module but one, whose result is a type. The names
-/// that it passes on from the prelude are no declarations of it.
+/// AC-4. Every public function and type of the module, a function to propositions among
+/// them. The names that it passes on from the prelude are no declarations of it.
 #[test]
 fn a_program_copies_a_file_with_the_compiled_input_output_module() {
     let folder = Folder::with_catalog(&[]);
@@ -419,11 +419,10 @@ fn a_program_copies_a_file_with_the_compiled_input_output_module() {
             .next()
             .filter(|word| *word == "pub")
             .and_then(|_| words.next());
-        if matches!(kind, Some("fn" | "proc" | "const" | "theorem")) {
+        if matches!(kind, Some("fn" | "proc" | "const" | "theorem" | "data")) {
             exports.extend(words.next());
         }
     }
-    exports.retain(|name| *name != "write_all_count_fits");
     let built = folder
         .ken()
         .arg("--library")

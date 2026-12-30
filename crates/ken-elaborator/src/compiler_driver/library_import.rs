@@ -20,8 +20,8 @@ use ken_runtime::LibraryFunctions;
 use sha2::{Digest, Sha256};
 
 use super::constructor_digests::{constructor_digest, Origin};
-use super::library_effects::{checked_effects, described, DeclaredEffects, EffectTable, EFFECTS};
-use super::library_modules::{check_modules, compare_taken, ModuleTable, MODULE};
+use super::library_effects::{checked_declarations, described, read_fact, DeclarationTable};
+use super::library_modules::{check_modules, compare_taken, stated_modules, ModuleTable};
 use super::library_types::{
     export_type, is_type, is_type_definition, reached_from_types, ExportType,
 };
@@ -107,6 +107,7 @@ struct CheckedExport {
     assumptions: Vec<StableSymbol>,
     /// The archive defines it.
     is_linked: bool,
+    is_type: bool,
 }
 
 impl ImportedLibraries {
@@ -365,7 +366,9 @@ impl ImportedLibraries {
                 "  {}: admitted again by this kernel with its closure\n",
                 export.symbol
             );
-            if !export.is_linked {
+            if export.is_type {
+                text += "    a type, it has no code\n";
+            } else if !export.is_linked {
                 text += "    compiled here from its checked body\n";
             }
             for assumption in &export.assumptions {
@@ -605,6 +608,8 @@ fn import_library(
             symbol: export.symbol.clone(),
             assumptions: assumptions.into_iter().map(|a| a.symbol).collect(),
             is_linked: export.native.is_some(),
+            // Known when all files are admitted.
+            is_type: false,
         });
     }
     let ReadLibrary {
@@ -638,20 +643,31 @@ fn import_library(
                 let admitted = export_type(env, &declared, ty);
                 export.admitted(admitted, is_type(env, *root))
             }
-            Some(Decl::Transparent { .. }) => Err("it is polymorphic".to_string()),
+            Some(Decl::Inductive(family)) if family.level_params.is_empty() => {
+                export.admitted(Err("it is a type".to_string()), true)
+            }
+            Some(Decl::Transparent { .. } | Decl::Inductive(_)) => {
+                Err("it is polymorphic".to_string())
+            }
             _ => Err("it has no body".to_string()),
         };
         types.push(ty.map_err(|reason| (Check::Shape, format!("{}: {reason}", export.symbol)))?);
     }
+    let are_types = roots.iter().map(|root| is_type(env, *root)).collect::<Vec<_>>();
+    let checked_before = libraries.checked.len() - roots.len();
+    for (checked, is_type) in libraries.checked[checked_before..].iter_mut().zip(&are_types) {
+        checked.is_type = *is_type;
+    }
     let reached = reached_from_types(env, &declared, roots.iter().copied())
         .map_err(|error| (Check::Shape, error.to_string()))?;
-    let public = public_types(env, &companion, &names, &declared, &reached, is_new)
+    let public = public_types(env, &companion, &names, &are_types, &declared, &reached, is_new)
         .map_err(|reason| (Check::Shape, reason))?;
     let mut records = library_records(env, &companion, &module, &reached)
         .map_err(|reason| (Check::Shape, reason))?;
     let described = described(env, &declared, &roots)
         .map_err(|error| (Check::Shape, error.to_string()))?;
-    let effects = checked_effects(env, &declared, &roots, described, &companion.effects)
+    let facts = &companion.declarations;
+    let declarations = checked_declarations(env, &declared, &roots, &described, facts)
         .map_err(|(symbol, reason)| {
             (Check::Shape, format!("declaration table, {symbol}: {reason}"))
         })?;
@@ -663,7 +679,7 @@ fn import_library(
         &roots,
         &taken,
         &companion.records,
-        &companion.effects,
+        &companion.declarations,
         &present,
     );
     same.map_err(|(export, error)| {
@@ -740,11 +756,15 @@ fn import_library(
         let path = companion.modules.get(symbol);
         path.filter(|_| is_new(id)).cloned()
     });
+    // A type has its name from the type table.
+    let are_values = are_types.iter().map(|is_type| !is_type);
+    let exports = exports.into_iter().zip(are_values);
+    let exports = exports.filter_map(|(export, is_value)| is_value.then_some(export));
     let unit = LibraryUnit {
-        exports,
+        exports: exports.collect(),
         types: public,
         records,
-        effects,
+        declarations,
         constructor_names,
         results,
     };
@@ -760,12 +780,13 @@ fn import_library(
 }
 
 /// The type table, with what each entry names: a type or a constructor of the library
-/// that the type of an export reaches, or a declaration of the prelude. `exports` are the
-/// names that are taken.
+/// that an export reaches or is, or a declaration of the prelude. A name of `exports` is
+/// taken unless it is a type, and a type among them stands in the table under that name.
 fn public_types(
     env: &ElabEnv,
     companion: &Companion,
     exports: &[String],
+    are_types: &[bool],
     declared: &DeclaredNames,
     reached: &BTreeMap<StableSymbol, GlobalId>,
     is_new: impl Fn(GlobalId) -> bool,
@@ -784,7 +805,15 @@ fn public_types(
             named.insert(symbol, (*id, None));
         }
     }
-    let mut taken = exports.iter().collect::<BTreeSet<_>>();
+    let kinds = exports.iter().zip(are_types);
+    let taken = kinds.filter_map(|(name, is_type)| (!is_type).then_some(name));
+    let mut taken = taken.collect::<BTreeSet<_>>();
+    for ((name, is_type), export) in exports.iter().zip(are_types).zip(&companion.exports) {
+        let own = (name.clone(), export.saved_symbol());
+        if *is_type && !companion.types.contains(&own) {
+            return Err(format!("type table: it does not have the exported type {name}"));
+        }
+    }
     let mut types = Vec::with_capacity(companion.types.len());
     for (name, symbol) in &companion.types {
         let refused = |reason: &str| Err(format!("type table, {name}: {reason}"));
@@ -929,8 +958,8 @@ struct Companion {
     types: Vec<(String, StableSymbol)>,
     /// The field table.
     records: Vec<(StableSymbol, Vec<String>)>,
-    /// The declaration table, by kinds.
-    effects: EffectTable,
+    declarations: DeclarationTable,
+    /// Its entries of the kind `module`.
     modules: ModuleTable,
     archive_digest: [u8; 32],
     runtime_support_abi: String,
@@ -971,8 +1000,8 @@ impl CompanionExport {
                 }
             }
             (Some(_), Err(reason)) => Err(reason),
+            (None, Ok(_)) if is_type => Ok(None),
             (None, Ok(_)) => Err("it has no native name, and its type crosses".to_string()),
-            (None, Err(_)) if is_type => Err("its result is a type".to_string()),
             (None, Err(_)) => Ok(None),
         }
     }
@@ -1053,33 +1082,6 @@ fn read_types(cursor: &mut CanonicalCursor<'_>) -> Result<Vec<(String, StableSym
     Ok(types)
 }
 
-/// An entry of the declaration table after its symbol.
-enum Declared {
-    Effects(DeclaredEffects),
-    Module(String),
-}
-
-impl Declared {
-    fn read(cursor: &mut CanonicalCursor<'_>) -> Result<(String, Self), String> {
-        let kind = cursor.read_str()?;
-        let length = cursor.read_len()?;
-        let content = cursor.read_exact(length)?;
-        let declared = match kind.as_str() {
-            EFFECTS => Self::Effects(DeclaredEffects::read(content)?),
-            MODULE => {
-                let content = &mut CanonicalCursor::new(content);
-                let module = content.read_str()?;
-                if content.remaining() != 0 {
-                    return Err("octets follow the content of an entry".into());
-                }
-                Self::Module(module)
-            }
-            _ => return Err(format!("unknown kind {kind:?} in the declaration table")),
-        };
-        Ok((kind, declared))
-    }
-}
-
 impl Companion {
     /// Steps 1 and 2 of section 6: the companion that `import` names, if it is the
     /// expected one, and the path of its module.
@@ -1158,18 +1160,9 @@ impl Companion {
         })?;
         let declarations = read_ascending(cursor, "declarations", |cursor| {
             let symbol = decode_stable_symbol(cursor)?;
-            let (kind, declared) = Declared::read(cursor)?;
-            Ok(((canonical_symbol_bytes(&symbol), kind), (symbol, declared)))
+            let (kind, fact) = read_fact(cursor)?;
+            Ok(((canonical_symbol_bytes(&symbol), kind), (symbol, fact)))
         })?;
-        let (mut effects, mut modules) = (EffectTable::new(), ModuleTable::new());
-        for (symbol, declared) in declarations {
-            match declared {
-                Declared::Effects(of_symbol) => effects.push((symbol, of_symbol)),
-                Declared::Module(module) => {
-                    modules.insert(symbol, module);
-                }
-            }
-        }
         let archive_digest = read_digest(cursor)?;
         let runtime_support_abi = cursor.read_str()?;
         let target_abi = read_digest(cursor)?;
@@ -1204,8 +1197,8 @@ impl Companion {
             exports,
             types,
             records,
-            effects,
-            modules,
+            modules: stated_modules(&declarations),
+            declarations,
             archive_digest,
             runtime_support_abi,
             target_abi,

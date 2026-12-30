@@ -50,7 +50,7 @@ mod px10_plan_census_tests;
 use bracket_regions::collect_normalized_bracket_regions;
 use constructor_digests::constructor_digests;
 pub use bracket_regions::NormalizedBracketRegion;
-pub use library_effects::DeclaredEffects;
+pub use library_effects::{DeclaredEffects, DeclaredFact, Premises};
 pub use library_import::{
     import_libraries, ImportedLibraries, ImportingProgram, LibraryImport, LibraryImportCheck,
 };

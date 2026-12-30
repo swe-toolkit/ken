@@ -6,24 +6,31 @@
 //! exports come from a file module. Where the program, or a library before, has the same
 //! declaration of that module, it is used, and none is admitted beside it.
 //!
-//! The kernel's declarations hold neither the names of a record's fields nor effects, so
-//! two that differ only in these have the same octets. Both are compared here.
+//! The kernel's declarations hold neither the names of a record's fields nor effects, nor
+//! which arguments are premises, so two that differ only in these have the same octets.
+//! All three are compared here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ken_kernel::GlobalId;
 
-use super::library_effects::{DeclaredEffects, EffectTable};
+use super::library_effects::{DeclarationTable, DeclaredFact};
 use super::library_types::reached_from_types;
 use crate::checked_core::StableSymbol;
 use crate::saved_export::{is_of_prelude, DeclaredNames, ModuleDeclarations, SavedExportError};
 use crate::ElabEnv;
 
-/// The kind of an entry in the declaration table whose content is a module's path.
-pub(super) const MODULE: &str = "module";
-
 /// The path of the file module that declares each, by the saved symbol.
 pub(super) type ModuleTable = BTreeMap<StableSymbol, String>;
+
+/// The entries of the kind `module`.
+pub(super) fn stated_modules(declarations: &DeclarationTable) -> ModuleTable {
+    let modules = declarations.iter().filter_map(|(symbol, fact)| match fact {
+        DeclaredFact::Module(module) => Some((symbol.clone(), module.clone())),
+        DeclaredFact::Effects(_) | DeclaredFact::Requires(_) => None,
+    });
+    modules.collect()
+}
 
 /// Of what the types of the exports reach, all that a file module declares. `reached` is
 /// closed, so what such a declaration reaches is there too.
@@ -107,17 +114,23 @@ pub(super) fn compare_taken(
     exports: &[GlobalId],
     taken: &BTreeSet<StableSymbol>,
     records: &[(StableSymbol, Vec<String>)],
-    effects: &EffectTable,
+    declarations: &DeclarationTable,
     present: &ModuleDeclarations,
 ) -> Result<(), (GlobalId, SavedExportError)> {
     let records = records.iter().map(|(symbol, fields)| (symbol, fields));
     let records = records.collect::<BTreeMap<_, _>>();
-    let effects = effects.iter().map(|(symbol, effects)| (symbol, effects));
-    let effects = effects.collect::<BTreeMap<_, _>>();
+    let mut stated = BTreeMap::<_, Vec<_>>::new();
+    for (symbol, fact) in declarations {
+        if !matches!(fact, DeclaredFact::Module(_)) {
+            stated.entry(symbol).or_default().push(fact);
+        }
+    }
     for symbol in taken {
         let there = present.get(symbol).expect("what was taken is present");
+        let of_library = stated.get(symbol).into_iter().flatten().copied();
         let same = field_names(env, there.id).as_ref() == records.get(symbol).copied()
-            && DeclaredEffects::of(env, there.id).as_ref().ok() == effects.get(symbol).copied();
+            && DeclaredFact::of_source(env, there.id)
+                .is_ok_and(|facts| facts.iter().eq(of_library));
         if !same {
             let has = |export: &&GlobalId| {
                 reached_from_types(env, names, [**export])

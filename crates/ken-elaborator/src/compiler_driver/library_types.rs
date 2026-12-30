@@ -103,11 +103,24 @@ pub(super) fn class_in_type(env: &ElabEnv, ty: &Term) -> Option<String> {
     holds_class(env, &ty).then(|| "its result is or holds a class".to_string())
 }
 
-/// Whether a class stands in `ty` or in a type that it reaches. A function that a type
-/// mentions, in an index or in a proposition, may use a class in its body.
+/// Why the type `id` is no export, if it is or holds a class.
+pub(super) fn class_in_exported_type(env: &ElabEnv, id: GlobalId) -> Option<&'static str> {
+    if env.class_env.class_by_id(id).is_some() {
+        Some("it is a class")
+    } else {
+        reaches_class(env, BTreeSet::from([id])).then_some("it holds a class")
+    }
+}
+
 fn holds_class(env: &ElabEnv, ty: &Term) -> bool {
     let mut open = BTreeSet::new();
     collect_heads(&env.env, ty, &mut open);
+    reaches_class(env, open)
+}
+
+/// Whether a class is in `open` or in a type that one of them reaches. A function that a
+/// type mentions, in an index or in a proposition, may use a class in its body.
+fn reaches_class(env: &ElabEnv, mut open: BTreeSet<GlobalId>) -> bool {
     let mut seen = BTreeSet::new();
     while let Some(id) = open.pop_first() {
         if !seen.insert(id) {
@@ -125,7 +138,7 @@ fn holds_class(env: &ElabEnv, ty: &Term) -> bool {
 
 /// The declarations that the types of `exports` reach (section 2.3), by their saved
 /// symbols. It starts from each type as its declaration has it, so a name for the whole
-/// type of a function is among them.
+/// type of a function is among them. An export that is a type itself is reached.
 pub(super) fn reached_from_types(
     env: &ElabEnv,
     names: &DeclaredNames,
@@ -133,6 +146,10 @@ pub(super) fn reached_from_types(
 ) -> Result<BTreeMap<StableSymbol, GlobalId>, SavedExportError> {
     let mut heads = BTreeSet::new();
     for export in exports {
+        if is_type(env, export) {
+            heads.insert(export);
+            continue;
+        }
         let ty = env.env.const_type(export).map(|(_, ty)| ty);
         let ty = ty.expect("an export is a declaration");
         collect_heads(&env.env, &ty, &mut heads);

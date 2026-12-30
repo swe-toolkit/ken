@@ -586,6 +586,9 @@ fn native_build_library(args: &[OsString], mut report: Option<resolution_report:
             for name in &output.of_prelude {
                 eprintln!("note: {module} passes {name} on, and every program has it already");
             }
+            for introduction in &output.missing_introductions {
+                eprintln!("note: a program that imports {module} cannot use {introduction}");
+            }
             println!("{}", output.archive_path.display());
             println!("{}", output.companion_path.display());
             for path in &output.saved_export_paths {

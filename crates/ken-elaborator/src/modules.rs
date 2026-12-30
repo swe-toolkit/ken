@@ -222,6 +222,11 @@ impl ModuleState {
         }
     }
 
+    /// The introductions of the proposition with this canonical name.
+    pub(crate) fn introductions_of(&self, canonical: &str) -> &[String] {
+        self.prop_intros.get(canonical).map_or(&[], Vec::as_slice)
+    }
+
     fn require_module_path_available(
         &self,
         path: &str,
@@ -3166,8 +3171,8 @@ pub(crate) struct LibraryUnit {
     /// What else an import can name.
     pub(crate) types: Vec<PublicType>,
     pub(crate) records: Vec<LibraryRecord>,
-    /// The effects of the exports and of everything that their types reach.
-    pub(crate) effects: Vec<(ken_kernel::GlobalId, crate::compiler_driver::DeclaredEffects)>,
+    /// What the checked types do not say of the exports and of everything that they reach.
+    pub(crate) declarations: Vec<(ken_kernel::GlobalId, crate::compiler_driver::DeclaredFact)>,
     /// The names of all constructors as in a build from source, for messages.
     pub(crate) constructor_names: Vec<(ken_kernel::GlobalId, String)>,
     /// All declarations of the library, by which a report knows whose they are.
@@ -3186,7 +3191,7 @@ pub(crate) fn install_library_unit(
         exports,
         types,
         records,
-        effects,
+        declarations,
         constructor_names,
         results,
     } = unit;
@@ -3238,10 +3243,20 @@ pub(crate) fn install_library_unit(
         ids.insert(name, id);
     }
     // An import from source fills the same tables, by the name and by the identity.
-    for (id, effects) in effects {
+    for (id, fact) in declarations {
         if named_before.contains(&id) {
             continue;
         }
+        let effects = match fact {
+            crate::compiler_driver::DeclaredFact::Effects(effects) => effects,
+            // `check_modules` has read it.
+            crate::compiler_driver::DeclaredFact::Module(_) => continue,
+            crate::compiler_driver::DeclaredFact::Requires(premises) => {
+                let counts = (premises.parameters, premises.premises);
+                elab.preconditions.insert(id, counts);
+                continue;
+            }
+        };
         for name in ids.iter().filter(|(_, named)| **named == id).map(|(name, _)| name) {
             let canonical = format!("{module}.{name}");
             elab.effect_rows.insert(canonical.clone(), effects.own_row());
