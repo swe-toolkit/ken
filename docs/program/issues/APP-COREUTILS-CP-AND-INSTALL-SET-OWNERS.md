@@ -1,15 +1,15 @@
 ---
 id: APP-COREUTILS-CP-AND-INSTALL-SET-OWNERS
 title: "cp -p loses the group of a file, and install refuses -o and -g"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-CHOWN, APP-COREUTILS-INSTALL, RT-FS-CHANGE-OWNER]
-blocks: []
+blocks: [APP-COREUTILS-CP-INTO-A-LINK-TO-ITS-FOLDER]
 github: null
-origin: "ergo-implementer 2026-12-29, evt_47px43cb3h3w8 (cp -p). Steward measured GNU cp and install 9.7 here, LC_ALL=C, 2026-12-30. Steward-framed the same day. L3b."
+origin: "AC-6 and AC-7: Adversary 2026-12-30, evt_3h16yzxtatt1d. ergo-implementer 2026-12-29, evt_47px43cb3h3w8 (cp -p). Steward measured GNU cp and install 9.7 here, LC_ALL=C, 2026-12-30. Steward-framed the same day. L3b."
 ---
 
 # Owners in cp and install
@@ -57,6 +57,13 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-4.** The other rows of `cp` and `install` stay as they are.
 - **AC-5.** Mutations, each red on a named row: the mode before the owner; `cp`
   reports a refusal; `install` passes over one. CI is green.
+- **AC-6** (added 2026-12-30). `install -C` copies again if the source has a
+  set-user-ID, set-group-ID or sticky bit, also when all else is right: rows for two
+  of the bits, for the same source given twice, and a plain source as control. GNU's
+  answers: `/workspaces/ken/tmp/stw-inst.cwR3`.
+- **AC-7** (added 2026-12-30). `install` into a link that leads to its own folder and
+  that the command itself removes makes the file, also with `-b`. No new host
+  operation.
 
 ## Stop
 

@@ -32,6 +32,10 @@ proof, as the native program does.
   `Neutral` for anything else.
 - **Who meets it:** a tree whose children carry a proof about themselves.
 - Programs: `/workspaces/ken/tmp/fi-nested-use-ev/m/`.
+- **A class around the child** is the same case, since an instance is a pair and may
+  end in a proof (`evt_3vwgyghnfame2`). In `/workspaces/ken/.scratch/arch-cls/` the
+  native programs are right and `ken run` is wrong for `c_only`, `c_pair`, `k_law`,
+  `c_lawfirst`, `c_lawmid` and `cls`.
 
 If a fixed input is false on the landed base, stop and report the mismatch.
 
@@ -42,6 +46,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   the first part, one with a pair in a pair, and one with a list of such pairs and
   different numbers. Where a native build refuses one of them, the row states the
   refusal.
+- **AC-1b.** The six programs with a class equal their native answers. The rows of
+  `rt_native_fold_over_a_runtime_tree` that run natively alone for this reason run in
+  both lanes.
 - **AC-2.** The value of a pair without a proof is folded as before: `i_plain.ken`,
   and the rows of `rt_native_fold_over_a_runtime_tree` for `ken run`.
 - **Mutation.** Without the repair AC-1 is red. CI is green.

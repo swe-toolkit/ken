@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-MOST-PROGRAMS-ARE-LOWERED-TWICE
 title: "A native build lowers most programs twice: the planner gives a result a place for a plain number where the program returns data"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
