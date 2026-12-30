@@ -13,9 +13,14 @@
 //! within [`SECONDS`] and [`KIBIBYTES`]; and the sizes of object files. **CLAIMED:** no
 //! step of the build writes such a function out at each use. That each choice is made once
 //! is held by `rt_native_function_built_once`. **GAP:** a function is still written at each
-//! use if it takes a function, answers anything but a number or bytes, can fault, reads a
-//! recursive result, or calls back into the recursive function around it. A chosen function that is handed on by its
-//! name and used nowhere else is refused.
+//! use if it takes a function, answers anything but a number or bytes, can fault, reads or
+//! gets a recursive result, or calls back into the recursive function around it. A chosen
+//! function that is handed on by its name and used nowhere else is refused, and so is one
+//! that a walk calls with a recursive result. Which of two faults comes first is seen only
+//! by an argument that would not end.
+//!
+//! LANG-NATIVE-DEFINED-FUNCTION-MOVES-ITS-ARGUMENT: the arguments of such a function are
+//! computed when and as often as `ken run` computes them (`42-evaluation.md` §2 and §3.4).
 
 #![cfg(target_os = "linux")]
 
@@ -415,6 +420,242 @@ fn k (left : Nat) (n : Int) : Int = match left {
     answers(declarations, "k (Suc Zero) n", &[1, 4], |n| {
         (n != 1).then_some(n)
     });
+}
+
+/// A function of two numbers with more nodes than native code writes at each use.
+const LARGE: &str = "(mod_int (add_int (mul_int y (3 : Int)) (add_int (mul_int n (5 : Int))
+      (add_int (mul_int y (7 : Int)) (add_int (mul_int y y) (add_int (mul_int n y)
+      (add_int (mul_int y n) (add_int (mul_int n n) (mul_int y n)))))))) (1009 : Int))";
+
+fn large(y: i64, n: i64) -> i64 {
+    (y * 3 + n * 5 + y * 7 + y * y + 3 * n * y + n * n) % 1009
+}
+
+/// `g` gets one argument of two, which divides by zero for an empty text. Whether and
+/// where the function that this gives is called, it divides once, in its place.
+#[track_caller]
+fn divides_at_once(uses: &str, model: impl Fn(&dyn Fn(i64, i64) -> i64, i64) -> i64) {
+    let body = format!(
+        "let g : Int → Int → Int = λy. λz. match leq_int y (3 : Int) {{
+    True ↦ {LARGE}; False ↦ add_int z y }} in
+  {uses}"
+    );
+    answers("data Fn = MkFn (Int → Int)", &body, &[0, 1, 2, 7], |n| {
+        let g = |y, z| if y <= 3 { large(y, n) } else { z + y };
+        (n != 0).then(|| model(&g, n))
+    });
+}
+
+const TWICE: &str = "add_int (g (1 : Int) n) (g (2 : Int) n)";
+
+#[test]
+fn a_given_argument_divides_where_nothing_calls_the_function() {
+    divides_at_once(
+        &format!("let h : Int → Int = g (div_int (60 : Int) n) in {TWICE}"),
+        |g, n| g(1, n) + g(2, n),
+    );
+}
+
+#[test]
+fn a_given_argument_divides_where_one_arm_calls_the_function() {
+    divides_at_once(
+        &format!(
+            "let h : Int → Int = g (div_int (60 : Int) n) in
+  match leq_int n (1 : Int) {{ True ↦ {TWICE}; False ↦ h (4 : Int) }}"
+        ),
+        |g, n| match n <= 1 {
+            true => g(1, n) + g(2, n),
+            false => g(60 / n, 4),
+        },
+    );
+}
+
+#[test]
+fn a_given_argument_divides_where_the_function_stands_in_data() {
+    divides_at_once(
+        "let r : Fn = MkFn (g (div_int (60 : Int) n)) in add_int (g (1 : Int) n)
+  (match leq_int n (1 : Int) { True ↦ g (2 : Int) n; False ↦ match r { MkFn f ↦ f (3 : Int) } })",
+        |g, n| g(1, n) + if n <= 1 { g(2, n) } else { g(60 / n, 3) },
+    );
+}
+
+#[test]
+fn a_given_argument_divides_where_a_walk_gets_the_function_and_no_element() {
+    divides_at_once(
+        &format!("add_int ({TWICE}) (sum (map (g (div_int (60 : Int) n)) (Nil Int)))"),
+        |g, n| g(1, n) + g(2, n),
+    );
+}
+
+/// The function stands in an arm of a chosen one, which nothing calls.
+#[test]
+fn a_given_argument_divides_in_an_arm_of_a_chosen_function() {
+    let body = format!(
+        "let g : Int → Int → Int = λy. λz. add_int z {LARGE} in
+  let h : Int → Int = match leq_int n (3 : Int) {{
+    True ↦ g (div_int (60 : Int) n); False ↦ g n }} in
+  {TWICE}"
+    );
+    answers("", &body, &[0, 3, 5], |n| {
+        (n != 0).then(|| 2 * n + large(1, n) + large(2, n))
+    });
+}
+
+/// The function is made under a `λ`, once for each element, and nothing calls it.
+#[test]
+fn a_given_argument_divides_inside_a_function() {
+    divides_at_once(
+        &format!(
+            "let k : Int → Int = λu. (let h : Int → Int = g (div_int (60 : Int) u) in u) in
+  add_int ({TWICE}) (sum (map k (Cons Int n (Nil Int))))"
+        ),
+        |g, n| g(1, n) + g(2, n) + n,
+    );
+}
+
+/// Two functions in a chain, and the second one gets the argument.
+#[test]
+fn a_given_argument_divides_for_a_function_that_calls_another() {
+    divides_at_once(
+        &format!(
+            "let k : Int → Int → Int = λy. λz. add_int (g y z) (add_int (g z y) {LARGE}) in
+  let h : Int → Int = k (div_int (60 : Int) n) in add_int (k (1 : Int) n) (k (2 : Int) n)"
+        ),
+        |g, n| {
+            let k = |y, z| g(y, z) + g(z, y) + large(y, n);
+            k(1, n) + k(2, n)
+        },
+    );
+}
+
+/// `g` gets two arguments of three. For an empty text the first one divides by zero, and
+/// the second would run for longer than any limit: the first one is computed first.
+#[test]
+fn given_arguments_are_computed_in_their_order() {
+    let declarations = "
+fn long (left : Nat) (n : Int) : Int = match left {
+  Zero ↦ n; Suc less ↦ long less (long less (add_int n (1 : Int))) }
+
+fn plus (a : Nat) (b : Nat) : Nat = match a { Zero ↦ b; Suc less ↦ Suc (plus less b) }
+
+const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
+
+fn levels (n : Int) : Nat = match leq_int n (0 : Int) {
+  True ↦ plus ten (plus ten (plus ten (plus ten ten))); False ↦ Suc (Suc Zero) }";
+    let body = format!(
+        "let g : Int → Int → Int → Int = λy. λw. λz. add_int (add_int w z) {LARGE} in
+  let h : Int → Int = g (div_int (60 : Int) n) (long (levels n) n) in
+  add_int (g (1 : Int) n n) (add_int (h (1 : Int)) (h (2 : Int)))"
+    );
+    answers(declarations, &body, &[0, 3], |n| {
+        // Two levels add one three times.
+        let g = |y, w, z| w + z + large(y, n);
+        (n != 0).then(|| g(1, n, n) + g(60 / n, n + 3, 1) + g(60 / n, n + 3, 2))
+    });
+}
+
+/// Trees of thirty levels in which each level gives `g` the recursive result twice. `g`
+/// reads it in an arm that no call takes, so native code never computes it.
+#[track_caller]
+fn never_computes_the_result(sum: &str, model: fn(g: &dyn Fn(i64) -> i64, x: i64) -> i64) {
+    never_computes_it(["Int", "r"], sum, model);
+}
+
+/// The second argument of `g` is a `ty`, of which `read` takes a number.
+#[track_caller]
+fn never_computes_it(
+    [ty, read]: [&str; 2],
+    sum: &str,
+    model: fn(g: &dyn Fn(i64) -> i64, x: i64) -> i64,
+) {
+    let declarations = format!(
+        "
+data Two = MkTwo Int Int
+
+fn one (t : Two) : Int = match t {{ MkTwo a b ↦ a }}
+
+fn twice (n : Int) : Int = add_int n n
+
+data Rose = Node Int (List Rose)
+
+fn deep (left : Nat) (n : Int) (t : Rose) : Rose = match left {{
+  Zero ↦ t; Suc less ↦ deep less n (Node n (Cons Rose t (Nil Rose))) }}
+
+fn plus (a : Nat) (b : Nat) : Nat = match a {{ Zero ↦ b; Suc less ↦ Suc (plus less b) }}
+
+const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
+
+fn total (t : Rose) : Int = match t {{ Node n kids ↦ match kids {{
+  Nil ↦ n;
+  Cons k rest ↦
+    let g : Int → {ty} → Int = λy. λr. match leq_int y (100 : Int) {{
+      True ↦ {LARGE}; False ↦ mod_int (add_int y {read}) (1000 : Int) }} in
+    mod_int ({sum}) (100 : Int) }} }}"
+    );
+    let answer = "total (deep (plus ten (plus ten ten)) n (Node n (Nil Rose)))";
+    answers(&declarations, answer, &[1, 6], |n| {
+        Some(model(&|y| large(y, n), n) % 100)
+    });
+}
+
+#[test]
+fn a_recursive_result_is_an_argument_of_two_calls() {
+    never_computes_the_result(
+        "add_int (g n (recursive result for k)) (g (add_int n (1 : Int)) (recursive result for k))",
+        |g, x| g(x) + g(x + 1),
+    );
+}
+
+#[test]
+fn a_recursive_result_stands_in_an_argument_of_two_calls() {
+    never_computes_the_result(
+        "add_int (g n (add_int n (recursive result for k)))
+      (g (add_int n (1 : Int)) (recursive result for k))",
+        |g, x| g(x) + g(x + 1),
+    );
+}
+
+#[test]
+fn a_recursive_result_goes_through_a_call_into_an_argument() {
+    never_computes_the_result(
+        "add_int (g n (twice (recursive result for k)))
+      (g (add_int n (1 : Int)) (twice (recursive result for k)))",
+        |g, x| g(x) + g(x + 1),
+    );
+}
+
+/// Both functions become definitions, and the second one hands the result on.
+#[test]
+fn a_recursive_result_goes_through_a_second_function() {
+    never_computes_the_result(
+        &format!(
+            "let h : Int → Int → Int = λy. λr. add_int (g y r)
+      (add_int (g (add_int y (1 : Int)) r) {LARGE}) in
+    add_int (h n (recursive result for k)) (g (add_int n (1 : Int)) (recursive result for k))"
+        ),
+        |g, x| 2 * g(x) + 2 * g(x + 1),
+    );
+}
+
+#[test]
+fn a_recursive_result_stands_in_one_arm_of_an_argument() {
+    never_computes_the_result(
+        "add_int
+      (g n (match leq_int n (3 : Int) { True ↦ (recursive result for k); False ↦ n }))
+      (g (add_int n (1 : Int))
+        (match leq_int n (3 : Int) { True ↦ (recursive result for k); False ↦ n }))",
+        |g, x| g(x) + g(x + 1),
+    );
+}
+
+#[test]
+fn a_recursive_result_stands_in_a_constructor_that_is_an_argument() {
+    never_computes_it(
+        ["Two", "(one r)"],
+        "add_int (g n (MkTwo (recursive result for k) n))
+      (g (add_int n (1 : Int)) (MkTwo (recursive result for k) n))",
+        |g, x| g(x) + g(x + 1),
+    );
 }
 
 /// A choice between many functions is a large function when it is kept as data, and a

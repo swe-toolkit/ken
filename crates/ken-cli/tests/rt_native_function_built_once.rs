@@ -1077,3 +1077,38 @@ fn a_chain_of_choices_between_functions_is_made_once_for_one_element_and_for_80(
     );
     copies_the_list(9, &[over_first(&in_an_arm)]);
 }
+
+/// LANG-NATIVE-DEFINED-FUNCTION-MOVES-ITS-ARGUMENT (`42-evaluation.md` §3.4): a function of
+/// two numbers that is used more than once and gets one of them, which copies the list. It
+/// is copied once, and not again for each element that the function is called with.
+#[test]
+fn a_given_argument_is_computed_once_for_one_element_and_for_80() {
+    // Large enough that native code compiles it once.
+    let large = "mod_int (add_int (mul_int y (3 : Int)) (add_int (mul_int z (5 : Int))
+      (add_int (mul_int y (7 : Int)) (add_int (mul_int y y) (add_int (mul_int z y)
+      (add_int (mul_int y z) (add_int (mul_int z z) (mul_int y z)))))))) (1009 : Int)";
+    let over = |function: &str| {
+        // The last sum is more than 0, so the predicate stays as it is.
+        over_first(&format!(
+            "let g : Int → Int → Int = λy. λz. add_int (1 : Int) ({large}) in
+  leave (add_int (mul_int (0 : Int) (add_int (g (1 : Int) (2 : Int)) (g (2 : Int) (3 : Int))))
+    ({function}))"
+        ))
+    };
+    let counted = "keep (λx. match leq_int (h (uint8_to_int x)) (0 : Int) {
+      True ↦ False; False ↦ first xs x }) xs";
+    let bound = format!("let h : Int → Int = g (count (copy xs)) in {counted}");
+    let chosen = format!(
+        "let h : Int → Int = match leq_int (count xs) (3 : Int) {{
+      True ↦ g (count (copy xs)); False ↦ g (add_int (1 : Int) (count (copy xs))) }} in {counted}"
+    );
+    copies_the_list(1, &[over(&bound), over(&chosen)]);
+    // One argument after the other, each in a function of its own.
+    let three = format!(
+        "let g : Int → Int → Int → Int = λy. λw. λz. add_int (1 : Int) (add_int w ({large})) in
+  let k : Int → Int → Int = g (count (copy xs)) in
+  let h : Int → Int = k (count (copy xs)) in
+  leave (add_int (mul_int (0 : Int) (g (1 : Int) (2 : Int) (3 : Int))) ({counted}))"
+    );
+    copies_the_list(2, &[over_first(&three)]);
+}

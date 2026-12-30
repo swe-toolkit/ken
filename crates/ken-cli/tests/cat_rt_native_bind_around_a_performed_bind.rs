@@ -1,7 +1,9 @@
 //! RT-NATIVE-BIND-AROUND-A-PERFORMED-BIND: a choice between plain steps is
 //! performed where it stands, and so is the bind around it. The rows of
 //! `a_bracket_after_a_choice` are those of
-//! RT-NATIVE-BUILDS-LOST-AFTER-A-PERFORMED-CHOICE, and those of
+//! RT-NATIVE-BUILDS-LOST-AFTER-A-PERFORMED-CHOICE, those of
+//! `a_choice_that_answers_a_record` of
+//! RT-NATIVE-A-CHOICE-THAT-WRITES-ANSWERS-A-RECORD, and those of
 //! `a_loop_that_reads_twice` of RT-NATIVE-LOOP-THAT-READS-TWICE-LOST-A-BUILD: programs
 //! that this had refused (Architect `evt_3tharaspqqq1`, `evt_7tmesgat2sck1`,
 //! `evt_40zwecjf68n9v`).
@@ -93,34 +95,60 @@ impl Program {
         self.directory.path().join(name)
     }
 
-    #[track_caller]
-    fn build(&self) {
-        let built = Command::new(env!("CARGO_BIN_EXE_ken"))
+    fn native_build(&self) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ken"))
             .arg("native-build")
             .args(["program.ken", "artifact"].map(|name| self.path(name)))
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROFILE))
             .output()
-            .unwrap();
+            .unwrap()
+    }
+
+    #[track_caller]
+    fn build(&self) {
+        let built = self.native_build();
         assert!(built.status.success(), "native build: {built:?}");
+    }
+
+    /// What the compiler says if it refuses the program; `None` if it builds.
+    #[track_caller]
+    fn refusal(&self) -> Option<String> {
+        let built = self.native_build();
+        let said = String::from_utf8(built.stderr).unwrap();
+        assert!(
+            built.status.success() || said.starts_with("error["),
+            "{said}"
+        );
+        (!built.status.success()).then_some(said)
     }
 
     /// `ken run` and the native program, with `words` and this standard output.
     fn lanes(&self, words: &[&str], stdout: impl Fn() -> Stdio) -> [Output; 2] {
+        let native = Command::new(self.path("artifact/ken-starter"));
+        [
+            self.interpreted(words, stdout()),
+            self.run(native, words, stdout()),
+        ]
+    }
+
+    fn interpreted(&self, words: &[&str], stdout: Stdio) -> Output {
         let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
         interpreter
             .arg("run")
             .arg(self.path("program.ken"))
             .arg("--");
-        [interpreter, Command::new(self.path("artifact/ken-starter"))].map(|mut lane| {
-            lane.args(words)
-                .stdin(std::fs::File::open(self.path("input")).unwrap())
-                .stdout(stdout())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap()
-                .wait_with_output()
-                .unwrap()
-        })
+        self.run(interpreter, words, stdout)
+    }
+
+    fn run(&self, mut lane: Command, words: &[&str], stdout: Stdio) -> Output {
+        lane.args(words)
+            .stdin(std::fs::File::open(self.path("input")).unwrap())
+            .stdout(stdout)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+            .wait_with_output()
+            .unwrap()
     }
 
     /// The program builds. Both lanes write `stdout` and end with `status` for each
@@ -1346,6 +1374,343 @@ proc go (n : Int) : HostIO AFull ExitCode visits [FS, Console] =
         ends(
             &beside_a_write(&few),
             [("", 3), ("", 4), ("many,", 5), ("many,", 6)],
+        );
+    }
+}
+
+/// A choice writes in one arm and answers a record or a pair, and a bracket follows. The
+/// answer is judged field by field, as that of a constructor is.
+mod a_choice_that_answers_a_record {
+    use super::*;
+
+    const DEFINITIONS: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, withBuffer, withResource)
+
+const Said : Type = Result IOError Unit
+
+const Body : Type = ResourceBodyResult Int Int
+
+const Closed : Type = Result ResourceError (ResourceBracketResult Int Int)
+
+record Two { one : Int, other : Int }
+
+fn many (words : List Bytes) : Int = match words { Nil ↦ 0; Cons _ rest ↦ add_int 1 (many rest) }
+
+fn count (words : List Bytes) : Nat = match words { Nil ↦ Zero; Cons _ rest ↦ Suc (count rest) }
+
+fn code (n : Int) : ExitCode = ExitCode.Failure (int_to_uint8_raw (add_int n 3))
+
+proc say (text : Bytes) : HostIO AFull Said visits [Console] =
+  host_console AFull Said (write ConsoleStream.Stdout text)
+
+proc writes (n : Int) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull Said Body (say b"body,") (λ_. host_pure AFull Body (ResourceBodyOk Int Int n))
+
+proc buffer (n : Int) : HostIO AFull Closed visits [FS, Console] =
+  withBuffer AFull Int Int 8 (λ_. writes n)
+"#;
+
+    const MAIN: &str = r#"proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  match caps { ProgramCaps.MkProgramCaps cap ↦
+    match input { MkProcessInput words _ _ ↦ go cap (count words) (many words) } }
+"#;
+
+    /// `more` is what a program defines. `go` gets a capability, and the number of words
+    /// twice, as `i` and as `m`.
+    fn program(more: &str, go: &str) -> Program {
+        Program::whole(&format!(
+            "{DEFINITIONS}
+{more}
+
+proc go (cap : Cap AFull) (i : Nat) (m : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  {go}
+
+{MAIN}"
+        ))
+    }
+
+    const WORDS: [&[&str]; 4] = [&[], &["1"], &["1", "2"], &["1", "2", "3"]];
+
+    #[track_caller]
+    fn ends(more: &str, go: &str, rows: [(&str, i32); 4]) {
+        let rows: Vec<_> = std::iter::zip(WORDS, rows)
+            .map(|(words, (stdout, status))| (words, stdout, status))
+            .collect();
+        program(more, go).ends(&rows);
+    }
+
+    /// For few words an arm writes and answers `first`, and else it answers `second`.
+    fn choice(answer: &str, first: &str, second: &str) -> String {
+        format!(
+            r#"match leq_int m 1 {{
+      True ↦ host_bind AFull Said ({answer}) (say b"few,") (λ_. host_pure AFull ({answer}) ({first}));
+      False ↦ host_pure AFull ({answer}) ({second}) }}"#
+        )
+    }
+
+    /// `choice` answers `k`, then a buffer is opened, and the program ends with `status`.
+    fn then_a_buffer(answer: &str, choice: &str, status: &str) -> String {
+        then("Closed", "buffer m", answer, choice, status)
+    }
+
+    /// The same with `bracket`, which answers a `closed`.
+    fn then(closed: &str, bracket: &str, answer: &str, choice: &str, status: &str) -> String {
+        format!(
+            "host_bind AFull ({answer}) ExitCode ({choice})
+    (λk. host_bind AFull ({closed}) ExitCode ({bracket})
+      (λ_. host_pure AFull ExitCode (code ({status}))))"
+        )
+    }
+
+    const M_THEN: [(&str, i32); 4] = [
+        ("few,body,", 3),
+        ("few,body,", 4),
+        ("body,", 5),
+        ("body,", 6),
+    ];
+
+    const TWO: &str = "{ one = m, other = 5 } : Two";
+    const PAIR: &str = "mk_pair Int Int m 5";
+
+    #[test]
+    fn a_record() {
+        let go = then_a_buffer("Two", &choice("Two", TWO, TWO), "k.one");
+        ends("", &go, M_THEN);
+    }
+
+    #[test]
+    fn a_pair() {
+        let pair = choice("Pair Int Int", PAIR, PAIR);
+        let go = then_a_buffer("Pair Int Int", &pair, "pair_fst Int Int k");
+        ends("", &go, M_THEN);
+    }
+
+    /// Nothing reads the answer.
+    #[test]
+    fn a_pair_that_nothing_reads() {
+        let pair = choice("Pair Int Int", PAIR, PAIR);
+        ends("", &then_a_buffer("Pair Int Int", &pair, "m"), M_THEN);
+    }
+
+    #[test]
+    fn a_constant() {
+        let start = "const start : Pair Int Int = mk_pair Int Int 4 5";
+        let pair = choice("Pair Int Int", "start", "start");
+        let go = then_a_buffer("Pair Int Int", &pair, "pair_fst Int Int k");
+        let expected = [
+            ("few,body,", 7),
+            ("few,body,", 7),
+            ("body,", 7),
+            ("body,", 7),
+        ];
+        ends(start, &go, expected);
+    }
+
+    #[test]
+    fn a_pair_in_an_option() {
+        let some = format!("Some (Pair Int Int) ({PAIR})");
+        let option = choice("Option (Pair Int Int)", &some, &some);
+        let status = "match k { None ↦ 9; Some p ↦ pair_fst Int Int p }";
+        let go = then_a_buffer("Option (Pair Int Int)", &option, status);
+        ends("", &go, M_THEN);
+    }
+
+    /// The file does not exist, so the body does not run.
+    #[test]
+    fn a_file_in_place_of_the_buffer() {
+        let file = r#"withResource AFull Int Int cap b"zz_absent" ResourceOpenMode.ResourceRead
+      (λ_. writes m)"#;
+        let go = then(
+            "Result FileError (ResourceBracketResult Int Int)",
+            file,
+            "Two",
+            &choice("Two", TWO, TWO),
+            "k.one",
+        );
+        ends("", &go, [("few,", 3), ("few,", 4), ("", 5), ("", 6)]);
+    }
+
+    /// The program of the report: each turn hands on the record, changed in one arm.
+    #[test]
+    fn a_loop_that_hands_it_on() {
+        let rounds = r#"proc rounds (i : Nat) (n : Two) : HostIO AFull ExitCode visits [FS, Console] =
+  match i {
+    Zero ↦ host_pure AFull ExitCode (code (add_int n.one n.other));
+    Suc r ↦ host_bind AFull Two ExitCode
+      (match leq_int n.one 1 {
+        True ↦ host_bind AFull Said Two (say b"few,")
+          (λ_. host_pure AFull Two { n | one = add_int n.one 1 });
+        False ↦ host_pure AFull Two n })
+      (λk. host_bind AFull Closed ExitCode (buffer k.one) (λ_. rounds r k))
+  }"#;
+        let expected = [
+            ("", 8),
+            ("few,body,", 9),
+            ("few,body,few,body,", 10),
+            ("few,body,few,body,body,", 10),
+        ];
+        ends(rounds, "rounds i ({ one = 0, other = 5 } : Two)", expected);
+    }
+
+    /// A `let` keeps the record, since one field calls a function that `on` receives.
+    #[test]
+    fn a_kept_record_with_a_call_in_a_field() {
+        let on = r#"proc on (i : Nat) (m : Int) (f : Int → Int) : HostIO AFull ExitCode visits [FS, Console] =
+  match i {
+    Zero ↦ host_pure AFull ExitCode (code m);
+    Suc r ↦ let k : Two = ({ one = m, other = f m } : Two) in host_bind AFull Two ExitCode
+      (match leq_int m 1 {
+        True ↦ host_bind AFull Said Two (say b"few,") (λ_. host_pure AFull Two k);
+        False ↦ host_pure AFull Two k })
+      (λj. host_bind AFull Closed ExitCode (buffer m) (λ_. on r j.other f))
+  }"#;
+        let expected = [
+            ("", 3),
+            ("few,body,", 5),
+            ("body,body,", 7),
+            ("body,body,body,", 9),
+        ];
+        ends(on, "on i m (λx. add_int x 1)", expected);
+    }
+
+    /// No choice: a record that is built between two buffers is bound as it stands.
+    #[test]
+    fn a_record_built_between_two_buffers() {
+        let rounds = r#"proc rounds (i : Nat) (n : Two) : HostIO AFull ExitCode visits [FS, Console] =
+  match i {
+    Zero ↦ host_pure AFull ExitCode (code n.one);
+    Suc r ↦ host_bind AFull Two ExitCode
+      (host_bind AFull Closed Two (buffer n.one)
+        (λ_. host_pure AFull Two { one = n.other, other = n.one }))
+      (λk. host_bind AFull Closed ExitCode (buffer k.one) (λ_. rounds r k))
+  }"#;
+        let expected = [
+            ("", 3),
+            ("body,body,", 8),
+            ("body,body,body,body,", 5),
+            ("body,body,body,body,body,body,", 8),
+        ];
+        ends(rounds, &format!("rounds i ({TWO})"), expected);
+    }
+
+    /// A second choice answers what the first one answered, or what stood before both.
+    #[test]
+    fn two_choices() {
+        let on = r#"proc on (m : Int) (n : Two) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Two ExitCode
+    (match leq_int m 1 {
+      True ↦ host_bind AFull Closed Two (buffer m) (λ_. host_pure AFull Two n);
+      False ↦ host_pure AFull Two n })
+    (λk. host_bind AFull Two ExitCode
+      (match leq_int m 2 {
+        True ↦ host_bind AFull Said Two (say b"again,") (λ_. host_pure AFull Two k);
+        False ↦ host_pure AFull Two n })
+      (λj. host_bind AFull Closed ExitCode (buffer m)
+        (λ_. host_pure AFull ExitCode (code j.one))))"#;
+        let expected = [
+            ("body,again,body,", 3),
+            ("body,again,body,", 4),
+            ("again,body,", 5),
+            ("body,", 6),
+        ];
+        ends(on, &format!("on m ({TWO})"), expected);
+    }
+
+    /// A program whose choice answers a value of `kind`. `first` and `second` stand in its
+    /// first field, and `after` uses that field of `k`.
+    fn with_field(record: bool, kind: &str, first: &str, second: &str, after: &str) -> Program {
+        let (definition, field) = if record {
+            (
+                format!("record Held {{ held : {kind}, other : Int }}"),
+                "k.held",
+            )
+        } else {
+            (
+                format!("data Held = MkHeld ({kind}) Int"),
+                "(match k { MkHeld a _ ↦ a })",
+            )
+        };
+        let of = |value: &str| {
+            if record {
+                format!("{{ held = ({value}), other = 5 }} : Held")
+            } else {
+                format!("MkHeld ({value}) 5")
+            }
+        };
+        let go = format!(
+            "host_bind AFull Held ExitCode ({})
+    (λk. host_bind AFull Closed ExitCode (buffer m) (λ_. {}))",
+            choice("Held", &of(first), &of(second)),
+            after.replace("FIELD", field),
+        );
+        program(&definition, &go)
+    }
+
+    /// `ken run` ends both programs with `rows`. The record is refused with the words that
+    /// refuse the constructor of the same fields, or it builds and ends as `ken run` does.
+    #[track_caller]
+    fn is_judged_as_a_constructor(
+        kind: &str,
+        [first, second]: [&str; 2],
+        after: &str,
+        rows: [(&str, i32); 4],
+    ) {
+        let [record, constructor] =
+            [true, false].map(|record| with_field(record, kind, first, second, after));
+        for program in [&record, &constructor] {
+            for (words, (stdout, status)) in std::iter::zip(WORDS, rows) {
+                let run = program.interpreted(words, Stdio::piped());
+                let output = String::from_utf8_lossy(&run.stdout);
+                assert_eq!(
+                    (&*output, run.status.code()),
+                    (stdout, Some(status)),
+                    "{run:?}"
+                );
+            }
+        }
+        let [refused, expected] = [&record, &constructor].map(Program::refusal);
+        assert_eq!(refused, expected);
+        if refused.is_none() {
+            for words in WORDS {
+                let [interpreted, native] = record.lanes(words, Stdio::piped);
+                assert_eq!(native, interpreted, "{words:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_field_that_holds_a_function() {
+        let after = "host_pure AFull ExitCode (code (FIELD 1))";
+        let rows = [
+            ("few,body,", 4),
+            ("few,body,", 5),
+            ("body,", 4),
+            ("body,", 4),
+        ];
+        is_judged_as_a_constructor("Int → Int", ["λx. add_int x m", "λx. x"], after, rows);
+    }
+
+    #[test]
+    fn a_field_that_holds_an_action() {
+        let after = "host_bind AFull Said ExitCode FIELD (λ_. host_pure AFull ExitCode (code m))";
+        let rows = [
+            ("few,body,A", 3),
+            ("few,body,A", 4),
+            ("body,B", 5),
+            ("body,B", 6),
+        ];
+        is_judged_as_a_constructor(
+            "HostIO AFull Said",
+            [r#"say b"A""#, r#"say b"B""#],
+            after,
+            rows,
         );
     }
 }
