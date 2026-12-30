@@ -2184,6 +2184,12 @@ mod tests {
             params: vec!["x".to_owned()],
             body: Box::new(RuntimeExpr::Var(0)),
         };
+        // The other form of a function. No route takes it at this place.
+        let closure = || RuntimeExpr::Closure {
+            captures: Vec::new(),
+            params: vec!["x".to_owned()],
+            body: Box::new(RuntimeExpr::Var(0)),
+        };
         assert_eq!(admission(false, vec![end(), end()]), PendingCallAdmission::NotApplicable);
         assert_eq!(admission(false, vec![variable(), end()]), PendingCallAdmission::NotApplicable);
         let edge = PendingCallAdmission::Refused(PendingRefusal::UnsupportedRouteEdge);
@@ -2193,6 +2199,9 @@ mod tests {
             admission(false, vec![function(), end()]),
             PendingCallAdmission::Refused(_)
         ));
+        assert_eq!(admission(false, vec![closure(), closure()]), edge);
+        assert_eq!(admission(false, vec![end(), closure()]), edge);
+        assert_eq!(admission(false, vec![closure(), end()]), edge);
     }
 
     #[test]
