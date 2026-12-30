@@ -172,11 +172,12 @@ class SelectionTests(unittest.TestCase):
 
     def test_scoped_budget_preserves_lane_floor_and_falls_back_above_limit(self):
         weights = {"language": [100] * 70, "catalog": [100] * 22}
-        groups_used, fallback, wall = groups.allocate(weights, 5)
+        extras = {"language": 0.0, "catalog": 0.0}
+        groups_used, fallback, wall = groups.allocate(weights, 5, extras)
         self.assertFalse(fallback)
         self.assertEqual({lane: count for lane, _, count in groups_used},
                          {"language": 3, "catalog": 2})
-        groups_used, fallback, wall = groups.allocate(weights, 7)
+        groups_used, fallback, wall = groups.allocate(weights, 7, extras)
         self.assertTrue(fallback)
         self.assertGreater(wall, 2030)
         self.assertEqual(sum(count for _, _, count in groups_used), 13)
@@ -189,7 +190,8 @@ class SelectionTests(unittest.TestCase):
         common = (targets.keys() & population.keys()) - groups.DEDICATED - {"ken-elaborator"}
         observed = {binary: targets[binary] for binary in common}
         weights, _ = groups.measured_weights(observed, dict.fromkeys(observed, "all"), population)
-        fallback, used, _ = groups.allocate(weights, fixed=7)
+        extras = groups.lane_extras(groups.read_extra_loads(ROOT))
+        fallback, used, _ = groups.allocate(weights, 7, extras)
         self.assertTrue(used)
         full = groups.full(ROOT, "same observed population", observed)
         self.assertEqual(full["matrix"], groups.matrix(fallback, catalog_unit=True))
@@ -227,6 +229,35 @@ class SelectionTests(unittest.TestCase):
                 self.assertNotEqual(missing.returncode, 0)
                 self.assertIn("invalid workspace duration basis", missing.stderr)
 
+    def test_no_other_split_of_the_jobs_has_a_smaller_largest_load(self):
+        for language, catalog in ((17360, 32200), (50, 50), (1, 900), (900, 1), (3000, 100)):
+            with self.subTest(language=language, catalog=catalog):
+                chosen = {lane: count for lane, _, count
+                          in groups.balanced_groups({"language": language, "catalog": catalog})}
+                self.assertEqual(sum(chosen.values()), groups.WORKSPACE_SHARDS)
+                largest = lambda n: max(language / n, catalog / (groups.WORKSPACE_SHARDS - n))
+                self.assertEqual(largest(chosen["language"]),
+                                 min(map(largest, range(1, groups.WORKSPACE_SHARDS))))
+
+    def test_the_catalog_unit_rows_stand_in_one_job_that_gets_fewer_tests(self):
+        planner = importlib.import_module("ci-duration-shard")
+        matrix = groups.matrix((("language", "mixed", 2), ("catalog", "mixed", 3)), catalog_unit=True)
+        seats = matrix["include"]
+        with_rows = [seat for seat in seats if seat["catalog_part"]]
+        self.assertEqual([(seat["lane"], seat["catalog_part"], seat["catalog_parts"])
+                          for seat in with_rows], [("catalog", 1, 1)])
+        live = [(f"crate::cat_file row_{i}", "crate::cat_file", f"row_{i}") for i in range(90)]
+        durations = {row[0]: 10.0 for row in live}
+        loads = {"catalog_unit": 150.0, "doctests": 0.0, "audit": {}}
+        bins = planner._plan_bins(live, durations, None, "sum-lpt", "catalog",
+                                  selection={"matrix": matrix}, seat=seats[-1], extra=loads)
+        tests = {seat["shard"]: bins[seat["shard"] - 1][2] for seat in seats if seat["lane"] == "catalog"}
+        self.assertEqual(sum(tests.values()), 900)
+        lighter = tests.pop(with_rows[0]["shard"])
+        self.assertEqual(set(tests.values()), {350.0})
+        self.assertEqual(lighter + loads["catalog_unit"], 350)
+        self.assertEqual({row for b in bins for row in b[4]}, {row[1:] for row in live})
+
     def test_invalid_shared_basis_does_not_fall_back(self):
         basis = importlib.import_module("ci_workspace_duration_basis")
         with tempfile.TemporaryDirectory() as scratch:
@@ -235,47 +266,122 @@ class SelectionTests(unittest.TestCase):
                 groups.classify(root, [], METADATA)
             path = root / basis.PATH
             path.parent.mkdir(parents=True)
-            h, body = (ROOT / basis.PATH).read_bytes().split(b"\n", 1)
-            header = json.loads(h)
-            for key, value in [("terminal_count", 0), ("run_id", "1"), ("raw_sha256", [])]:
-                with self.subTest(key=key):
-                    path.write_bytes(json.dumps({**header, key: value}).encode() + b"\n" + body)
-                    with self.assertRaisesRegex(SystemExit, "invalid workspace duration basis"):
+            first, body = (ROOT / basis.PATH).read_bytes().split(b"\n", 1)
+            header = json.loads(first)
+            row = body.splitlines(keepends=True)[0]
+            shard, identity, _ = json.loads(row)
+            wrong_step = {**header["extra_steps"], "doctests": {"1": -1}}
+            faults = [
+                ("population", {**header, "passed": [0, *header["passed"][1:]]}, body),
+                ("provenance", {**header, "exclusion": "none"}, body),
+                ("provenance", {**header, "extra_steps": {}}, body),
+                ("number of lanes", {**header, "lanes": header["lanes"][:-1]}, body),
+                *(("the step .* ran in jobs", {**header, "extra_steps":
+                   {**header["extra_steps"], name: {}}}, body) for name in basis.EXTRA_STEPS),
+                ("invalid duration", {**header, "extra_steps": wrong_step}, body),
+                ("duplicate", header, body + row),
+                ("invalid duration", header,
+                 body.replace(row, json.dumps([shard, identity, -1]).encode() + b"\n")),
+            ]
+            for message, changed, rows in faults:
+                with self.subTest(message=message):
+                    data = json.dumps(changed).encode() + b"\n" + rows
+                    path.write_bytes(data)
+                    with self.assertRaisesRegex(SystemExit, "does not match its pin"):
                         basis.validate(path)
-            altered = body + body.splitlines(keepends=True)[0]
-            header["records_sha256"] = basis.sha256(altered)
-            path.write_bytes(json.dumps(header).encode() + b"\n" + altered)
-            with self.assertRaisesRegex(SystemExit, "duration rows do not match"):
-                basis.validate(path)
+                    # Each fault is refused for itself too, not only by the pin.
+                    with self.assertRaisesRegex(SystemExit, message):
+                        basis.validate(path, basis.sha256(data))
 
-    def test_deriver_validates_its_own_snapshot_before_the_pins_exist(self):
+    def run_artifacts(self, source, conclusion="success"):
+        """A run of two test jobs, one of each lane, as `refresh` finds it."""
+        steps = lambda *rows: [
+            {"name": name, "conclusion": "success", "started_at": "2026-01-01T00:00:00Z",
+             "completed_at": f"2026-01-01T00:0{minutes}:00Z"} for name, minutes in rows]
+        audit = "Audit executed test reads and build inputs"
+        jobs = [
+            {"name": "test shard 1/2 (mixed)", "steps": steps(("Doctests", 1), (audit, 3))},
+            {"name": "test shard 2/2 (mixed)", "steps": steps(
+                ("Test catalog unit rows with crate-private access", 5), (audit, 2))},
+            {"name": "path-guard", "steps": []},
+        ]
+        (source / "jobs.json").write_text(json.dumps(jobs))
+        (source / "run.json").write_text(json.dumps(
+            {"id": 7, "conclusion": conclusion, "head_sha": "d" * 40}))
+        for shard, binary in ((1, "file"), (2, "cat_file")):
+            folder = source / f"realized-shard-{shard}"
+            folder.mkdir()
+            (folder / "workspace-timings.json").write_text(json.dumps({
+                "run_id": 7, "shard": shard, "shard_count": 2, "unit": "seconds",
+                "records": [{"test_id": f"crate::{binary} row", "seconds": shard, "result": "PASS"}],
+                "fallbacks": []}))
+            (folder / "unfiltered-inventory.json").write_text(json.dumps({"test-count": 1, "rust-suites": {
+                "suite": {"binary-id": f"crate::{binary}", "binary-name": binary,
+                          "testcases": {"row": {"filter-match": {"status": "matches"}}}}}}))
+
+    def test_one_command_replaces_the_basis(self):
         basis = importlib.import_module("ci_workspace_duration_basis")
         with tempfile.TemporaryDirectory() as scratch:
-            source, output, raw = Path(scratch), Path(scratch) / "basis.jsonl", []
-            for shard in (1, 2):
-                path = source / f"realized-shard-{shard}" / "workspace-timings.json"
-                path.parent.mkdir()
-                path.write_text(json.dumps({
-                    "run_id": 7, "shard": shard, "shard_count": 2, "unit": "seconds",
-                    "records": [{"test_id": f"crate::file row_{shard}", "seconds": shard,
-                                 "result": "PASS"}], "fallbacks": []}))
-                raw.append(basis.sha256(path.read_bytes()))
-            commit = "c" * 40
-            with patch.multiple(basis, RUN="7", HEAD="d" * 40, SHARD_COUNTS=(1, 1),
-                                RAW_SHA256=tuple(raw)), \
-                    patch.object(basis.subprocess, "check_output",
-                                 return_value=Path(basis.__file__).read_bytes()):
-                pins = basis.derive(source, output, commit)
-                with self.assertRaisesRegex(SystemExit, "derivation provenance"):
-                    basis.validate(output)
-                for name in pins:
-                    wrong = {**pins, name: "0" * len(pins[name])}
-                    with self.subTest(wrong=name), patch.multiple(basis, **wrong):
-                        with self.assertRaisesRegex(SystemExit, "invalid workspace duration basis"):
-                            basis.validate(output)
-                with patch.multiple(basis, **pins):
-                    self.assertEqual(basis.validate(output), {
-                        "crate::file row_1": (1, 1), "crate::file row_2": (2, 2)})
+            source, root = Path(scratch) / "run", Path(scratch) / "root"
+            source.mkdir()
+            self.run_artifacts(source)
+            script = root / "scripts/ci_workspace_duration_basis.py"
+            script.parent.mkdir(parents=True)
+            script.write_text(Path(basis.__file__).read_text())
+            old = root / basis.PATH
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"old")
+            basis.refresh(root, "7", source)
+            self.assertFalse(old.parent.exists())
+            read = ("import json, pathlib, ci_workspace_duration_basis as b; r = pathlib.Path.cwd(); "
+                    "print(json.dumps([b.RUN, b.read_workspace_durations(r), b.read_extra_loads(r)]))")
+            result = subprocess.run([sys.executable, "-c", read], cwd=root, capture_output=True, text=True,
+                                    env={**os.environ, "PYTHONPATH": f"{root}/scripts:{ROOT}/scripts"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            run, durations, loads = json.loads(result.stdout)
+            self.assertEqual((run, durations), ("7", {
+                "crate::file row": {"run:7": 1}, "crate::cat_file row": {"run:7": 2}}))
+            self.assertEqual(loads, {"catalog_unit": 4 * 300, "doctests": 4 * 60,
+                                     "audit": {"language": 4 * 180, "catalog": 4 * 120}})
+
+    def test_a_basis_comes_only_from_a_green_run_of_every_test(self):
+        basis = importlib.import_module("ci_workspace_duration_basis")
+
+        def missing_job(source):
+            (source / "realized-shard-1/workspace-timings.json").unlink()
+
+        def test_that_did_not_run(source):
+            path = source / "realized-shard-1/unfiltered-inventory.json"
+            listing = json.loads(path.read_text())
+            listing["test-count"] = 2
+            listing["rust-suites"]["suite"]["testcases"]["other"] = {"filter-match": {"status": "matches"}}
+            path.write_text(json.dumps(listing))
+
+        def without(title, shard):
+            # GitHub lists a step that did not run as skipped; a renamed one is not there.
+            def change(source):
+                path = source / "jobs.json"
+                jobs = json.loads(path.read_text())
+                step = next(step for step in jobs[shard - 1]["steps"] if step["name"] == title)
+                step["conclusion"] = "skipped"
+                path.write_text(json.dumps(jobs))
+            return change
+
+        for message, conclusion, change in (
+                *((f"the step '{title}' ran in jobs", "success", without(title, shard))
+                  for title, shard in (("Doctests", 1), (basis.EXTRA_STEPS["audit"], 1),
+                                       (basis.EXTRA_STEPS["audit"], 2),
+                                       (basis.EXTRA_STEPS["catalog_unit"], 2))),
+                ("did not end green", "failure", lambda source: None),
+                ("not those of every test job", "success", missing_job),
+                ("1 workspace tests differ", "success", test_that_did_not_run)):
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as scratch:
+                source = Path(scratch)
+                self.run_artifacts(source, conclusion)
+                change(source)
+                with self.assertRaisesRegex(ValueError, message):
+                    basis.derive(source, source / "out/basis.jsonl")
+                self.assertFalse((source / "out").exists())
 
     def test_workspace_read_set_inventory_covers_observed_read_mechanisms(self):
         targets, closures, packages, crate_dirs, _ = groups.metadata_targets(METADATA)
