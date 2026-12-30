@@ -34,6 +34,8 @@ use machine::WrittenType;
 
 use ken_elaborator::capabilities;
 
+#[cfg(test)]
+mod arm_tests;
 mod machine;
 #[cfg(test)]
 mod nat_tests;
@@ -131,6 +133,31 @@ struct ErasureScope {
     values: HashMap<(GlobalId, bool), HashMap<Vec<Projection>, EvalVal>>,
     /// Each constructor's erased type, or `None` where erasure refuses it.
     constructors: HashMap<GlobalId, Option<Rc<Term>>>,
+    /// How a constructor enters its method, by the method's address inside a body
+    /// that the store holds. `None` where its recursive fields have no shape. The
+    /// answer depends on the declarations, so it is kept here and not in the store.
+    arms: HashMap<(*const Term, GlobalId), Option<Rc<Arm>>>,
+}
+
+/// How a constructor enters its method, worked out once.
+struct Arm {
+    /// The method's own functions that are bound at once: they take the fields
+    /// first, then the recursive results that nothing reads.
+    bound: usize,
+    /// What is under them, or `None` if there are none.
+    body: Option<Rc<Term>>,
+    /// The recursive results after those that `bound` covers.
+    results: Vec<ArmResult>,
+}
+
+enum ArmResult {
+    /// The method never reads it.
+    Unread,
+    Lift {
+        position: usize,
+        shape: Rc<RecursiveShape>,
+        sort: Option<AllSupportSort>,
+    },
 }
 
 /// Evaluation-time store: wraps the K3 content-addressed heap with a
@@ -152,6 +179,11 @@ pub struct EvalStore {
     /// code_id; distinct bodies → distinct ids, no collisions.
     code_ids: HashMap<Rc<Term>, u64>,
     next_code_id: u64,
+    /// The shared copy and the id of a term inside a body that `code_ids` holds,
+    /// by its address. `code_ids` never drops a body, and a term holds no other
+    /// term in place, so an address here stays that of the same term. A held
+    /// body stands here with itself.
+    code_at: HashMap<*const Term, (Rc<Term>, u64)>,
     /// Live only inside one [`with_program_scope`].
     erasure_scope: Option<ErasureScope>,
     #[cfg(test)]
@@ -159,6 +191,9 @@ pub struct EvalStore {
     /// Terms evaluated so far, whatever they are.
     #[cfg(test)]
     evaluated_terms: usize,
+    /// Bodies looked up by content so far, which hashes the whole body.
+    #[cfg(test)]
+    content_lookups: usize,
     /// Numeric literal values registered by the elaborator.
     /// Maps opaque postulate GlobalId → the EvalVal it represents.
     /// Filled by tests/driver that have access to ElabEnv.num_values.
@@ -199,11 +234,14 @@ impl EvalStore {
             k3,
             code_ids: HashMap::new(),
             next_code_id: 1,
+            code_at: HashMap::new(),
             erasure_scope: None,
             #[cfg(test)]
             watched_term: None,
             #[cfg(test)]
             evaluated_terms: 0,
+            #[cfg(test)]
+            content_lookups: 0,
             num_values: HashMap::new(),
             capacity_error: None,
             list_char_ids: None,
@@ -240,6 +278,17 @@ impl EvalStore {
         (result, visits)
     }
 
+    /// Count an entry to `term`.
+    #[cfg(test)]
+    fn count_entry(&mut self, term: &Term) {
+        self.evaluated_terms += 1;
+        if let Some((watched, visits)) = &mut self.watched_term {
+            if &*watched == term {
+                *visits += 1;
+            }
+        }
+    }
+
     /// How many terms this evaluation enters.
     #[cfg(test)]
     pub(super) fn eval_counting_steps(
@@ -262,14 +311,62 @@ impl EvalStore {
     /// recursion that leaves one closure pending per step holds one body, not
     /// one per step.
     fn share_code(&mut self, body: &Term) -> (Rc<Term>, u64) {
-        if let Some((shared, &id)) = self.code_ids.get_key_value(body) {
-            return (shared.clone(), id);
+        if let Some((shared, id)) = self.code_at.get(&std::ptr::from_ref(body)) {
+            return (shared.clone(), *id);
         }
+        self.held_code(body)
+            .unwrap_or_else(|| self.hold_code(Rc::new(body.clone())))
+    }
+
+    /// [`Self::share_code`] of a term inside `root`, which finds it by its address
+    /// the next time. Only a body that this store holds can promise that no other
+    /// term will stand at that address, so under any other root nothing is kept.
+    fn share_code_in(&mut self, root: Option<&Rc<Term>>, body: &Term) -> (Rc<Term>, u64) {
+        if let Some((shared, id)) = self.code_at.get(&std::ptr::from_ref(body)) {
+            return (shared.clone(), *id);
+        }
+        let code = self.share_code(body);
+        if root.is_some_and(|root| self.owns(root)) {
+            self.code_at.insert(body, code.clone());
+        }
+        code
+    }
+
+    /// Hold `body` as long as the store lives, or give the equal one held already.
+    fn own_code(&mut self, body: Rc<Term>) -> (Rc<Term>, u64) {
+        self.held_code(&body)
+            .unwrap_or_else(|| self.hold_code(body))
+    }
+
+    /// Whether `root` is a body that this store holds.
+    fn owns(&self, root: &Rc<Term>) -> bool {
+        self.code_at
+            .get(&Rc::as_ptr(root))
+            .is_some_and(|(held, _)| Rc::ptr_eq(held, root))
+    }
+
+    fn held_code(&mut self, body: &Term) -> Option<(Rc<Term>, u64)> {
+        #[cfg(test)]
+        {
+            self.content_lookups += 1;
+        }
+        let (shared, &id) = self.code_ids.get_key_value(body)?;
+        Some((shared.clone(), id))
+    }
+
+    /// Hold a body that no held one is equal to.
+    fn hold_code(&mut self, body: Rc<Term>) -> (Rc<Term>, u64) {
         let id = self.next_code_id;
         self.next_code_id += 1;
-        let shared = Rc::new(body.clone());
-        self.code_ids.insert(shared.clone(), id);
-        (shared, id)
+        self.code_ids.insert(body.clone(), id);
+        self.code_at.insert(Rc::as_ptr(&body), (body.clone(), id));
+        (body, id)
+    }
+
+    /// The open scope, if it was opened on `globals`.
+    fn scope_of(&mut self, globals: &GlobalEnv) -> Option<&mut ErasureScope> {
+        let env = globals as *const GlobalEnv as usize;
+        self.erasure_scope.as_mut().filter(|scope| scope.env == env)
     }
 
     /// Forward to the K3 store for slot statistics.
@@ -939,11 +1036,11 @@ fn erased_transparent_body(
         ken_elaborator::omega_erasure::erase_for_interpreter(globals, body, ty)
             .unwrap_or_else(|error| panic!("checked Ω erasure failed at {id:?}: {error}")),
     );
-    if let Some(scope) = store
-        .erasure_scope
-        .as_mut()
-        .filter(|scope| scope.env == env)
-    {
+    if store.scope_of(globals).is_none() {
+        return erased;
+    }
+    let (erased, _) = store.own_code(erased);
+    if let Some(scope) = store.scope_of(globals) {
         scope.bodies.insert(id, erased.clone());
     }
     erased
@@ -3836,6 +3933,7 @@ pub fn with_program_scope<R>(
         bodies: HashMap::new(),
         values: HashMap::new(),
         constructors: HashMap::new(),
+        arms: HashMap::new(),
     });
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(store)));
     store.erasure_scope = None;

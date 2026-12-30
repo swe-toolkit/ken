@@ -129,6 +129,14 @@ impl<'a> TermRef<'a> {
         term
     }
 
+    /// The body that the term is inside of, if it is one that others can hold too.
+    fn shared_root(&self) -> Option<&Rc<Term>> {
+        match &self.root {
+            Root::Shared(term) => Some(term),
+            Root::Borrowed(_) | Root::Element(..) => None,
+        }
+    }
+
     fn sub(&self, step: Step) -> Self {
         let mut path = Vec::with_capacity(self.path.as_ref().map_or(0, |path| path.len()) + 1);
         if let Some(parent) = &self.path {
@@ -303,8 +311,6 @@ impl<'a> ElimCx<'a> {
 enum IhJob {
     /// The method never reads it (RTP1 dead-IH skip): supply `Unknown`.
     Dead,
-    /// The recursive argument is missing: the whole reduct is `Neutral`.
-    Abort,
     Lift(Rc<RecursiveShape>, EvalVal, Option<AllSupportSort>),
 }
 
@@ -513,14 +519,7 @@ fn eval_step<'a>(
 ) -> Ctl<'a> {
     let term = tref.get();
     #[cfg(test)]
-    {
-        store.evaluated_terms += 1;
-        if let Some((watched, visits)) = &mut store.watched_term {
-            if &*watched == term {
-                *visits += 1;
-            }
-        }
-    }
+    store.count_entry(term);
     let value = match term {
         // --- Var: environment lookup ---
         Term::Var(i) => env_lookup(&env, *i),
@@ -536,7 +535,14 @@ fn eval_step<'a>(
         Term::IntLit(n) => bigint_to_int_val(n.clone()),
 
         // --- Lambda: form a closure (body NOT reduced under binder) ---
-        Term::Lam(_dom, body) => make_closure(body, env, store),
+        Term::Lam(_dom, body) => {
+            let (body, code_id) = store.share_code_in(tref.shared_root(), body);
+            EvalVal::Closure {
+                body,
+                captured: env,
+                code_id,
+            }
+        }
 
         // --- Application: CBV — force operator then argument ---
         Term::App(f, _) => {
@@ -1065,11 +1071,94 @@ fn reduce_primitive(
     prim_reduce_inner(symbol, args)
 }
 
+/// How `ctor` enters `method`: worked out once for a method inside a body that
+/// the store holds, and each time for any other. `None` if a recursive field of
+/// `ctor` has no shape.
+///
+/// The method telescope is one binder per constructor field, then one IH per
+/// recursive shape (`method_type_in`). Neither count depends on the motive, so
+/// no typing context is needed for it.
+fn arm_of(
+    method: &TermRef<'_>,
+    ctor: &ken_kernel::ConstructorDecl,
+    fam: GlobalId,
+    params: usize,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Option<Rc<Arm>> {
+    let term = method.get();
+    let key = (std::ptr::from_ref(term), ctor.id);
+    if let Some(arm) = store
+        .scope_of(globals)
+        .and_then(|scope| scope.arms.get(&key))
+    {
+        return arm.clone();
+    }
+    let arm = recursive_shapes(globals, ctor, fam, params)
+        .ok()
+        .map(|shapes| Rc::new(new_arm(term, ctor.args.len(), shapes, globals, store)));
+    if method.shared_root().is_some_and(|root| store.owns(root)) {
+        if let Some(scope) = store.scope_of(globals) {
+            scope.arms.insert(key, arm.clone());
+        }
+    }
+    arm
+}
+
+fn new_arm(
+    method: &Term,
+    fields: usize,
+    shapes: Vec<ken_kernel::inductive::RecursiveArgumentShape>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Arm {
+    // RTP1 (B'): the pattern-matrix compiler (`build_ctor_buckets`) gives every
+    // recursive position an IH, whether or not the arm reads it, and a plain
+    // self-recursive `view` compiles its own recursion as an ordinary
+    // `Term::Const` δ-unfold, so an IH is very often unread. A static check on
+    // the UNEVALUATED method skips the recursive walk for one (dead-code
+    // elimination, not laziness or memoisation). `ih_region` is the IH binders of
+    // a method that binds its whole telescope; a shorter method has none there,
+    // and `ih_support_sort` then finds no sort.
+    let ih_region = peel_lams(method, fields);
+    let mut results: Vec<ArmResult> = shapes
+        .into_iter()
+        .enumerate()
+        .map(|(j, shape)| {
+            if !method_reads(method, fields + j, globals) {
+                // Provably unread: any value is behaviorally inert here.
+                return ArmResult::Unread;
+            }
+            ArmResult::Lift {
+                position: shape.position,
+                sort: ih_support_sort(ih_region, j, &shape.shape, globals),
+                shape: Rc::new(shape.shape),
+            }
+        })
+        .collect();
+    let unread = results
+        .iter()
+        .take_while(|result| matches!(result, ArmResult::Unread))
+        .count();
+    let (mut under, mut bound) = (method, 0);
+    while let (Term::Lam(_, body), true) = (under, bound < fields + unread) {
+        under = body;
+        bound += 1;
+    }
+    results.drain(..bound.saturating_sub(fields));
+    Arm {
+        bound,
+        body: (bound > 0).then(|| store.share_code(under).0),
+        results,
+    }
+}
+
 /// Fire the ι reduct for an eliminator (`42 §3.3`).
 ///
 /// Only the constructor-selected method `methods[k]` is evaluated (branch
 /// laziness). It is applied to the constructor-specific arguments, then to
 /// one value per recursive position, matching `iota_reduct` in `ken-kernel`.
+/// Where the method begins with functions, they take those arguments in one step.
 fn elim_step<'a>(
     cx: ElimCx<'a>,
     scrut: EvalVal,
@@ -1096,59 +1185,48 @@ fn elim_step<'a>(
             };
             let m = ind.params.len();
             let ctor_decl = &ind.constructors[k];
-            let n_specific = args.len().saturating_sub(m);
-            let (_, _, _, methods) = cx.parts();
-
-            let shapes = match recursive_shapes(globals, ctor_decl, cx.fam, m) {
-                Ok(shapes) => shapes,
-                Err(_) => return Ctl::Return(EvalVal::Neutral),
-            };
-            // The method telescope is one binder per constructor field, then
-            // one IH per recursive shape (`method_type_in`). Neither count
-            // depends on the motive, so the arity check needs no typing
-            // context for it.
-            if n_specific != ctor_decl.args.len() {
+            let fields = ctor_decl.args.len();
+            if args.len().saturating_sub(m) != fields {
                 return Ctl::Return(EvalVal::Neutral);
             }
-
-            // RTP1 (B'): the pattern-matrix compiler (`build_ctor_buckets`)
-            // gives every recursive position an IH, whether or not the arm
-            // reads it, and a plain self-recursive `view` compiles its own
-            // recursion as an ordinary `Term::Const` δ-unfold, so an IH is
-            // very often unread. A static check on the UNEVALUATED method
-            // skips the recursive walk for one (dead-code elimination, not
-            // laziness or memoisation). `ih_region` is the IH binders of a
-            // method that binds its whole telescope; a shorter method has
-            // none there, and `ih_support_sort` then finds no sort.
-            let ih_region = peel_lams(&methods[k], n_specific);
-            let mut ihs = Vec::with_capacity(shapes.len());
-            for (j, shape) in shapes.into_iter().enumerate() {
-                if !method_reads(&methods[k], n_specific + j, globals) {
-                    // Provably unread: any value is behaviorally inert here.
-                    ihs.push(IhJob::Dead);
-                    continue;
-                }
-                let Some(rec_arg) = args.get(m + shape.position).cloned() else {
-                    ihs.push(IhJob::Abort);
-                    break;
-                };
-                let support_sort = ih_support_sort(ih_region, j, &shape.shape, globals);
-                ihs.push(IhJob::Lift(Rc::new(shape.shape), rec_arg, support_sort));
-            }
-            ihs.reverse();
             let method = cx.method(k);
-            let env = cx.env.clone();
+            let Some(arm) = arm_of(&method, ctor_decl, cx.fam, m, globals, store) else {
+                return Ctl::Return(EvalVal::Neutral);
+            };
+            let ihs = arm.results.iter().rev().map(|result| match result {
+                ArmResult::Unread => IhJob::Dead,
+                ArmResult::Lift {
+                    position,
+                    shape,
+                    sort,
+                } => IhJob::Lift(shape.clone(), args[m + position].clone(), *sort),
+            });
+            let ihs = ihs.collect();
+            // Evaluate ONLY the selected method (the others are never touched).
+            let next = m + arm.bound.min(fields);
+            let entered = match &arm.body {
+                None => Ctl::Eval(cx.env.clone(), method),
+                Some(body) => {
+                    #[cfg(test)]
+                    store.count_entry(method.get());
+                    let bound = cx.env.len() + arm.bound;
+                    let mut env = Env::with_capacity(bound);
+                    env.extend_from_slice(&cx.env);
+                    env.extend_from_slice(&args[m..next]);
+                    env.resize(bound, EvalVal::Unknown);
+                    Ctl::Eval(Rc::new(env), TermRef::owned(body.clone()))
+                }
+            };
             let spine = Spine {
                 cx,
                 args,
-                next: m,
+                next,
                 ihs,
             };
             if !spine.is_done() {
                 stack.push(Kont::Spine(Box::new(spine)));
             }
-            // Evaluate ONLY the selected method (the others are never touched).
-            Ctl::Eval(env, method)
+            entered
         }
     }
 }
@@ -1232,7 +1310,6 @@ fn spine_step<'a>(
             }
             Ctl::Apply(method, EvalVal::Unknown)
         }
-        Some(IhJob::Abort) => Ctl::Return(EvalVal::Neutral),
         Some(IhJob::Lift(shape, value, sort)) => {
             let cx = spine.cx.clone();
             stack.push(Kont::SpineIh(method, spine));
