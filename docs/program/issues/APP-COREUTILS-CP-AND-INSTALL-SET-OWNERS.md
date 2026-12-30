@@ -7,7 +7,7 @@ size: S
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-CHOWN, APP-COREUTILS-INSTALL, RT-FS-CHANGE-OWNER]
-blocks: [APP-COREUTILS-CP-INTO-A-LINK-TO-ITS-FOLDER]
+blocks: [APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES, APP-COREUTILS-CP-INTO-A-LINK-TO-ITS-FOLDER]
 github: null
 origin: "AC-6 and AC-7: Adversary 2026-12-30, evt_3h16yzxtatt1d. ergo-implementer 2026-12-29, evt_47px43cb3h3w8 (cp -p). Steward measured GNU cp and install 9.7 here, LC_ALL=C, 2026-12-30. Steward-framed the same day. L3b."
 ---
@@ -50,7 +50,10 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   files are afterwards, but for the divergence. Expected answers are recorded
   constants; no test runs a system tool.
 - **AC-2.** CI's user may have one group. The rows look at the system calls in their
-  order, with answers given by the test, as those of `install` do.
+  order, with answers given by the test, as those of `install` do. Amended
+  2026-12-30: two entries of one folder that the tool walked may change places, each
+  with all that lies below it, since the host lists them; GNU gives both orders. All
+  else keeps its order, with link options too.
 - **AC-3.** At no moment does the new file have a right that the end does not give: a
   row watches the calls for `cp -p` of a file with mode 6755 and another group, and
   for `install -m 6755 -g`.

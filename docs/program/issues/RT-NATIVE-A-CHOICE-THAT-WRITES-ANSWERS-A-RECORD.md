@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-LOOP-THAT-READS-TWICE-LOST-A-BUILD]
-blocks: []
+blocks: [RT-NATIVE-A-CHOICE-ANSWERS-A-FIELD-READ-FROM-A-MATCH]
 github: null
 origin: "Adversary 2026-12-29, evt_63ca404hxyhvn, on UNION-56. Repeated by the Steward. Steward-framed the same day. L1."
 ---

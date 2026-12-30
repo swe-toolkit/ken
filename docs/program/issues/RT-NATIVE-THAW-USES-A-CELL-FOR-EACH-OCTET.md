@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-THAW-USES-A-CELL-FOR-EACH-OCTET
 title: "A native program that puts 40,000 octets into a buffer with one thaw crashes: the length of the span is counted by a recursion over a list of the octets"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

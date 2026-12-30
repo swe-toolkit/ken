@@ -58,7 +58,11 @@ If a fixed input is false on the landed base, stop and report the mismatch.
   on a second list, inside an arm of the match on the first, reads the first list's
   result for the rest, equals `ken run` for 0 to 3 arguments (`evt_365jkxhq8f21a`).
   `pn_opaque.ken` in `/workspaces/ken/tmp/keptarg/p/` has the shape of `b1` without a
-  host operation, and equals `ken run` too.
+  host operation, and equals `ken run` too. `w_two_nested`, `w_two_option` and
+  `k_r_two_kids` in `/workspaces/ken/tmp/stw-loopfold.1mqK/` equal `ken run` for 0 to
+  2 arguments: a node with two containers, the second matched inside an arm of the
+  first. UNION-62 refuses them with `checked_computational_ih_outside_its_frame`;
+  `w_two_beside`, where the two matches stand beside each other, builds.
 - **AC-2.** The repair undone brings back the refusal on `c3`. CI is green.
 
 ## Stop
