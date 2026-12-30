@@ -180,28 +180,64 @@ fn a_word_chosen_for_a_hosts_answer_is_given_up_when_the_build_ends_in_an_error(
 }
 
 /// Promise: durable invariant. SOURCE: `refuses_the_program`. MEASURED: the attempts and
-/// the answer after each kind of error in the first attempt, where the planner made its
-/// choice and a second attempt would succeed. CLAIMED: the choice costs no program its
-/// build, and a second start hides no error of the compiler. GAP: the attempts are
-/// stand-ins; `rt_parity_native` puts real faults into finished bodies.
+/// the answer after an error of every kind in the first attempt, and of every cause where
+/// the kind carries one. The planner made its choice, and a second attempt would succeed.
+/// CLAIMED: the choice costs no program its build, and a second start hides no error of
+/// the compiler, of its target or of a resource. GAP: the attempts are stand-ins, and the
+/// last three kinds come only from running a program, so no attempt gives them today.
+/// `rt_parity_native` puts real faults into finished bodies.
 #[test]
 fn only_a_refusal_of_the_program_begins_again_without_the_choice() {
     use crate::cranelift_backend::surface::{backend_module, unsupported};
-    use LoweringCause::{Capacity, FinishedCode, Fragment, PlannerInvariant};
-    let module = |cause| backend_module(cause, "the first attempt".to_string());
-    let shape = |cause| unsupported(cause, "Join", "the first attempt");
-    let planner = BackendFailure::PlannerInvariant("the first attempt".to_string());
-    let verifier = BackendFailure::Verifier("the first attempt".to_string());
-    for (error, begins_again) in [
+    use LoweringCause::{
+        Admission, Backend, Capacity, FinishedCode, Fragment, PlannerInvariant, ResourceEnforcement,
+    };
+    let text = || "the first attempt".to_string();
+    let module = |cause| backend_module(cause, text());
+    let shape = |cause| unsupported(cause, "Join", text());
+    let cases = [
         (shape(Fragment), true),
+        (shape(Capacity), true),
         (shape(PlannerInvariant), true),
+        (CraneliftBackendError::ResidualRepresentationRequired { site: "Join" }, true),
         (module(Fragment), true),
         (module(Capacity), true),
         (module(PlannerInvariant), false),
         (module(FinishedCode), false),
-        (backend(planner), false),
-        (backend(verifier), false),
-    ] {
+        (module(Admission), false),
+        (module(Backend), false),
+        (module(ResourceEnforcement), false),
+        (backend(BackendFailure::PlannerInvariant(text())), false),
+        (backend(BackendFailure::Verifier(text())), false),
+        (backend(BackendFailure::Target(text())), false),
+        (backend(BackendFailure::NativeResultDecode { token: 7 }), false),
+        (
+            CraneliftBackendError::CapacityExhausted(ken_host::CapacityExhaustedV1 {
+                scope: ken_host::CapacityScopeV1::Runtime,
+                resource: ken_host::CapacityResourceV1::InvocationEpochs,
+                limit: 1,
+                requested: 2,
+            }),
+            false,
+        ),
+        (
+            CraneliftBackendError::SelectedCallIntegrity(
+                ken_host::SelectedCallIntegrityFaultV1::Spent,
+            ),
+            false,
+        ),
+        (
+            CraneliftBackendError::ProfileMismatch(
+                crate::boundary_activation::InvocationEpochProfileMismatchV2 {
+                    authorized: 1,
+                    attempted: 2,
+                },
+            ),
+            false,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (error, begins_again) in cases {
         let mut attempts = 0;
         let result = compile_with_scalar_join_feedback(|words, _| {
             attempts += 1;
@@ -211,9 +247,12 @@ fn only_a_refusal_of_the_program_begins_again_without_the_choice() {
             }
             Ok(())
         });
-        assert_eq!(attempts, if begins_again { 2 } else { 1 }, "{error:?}");
-        assert_eq!(result, if begins_again { Ok(()) } else { Err(error) });
+        let expected = if begins_again { (2, Ok(())) } else { (1, Err(error.clone())) };
+        if (attempts, result) != expected {
+            wrong.push(format!("{error:?}: {attempts} attempts, expected {}", expected.0));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
