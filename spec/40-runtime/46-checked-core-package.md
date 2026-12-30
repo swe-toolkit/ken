@@ -345,9 +345,8 @@ size of reductions. The writer also checks this structural limit.
    `Compare`. This checks derived fields, including former and constructor
    types, recursive positions, normalized levels, and generated support
    declarations.
-   For reused declarations, compare using the checked name bindings of
-   the providing module or library (49 §6). It
-   is not a comparison of a newly written whole file to the original.
+   Encode a reused declaration with the names that 49 §6 gives. It is not
+   a comparison of a newly written whole file to the original.
 8. **Reach.** Resolve the root (`UnknownName` if absent). Traverse checked
    types and transparent bodies, counting a constructor under its parent
    and a generated support family under its host. For an inductive head,

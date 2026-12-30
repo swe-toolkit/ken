@@ -715,12 +715,17 @@ normal group-admission rule. The existing rule for a group already known
 to the reader still applies.
 
 For a reused declaration, compare the file's canonical octets with the
-existing declaration encoded using its checked names from the applicable
-module or library table, not names supplied by the file. In particular,
-using the file's constructor names by position
-could hide an exchange of two equally shaped constructors. Check that
-each reference in the reused declaration resolves to the checked identity
-already bound to its saved symbol; an unnamed reference is a disagreement.
+existing declaration encoded as follows. The declaration itself and its
+constructors have their checked names from the applicable module or
+library table, not names supplied by the file: using the file's
+constructor names by position could hide an exchange of two equally
+shaped constructors. Every other reference has the name under which this
+library's files have already bound its checked identity. That name can
+differ from the one in the table: where `U` imports `Some.Kind` and calls
+`L.make`, `U`'s files can call the family `source::Some::Kind::Kind` and
+the table for `L` can call it `source::library:L::Some::Kind::Kind`. A
+reference to an identity that this library's files have not bound is a
+disagreement.
 Compare referenced literals by their derived saved symbols, not by their
 local identities. Check groups in dependency order so a differing
 reached declaration is reported by its own name. Reuse does not bypass
