@@ -2042,6 +2042,12 @@ Under this rule:
   does not replace it with a directory at its old name. A directory
   open with no named path component (§1.14.1) uses the folder selected
   by these rules.
+- An operand that names no entry opens, describes and changes its
+  folder as an operand naming that folder would. Reading file bytes
+  from it returns `IsDirectory`. `/` looks nothing up. `.`, `./`, `./.`
+  and the empty operand require permission to search the start folder;
+  without it the answer is `PermissionDenied`, so `change_mode` on `.`
+  cannot give that permission back.
 - A `..` is allowed in an operand and in a followed link's text. The
   host looks it up in the directory where the walk stands, so it
   requires search permission there and follows that directory's current
