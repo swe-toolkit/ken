@@ -157,7 +157,9 @@ impl StaticTransitionPlan<'_> {
 
     /// The plan image of `require_bracket_clause_on_stack` with the carried
     /// stack: the invocation-return frame plus the computational frames
-    /// introduced inside the case bodies, and no active frame.
+    /// introduced inside the case bodies, and no active frame. A key whose
+    /// answer is an operand owes the clause nothing, except at a head whose
+    /// answer is none, as in a closure in its case bodies.
     fn host_route_bracket_obligation(
         &self,
         key: CarriedRecursorKey,
@@ -182,6 +184,7 @@ impl StaticTransitionPlan<'_> {
                 let Some(clause) = region.clause_origin() else { continue };
                 if clause == key.origin || frames.contains(&clause)
                     || !region.clause_scrutinee_contains(head)
+                    || (region.clause_operand(key.origin) && region.clause_operand(head))
                 {
                     continue;
                 }

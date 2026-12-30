@@ -8134,8 +8134,7 @@ fn lower_checked_host_match(
         &*view.scrutinee,
         native_plans.as_deref_mut(),
     ) {
-        // Retire first, so the per-owner match ordinals are unchanged: the
-        // inner Vis arm that now follows `k2` holds no match.
+        // This bind emits no match, so nothing uses its slots.
         plans.retire_performed_bind_match(&owner, view)?;
         let mut scrutinee_path = path.to_vec();
         scrutinee_path.push(0);
@@ -8158,7 +8157,7 @@ fn lower_checked_host_match(
     }
     if let (Some(ret_branch), Some(plans)) = (left_nested_ret, native_plans.as_deref_mut()) {
         refuse_dropped_after_ret(root, after)?;
-        // Retire first, so the per-owner match ordinals are unchanged.
+        // This bind emits no match, so nothing uses its slots.
         plans.retire_performed_bind_match(&owner, view)?;
         let mut scrutinee_path = path.to_vec();
         scrutinee_path.push(0);
@@ -8278,7 +8277,7 @@ fn lower_checked_host_match(
             refuse_dropped_after_ret(root, after)?;
             let place = plans.planned_place(&owner, path);
             plans.performed_splits.insert(place);
-            // Retire first, so the per-owner match ordinals are unchanged.
+            // This bind emits no match, so nothing uses its slots.
             plans.retire_performed_bind_match(&owner, view)?;
             let call = lower_checked_host_computation(
                 &view.scrutinee,

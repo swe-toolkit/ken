@@ -10,23 +10,23 @@
 //! Promise classes:
 //! - the parity rows: durable invariants. Exit status and both output streams
 //!   agree with `ken run`.
-//! - the two refusal rows: transition sentinels. Each names the event that
-//!   retires it.
+//! - the refusal row: a transition sentinel. It names the event that retires it.
 //!
-//! MEASURED: one build and one run per row; the exit status carries the value
-//! that reached the last step.
+//! MEASURED: one build per row, and one run or one for each count of arguments;
+//! the exit status carries the value that reached the last step.
 //! CLAIMED: the outer step runs once, after the inner one, with its value and
 //! with the variables it was written with.
-//! THE GAP: the order against the release is not visible here;
-//! `rt_native_nested_outcome_order` observes it. No program was found in which
-//! `k1` or `k2` holds a release whose acquire is outside it, nor one that
-//! reaches a route that would drop the outer step, so that guard and the three
-//! refusals for them have no row.
+//! THE GAP: the order against the release is seen here only for a loop over
+//! files; `rt_native_nested_outcome_order` observes it for other programs. No
+//! program was found in which `k1` or `k2` holds a release whose acquire is
+//! outside it, nor one that reaches a route that would drop the outer step, so
+//! that guard and the three refusals for them have no row.
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
@@ -116,8 +116,13 @@ impl Row {
     }
 
     fn interpret(&self, stdin: &[u8]) -> Output {
+        self.interpret_with(&[], stdin)
+    }
+
+    fn interpret_with(&self, arguments: &[&str], stdin: &[u8]) -> Output {
         let ken = Path::new(env!("CARGO_BIN_EXE_ken"));
-        self.run(ken, &["run", "../main.ken"], "interpreted", stdin)
+        let args = [&["run", "../main.ken", "--"], arguments].concat();
+        self.run(ken, &args, "interpreted", stdin)
     }
 
     fn build(&self) -> Output {
@@ -130,13 +135,46 @@ impl Row {
         assert_eq!(interpreted.status.code(), Some(status), "{interpreted:?}");
         assert_eq!(String::from_utf8_lossy(&interpreted.stdout), stdout);
 
-        let built = self.build();
-        assert_eq!(built.status.code(), Some(0), "{built:?}");
-        let executable = String::from_utf8(built.stdout).unwrap();
-        let native = self.run(&self.root.path().join(executable.trim()), &[], "native", stdin);
+        let native = self.run(&self.executable(), &[], "native", stdin);
         assert_eq!(native.status.code(), Some(status), "{native:?}");
         assert_eq!(String::from_utf8_lossy(&native.stdout), stdout);
         assert_eq!(native.stderr, interpreted.stderr);
+    }
+
+    fn executable(&self) -> PathBuf {
+        let built = self.build();
+        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        let executable = String::from_utf8(built.stdout).unwrap();
+        self.root.path().join(executable.trim())
+    }
+
+    /// Both engines run with the first arguments of `aa bb cc`, one more each time, in a
+    /// folder that holds `files`. `runs` holds the exit code and the output for none, one,
+    /// two and three.
+    #[track_caller]
+    fn agrees_for_each_count(&self, executable: &Path, files: &[&str], runs: [(i32, &str); 4]) {
+        for (count, (status, stdout)) in runs.into_iter().enumerate() {
+            let arguments = &["aa", "bb", "cc"][..count];
+            for directory in ["interpreted", "native"] {
+                let place = self.root.path().join(directory);
+                fs::remove_dir_all(&place).unwrap();
+                fs::create_dir(&place).unwrap();
+                for file in files {
+                    fs::write(place.join(file), "").unwrap();
+                }
+            }
+            let native = self.run(executable, arguments, "native", b"");
+            for ended in [self.interpret_with(arguments, b""), native] {
+                assert_eq!(
+                    (
+                        ended.status.code(),
+                        &*String::from_utf8_lossy(&ended.stdout)
+                    ),
+                    (Some(status), stdout),
+                    "{arguments:?}: {ended:?}"
+                );
+            }
+        }
     }
 
     fn refuses(&self, status: i32, reason: &str) {
@@ -451,10 +489,10 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
     );
 }
 
-/// Transition sentinel for RT-NATIVE-BRACKET-BODY-LEFT-NESTED-BRANCH: its
-/// repair turns this row red. The left-nested binds are the bracket's body.
+/// The left-nested binds are the bracket's body, and the inner one ends in the loop.
+/// So the loop's answer goes to the last step and not to the end of the bracket.
 #[test]
-fn a_loop_with_left_nested_binds_in_a_bracket_body_is_refused() {
+fn a_loop_with_left_nested_binds_in_a_bracket_body() {
     let source = r#"program capabilities FS AFull
 
 import Capability.Filesystem.Authority (readFile)
@@ -490,7 +528,180 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitC
           ResourceBodyOk _ ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
           ResourceBodyErr _ ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8)) }) } }
 "#;
-    Row::new(source).refuses(7, "BracketReturnClause");
+    let row = Row::new(source);
+    row.agrees_for_each_count(&row.executable(), &[], [(7, ""); 4]);
+}
+
+/// The same with the step written out in the body. The read fails, or it succeeds when the
+/// file is there; so each arm of the match on it runs once.
+#[test]
+fn a_loop_with_the_step_in_a_bracket_body() {
+    let source = r#"program capabilities FS AFull
+
+import Capability.Filesystem.Authority (readFile)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+import Capability.System.Resource
+  (withBuffer, ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult)
+
+const Body : Type = ResourceBodyResult Unit Unit
+const ok : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+const no : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+proc loop (cap : Cap AFull) (steps : List Bytes) : HostIO AFull Body visits [FS] =
+  match steps {
+    Nil ↦ ok;
+    Cons _ rest ↦
+      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Body
+        (withBuffer AFull Unit Unit (8 : Int)
+          (λ_. host_bind AFull Body Body
+            (host_bind AFull Body Body
+              (host_bind AFull (Result FileError Bytes) Body
+                (host_fs AFull (Result FileError Bytes)
+                  (readFile AFull cap (bytes_encode "missing.bin")))
+                (λread. match read { Err _ ↦ ok; Ok _ ↦ no }))
+              (λ_. loop cap rest))
+            (λlast. host_pure AFull Body last)))
+        (λanswer. match answer { Ok _ ↦ ok; Err _ ↦ no }) }
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+  match caps { ProgramCaps.MkProgramCaps cap ↦
+    match input { MkProcessInput arguments _ _ ↦
+      host_bind AFull Body ExitCode (loop cap arguments)
+        (λanswer. match answer {
+          ResourceBodyOk _ ↦ host_pure AFull ExitCode (ExitCode.Failure (7 : UInt8));
+          ResourceBodyErr _ ↦ host_pure AFull ExitCode (ExitCode.Failure (9 : UInt8)) }) } }
+"#;
+    let row = Row::new(source);
+    let executable = row.executable();
+    row.agrees_for_each_count(&executable, &[], [(7, ""); 4]);
+    row.agrees_for_each_count(&executable, &["missing.bin"], [(7, ""); 4]);
+}
+
+/// A program that opens a file for each argument. `step` performs a read that fails, and
+/// answers `answered`; `loop` holds the file `name` open while it runs `body`, and prints
+/// "." once it has closed it.
+fn a_loop_over_files(answered: &str, last: &str, body: &str) -> String {
+    let head = COMMON
+        .replace("Authority (FS)", "Authority (FS, readFile)")
+        .replace("host_console)", "host_console, host_fs)");
+    assert!(head.contains("readFile") && head.contains("host_fs"));
+    format!(
+        r#"{head}
+const FileOut : Type = Result FileError Settled
+proc step (cap : Cap AFull) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull (Result FileError Bytes) Body
+    (host_fs AFull (Result FileError Bytes) (readFile AFull cap (text "missing.bin")))
+    (λread. match read {{ Err _ ↦ {answered}; Ok _ ↦ gives 1 }})
+proc settle (o : FileOut) : HostIO AFull Body visits [FS, Console] =
+  match o {{
+    Ok b ↦ match b {{
+      ResourceBracketOk v ↦ gives v;
+      ResourceBracketBodyError v ↦ fails v;
+      ResourceBracketReleaseError _ ↦ fails 50;
+      ResourceBracketBodyAndReleaseError _ _ ↦ fails 60 }};
+    Err _ ↦ fails 70 }}
+fn both (a : Body) (b : Body) : Body =
+  match a {{
+    ResourceBodyOk x ↦ match b {{
+      ResourceBodyOk y ↦ ResourceBodyOk Int Int (plus x y);
+      ResourceBodyErr y ↦ ResourceBodyErr Int Int y }};
+    ResourceBodyErr x ↦ ResourceBodyErr Int Int x }}
+proc loop (cap : Cap AFull) (names : List Bytes) : HostIO AFull Body visits [FS, Console] =
+  match names {{
+    Nil ↦ {last};
+    Cons name rest ↦
+      host_bind AFull FileOut Body
+        (withResource AFull Int Int cap name
+          (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrTruncate)
+          (λ_. {body}))
+        (λanswer. host_bind AFull Unit Body (say ".") (λ_. settle answer)) }}
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  match caps {{ ProgramCaps.MkProgramCaps cap ↦
+    match input {{ MkProcessInput arguments _ _ ↦
+      host_bind AFull Body ExitCode (loop cap arguments)
+        (λanswer. match answer {{
+          ResourceBodyOk v ↦ exit v;
+          ResourceBodyErr v ↦ exit (plus v (100 : Int)) }}) }} }}
+"#
+    )
+}
+
+/// The loop runs twice in the body of each file, so three names open seven files and at
+/// most three at once.
+///
+/// MEASURED: how many descriptors the native program may have when it still ends as the
+/// interpreter does, and when it does not. CLAIMED: each file is closed where its bracket
+/// ends; one closed later, or never, needs a descriptor more. THE GAP: what a buffer's
+/// release does is not seen here.
+#[test]
+fn a_file_is_closed_before_the_next_step_of_a_loop_that_runs_twice() {
+    let source = a_loop_over_files(
+        "gives 1",
+        "gives 3",
+        r#"host_bind AFull Body Body
+            (host_bind AFull Body Body (step cap) (λ_. loop cap rest))
+            (λlast. host_bind AFull Body Body (loop cap rest)
+              (λagain. host_bind AFull Unit Body (say ">")
+                (λ_. host_pure AFull Body (both last again))))"#,
+    );
+    let row = Row::new(&source);
+    let names = ["aa", "bb", "cc"];
+    let interpreted = row.interpret_with(&names, b"");
+    let printed = ">.>.>.>.>.>.>.";
+    assert_eq!(interpreted.status.code(), Some(24), "{interpreted:?}");
+    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), printed);
+
+    let executable = row.executable();
+    let limited = |descriptors| {
+        let limit = libc::rlimit {
+            rlim_cur: descriptors,
+            rlim_max: descriptors,
+        };
+        let mut command = Command::new(&executable);
+        command
+            .args(names)
+            .current_dir(row.root.path().join("native"))
+            .stdin(Stdio::null());
+        // SAFETY: the forked process alone gets the limit, through one
+        // async-signal-safe call before exec.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        command.output().unwrap()
+    };
+    // The standard streams, the folder that names are looked up in, and three files.
+    let enough = limited(7);
+    assert_eq!(enough.status.code(), Some(24), "{enough:?}");
+    assert_eq!(String::from_utf8_lossy(&enough.stdout), printed);
+    let short = limited(6);
+    assert_eq!(
+        short.status.code(),
+        Some(170),
+        "the third file cannot be opened: {short:?}"
+    );
+}
+
+/// The body of each bracket ends in an error, which its caller gets after the file is
+/// closed.
+#[test]
+fn a_loop_under_left_nested_binds_hands_an_error_on() {
+    let source = a_loop_over_files(
+        "fails 2",
+        "fails 3",
+        r#"host_bind AFull Body Body
+            (host_bind AFull Body Body (step cap) (λ_. loop cap rest))
+            (λlast. host_pure AFull Body last)"#,
+    );
+    let row = Row::new(&source);
+    let runs = [(103, ""), (103, "."), (103, ".."), (103, "...")];
+    row.agrees_for_each_count(&row.executable(), &[], runs);
 }
 
 /// Transition sentinel: it retires when a bracket's body may hold left-nested

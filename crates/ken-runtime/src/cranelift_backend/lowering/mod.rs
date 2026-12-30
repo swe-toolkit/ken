@@ -12533,6 +12533,23 @@ enum EliminatorFrame<'a> {
 }
 
 impl<'a> EliminatorFrame<'a> {
+    /// The match whose answer is the answer of all of `frames`, the outermost
+    /// one. `None` if a frame that is no match gives that answer.
+    fn answer_place(frames: &[Self]) -> Option<StaticOriginId> {
+        for frame in frames.iter().rev() {
+            match frame {
+                // It hands the answer on as it is.
+                Self::InvocationReturn(_) => {}
+                Self::Computational(frame) | Self::AfterJoin(frame) => {
+                    return Some(frame.static_origin);
+                }
+                Self::Ordinary(frame) => return Some(frame.static_origin),
+                Self::PendingLet(_) | Self::Active(_) => return None,
+            }
+        }
+        None
+    }
+
     /// The bind this frame stands for, whether it runs here or after a join. For
     /// readers that compare identities, never for one that runs the frame.
     fn bind(&self) -> Option<&ComputationalEliminatorFrame<'a>> {

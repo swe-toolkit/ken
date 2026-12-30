@@ -1753,6 +1753,9 @@ pub struct CheckedIhGeneratedEntryAdmissionObservation {
     pub worker_body_origin: u32,
     pub binding_frame_origin: u32,
     pub binding_recursive_position: u32,
+    /// Whether the position above holds a container and the call asks for the
+    /// result of the child in it.
+    pub binding_lifted: bool,
     pub invocation_origin: u32,
     pub call_origin: u32,
     pub callee_origin: u32,
@@ -8859,6 +8862,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn validate_checke
             CheckedBinderProvenance::ConstructorChild { .. }
             | CheckedBinderProvenance::LexicalClosureParameter { .. }
             | CheckedBinderProvenance::LexicalClosureCapture { .. }
+            | CheckedBinderProvenance::LiftedInductionHypothesis { .. }
             | CheckedBinderProvenance::Ordinary => {
                 return Err(planner_error(
                     "a descriptor-only closure was substituted for the proven ordinary Ret ConstructorChild destination",
@@ -10214,9 +10218,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn publish_checked
             return Err(planner_error("application-seat admissions disagree with the closed checked-IH call population"));
         }
         for (seat, admission) in &access.admissions {
-            let binding = population.get(seat).ok_or_else(|| planner_error(
+            let CheckedIhCallee::Direct(binding) = population.get(seat).ok_or_else(|| planner_error(
                 "an admitted application seat has no checked-IH binder provenance",
-            ))?;
+            ))? else { continue };
             for transport in &plan.checked_ih_environment_transports {
                 if transport.destination_owner != ContinuationEmissionOwner::Specialization(access.enclosing_specialization)
                     || transport.destination_body_origin != access.worker_body_origin
@@ -10287,12 +10291,23 @@ pub(in crate::cranelift_backend::planning::static_transition) fn validate_checke
     Ok(())
 }
 
+/// The recursive result that one call of the population asks for. Only a direct
+/// one can be the source of a transport.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CheckedIhCallee {
+    Direct(CheckedIhBinding),
+    Lifted {
+        frame_origin: StaticOriginId,
+        source_position: u32,
+    },
+}
+
 fn checked_ih_generated_entry_call_population(
     plan: &StaticTransitionPlan<'_>,
     worker_body_origin: StaticOriginId,
     binder_resolutions: &BTreeMap<StaticOriginId, CheckedBinderResolution>,
 ) -> Result<
-    BTreeMap<CheckedIhGeneratedEntryCallCoordinate, CheckedIhBinding>,
+    BTreeMap<CheckedIhGeneratedEntryCallCoordinate, CheckedIhCallee>,
     CraneliftBackendError,
 > {
     let mut pending = vec![worker_body_origin];
@@ -10323,11 +10338,25 @@ fn checked_ih_generated_entry_call_population(
                     "a checked-IH call-population Var has no forward binder resolution",
                 )
             })?;
-            let CheckedBinderProvenance::InductionHypothesis(binding) = resolution.provenance
-            else {
-                return Err(planner_error(
-                    "a checked-IH call-population Var is not a typed induction-hypothesis binding",
-                ));
+            let callee = match resolution.provenance {
+                CheckedBinderProvenance::InductionHypothesis(binding) => {
+                    CheckedIhCallee::Direct(binding)
+                }
+                CheckedBinderProvenance::LiftedInductionHypothesis {
+                    frame_origin,
+                    source_position,
+                } => CheckedIhCallee::Lifted {
+                    frame_origin,
+                    source_position,
+                },
+                CheckedBinderProvenance::ConstructorChild { .. }
+                | CheckedBinderProvenance::LexicalClosureParameter { .. }
+                | CheckedBinderProvenance::LexicalClosureCapture { .. }
+                | CheckedBinderProvenance::Ordinary => {
+                    return Err(planner_error(
+                        "a checked-IH call-population Var is not a typed induction-hypothesis binding",
+                    ));
+                }
             };
             if resolution.immediate_environment_index != *index {
                 return Err(planner_error(
@@ -10339,7 +10368,7 @@ fn checked_ih_generated_entry_call_population(
                 call_origin,
                 callee_origin,
             };
-            if population.insert(key, binding).is_some() {
+            if population.insert(key, callee).is_some() {
                 return Err(planner_error(
                     "one checked-IH call-population key was derived more than once",
                 ));
@@ -10424,6 +10453,14 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
         if !governed_keys.is_subset(&population_keys) {
             return Err(planner_error(
                 "governed generated-entry call keys are not a subset of the closed call population",
+            ));
+        }
+        if governed_keys
+            .iter()
+            .any(|key| matches!(population[key], CheckedIhCallee::Lifted { .. }))
+        {
+            return Err(planner_error(
+                "a governed generated-entry call asks for the result of a child inside a container",
             ));
         }
         let non_governed_keys = population_keys
@@ -10614,7 +10651,16 @@ pub(super) fn record_checked_ih_generated_entry_admissions(
             access.worker_body_origin,
             &binder_resolutions,
         )?;
-        for (key, binding) in population {
+        for (key, callee) in population {
+            let (binding_frame_origin, binding_position, binding_lifted) = match callee {
+                CheckedIhCallee::Direct(binding) => {
+                    (binding.frame_origin, binding.recursive_position, false)
+                }
+                CheckedIhCallee::Lifted {
+                    frame_origin,
+                    source_position,
+                } => (frame_origin, source_position, true),
+            };
             let admission = access.admissions.get(&key).ok_or_else(|| {
                 planner_error("an observed admission population row is absent after validation")
             })?;
@@ -10622,8 +10668,9 @@ pub(super) fn record_checked_ih_generated_entry_admissions(
                 context: access.context.0,
                 enclosing_specialization: access.enclosing_specialization.0,
                 worker_body_origin: access.worker_body_origin.0,
-                binding_frame_origin: binding.frame_origin.0,
-                binding_recursive_position: binding.recursive_position,
+                binding_frame_origin: binding_frame_origin.0,
+                binding_recursive_position: binding_position,
+                binding_lifted,
                 invocation_origin: key.invocation_origin.0,
                 call_origin: key.call_origin.0,
                 callee_origin: key.callee_origin.0,
@@ -14017,8 +14064,84 @@ impl<'src> StaticTransitionPlan<'src> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use super::super::tests::unit;
+    use super::super::tests::{trap, unit};
     use crate::RuntimeValue;
+
+    /// Promise class: durable invariant. MEASURED: the population of one match whose
+    /// `Direct` case recurses into its first field, and whose `Held` case has a container
+    /// there. CLAIMED: the planner never takes one call for the other, so no transport
+    /// reaches the second. THE GAP: the refusal of a governed call of the second kind has
+    /// no row; no program is known to reach it.
+    #[test]
+    fn a_result_for_a_child_in_a_container_is_not_the_direct_one_at_its_position() {
+        let ask = |call_template_id| RuntimeExpr::CheckedComputationalIHInvocation {
+            call_template_id,
+            checked_occurrence_path: vec![call_template_id],
+            kind: crate::CheckedComputationalIHInvocationKind::OrdinaryApplication,
+            binder_morphism: crate::CheckedComputationalIHBinderMorphism {
+                method_argument_count: 1,
+                method_ih_count: 1,
+                source_start: 0,
+                source_binder_index: 0,
+                runtime_binder_index: 0,
+            },
+            body: Box::new(RuntimeExpr::Call {
+                callee: Box::new(RuntimeExpr::Var(0)),
+                args: Vec::new(),
+            }),
+        };
+        let fold = RuntimeExpr::ComputationalMatch {
+            scrutinee: Box::new(RuntimeExpr::Construct {
+                constructor: "ctor:fixture::Tree::Direct".to_string(),
+                args: vec![unit()],
+            }),
+            cases: vec![
+                crate::RuntimeComputationalMatchCase {
+                    constructor: "ctor:fixture::Tree::Direct".to_string(),
+                    argument_binders: 1,
+                    recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
+                    body: ask(0),
+                },
+                crate::RuntimeComputationalMatchCase {
+                    constructor: "ctor:fixture::Tree::Held".to_string(),
+                    argument_binders: 1,
+                    recursive_positions: Vec::new(),
+                    lifted_host_positions: vec![crate::RuntimeLiftedHostPosition {
+                        source_position: 0,
+                        child_path: Vec::new(),
+                        owner: "decl:fixture::fold".to_string(),
+                        host_match_ordinal: 0,
+                    }],
+                    body: ask(1),
+                },
+            ],
+            default: trap("tree fold default"),
+        };
+        let plan = plan_static_transition_graph(&fold, &BTreeMap::new()).expect("fixture plan");
+        let root = plan.root_occurrence.expect("fold origin");
+        let resolutions = super::build_checked_binder_provenance(&plan).expect("binder walk");
+        let population =
+            super::checked_ih_generated_entry_call_population(&plan, root, &resolutions)
+                .expect("both calls are recursive results");
+        let callee_of = |case: usize| {
+            let asked = plan.semantic.child_origin(root, 1 + case).expect("case body");
+            population
+                .iter()
+                .find(|(key, _)| key.invocation_origin == asked)
+                .map(|(_, callee)| *callee)
+        };
+        let direct = super::CheckedIhCallee::Direct(super::CheckedIhBinding {
+            frame_origin: root,
+            recursive_position: 0,
+        });
+        let held = super::CheckedIhCallee::Lifted {
+            frame_origin: root,
+            source_position: 0,
+        };
+        assert_eq!((callee_of(0), callee_of(1)), (Some(direct), Some(held)));
+        assert_eq!(population.len(), 2);
+    }
 
     /// Promise class: durable invariant. The row orders coordinates; the
     /// building owner's input ordinals may be in a different order. A missing
