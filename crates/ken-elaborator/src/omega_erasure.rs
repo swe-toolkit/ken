@@ -421,6 +421,87 @@ fn beta_reduce(t: &Term) -> Term {
     }
 }
 
+/// A term with `map` applied to each direct subterm. Binders are the caller's care.
+pub(crate) fn map_children(term: &Term, map: &mut dyn FnMut(&Term) -> Term) -> Term {
+    let mut boxed = |term: &Term| Box::new(map(term));
+    match term {
+        Term::Type(_)
+        | Term::Omega(_)
+        | Term::Var(_)
+        | Term::IntLit(_)
+        | Term::Const { .. }
+        | Term::IndFormer { .. }
+        | Term::Constructor { .. } => term.clone(),
+        Term::Pi(a, b) => Term::Pi(boxed(a), boxed(b)),
+        Term::Lam(a, b) => Term::Lam(boxed(a), boxed(b)),
+        Term::App(a, b) => Term::App(boxed(a), boxed(b)),
+        Term::Sigma(a, b) => Term::Sigma(boxed(a), boxed(b)),
+        Term::Pair(a, b) => Term::Pair(boxed(a), boxed(b)),
+        Term::Ascript(a, b) => Term::Ascript(boxed(a), boxed(b)),
+        Term::Absurd(a, b) => Term::Absurd(boxed(a), boxed(b)),
+        Term::Proj1(a) => Term::Proj1(boxed(a)),
+        Term::Proj2(a) => Term::Proj2(boxed(a)),
+        Term::Refl(a) => Term::Refl(boxed(a)),
+        Term::QuotClass(a) => Term::QuotClass(boxed(a)),
+        Term::Trunc(a) => Term::Trunc(boxed(a)),
+        Term::TruncProj(a) => Term::TruncProj(boxed(a)),
+        Term::Let { ty, val, body } => Term::Let {
+            ty: boxed(ty),
+            val: boxed(val),
+            body: boxed(body),
+        },
+        Term::Eq(a, b, c) => Term::Eq(boxed(a), boxed(b), boxed(c)),
+        Term::J(a, b, c) => Term::J(boxed(a), boxed(b), boxed(c)),
+        Term::Quot(a, b, c) => Term::Quot(boxed(a), boxed(b), boxed(c)),
+        Term::Cast(a, b, c, d) => Term::Cast(boxed(a), boxed(b), boxed(c), boxed(d)),
+        Term::QuotElim {
+            motive,
+            method,
+            respect,
+            scrut,
+        } => Term::QuotElim {
+            motive: boxed(motive),
+            method: boxed(method),
+            respect: boxed(respect),
+            scrut: boxed(scrut),
+        },
+        Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        } => Term::Elim {
+            fam: *fam,
+            level_args: level_args.clone(),
+            params: params.iter().map(|term| *boxed(term)).collect(),
+            motive: boxed(motive),
+            methods: methods.iter().map(|term| *boxed(term)).collect(),
+            indices: indices.iter().map(|term| *boxed(term)).collect(),
+            scrut: boxed(scrut),
+        },
+    }
+}
+
+/// `ty` with every projection of a written-out pair taken, and no other step: anything more
+/// could unfold a definition whose body the kernel infers no type for. It drops the pair's
+/// other half, so it is for types alone, where nothing runs.
+fn take_pair_projections(ty: &Term) -> Term {
+    match map_children(ty, &mut take_pair_projections) {
+        Term::Proj1(pair) => match *pair {
+            Term::Pair(first, _) => *first,
+            pair => Term::proj1(pair),
+        },
+        Term::Proj2(pair) => match *pair {
+            Term::Pair(_, second) => *second,
+            pair => Term::proj2(pair),
+        },
+        ty => ty,
+    }
+}
+
 /// Preorder indices include every term in the canonical checked body, including
 /// type terms and descendants of a maximal erased subterm.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -3195,8 +3276,10 @@ fn keep_bindings(
         return subst0(&body, &first.written);
     }
     let normal = normalize_components(env, checked, ctx, first.val, folds, work, memo);
+    // The kernel gives a recursive result its motive applied to the child, and a child in a
+    // pair that is written out is a projection of it. For that pair it infers no type.
     Term::Let {
-        ty: Box::new(first.ty),
+        ty: Box::new(take_pair_projections(&first.ty)),
         val: Box::new(normal),
         body: Box::new(body),
     }
@@ -5318,6 +5401,91 @@ mod tests {
         let found = dividends_in_order(&normalized, elaborated.globals["div_int"]);
         let expected = [6, 7].map(|n| Term::IntLit(n.into())).to_vec();
         assert_eq!(found, [expected], "{normalized:?}");
+    }
+
+    /// The types of the bindings in `t`.
+    fn binding_types(t: &Term) -> Vec<Term> {
+        let own = match t {
+            Term::Let { ty, .. } => Some((**ty).clone()),
+            _ => None,
+        };
+        let below = t.children().into_iter().flat_map(binding_types);
+        own.into_iter().chain(below).collect()
+    }
+
+    /// Durable invariant (Architect evt_1pjyqxtvj4xkg). MEASURED: the step on a projection
+    /// of a projection and beside a function that is applied; the types of the bindings in
+    /// two normalized definitions, and the erasure plan of each. CLAIMED: the type of a
+    /// binding that stays holds no projection of a written-out pair, for which the kernel
+    /// infers no type, and a definition in it stays folded, because the body of one can
+    /// hold a term without a type. THE GAP: two definitions; the native rows are in
+    /// `rt_native_fold_over_a_runtime_tree`.
+    #[test]
+    fn the_type_of_a_binding_takes_the_part_of_a_written_out_pair_and_unfolds_nothing() {
+        let [first, second, third] = [1, 2, 3].map(Term::var);
+        let pair = Term::pair(Term::pair(first, second.clone()), third);
+        let applied = Term::app(Term::lam(Term::Var(4), Term::var(0)), Term::var(5));
+        let ty = |part: Term| Term::app(applied.clone(), part);
+        let given = ty(Term::proj2(Term::proj1(pair)));
+        assert_eq!(take_pair_projections(&given), ty(second));
+
+        let mut elaborated = ElabEnv::new().expect("checked prelude");
+        elaborated
+            .elaborate_file(
+                "data T = Leaf Int | Node (List ((x : T) × T))
+                 fn both (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ 0;
+                   Cons p more ↦ add_int (recursive result for p).1 (recursive result for p).2 } }
+                 fn leaf_of (n : Nat) : T = match n { Zero ↦ Leaf 1; Suc _ ↦ Leaf 2 }
+                 fn of_a_pair (n : Nat) : Int =
+                   both (Node (Cons ((x : T) × T) (leaf_of n, Leaf 5) (Nil ((x : T) × T))))
+                 fn letters (n : Nat) : List Char =
+                   match n { Zero ↦ Nil Char; Suc m ↦ Cons Char 'a' (letters m) }
+                 fn count (xs : List Char) (all : Int) : Int =
+                   match xs { Nil ↦ all; Cons _ rest ↦ count rest (add_int all 1) }
+                 fn of_a_definition (n : Nat) : Int =
+                   let word : List Char = letters n in add_int (count word 0) (count word 1)",
+            )
+            .expect("checked declarations");
+        let env = &elaborated.env;
+        // As in the driver, a function that calls itself stays a call.
+        let calls = ["letters", "count"].map(|name| elaborated.globals[name]);
+        let barrier = env.with_recursion_barriers(&calls).expect("barriers");
+        let folds = BTreeSet::new();
+        let types = ["of_a_pair", "of_a_definition"].map(|name| {
+            let id = elaborated.globals[name];
+            let (_, body) = env.transparent_body(id).expect("it has a body");
+            let mut work = KeptWork::of(
+                env,
+                &barrier,
+                &[(id, &body)],
+                &folds,
+                elaborated.prelude_env.itree_id,
+                KeptFunctions::default(),
+                ChoiceFamilies::of(&elaborated.prelude_env),
+            );
+            work.enter_definition(id);
+            let normalized = normalize_runtime_body(
+                &barrier,
+                env,
+                &mut Context::new(),
+                &body,
+                &folds,
+                &work,
+                &mut ClassifyMemo::new(),
+            );
+            let Some(Decl::Transparent { ty, .. }) = env.lookup(id) else {
+                panic!("{name} is a definition");
+            };
+            let planned = omega_erasure_plan(env, &normalized, ty);
+            assert!(planned.is_ok(), "{name}: {planned:?}, {normalized:?}");
+            binding_types(&normalized)
+        });
+        let is_projected = |ty: &Term| take_pair_projections(ty) != *ty;
+        assert!(!types[0].is_empty(), "the result of the child that is not known is bound");
+        assert!(!types[0].iter().any(is_projected), "{:?}", types[0]);
+        let letters = elaborated.globals["Char"];
+        let is_folded = |ty: &Term| ty.children().iter().any(|part| matches!(part, Term::Const { id, .. } if *id == letters));
+        assert!(types[1].iter().any(is_folded), "{:?}", types[1]);
     }
 
     /// The `let`s of `t` outside types, motives and proofs.

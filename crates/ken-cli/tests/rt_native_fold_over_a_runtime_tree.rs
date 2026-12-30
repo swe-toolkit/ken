@@ -1332,6 +1332,126 @@ fn sum (t : T) : (a : Int) × Int =
             "add_int (sum (deep n)).1 (mul_int 3 (sum (deep n)).2)";
     }
 
+    /// The child that is known only while the program runs, beside those that are written out.
+    const ONE_LEAF: &str =
+        "fn one_leaf (n : Nat) : T = match n { Zero ↦ Leaf 6; Suc _ ↦ Leaf 7 }";
+
+    macro_rules! written_out_rows {
+        ($($name:ident: $exits:expr, $helpers:literal, $arm:literal, $answer:literal;)*) => {$(
+            #[test]
+            fn $name() {
+                let helpers = format!("{ONE_LEAF}\n{}", $helpers);
+                let fold = list_of(
+                    "(x : T) × T",
+                    &helpers,
+                    "(deep m, Leaf 4)",
+                    "(Leaf 3, Leaf 2)",
+                    $arm,
+                );
+                assert_exits(&fold, $answer, &$exits);
+            }
+        )*};
+    }
+
+    // SOURCE: the Architect's ruling `evt_1pjyqxtvj4xkg`. Durable invariant. MEASURED: both
+    // lanes end with the stated codes, which were worked out from the numbers in the tree.
+    // CLAIMED: a pair that the program writes out gives its children's results like one that
+    // a function makes, also where a child is known only while the program runs. Such a
+    // result is bound once, and the type of that binding names the pair. THE GAP: a fold
+    // whose answer's type depends on the child is refused, wherever the pair comes from.
+    written_out_rows! {
+        a_written_out_pair_with_a_leaf_chosen_at_run_time: [16, 17, 17],
+            "",
+            "add_int (recursive result for p).1 (mul_int 2 (recursive result for p).2)",
+            "sum (Node (Cons ((x : T) × T) (one_leaf n, Leaf 5) (Nil ((x : T) × T))))";
+        a_written_out_pair_with_a_tree_first: [11, 26, 41],
+            "",
+            "add_int (recursive result for p).1 (mul_int 2 (recursive result for p).2)",
+            "sum (Node (Cons ((x : T) × T) (deep n, Leaf 5) (Nil ((x : T) × T))))";
+        a_written_out_pair_with_a_tree_second: [7, 37, 67],
+            "",
+            "add_int (recursive result for p).1 (mul_int 2 (recursive result for p).2)",
+            "sum (Node (Cons ((x : T) × T) (Leaf 5, deep n) (Nil ((x : T) × T))))";
+        a_written_out_pair_under_a_name: [11, 26, 41],
+            "",
+            "add_int (recursive result for p).1 (mul_int 2 (recursive result for p).2)",
+            "let q : (x : T) × T = (deep n, Leaf 5) in sum (Node (Cons ((x : T) × T) q (Nil ((x : T) × T))))";
+        a_written_out_pair_from_a_function: [11, 26, 41],
+            "fn two (x : T) (y : T) : (x : T) × T = (x, y)",
+            "add_int (recursive result for p).1 (mul_int 2 (recursive result for p).2)",
+            "sum (Node (Cons ((x : T) × T) (two (deep n) (Leaf 5)) (Nil ((x : T) × T))))";
+        a_written_out_pair_with_both_children_chosen_at_run_time: [13, 30, 45],
+            "",
+            "add_int (recursive result for p).1 (mul_int 2 (recursive result for p).2)",
+            "sum (Node (Cons ((x : T) × T) (deep n, one_leaf n) (Nil ((x : T) × T))))";
+        a_written_out_pair_in_a_written_out_pair: [23, 38, 53],
+            "",
+            "add_int (recursive result for p).1 (mul_int 2 (recursive result for p).2)",
+            "sum (Node (Cons ((x : T) × T) (Node (Cons ((x : T) × T) (deep n, Leaf 7) (Nil ((x : T) × T))), Leaf 4) (Nil ((x : T) × T))))";
+        a_result_that_only_a_type_names: [7, 49, 49],
+            "data Tagged (n : Int) : Type where { Tag : Int → Tagged n }\nfn untag (n : Int) (t : Tagged n) : Int = match t { Tag k ↦ k }",
+            "let r : Int = (recursive result for p).1 in add_int (untag r (Tag r 5)) (mul_int 2 (recursive result for p).2)",
+            "sum (Node (Cons ((x : T) × T) (one_leaf n, deep n) (Nil ((x : T) × T))))";
+        a_result_that_the_type_of_a_binding_names: [3, 54, 54],
+            "data Tagged (n : Int) : Type where { Tag : Int → Tagged n }\nfn untag (n : Int) (t : Tagged n) : Int = match t { Tag k ↦ k }",
+            "let r : Int = (recursive result for p).1 in let v : Tagged r = Tag r (recursive result for p).2 in add_int (untag r v) (mul_int 2 (untag r v))",
+            "sum (Node (Cons ((x : T) × T) (one_leaf n, deep n) (Nil ((x : T) × T))))";
+    }
+
+    #[test]
+    fn three_written_out_children_with_two_chosen_at_run_time() {
+        let fold = list_of(
+            "(x : T) × ((y : T) × T)",
+            ONE_LEAF,
+            "(Leaf 4, (deep m, Leaf 6))",
+            "(Leaf 3, (Leaf 2, Leaf 5))",
+            "add_int (recursive result for p).1 (add_int (mul_int 2 (recursive result for p).2.1) (mul_int 3 (recursive result for p).2.2))",
+        );
+        let answer = "sum (Node (Cons ((x : T) × ((y : T) × T)) (deep n, (Leaf 5, one_leaf n)) (Nil ((x : T) × ((y : T) × T)))))";
+        assert_exits(&fold, answer, &[29, 77, 167]);
+    }
+
+    rows! {
+        results_with_a_proof_of_a_written_out_pair: [23, 47, 71],
+            r#"data T = Leaf Int | Node (List ((x : T) × T))
+fn deep (n : Nat) : T =
+  match n { Zero ↦ Leaf 1; Suc m ↦ Node (Cons ((x : T) × T) (deep m, Leaf 4) (Nil ((x : T) × T))) }
+fn proved (k : Int) : (x : Int) × Equal Int x x = (k, Refl)
+fn sum (t : T) : (x : Int) × Equal Int x x =
+  match t { Leaf k ↦ proved k; Node c ↦ match c { Nil ↦ proved 9; Cons p _ ↦
+    proved (add_int (recursive result for p).1.1 (mul_int 2 (recursive result for p).2.1)) } }"#,
+            "add_int (sum (deep n)).1 (mul_int 2 (sum (Node (Cons ((x : T) × T) (deep n, Leaf 5) (Nil ((x : T) × T))))).1)";
+    }
+
+    /// Each leaf divides 60 by its number, and only the first child's result is read. The
+    /// number of the other child is -1, 0 and 1. A pair that is written out still computes
+    /// both, so the zero stops the program in both lanes.
+    #[test]
+    fn a_fault_in_the_other_child_of_a_written_out_pair_stops_both_lanes() {
+        let fold = format!(
+            r#"data T = Leaf Int | Node (List ((x : T) × T))
+{ONE_LEAF}
+fn sum (t : T) : Int =
+  match t {{ Leaf k ↦ div_int 60 k; Node c ↦ match c {{ Nil ↦ 0; Cons p _ ↦ (recursive result for p).1 }} }}"#
+        );
+        let answer = "sum (Node (Cons ((x : T) × T) (one_leaf n, Leaf (sub_int (int_of n) 1)) (Nil ((x : T) × T))))";
+        let directory = program(&fold, answer);
+        let built = native_build(directory.path());
+        assert!(built.status.success(), "{built:?}");
+        let native = || Command::new(directory.path().join("native/ken-starter"));
+        let lanes: [(&str, &dyn Fn() -> Command); 2] =
+            [("ken run", &|| interpreter(directory.path())), ("native", &native)];
+        for (lane, command) in lanes {
+            for (count, exit) in [(0, 10), (2, 8)] {
+                let ended = command().args(vec!["x"; count]).output().unwrap();
+                assert_eq!(ended.status.code(), Some(exit), "{lane}, {count}: {ended:?}");
+            }
+            let stopped = command().arg("x").output().unwrap();
+            assert!(!stopped.status.success(), "{lane}: {stopped:?}");
+            assert!(!stopped.stderr.is_empty(), "{lane}: {stopped:?}");
+        }
+    }
+
     /// Two children, of which one divides 12 by the number in its leaf, and that number is 2,
     /// 1 and 0 for no argument, one and two. Its result is read.
     #[test]
