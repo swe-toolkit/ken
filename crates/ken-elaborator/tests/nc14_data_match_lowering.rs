@@ -685,23 +685,27 @@ fn checked_nat_carried_arm_admits_structural_nat() {
     );
 }
 
-#[test]
-fn peano_shaped_user_data_remains_an_exact_constructor() {
-    // Promise class: durable invariant. Exact checked Nat identity, not a
-    // nullary-plus-unary recursive shape, is what licenses StructuralNat.
-    let package = "dasm_c2_user_data_pkg";
-    let source = "data Peanoish = PZero | PSuc Peanoish\n\
+/// What the scalar merge saw of a choice between two values of a user type with the
+/// shape of `Nat`, whose arms are `hit` and `miss`.
+fn merges_of_peanoish(
+    package: &str,
+    hit: &str,
+    miss: &str,
+) -> Vec<ken_runtime::DasmC2ScalarMergeObservation> {
+    let source = format!(
+        "data Peanoish = PZero | PSuc Peanoish\n\
+        data Held = MkHeld Peanoish\n\
         data Switch = Hit | Miss\n\
-        fn target (switch : Switch) : Peanoish = match switch { \
-          Hit |-> PSuc PZero ; Miss |-> PZero \
-        }";
-    let mut program = nested_checked_runtime_program_for_source(package, "target", source);
+        fn target (switch : Switch) : Peanoish = match switch {{ \
+          Hit |-> {hit} ; Miss |-> {miss} \
+        }}"
+    );
+    let mut program = nested_checked_runtime_program_for_source(package, "target", &source);
     program
         .declarations
         .retain(|declaration| declaration.symbol == decl_symbol(package, "target").to_string());
     let switch = decl_symbol(package, "Switch");
     let peanoish = decl_symbol(package, "Peanoish");
-    let psuc = StableSymbol::constructor(&peanoish, "PSuc").to_string();
     let example = ken_runtime::RuntimeExample {
         name: "dasm-c2-user-data-boundary".to_string(),
         checked_core_shape: "Peano-shaped user Data remains nominal".to_string(),
@@ -715,12 +719,33 @@ fn peano_shaped_user_data_remains_an_exact_constructor() {
             }],
         },
         observation: RuntimeObservation::Returned(RuntimeGroundValue::Constructor {
-            constructor: psuc.clone(),
+            constructor: StableSymbol::constructor(&peanoish, "PSuc").to_string(),
             args: Vec::new(),
         }),
     };
+    scalar_merge_observations_for_program(&mut program, example, "ken_dasm_c2_user_data")
+}
+
+/// Promise class: durable invariant. Exact checked `Nat` identity, not a
+/// nullary-plus-unary recursive shape, is what licenses `StructuralNat`.
+///
+/// MEASURED: what arrives at the scalar merge from a choice between `PSuc PZero` and
+/// `PZero`, once with each value taken out of a field and once written out. CLAIMED:
+/// a user type with `Nat`'s shape keeps its own constructor, which the merge
+/// refuses, and never gets the number form. The planner foresees that a written-out
+/// constructor needs a word, so nothing of that choice arrives. It does not know
+/// what a field holds, so that value arrives and shows the refusal. THE GAP: if the
+/// planner learns to look into a field, the first choice no longer arrives either,
+/// and this row asks for another one; no program is run here.
+#[test]
+fn peano_shaped_user_data_remains_an_exact_constructor() {
+    let package = "dasm_c2_user_data_pkg";
+    let from_a_field =
+        |value: &str| format!("(match MkHeld ({value}) {{ MkHeld kept |-> kept }})");
     let observations =
-        scalar_merge_observations_for_program(&mut program, example, "ken_dasm_c2_user_data");
+        merges_of_peanoish(package, &from_a_field("PSuc PZero"), &from_a_field("PZero"));
+    let psuc =
+        StableSymbol::constructor(&decl_symbol(package, "Peanoish"), "PSuc").to_string();
     let psuc_arrivals = observations
         .iter()
         .filter(|observation| observation.constructor.as_deref() == Some(psuc.as_str()))
@@ -728,13 +753,21 @@ fn peano_shaped_user_data_remains_an_exact_constructor() {
     assert_eq!(
         psuc_arrivals.len(),
         1,
-        "the selected unary user constructor must reach the real merge seat once: {observations:#?}"
+        "the unary user constructor must reach the real merge seat once: {observations:#?}"
     );
     assert_eq!(psuc_arrivals[0].operand_kind, "Constructor");
     assert!(
         !psuc_arrivals[0].admitted,
         "Peano shape alone must not enter the StructuralNat admission"
     );
+
+    let written_out = merges_of_peanoish(package, "PSuc PZero", "PZero");
+    for observation in observations.iter().chain(&written_out) {
+        assert!(
+            observation.operand_kind != "StructuralNat" && !observation.admitted,
+            "a user type got a number form: {observation:#?}"
+        );
+    }
 }
 
 #[test]
