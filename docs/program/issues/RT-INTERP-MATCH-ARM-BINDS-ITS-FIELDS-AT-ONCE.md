@@ -1,8 +1,8 @@
 ---
 id: RT-INTERP-MATCH-ARM-BINDS-ITS-FIELDS-AT-ONCE
 title: "ken run takes about a microsecond for each field of a value that a match takes apart, used or not"
-status: ready
-owner: runtime
+status: active
+owner: foundation
 size: S
 tier: T1
 gate: architect

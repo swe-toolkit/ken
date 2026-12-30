@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-HOST-ACCOUNT-NAMES, RT-FS-SET-TIMES]
-blocks: []
+blocks: [APP-COREUTILS-CHOWN, APP-COREUTILS-CP-AND-INSTALL-SET-OWNERS]
 github: null
 origin: "ergo-implementer 2026-12-29, evt_47px43cb3h3w8 (cp -p). Operator 2026-12-18: coreutils cycle, filesystem slot. Steward-framed 2026-12-29. L3."
 ---
