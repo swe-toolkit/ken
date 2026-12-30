@@ -257,6 +257,26 @@ fn a_walk_that_is_left_alone_or_follows_links_reaches_the_files() {
     }
 }
 
+/// Promise class: durable invariant (62 §3.3).
+///
+/// MEASURED: with `chmod -Rv` and a set-user bit, stderr and the modes when the operand and a
+/// link change places right after the operand has got its mode. CLAIMED: the look at the bits
+/// that the line reports is at the folder that was changed, so there is no message about it. The
+/// list goes by the name, and its names are looked for in the folder that is open. THE GAP: the
+/// lines of `-v` themselves are not compared.
+#[test]
+fn a_report_is_about_the_folder_that_was_changed() {
+    const ONCE_IT_HAS_ITS_MODE: &str = r#"static int seen;
+      if (gives_mode && !seen++) swap("d", "swapped");"#;
+    let world = World::new("other");
+    let ran = world.run_with("chmod", &["-Rv", "4711", "d"], ONCE_IT_HAS_ITS_MODE);
+    let told = ["x", "y", "z"]
+        .map(|name| format!("chmod: cannot access 'd/{name}': No such file or directory"));
+    assert_eq!(ran, (Some(1), told.to_vec()));
+    assert_eq!(world.modes(["swapped"]), [0o4711], "the folder");
+    assert!(world.other_is_as_it_was());
+}
+
 fn texts(entries: &[(&str, &str)]) -> Vec<(String, String)> {
     let own = |(name, text): &(&str, &str)| (name.to_string(), text.to_string());
     entries.iter().map(own).collect()

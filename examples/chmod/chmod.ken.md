@@ -722,14 +722,7 @@ proc change_entry
                   AFull
                   Status
                   Status
-                  (tell_done
-                    job
-                    source
-                    (place_to_read cap source place name)
-                    name
-                    before
-                    after
-                    status)
+                  (tell_done job source place name before after status)
                   walked;
               NotChanged reason ↦
                 host_bind
