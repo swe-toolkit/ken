@@ -16,7 +16,9 @@ executable code for the exports of the first table (§2). The consumer
 compiles used non-type exports of the second table from their re-admitted
 bodies. Types in the second table have no code. Linking
 neither checks a theorem nor makes a native realization equivalent to
-its checked definition.
+its checked definition. A library build can itself consume compiled
+libraries. Its companion pins those libraries; its archive does not
+bundle their archives. The final build request supplies them explicitly.
 
 This chapter is for Ken-to-Ken static linkage on the same bound Linux target
 ABI. The adapter uses the platform calling convention internally; that does
@@ -54,7 +56,7 @@ A companion supplies the following required fields:
 | Second export table | Exports compiled in the consuming program and exports that are types: stable symbol, `saved_export_digest`, and fixity; no shape or native name |
 | Type table | Public names of reached data types, constructors, and non-class type definitions, bound to their saved symbols (§2.3) |
 | Field table | Ordered field names for reached records, including private records, keyed by saved symbol (§2.3) |
-| Declaration table | Effect and other declaration metadata, keyed by saved symbol and kind (§§2.2, 2.3) |
+| Declaration table | Declaration metadata and library dependency pins, keyed by saved symbol and kind (§§2.2, 2.3) |
 | `native_archive_digest` | Exact native archive identity, not an object-only, extracted-content, or executable identity |
 | `runtime_support_abi_identity` | Identity covering activation services, `NativeIntV1` and its arena, boundary value forms and borrowed layouts, erasure, and native constructor and field numbering (§§3.2, 4, 5) |
 | `target_abi_identity` | The bound target's 32-byte `TARGET_ABI_MANIFEST_HASH` value |
@@ -150,8 +152,8 @@ For `companion_hash`, concatenate these fields in order:
     but their canonical bytes participate in the envelope digest.
 
 A declaration entry has the key (saved symbol, kind). The recognized
-kinds, in UTF-8 order for a given symbol, are `effects`, `module`, and
-`requires`. The content of `effects`, in order, is:
+kinds, in UTF-8 order for a given symbol, are `effects`, `library`,
+`module`, and `requires`. The content of `effects`, in order, is:
 
 1. The declaration's own effect row: a `u64be` label count, then `enc` of
    each label in strictly ascending UTF-8 byte order.
@@ -160,6 +162,19 @@ kinds, in UTF-8 order for a given symbol, are `effects`, `module`, and
    all positions), or `u64be(1)` followed by `u64be` of the position count
    and `u64be(0)` or `u64be(1)` for each position in order. Here `1` charges
    that argument's row and `0` does not.
+
+A `library` entry has a symbol in namespace `dep` with exactly one
+component: the library's full dotted module path. Its content is the 32
+raw octets of that library's `companion_hash`, with no inner length or
+text encoding. The producer writes one entry for every library named by
+its own build request, whether used by the source or not. This includes
+any prerequisites that the producer's request had to supply under §6.
+There is no entry when the request names no library. The producer refuses
+an import library with the same module path as the library it is building.
+At §6 step 1 refuse a `library` entry with any other content length or a
+key that is not a module path in this symbol form, any other kind keyed
+by a `dep` symbol, and a `library` entry for the companion's own module
+path.
 
 The content of `module` is `enc(path)`, where `path` is the full dotted
 import path of the declaring file module (§2.3).
@@ -187,7 +202,8 @@ and perform the independent checks in §6.
 
 ### 2.3 Consumer names
 
-For the type, field, and declaration tables, start from every constant and
+For the type and field tables and for declaration metadata, define the
+**type reach** as follows. Start from every constant and
 family in the declared checked types of the exports in both export tables,
 before unfolding those types for shape admission. Include each export
 that is itself a type as an additional root. Follow 46 §1.3's Reach rule
@@ -210,6 +226,9 @@ when an export is declared at `Op`. The definition and its parameters
 come from the re-admitted declaration, not from a second description in
 the companion.
 A private type can still cross the boundary without a public name.
+A library may give a public name to a reached type of another library
+that it passes on. Bind that name to the taken checked identity (§6),
+not to a second declaration.
 
 For an export that is itself a type, the second export table binds a
 saved export rooted at that type, including an inductive root where
@@ -242,37 +261,48 @@ name and the reason to standard error and returns the omitted names in
 its build output. This does not fail the build or change standard output.
 It does not report constructors separately or report unselected functions.
 
-The field table lists each reached record, whether public or private. It
-does not list a class, even when one is reached: the consumer has neither
-the class nor its field names. The consumer registers its ordered field
-names against the re-admitted record identity, using the same owner name
-as a build from source. A private record's fields remain accessible by
+The field table lists each record in the type reach, whether public or
+private, except a prelude record or one identified by another library's
+reserved saved name (46 §1.3). It does not list a class, even when one is
+reached: the consumer has neither the class nor its field names. For a
+record taken from another library, use the field names supplied there.
+For each entry, the consumer registers its ordered field names against
+the re-admitted record identity, using the same owner name as a build
+from source. A private record's fields remain accessible by
 name on its values; the table does not publish a name for the type itself.
 No layout or checked field type is supplied by this table; the field
 types come from the re-admitted record body.
 
 The declaration table has one `effects` entry for each export in either
-export table and each non-prelude declaration in the type reach above.
-This includes private declarations, whether or not they also have a type-
-or field-table entry. A declaration that qualifies by both routes still
-has one entry. Producer and consumer derive this same set before checking
-the entries (§6 step 4).
+export table and each declaration in the type reach above, except prelude
+declarations and declarations identified by another library's reserved
+saved name. This includes private declarations, whether or not they also
+have a type- or field-table entry. A declaration that qualifies by both
+routes still has one entry. Producer and consumer derive this same set
+before checking the entries (§6 step 4).
 
 The producer writes a `requires` entry for each declaration in the
 `effects` population that has a source `requires`, including a type
-definition with a premise. The consumer takes an absent entry to mean no
-premise-insertion metadata for that identity. It does not remove any
-proof argument from the checked type.
+definition with a premise. For an identity in that population, an
+absent entry supplies no premise-insertion metadata and does not remove a
+proof argument from the checked type. Effects and premise counts for a
+declaration taken from another library come from that library alone.
 
-The producer writes a `module` entry for each non-prelude declaration
-reached under the same type-reach rule that a file module declares. The
-path names the declaring module, not a module that merely imports it.
-Generated support families follow their host family's module. An export
-has such an entry only if it is in the type reach, including the case
-where it is itself a type and thus a root. This also applies to the
-library's own declarations if the library is built from a catalog module.
-An inline module is not a file module; the shape of its saved symbol is
-not evidence of file-module origin.
+To determine the `module` population, take the union of:
+
+1. The type reach above.
+2. The Reach closure of each declaration of another library reached from
+   the exports through checked types and bodies (46 §1.3).
+
+Of this union, list the non-prelude declarations that a file module
+declares and that are not identified by another library's reserved saved
+name. Producer and consumer use the same rule. The path names the
+declaring module, not a module that merely imports it. Generated support
+families follow their host family's module. The rule applies also when
+the library itself is built from a file module. An inline module is not
+a file module; the shape of its saved symbol is not evidence of origin.
+The additional reach in item 2 does not extend the field, effect, or
+premise populations.
 
 The consumer publishes the type table's names as for a source import,
 subject to the restriction on proposition introductions above.
@@ -300,9 +330,11 @@ binding points to the existing global name; it does not introduce a new
 canonical spelling or register the record or constructors again.
 
 A catalog declaration reached only from an export's body is not shared
-on that account. A library's own source types outside the file-module
-rule, including its inline modules, remain distinct even if the program
-has a type with the same spelling and content.
+on that account alone; item 2 above can require it to be shared. A type
+supplied by another library keeps that library's checked identity when
+reused under §6. A library's own source types outside these reuse rules,
+including its inline modules, remain distinct even if the program has a
+type with the same spelling and content.
 
 ## 3. Export identity and native name
 
@@ -337,9 +369,9 @@ replaces pre-link validation. The saved-export digest binds the file for
 re-admission; it does not enter this native-name preimage.
 
 Each library object defines the Global adapter for its export. That adapter
-calls the export's checked target lowered within that object. The target's
-whole native closure and any helper copies stay Local, including internal
-unit names whose ordinals have no semantic identity. The object defines no
+calls the export's checked target lowered within that object. The target
+and any helper code lowered into that object stay Local, including
+internal unit names whose ordinals have no semantic identity. The object defines no
 other Global, no `main` or `ken_nc23_entrypoint`, and no initializer section.
 
 ### 3.1 Type strings
@@ -392,10 +424,13 @@ For a constructor, concatenate:
 3. The constructor's saved symbol in the canonical encoding of 46 §1.3.
 
 An imported non-prelude family with a `module` entry uses the module
-case. Without one, the consumer uses the source case with the provider's
-`package_identity` from the companion, not its own identity or local
-import spelling. For a catalog family without an entry, no value of
-that family crosses the library boundary.
+case. A reused family keeps the constructor identity of the supplying
+library. In the source case this uses that library's `package_identity`
+and constructor symbol in every object, including another library's
+object. A `library:L` saved-export alias is not a new constructor
+identity. Otherwise, an imported family in the source case uses the
+provider's `package_identity` from the companion, not the consumer's
+identity or local import spelling.
 
 For a record field, concatenate `enc("KenFieldIdentity")`, `u64be(0)`, and
 `enc(label)`. A pair uses `first` and `second` as its labels. The constructor
@@ -557,19 +592,30 @@ The archive contains only the companion-bound library objects. They have
 no mutable globals, initializers, or runtime-support members. Local
 read-only data is allowed. The defined Global-symbol set must be exactly
 the set of derived exports, with a unique definition for each. Undefined
-symbols must be a subset of the bound profile's import set. The set is
-fixed by the supported ABI profile, not by what an individual producer
-chooses to put in the companion. For `ken-library-static-v1` the set remains:
+symbols must be in the bound profile's import set or be admitted native
+export names from the libraries listed by this companion. The `import_set`
+field itself is still the set fixed by the supported ABI profile. For
+`ken-library-static-v1` the set remains:
 `free`, `ken_activation_v1_cstack_pop`, `ken_activation_v1_cstack_push`,
 `ken_activation_v1_cstack_top`, `ken_activation_v1_loop_head`,
 `ken_activation_v1_record_region_capacity`, `ken_text_v1_nfc`, `malloc`.
-No host-dispatch import (including `ken_host_dispatch_v1`), selected-call
-import, or transitive native library import is admitted. A consumer can
-have its own Local copy of code from a shared checked dependency. A library
-whose closure uses another separately compiled library is outside this
-profile.
+No host-dispatch import (including `ken_host_dispatch_v1`) or selected-call
+import is admitted. A library `U` built with `L` does not contain the code
+behind `L`'s native export names; it leaves such calls undefined for the
+final link against `L`. Each export defined by `L`'s archive has one
+definition in the program, regardless of how many libraries use it.
+A call through `U` uses the same activation services. An export of `L`
+without a native name is compiled from its checked body where it is used,
+in `U` or the program, with the ordinary rules for Local code.
 
 ## 6. Consume before link
+
+The same import checks apply to a program build and to the build of a
+library from an isolated file or a catalog module. In a library build,
+put the `--import-library` options before `--library`, for example
+`ken native-build --import-library L.kenlib <hash> --library two U.ken out`.
+An import option after `--library` is `C0028`: “--import-library stands
+before --library”.
 
 For each library the build request supplies the companion and the expected
 `companion_hash`, obtained independently of the supplied files. It covers
@@ -583,8 +629,26 @@ below, refuse before linking. They do not cause source fallback or local
 recompilation of an export in the first table. Compiling an admitted
 second-table export in the consuming program is not a fallback. Apply
 the checks in this order. Run steps 1 and 2 for all supplied libraries
-first to obtain their module paths. Process the remaining steps in the
-order in which the request names the libraries.
+first to obtain their module paths and validate their pins. Each supplied
+path identifies one library; two builds of one path cannot be supplied
+as separate libraries. Check every supplied companion's `library`
+entries against the request before loading any source. The request must
+supply each listed library, pinned to the recorded `companion_hash`,
+before its dependent. Do not look up or load an unrequested library.
+Process the remaining steps in the order in which the request names the
+libraries.
+
+For a dependency entry in `U` naming `L` with hash `<a>`, check presence,
+then hash, then order. The dependency refusals at step 2 are:
+
+| Condition | Class | Diagnostic |
+|---|---|---|
+| `L` is absent | `Missing` (a library that it was built with is missing) | `U was built with the library L, companion_hash <a>; name it before U` |
+| The supplied `L` has hash `<b>` instead of `<a>` | `Pin` | `U was built with the library L of companion_hash <a>; this build has the one of <b>` |
+| The pinned `L` is named after `U` | `Order` | `name the library L before U` |
+
+When building `U`, give one note per listed library:
+`a program that uses U must name the library L before it`.
 
 Before processing a library at step 3, load every not-yet-loaded file
 module the program reaches through source imports, directly or
@@ -600,11 +664,11 @@ imports, before B”.
 | Step | Check | Refusal class |
 |---|---|---|
 | 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require version 6 and `ken-library-static-v1`. Check the second export table's order and uniqueness across both export tables, the field table's strict symbol order, and the declaration table's keys and content encodings (§2.2). Refuse unknown declaration kinds and trailing octets in entry content. | Invalid companion/profile |
-| 2 | Compare `companion_hash` to the pin | Companion mismatch |
+| 2 | Compare each `companion_hash` to its request pin, then validate presence, pinned hash, and request order for every recorded library dependency | Companion mismatch or dependency `Missing`, `Pin`, or `Order` |
 | 3 | Read every listed export in either table using 46 §1.3 and the digest from the companion, comparing shared declarations as below. Verify its root and audit the reader's assumption report: an assumption of the consumer's own prelude is reported, any other is refused | Saved-export, shared-declaration, root, or trust refusal |
 | 4 | Verify each first-table export's shape from the re-admitted declaration (§4.1), recompute its type strings (§3.1) and compare them, check each second-table declaration as below, and validate the type, field, and declaration tables | Unsupported export shape, shape mismatch, or invalid type, field, or declaration table |
 | 5 | Recompute SHA-256 over the exact archive bytes to be linked and compare to the companion | Archive digest mismatch |
-| 6 | Check target and runtime-support ABI identities and the profile import set, recompute the derived export names, and validate the archive members and their Global and undefined symbol sets | ABI, export binding, or symbol-set refusal |
+| 6 | Check target and runtime-support ABI identities and the profile import set, recompute the derived export names, and validate the archive members and their Global and undefined symbol sets, allowing only the profile imports and admitted native names of listed libraries as undefined names | ABI, export binding, or symbol-set refusal |
 
 A format check at step 1 can encode any well-formed declared shape; it
 must not decide whether a type spelling or arity is admitted. That decision
@@ -620,18 +684,40 @@ At step 3, the expected root of the saved export is the export entry's
 root after re-admission. The consumer uses the checked saved root and its
 closure, not archive bytes or a decoded body view alone.
 
-For sharing at step 3, index the program's already loaded file-module
-identities and the declarations supplied by earlier libraries through
+For reuse at step 3, keep a separate checked name table for each earlier
+library in the request. Include every name in its saved files that is
+neither prelude-owned nor named as another library's declaration, even
+when its identity was taken from a file module. Include declarations,
+constructors and support families under the additional `library:`
+component for that library (46 §1.3). Include their checked literal
+bindings, without adding a component to literal symbols. One checked
+file-module type may therefore have distinct names in different
+libraries' tables. When reading literals, reuse identical literals from
+these earlier imports rather than assign a fresh identity.
+
+For a saved group named as belonging to library `L`, require `U`'s
+companion to list `L` and the checked table for `L` to contain each group
+member. Refuse a missing member or a member named as belonging to another
+library. Use the table to take the existing group and its constructors
+and compare as below; never admit a fresh copy of a library-named group.
+A disagreement names the export, the differing declaration, and its
+provider. For example: “two: the library was built with another plan
+than the library L has”.
+
+For file-module sharing at step 3, index the program's already loaded
+file-module identities and the declarations supplied by earlier libraries through
 `module` entries. Include their saved symbols, constructors, generated
 support families, and referenced literals. For a group not yet known in
-this library's reader, reuse the group if each member has a `module`
-entry and an existing declaration from the indicated module with the
-same saved symbol. Otherwise use the normal group-admission rule. The
-existing rule for a group already known to the reader still applies.
+this library's reader that does not use reserved library names, reuse
+it if each member has a `module` entry and an existing declaration from
+the indicated module with the same saved symbol. Otherwise use the
+normal group-admission rule. The existing rule for a group already known
+to the reader still applies.
 
 For a reused declaration, compare the file's canonical octets with the
-existing declaration encoded using its own names, not names supplied by
-the file. In particular, using the file's constructor names by position
+existing declaration encoded using its checked names from the applicable
+module or library table, not names supplied by the file. In particular,
+using the file's constructor names by position
 could hide an exchange of two equally shaped constructors. Check that
 each reference in the reused declaration resolves to the checked identity
 already bound to its saved symbol; an unnamed reference is a disagreement.
@@ -662,8 +748,9 @@ producer determines interface visibility and excludes classes; the reader
 recovers neither from the saved exports. Checking reachability does not
 require the provider package.
 
-Also at step 4, refuse a field-table entry whose symbol is not reached, or
-whose re-admitted declaration does not have a transparent body that is a
+Also at step 4, refuse a field-table entry whose symbol is outside the
+record population of §2.3, or whose re-admitted declaration does not
+have a transparent body that is a
 chain of dependent pairs (Σ) ending in the prelude's `RecordNil`. Refuse
 if the field count differs from the length of that chain or if a name
 occurs twice in the entry. These checks do not recover the original names,
@@ -718,18 +805,21 @@ obligations or give `K0004`, but cannot remove a checked proof argument
 or fill a value argument with a proof obligation.
 
 Also at step 4, each `module` entry must name a declaration in the
-non-prelude type reach of §2.3. The path's components must be a proper
-prefix of the saved symbol's components after its package component.
-Every non-prelude declaration reached from a declaration with a `module`
-entry must also have a `module` entry. For each reused declaration compare
-ordered record field names and stated effects (own row, carried row, and
-charged positions) against the record and effect metadata already known
-for its identity. The checked declaration octets do not contain that
-metadata. An absent field-table entry does not agree with known record
-field names. When both the existing declaration and the incoming library
-state `requires` counts for that identity, refuse differing counts at
-step 4. For a declaration taken from a source module, use that module's
-premise information.
+`module` population of §2.3. The path's components must be a proper prefix
+of the saved symbol's components after its package component. Every
+non-prelude declaration reached from a declaration with a `module` entry
+must also have a `module` entry or be taken from another listed library.
+For a file-module declaration reused in the type reach, compare ordered
+record field names and stated effects (own row, carried row, and charged
+positions) against the metadata already known for its identity. Do not
+require a new comparison for declarations reached only by item 2 of the
+`module` rule: the dependency's import has already checked them. The
+checked declaration octets do not contain that metadata. An absent
+field-table entry does not agree with known record field names. When
+both the existing declaration and the incoming library state `requires`
+counts for that identity, refuse differing counts at step 4. For a
+declaration taken from a source module, use that module's premise
+information.
 
 A disagreement in the reused checked declaration at step 3, or in its
 field names, effects, or premise counts at step 4, names the export and
@@ -745,8 +835,12 @@ origin of each, for example: “Token of the library T and Token of this
 program are two types”. Use “of the module Data.X” when the declaration
 comes from that file module.
 
-At step 6, derive the first table's native names from the checked type
-strings and the whole field-table digest. If that table is nonempty, a
+At step 6, use only the admitted first-table native names of listed
+libraries as the additional allowed undefined symbols of §5. Reject
+an undefined name from a library not listed by this companion, even if
+that library appears in the final request. Derive the first table's
+native names from the checked type strings and the whole field-table
+digest. If the first table is nonempty, a
 structurally valid field-table change, including an omitted entry, fails
 the name check when the recorded names are unchanged. If the recorded
 names are rederived but the archive is unchanged, it fails the archive's
@@ -770,7 +864,10 @@ itself refuse the build.
 Compile a used non-type second-table export from its re-admitted checked
 body, preserving the declaration identities in its closure. A call from
 that body to a first-table export still uses the linked adapter; the
-program does not lower the first-table export's body.
+program does not lower the first-table export's body. The same rules
+apply to calls from a library's compiled code. Link each supplied archive
+once, with the program and its runtime support; neither the order of the
+archives at the linker nor a source import acts as a dependency pin.
 
 ## 7. Acceptance observations
 
@@ -877,6 +974,27 @@ reached from `Num`, so that only the required binding is at issue.
 | Remove the type-table entry for exported `Shape` | Step 4: missing type binding |
 | Bind the exported name `Num` to `Shape`'s symbol in the type table | Step 4: wrong saved symbol for the type binding |
 
+For library dependencies, hold the companion, saved exports, and archive
+of `U` fixed unless the row changes a dependency entry. Pin each supplied
+companion to its own hash. In the changed-entry rows, recompute and pin
+`U`'s companion hash but do not touch its saved exports or archive. These
+requests refuse before link and leave no output directory.
+
+| Difference from the corresponding valid fixture | Required refusal |
+|---|---|
+| Supply a rebuild of `L` with a different body and its own pin | Step 2: `Pin`, naming `U`, `L`, and both hashes |
+| `U1` pins the supplied `L`, but `U2` pins another build of `L` | Step 2: `Pin`, naming `U2`, `L`, and both hashes |
+| Omit `L` from the request | Step 2: `Missing` |
+| Name the correct `L` after `U` | Step 2: `Order` |
+| In `U` built with a different `plan`, replace its dependency pin by the hash of the supplied `L` | Step 3: comparison refuses, naming the differing `plan` and `L` |
+| Omit `U`'s `library` entry for `L` but keep `L` before `U` in the request | Step 3: the library named by the saved group is not listed |
+| Give the `library` entry 31 content octets | Step 1: invalid companion/profile |
+
+The archive symbol check also distinguishes the same undefined native
+name under two allowlists: when its providing library is listed it is
+allowed; when that library is not listed it is refused. Isolate this at
+the symbol check, not with a request that fails an earlier pin check.
+
 A resolvable native symbol is not an acceptance criterion. A conforming
 consumer reports admission refusals before invoking the linker.
 
@@ -889,8 +1007,8 @@ validation campaign.
 
 | Lane | Report contents |
 |---|---|
-| Checked package facts | Consumer-re-admitted saved closure and its audited assumption report |
-| Tested native behavior | The exact §7.1 and §7.4 observations for exports linked from the library and their controls; not locally compiled bodies |
+| Checked package facts | Consumer-re-admitted saved closure and its audited assumption report, with the validated library dependency pins |
+| Tested native behavior | The exact §§7.1, 7.4, and 7.5 observations for exports linked from libraries and their controls; not locally compiled bodies |
 | Unavailable | Lowering pass certificates, Ken-checked validators, runtime-IR to Cranelift translation validation of the library object, native reproducibility checks, and whole-compiler proof |
 
 The trust report gives one line per export: “linked from the library” for
@@ -900,6 +1018,14 @@ Only the first belongs to the tested native behavior lane. The archive
 digest checks the supplied bytes; the consumer does not rebuild and
 compare the archive. No native byte, digest, test observation, or
 monitor result enters `Σ` or upgrades a claim to `proved`.
+
+Under **Checked package facts**, list the exports and their audited
+assumptions for every library in the request, even if no source imports
+it. For each dependency of `U`, add the line
+`U: built with the library L, companion_hash <a>` with the validated
+hash of `L`. Check both in a build whose source imports only `U`: the
+report includes `L`'s exports, an `assumes` line for a reached prelude
+assumption of one of them, and the dependency line.
 
 **Premise insertion.** Compare a build from source with a build against
 the library alone. Require the same names and source locations for open
@@ -943,7 +1069,7 @@ accepted calls with the corresponding single-graph build from source.
 | The two catalogs exchange two equally shaped constructors of the reached family | Step 3 refuses even though the exchanged constructors have the same fields. |
 | The two catalogs exchange two field names of the same reached record without changing its checked declaration octets | Step 4 refuses the field-name disagreement. |
 | The two catalogs differ in a row carried by a reached function field | Step 4 refuses the effect-metadata disagreement. |
-| The two catalogs differ in a function body used only by the export's body, not reached from its type | The build succeeds and each side runs its own version, with distinguishable answers. |
+| The two catalogs differ in a function body used only by the export's body and outside both reach routes for `module` entries | The build succeeds and each side runs its own version, with distinguishable answers. |
 | Libraries `A` and `B` were built against different declarations of a shared catalog type; the program does not import that module and names `A` first | The second library is refused for the disagreement and the refusal names `A` as the origin of the existing declaration. |
 | `Token` of `T`'s own source and `Token` of the program are used where one type is required | The build reports two types and names their respective origins (§6). |
 | A type in an inline module of `T` has the path and content of a type in a file module the program loads | The types remain different; matching symbols without the `module` kind do not authorize reuse. |
@@ -970,3 +1096,30 @@ require these distinct pre-link results:
 | Supply the coherent new library under the old pin | Step 2: companion mismatch. |
 | Exchange only the saved export, retaining the matching companion and pin | Step 3: saved-export digest mismatch. |
 | Rebuild all files consistently with the new order and use the new pin | Accepted; changing constructor order is not itself prohibited. |
+
+### 7.5 A library built with another library
+
+In each case compare against the single-graph build from source. Supply
+all required libraries in request order even when the source imports
+fewer. These are required observations, not measurements.
+
+| Case | Required observation |
+|---|---|
+| `U.two` calls `L.plan` twice; the program imports just `U`, then both `L` and `U` | The separate build answers as from source with either import list. |
+| `L.Token` has two constructors. Make it in `L`, pass through `U`, and read in `L`; match in `U` on a token made in `L`; then match in the program on a token made in `U` | Both constructor arms agree with source at each crossing. |
+| `U1` and `U2` both use `L`, and a token returned by one goes to the other | The consumer uses the same checked type and both arms agree with source. |
+| `L` uses `K`, `U` uses `L`, and the program imports only `U` | The request supplies `K`, `L`, `U` in that order; the result agrees with source. |
+| `U` uses `L.make` and `L.good` on `Some.Kind` without mentioning `Kind` in an export type | Compare `U` importing and matching `Kind`, with and without a program import of `Some.Kind`; also compare `U` without its own import, composing `good (make n)`. Each agrees with source. |
+| `U` reads a named field of `L`'s record; the program reads it too | Both projections agree with source using the same field name on the reused record. |
+| `U` calls an export of `L` that writes to the console | The observed output agrees with source. The effectful body without a native name compiles where it is used. |
+| `U` uses `map plan` with `L.plan` not yet fully applied | The applications through `map` agree with source; no closure crosses a library boundary. |
+| A theorem of `U` uses one of `L` | The separate build checks it against the same declaration with the same audited assumptions as the source build. |
+
+**One definition.** For the `two` example, require the archive of `U` to
+have an undefined reference to `plan`'s native name and to define only
+`two`'s native export name. The archive of `L` provides `plan`. To check
+use of the returned value rather than just the symbol, keep the same
+program object and `U` archive and substitute a conforming test adapter
+for `plan` at the link harness as in §7.1. When it adds one more on each
+call, `two` returns two more on a fitting input. This is not a valid
+replacement under the ordinary companion or a proof about codegen.
