@@ -1499,6 +1499,10 @@ impl<'src> Planner<'src> {
         // Place each causal K call once, before phase A can read it. The
         // pre-schema and post-ownership transport stages consume this record.
         self.plan.k_call_placements = build_k_call_placement_plan(&self.plan)?;
+        // Read from those placements alone. The join plan asks it for the words of the
+        // branches that choose a scrutinee.
+        self.plan.pre_schema_transport_sources =
+            derive_checked_ih_transport_source_population(&self.plan)?;
         self.plan.join_results =
             build_join_result_plan(&self.plan, functionized_units, word_joins)?;
         // The host effect seat plane reads only `source_occurrences` (fixed at
@@ -1509,8 +1513,6 @@ impl<'src> Planner<'src> {
         // empty seat plane and the whole-plan closure re-derived 48 more records.
         self.plan.host_effect_seats = build_host_effect_seat_plan(&self.plan)?;
         validate_host_effect_seat_plan(&self.plan, &self.plan.host_effect_seats)?;
-        self.plan.pre_schema_transport_sources =
-            derive_checked_ih_transport_source_population(&self.plan)?;
         self.plan.producer_alternative_sets = self.plan.build_producer_alternative_sets()?;
         #[cfg(feature = "px8-ds-test-support")]
         self.plan.record_producer_alternative_reader_negatives();

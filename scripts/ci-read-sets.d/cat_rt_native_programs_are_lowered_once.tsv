@@ -1,0 +1,5 @@
+crates/ken-cli/tests/cat_rt_native_programs_are_lowered_once.rs	catalog/packages/	ken-cli::cat_rt_native_programs_are_lowered_once
+crates/ken-cli/tests/cat_rt_native_programs_are_lowered_once.rs	examples/cut/cut.ken.md	ken-cli::cat_rt_native_programs_are_lowered_once
+crates/ken-cli/tests/cat_rt_native_programs_are_lowered_once.rs	examples/echo/echo.ken.md	ken-cli::cat_rt_native_programs_are_lowered_once
+crates/ken-cli/tests/cat_rt_native_programs_are_lowered_once.rs	examples/head/head.ken.md	ken-cli::cat_rt_native_programs_are_lowered_once
+crates/ken-cli/tests/cat_rt_native_programs_are_lowered_once.rs	examples/tr/tr.ken.md	ken-cli::cat_rt_native_programs_are_lowered_once

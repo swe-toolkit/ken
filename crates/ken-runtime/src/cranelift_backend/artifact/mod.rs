@@ -58,15 +58,33 @@ pub fn with_scalar_join_feedback_attempts<T>(
     (result, observed)
 }
 
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+thread_local! {
+    static WITHOUT_FORESIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `operation` with builds whose planner foresees no refusal, for a comparison.
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub fn without_join_foresight<T>(operation: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WITHOUT_FORESIGHT.with(|cell| cell.set(self.0));
+        }
+    }
+    let _restore = Restore(WITHOUT_FORESIGHT.with(|cell| cell.replace(true)));
+    operation()
+}
+
 /// Lowering decides scalar admission, the planner decides representation, and
 /// a retry transfers only the refused joins' identities to a fresh module.
 ///
-/// The planner takes a word at once for a join that returns a host's answer, which
-/// saves an attempt. That choice may not cost a program its build: an attempt can end
-/// at an error before it refuses a join, and then there is nothing to retry with. If
-/// the attempts end in a refusal and the choice was made, they begin again without it.
-/// So a program builds, or is refused with the text, that it has without the choice. An
-/// error of the compiler itself ends the build: a second start would hide it.
+/// The planner foresees most refusals and takes a word at once, which saves an attempt.
+/// That may not cost a program its build: an attempt can end at an error before it
+/// refuses a join, and then there is nothing to retry with. If the attempts end in a
+/// refusal of the program and foresight changed the plan, they begin again without it. So
+/// a program builds, or is refused with the text, that it has without foresight. An error
+/// of the compiler itself ends the build: a second start would hide it.
 fn compile_with_scalar_join_feedback<T>(
     mut attempt: impl FnMut(
         &WordJoins,
@@ -74,6 +92,10 @@ fn compile_with_scalar_join_feedback<T>(
     ) -> Result<T, CraneliftBackendError>,
 ) -> Result<T, CraneliftBackendError> {
     let mut words = WordJoins::first();
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
+    if WITHOUT_FORESIGHT.with(std::cell::Cell::get) {
+        words = WordJoins::only_refused();
+    }
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     let mut attempts = 0;
     #[cfg(any(test, feature = "px8-ds-test-support"))]
@@ -95,7 +117,7 @@ fn compile_with_scalar_join_feedback<T>(
         }
         let outcome = refusals.outcome(outcome);
         let refused = outcome.as_ref().is_err_and(CraneliftBackendError::refuses_the_program);
-        if refused && words.host_answer_chosen.get() {
+        if refused && words.changed.get() {
             words = WordJoins::only_refused();
             continue;
         }
