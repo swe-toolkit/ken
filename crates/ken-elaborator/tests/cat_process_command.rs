@@ -24,6 +24,7 @@ fn load(env: &mut ElabEnv, module: &str) {
 fn the_shared_package_adds_no_trust() {
     let mut env = ElabEnv::new().expect("prelude");
     for provider in [
+        "Capability.Filesystem.Path.Posix",
         "Capability.Process.Child",
         "Capability.Process.Environment",
         "Capability.Process.Exit",
@@ -33,6 +34,7 @@ fn the_shared_package_adds_no_trust() {
         "Core.Logic.Transport",
         "Data.Collections.Derived",
         "Data.Numeric.FixedWidth",
+        "Data.Text.Lines",
     ] {
         load(&mut env, provider);
     }
@@ -55,8 +57,11 @@ fn a_client_gets_the_laws() {
     let mut env = ElabEnv::new().expect("prelude");
     load(&mut env, MODULE);
     env.elaborate_file(
-        "import Capability.Process.Command\n\
-           (command_exit_code, command_paths, has_slash, is_zero)\n\
+        "import Capability.Filesystem.Path.Posix (path_slash_byte)\n\
+         import Capability.Process.Command\n\
+           (command_exit_code, command_paths, is_zero)\n\
+         import Core.Classes.LawfulClasses (DecEq_instance_UInt8)\n\
+         import Data.Collections.Derived (contains)\n\
          theorem only_zero (c : UInt8)\n\
              : Equal ExitCode (command_exit_code (ChildExit.Exited c)) ExitCode.Success\n\
                → Equal Bool (is_zero c) True =\n\
@@ -66,7 +71,8 @@ fn a_client_gets_the_laws() {
                → Bottom =\n\
            command_exit_code::signal_is_failure s\n\
          theorem one_path (n : Bytes) (e : List (Prod Bytes Bytes))\n\
-             (slash : Equal Bool (has_slash (bytes_to_list n)) True)\n\
+             (slash : Equal Bool\n\
+               (contains UInt8 DecEq_instance_UInt8 path_slash_byte (bytes_to_list n)) True)\n\
              : Equal (List Bytes) (command_paths n e) (Cons Bytes n (Nil Bytes)) =\n\
            command_paths::path_is_itself n e slash",
     )
