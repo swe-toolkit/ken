@@ -239,7 +239,8 @@ program ends each of these waits; a claimed signal does not, as for
 sleep (§1.15).
 
 An open never makes the opened terminal the program's controlling
-terminal. The Linux host sets `O_NOCTTY` on every leaf open.
+terminal. The Linux host sets `O_NOCTTY` on every leaf open except one
+with `O_PATH` or `O_DIRECTORY`, which cannot open a terminal device.
 
 A handle opened to read or to write can also be described with
 `resourceMetadata` if the capability holds the metadata right; otherwise the
