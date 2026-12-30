@@ -21,8 +21,8 @@ import tempfile
 
 from ci_workspace_timings import validate_artifact
 
-RUN = "52742958916"
-SNAPSHOT_SHA256 = "465a20e945b0b5d542ef39b54d0efcd9408b3887d1bec9bed870d89ae3eb8b53"
+RUN = "52784556534"
+SNAPSHOT_SHA256 = "a4a5093649446a540fb89c0a2532e95223e85533739384213c54551e6c89b915"
 EVIDENCE = "docs/program/evidence/ci-workspace-run-{}/duration-basis.jsonl"
 PATH = Path(EVIDENCE.format(RUN))
 RULE = "passed terminal records only; exclude all fallback estimates"
