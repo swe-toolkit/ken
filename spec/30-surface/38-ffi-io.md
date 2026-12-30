@@ -1810,16 +1810,18 @@ Where such an operand has either suffix, the result of resolution must be
 a directory.
 
 - Under `NoFollow` the operation returns `CapabilityDenied`.
-- Under `FollowWithinScope` the symlink's text is resolved from the
-  directory that holds the symlink. An absolute text, or a `..` that would
-  leave the FS root, is `CapabilityDenied`, and nothing outside the root is
-  opened. More than 40 symlinks in one path is the host's own `ELOOP`. A
-  symlink in a sticky, world-writable directory is followed only if the
-  effective user or that directory's owner owns it; otherwise the answer is
+- Under `FollowWithinScope`, a relative link text is resolved from the
+  directory that holds the link. Under a root other than a declared `/`
+  (§1.12.1), an absolute text or a `..` that would leave the FS root is
+  `CapabilityDenied`, and nothing outside the root is opened. More than
+  40 symlinks in one path is the host's own `ELOOP`. A symlink in a
+  sticky, world-writable directory is followed only if the effective user
+  or that directory's owner owns it; otherwise the answer is
   `PermissionDenied`.
-- Under either policy, if the host cannot tell whether an entry on the way is
-  a symlink, or cannot read a symlink's text or owner, the operation answers
-  with that error.
+- Under either policy, if the host cannot tell whether an entry on the way
+  is a symlink, or cannot read its text or owner when needed, the operation
+  answers with that error. Section 1.12.1 specifies when the host follows
+  a link without interpreting its text.
 
 If an operand or the text of a followed link ends in `/.`, any operation
 that opens, describes, or changes the mode, the times, or the ownership of
@@ -1828,20 +1830,24 @@ without it the answer is `PermissionDenied`.
 
 A `..` in the text of a followed link requires permission to search the
 directory it leaves; without that permission the answer is `PermissionDenied`,
-as for a last `/.`, before checking whether the step would leave the FS root.
+as for a last `/.`. Under a root other than a declared `/`, this check
+comes before checking whether the step would leave the FS root. For `..`
+in an operand, see §1.12.1.
 
-The operand `.` and a followed link that resolves to the FS root name the
-same directory. An empty operand counts as `.`. Once the usual authority
-and access checks pass, opening the root for read or listing succeeds,
-metadata describes it, and `change_mode`, `set_times`, and `change_owner`
-act on it. Reading file bytes from it returns `IsDirectory`, and writes to
-it return `InvalidInput`. A write through a followed link that resolves to
-an already held directory below the root returns `IsDirectory`.
+Under a root other than a declared `/`, the operand `.` and a followed
+link that resolves to the FS root name the same directory. An empty
+operand counts as `.`. Once the usual authority and access checks pass,
+opening the root for read or listing succeeds, metadata describes it,
+and `change_mode`, `set_times`, and `change_owner` act on it. Reading file
+bytes from it returns `IsDirectory`, and writes to it return
+`InvalidInput`. A write through a followed link that resolves to an
+already held directory below the root returns `IsDirectory`.
 
-The root is held from the program's start. An operand that names no entry
-(empty, `.`, `./`, `./.`) looks nothing up. Describing the root, or changing
-its mode, its times, or its ownership, through such an operand therefore
-requires no permission to search it, even where the operand ends in `/.`.
+The root is held from the program's start. Under a root other than a
+declared `/`, an operand that names no entry (empty, `.`, `./`, `./.`)
+looks nothing up. Describing the root, or changing its mode, its times,
+or its ownership, through such an operand therefore requires no
+permission to search it, even where the operand ends in `/.`.
 If a program takes that permission from its own root, an operation that
 looks up a name in the root, also that of a link back to it, answers
 `PermissionDenied`.
@@ -2019,6 +2025,60 @@ identity; Conjunction's exported `And` is its own checked definition
 not via a package home. Per-name Strict-entry pins and held non-exact
 shapes are recorded in §30 §4; no host operation constructor or State
 signature is homed by analogy.
+
+#### 1.12.1 The whole file system
+
+The whole-file-system rule applies only when the declared FS root is
+absolute and names no folder: `/`, also written `//` or `/.`. The host
+chooses this rule once from the root written in the program header,
+not from the identity of any opened directory. The rule changes name
+resolution, not the authority, rights, or symlink policy in the grant.
+
+Under this rule:
+
+- An absolute operand starts at `/`. Every other operand starts at the
+  **start folder**, the working directory held open from the program's
+  start. `.` and the empty operand name this folder. A rename or move
+  does not replace it with a directory at its old name. A directory
+  open with no named path component (§1.14.1) uses the folder selected
+  by these rules.
+- A `..` is allowed in an operand and in a followed link's text. The
+  host looks it up in the directory where the walk stands, so it
+  requires search permission there and follows that directory's current
+  parent. The parent of `/` is `/`. If a host `chroot` leaves the start
+  folder outside `/`, `..` has the host's ordinary behavior there.
+- An absolute link text starts at `/`. The grant's link policy, the
+  limit of 40 links, and the owner check in sticky, world-writable
+  directories (§1.12) remain in force. When the walk is to follow a link
+  on the proc file system, the host follows it directly rather than
+  interpreting its text as a pathname. For example, a proc link to a
+  pipe can have text that does not name any file. Operations on a final
+  entry itself do not start following it.
+- An operand ending in `/`, `.` or `..` with no final entry name cannot
+  be made, removed, renamed or linked: the result is `InvalidInput`.
+  Writing to a directory named this way gives `IsDirectory`. The empty
+  operand behaves as `.`. The operation's existing suffix rules still
+  apply to a named entry.
+- If the start folder cannot be held, the program still starts. An
+  operand that needs that folder returns the error from trying to hold
+  it; an absolute operand does not need it.
+
+For every other root, including an omitted root, the existing rules
+remain. An omitted root holds the start folder as the root. Admitted
+operands start at the grant's root. An absolute operand, a `..` in an operand, an
+absolute link text, or a `..` in a link text that would leave the root
+is `CapabilityDenied`; nothing outside the root is opened.
+
+The child of a directory bracket (§1.14.3) always uses the latter rules,
+even if its opened directory is `/`. Opening the bracket itself
+resolves its operand by the outer capability's rule. Unix socket path
+resolution, resolution of the `Resolve` table and of the declared root,
+and the system's lookup when starting a program are unchanged.
+
+A path still takes one walk: the walk holds the folder where it stands,
+and the operation uses the result of that walk without resolving the
+name a second time. A declaration of `/` expresses whole-file-system
+scope, not confinement to a smaller tree.
 
 ### 1.13 Typed stream sockets (PX11 first slice)
 
