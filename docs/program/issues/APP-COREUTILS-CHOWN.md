@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CHOWN
 title: "Add chown and chgrp: give files another owner or group, one by one or a whole tree"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2

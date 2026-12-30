@@ -7,7 +7,7 @@ size: M
 tier: T2
 gate: architect
 depends_on: [SPEC-PROCESS-SIGNAL-OPERAND]
-blocks: []
+blocks: [APP-COREUTILS-NICE]
 github: null
 origin: "Operator 2026-12-18: cycle 3 process slot. Architect ruling evt_4twgcccj7wrx5 (consult evt_42qteab6vs2y5): the deadline wait is on main through Capability.System.Readiness; signals outside ChildSignal and process-group targeting are v1 deviations. Steward measured GNU timeout 9.7 here 2026-12-20. Steward-framed 2026-12-20."
 ---

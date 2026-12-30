@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-RESULT-FOR-A-CHILD-BESIDE-A-PROOF
 title: "ken run fails on a fold over a tree whose child stands beside a proof"
-status: ready
+status: active
 owner: foundation
 size: S
 tier: T1
