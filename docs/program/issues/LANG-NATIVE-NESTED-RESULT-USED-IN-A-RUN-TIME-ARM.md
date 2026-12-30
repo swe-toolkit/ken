@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-NESTED-RESULT-USED-IN-A-RUN-TIME-ARM
 title: "A native build refuses with E0074 a fold over a tree whose children stand inside a pair"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

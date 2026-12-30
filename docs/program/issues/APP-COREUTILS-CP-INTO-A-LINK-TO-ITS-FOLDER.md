@@ -1,13 +1,13 @@
 ---
 id: APP-COREUTILS-CP-INTO-A-LINK-TO-ITS-FOLDER
 title: "cp -b into a link that leads to its own folder fails halfway, and leaves the copy under a name nobody knows"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-CP-AND-INSTALL-SET-OWNERS]
-blocks: []
+blocks: [APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES]
 github: null
 origin: "ergo-implementer 2026-12-30, evt_10sv9s85sh0pq, beside the same fault of install (Adversary evt_3h16yzxtatt1d). AC-6: Adversary, evt_79d0wxvsqmzrr. Steward measured GNU 9.7 and Ken's cp and mv here and framed it the same day. L3b."
 ---

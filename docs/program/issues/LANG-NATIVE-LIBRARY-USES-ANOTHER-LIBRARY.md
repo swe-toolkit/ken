@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-USES-ANOTHER-LIBRARY
 title: "A compiled library cannot be built on another compiled library"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1

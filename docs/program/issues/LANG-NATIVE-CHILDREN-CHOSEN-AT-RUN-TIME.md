@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-NESTED-RESULT-USED-IN-A-RUN-TIME-ARM]
-blocks: []
+blocks: [LANG-NATIVE-KNOWN-NODE-WITH-CHOSEN-CHILDREN]
 github: null
 origin: "Found by foundation-implementer beside NESTED-RESULT (evt_1ydff6bg07vcf). Reduced by the Steward, who found that it is wider, and framed the same day, 2026-12-30. L3."
 ---
