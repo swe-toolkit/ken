@@ -39,18 +39,22 @@ import Capability.Filesystem.TreeWalk
     Meeting,
     Met,
     MetLeadingNowhere,
+    MkPlace,
     NoLinks,
     NotEntered,
     NotRead,
     NotSeen,
     OperandLinks,
+    Place,
     TakeAsEntry,
     Walked,
     Unfinished,
+    begins_with_slash,
     entry_metadata,
     file_error_cause,
     is_link,
     is_same_file,
+    names_what_is_there,
     target_metadata,
     walk_tree)
 
@@ -669,12 +673,6 @@ fn one_last_slash (name : Bytes) : Bytes =
       True ↦ bytes_concat (list_to_bytes (reverse UInt8 (without_slashes backwards))) b"/"
     }
 
-fn begins_with_slash (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons octet _ ↦ eq_int (uint8_to_int octet) 47
-  }
-
 fn without_slashes (octets : List UInt8) : List UInt8 =
   match octets {
     Nil ↦ octets;
@@ -688,15 +686,30 @@ fn without_slashes (octets : List UInt8) : List UInt8 =
 
 ### An entry
 
-What the walk meets is mostly an entry to change. If links are followed for the
-change and the walk has met the link itself, the tool looks at the target first.
+What the walk meets is mostly an entry to change, at the place that comes with
+it. Without `-L` that place is in the open folder of the operand. So nobody can
+lead the change to a file outside the tree by putting a link in the place of a
+folder.
+
+Two links are changed by their names from the working folder, as in GNU:
+
+- **A link in the tree, with `-RH` and without `-h`.** Its target gets the owner,
+  and the tool looks at the target first. Whoever owns the tree can let that
+  link lead anywhere.
+- **A link as the operand, with `-RH -h`.** The link itself gets the owner, and
+  not the folder that the walk went into.
 
 The owner before the change is the one that the walk saw. For a folder that was
 before its contents.
 
 ```ken
 proc on_meeting
-      (a : Auth) (cap : Cap a) (job : Job) (meeting : Meeting) (report : Report)
+      (a : Auth)
+      (cap : Cap a)
+      (job : Job)
+      (place : Place a)
+      (meeting : Meeting)
+      (report : Report)
     : HostIO a Report
     visits [FS, System, Console] =
   match job {
@@ -704,12 +717,18 @@ proc on_meeting
       match meeting {
         Met name metadata ↦
           match bool_and followed (is_link metadata) {
-            False ↦ change_seen a cap job name metadata report;
+            False ↦
+              host_bind
+                a
+                (Place a)
+                Report
+                (place_to_change a cap job place name)
+                (λto_change. change_seen a to_change job name metadata report);
             True ↦ change_target a cap job name metadata report
           };
         MetLeadingNowhere name link ↦
           match followed {
-            False ↦ change_seen a cap job name link report;
+            False ↦ change_seen a place job name link report;
             True ↦ not_dereferenced a job name IOError.NotFound (None FileMetadata) report
           };
         NotSeen name kind cause ↦
@@ -744,6 +763,51 @@ proc on_meeting
               (Nil Bytes)))))))
             report
       }
+  }
+
+-- `.` is the operand after its contents. If the walk went in through a link that is itself to
+-- be changed, the link has to be named.
+proc place_to_change
+      (a : Auth) (cap : Cap a) (job : Job) (place : Place a) (name : Bytes)
+    : HostIO a (Place a)
+    visits [FS] =
+  match place {
+    MkPlace _ asked ↦
+      match job {
+        MkJob _ switches followed _ _ ↦
+          match bool_or followed (is_not_operand asked) {
+            True ↦ host_pure a (Place a) place;
+            False ↦
+              match walk_follows switches {
+                NoLinks ↦ host_pure a (Place a) place;
+                AllLinks ↦ host_pure a (Place a) place;
+                OperandLinks ↦
+                  host_bind
+                    a
+                    (Result IOError FileMetadata)
+                    (Place a)
+                    (entry_metadata a cap name)
+                    (λfound.
+                      host_pure
+                        a
+                        (Place a)
+                        (match found {
+                          Err _ ↦ place;
+                          Ok there ↦
+                            match is_link there {
+                              True ↦ MkPlace a cap name;
+                              False ↦ place
+                            }
+                        }))
+              }
+          }
+      }
+  }
+
+fn is_not_operand (asked : Bytes) : Bool =
+  match asked {
+    b"." ↦ False;
+    _ ↦ True
   }
 
 -- GNU does not look at an entry of a folder if nothing depends on what it is. Then it is the
@@ -811,7 +875,7 @@ proc change_target
     (target_metadata a cap name)
     (λfound.
       match found {
-        Ok target ↦ change_seen a cap job name target report;
+        Ok target ↦ change_seen a (MkPlace a cap name) job name target report;
         Err cause ↦ not_dereferenced a job name cause (Some FileMetadata link) report
       })
 
@@ -854,7 +918,7 @@ fn known (numbers : Result IOError Numbers) : Option Numbers =
 
 proc change_seen
       (a : Auth)
-      (cap : Cap a)
+      (place : Place a)
       (job : Job)
       (name : Bytes)
       (metadata : FileMetadata)
@@ -879,7 +943,9 @@ proc change_seen
                 a
                 Outcome
                 Report
-                (change_if_from a cap from user group followed name owner)
+                (match place {
+                  MkPlace cap asked ↦ change_if_from a cap from user group followed asked owner
+                })
                 (λoutcome. tell a job name numbers outcome report)
           }
       }
@@ -1005,7 +1071,7 @@ proc change
         (host_fs
           a
           (Result FileError Unit)
-          (match bool_or followed (names_target name) {
+          (match bool_or followed (names_what_is_there name) {
             True ↦ change_owner a cap name user group;
             False ↦ change_entry_owner a cap name user group
           }))
@@ -1017,19 +1083,6 @@ proc change
               Ok _ ↦ Changed;
               Err problem ↦ NotChanged (file_error_cause problem)
             }))
-  }
-
--- `d/` and `d/.` name a folder, also if `d` is a link to it. The host does not take these
--- names for the entry itself. No name that a folder gives ends like that.
-fn names_target (name : Bytes) : Bool =
-  match reverse UInt8 (bytes_to_list name) {
-    Nil ↦ False;
-    Cons last rest ↦
-      match uint8_to_int last {
-        47 ↦ True;
-        46 ↦ begins_with_slash rest;
-        _ ↦ False
-      }
   }
 ```
 
@@ -1344,9 +1397,10 @@ between the two. Then the line of `-v` has the owner before that, and `--from`
 has compared it. A change that is conditional in the system itself is not to be
 had.
 
-**A link that takes the place of an entry** of a tree is changed itself, unless
-links are followed, since the change does not follow the last name of a path
-then. A folder above the entry can still be replaced.
+**A link that takes the place of an entry** of a tree is changed itself, or the
+change is refused. It leads nowhere else, since the capability of the open
+folder follows no link. With `-L` a folder above the entry can still be
+replaced by a link, and the change then goes through it.
 [`Capability.Filesystem.TreeWalk`](TreeWalk.ken.md) says more about that.
 
 ## References
