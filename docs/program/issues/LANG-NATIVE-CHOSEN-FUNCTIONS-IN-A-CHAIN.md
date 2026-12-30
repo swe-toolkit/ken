@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CHOSEN-FUNCTIONS-IN-A-CHAIN
 title: "A native program doubles in size with every function that is chosen by an option and calls the one before: 8 such names give 1 MB, 12 do not build"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1

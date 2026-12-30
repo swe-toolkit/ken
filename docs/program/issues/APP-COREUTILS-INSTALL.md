@@ -1,13 +1,13 @@
 ---
 id: APP-COREUTILS-INSTALL
 title: "Add install: copy files into place with a given mode, and make directories"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-LS-COLUMNS]
-blocks: []
+blocks: [APP-COREUTILS-CP-AND-INSTALL-SET-OWNERS]
 github: null
 origin: "Operator 2026-12-18: coreutils cycle, filesystem slot. Steward measured GNU install 9.7 here, LC_ALL=C, 2026-12-29. Steward-framed 2026-12-29. L3b."
 ---

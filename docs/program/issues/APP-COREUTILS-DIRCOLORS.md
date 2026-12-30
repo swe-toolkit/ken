@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-DIRCOLORS
 title: "Add dircolors: write the colours of ls from a database, and give the catalog the patterns of the shell"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T2
@@ -46,8 +46,9 @@ shapes the tool:
   `tcsh` give `setenv LS_COLORS '...'`, all others `LS_COLORS='...';` and
   `export LS_COLORS`. Unset or empty is an error. The last option wins.
 - **A line** is a keyword and the rest, without the space at both ends. A `#` begins
-  a comment only at the start of the line or after a space. A keyword counts in any
-  letters.
+  a comment at the start of the line and anywhere in the text after the keyword, with
+  or without a space before it. Inside the keyword it belongs to the keyword: the
+  line `.h#x 3` is for the ending `.h#x`. A keyword counts in any letters.
 - **`TERM` and `COLORTERM`** open a group with a pattern. Lines before the first
   group always count. Lines after it count if a pattern of the group fits; several
   such lines after each other are one group.
