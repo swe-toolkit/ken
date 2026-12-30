@@ -11,38 +11,50 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// `spaced` over a list of `columns` columns. A column is a match, and the
-/// columns after it are written out in both of its arms, so the joins double
-/// per column. The copies stand in the source because the compiler makes none:
-/// it binds an argument that computes once, however often it is used. A column
-/// shows its own letter when the first argument is at least its place long.
+/// A choice between two texts in `columns` steps. A step is a match, and the steps
+/// after it are written out in both of its arms, so the joins double per step. The
+/// copies stand in the source because the compiler makes none: it binds an argument
+/// that computes once, however often it is used. A step takes the other text when the
+/// first argument is at least its place long.
+///
+/// The texts are fields of a value that a run-time choice makes. The planner knows how a
+/// field is stored, and not that it holds octets, so it does not foresee that lowering
+/// refuses the scalar lanes of these joins.
 fn columns_program(columns: usize) -> String {
-    let mut nested = "(Nil Bytes)".to_owned();
-    for place in (1..=columns).rev() {
-        let letter = char::from(b'a' + u8::try_from(place - 1).unwrap());
-        nested = format!(
-            "(match leq_int {place} (bytes_length first) {{ \
-               False ↦ {nested}; True ↦ Cons Bytes b\"{letter}\" {nested} }})"
-        );
+    fn choice(place: usize, columns: usize, [taken, other]: [&str; 2]) -> String {
+        if place > columns {
+            return taken.to_owned();
+        }
+        let stays = choice(place + 1, columns, [taken, other]);
+        let changes = choice(place + 1, columns, [other, taken]);
+        format!(
+            "(match leq_int {place} (bytes_length argument) {{ False ↦ {stays}; True ↦ {changes} }})"
+        )
     }
+    let choice = choice(1, columns, ["even", "odd"]);
     format!(
         r#"program capabilities FS AFull, RootExecution Allow
 
 import Capability.Console.Text (write)
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-fn spaced (parts : List Bytes) : Bytes =
-  match parts {{ Nil ↦ b""; Cons part rest ↦ bytes_concat part (spaced rest) }}
+data Texts = Lower Bytes Bytes | Upper Bytes Bytes
 
 proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
   : HostIO AFull ExitCode visits [FS, Console] =
   match input {{
     MkProcessInput arguments _ _ ↦ match arguments {{
       Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
-      Cons first _ ↦
+      Cons argument others ↦
         host_bind AFull (Result IOError Unit) ExitCode
           (host_console AFull (Result IOError Unit)
-            (write ConsoleStream.Stdout (spaced {nested})))
+            (write ConsoleStream.Stdout
+              (match (match others {{
+                Nil ↦ Lower b"even" b"odd"; Cons _ _ ↦ Upper b"EVEN" b"ODD"
+              }}) {{
+                Lower even odd ↦ {choice};
+                Upper even odd ↦ even
+              }})))
           (λ_. host_pure AFull ExitCode ExitCode.Success)
     }}
   }}
@@ -100,10 +112,14 @@ fn assert_two_attempts(columns: usize) {
     for length in 0..=6 {
         let argument = "z".repeat(length);
         let interpreted = run(
-            Command::new(env!("CARGO_BIN_EXE_ken")).arg("run").arg(&source).arg("--").arg(&argument),
+            Command::new(env!("CARGO_BIN_EXE_ken"))
+                .arg("run")
+                .arg(&source)
+                .arg("--")
+                .arg(&argument),
         );
         let native = run(Command::new(&starter).arg(&argument));
-        let expected: String = ('a'..).take(length.min(columns)).collect();
+        let expected = if length.min(columns) % 2 == 0 { "even" } else { "odd" };
         assert_eq!(interpreted.stdout, expected.as_bytes(), "length {length}: interpreter");
         assert_eq!(native.stdout, interpreted.stdout, "length {length}: native output");
         assert_eq!(interpreted.status.code(), Some(0), "length {length}: interpreter");

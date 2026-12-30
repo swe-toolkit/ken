@@ -2855,9 +2855,13 @@ impl<'a> Lowering<'a> {
             return Ok((Cow::Borrowed(suffix), None));
         };
         let on_words = || {
-            self.consumed_composed_join_plan_token(origin, &[])
-                .is_ok_and(|local| local.representation == JoinResultRepresentation::CarrierWord)
+            self.consumed_join_plan_token(origin).is_ok_and(|local| {
+                self.static_transition_plan
+                    .feeding_branch_has_word(origin, local.representation)
+                    .unwrap_or(false)
+            })
         };
+        let is_forced = self.forced_carrier_joins.contains(&origin);
         let joins_before = match head {
             // An arm of an arm: it stops in front of the same bind.
             EliminatorFrame::AfterJoin(_) => return Ok((Cow::Borrowed(suffix), None)),
@@ -2875,14 +2879,14 @@ impl<'a> Lowering<'a> {
                     };
                     return Ok((Cow::Owned(arms), Some(after_join)));
                 }
-                settles_here
+                joins_before_match(true, settles_here, is_forced)
             }
-            EliminatorFrame::Ordinary(_) => true,
+            EliminatorFrame::Ordinary(_) => joins_before_match(false, false, is_forced),
             EliminatorFrame::PendingLet(_)
             | EliminatorFrame::InvocationReturn(_)
-            | EliminatorFrame::Active(_) => false,
+            | EliminatorFrame::Active(_) => is_forced,
         };
-        if (joins_before || self.forced_carrier_joins.contains(&origin)) && on_words() {
+        if joins_before && on_words() {
             return Ok((Cow::Borrowed(&[]), Some(JoinedSuffix::direct(suffix))));
         }
         let mut branches = self.arms_with_suffix.borrow_mut();

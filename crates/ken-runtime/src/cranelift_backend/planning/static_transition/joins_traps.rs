@@ -15,7 +15,7 @@
 //! `lowering/mod.rs` (item 14's territory); see the `D0` ledger's frozen-
 //! predicate application in `docs/program/issues/RT-PLANNER-JOINS-TRAPS-SPLIT.md`.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 
 use super::{
@@ -23,8 +23,8 @@ use super::{
     CraneliftBackendError, DeclarationCallTargetClass, EdgeKind, PredeclaredFunctionId,
     StaticOriginId, StaticTransitionPlan,
 };
-use super::aggregates::host_answers_a_scalar;
 use super::construction::Planner;
+use super::foreseen_joins::{foreseen_refusals, makes_data};
 use crate::{RuntimeExpr, RuntimePartiality, RuntimeTrap, RuntimeTrapCode, RuntimeValue};
 
 /// The exact catalog value for a generated dynamic-constructor table whose
@@ -35,6 +35,17 @@ pub(in crate::cranelift_backend) fn malformed_dynamic_constructor_trap() -> Runt
         message: "compiler-generated dynamic constructor selected no planned alternative"
             .to_string(),
     }
+}
+
+/// Whether a branch that chooses the scrutinee of a match is joined before the match, if
+/// it has a word (`feeding_branch_has_word`). A recursion takes its arms one by one,
+/// unless it settles here or the join is forced.
+pub(in crate::cranelift_backend) fn joins_before_match(
+    is_recursion: bool,
+    settles_here: bool,
+    is_forced: bool,
+) -> bool {
+    !is_recursion || settles_here || is_forced
 }
 
 /// The complete, pre-emission result representation of one source join.
@@ -120,6 +131,8 @@ pub(super) struct PlannedJoinResult {
     pub(super) representation: JoinResultRepresentation,
     pub(super) scalar_spill: JoinScalarSpill,
     has_continuing_predecessor: bool,
+    /// Whether an arm returns a value that no scalar lane takes.
+    pub(super) is_data: bool,
 }
 
 /// A nonzero identity for one exact trap value interned by the planner.
@@ -184,10 +197,8 @@ struct ResultPhaseSummary {
     /// without weakening the value's specialized closure representation.
     callable_result: Option<ResultPhase>,
     scalar_spill: JoinScalarSpill,
-    /// The answer of a host operation, as a whole, and no plain number. A join that
-    /// returns it has no scalar lanes. Lowering would refuse them, and the program
-    /// would be lowered once more to take a word.
-    is_host_answer: bool,
+    /// The value is known to be one that no scalar lane takes (`makes_data`).
+    is_data: bool,
 }
 
 impl ResultPhaseSummary {
@@ -196,7 +207,7 @@ impl ResultPhaseSummary {
         continues: false,
         callable_result: None,
         scalar_spill: JoinScalarSpill::SpillFree,
-        is_host_answer: false,
+        is_data: false,
     };
 
     const SPECIALIZED: Self = Self {
@@ -204,7 +215,7 @@ impl ResultPhaseSummary {
         continues: true,
         callable_result: None,
         scalar_spill: JoinScalarSpill::MaySpill,
-        is_host_answer: false,
+        is_data: false,
     };
 
     fn carrier() -> Self {
@@ -213,7 +224,7 @@ impl ResultPhaseSummary {
             continues: true,
             callable_result: None,
             scalar_spill: JoinScalarSpill::MaySpill,
-            is_host_answer: false,
+            is_data: false,
         }
     }
 
@@ -223,7 +234,7 @@ impl ResultPhaseSummary {
             continues: true,
             callable_result: Some(result),
             scalar_spill: JoinScalarSpill::MaySpill,
-            is_host_answer: false,
+            is_data: false,
         }
     }
 
@@ -233,7 +244,7 @@ impl ResultPhaseSummary {
             continues: self.continues || other.continues,
             callable_result: self.callable_result.max(other.callable_result),
             scalar_spill: self.scalar_spill.max(other.scalar_spill),
-            is_host_answer: self.is_host_answer || other.is_host_answer,
+            is_data: self.is_data || other.is_data,
         }
     }
 
@@ -245,7 +256,7 @@ impl ResultPhaseSummary {
             // therefore not an effect to accumulate from the left.
             callable_result: other.callable_result,
             scalar_spill: other.scalar_spill,
-            is_host_answer: other.is_host_answer,
+            is_data: other.is_data,
         }
     }
 }
@@ -420,7 +431,7 @@ fn summarize_result_phase(
     origin: StaticOriginId,
     functionized_units: bool,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
-    host_answer_chosen: Option<&Cell<bool>>,
+    visits_operands: bool,
     environment: &[ResultPhaseSummary],
     joins: &mut [Option<PlannedJoinResult>],
 ) -> Result<ResultPhaseSummary, CraneliftBackendError> {
@@ -452,7 +463,7 @@ fn summarize_result_phase(
             child_origin,
             functionized_units,
             forced_carrier_joins,
-            host_answer_chosen,
+            visits_operands,
             &child_environment,
             joins,
         )?;
@@ -515,7 +526,7 @@ fn summarize_result_phase(
                 case_environment.extend((0..case.binders).map(|_| ResultPhaseSummary {
                     continues: true,
                     scalar_spill: JoinScalarSpill::MaySpill,
-                    is_host_answer: false,
+                    is_data: false,
                     ..scrutinee
                 }));
                 case_environment.extend_from_slice(environment);
@@ -566,7 +577,7 @@ fn summarize_result_phase(
                     continues: true,
                     callable_result: scrutinee_summary.callable_result,
                     scalar_spill: JoinScalarSpill::MaySpill,
-                    is_host_answer: false,
+                    is_data: false,
                 }));
                 case_environment.extend_from_slice(environment);
                 result = result.join(summarize_child(1 + index, &case_environment, joins)?);
@@ -625,7 +636,7 @@ fn summarize_result_phase(
             {
                 result.phase = ResultPhase::CarrierRequired;
             }
-            result.is_host_answer = false;
+            result.is_data = makes_data(&plan.process_symbols, expr);
             result.scalar_spill = if args.is_empty()
                 && matches!(expr, RuntimeExpr::Construct { .. })
                 && plan.semantic.is_bool_constructor(origin)?
@@ -645,11 +656,11 @@ fn summarize_result_phase(
             )?;
             result.callable_result = None;
             result.scalar_spill = JoinScalarSpill::MaySpill;
-            result.is_host_answer = false;
+            result.is_data = true;
             result
         }
         RuntimeExpr::Project { .. } => ResultPhaseSummary {
-            is_host_answer: false,
+            is_data: false,
             ..summarize_child(0, environment, joins)?
         },
         RuntimeExpr::Call { args, .. } => {
@@ -665,7 +676,7 @@ fn summarize_result_phase(
             // higher-order provenance of values returned by an opaque call.
             result.callable_result = None;
             result.scalar_spill = JoinScalarSpill::MaySpill;
-            result.is_host_answer = false;
+            result.is_data = false;
             result
         }
         RuntimeExpr::Var(index) => {
@@ -724,25 +735,30 @@ fn summarize_result_phase(
             scalar_spill: JoinScalarSpill::SpillFree,
             ..ResultPhaseSummary::SPECIALIZED
         },
-        RuntimeExpr::Effect { operation, .. } => ResultPhaseSummary {
-            is_host_answer: !host_answers_a_scalar(*operation),
+        RuntimeExpr::Effect { capability, args, .. } => {
+            // Only here are the binders around the operation known. Without them a join
+            // in an operand passes for one over plain values, and lowering refuses it.
+            if visits_operands {
+                for position in 0..usize::from(capability.is_some()) + args.len() {
+                    summarize_child(position, environment, joins)?;
+                }
+            }
+            ResultPhaseSummary {
+                is_data: makes_data(&plan.process_symbols, expr),
+                ..ResultPhaseSummary::SPECIALIZED
+            }
+        }
+        RuntimeExpr::Value(_) => ResultPhaseSummary {
+            is_data: makes_data(&plan.process_symbols, expr),
             ..ResultPhaseSummary::SPECIALIZED
         },
-        RuntimeExpr::Value(_) | RuntimeExpr::ImportedDeclarationRef { .. } => {
-            ResultPhaseSummary::SPECIALIZED
-        }
+        RuntimeExpr::ImportedDeclarationRef { .. } => ResultPhaseSummary::SPECIALIZED,
     };
     if is_source_join(expr) {
         if forced_carrier_joins.contains(&origin) {
             // Propagate lowering's previous admission refusal as carrier phase
             // through the same lattice used by naturally carried joins.
             summary.phase = ResultPhase::CarrierRequired;
-        }
-        if summary.is_host_answer && summary.phase == ResultPhase::SpecializedOnly {
-            if let Some(chosen) = host_answer_chosen {
-                chosen.set(true);
-                summary.phase = ResultPhase::CarrierRequired;
-            }
         }
         #[cfg(feature = "px8-ds-test-support")]
         let forced_match = summary.phase == ResultPhase::SpecializedOnly
@@ -774,6 +790,7 @@ fn summarize_result_phase(
             },
             scalar_spill: summary.scalar_spill,
             has_continuing_predecessor: summary.continues,
+            is_data: summary.is_data,
         };
         let entry = joins
             .get_mut(origin.0 as usize)
@@ -790,6 +807,7 @@ fn summarize_result_phase(
                 scalar_spill: previous.scalar_spill.max(result.scalar_spill),
                 has_continuing_predecessor: previous.has_continuing_predecessor
                     || result.has_continuing_predecessor,
+                is_data: previous.is_data || result.is_data,
             },
             None => result,
         });
@@ -912,11 +930,12 @@ fn exit_code_answer_joins(
 pub(in crate::cranelift_backend) struct WordJoins {
     /// The joins whose scalar lanes an earlier attempt refused.
     pub refused: BTreeSet<StaticOriginId>,
-    /// Whether the planner also takes the joins that return a host's answer.
-    pub host_answers: bool,
-    /// Set by the planner: `host_answers` made a word of a join that would have had
-    /// scalar lanes.
-    pub host_answer_chosen: Cell<bool>,
+    /// Whether the planner also foresees refusals (`foreseen_joins`).
+    pub foresees: bool,
+    /// Set by the planner: the refusals it foresaw.
+    pub foreseen: RefCell<BTreeSet<StaticOriginId>>,
+    /// Set by the planner: with foresight the plan has a word in another place.
+    pub changed: Cell<bool>,
 }
 
 impl WordJoins {
@@ -924,17 +943,23 @@ impl WordJoins {
     pub(in crate::cranelift_backend) fn first() -> Self {
         Self {
             refused: BTreeSet::new(),
-            host_answers: true,
-            host_answer_chosen: Cell::new(false),
+            foresees: true,
+            foreseen: RefCell::default(),
+            changed: Cell::new(false),
         }
     }
 
-    /// No join yet, and none by the planner's own choice.
+    /// No join yet, and no foresight.
     pub(in crate::cranelift_backend) fn only_refused() -> Self {
         Self {
-            host_answers: false,
+            foresees: false,
             ..Self::first()
         }
+    }
+
+    /// The refused joins and the foreseen ones.
+    pub(in crate::cranelift_backend) fn all(&self) -> BTreeSet<StaticOriginId> {
+        &self.refused | &*self.foreseen.borrow()
     }
 }
 
@@ -943,12 +968,57 @@ pub(super) fn build_join_result_plan(
     functionized_units: bool,
     word_joins: &WordJoins,
 ) -> Result<Vec<Option<PlannedJoinResult>>, CraneliftBackendError> {
-    let mut carrier_joins = word_joins.refused.clone();
+    let mut words = word_joins.refused.clone();
     if functionized_units {
-        carrier_joins.extend(exit_code_answer_joins(plan)?);
+        words.extend(exit_code_answer_joins(plan)?);
     }
-    let forced_carrier_joins = &carrier_joins;
-    let host_answer_chosen = word_joins.host_answers.then_some(&word_joins.host_answer_chosen);
+    word_joins.foreseen.borrow_mut().clear();
+    word_joins.changed.set(false);
+    let without = summarize_joins(plan, functionized_units, &words, false)?;
+    if !word_joins.foresees {
+        return Ok(without);
+    }
+    // Foresight only spares an attempt. If it fails, the plan without it stands.
+    let Ok((joins, foreseen)) = foresee(plan, functionized_units, words, &word_joins.refused)
+    else {
+        return Ok(without);
+    };
+    // A forced join can be lowered in another way although its plan is the same.
+    word_joins.changed.set(!foreseen.is_empty() || joins != without);
+    word_joins.foreseen.replace(foreseen);
+    Ok(joins)
+}
+
+type ForeseenJoins = (Vec<Option<PlannedJoinResult>>, BTreeSet<StaticOriginId>);
+
+/// The join plan with every refusal that can be foreseen, and those refusals. It plans
+/// again as the attempts would: a word can make words of the joins around it, and
+/// lowering meets other lanes then.
+fn foresee(
+    plan: &StaticTransitionPlan<'_>,
+    functionized_units: bool,
+    mut words: BTreeSet<StaticOriginId>,
+    refused: &BTreeSet<StaticOriginId>,
+) -> Result<ForeseenJoins, CraneliftBackendError> {
+    let mut foreseen = BTreeSet::new();
+    loop {
+        let joins = summarize_joins(plan, functionized_units, &words, true)?;
+        let refusals = foreseen_refusals(plan, &joins, &(refused | &foreseen))?;
+        if refusals.is_empty() {
+            return Ok((joins, foreseen));
+        }
+        words.extend(refusals.iter().copied());
+        foreseen.extend(refusals);
+    }
+}
+
+/// Plans every join with a word for those in `words`.
+fn summarize_joins(
+    plan: &StaticTransitionPlan<'_>,
+    functionized_units: bool,
+    words: &BTreeSet<StaticOriginId>,
+    visits_operands: bool,
+) -> Result<Vec<Option<PlannedJoinResult>>, CraneliftBackendError> {
     let mut joins = vec![None; plan.source_occurrences.len()];
     for descriptor in &plan.abi.descriptors {
         // The carried body occurrence, with NO root special case. This is
@@ -962,8 +1032,8 @@ pub(super) fn build_join_result_plan(
             plan,
             root,
             functionized_units,
-            forced_carrier_joins,
-            host_answer_chosen,
+            words,
+            visits_operands,
             &environment,
             &mut joins,
         )?;
@@ -979,8 +1049,8 @@ pub(super) fn build_join_result_plan(
                 plan,
                 occurrence.static_origin,
                 functionized_units,
-                forced_carrier_joins,
-                host_answer_chosen,
+                words,
+                visits_operands,
                 &environment,
                 &mut joins,
             )?;
@@ -1098,6 +1168,20 @@ impl<'src> StaticTransitionPlan<'src> {
                 planner_error("process-carrier domain names an origin outside the plan")
             })?;
         Ok(matches!(occurrence.expr, RuntimeExpr::Match { .. }))
+    }
+
+    /// Whether a branch whose arms go on into a match has a word when it is joined before
+    /// that match. `own` is what its own plan says. With checked transports every `Match`
+    /// has a word, and no other branch can be joined there.
+    pub(in crate::cranelift_backend) fn feeding_branch_has_word(
+        &self,
+        origin: StaticOriginId,
+        own: JoinResultRepresentation,
+    ) -> Result<bool, CraneliftBackendError> {
+        if self.pre_schema_transport_sources.is_empty() {
+            return Ok(own == JoinResultRepresentation::CarrierWord);
+        }
+        self.join_may_take_process_carrier(origin)
     }
 
     /// Use one nested producer's topology with the process-object result
@@ -1473,7 +1557,7 @@ mod tests {
                 true,
                 &WordJoins {
                     refused: forced,
-                    ..WordJoins::first()
+                    ..WordJoins::only_refused()
                 },
             )
             .expect("fixture plans")

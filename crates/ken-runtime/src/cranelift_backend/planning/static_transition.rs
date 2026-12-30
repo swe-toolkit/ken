@@ -67,6 +67,7 @@ pub(in crate::cranelift_backend) use continuations::tests::{
     contspec_activation_owned_worker_captures_fixture, statically_unselected_if_fixture,
 };
 mod effects;
+mod foreseen_joins;
 mod immediate_bridge;
 mod joins_traps;
 #[cfg(feature = "px8-ds-test-support")]
@@ -178,6 +179,10 @@ pub(in crate::cranelift_backend) use semantic_ir::{
 // through `use super::immediate_bridge::...`, so the classifier stays off this
 // module's surface entirely.
 use immediate_bridge::ImmediateBridgeRealization;
+// Asked by the bridge, by the walk that foresees refusals, and by lowering.
+pub(in crate::cranelift_backend) use immediate_bridge::{
+    produces_deforestable_aggregate_with_ih, requires_heterogeneous_deforestation,
+};
 #[cfg(feature = "px8-ds-test-support")]
 pub(in crate::cranelift_backend) use immediate_bridge::{
     with_d5b_hs10_bridge_plan_mutation, D5bHs10BridgePlanMutation,
@@ -343,7 +348,7 @@ pub(in crate::cranelift_backend) use effects::{set_effect_seat_plan_mutation, Ef
 #[allow(unused_imports)]
 pub(in crate::cranelift_backend) use joins_traps::{
     dead_arm_effect_trap, sleep_deadline_domain_trap, malformed_dynamic_constructor_trap, planned_partiality_trap,
-    JoinPlanToken, JoinResultRepresentation, WordJoins,
+    joins_before_match, JoinPlanToken, JoinResultRepresentation, WordJoins,
 };
 use joins_traps::PlannedJoinResult;
 
