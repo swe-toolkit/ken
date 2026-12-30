@@ -410,9 +410,15 @@ impl PairPart {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CheckedLiftedHostPosition {
-    /// Source method binder ordinal, before the kernel's own IH telescope.
+    /// Source method binder ordinal, before the kernel's own IH telescope. The children
+    /// in one field share it, and their entries stand next to each other.
     pub evidence_binder: usize,
+    /// This child's number among those that share `evidence_binder`.
+    pub child: usize,
     pub source_position: usize,
+    /// The parts to read from the evidence to this child's result. Empty where it is the
+    /// result: the kernel keeps no part for a part that holds no child.
+    pub result_path: Vec<PairPart>,
     /// The parts to read from that field to the child. Empty where it is the child.
     pub child_path: Vec<PairPart>,
     pub host_match_ordinal: u64,
@@ -425,6 +431,8 @@ impl CheckedCoreMatchView {
         })
     }
 
+    /// The binder, the child, the field and the target of each slot of a branch.
+    ///
     /// Keep ordinary slots first, in their existing runtime order. A case
     /// carrying a Direct leaf includes the erased support evidence in its
     /// source IH suffix, so both kinds of slot share one binder morphism.
@@ -432,7 +440,7 @@ impl CheckedCoreMatchView {
         &self,
         branch: usize,
         owner: &StableSymbol,
-    ) -> Vec<(usize, usize, ken_runtime::CheckedComputationalIHSlotTarget)> {
+    ) -> Vec<(usize, usize, usize, ken_runtime::CheckedComputationalIHSlotTarget)> {
         use ken_runtime::CheckedComputationalIHSlotTarget::{LiftedHost, SameFrame};
         let source = &self.branches[branch].constructor;
         let runtime = self.runtime_constructor(branch);
@@ -446,12 +454,13 @@ impl CheckedCoreMatchView {
             .filter(|(_, position)| source.recursive_positions.contains(position))
             .zip(runtime.recursive_positions.iter().copied())
             .map(|((ordinal, _), position)| {
-                (source.argument_count - suffix_start + ordinal, position, SameFrame)
+                (source.argument_count - suffix_start + ordinal, 0, position, SameFrame)
             })
             .chain(lifted.iter().map(|leaf| {
-                (leaf.evidence_binder - suffix_start, leaf.source_position, LiftedHost {
+                (leaf.evidence_binder - suffix_start, leaf.child, leaf.source_position, LiftedHost {
                     owner: owner.to_string(),
                     host_match_ordinal: leaf.host_match_ordinal,
+                    child: leaf.child as u64,
                 })
             }))
             .collect()
@@ -600,6 +609,14 @@ pub enum CheckedCoreBodyTerm {
         de_bruijn_index: usize,
         /// Decoder-only identity of this variable in the checked body's
         /// canonical preorder. Not encoded or included in its hash.
+        checked_node_id: Option<u32>,
+    },
+    /// The result for one child of a pair. `de_bruijn_index` is the result for the whole
+    /// pair and `child` counts the children that have one. Only the erasure projection
+    /// writes it, in place of the projections that read the part.
+    ChildResult {
+        de_bruijn_index: usize,
+        child: usize,
         checked_node_id: Option<u32>,
     },
     IntegerLiteral {
@@ -2091,6 +2108,7 @@ pub(crate) fn checked_runtime_match_census(
     ) -> Result<(), CheckedComputationalIHClassificationError> {
         match term {
             CheckedCoreBodyTerm::Variable { .. }
+            | CheckedCoreBodyTerm::ChildResult { .. }
             | CheckedCoreBodyTerm::IntegerLiteral { .. }
             | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
             | CheckedCoreBodyTerm::RecursiveDeclarationCall(_)
@@ -2176,7 +2194,8 @@ pub(crate) fn runtime_body_references_outer_binder_range(
     local_depth: usize,
 ) -> bool {
     match term {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. }
+        | CheckedCoreBodyTerm::ChildResult { de_bruijn_index, .. } => {
             (local_depth + start..local_depth + end).contains(de_bruijn_index)
         }
         CheckedCoreBodyTerm::IntegerLiteral { .. }
@@ -6959,61 +6978,76 @@ pub(crate) fn checked_stored_answer(
     Ok(Some(StoredAnswer::Of(current)))
 }
 
-/// The parts to read from a value of type `ty` to the child of the fold over
-/// `family` in it. `None` if that is not exactly one child behind pairs alone, or if
-/// the type does not tell. The kernel builds the evidence for the value by the same
-/// steps (`structured_lift_type`), so it is then the child's own result.
-pub(crate) fn path_to_only_child(
+/// A child in the pairs of a container's field: the parts to read to it, and those to
+/// read from the field's evidence to its result.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WayToChild {
+    pub result: Vec<PairPart>,
+    pub child: Vec<PairPart>,
+}
+
+/// The ways from a value of type `ty` to the children of the fold over `family` that stand
+/// in it behind pairs alone. A part that holds its children in another way, as in a list,
+/// has none. `None` if the type does not tell. The kernel builds the evidence for the value
+/// by the same steps (`structured_lift_type`).
+pub(crate) fn ways_to_children(
     semantic: &CheckedCoreSemanticInputs,
     ty: &[u8],
     family: &StableSymbol,
-) -> Result<Option<Vec<PairPart>>, String> {
+) -> Result<Option<Vec<WayToChild>>, String> {
     // No checked type has a cycle of names; a limit ends one all the same.
     const STEPS: usize = 1 << 10;
-    let mut path = Vec::new();
-    let mut current = ty.to_vec();
+    let mut found = Vec::new();
+    let mut pending = vec![(ty.to_vec(), WayToChild::default())];
     for _ in 0..STEPS {
+        let Some((current, mut way)) = pending.pop() else {
+            return Ok(Some(found));
+        };
         if matches!(
             checked_type_whnf_head(semantic, &current, family)?,
             Some(CheckedTypeWhnfHead::Symbol(head)) if head == *family
         ) {
-            return Ok(Some(path));
+            found.push(way);
+            continue;
         }
         let mut cursor = CanonicalCursor::new(&current);
         if cursor.read_tag_ref()? != "sigma" {
             match checked_head_spine(&current)? {
                 Some(spine) if !stored_under_own_names(semantic, &spine.symbol) => {}
-                _ => return Ok(None),
+                _ => continue,
             }
-            let Some(unfolded) = unfold_type_name(semantic, &current)? else {
-                return Ok(None);
-            };
-            current = unfolded;
+            if let Some(unfolded) = unfold_type_name(semantic, &current)? {
+                pending.push((unfolded, way));
+            }
             continue;
         }
         let first = capture_canonical_term(&mut cursor)?;
         let second = &current[cursor.pos..];
-        current = match (
-            mentions_family(semantic, &first, family)?,
-            mentions_family(semantic, second, family)?,
-        ) {
-            (true, false) => {
-                match delivered_sort_kind(semantic, second)? {
-                    // A pair with a proof behind it is stored as its first part.
-                    Some(SortKind::Omega) => {}
-                    Some(SortKind::Type) => path.push(PairPart::First),
-                    None => return Ok(None),
-                }
-                first
+        let in_first = mentions_family(semantic, &first, family)?;
+        let in_second = mentions_family(semantic, second, family)?;
+        // The evidence is a pair where both parts have some, else the evidence of one.
+        let mut to_first = way.clone();
+        if in_first && in_second {
+            to_first.result.push(PairPart::First);
+            way.result.push(PairPart::Second);
+        }
+        // The first part is found first: the last one pushed is read next.
+        if in_second {
+            way.child.push(PairPart::Second);
+            // A type that depends on the value of the first part stays stuck.
+            let any = canonical_smallest_type();
+            let second = rewrite_canonical_term(second, CanonicalTypeEdit::Substitute(&any))?;
+            pending.push((second, way));
+        }
+        if in_first {
+            match delivered_sort_kind(semantic, second)? {
+                // A pair with a proof behind it is stored as its first part.
+                Some(SortKind::Omega) if !in_second => {}
+                Some(SortKind::Type) => to_first.child.push(PairPart::First),
+                _ => return Ok(None),
             }
-            (false, true) => {
-                path.push(PairPart::Second);
-                // A type that depends on the value of the first part stays stuck.
-                let any = canonical_smallest_type();
-                rewrite_canonical_term(second, CanonicalTypeEdit::Substitute(&any))?
-            }
-            _ => return Ok(None),
-        };
+            pending.push((first, to_first));
+        }
     }
     Ok(None)
 }
@@ -8028,37 +8062,47 @@ mod tests {
     }
 
     /// Promise class: durable invariant (`spec/10-kernel/14-inductive.md` §3.2).
-    /// MEASURED: for each type of a field, the parts to read to the child of a fold over
-    /// `T`, or none. CLAIMED: there is a way only to a single child behind pairs, and it
-    /// takes no step into a pair that is stored as its first part. A class is no pair if
-    /// its instances have fields with names of their own; no compiled package holds such
-    /// an instance, so its entry is put in by hand. THE GAP: a table of types.
+    /// MEASURED: for each type of a field, the parts to read to each child of a fold over
+    /// `T`, and those to read from the field's evidence to its result. CLAIMED: there is a
+    /// way to each child behind pairs alone and to no other part; it takes no step into a
+    /// pair that is stored as its first part, and the evidence is a pair only where both
+    /// parts have some. A class is no pair if its instances have fields with names of their
+    /// own; no compiled package holds such an instance, so its entry is put in by hand.
+    /// THE GAP: a table of types.
     #[test]
-    fn the_way_to_a_child_leads_through_pairs_to_the_only_one() {
+    fn the_ways_to_the_children_lead_through_pairs() {
         use crate::compiler_driver::{
             compile_ken_package_sources, CompilerManifest, CompilerSource, CompilerTargetKind,
             TargetSelector,
         };
-        use PairPart::{First, Second};
 
-        let types = [
-            ("T", Some(vec![])),
-            ("Same T", Some(vec![])),
-            ("(n : Int) × T", Some(vec![Second])),
-            ("(x : T) × Int", Some(vec![First])),
-            ("Pair Int T", Some(vec![Second])),
-            ("Labelled (Same T)", Some(vec![Second])),
-            ("(n : Int) × ((x : T) × Int)", Some(vec![Second, First])),
-            ("(xs : List Int) × T", Some(vec![Second])),
-            ("(c : Bool) × ((x : T) × Equal Bool c c)", Some(vec![Second])),
-            ("(c : Bool) × ((e : Equal Bool c c) × T)", Some(vec![Second, Second])),
-            ("Named T", Some(vec![Second])),
-            ("(n : Int) × Named T", Some(vec![Second, Second])),
-            ("Int", None),
-            ("(x : T) × T", None),
-            ("(xs : List T) × T", None),
-            ("(x : T) × Trees", None),
-            ("(n : Int) × List T", None),
+        // The way in the field and, behind the colon, the way in the evidence.
+        let types: [(&str, &[&str]); 25] = [
+            ("T", &[":"]),
+            ("Same T", &[":"]),
+            ("(n : Int) × T", &["2:"]),
+            ("(x : T) × Int", &["1:"]),
+            ("Pair Int T", &["2:"]),
+            ("Labelled (Same T)", &["2:"]),
+            ("(n : Int) × ((x : T) × Int)", &["21:"]),
+            ("(xs : List Int) × T", &["2:"]),
+            ("(c : Bool) × ((x : T) × Equal Bool c c)", &["2:"]),
+            ("(c : Bool) × ((e : Equal Bool c c) × T)", &["22:"]),
+            ("Named T", &["2:"]),
+            ("(n : Int) × Named T", &["22:"]),
+            ("Int", &[]),
+            ("(n : Int) × List T", &[]),
+            ("(x : T) × T", &["1:1", "2:2"]),
+            ("Pair T (Same T)", &["1:1", "2:2"]),
+            ("(xs : List T) × T", &["2:2"]),
+            ("(x : T) × Trees", &["1:1"]),
+            ("(xs : List T) × List T", &[]),
+            ("(n : Int) × ((x : T) × T)", &["21:1", "22:2"]),
+            ("(x : T) × ((n : Int) × T)", &["1:1", "22:2"]),
+            ("(q : (x : T) × T) × T", &["11:11", "12:12", "2:2"]),
+            ("(x : T) × ((e : Equal Bool True True) × T)", &["1:1", "22:2"]),
+            ("(q : (x : T) × T) × Equal Bool True True", &["1:1", "2:2"]),
+            ("(x : T) × Unused T", &["1:1"]),
         ];
         let mut source = String::from(
             "data T = Leaf Int | Node (List T)
@@ -8066,6 +8110,7 @@ class Named a { label : Int ; value : a }
 const Same (a : Type) : Type = a
 const Labelled (a : Type) : Type = (n : Int) × a
 const Trees : Type = List T
+data Unused a = MkUnused Int
 fn target (n : Int) : Int = n
 ",
         );
@@ -8114,12 +8159,23 @@ fn target (n : Int) : Int = n
                 .expect("a named type")
         };
         let family = declared("T");
-        for (index, (ty, way)) in types.iter().enumerate() {
-            let found = path_to_only_child(&semantic, &bytes(index), &family).unwrap();
-            assert_eq!(&found, way, "{ty}");
-            let way = way.as_ref().filter(|_| !ty.contains("Named"));
-            let found = path_to_only_child(&named, &bytes(index), &family).unwrap();
-            assert_eq!(found.as_ref(), way, "{ty}, instances under names of their own");
+        let found = |semantic: &CheckedCoreSemanticInputs, index: usize| {
+            let spell = |way: Vec<PairPart>| {
+                way.into_iter()
+                    .map(|part| if part == PairPart::First { '1' } else { '2' })
+                    .collect::<String>()
+            };
+            ways_to_children(semantic, &bytes(index), &family)
+                .unwrap()
+                .expect("the type tells")
+                .into_iter()
+                .map(|way| format!("{}:{}", spell(way.child), spell(way.result)))
+                .collect::<Vec<_>>()
+        };
+        for (index, (ty, ways)) in types.iter().enumerate() {
+            assert_eq!(found(&semantic, index), *ways, "{ty}");
+            let ways: &[&str] = if ty.contains("Named") { &[] } else { ways };
+            assert_eq!(found(&named, index), ways, "{ty}, instances under names of their own");
         }
     }
 

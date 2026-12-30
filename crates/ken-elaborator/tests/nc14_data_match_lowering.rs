@@ -335,7 +335,8 @@ fn liftrose_checked_slots_are_seated_in_their_host() {
                 0,
                 &LiftedHost {
                     owner: owner.clone(),
-                    host_match_ordinal: 0
+                    host_match_ordinal: 0,
+                    child: 0,
                 }
             ),
             (1, join.as_str(), 0, &SameFrame),
