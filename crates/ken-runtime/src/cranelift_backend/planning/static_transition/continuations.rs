@@ -3691,6 +3691,16 @@ fn joined_result_paths(
     env: &[ContinuationValueSourceAuthority],
 ) -> Result<Option<bool>, CraneliftBackendError> {
     let child = |position| plan.semantic.child_origin(origin, position);
+    let each_field = |count| -> Result<Option<bool>, CraneliftBackendError> {
+        let mut has_producer = false;
+        for position in 0..count {
+            let Some(producer) = joined_result_paths(plan, child(position)?, env)? else {
+                return Ok(None);
+            };
+            has_producer |= producer;
+        }
+        Ok(Some(has_producer))
+    };
     let paths = match plan.planned_occurrence_expr(origin)? {
         RuntimeExpr::Let { .. } => {
             let bound = child(0)?;
@@ -3739,18 +3749,10 @@ fn joined_result_paths(
             }
             Some(has_producer)
         }
-        // A constructor is judged field by field, by this same rule, so one
-        // inadmissible field leaves the whole join open.
-        RuntimeExpr::Construct { args, .. } => {
-            let mut has_producer = false;
-            for position in 0..args.len() {
-                let Some(producer) = joined_result_paths(plan, child(position)?, env)? else {
-                    return Ok(None);
-                };
-                has_producer |= producer;
-            }
-            Some(has_producer)
-        }
+        // A constructor and a record are judged field by field, by this same rule,
+        // so one inadmissible field leaves the whole join open.
+        RuntimeExpr::Construct { args, .. } => each_field(args.len())?,
+        RuntimeExpr::Record { fields } => each_field(fields.len())?,
         // The returned value, not the IH callable (whose binder stays Open).
         RuntimeExpr::CheckedComputationalIHInvocation { .. } => Some(true),
         leaf if producer_result_leaf(plan, origin)?.is_some() => Some(true),
@@ -3771,8 +3773,8 @@ fn let_body_environment(
     } else if matches!(plan.planned_occurrence_expr(bound)?,
         RuntimeExpr::Match { .. } | RuntimeExpr::If { .. } | RuntimeExpr::Let { .. }
         | RuntimeExpr::PrimitiveCall { .. } | RuntimeExpr::Project { .. }
-        | RuntimeExpr::Construct { .. } | RuntimeExpr::Value(_)
-        | RuntimeExpr::CheckedSubcontinuationFrame { .. })
+        | RuntimeExpr::Construct { .. } | RuntimeExpr::Record { .. }
+        | RuntimeExpr::Value(_) | RuntimeExpr::CheckedSubcontinuationFrame { .. })
         && match joined_result_paths(plan, bound, env)? {
             Some(true) => true,
             // An admissible all-data join is the same Let-bound runtime value at
@@ -10046,22 +10048,22 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         }
     }
 
-    fn bracket_let_frame_fixture(return_callable: bool) -> RuntimeExpr {
-        let callable = RuntimeExpr::Var(0);
-        let result = if return_callable {
-            callable
-        } else {
-            RuntimeExpr::CheckedComputationalIHInvocation {
-                call_template_id: 0,
-                checked_occurrence_path: Vec::new(),
-                kind: crate::CheckedComputationalIHInvocationKind::OrdinaryApplication,
-                binder_morphism: crate::CheckedComputationalIHBinderMorphism::identity_for_test(0),
-                body: Box::new(RuntimeExpr::Call {
-                    callee: Box::new(callable),
-                    args: Vec::new(),
-                }),
-            }
-        };
+    /// A call of the induction hypothesis that `Var(0)` names in the frame's case.
+    fn ih_invocation() -> RuntimeExpr {
+        RuntimeExpr::CheckedComputationalIHInvocation {
+            call_template_id: 0,
+            checked_occurrence_path: Vec::new(),
+            kind: crate::CheckedComputationalIHInvocationKind::OrdinaryApplication,
+            binder_morphism: crate::CheckedComputationalIHBinderMorphism::identity_for_test(0),
+            body: Box::new(RuntimeExpr::Call {
+                callee: Box::new(RuntimeExpr::Var(0)),
+                args: Vec::new(),
+            }),
+        }
+    }
+
+    /// A let-bound frame whose one case answers `result`.
+    fn bracket_let_frame_fixture(result: RuntimeExpr) -> RuntimeExpr {
         let constructor = "ctor:fixture::Contspec::Node".to_owned();
         RuntimeExpr::Let {
             value: Box::new(RuntimeExpr::CheckedSubcontinuationFrame {
@@ -10090,7 +10092,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
     /// independently cover native emission (the CLI bracket rows do).
     #[test]
     fn bracket_let_frame_sources_the_ih_result_at_the_let_body() {
-        let expr = bracket_let_frame_fixture(false);
+        let expr = bracket_let_frame_fixture(ih_invocation());
         let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
             .expect("the IH result fixture plans");
         let binding = plan.semantic.child_origin(plan.root_occurrence.unwrap(), 0).unwrap();
@@ -10113,7 +10115,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
     /// IH callable a value-word source coordinate.
     #[test]
     fn bracket_let_frame_leaves_the_bare_ih_callable_open() {
-        let expr = bracket_let_frame_fixture(true);
+        let expr = bracket_let_frame_fixture(RuntimeExpr::Var(0));
         let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
             .expect("the IH callable fixture plans");
         let body = plan.semantic.child_origin(plan.root_occurrence.unwrap(), 1).unwrap();
@@ -10254,10 +10256,10 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         assert_eq!(reached[0], ContinuationValueSourceAuthority::Open);
     }
 
-    /// A let-bound match whose first arm builds one constructor of `fields`.
+    /// A let-bound match whose first arm is `built`.
     /// Inside that arm `Var(0)` is the case binder, whose source is closed, and
     /// `Var(1)` is an outer let-bound closure, whose source is open.
-    fn bracket_let_field_join_fixture(fields: Vec<RuntimeExpr>) -> RuntimeExpr {
+    fn bracket_let_field_join_fixture(built: RuntimeExpr) -> RuntimeExpr {
         let first = "ctor:fixture::Data::First".to_owned();
         let second = "ctor:fixture::Data::Second".to_owned();
         let join = RuntimeExpr::Match {
@@ -10269,10 +10271,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
                 RuntimeMatchCase {
                     constructor: first,
                     binders: 1,
-                    body: RuntimeExpr::Construct {
-                        constructor: "ctor:fixture::Data::Holder".to_owned(),
-                        args: fields,
-                    },
+                    body: built,
                 },
                 RuntimeMatchCase { constructor: second, binders: 0, body: unit() },
             ],
@@ -10288,6 +10287,19 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         }
     }
 
+    /// The two expressions that build a value of `fields`: a constructor, a record.
+    fn built_of(fields: &[RuntimeExpr]) -> [(&'static str, RuntimeExpr); 2] {
+        let constructor = RuntimeExpr::Construct {
+            constructor: "ctor:fixture::Data::Holder".to_owned(),
+            args: fields.to_vec(),
+        };
+        let named = |(index, field): (usize, &RuntimeExpr)| (format!("f{index}"), field.clone());
+        let record = RuntimeExpr::Record {
+            fields: fields.iter().enumerate().map(named).collect(),
+        };
+        [("constructor", constructor), ("record", record)]
+    }
+
     fn field_join_closure() -> RuntimeExpr {
         RuntimeExpr::LexicalClosure {
             params: vec!["argument".into()],
@@ -10296,13 +10308,13 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         }
     }
 
-    /// Durable invariant: a constructor in a result arm closes the join only if
-    /// every one of its fields does, and a literal only if it holds no callable
-    /// at any depth. MEASURED: whether the walk gives the let-bound join its own
-    /// slot, per list of fields. CLAIMED: a field that could be a callable never
-    /// closes the join, wherever it stands. THE GAP: a call's field is not
-    /// planned here; the native rows cover it. A record expression is not
-    /// admitted as a field, and no row pins that.
+    /// Durable invariant: a constructor or a record in a result arm closes the
+    /// join only if every one of its fields does, and a literal only if it holds
+    /// no callable at any depth. MEASURED: whether the walk gives the let-bound
+    /// join its own slot, per list of fields, built both ways. CLAIMED: a field
+    /// that could be a callable never closes the join, wherever it stands, and a
+    /// record is judged as a constructor is. THE GAP: a call's field is not
+    /// planned here; the native rows cover it.
     #[test]
     fn bracket_let_join_judges_each_constructor_field() {
         let int = |value: i64| RuntimeExpr::Value(RuntimeValue::Int(value.into()));
@@ -10336,6 +10348,11 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
             })
         };
         let data = || RuntimeValue::Int(2.into());
+        // Fields inside a field.
+        let record_of = |second: RuntimeExpr| {
+            let [_, (_, record)] = built_of(&[int(1), second]);
+            record
+        };
         let rows = [
             ("literal", vec![int(5)], true),
             ("primitive", vec![add(int(1), int(2))], true),
@@ -10352,9 +10369,14 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
             ("record value of data", vec![record_value(data())], true),
             ("record value with a closure", vec![record_value(closure_ref())], false),
             ("closure two values deep", vec![record_value(holder(closure_ref()))], false),
+            ("record of data", vec![record_of(int(1))], true),
+            ("record with a closure", vec![record_of(field_join_closure())], false),
         ];
-        for (name, fields, closes) in rows {
-            let expr = bracket_let_field_join_fixture(fields);
+        let rows = rows.iter().flat_map(|(name, fields, closes)| {
+            built_of(fields).map(|(shape, built)| (format!("{shape}: {name}"), built, *closes))
+        });
+        for (name, built, closes) in rows {
+            let expr = bracket_let_field_join_fixture(built);
             let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
                 .unwrap_or_else(|error| panic!("{name} plans: {error}"));
             let outer = plan.root_occurrence.unwrap();
@@ -10380,11 +10402,56 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
         }
     }
 
+    /// Durable invariant: `Some(true)` says that a result path has a producer, and
+    /// `Some(false)` that all of them are data. MEASURED: the answer for a
+    /// constructor and a record of two fields: two of data, and one of data beside
+    /// a call or beside a call of an induction hypothesis, on either side. CLAIMED:
+    /// one producer among the fields is enough, wherever it stands. THE GAP: no
+    /// program shows this answer. Such a value has no source of its own, so a `let`
+    /// gives it a slot either way.
+    #[test]
+    fn one_producer_among_the_fields_makes_the_join_a_producer() {
+        let one = || RuntimeExpr::Value(RuntimeValue::Int(1.into()));
+        // `Var(1)` is the closure that is let-bound outside the join.
+        let call = || RuntimeExpr::Call {
+            callee: Box::new(RuntimeExpr::Var(1)),
+            args: vec![one()],
+        };
+        // Each fixture, and the way from its root to the let-bound join.
+        type Fixture = (fn(RuntimeExpr) -> RuntimeExpr, &'static [usize]);
+        let in_arm: Fixture = (bracket_let_field_join_fixture, &[1, 0]);
+        let in_frame: Fixture = (bracket_let_frame_fixture, &[0]);
+        let rows = [
+            ("data, in an arm", in_arm, vec![one(), one()], false),
+            ("a call first", in_arm, vec![call(), one()], true),
+            ("a call second", in_arm, vec![one(), call()], true),
+            ("data, in a frame", in_frame, vec![one(), one()], false),
+            ("a hypothesis first", in_frame, vec![ih_invocation(), one()], true),
+            ("a hypothesis second", in_frame, vec![one(), ih_invocation()], true),
+        ];
+        for (name, (fixture, way), fields, producer) in rows {
+            for (shape, built) in built_of(&fields) {
+                let expr = fixture(built);
+                let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
+                    .unwrap_or_else(|error| panic!("{shape}, {name}: {error}"));
+                let bound = way.iter().fold(plan.root_occurrence.unwrap(), |origin, position| {
+                    plan.semantic.child_origin(origin, *position).unwrap()
+                });
+                let env = contsrc_d2_reached_environment(&plan, bound);
+                assert_eq!(
+                    joined_result_paths(&plan, bound, &env).unwrap(),
+                    Some(producer),
+                    "{shape}, {name}"
+                );
+            }
+        }
+    }
+
     /// Durable invariant: a value that a `let` keeps is found at the slot of
     /// that `let`. MEASURED: the source the walk gives the bound value, per
     /// value. CLAIMED: a call has its own slot whatever it calls, and so have a
-    /// primitive, a literal and a constructor of data; a function written in the
-    /// `let`, alone or in a constructor's field, has none. THE GAP: the walk
+    /// primitive, a literal and a constructor or a record of data; a function written
+    /// in the `let`, alone or in a field, has none. THE GAP: the walk
     /// cannot see that a call returns a function. Lowering refuses that.
     #[test]
     fn bracket_let_sources_a_kept_value_at_its_own_slot() {
@@ -10405,6 +10472,10 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
             constructor: "ctor:fixture::Data::Holder".to_owned(),
             args: vec![one(), second],
         };
+        let record = |second: RuntimeExpr| {
+            let [_, (_, record)] = built_of(&[one(), second]);
+            record
+        };
         // `Var(0)` is the outer let-bound closure.
         let rows = [
             ("call of a variable", call(RuntimeExpr::Var(0)), true),
@@ -10413,6 +10484,8 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
             ("literal", one(), true),
             ("constructor of data", holder(one()), true),
             ("constructor of a closure", holder(field_join_closure()), false),
+            ("record of data", record(one()), true),
+            ("record of a closure", record(field_join_closure()), false),
             ("closure", field_join_closure(), false),
         ];
         for (name, value, closes) in rows {
