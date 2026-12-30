@@ -380,6 +380,9 @@ pub struct CheckedCoreMatchView {
     /// Owner-local checked match preorder, set only when a projected leaf
     /// needs this exact host match as a re-entry target.
     pub(crate) lifted_host_match_ordinal: Option<u64>,
+    /// The eliminator's id in the owner's checked body preorder, when an Ω
+    /// erasure plan numbers the body. Erasure finds the fold's slots by it.
+    pub(crate) checked_node_id: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3787,6 +3790,7 @@ fn decode_supported_body_term_after_tag(
                 owner,
                 type_context,
                 plan,
+                node_id,
             );
         }
         "absurd" => return decode_body_absurd(cursor, owner, plan),
@@ -5392,6 +5396,7 @@ fn decode_supported_match_view(
     owner: &StableSymbol,
     type_context: &[Vec<u8>],
     plan: Option<&ErasureDecodeContext<'_>>,
+    node_id: Option<u32>,
 ) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
     let header = decode_match_header(cursor, semantic, owner)?;
     let answer = match_pair_answer(semantic, &header)
@@ -5418,7 +5423,7 @@ fn decode_supported_match_view(
     let indices = decode_match_indices(cursor, owner, &header)?;
     let scrutinee =
         decode_supported_body_term(cursor, semantic, selection, owner, type_context, None, plan)?;
-    Ok(finish_match_view(header, indices, scrutinee, branches))
+    Ok(finish_match_view(header, indices, scrutinee, branches, node_id))
 }
 
 struct MatchDecodeHeader<'a> {
@@ -5651,6 +5656,7 @@ fn finish_match_view(
     indices: Vec<Vec<u8>>,
     scrutinee: CheckedCoreBodyTerm,
     branches: Vec<CheckedCoreMatchBranchView>,
+    checked_node_id: Option<u32>,
 ) -> CheckedCoreBodyTerm {
     let MatchDecodeHeader {
         family_symbol,
@@ -5673,6 +5679,7 @@ fn finish_match_view(
         convoy_erased_proof_binder,
         support_elimination: None,
         lifted_host_match_ordinal: None,
+        checked_node_id,
     })
 }
 

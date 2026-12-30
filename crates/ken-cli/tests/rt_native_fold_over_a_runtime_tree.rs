@@ -951,3 +951,257 @@ fn sum (t : T) : Int =
         "nested_lifted_ih_use",
     );
 }
+
+/// A fold that stands in a part of a pair or in a field of a record, which a match
+/// chooses while the program runs, and two folds in one call. The compiler counts the
+/// folds of a function and gives each of them its results by its place in the checked
+/// program, wherever the fold stands.
+mod in_a_pair_a_record_or_a_call {
+    use super::*;
+
+    /// Two trees whose folds end differently, written out where they are used: a function
+    /// that is used twice is kept, and then its fold does not stand in the pair.
+    const TREES: &str = r#"data T = Leaf Nat | Node Nat (List T)
+fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
+fn sum (t : T) : Int =
+  match t {
+    Leaf k ↦ int_of k;
+    Node k kids ↦ match kids {
+      Nil ↦ int_of k;
+      Cons x rest ↦ add_int (recursive result for x) (recursive result for rest)
+    }
+  }
+data U = Tip | Fork Int (List U)
+fn tips (n : Nat) : List U = match n { Zero ↦ Nil U; Suc m ↦ Cons U Tip (tips m) }
+fn size (u : U) : Int =
+  match u {
+    Tip ↦ 1;
+    Fork a kids ↦ add_int a (match kids {
+      Nil ↦ 0;
+      Cons x rest ↦ add_int (recursive result for x) (recursive result for rest)
+    })
+  }
+record Two { one : Int, other : Int }
+record Three { first : Int, rest : Two }
+fn tens (t : Two) : Int = add_int t.one (mul_int 10 t.other)
+"#;
+
+    /// Reads both parts of the pair that `act` gives.
+    const BOTH: &str = "add_int (pair_fst Int Int (act n)) (mul_int 10 (pair_snd Int Int (act n)))";
+
+    #[track_caller]
+    fn ends(act: &str, answer: &str, exits: [i32; 4]) {
+        assert_exits(&format!("{TREES}{act}"), answer, &exits);
+    }
+
+    #[test]
+    fn in_the_second_part_of_a_pair() {
+        let act = r#"fn act (n : Nat) : Pair Int Int =
+  match n { Zero ↦ mk_pair Int Int 1 2; Suc _ ↦ mk_pair Int Int 3 (size (Fork 3 (tips n))) }"#;
+        ends(act, BOTH, [21, 43, 53, 63]);
+    }
+
+    #[test]
+    fn in_the_first_part_of_a_pair() {
+        let act = r#"fn act (n : Nat) : Pair Int Int =
+  match n { Zero ↦ mk_pair Int Int (size (Fork 3 (tips n))) 2; Suc _ ↦ mk_pair Int Int 1 7 }"#;
+        ends(
+            act,
+            &format!("add_int (int_of n) ({BOTH})"),
+            [23, 72, 73, 74],
+        );
+    }
+
+    #[test]
+    fn in_both_parts_and_both_arms() {
+        let act = r#"fn act (n : Nat) : Pair Int Int =
+  match n { Zero ↦ mk_pair Int Int (size (Fork 3 (tips n))) (sum (Node n (row n))); Suc _ ↦ mk_pair Int Int (sum (Node n (row n))) (size (Fork 3 (tips n))) }"#;
+        ends(act, BOTH, [3, 42, 55, 69]);
+    }
+
+    #[test]
+    fn in_a_pair_written_with_its_type() {
+        let act = r#"fn act (n : Nat) : (a : Int) × Int =
+  match n { Zero ↦ (1, 2); Suc _ ↦ ((sum (Node n (row n))), (size (Fork 3 (tips n)))) }"#;
+        ends(
+            act,
+            r#"add_int ((act n).1) (mul_int 10 ((act n).2))"#,
+            [21, 42, 55, 69],
+        );
+    }
+
+    #[test]
+    fn in_a_record() {
+        let act = r#"fn act (n : Nat) : Two =
+  match n { Zero ↦ ({ one = 1, other = 2 } : Two); Suc _ ↦ ({ one = (sum (Node n (row n))), other = (size (Fork 3 (tips n))) } : Two) }"#;
+        ends(act, r#"tens (act n)"#, [21, 42, 55, 69]);
+    }
+
+    #[test]
+    fn in_a_record_in_a_record() {
+        let act = r#"fn act (n : Nat) : Three =
+  match n {
+    Zero ↦ ({ first = 1, rest = ({ one = 2, other = 3 } : Two) } : Three);
+    Suc _ ↦ ({ first = (sum (Node n (row n))), rest = ({ one = (size (Fork 3 (tips n))), other = (int_of n) } : Two) } : Three)
+  }"#;
+        ends(
+            act,
+            r#"add_int (act n).first (tens (act n).rest)"#,
+            [33, 16, 30, 45],
+        );
+    }
+
+    /// A match chooses the record that the projection reads.
+    #[test]
+    fn in_what_a_projection_reads() {
+        let act = r#"fn act (n : Nat) : Two =
+  match n {
+    Zero ↦ ({ one = 1, other = 2 } : Two);
+    Suc m ↦ ({ one = (match m { Zero ↦ ({ one = (sum (Node n (row n))), other = (size (Fork 3 (tips n))) } : Two); Suc _ ↦ ({ one = (size (Fork 3 (tips n))), other = (sum (Node n (row n))) } : Two) }).other, other = 6 } : Two)
+  }"#;
+        ends(act, r#"tens (act n)"#, [21, 64, 65, 69]);
+    }
+
+    #[test]
+    fn the_same_fold_twice_in_a_pair() {
+        let act = r#"fn act (n : Nat) : Pair Int Int =
+  match n { Zero ↦ mk_pair Int Int 1 2; Suc m ↦ mk_pair Int Int (sum (Node n (row n))) (sum (Node m (row m))) }"#;
+        ends(act, BOTH, [21, 2, 25, 59]);
+    }
+
+    /// A function out of a value gets both. Exchanged, they would end otherwise from one
+    /// argument on.
+    #[test]
+    fn two_folds_in_one_call() {
+        let act = r#"data Fn = MkFn (Int → Int → Int)
+fn boxed (n : Nat) : Fn =
+  match n { Zero ↦ MkFn (λa. λb. add_int (mul_int 2 a) b); Suc m ↦ MkFn (λa. λb. add_int (mul_int 3 a) b) }"#;
+        ends(
+            act,
+            r#"match boxed n { MkFn f ↦ f (sum (Node n (row n))) (size (Fork 3 (tips n))) }"#,
+            [3, 10, 20, 33],
+        );
+    }
+
+    #[test]
+    fn in_a_let_and_after_it() {
+        let act = r#"data Fn = MkFn (Int → Int → Int)
+fn boxed (n : Nat) : Fn =
+  match n { Zero ↦ MkFn (λa. λb. add_int (mul_int 2 a) b); Suc m ↦ MkFn (λa. λb. add_int (mul_int 3 a) b) }"#;
+        ends(
+            act,
+            r#"match boxed n { MkFn f ↦ let k : Int = f (sum (Node n (row n))) 1 in add_int (add_int k k) (size (Fork 3 (tips n))) }"#,
+            [5, 18, 37, 62],
+        );
+    }
+
+    /// A program that performs steps. `main` is the body of its procedure.
+    #[track_caller]
+    fn says(definitions: &str, main: &str, runs: [(&str, i32); 4]) {
+        let pure = "import Capability.Process.Exit (host_pure)";
+        let steps = r#"import Capability.Console.Text (print_line)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyOk, ResourceBodyResult, ResourceBracketResult, ResourceBracketOk,
+    ResourceBracketBodyError, ResourceBracketReleaseError, ResourceBracketBodyAndReleaseError,
+    withBuffer)"#;
+        let head = HEAD.replace(pure, steps);
+        assert_ne!(head, HEAD);
+        let directory = program("", "0");
+        let text = format!(
+            r#"{head}{TREES}proc say (t : String) : HostIO AFull Unit visits [Console] = host_console AFull Unit (print_line t)
+fn exit (n : Int) : ExitCode = ExitCode.Failure (int_to_uint8_raw n)
+{definitions}
+
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  {main}
+"#
+        );
+        std::fs::write(directory.path().join("program.ken"), text).unwrap();
+        let built = native_build(directory.path());
+        assert!(built.status.success(), "{built:?}");
+        for (count, (stdout, exit)) in runs.into_iter().enumerate() {
+            let native = Command::new(directory.path().join("native/ken-starter"));
+            for mut lane in [interpreter(directory.path()), native] {
+                let ended = lane.args(vec!["x"; count]).output().unwrap();
+                let said = String::from_utf8_lossy(&ended.stdout);
+                assert_eq!(
+                    (&*said, ended.status.code()),
+                    (stdout, Some(exit)),
+                    "{count} arguments, {lane:?}: {ended:?}"
+                );
+                assert!(ended.stderr.is_empty(), "{lane:?}: {ended:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn in_a_pair_that_a_step_answers() {
+        let definitions = r#"proc act (n : Nat) : HostIO AFull (Pair Int Int) visits [Console] =
+  match n {
+    Zero ↦ host_pure AFull (Pair Int Int) (mk_pair Int Int (size (Fork 3 (tips n))) 2);
+    Suc _ ↦ host_bind AFull Unit (Pair Int Int) (say "some")
+      (λ_. host_pure AFull (Pair Int Int) (mk_pair Int Int (sum (Node n (row n))) (size (Fork 3 (tips n)))))
+  }"#;
+        let main = r#"host_bind AFull (Pair Int Int) ExitCode (act (len (args_of input)))
+    (λp. host_pure AFull ExitCode (exit (add_int (pair_fst Int Int p) (mul_int 10 (pair_snd Int Int p)))))"#;
+        says(
+            definitions,
+            main,
+            [("", 23), ("some\n", 42), ("some\n", 55), ("some\n", 69)],
+        );
+    }
+
+    #[test]
+    fn in_a_pair_that_a_later_step_reads() {
+        let definitions = r#"fn act (n : Nat) : HostIO AFull (Pair Bool Int) =
+  match n {
+    Zero ↦ host_pure AFull (Pair Bool Int) (mk_pair Bool Int False (size (Fork 3 (tips n))));
+    Suc _ ↦ host_pure AFull (Pair Bool Int) (mk_pair Bool Int True (sum (Node n (row n))))
+  }"#;
+        let main = r#"host_bind AFull (Pair Bool Int) ExitCode (act (len (args_of input)))
+    (λp. host_bind AFull Unit ExitCode (say "read")
+      (λ_. match pair_fst Bool Int p {
+        True ↦ host_bind AFull Unit ExitCode (say "true")
+          (λ_. host_pure AFull ExitCode (exit (pair_snd Bool Int p)));
+        False ↦ host_pure AFull ExitCode (exit (pair_snd Bool Int p)) }))"#;
+        says(
+            definitions,
+            main,
+            [
+                ("read\n", 3),
+                ("read\ntrue\n", 2),
+                ("read\ntrue\n", 5),
+                ("read\ntrue\n", 9),
+            ],
+        );
+    }
+
+    /// The call stands in the body of another buffer (Steward, `front`).
+    #[test]
+    fn in_the_argument_of_a_call_that_opens_a_buffer() {
+        let definitions = r#"const Body : Type = ResourceBodyResult Unit Int
+const Closed : Type = Result ResourceError (ResourceBracketResult Unit Int)
+fn ended (c : Closed) : Int =
+  match c {
+    Err _ ↦ 91;
+    Ok b ↦ match b {
+      ResourceBracketOk n ↦ n;
+      ResourceBracketBodyError _ ↦ 92;
+      ResourceBracketReleaseError _ ↦ 93;
+      ResourceBracketBodyAndReleaseError _ _ ↦ 94 }
+  }
+proc inner (n : Int) : HostIO AFull Int visits [FS, Console] =
+  host_bind AFull Closed Int
+    (withBuffer AFull Unit Int 8 (λ_. host_pure AFull Body (ResourceBodyOk Unit Int n)))
+    (λc. host_pure AFull Int (ended c))
+proc outer (n : Nat) : HostIO AFull Closed visits [FS, Console] =
+  withBuffer AFull Unit Int 8 (λ_. host_bind AFull Int Body (inner (size (Fork 3 (tips n))))
+    (λe. host_pure AFull Body (ResourceBodyOk Unit Int e)))"#;
+        let main = r#"host_bind AFull Closed ExitCode (outer (len (args_of input)))
+    (λc. host_pure AFull ExitCode (exit (ended c)))"#;
+        says(definitions, main, [("", 3), ("", 4), ("", 5), ("", 6)]);
+    }
+}

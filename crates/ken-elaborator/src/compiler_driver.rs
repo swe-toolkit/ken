@@ -44,6 +44,8 @@ mod library_types;
 mod literal_value_tests;
 #[cfg(test)]
 mod field_name_tests;
+#[cfg(test)]
+mod fold_slot_tests;
 mod native_library;
 #[cfg(test)]
 mod px10_plan_census_tests;
@@ -2132,16 +2134,7 @@ impl ComputationalIHTemplateCollector<'_> {
                 cursor = value.as_ref();
                 continue;
             }
-            let id = self
-                .node_ids
-                .get(&(cursor as *const Term))
-                .copied()
-                .ok_or_else(|| {
-                    Self::runtime_shape_mismatch(
-                        owner,
-                        "checked computational IH node preorder identity",
-                    )
-                })?;
+            let id = self.checked_node_id(owner, cursor)?;
             if !self.collapsed_sigmas.contains(&id) {
                 return Ok((cursor, crossed_collapse));
             }
@@ -2157,6 +2150,16 @@ impl ComputationalIHTemplateCollector<'_> {
                 }
             };
         }
+    }
+
+    fn checked_node_id(
+        &self,
+        owner: &StableSymbol,
+        term: &Term,
+    ) -> Result<u32, CompilerDriverError> {
+        self.node_ids.get(&(term as *const Term)).copied().ok_or_else(|| {
+            Self::runtime_shape_mismatch(owner, "checked computational IH node preorder identity")
+        })
     }
 
     fn runtime_shape_mismatch(owner: &StableSymbol, section: &'static str) -> CompilerDriverError {
@@ -2205,6 +2208,7 @@ impl ComputationalIHTemplateCollector<'_> {
         &mut self,
         owner: &StableSymbol,
         match_ordinal: u64,
+        checked_node_id: u32,
         branch_ordinal: usize,
         constructor: &ken_kernel::ConstructorDecl,
         view: &crate::checked_core::CheckedCoreMatchView,
@@ -2272,6 +2276,7 @@ impl ComputationalIHTemplateCollector<'_> {
                         slot_template_id,
                         owner: owner.clone(),
                         match_ordinal,
+                        checked_node_id,
                         branch_ordinal,
                         constructor: runtime_constructor.symbol.clone(),
                         recursive_position: *recursive_position,
@@ -2461,6 +2466,7 @@ impl ComputationalIHTemplateCollector<'_> {
                     }
                     return Ok(());
                 };
+                let checked_node_id = self.checked_node_id(owner, term)?;
                 let mut prepared_methods = Vec::with_capacity(methods.len());
                 for (branch_ordinal, ((method, branch), constructor)) in
                     methods
@@ -2484,6 +2490,7 @@ impl ComputationalIHTemplateCollector<'_> {
                     prepared_methods.push(self.prepare_method(
                         owner,
                         match_ordinal,
+                        checked_node_id,
                         branch_ordinal,
                         constructor,
                         view,
@@ -3283,6 +3290,8 @@ fn prepare_native_program_from_elaborated(
             })?,
         exit_code: plan.exit_code.clone(),
     };
+    #[cfg(test)]
+    let fold_slot_seeds = computational_ih_slot_templates.clone();
     let (planned_runtime_program, join_plan, oriented_subcontinuation_plan) =
         crate::erasure::erase_checked_host_package_for_target_with_join_plan(
             &normalized_host_package,
@@ -3410,6 +3419,8 @@ fn prepare_native_program_from_elaborated(
     Ok(NativeProgramPreparationV1 {
         #[cfg(test)]
         normalized_host_view,
+        #[cfg(test)]
+        fold_slot_seeds,
         package: Box::new(package),
         plan: Box::new(plan),
         plan_bytes: plan_bytes_retained,
@@ -3914,6 +3925,8 @@ fn normalize_native_closure(
 pub struct NativeProgramPreparationV1 {
     #[cfg(test)]
     normalized_host_view: (Box<CheckedCorePackage>, CheckedCoreBodyViewSelection),
+    #[cfg(test)]
+    fold_slot_seeds: Vec<crate::erasure::CheckedComputationalIHSlotSeed>,
     package: Box<CheckedCorePackage>,
     plan: Box<NativeEntrypointPlanV1>,
     plan_bytes: Vec<u8>,
@@ -3957,6 +3970,13 @@ impl NativeProgramPreparationV1 {
         &self,
     ) -> (&CheckedCorePackage, &CheckedCoreBodyViewSelection) {
         (&self.normalized_host_view.0, &self.normalized_host_view.1)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fold_slot_seeds_for_test(
+        &self,
+    ) -> &[crate::erasure::CheckedComputationalIHSlotSeed] {
+        &self.fold_slot_seeds
     }
 
     #[cfg(test)]
@@ -4204,6 +4224,8 @@ fn emit_native_program_preparation(
         libraries,
         #[cfg(test)]
         normalized_host_view: _,
+        #[cfg(test)]
+        fold_slot_seeds: _,
     } = preparation;
     if !libraries.is_empty() {
         let path = output_dir.join("library-trust.txt");
@@ -9455,6 +9477,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             convoy_erased_proof_binder: false,
             support_elimination: None,
             lifted_host_match_ordinal: None,
+            checked_node_id: None,
         }
     }
 
@@ -9624,6 +9647,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             convoy_erased_proof_binder: false,
             support_elimination: None,
             lifted_host_match_ordinal: None,
+            checked_node_id: None,
         };
         let runtime_body = CheckedCoreBodyTerm::Let {
             value_type: canonical_term_bytes(&erased_whole_match, &symbol_table)
@@ -9905,6 +9929,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             convoy_erased_proof_binder: false,
             support_elimination: None,
             lifted_host_match_ordinal: None,
+            checked_node_id: None,
         });
         let census = crate::checked_core::checked_runtime_match_census(&runtime).unwrap();
         let mut collector = ComputationalIHTemplateCollector {
