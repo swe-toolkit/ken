@@ -7449,23 +7449,70 @@ fn checked_ih_escape_subtree_contains(
     root: StaticOriginId,
     needle: StaticOriginId,
 ) -> Result<bool, CraneliftBackendError> {
-    let mut continuation_origins = None;
-    let mut seen = BTreeSet::new();
-    let mut pending = vec![root];
-    while let Some(origin) = pending.pop() {
-        if origin == needle {
+    EscapeSubtree::of(root).contains(plan, needle)
+}
+
+/// The walk behind [`checked_ih_escape_subtree_contains`], kept between questions
+/// about one root. Each question goes on where the one before it stopped, so all
+/// of them together read the children of an occurrence once.
+struct EscapeSubtree {
+    seen: BTreeSet<StaticOriginId>,
+    pending: Vec<StaticOriginId>,
+    /// The occurrence that ended the last question. Its children are still to be
+    /// read: a walk that finds what it looks for does not look below it.
+    unread: Option<StaticOriginId>,
+    continuation_origins: Option<BTreeSet<StaticOriginId>>,
+}
+
+impl EscapeSubtree {
+    fn of(root: StaticOriginId) -> Self {
+        Self {
+            seen: BTreeSet::new(),
+            pending: vec![root],
+            unread: None,
+            continuation_origins: None,
+        }
+    }
+
+    fn contains(
+        &mut self,
+        plan: &StaticTransitionPlan<'_>,
+        needle: StaticOriginId,
+    ) -> Result<bool, CraneliftBackendError> {
+        if self.seen.contains(&needle) {
             return Ok(true);
         }
-        if !seen.insert(origin) {
-            continue;
+        loop {
+            if let Some(origin) = self.unread {
+                self.read_children(plan, origin)?;
+                self.unread = None;
+            }
+            let Some(origin) = self.pending.pop() else {
+                return Ok(false);
+            };
+            if self.seen.insert(origin) {
+                self.unread = Some(origin);
+                if origin == needle {
+                    return Ok(true);
+                }
+            }
         }
+    }
+
+    fn read_children(
+        &mut self,
+        plan: &StaticTransitionPlan<'_>,
+        origin: StaticOriginId,
+    ) -> Result<(), CraneliftBackendError> {
+        #[cfg(test)]
+        super::closure::search_step();
         match plan.planned_occurrence_expr(origin)? {
             RuntimeExpr::Closure { .. } | RuntimeExpr::LexicalClosure { .. } => {}
             RuntimeExpr::Match { cases, .. } => {
-                pending.push(plan.semantic.child_origin(origin, 0)?);
+                self.pending.push(plan.semantic.child_origin(origin, 0)?);
                 for ordinal in 0..cases.len() {
                     match plan.planned_case_emission(origin, ordinal)?.map(|record| record.status) {
-                        Some(super::CaseEmissionStatus::Reachable) => pending
+                        Some(super::CaseEmissionStatus::Reachable) => self.pending
                             .push(plan.semantic.child_origin(origin, 1 + ordinal)?),
                         Some(super::CaseEmissionStatus::Eliminated) => {}
                         None => {
@@ -7478,7 +7525,7 @@ fn checked_ih_escape_subtree_contains(
             }
             RuntimeExpr::ComputationalMatch { cases, .. } => {
                 let scrutinee = plan.semantic.child_origin(origin, 0)?;
-                pending.push(scrutinee);
+                self.pending.push(scrutinee);
                 let mut match_scrutinees = BTreeMap::new();
                 let fact = derive_case_producer_fact(
                     plan,
@@ -7496,22 +7543,22 @@ fn checked_ih_escape_subtree_contains(
                     });
                 }
                 let reentry = computational_match_can_reenter(
-                    plan, origin, cases, &initially_reachable, &mut continuation_origins,
+                    plan, origin, cases, &initially_reachable, &mut self.continuation_origins,
                 )?;
                 for (ordinal, reachable) in initially_reachable.into_iter().enumerate() {
                     if reachable || reentry {
-                        pending.push(plan.semantic.child_origin(origin, 1 + ordinal)?);
+                        self.pending.push(plan.semantic.child_origin(origin, 1 + ordinal)?);
                     }
                 }
             }
             _ => {
                 if let Ok(children) = plan.semantic.child_origins(origin) {
-                    pending.extend(children.iter().copied());
+                    self.pending.extend(children.iter().copied());
                 }
             }
         }
+        Ok(())
     }
-    Ok(false)
 }
 
 /// Derive the exact checked-IH environment transports from the closed
@@ -7575,6 +7622,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
     if placements.len() != plan.continuation_specialization_calls.len() {
         return Err(planner_error("two causal K calls share one placement identity"));
     }
+    let mut subtrees = BTreeMap::new();
     for source in &units {
         if checked_ih_coordinate_run(plan, source)?.is_none() {
             continue;
@@ -7609,10 +7657,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
                 continue;
             }
             let body = candidate.worker_body_origin();
-            if checked_ih_escape_subtree_contains(plan, body, parent)?
-                && checked_ih_escape_subtree_contains(
-                    plan, body, source.producer_result_origin(),
-                )?
+            let subtree = subtrees.entry(body).or_insert_with(|| EscapeSubtree::of(body));
+            if subtree.contains(plan, parent)?
+                && subtree.contains(plan, source.producer_result_origin())?
             {
                 if closure_argument_rooted {
                     geometric_hits += 1;
@@ -7690,6 +7737,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
 ) -> Result<Vec<CheckedIhEnvironmentTransport>, CraneliftBackendError> {
     let units = plan.continuation_units()?;
     let mut transports = Vec::new();
+    let mut subtrees = BTreeMap::new();
     for source in &units {
         let Some((key, _)) = checked_ih_coordinate_run(plan, source)? else {
             continue;
@@ -7785,10 +7833,9 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
             let body = destination.worker_body_origin();
             // Ownership validates the recorded destination; it does not
             // search other units or choose a new owner here.
-            if !checked_ih_escape_subtree_contains(plan, body, parent)?
-                || !checked_ih_escape_subtree_contains(
-                    plan, body, source.producer_result_origin(),
-                )?
+            let subtree = subtrees.entry(body).or_insert_with(|| EscapeSubtree::of(body));
+            if !subtree.contains(plan, parent)?
+                || !subtree.contains(plan, source.producer_result_origin())?
             {
                 return Err(planner_error(
                     "a recorded K-call destination lacks its checked escape geometry",
@@ -14022,8 +14069,59 @@ impl<'src> StaticTransitionPlan<'src> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use super::super::closure::SEARCH_STEPS;
+    use super::{checked_ih_escape_subtree_contains, EscapeSubtree};
     use super::super::tests::unit;
     use crate::RuntimeValue;
+
+    /// RT-NATIVE-PLANNER-VISITS-EACH-EDGE-ONCE AC-3. Durable invariant: the questions
+    /// about one body read the children of each occurrence at most once.
+    ///
+    /// MEASURED: occurrences read while a chain of bindings is asked for each of its
+    /// own occurrences, in both orders, and for one it does not hold. CLAIMED: the
+    /// work grows with the body and not with the body times the questions, and every
+    /// answer is that of a walk of its own. THE GAP: a chain without a match.
+    #[test]
+    fn the_questions_about_one_body_read_each_occurrence_once() {
+        let steps = [40_usize, 80].map(|size| {
+            let mut body = RuntimeExpr::Var(0);
+            for _ in 0..size {
+                body = RuntimeExpr::Let { value: Box::new(unit()), body: Box::new(body) };
+            }
+            let expr = RuntimeExpr::Let { value: Box::new(unit()), body: Box::new(body) };
+            let plan = plan_static_transition_graph(&expr, &BTreeMap::new()).expect("it plans");
+            let outside = plan.root_occurrence.unwrap();
+            let root = plan.semantic.child_origin(outside, 1).unwrap();
+            let mut held = Vec::new();
+            let mut at = root;
+            for _ in 0..size {
+                held.push(at);
+                held.push(plan.semantic.child_origin(at, 0).unwrap());
+                at = plan.semantic.child_origin(at, 1).unwrap();
+            }
+            held.push(at);
+            [false, true].map(|backwards| {
+                let mut asked = held.clone();
+                if backwards {
+                    asked.reverse();
+                }
+                SEARCH_STEPS.with(|steps| steps.set(0));
+                let mut subtree = EscapeSubtree::of(root);
+                for origin in &asked {
+                    assert!(subtree.contains(&plan, *origin).unwrap(), "{origin:?}");
+                }
+                assert!(!subtree.contains(&plan, outside).unwrap());
+                let steps = SEARCH_STEPS.with(|steps| steps.get());
+                assert_eq!(steps, held.len());
+                for origin in asked {
+                    assert!(checked_ih_escape_subtree_contains(&plan, root, origin).unwrap());
+                }
+                assert!(!checked_ih_escape_subtree_contains(&plan, root, outside).unwrap());
+                steps
+            })
+        });
+        assert!(steps[1][0] <= 3 * steps[0][0], "{steps:?}");
+    }
 
     /// Promise class: durable invariant. The row orders coordinates; the
     /// building owner's input ordinals may be in a different order. A missing

@@ -871,6 +871,43 @@ fn closure_defines_a_planned_member(
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Edges followed and children read by the two searches that must do each
+    /// once: [`reachable_nodes`] and `aggregates::EscapeSubtree`.
+    pub(super) static SEARCH_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn search_step() {
+    SEARCH_STEPS.with(|steps| steps.set(steps.get() + 1));
+}
+
+/// The nodes that `starts` reach along `edges`. Every edge is followed once, at
+/// the first visit of its source.
+fn reachable_nodes(
+    nodes: usize,
+    edges: impl Iterator<Item = (StaticNodeId, StaticNodeId)>,
+    starts: impl Iterator<Item = StaticNodeId>,
+) -> BTreeSet<StaticNodeId> {
+    let mut outgoing = vec![Vec::new(); nodes];
+    for (from, to) in edges {
+        outgoing[from.0 as usize].push(to);
+    }
+    let mut reachable = BTreeSet::new();
+    let mut pending = starts.collect::<Vec<_>>();
+    while let Some(node) = pending.pop() {
+        if reachable.insert(node) {
+            for to in &outgoing[node.0 as usize] {
+                #[cfg(test)]
+                search_step();
+                pending.push(*to);
+            }
+        }
+    }
+    reachable
+}
+
 /// **`RT-DECL-CLOSURE-PORT` `D7` checkpoint `1c` — THE MATRIX-OMISSION LAW, at
 /// the planning boundary.**
 ///
@@ -2255,19 +2292,9 @@ impl<'src> StaticTransitionPlan<'src> {
             ));
         }
 
-        let mut reachable = self.entries.iter().copied().collect::<BTreeSet<_>>();
-        reachable.extend([terminal, trap_terminal]);
-        loop {
-            let before = reachable.len();
-            for edge in &self.edges {
-                if reachable.contains(&edge.from) {
-                    reachable.insert(edge.to);
-                }
-            }
-            if reachable.len() == before {
-                break;
-            }
-        }
+        let edges = self.edges.iter().map(|edge| (edge.from, edge.to));
+        let starts = self.entries.iter().copied().chain([terminal, trap_terminal]);
+        let reachable = reachable_nodes(self.nodes.len(), edges, starts);
         if reachable != closed_nodes {
             return Err(planner_error(
                 "closed graph contains unreachable transitions",
@@ -2757,6 +2784,7 @@ impl<'src> StaticTransitionPlan<'src> {
 mod tests {
 
     use super::super::*;
+    use super::{reachable_nodes, SEARCH_STEPS};
     use crate::{RuntimeMatchCase, RuntimeTrap, RuntimeTrapCode, RuntimeValue};
     use super::super::tests::{
         D2G_DECLARATION, b2o_retained_closure, b2o_transparent_declaration, b2o_two_closure_fixture,
@@ -2779,6 +2807,42 @@ mod tests {
         crate::OrientedSubcontinuationPlanV1,
     ) {
         (d2g_declaration(true), d2g_entry(), d2g_oriented_plan())
+    }
+
+    /// RT-NATIVE-PLANNER-VISITS-EACH-EDGE-ONCE AC-3. Durable invariant: the search
+    /// for reachable nodes follows each edge at most once.
+    ///
+    /// MEASURED: edges followed on a chain whose edges stand in the order that
+    /// serves a repeated scan worst, and on the chain with every edge twice and a
+    /// way back. CLAIMED: the work grows with the edges and not with their number
+    /// times the depth. THE GAP: made-up graphs, not a planned program.
+    #[test]
+    fn the_search_for_reachable_nodes_follows_each_edge_once() {
+        let search = |edges: &[(u32, u32)], nodes: usize| {
+            SEARCH_STEPS.with(|steps| steps.set(0));
+            let edges = edges.iter().map(|(from, to)| (StaticNodeId(*from), StaticNodeId(*to)));
+            let reached = reachable_nodes(nodes, edges, [StaticNodeId(0)].into_iter());
+            let reached = reached.into_iter().map(|node| node.0).collect::<Vec<_>>();
+            (reached, SEARCH_STEPS.with(|steps| steps.get()))
+        };
+        let steps = [200_u32, 400].map(|size| {
+            let chain = (0..size).rev().map(|node| (node, node + 1)).collect::<Vec<_>>();
+            // One node more than the chain reaches.
+            let nodes = size as usize + 2;
+            let (reached, steps) = search(&chain, nodes);
+            assert_eq!(reached, (0..=size).collect::<Vec<_>>());
+            assert_eq!(steps, chain.len());
+
+            let mut tangled = [chain.clone(), chain].concat();
+            tangled.push((size, 0));
+            // An edge that starts at the node out of reach is not followed.
+            tangled.push((size + 1, 0));
+            let (reached, twice) = search(&tangled, nodes);
+            assert_eq!(reached, (0..=size).collect::<Vec<_>>());
+            assert_eq!(twice, tangled.len() - 1);
+            steps
+        });
+        assert!(steps[1] <= 3 * steps[0], "{steps:?}");
     }
 
     /// `D2h` — the bijection round-trips on production planner state.
