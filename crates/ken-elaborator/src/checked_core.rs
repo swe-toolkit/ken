@@ -4834,10 +4834,9 @@ fn projection_base_type(
     }
 }
 
-/// The Sigma that a checked type is, or that a bare name stands for: a `def` or a
-/// record. An applied name is not unfolded: it may be a class, whose values are
-/// stored under names of their own, and the package does not say which names are
-/// classes. A name with metadata of its own is not taken for a pair either.
+/// The Sigma that a checked type is, or that a name stands for, bare or with arguments:
+/// a `def`, a record or a class. Its parts are known by their places. A name with
+/// metadata of its own is not taken for a pair.
 fn structural_sigma_type(
     semantic: &CheckedCoreSemanticInputs,
     ty: &[u8],
@@ -4845,26 +4844,50 @@ fn structural_sigma_type(
     let mut current = ty.to_vec();
     let mut unfolded = BTreeSet::new();
     loop {
-        let mut cursor = CanonicalCursor::new(&current);
-        match cursor.read_tag_ref()? {
-            "sigma" => return Ok(Some(current)),
-            "const" => {}
-            _ => return Ok(None),
+        if CanonicalCursor::new(&current).read_tag_ref()? == "sigma" {
+            return Ok(Some(current));
         }
-        let symbol = decode_stable_symbol(&mut cursor)?;
-        if semantic.class_instance_metadata.contains_key(&symbol)
-            || semantic.record_sigma_metadata.contains_key(&symbol)
+        let Some(spine) = checked_head_spine(&current)? else {
+            return Ok(None);
+        };
+        if spine.head != "const"
+            || semantic.class_instance_metadata.contains_key(&spine.symbol)
+            || semantic.record_sigma_metadata.contains_key(&spine.symbol)
         {
             return Ok(None);
         }
-        let Some(body) = delivered_transparent_body(semantic, &symbol)? else {
+        let Some((level_params, body)) = delivered_definition(semantic, &spine.symbol)? else {
             return Ok(None);
         };
-        if !unfolded.insert(symbol) {
+        let levels = spine.level_arguments(level_params)?;
+        let Some(next) = applied_body(&body, &levels, &spine.arguments)? else {
+            return Ok(None);
+        };
+        // No declaration of a checked package reaches itself with the same arguments.
+        if !unfolded.insert(current) {
             return Ok(None);
         }
-        current = body;
+        current = next;
     }
+}
+
+/// The body of a declaration with its arguments in the place of its binders.
+fn applied_body(
+    body: &[u8],
+    levels: &BTreeMap<u64, &[u8]>,
+    arguments: &[&[u8]],
+) -> Result<Option<Vec<u8>>, String> {
+    let mut body = rewrite_canonical_term(body, CanonicalTypeEdit::Levels(levels))?;
+    for argument in arguments {
+        let mut cursor = CanonicalCursor::new(&body);
+        if cursor.read_tag_ref()? != "lam" {
+            return Ok(None);
+        }
+        skip_term(&mut cursor)?; // domain
+        body =
+            rewrite_canonical_term(&body[cursor.pos..], CanonicalTypeEdit::Substitute(argument))?;
+    }
+    Ok(Some(body))
 }
 
 fn checked_record_sigma_view(
@@ -5297,27 +5320,27 @@ fn canonical_pi_codomain(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
 }
 
 fn record_head_symbol_from_type(bytes: &[u8]) -> Result<Option<StableSymbol>, String> {
-    let mut cursor = CanonicalCursor::new(bytes);
-    let symbol = record_head_symbol_from_type_cursor(&mut cursor)?;
-    Ok(symbol)
+    Ok(head_and_arity(&mut CanonicalCursor::new(bytes))?.map(|(symbol, _)| symbol))
 }
 
-fn record_head_symbol_from_type_cursor(
+/// The declaration or the family at the head of a type, with the number of its arguments.
+/// Another head is not read further: the cursor then stands inside it.
+fn head_and_arity(
     cursor: &mut CanonicalCursor<'_>,
-) -> Result<Option<StableSymbol>, String> {
-    match cursor.read_tag()?.as_str() {
-        "const" | "ind_former" => {
-            let symbol = decode_stable_symbol(cursor)?;
-            skip_levels(cursor)?;
-            Ok(Some(symbol))
+) -> Result<Option<(StableSymbol, usize)>, String> {
+    let mut arity = 0;
+    let symbol = loop {
+        match cursor.read_tag_ref()? {
+            "app" => arity += 1,
+            "const" | "ind_former" => break decode_stable_symbol(cursor)?,
+            _ => return Ok(None),
         }
-        "app" => {
-            let symbol = record_head_symbol_from_type_cursor(cursor)?;
-            skip_term(cursor)?;
-            Ok(symbol)
-        }
-        _ => Ok(None),
+    };
+    skip_levels(cursor)?;
+    for _ in 0..arity {
+        skip_term(cursor)?;
     }
+    Ok(Some((symbol, arity)))
 }
 
 fn type_has_dependent_sigma(bytes: &[u8]) -> Result<bool, String> {
@@ -6588,6 +6611,14 @@ fn delivered_transparent_body(
     semantic: &CheckedCoreSemanticInputs,
     symbol: &StableSymbol,
 ) -> Result<Option<Vec<u8>>, String> {
+    Ok(delivered_definition(semantic, symbol)?.map(|(_, body)| body))
+}
+
+/// The level parameters and the body of a transparent declaration.
+fn delivered_definition(
+    semantic: &CheckedCoreSemanticInputs,
+    symbol: &StableSymbol,
+) -> Result<Option<(Vec<u64>, Vec<u8>)>, String> {
     let Some(bytes) = semantic.declarations.get(symbol) else {
         return Ok(None);
     };
@@ -6595,10 +6626,10 @@ fn delivered_transparent_body(
     if cursor.read_tag()? != "transparent" || decode_stable_symbol(&mut cursor)? != *symbol {
         return Ok(None);
     }
-    decode_level_params(&mut cursor)?;
+    let level_params = decode_level_params(&mut cursor)?;
     skip_term(&mut cursor)?; // declared type
     let body = capture_canonical_term(&mut cursor)?;
-    Ok((cursor.remaining() == 0).then_some(body))
+    Ok((cursor.remaining() == 0).then_some((level_params, body)))
 }
 
 /// Kind follows the kernel: Pi takes the codomain's kind; Sigma is Omega
@@ -6714,23 +6745,6 @@ fn head_spine_sort_kind(
     semantic: &CheckedCoreSemanticInputs,
     ty: &[u8],
 ) -> Result<Option<SortKind>, String> {
-    fn head_and_arity(
-        cursor: &mut CanonicalCursor<'_>,
-    ) -> Result<Option<(StableSymbol, usize)>, String> {
-        match cursor.read_tag()?.as_str() {
-            "app" => {
-                let head = head_and_arity(cursor)?;
-                skip_term(cursor)?;
-                Ok(head.and_then(|(symbol, count)| count.checked_add(1).map(|n| (symbol, n))))
-            }
-            "const" | "ind_former" => {
-                let symbol = decode_stable_symbol(cursor)?;
-                skip_levels(cursor)?;
-                Ok(Some((symbol, 0)))
-            }
-            _ => Ok(None),
-        }
-    }
     let mut cursor = CanonicalCursor::new(ty);
     let Some((head, arity)) = head_and_arity(&mut cursor)? else {
         return Ok(None);
@@ -8511,6 +8525,119 @@ fn target (n : Int) : Int = n
     #[test]
     fn dependent_sigma_walk_consumes_int_lit_as_non_sigma_leaf() {
         assert_int_lit_walk(term_has_dependent_sigma);
+    }
+
+    /// Source: `spec/30-surface/33-declarations.md` section 5, a class is the nested pair of
+    /// its fields. Promise class: durable invariant. MEASURED: the pair that a type is found
+    /// to be. CLAIMED: each argument stands in the place of its own binder, under the binders
+    /// of the pair too. GAP: two parameters, and one name around another.
+    #[test]
+    fn a_pair_is_found_behind_a_name_with_arguments() {
+        let ty = || Term::Type(Level::zero());
+        let constant = |id| Term::Const {
+            id: GlobalId(id),
+            level_args: Vec::new(),
+        };
+        let call = |f, args: &[Term]| args.iter().cloned().fold(f, Term::app);
+        let names = ["two", "turned", "opaque", "x", "y"].map(decl_symbol);
+        let ids: Vec<_> = (1..).map(GlobalId).zip(names.iter().cloned()).collect();
+        let table = table_many(&ids);
+        // two = λa b. (_ : a) × b, and turned = λa b. two b a.
+        let two = Term::sigma(Term::var(1), Term::var(1));
+        let turned = call(constant(1), &[Term::var(0), Term::var(1)]);
+        let mut semantic = CheckedCoreSemanticInputs::default();
+        for (id, body) in [(1, two), (2, turned)] {
+            let decl = Decl::Transparent {
+                id: GlobalId(id),
+                level_params: Vec::new(),
+                ty: Term::pi(ty(), Term::pi(ty(), ty())),
+                body: Term::lam(ty(), Term::lam(ty(), body)),
+            };
+            let bytes = canonical_decl_bytes(&decl, &table).unwrap();
+            semantic
+                .declarations
+                .insert(names[id as usize - 1].clone(), bytes);
+        }
+        let bytes = |t: &Term| canonical_term_bytes(t, &table).unwrap();
+        let found = |semantic: &CheckedCoreSemanticInputs, t: &Term| {
+            structural_sigma_type(semantic, &bytes(t)).unwrap()
+        };
+        let (x, y) = (constant(4), constant(5));
+        for (name, args, pair) in [
+            (1, [x.clone(), y.clone()], Term::sigma(x.clone(), y.clone())),
+            (2, [x.clone(), y.clone()], Term::sigma(y.clone(), x.clone())),
+            // A variable of the type's own scope is one higher under the pair's binder.
+            (
+                1,
+                [x.clone(), Term::var(0)],
+                Term::sigma(x.clone(), Term::var(1)),
+            ),
+        ] {
+            assert_eq!(
+                found(&semantic, &call(constant(name), &args)),
+                Some(bytes(&pair))
+            );
+        }
+        // Too few arguments, a name without a body, and a variable are no pair.
+        for t in [
+            call(constant(1), &[x.clone()]),
+            call(constant(3), &[x.clone(), y.clone()]),
+            call(Term::var(0), &[x.clone(), y.clone()]),
+        ] {
+            assert_eq!(found(&semantic, &t), None);
+        }
+        // A level of the declaration is the one that the type gives.
+        let level = |i| Level::Var(LevelVar(i));
+        let sorted = |i| Term::sigma(Term::Type(level(i)), Term::Type(level(i)));
+        let decl = Decl::Transparent {
+            id: GlobalId(3),
+            level_params: vec![LevelVar(7)],
+            ty: Term::pi(ty(), ty()),
+            body: Term::lam(ty(), sorted(7)),
+        };
+        semantic.declarations.insert(
+            names[2].clone(),
+            canonical_decl_bytes(&decl, &table).unwrap(),
+        );
+        let head = Term::Const {
+            id: GlobalId(3),
+            level_args: vec![level(9)],
+        };
+        assert_eq!(
+            found(&semantic, &call(head, &[x.clone()])),
+            Some(bytes(&sorted(9)))
+        );
+        // The names of its fields are the package's to give.
+        let metadata = record_sigma_metadata(&names[3]);
+        semantic
+            .record_sigma_metadata
+            .insert(names[0].clone(), metadata);
+        assert_eq!(found(&semantic, &call(constant(1), &[x, y])), None);
+    }
+
+    /// Promise class: durable invariant. A type of which a variable is the head, such as
+    /// `f Int`, has no name at its head, and that is an answer and no malformed term.
+    #[test]
+    fn a_type_with_a_variable_at_its_head_has_no_head_symbol() {
+        let table = table_many(&[(GlobalId(1), decl_symbol("x"))]);
+        let x = Term::Const {
+            id: GlobalId(1),
+            level_args: Vec::new(),
+        };
+        let semantic = CheckedCoreSemanticInputs::default();
+        for t in [
+            Term::app(Term::var(0), x.clone()),
+            Term::app(Term::app(Term::var(3), x.clone()), x.clone()),
+        ] {
+            let bytes = canonical_term_bytes(&t, &table).unwrap();
+            assert_eq!(record_head_symbol_from_type(&bytes), Ok(None));
+            assert_eq!(delivered_sort_kind(&semantic, &bytes).unwrap(), None);
+        }
+        let bytes = canonical_term_bytes(&Term::app(x, Term::var(0)), &table).unwrap();
+        assert_eq!(
+            record_head_symbol_from_type(&bytes),
+            Ok(Some(decl_symbol("x")))
+        );
     }
 
     fn decl_symbol(name: &str) -> StableSymbol {
