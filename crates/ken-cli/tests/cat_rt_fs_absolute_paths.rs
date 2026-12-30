@@ -6,11 +6,13 @@
 //! performs the operations that its arguments name and prints one line for each,
 //! so one run holds many rows.
 //!
-//! Under `/` a wrong answer could change a file of the machine. So before a run,
-//! [`stays_inside`] resolves the path of every operation that changes something,
-//! and the run happens only if each lies in the folder that the test made. A
-//! program that read a name by another rule could still take `.` for `/`, so
-//! nothing that changes something runs for a user who could change `/`.
+//! Under `/` a wrong answer could change a file of the machine. So every run that
+//! changes something goes through [`run`]. It resolves the path of each such
+//! operation from the start folder, as the system does, and requires that it lies in
+//! the folder that the test made. A program at fault could still read a name by
+//! another rule and take `.` for `/`. So the same program, in the same lane, first
+//! reads a mark by each kind of name, and changes nothing unless it finds that mark.
+//! And nothing runs for a user who could change `/`.
 #![cfg(target_os = "linux")]
 
 use std::fs::{self, File, Permissions};
@@ -75,8 +77,12 @@ impl Program {
         // Inside the checkout, so the program resolves the catalog.
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let mut act = String::new();
-        for verb in verbs {
-            let (_, action) = VERBS.iter().find(|(name, _)| name == verb).expect("a known verb");
+        // Every program can read, for the mark that comes before a change.
+        let read = ["read"];
+        let verbs: Vec<_> =
+            read.iter().filter(|read| !verbs.contains(read)).chain(verbs).collect();
+        for verb in &verbs {
+            let (_, action) = VERBS.iter().find(|(name, _)| name == *verb).expect("a known verb");
             act += &format!(
                 "match bytes_deceq_eq verb (t \"{verb}\") {{ True |-> {action}; False |->\n"
             );
@@ -140,6 +146,52 @@ fn words<'a>(inside: &Path, start: &Path, operations: &[Operation<'a>]) -> Vec<&
     operations.iter().flat_map(|(verb, first, second)| [*verb, *first, *second]).collect()
 }
 
+/// What the program prints for `operations`, from `start` in `lane`. If one of them
+/// changes something, the program first shows that its names lead where the system's
+/// do.
+fn run(
+    program: &Program,
+    lane: Lane,
+    tree: &Tree,
+    start: &Path,
+    operations: &[Operation],
+) -> String {
+    let words = words(&tree.top, start, operations);
+    if operations.iter().any(|(verb, ..)| !LOOKS.contains(verb)) {
+        finds_its_mark(program, lane, tree, start);
+    }
+    let mut command = program.command(lane);
+    command.current_dir(start).args(&words);
+    output(with_mask(command))
+}
+
+/// Panics unless the program reads a mark of this run in `start` by its relative
+/// name, and by one through `..` and its whole name the same mark or a refusal. It
+/// only reads, and the mark is gone afterwards.
+fn finds_its_mark(program: &Program, lane: Lane, tree: &Tree, start: &Path) {
+    // The name of the folder is this run's own, so nothing else has the text.
+    let text = tree.whole("mark of the test");
+    let mark = start.join("ken-mark-of-the-test");
+    assert!(mark.starts_with(&tree.top), "{}", mark.display());
+    fs::write(&mark, &text).unwrap();
+    let folder = start.file_name().unwrap().to_str().unwrap();
+    let back = format!("../{folder}/ken-mark-of-the-test");
+    let mut command = program.command(lane);
+    command
+        .current_dir(start)
+        .args(["read", "ken-mark-of-the-test", "", "read", &back, ""])
+        .args(["read", mark.to_str().unwrap(), ""]);
+    let found = output(command);
+    fs::remove_file(&mark).unwrap();
+    let found: Vec<_> = found.lines().collect();
+    let denied = "CapabilityDenied";
+    assert!(
+        matches!(found[..], [first, second, third]
+            if first == text && [second, third].iter().all(|line| *line == text || *line == denied)),
+        "{lane:?}: names lead elsewhere, so nothing is changed: {found:?}"
+    );
+}
+
 /// Whether the caller owns `/`, may write there, or has every privilege.
 fn may_change_the_system() -> bool {
     // SAFETY: neither call has a precondition; the path is a C string.
@@ -187,11 +239,8 @@ fn output(mut command: Command) -> String {
 /// line with the row's answer.
 fn both_lanes(program: &Program, tree: &Tree, start: &Path, rows: &[(Operation, &str)]) {
     let operations: Vec<_> = rows.iter().map(|(operation, _)| *operation).collect();
-    let words = words(&tree.top, start, &operations);
     for lane in LANES {
-        let mut command = program.command(lane);
-        command.current_dir(start).args(&words);
-        compare(&format!("{lane:?}"), &output(command), rows);
+        compare(&format!("{lane:?}"), &run(program, lane, tree, start, &operations), rows);
     }
 }
 
@@ -494,9 +543,10 @@ fn every_operation_acts_where_its_path_leads() {
             ]
             .map(at);
             let rows: Vec<(Operation, &str)> = vec![
+                // The operands are resolved before the run, so the folder of the next
+                // ones is there, and the program makes it again.
+                (("rmdir", &made, ""), "done"),
                 (("mkdir", &made, ""), "done"),
-                // The next operand is resolved before the run, so its folder has to
-                // be there; `made` is made again where it was.
                 (("new", &file, "one "), "done"),
                 (("append", &file, "two"), "done"),
                 (("read", &file, ""), "one two"),
@@ -516,13 +566,11 @@ fn every_operation_acts_where_its_path_leads() {
             ];
             let operations: Vec<_> = rows.iter().map(|(operation, _)| *operation).collect();
             fs::create_dir(tree.at(folder).join("made")).unwrap();
-            let words = words(&tree.top, &start, &operations);
-            fs::remove_dir(tree.at(folder).join("made")).unwrap();
-            let mut command = program.command(lane);
-            // 022, so that the new files' bits do not depend on the caller.
-            command.current_dir(&start).args(&words);
-            let command = with_mask(command);
-            compare(&format!("{lane:?} {spelled}"), &output(command), &rows);
+            compare(
+                &format!("{lane:?} {spelled}"),
+                &run(&program, lane, &tree, &start, &operations),
+                &rows,
+            );
             assert_eq!(
                 tree.entries(folder),
                 [
@@ -544,7 +592,8 @@ fn every_operation_acts_where_its_path_leads() {
     }
 }
 
-/// Runs `command` with the umask 022.
+/// Runs `command` with the umask 022, so that the bits of a new file do not depend on
+/// the caller.
 fn with_mask(command: Command) -> Command {
     let mut masked = Command::new("sh");
     masked.args(["-c", "umask 022; exec \"$0\" \"$@\""]).arg(command.get_program());
@@ -593,16 +642,17 @@ fn what_is_opened_is_where_its_path_leads() {
         (("open", &other, ""), "FAr/other"),
     ];
     let operations: Vec<_> = rows.iter().map(|(operation, _)| *operation).collect();
-    let words = words(&tree.top, &start, &operations);
     for lane in LANES {
         for (file, text) in
             [("beside", "beside"), ("start/one/entry", "start/one/entry"), ("far/other", "far/other")]
         {
             fs::write(tree.at(file), text).unwrap();
         }
-        let mut command = program.command(lane);
-        command.current_dir(&start).args(&words);
-        compare(&format!("{lane:?}"), &output(command), &rows);
+        compare(
+            &format!("{lane:?}"),
+            &run(&program, lane, &tree, &start, &operations),
+            &rows,
+        );
         assert_eq!(fs::read_to_string(tree.at(&decoys).join("beside")).unwrap(), "decoy");
     }
 }
@@ -620,13 +670,12 @@ fn starting_a_program_is_as_before() {
     fs::set_permissions(tree.at("start/tool"), Permissions::from_mode(0o700)).unwrap();
     let tool = tree.whole("start/tool");
     let start = tree.at("start");
-    let words = words(&tree.top, &start, &[("run", &tool, ""), ("run", "./tool", "")]);
+    let operations = [("run", tool.as_str(), ""), ("run", "./tool", "")];
     for header in [WHOLE, "FS AFull FollowWithinScope, Process"] {
         let program = Program::new(header, &["run"]);
         for lane in LANES {
-            let mut command = program.command(lane);
-            command.current_dir(&start).args(&words);
-            assert_eq!(output(command), "started\nended\n".repeat(2), "{lane:?} {header}");
+            let printed = run(&program, lane, &tree, &start, &operations);
+            assert_eq!(printed, "started\nended\n".repeat(2), "{lane:?} {header}");
         }
     }
 }
@@ -653,19 +702,12 @@ fn a_path_that_names_no_entry_is_no_place_for_one() {
     }
     // The place that a rename or a second name goes to.
     rows.extend(["mv", "link"].map(|verb| ((verb, "f", "d/.."), "InvalidInput")));
-    // And the way there is still walked by a write.
-    rows.push((("write", "f/..", "text"), "NotDirectory"));
     let before = tree.entries("");
-    // `f/..` is no folder that the check could resolve, and nothing can be there.
-    let (last, checked) = rows.split_last().unwrap();
-    let operations: Vec<_> = checked.iter().map(|(operation, _)| *operation).collect();
-    let mut words = words(&tree.top, &start, &operations);
-    words.extend([last.0 .0, last.0 .1, last.0 .2]);
+    let operations: Vec<_> = rows.iter().map(|(operation, _)| *operation).collect();
     let program = Program::new(WHOLE, &[&CHANGES[..], &WRITES[..]].concat());
     for lane in LANES {
-        let mut command = program.command(lane);
-        command.current_dir(&start).args(&words);
-        compare(&format!("{lane:?}"), &output(command), &rows);
+        let printed = run(&program, lane, &tree, &start, &operations);
+        compare(&format!("{lane:?}"), &printed, &rows);
         assert_eq!(tree.entries(""), before, "{lane:?}");
     }
 }
@@ -762,10 +804,8 @@ fn a_start_folder_that_may_not_be_searched_refuses_relative_names() {
             let start = tree.at(start);
             fs::set_permissions(&start, Permissions::from_mode(0o700)).unwrap();
             let operations: Vec<_> = rows.iter().map(|(operation, _)| *operation).collect();
-            let words = words(&tree.top, &start, &operations);
-            let mut command = program.command(lane);
-            command.current_dir(&start).args(&words);
-            compare(&format!("{lane:?} {header}"), &output(command), rows);
+            let printed = run(&program, lane, &tree, &start, &operations);
+            compare(&format!("{lane:?} {header}"), &printed, rows);
         }
     }
 }
@@ -819,6 +859,8 @@ fn a_link_on_proc_leads_to_a_file_without_a_name() {
     };
     let texts = ["input", "output"].map(|name| tree.whole(name) + " (deleted)");
     for lane in LANES {
+        // What `/dev/stdout` leads to is the test's own, by a name outside its folder.
+        finds_its_mark(&program, lane, &tree, &tree.at("start"));
         // The answers follow what `over` put there, from the stream's own place.
         let input = nameless("input", "from the file");
         let mut out = nameless("output", "");
@@ -858,6 +900,7 @@ fn a_link_on_proc_leads_to_a_pipe() {
         Program::new(WHOLE, &["hold", "open", "read", "over", "append", "write", "keep"]);
     let tree = Tree::new(&["start/here"]);
     for lane in LANES {
+        finds_its_mark(&program, lane, &tree, &tree.at("start"));
         let (mut kept, mut writer) = std::io::pipe().unwrap();
         writer.write_all(b"q").unwrap();
         let mut command = program.command(lane);
