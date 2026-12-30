@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-PAIR-FROM-A-MATCH-ARM
 title: "A pair written as the arm of a match is refused natively, so no recursive function can answer with a pair, and half of a pair that a match gives cannot be read"
-status: ready
+status: closed
 owner: language
 size: S
 tier: T1
@@ -84,3 +84,7 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 Checks: 3 fired: searched the issue files by both refusal texts; none. 9 fired:
 the constructor in place of the pair, and the pair outside an arm, were each
 measured. 4 fired: `ken run` accepts all refused programs.
+
+**Closed 2026-12-30, not built:** most of its programs build since UNION-65 and
+`LANG-NATIVE-CLASS-WITH-TWO-FIELDS-HANDED-ON`. The rest goes to
+`LANG-NATIVE-PAIR-BEHIND-A-LET`.

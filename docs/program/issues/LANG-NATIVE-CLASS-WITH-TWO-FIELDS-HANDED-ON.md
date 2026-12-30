@@ -7,7 +7,7 @@ size: M
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [LANG-NATIVE-PAIR-BEHIND-A-LET]
 github: null
 origin: "language-implementer evt_658wkhzec7kk8, seen in LANG-NATIVE-LIBRARY-CLASSES. Measured and Steward-framed 2026-12-30. L1b."
 ---
