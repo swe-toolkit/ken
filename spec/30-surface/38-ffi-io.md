@@ -220,7 +220,24 @@ acquisition. This does not change the `readFile` or `writeFile` types.
 It requires full authority and the write right, but not the create right.
 It never creates a file and preserves its contents. A missing file gives
 `NotFound`. The open does not wait: a FIFO without a reader is refused with
-the host's error, as is a file for which the host would have to wait.
+the host's error, as is a file for which the host would have to wait. The
+host opens it with `O_NONBLOCK`, then clears that flag before returning the
+handle. If clearing it fails, the open fails. A subsequent `writeNext` to
+a full pipe waits for room; it does not inherit the nonblocking open.
+
+When opening a named pipe, `ResourceRead` and `readFile` wait for a writer.
+`ResourceWriteCreate` waits for a reader if opening an existing pipe;
+`CreateNew` and `CreateNewPrivate` instead return `AlreadyExists`.
+`ResourceMetadata` does not wait for either end. `readFile` reads the
+pipe's octets through end, without seeking. `writeFile` and `append_file`
+retain their existing behavior on a pipe and do not wait for a reader.
+For an admitted transfer (§1.7.1), `readNext` waits for octets and
+`writeNext` waits for room. A signal whose default action terminates the
+program ends each of these waits; a claimed signal does not, as for
+sleep (§1.15).
+
+An open never makes the opened terminal the program's controlling
+terminal. The Linux host sets `O_NOCTTY` on every leaf open.
 
 A handle opened to read or to write can also be described with
 `resourceMetadata` if the capability holds the metadata right; otherwise the
@@ -511,10 +528,10 @@ to a buffer-only operation reports the reversed payload. Valid same-kind
 controls succeed. These two rejecting directions and the two accepting
 controls are one non-degenerate conformance unit.
 
-#### 1.7.1 Buffer views and positioned single transfers
+#### 1.7.1 Buffer views and single transfers
 
-There is no hidden file cursor and no mutable buffer cursor. The runtime tracks
-one initialized live window per buffer, while Ken observes only:
+There is no mutable buffer cursor. The runtime tracks one initialized
+live window per buffer, while Ken observes only:
 
 - the opaque `BufferHandle`;
 - an immutable `BufferWindow` request descriptor;
@@ -539,7 +556,7 @@ handle outside `withBuffer`. The handle may be copied as an ordinary checked
 value, but every copy denotes that same acquisition and becomes invalid when
 the bracket settles.
 
-The public prelude API has these argument and result shapes:
+The checked API has these argument and result shapes:
 
 ```ken
 proc withBuffer (a : Auth) (e : Type) (r : Type) (capacity : Int)
@@ -551,6 +568,14 @@ proc readAt (a : Auth) (file : Resource ResourceKind.FsHandle) (fileOffset : Int
   : HostIO a (Result ResourceError ReadProgress) visits [FS]
 
 proc writeAt (a : Auth) (file : Resource ResourceKind.FsHandle) (fileOffset : Int)
+  (buffer : BufferHandle) (span : BufferSpan)
+  : HostIO a (Result ResourceError WriteProgress) visits [FS]
+
+proc readNext (a : Auth) (file : Resource ResourceKind.FsHandle)
+  (buffer : BufferHandle) (window : BufferWindow)
+  : HostIO a (Result ResourceError ReadProgress) visits [FS]
+
+proc writeNext (a : Auth) (file : Resource ResourceKind.FsHandle)
   (buffer : BufferHandle) (span : BufferSpan)
   : HostIO a (Result ResourceError WriteProgress) visits [FS]
 
@@ -588,30 +613,34 @@ structural `Nat` attempt budget equal to its byte length. User code can neither
 forge the budget nor choose a different one.
 
 Every `BufferSpan` has an exact buffer-acquisition binding. A successful
-`readAt` or `thaw` binds the span it mints to the buffer acquisition used by
-that call. An acquisition is one resource lifetime: closing a buffer and
-later acquiring another starts a different acquisition, regardless of internal
-storage reuse. User code can neither forge nor project the binding. A remainder
-span derived by checked library code preserves the original binding.
+`readAt`, `readNext`, or `thaw` binds the span it mints to the buffer
+acquisition used by that call. An acquisition is one resource lifetime:
+closing a buffer and later acquiring another starts a different acquisition,
+regardless of internal storage reuse. User code can neither forge nor
+project the binding. A remainder span derived by checked library code
+preserves the original binding.
 
-`spanBytes`/`freeze` and `writeAt` accept a span only with the exact buffer
-acquisition to which it is bound. A different acquisition returns
-`InvalidBounds`, even when capacity, start, length, and live-window shape all
-match. Existing host-width admission retains precedence, so a foreign-span
-`writeAt` whose file offset is rejected there still returns `InvalidOffset`.
-After host-width admission, span validity is decided before copying or exposing
-bytes and before any backend write. Acquisition mismatch and numeric
+`spanBytes`/`freeze`, `writeAt`, and `writeNext` accept a span only with the
+exact buffer acquisition to which it is bound. A different acquisition
+returns `InvalidBounds`, even when capacity, start, length, and live-window
+shape all match. Existing host-width admission retains precedence for
+`writeAt`, so a foreign-span `writeAt` whose file offset is rejected there
+still returns `InvalidOffset`. Span validity is decided before copying or
+exposing bytes and before any backend write. Acquisition mismatch and numeric
 live-window invalidity deliberately share `InvalidBounds`: both mean that the
 span is not valid for the supplied buffer, and no relative ordering between
 those two same-identity failures is public. If the acquisition matches, the
 existing resource errors retain their identities; in particular, using the
 span with that exact acquisition after it closes returns `Closed`.
 
-At the public prelude boundary the two explicitly positioned transfers are:
+The two explicitly positioned transfers and the two transfers in order
+are homed in `Capability.System.IO`:
 
 ```text
 readAt file fileOffset bufferHandle window
 writeAt file fileOffset bufferHandle span
+readNext file bufferHandle window
+writeNext file bufferHandle span
 ```
 
 For a positive admitted request, each wrapper projects the exact
@@ -632,10 +661,37 @@ this limit returns `InvalidOffset` at its existing check: before dispatch for
 the file offset or `setLength` length, and before backend I/O for the sum.
 A value at or below the limit passes the width check but does not guarantee
 success; an I/O refusal by the backend (for example `EFBIG`) is reported as
-`ResourceHostIO`. Neither operation mutates a file-description cursor.
-Sequential reads, writes, copies, and seek-like state are derived code
-that explicitly threads `fileOffset + transferred`. There is no seek
-primitive or relative file I/O, and PX8 adds no vectored I/O.
+`ResourceHostIO`. `readAt` and `writeAt` use only their explicit offset;
+neither uses nor moves the opening's position. There is no seek primitive
+or vectored I/O in this API.
+
+A new opening has its own position, initially zero. `readNext` and
+`writeNext` transfer at that position and advance it by the number of
+octets transferred. Refusal and `ReadEof` leave it unchanged. A second
+opening of the same object has an independent position. A standard stream
+held with `withStandardStream` is not a new opening: its position is
+shared (§1.18). `setLength` neither uses nor moves the position.
+
+`readNext` requires `READ` and admits its window as `readAt` does.
+`writeNext` requires `WRITE` and admits its span as `writeAt` does. Neither
+has a file-offset check. The read retains the buffer-tail cap and the
+checked zero-effective result; the write retains the exact span-acquisition
+check. Both apply to regular files as well as to pipes and terminals. For
+a positive admitted request the host makes one read or write in order,
+with the progress partition of §1.7.2. On a positive read, `ReadEof` says
+this read found the end; a terminal can supply more octets later. A
+positive otherwise valid `readAt` or `writeAt` on a pipe still returns
+`ResourceHostIO (IOError.Other 29)` on Linux (`ESPIPE`) and transfers no
+octets.
+
+The host operations are `FsReadNext` (`0x031E`) and `FsWriteNext` (`0x031F`),
+both labeled `FS`. They use `ResourceStreamReadRequestV1` and
+`ResourceStreamWriteRequestV1`, respectively, with an `FsHandle` in the
+stream field and no file offset. The existing Process operations
+`ResourceStreamRead` (`0x0408`) and `ResourceStreamWrite` (`0x0409`) keep
+their codes, layouts and kinds. In the export check, each new operation
+uses both an `FsHandle` acquisition and a buffer acquisition, as
+`FsReadAt` and `FsWriteAt` do.
 
 `setLength` and `sync` are explicit imports from `Capability.System.IO`.
 Both operate on a live `ResourceWriteCreate` handle (any creation policy)
@@ -745,9 +801,10 @@ checked IDs.
 
 `TransferCount` is constructor-private, strictly positive, and bounded by the
 effective request: the post-validation length after any in-range tail cap. For
-`readAt`, this is the post-cap window length; for `writeAt`, it is the remaining
-input-span length. For a count `n`, `0 < n ≤ effective request`, and its
-remaining request budget is `effective request - n`; the raw caller-requested
+`readAt` and `readNext`, this is the post-cap window length; for `writeAt` and
+`writeNext`, it is the remaining input-span length. For a count `n`,
+`0 < n ≤ effective request` and its remaining request budget is
+`effective request - n`; the raw caller-requested
 length is not a progress bound after capping. Thus a tail-capped `readAt` with
 raw request 8, effective request 4, and count and span length 4 has remaining
 request budget 0 and total request budget `count + remaining = 4`. It has an
@@ -789,16 +846,17 @@ The private positive-transfer contracts re-exposed by the checked wrappers
 include these propositions (`remaining` and `effective_request` denote the
 `Int` budgets fixed above):
 
-- **write positivity/bounds:** successful `writeAt` on positive remaining bytes
-  yields `WriteProgress.Wrote n` with `And (IsTrue (leq_int 1 n))
-  (IsTrue (leq_int n remaining))`;
-- **read positivity/bounds:** successful `readAt` on a positive effective
-  request yields either `ReadProgress.ReadEof` or
+- **write positivity/bounds:** successful `writeAt` or `writeNext` on
+  positive remaining bytes yields `WriteProgress.Wrote n` with
+  `And (IsTrue (leq_int 1 n)) (IsTrue (leq_int n remaining))`;
+- **read positivity/bounds:** successful `readAt` or `readNext` on a positive
+  effective request yields either `ReadProgress.ReadEof` or
   `ReadProgress.ReadSome span n` with
   `And (IsTrue (leq_int 1 n)) (IsTrue (leq_int n effective_request))`
   and `Equal Int (length span) n`;
-- **position and bounds:** every transfer uses the explicit nonnegative file
-  offset and an overflow-checked effective range; and
+- **position and bounds:** `readAt` and `writeAt` use the explicit nonnegative
+  file offset and an overflow-checked effective range; `readNext` and
+  `writeNext` use the opening's position and the admitted buffer range; and
 - **tail capping:** a request that starts in range but extends beyond the buffer
   tail uses the capped effective range for every progress bound and remaining
   request budget, while an out-of-range start fails.
@@ -4288,21 +4346,25 @@ bracket does not return a special closed-stream error for it.
 The bracket takes no `Cap` argument. The rights are independent of the
 program's FS authority: `ANone` suffices. The handle has no originating
 grant, so revoking an FS grant does not end it. There is no write or
-directory-enumeration right. An otherwise valid `writeAt` on held standard
-input or `readAt` on held standard output or error returns
-`ResourceError.RightNotHeld`. A file-backed mapping of held standard input
-needs only the read right, for both protections of §1.9. A
+directory-enumeration right. An otherwise valid `writeAt` or `writeNext`
+on held standard input, or `readAt` or `readNext` on held standard output
+or error, returns `ResourceError.RightNotHeld`. A file-backed mapping
+of held standard input needs only the read right, for both protections
+of §1.9. A
 `MappingProt.ReadWrite` mapping is private, so a write to it does not reach
 the file. The mapping has no originating grant either.
 
 `resourceMetadata` describes the held object at the time of each call,
 including its current size, device and inode where supplied by the existing
 metadata contract. It does not report a kind inferred from the stream's
-name. `readAt` and `readRange` use their ordinary positioned-read semantics.
-`ConsoleOp.Read` on standard input reads from the stream's current position;
-`readAt` does not move that position. It may read earlier octets of the
-same open file, including octets the parent has already read. It cannot
-open another file and does not add a seek operation.
+name. The duplicate shares the stream's position with `ConsoleOp.Read`
+(`read`) and with every process holding that same stream. `readNext` on
+held standard input reads from and advances this shared position by the
+octets it transfers. `readAt` and `readRange` use their ordinary
+positioned-read semantics and do not move the position. A positioned read
+may read earlier octets of the same open file, including octets the parent
+has already read. It cannot open another file and does not add a seek
+operation.
 
 For a positive, otherwise valid `readAt` request at offset zero on held
 standard input, the Linux results below use the existing `FileKind` and

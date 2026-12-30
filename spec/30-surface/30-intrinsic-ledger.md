@@ -216,6 +216,8 @@ alone reserves a name.
 | `release` (package) | The same Resource package exports the checked explicit settlement operation, not a floor member. |
 | `BufferHandle` (package, abstract) | `Capability.System.Buffer` homes this checked type alone; its `PrivateBufferHandle` constructor is not public or a floor identity. |
 | `readAt` (package) | `Capability.System.IO` exports the checked bounded read wrapper; it returns floor `ReadProgress`. |
+| `readNext` (package) | The same IO package exports the bounded read in order (§38 §1.7.1); it returns floor `ReadProgress`. |
+| `writeNext` (package) | The same IO package exports the bounded write in order (§38 §1.7.1); it returns floor `WriteProgress`. |
 | `withDirectory` (package) | `Capability.Filesystem.Authority` exports the checked bracket for private directory acquisition (`38 §1.14`). |
 | `withCapabilityAt`, `withEntryCapabilityAt` (package) | `Capability.Filesystem.Authority` exports the checked brackets that give their body a capability at an opened directory (`38 §1.14.3`); neither is a floor name. |
 | `readDirectoryBatch` (package) | `Capability.System.IO` exports the checked batch wrapper; it accepts floor `DirectoryHandle` and returns a result over floor `DirectoryProgress` (`38 §1.14`). |

@@ -656,6 +656,8 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `console_resp` | B | Checked Console response operation, no H row. |
 | `intToChar` | H | `Core.Classes.LawfulClasses` beside `charToInt`. |
 | `writeAt` | H | `Capability.System.IO` beside `readAt`. |
+| `readNext` | H | `Capability.System.IO` beside `readAt`; transfer in order (§38 §1.7.1). |
+| `writeNext` | H | `Capability.System.IO` beside `writeAt`; transfer in order (§38 §1.7.1). |
 | `setLength` | H | `Capability.System.IO` beside `writeAt` (§38 §1.7.1). |
 | `sync` | H | `Capability.System.IO` beside `writeAt` (§38 §1.7.1). |
 | `flush` | H | `Capability.Console.Text` beside `write`. |
@@ -859,6 +861,8 @@ above do not include them. `FileTime` (§38 §1.12) then brings the floor to
 sixty-two; the two filesystem wrappers are separate H rows.
 Account look-ups (§38 §1.17) add `UserAccount` and `GroupAccount`, bringing
 the floor to sixty-four, and five separate H rows in `Capability.System.Host`.
+The two transfers in order (§38 §1.7.1) add two H rows in
+`Capability.System.IO` without changing the floor or the historical H counts.
 The prior forty were delivered before Increment 3a; `ReadResult`,
 `FileMetadata`, `FileKind`, `DirEntry`, `FileOperation`, `StateOp` and
 `ConsoleOp` require complete scoped constructor families and source-path
