@@ -21,10 +21,13 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "support/peak_memory.rs"]
+mod peak_memory;
+
 use std::fs::File;
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The most that a buffer holds.
 const BUFFER: usize = 1_048_576;
@@ -411,36 +414,9 @@ impl Built {
 
     /// The most memory, in KiB, that the native program had in use with these arguments.
     fn most_memory(&self, arguments: &[&str]) -> i64 {
-        let child = self
-            .native()
-            .current_dir(self.directory.path())
-            .args(arguments)
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let id = libc::pid_t::try_from(child.id()).unwrap();
-        let mut status = 0;
-        // SAFETY: a `rusage` of zeros is valid. The child is this process's own and is
-        // waited for only here, and every pointer is valid for its call.
-        let usage = unsafe {
-            let mut usage: libc::rusage = std::mem::zeroed();
-            assert_eq!(libc::wait4(id, &mut status, 0, &mut usage), id);
-            usage
-        };
-        assert!(libc::WIFEXITED(status), "{arguments:?}: status {status}");
-        assert_eq!(libc::WEXITSTATUS(status), 7, "{arguments:?}");
-        // The kernel starts a child's peak at that of the memory of the process that
-        // made it, so the number is the program's own only if this process has needed
-        // less. `getrusage` would not do here: it also counts what cargo needed.
-        let own = std::fs::read_to_string("/proc/self/status").unwrap();
-        let own = own.lines().find_map(|line| line.strip_prefix("VmHWM:"));
-        let own = own.and_then(|own| own.trim().strip_suffix(" kB")?.parse().ok());
-        let own: i64 = own.expect("the peak of this process");
-        assert!(
-            own < usage.ru_maxrss,
-            "this process itself used {own} KiB: run the row alone or with --test-threads=1"
-        );
-        usage.ru_maxrss
+        let program = self.path("artifact/ken-starter");
+        let input = Path::new("/dev/null");
+        peak_memory::most_memory(&program, self.directory.path(), arguments, input)
     }
 }
 
