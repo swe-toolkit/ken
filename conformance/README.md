@@ -317,8 +317,8 @@ claim with no conformance case is a claim no one can rely on
   `38 §1.12.1`: root spellings `/`, `//`, and `/.`; whole-system absolute,
   start-relative, `..`, and all path-operation families; smaller-root and
   omitted-root escape controls; links, rename-stable start folder, search
-  permission, proc streams, unavailable start handle, and directory-bracket
-  confinement.
+  permission, proc-link access to unlinked files, pipe positioned-I/O errors,
+  unavailable start handle, and directory-bracket confinement.
 - `surface/ffi-io/seed-console-read-size.md` — RT-CONSOLE-READ-SIZE-LIMIT
   `38 §1.12`: a negative console read size is `InvalidInput` without reading,
   and a size above 65536 is a read of at most 65536 octets, however large.
