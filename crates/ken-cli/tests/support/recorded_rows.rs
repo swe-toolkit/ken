@@ -617,7 +617,9 @@ pub fn agree(found: &[String], expected: &[String]) -> bool {
 /// with one below it, two calls for one entry never do, and neither do two operands. The calls
 /// for a folder and all that is below it stay together, if they are together in `expected`, also
 /// if the folder has no call of its own. This is not asked where an entry in the folder was met
-/// twice, by two names or through a link: how the other visit falls depends on the host too.
+/// twice, by two names or through a link: how the other visit falls depends on the host too. The
+/// call for a folder may also stand apart from a link back to it: with a link `d/sub/up` to `d`,
+/// the call for `d` need not be beside those for `d/sub`.
 ///
 /// `links` are the links that the tool can go through, each with the entry that it leads to. That
 /// entry, and each one below it, then has a name through the link too, and counts under all of
@@ -707,13 +709,22 @@ pub fn same_order_of_calls(
         let mut met = BTreeSet::new();
         (0..count).all(|end| met.insert(end_of(&path[..end])))
     };
-    let is_below = |name: &str, folder: &[&str]| {
+    let ways_below = |name: &str, folder: &[&str]| -> Vec<&Vec<&str>> {
         let names = names_of.get(name).into_iter().flatten();
-        let mut names = names.filter(|name| name.starts_with(folder));
-        names.any(|name| differ(name, name.len()))
+        let names = names.filter(|way| way.starts_with(folder) && differ(way, way.len()));
+        names.collect()
+    };
+    let is_below = |name: &str, folder: &[&str]| !ways_below(name, folder).is_empty();
+    // Whether the entry is below the folder only through a link back to a folder that the walk is
+    // in. Its call is made at that link or after the walk, and does not say which.
+    let is_led_back = |name: &str, folder: &[&str]| {
+        let ways = ways_below(name, folder);
+        let firm = |way: &&Vec<&str>| **way == parts(name) || differ(way, way.len() + 1);
+        !ways.is_empty() && !ways.iter().any(firm)
     };
     let stretches = |calls: &[(&str, &str)], folder: &[&str]| {
-        let below: Vec<bool> = calls.iter().map(|(name, _)| is_below(name, folder)).collect();
+        let calls = calls.iter().filter(|(name, _)| !is_led_back(name, folder));
+        let below: Vec<bool> = calls.map(|(name, _)| is_below(name, folder)).collect();
         below.chunk_by(|a, b| a == b).filter(|stretch| stretch[0]).count()
     };
     let stays_together = |folder: &[&str]| {
@@ -748,6 +759,116 @@ fn followed_links(place: &Place, before: &BTreeMap<Vec<u8>, Entry>) -> Vec<(Stri
     };
     let links = before.iter().filter(|(_, entry)| entry.kind == "link");
     links.filter_map(|(name, _)| Some((escaped(name), leads_to(name)?))).collect()
+}
+
+/// Whether the row has one of these letters, or a word that begins with one of these.
+fn has_option(row: &Row, letters: &[u8], words: &[&str]) -> bool {
+    row.args.iter().any(|arg| match arg.starts_with(b"--") {
+        true => words.iter().any(|word| arg.starts_with(word.as_bytes())),
+        false => arg.starts_with(b"-") && arg.iter().any(|letter| letters.contains(letter)),
+    })
+}
+
+/// The links that the tool can go through with the options of the row.
+fn links_of(row: &Row, place: &Place, before: &BTreeMap<Vec<u8>, Entry>) -> Vec<(String, String)> {
+    // With these options a tool goes through a folder by a link to it.
+    match has_option(row, b"LH", &["--keep-directory-symlink"]) {
+        true => followed_links(place, before),
+        false => Vec::new(),
+    }
+}
+
+/// Every order of the calls that some listing of the folders gives. `walk` has the path of each
+/// call, one with all its folders from `depth` on. The entries of a folder change places, each
+/// with all that is below it, if the folder has a call too and none of them was met twice.
+fn listed(walk: &[(Vec<&str>, usize)], depth: usize) -> Vec<Vec<usize>> {
+    let runs = walk.chunk_by(|(one, _), (other, _)| one.get(depth) == other.get(depth));
+    let runs: Vec<_> = runs.collect();
+    let name = |run: usize| runs[run][0].0.get(depth);
+    let names: BTreeSet<_> = (0..runs.len()).map(name).collect();
+    let is_walked = depth > 0 && names.contains(&None) && names.len() == runs.len();
+    let within = |run: usize| match name(run) {
+        None => vec![runs[run].iter().map(|(_, call)| *call).collect()],
+        Some(_) => listed(runs[run], depth + 1),
+    };
+    let within: Vec<Vec<Vec<usize>>> = (0..runs.len()).map(within).collect();
+    // Each order so far, with the entries that it has.
+    let mut orders: Vec<(Vec<usize>, Vec<usize>)> = vec![Default::default()];
+    for at in 0..runs.len() {
+        let follows = |taken: &[usize], run: &usize| match is_walked && name(at).is_some() {
+            true => name(*run).is_some() && !taken.contains(run),
+            false => *run == at,
+        };
+        let longer = |(calls, taken): &(Vec<usize>, Vec<usize>)| {
+            let next = (0..runs.len()).filter(|run| follows(taken, run));
+            let next = next.flat_map(|run| within[run].iter().map(move |order| (run, order)));
+            let next = next.map(|(run, order)| {
+                let calls = [&calls[..], &order[..]].concat();
+                (calls, [&taken[..], &[run]].concat())
+            });
+            next.collect::<Vec<_>>()
+        };
+        orders = orders.iter().flat_map(longer).collect();
+    }
+    orders.into_iter().map(|(calls, _)| calls).collect()
+}
+
+/// Goes over the recorded rows and asks whether `same_order_of_calls` takes every order that a
+/// listing of the walked folders can give. A row with `-v` says the path of each call. In another
+/// one the names of the calls are the paths, if the tool goes through no link. Returns the orders
+/// that are refused, and for how many rows there was more than one.
+pub fn refused_listings() -> (Vec<String>, usize) {
+    fn parts(path: &str) -> Vec<&str> {
+        let parts = path.split('/');
+        parts.filter(|part| !["", "."].contains(part)).collect()
+    }
+    let (mut refused, mut moved) = (Vec::new(), 0);
+    // Without these options the tool walks through no folder, and all entries are operands.
+    let walks = |row: &Row| has_option(row, b"Rra", &["--rec", "--arc"]);
+    for row in gnu_rows().into_iter().filter(walks) {
+        let place = Place::new(&row.given);
+        let before = entries(&place.inner);
+        let links = links_of(&row, &place, &before);
+        for answer in &row.answers {
+            let is_call = |line: &&String| {
+                let verb = line.split(' ').next();
+                verb == Some("call") || verb == Some("refused")
+            };
+            let calls: Vec<&String> = answer.changes.iter().filter(is_call).collect();
+            let names = calls.iter().map(|line| line.split(' ').nth(1).unwrap());
+            let names: Vec<&str> = names.collect();
+            let told = answer.output.iter().filter_map(|line| line.split('\'').nth(1));
+            let told: Vec<&str> = told.collect();
+            // Whether the path leads to the entry with that name.
+            let is_at = |(path, name): (&&str, &&str)| {
+                let path = place.path(path);
+                let known = before.get(&unescaped(name)).map(|entry| entry.file);
+                let led = reached(&place.inner, &path, || path.metadata());
+                let led = led.ok().map(|seen| (seen.dev(), seen.ino()));
+                let itself = reached(&place.inner, &path, || path.symlink_metadata());
+                let itself = itself.ok().map(|seen| (seen.dev(), seen.ino()));
+                known.is_some() && (known == itself || known == led)
+            };
+            let paths = match told.len() == names.len() && told.iter().zip(&names).all(is_at) {
+                true => told,
+                false if links.is_empty() => names,
+                false => continue,
+            };
+            let walk = paths.iter().enumerate().map(|(call, path)| (parts(path), call));
+            let walk: Vec<(Vec<&str>, usize)> = walk.collect();
+            let orders = listed(&walk, 0);
+            moved += usize::from(orders.len() > 1);
+            for order in orders {
+                let found: Vec<String> = order.iter().map(|&call| calls[call].clone()).collect();
+                if !same_order_of_calls(&found, &answer.changes, &links) {
+                    let args: Vec<String> = row.args.iter().map(|arg| escaped(arg)).collect();
+                    refused.push(format!("{} with {:?}: {found:?}", args.join(" "), row.given));
+                }
+            }
+        }
+        open_up(&place.inner);
+    }
+    (refused, moved)
 }
 
 impl Answer {
@@ -1053,16 +1174,7 @@ pub fn difference(program: &mut Option<Program>, row: &Row) -> Option<String> {
             .collect::<Vec<_>>()
     };
     let before_outside = outside();
-    // With these options a tool goes through a folder by a link to it.
-    let goes_through_links = row.args.iter().any(|arg| {
-        let is_letters = arg.starts_with(b"-") && !arg.starts_with(b"--");
-        is_letters && arg.iter().any(|letter| b"LH".contains(letter))
-            || arg == b"--keep-directory-symlink"
-    });
-    let links = match goes_through_links {
-        true => followed_links(&place, &before),
-        false => Vec::new(),
-    };
+    let links = links_of(row, &place, &before);
     let held = held(&place.inner, &before);
     place.stamp();
     let start = clock(libc::CLOCK_REALTIME_COARSE);

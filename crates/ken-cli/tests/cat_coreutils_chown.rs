@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 
 use recorded_rows::stated_owners::is_behind_owners;
 use recorded_rows::{changed_owners, check_group, check_rows, checked_tool, entries, run};
-use recorded_rows::{gnu_rows, lines, Place, Row, STACK};
+use recorded_rows::{gnu_rows, lines, refused_listings, Place, Row, STACK};
 
 const TOOL: &str = "chown";
 
@@ -88,6 +88,18 @@ fn the_root_is_kept_as_by_gnu() {
 fn every_recorded_row_belongs_to_a_test() {
     let known = |group| GROUPS.iter().any(|(_, known)| *known == group);
     assert!(gnu_rows().iter().all(|row| known(row.group)));
+}
+
+/// Promise class: durable invariant of the comparison itself. MEASURED: each recorded row, with
+/// the entries of every walked folder in every order. CLAIMED: the comparison takes each order
+/// that a file system can give, so a row does not pass or fail with the machine. THE GAP: a row
+/// that goes through a link is left out if it does not say the path of each call. A folder that
+/// has no call, or in which one entry is met twice, keeps its order, and so does the working one.
+#[test]
+fn an_order_from_any_listing_is_taken() {
+    let (refused, moved) = refused_listings();
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    assert!(moved > 0);
 }
 
 fn row(args: &str) -> Row {

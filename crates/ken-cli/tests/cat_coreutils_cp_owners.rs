@@ -17,7 +17,8 @@ mod recorded_rows;
 use recorded_rows::stated_owners::{
     is_behind_owners, is_closed_when_it_changes_hands, no_right_is_lent,
 };
-use recorded_rows::{check_group, check_rights, check_rows, gnu_rows, same_order_of_calls, Row};
+use recorded_rows::{check_group, check_rights, check_rows, gnu_rows, refused_listings};
+use recorded_rows::{same_order_of_calls, Row};
 
 const TOOL: &str = "cp";
 
@@ -83,9 +84,10 @@ fn every_recorded_row_belongs_to_a_test() {
 /// `--keep-directory-symlink d lod`, with and without the link `lod` to `od`; and beside one with
 /// two folders in a folder. CLAIMED: only entries of one folder that was copied may change places,
 /// each with all that is below it, since the host lists them; also if the folder has its call
-/// under the name of a link to it. THE GAP: an operand that is a folder, with a name like one of
-/// its own entries, counts as such an entry; and a folder in which a walk meets one entry twice
-/// need not stay together.
+/// under the name of a link to it, and if a link in it leads back to it. THE GAP: an operand that
+/// is a folder, with a name like one of its own entries, counts as such an entry; a folder in
+/// which a walk meets one entry twice need not stay together; and the call for a folder with a
+/// link back to it may stand anywhere among those for its entries.
 #[test]
 fn the_order_of_the_calls_counts() {
     let lines = |calls: &[&str]| -> Vec<String> {
@@ -136,10 +138,36 @@ fn the_order_of_the_calls_counts() {
         &[]
     ));
 
+    // With `d/sub/up` to `d`. The first call for `d` is made after its last entry, and it is not
+    // one below `d/sub`, wherever that is in the listing.
+    let back = lines(&["d/a", "d/sub/b", "d/sub/up", "d/sub", "d"]);
+    let links = [("d/sub/up".to_owned(), "d".to_owned())];
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &back, &links);
+    assert!(same(&["d/sub/b", "d/sub/up", "d/sub", "d/a", "d"]));
+    assert!(same(&["d/sub/up", "d/sub/b", "d/sub", "d/a", "d"]));
+    assert!(!same(&["d/sub/b", "d/a", "d/sub/up", "d/sub", "d"]));
+    // Without `-h` the link stands for `d`, so the call for `d` is made there.
+    let back = lines(&["d", "d/sub/b", "d/sub", "d/a"]);
+    let same = |calls: &[&str]| same_order_of_calls(&lines(calls), &back, &links);
+    assert!(same(&["d/a", "d/sub/b", "d", "d/sub"]));
+    assert!(!same(&["d", "d/sub/b", "d/a", "d/sub"]));
+
     let twice = ["refused c 1000 996 1", "refused c - 996 1"].map(str::to_owned);
     let turned = [twice[1].clone(), twice[0].clone()];
     let same = |calls: &[String]| same_order_of_calls(calls, &twice, &[]);
     assert!(same(&twice) && !same(&turned));
+}
+
+/// Promise class: durable invariant of the comparison itself. MEASURED: each recorded row, with
+/// the entries of every walked folder in every order. CLAIMED: the comparison takes each order
+/// that a file system can give, so a row does not pass or fail with the machine. THE GAP: a row
+/// that goes through a link is left out if it does not say the path of each call. A folder that
+/// has no call, or in which one entry is met twice, keeps its order, and so does the working one.
+#[test]
+fn an_order_from_any_listing_is_taken() {
+    let (refused, moved) = refused_listings();
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+    assert!(moved > 0);
 }
 
 /// AC-2. Promise class: durable invariant. A row whose calls were recorded in the order of the
