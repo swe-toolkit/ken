@@ -140,6 +140,24 @@ netted **solely** by conformance (the kernel is blind to the export bytes).
   signatures (not a singleton) so a coincidental match cannot hide a dropped
   node. Closure pins that `T`/`G` range only over real events.
 
+### export/read-next-binds-file-and-buffer-in-order (EX-C2, AC4/I3)
+- status: **RED-UNTIL-RT-FS-TRANSFERS-IN-ORDER + PX8-V export route**
+- spec: `38 §1.7.1`; `spec/70-behavioral/71-assumption-boundary.md §2.3/§3.1`
+- given: a checked target that opens an `FsHandle`, allocates a buffer,
+  calls `readNext`, and releases both resources; it does not call `readAt`,
+  `writeNext`, or `BufferFreeze`. Its exact reachable `Σ` contains
+  `FsOpen`, `BufferAllocate`, `FsReadNext`, and `ResourceRelease`.
+- expect: the emitted direct `T` body has an `FsHandle` plan with
+  `[(FsReadNext, File), (ResourceRelease, Target)]`, followed by a `Buffer`
+  plan with `[(FsReadNext, Buffer), (ResourceRelease, Target)]`.
+- expect: neither plan names `FsReadAt`, `FsWriteAt`, `FsWriteNext`, or
+  `BufferFreeze`; each listed operation follows the canonical order in its
+  per-kind inventory.
+- why: this is the stream-transfer instance of I3. A stale emitter that knows
+  only positioned operations omits `FsReadNext` from both plans; a fixed full
+  inventory wrongly includes unreachable operations and fails the exact `Σ`
+  specialization.
+
 ## EX-D. Generators carry support, never measure (AC5/I5)
 
 ### export/generators-carry-support-not-measure (AC5, soundness)
@@ -223,7 +241,7 @@ netted **solely** by conformance (the kernel is blind to the export bytes).
 | AC1 reproducible | EX-G1 (+ EX-B1 sensitivity) |
 | AC2 / I1 no over-claim | EX-A1 **+** EX-A2 (the pair) |
 | AC3 / I2 assumption visibility | EX-B1 |
-| AC4 / I3 alphabet reuse + closure | EX-C1 |
+| AC4 / I3 alphabet reuse + closure | EX-C1, EX-C2 |
 | AC5 / I5 no measure | EX-D1 |
 | AC6 / I4 one-way gate | EX-E1 |
 | `71 §2.1` disproved boundary | EX-F1 |
@@ -240,6 +258,9 @@ netted **solely** by conformance (the kernel is blind to the export bytes).
   the whole set, only EX-A1 (genuinely proved) reaches `Q`; EX-A2 (`unknown`),
   EX-B1 (`tested`/`unknown`), EX-E1 (`delegated`), EX-F1 (`disproved`) each land
   outside `Q`. I1 holds across the corpus.
+- **I3 covers the in-order operation by name.** EX-C2 uses a `Σ` containing
+  `FsReadNext` but not `FsReadAt`; both per-kind plans retain the new operation
+  before release, without adding unreachable positioned or write operations.
 - **Boundary invariant 2 — one-way (no `Ward`/classical result in `proved`,
   AC6/I4).** EX-E1 pins it directly (no promotion edge); EX-F1 reinforces (no
   false claim shipped). I4 holds.
