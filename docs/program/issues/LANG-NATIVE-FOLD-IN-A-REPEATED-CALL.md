@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-FOLD-OVER-A-RUNTIME-TREE]
-blocks: []
+blocks: [RT-NATIVE-A-CALLEE-WITH-TWO-ROOTS]
 github: null
 origin: "Adversary evt_6je37nbky76np, case 1, on UNION-25 (806f68478). Reproduced by the Steward on the UNION-27 trial 2026-12-27. Steward-framed 2026-12-27."
 ---
@@ -68,14 +68,17 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** Which frame the call lacks and why the same fold
-  after the call has it. Say whether `RT-NATIVE-TWO-FOLDS-AFTER-A-RECURSIVE-CALL`
-  or `LANG-NATIVE-FOLD-OVER-A-RESULT` has the same cause; if so, take their rows in.
-- **AC-1.** The six refused programs equal `ken run` for 0 to 3 arguments. The four
-  controls still do. So do the nine programs that the second table refuses, and its
-  four controls keep their objects.
-- **AC-2.** `function` with 20,000 trees runs on a stated 8 MiB stack: the loop stays
-  a loop.
+- **AC-0: answered** (`evt_7501n6k4mzn7b`). A call became the active one where its
+  marker stands, before its arguments were lowered. So a fold in an argument carried
+  the loop's own call. A call has to become active when it is reached.
+- **AC-1.** The six refused programs equal `ken run` for 0 to 3 arguments, and so do
+  the seven programs of the second table with one fold. The eight controls keep their
+  objects. `int_two` and `two_folds` stay refused with E0079; they belong to
+  `RT-NATIVE-A-CALLEE-WITH-TWO-ROOTS`.
+- **AC-1b.** `total more (total more s)`, a recursive call in an argument of a
+  recursive call, builds too, if the Architect finds the form right.
+- **AC-2.** `function` with 20,000 trees runs on a stated 8 MiB stack and under a
+  stated memory limit: the loop stays a loop.
 - **Mutation.** The repair undone brings the refusal back. CI is green.
 
 ## Stop

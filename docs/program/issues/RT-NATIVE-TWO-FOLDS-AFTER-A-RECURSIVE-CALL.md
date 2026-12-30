@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-TWO-FOLDS-AFTER-A-RECURSIVE-CALL
 title: "A procedure that calls itself and then folds two trees is refused natively with oriented_segment_split, though either fold alone builds"
-status: ready
+status: closed
 owner: language
 size: S
 tier: T1
@@ -56,3 +56,6 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 Checks: 9 fired: the number of folds and the container were varied by the
 Architect; both decide it.
+
+**Closed 2026-12-30, not built:** `RT-NATIVE-A-CALLEE-WITH-TWO-ROOTS` removes the
+check that both packages worked around, and takes over their programs.

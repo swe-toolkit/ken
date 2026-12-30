@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-CHILDREN-CHOSEN-AT-RUN-TIME]
-blocks: []
+blocks: [LANG-NATIVE-COMPUTED-NUMBER-UNDER-A-CHOSEN-LIST]
 github: null
 origin: "Cause (B) of LANG-NATIVE-CHILDREN-CHOSEN-AT-RUN-TIME, separated by foundation-implementer (evt_2gp8j439zb0t8); the Architect gave its rule (evt_4bpam8w03jkm5, section 5). Steward-framed 2026-12-30. L3."
 ---

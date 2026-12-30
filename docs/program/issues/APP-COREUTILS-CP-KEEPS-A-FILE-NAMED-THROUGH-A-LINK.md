@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CP-KEEPS-A-FILE-NAMED-THROUGH-A-LINK
 title: "cp --remove-destination destroys a file that is copied onto itself through a linked folder, and exits 0"
-status: active
+status: merged
 owner: ergo
 size: S
 tier: T2
