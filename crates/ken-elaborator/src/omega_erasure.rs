@@ -14,11 +14,14 @@ use ken_kernel::{
     Level, PrimReduction, Term,
 };
 
+mod defined_functions;
 mod kept_choice;
 mod kept_functions;
+pub(crate) use defined_functions::{binds_functions, define_functions, NoDefinitions};
+use defined_functions::Defined;
 pub(crate) use kept_choice::ChoiceFamilies;
+use kept_choice::{mentions_any, KeptChoice};
 pub(crate) use kept_functions::kept_functions;
-use kept_choice::KeptChoice;
 use kept_functions::{
     holds_proof, is_constant, needs, storable, type_arguments, KeptFunction, KeptFunctions, Needs,
 };
@@ -828,6 +831,8 @@ pub(crate) struct Reach {
     /// The recursive results in scope that do this work, while the arm that
     /// binds them is normalized.
     results: RefCell<Results>,
+    /// The functions in scope that do not do this work when they are called.
+    defined: Defined,
 }
 
 /// Generated variables whose reading runs a fold that does the work, by the
@@ -835,6 +840,9 @@ pub(crate) struct Reach {
 /// A level, counted from the bottom of the context, stays put when a kept
 /// binding is added above it.
 type Results = BTreeMap<usize, usize>;
+
+/// What a function in a `let` needs in [`Results`] that never does the work.
+const NEVER: usize = usize::MAX;
 
 /// Where a term stands: how many binders are around it, and the recursive
 /// results among them.
@@ -856,7 +864,15 @@ impl<'a> Place<'a> {
     /// a recursive result that can.
     fn needs(self, i: usize) -> Option<usize> {
         let level = self.depth.checked_sub(i + 1)?;
-        self.results.get(&level).copied()
+        let needed = self.results.get(&level).copied();
+        needed.filter(|needed| *needed != NEVER)
+    }
+
+    /// Whether variable `i` is a function that does not do the work.
+    fn is_harmless(self, defined: &Defined, i: usize) -> bool {
+        self.depth.checked_sub(i + 1).is_some_and(|level| {
+            self.results.get(&level) == Some(&NEVER) || defined.borrow().contains(&level)
+        })
     }
 }
 
@@ -887,6 +903,16 @@ pub(crate) struct KeptWork {
     choice: Option<ChoiceFamilies>,
     /// The definitions that stay folded: those that answer a type.
     folds: BTreeSet<GlobalId>,
+    /// Whether a function that is used more than once can become a definition.
+    defines: bool,
+    /// The functions in scope that become one.
+    defined: Defined,
+    /// How many times a body was reduced again because a function in front of it is used
+    /// once at most.
+    reduced_again: std::cell::Cell<usize>,
+    /// The nodes that functions written at more than one use may still add, or `None`
+    /// for no limit. Without one left, the rest stays as it is ([`kept_functions`]).
+    copies: std::cell::Cell<Option<usize>>,
 }
 
 impl KeptWork {
@@ -896,9 +922,16 @@ impl KeptWork {
         bodies: &[(GlobalId, &Term)],
         folds: &BTreeSet<GlobalId>,
         host_tree: GlobalId,
+        kept: KeptFunctions,
+        families: ChoiceFamilies,
     ) -> Self {
-        let faults = Reach::of(env, barrier, bodies, folds, host_tree);
+        let defined = Defined::default();
+        let faults = Reach {
+            defined: defined.clone(),
+            ..Reach::of(env, barrier, bodies, folds, host_tree, &kept, families)
+        };
         let calls = Reach {
+            defined: defined.clone(),
             types: type_valued(env),
             unknown_calls: true,
             folds: true,
@@ -921,19 +954,18 @@ impl KeptWork {
             callees,
             host_tree: Some(host_tree),
             once: true,
+            kept,
+            choice: Some(families),
+            defines: true,
+            defined,
             ..Self::default()
         }
     }
 
-    pub(crate) fn with_kept_functions(self, kept: KeptFunctions) -> Self {
-        Self { kept, ..self }
-    }
-
-    pub(crate) fn with_choice(self, families: ChoiceFamilies) -> Self {
-        Self {
-            choice: Some(families),
-            ..self
-        }
+    /// Whether a function that is used more than once can become a definition, or is
+    /// written at each use.
+    pub(crate) fn set_defines(&mut self, defines: bool) {
+        self.defines = defines;
     }
 
     /// Prepare to normalize the body of `id`: its cycle is every definition
@@ -992,6 +1024,8 @@ impl Reach {
         bodies: &[(GlobalId, &Term)],
         folds: &BTreeSet<GlobalId>,
         host_tree: GlobalId,
+        kept: &KeptFunctions,
+        families: ChoiceFamilies,
     ) -> Self {
         let partial: BTreeSet<GlobalId> = env
             .decls()
@@ -1014,6 +1048,7 @@ impl Reach {
             runs_after: None,
             hands_on: BTreeMap::new(),
             results: RefCell::default(),
+            defined: Defined::default(),
         };
         let sources = start(false).close(env, &BTreeMap::new());
         if !bodies.iter().any(|(_, body)| sources.mentions(env, 0, body)) {
@@ -1024,12 +1059,25 @@ impl Reach {
             hands_on: hands_on.clone(),
             ..start(unknown_calls)
         };
+        let defined = Defined::default();
         let widest = KeptWork {
-            faults: start(true)
-                .close(env, &BTreeMap::new())
-                .count_arguments(env, &BTreeMap::new()),
+            faults: Reach {
+                defined: defined.clone(),
+                ..start(true)
+                    .close(env, &BTreeMap::new())
+                    .count_arguments(env, &BTreeMap::new())
+            },
             host_tree: Some(host_tree),
             once: true,
+            kept: KeptFunctions {
+                answers: kept.answers.clone(),
+                absent: kept.absent.clone(),
+                ..KeptFunctions::default()
+            },
+            choice: Some(families),
+            folds: folds.clone(),
+            defines: true,
+            defined,
             ..KeptWork::default()
         };
         let mut memo = ClassifyMemo::new();
@@ -1107,6 +1155,13 @@ impl Reach {
                 runs(x, 0) || (applied > 0 && (self.unknown_calls || mentions(x)))
             }
             Term::QuotClass(x) | Term::TruncProj(x) => runs(x, 0),
+            Term::Let { val, body, .. } if matches!(**val, Term::Lam(..)) && !mentions(val) => {
+                let mut results = scope.results.clone();
+                results.insert(scope.depth, NEVER);
+                let results = &results;
+                let scope = Place { results, ..scope }.under(1);
+                self.runs_in(env, after, scope, body, applied)
+            }
             Term::Let { val, body, .. } => runs(val, 0) || under(body, applied),
             Term::Elim {
                 fam,
@@ -1138,7 +1193,7 @@ impl Reach {
             }
             Term::QuotElim { method, scrut, .. } => runs(scrut, 0) || runs(method, applied + 1),
             Term::Var(i) => {
-                (self.unknown_calls && applied > 0)
+                (self.unknown_calls && applied > 0 && !scope.is_harmless(&self.defined, *i))
                     || scope.needs(*i).is_some_and(|needed| applied >= needed)
             }
             Term::Const { .. } | Term::App(..) => {
@@ -1311,8 +1366,8 @@ impl Reach {
                     }
                 }
                 (self.unknown_calls
-                    && (matches!(head, Term::Var(_))
-                        || (!self.hands_on.is_empty() && calls_given(env, &self.hands_on, t, 0))))
+                    && (matches!(head, Term::Var(i) if !scope.is_harmless(&self.defined, *i))
+                        || (!self.hands_on.is_empty() && self.calls_given(env, scope, t))))
                     || mentions(f)
                     || mentions(a)
             }
@@ -1325,6 +1380,13 @@ impl Reach {
             | Term::QuotClass(x)
             | Term::TruncProj(x) => mentions(x),
             Term::Pair(a, b) => mentions(a) || mentions(b),
+            Term::Let { val, body, .. } if matches!(**val, Term::Lam(..)) && !mentions(val) => {
+                let mut results = scope.results.clone();
+                results.insert(scope.depth, NEVER);
+                let results = &results;
+                let scope = Place { results, ..scope }.under(1);
+                self.mentions_in(env, scope, body)
+            }
             Term::Let { val, body, .. } => mentions(val) || under(body),
             Term::Elim { fam, methods, scrut, .. } => {
                 (self.folds && uses_induction(env, *fam, methods))
@@ -1338,6 +1400,13 @@ impl Reach {
         }
     }
 
+    /// Whether evaluating `t` can call a function that `t` does not define, by what
+    /// [`Self::hands_on`] says of the definitions.
+    fn calls_given(&self, env: &GlobalEnv, scope: Place, t: &Term) -> bool {
+        let harmless = |i: usize| scope.is_harmless(&self.defined, i);
+        calls_given(env, &self.hands_on, &harmless, t, 0)
+    }
+
     /// Mark the binders of an arm that are recursive results, by position, for
     /// as long as the guard lives. The arm's first binder goes to level `depth`.
     fn mark(&self, depth: usize, arm: &Results) -> Marked<'_> {
@@ -1345,6 +1414,14 @@ impl Reach {
         let marks = levels.iter().copied().zip(arm.values().copied());
         self.results.borrow_mut().extend(marks);
         Marked { of: self, levels }
+    }
+
+    /// Whether a call of the function `f` with `applied` arguments does this work.
+    fn call_reaches(&self, env: &GlobalEnv, depth: usize, f: &Term, applied: usize) -> bool {
+        match &self.runs_after {
+            Some(after) => self.runs(env, after, depth, f, applied),
+            None => self.mentions(env, depth, f),
+        }
     }
 
     /// Whether evaluating `t` to a value does this work. A function that would
@@ -1425,25 +1502,31 @@ fn hands_on(env: &GlobalEnv) -> BTreeMap<GlobalId, usize> {
         _ => None,
     });
     fewest_arguments(definitions, |hands_on, body, applied| {
-        calls_given(env, hands_on, body, applied)
+        calls_given(env, hands_on, &|_| false, body, applied)
     })
 }
 
 /// Whether applying the value of `t` to `applied` arguments can call a function
-/// that `t` does not define: a variable, or one taken out of a pair. The
-/// arguments and scrutinees inside `t` are separate questions.
+/// that `t` does not define: a variable, unless it is `harmless`, or one taken out of a
+/// pair. The arguments and scrutinees inside `t` are separate questions.
 fn calls_given(
     env: &GlobalEnv,
     hands_on: &BTreeMap<GlobalId, usize>,
+    harmless: &dyn Fn(usize) -> bool,
     t: &Term,
     applied: usize,
 ) -> bool {
-    let calls = |t: &Term, applied: usize| calls_given(env, hands_on, t, applied);
+    let calls = |t: &Term, applied: usize| calls_given(env, hands_on, harmless, t, applied);
+    let under = |t: &Term, applied: usize| {
+        let harmless = |i: usize| i.checked_sub(1).is_some_and(harmless);
+        calls_given(env, hands_on, &harmless, t, applied)
+    };
     match t {
-        Term::Var(_) | Term::Proj1(_) | Term::Proj2(_) => applied > 0,
-        Term::Lam(_, x) => applied > 0 && calls(x, applied - 1),
+        Term::Var(i) => applied > 0 && !harmless(*i),
+        Term::Proj1(_) | Term::Proj2(_) => applied > 0,
+        Term::Lam(_, x) => applied > 0 && under(x, applied - 1),
         Term::Ascript(x, _) | Term::Cast(_, _, _, x) | Term::J(_, x, _) => calls(x, applied),
-        Term::Let { body, .. } => calls(body, applied),
+        Term::Let { body, .. } => under(body, applied),
         Term::Elim { fam, methods, .. } => known_method_binders(env, *fam, methods)
             .is_none_or(|binders| {
                 methods
@@ -1574,9 +1657,12 @@ fn is_nonzero_literal(env: &GlobalEnv, t: &Term) -> bool {
 /// place of the variable, and one type may spell the value where another names
 /// it. It is an assumption where a term is reduced, because reducing the
 /// variable would undo the binding. As a [`Context`] it is the typing view.
+#[derive(Clone)]
 struct Scope {
     types: Context,
     run: Context,
+    /// [`KeptWork::defined`]. A level leaves it with its variable.
+    defined: Defined,
 }
 
 impl std::ops::Deref for Scope {
@@ -1592,10 +1678,28 @@ impl Scope {
         Self {
             types: ctx.clone(),
             run: ctx.clone(),
+            defined: Defined::default(),
+        }
+    }
+
+    /// The same for a body that is normalized with `work`.
+    fn for_work(ctx: &Context, work: &KeptWork) -> Self {
+        Self {
+            defined: work.defined.clone(),
+            ..Self::of(ctx)
+        }
+    }
+
+    /// Enter what `kept` binds.
+    fn keep(&mut self, env: &GlobalEnv, kept: &Kept) {
+        self.bind(env, &kept.ty, &kept.written);
+        if kept.function {
+            self.defined.borrow_mut().insert(self.len() - 1);
         }
     }
 
     fn push(&mut self, ty: Term) {
+        self.defined.borrow_mut().remove(&self.types.len());
         self.run.push(ty.clone());
         self.types.push(ty);
     }
@@ -1604,6 +1708,7 @@ impl Scope {
     /// accept at `ty` stays an assumption in both views, so that typing can
     /// refuse a term and never admits one.
     fn bind(&mut self, env: &GlobalEnv, ty: &Term, val: &Term) {
+        self.defined.borrow_mut().remove(&self.types.len());
         self.run.push(ty.clone());
         let defined = self.types.define(env, ty.clone(), val.clone()).or_else(|_| {
             // The value's motives lost their ascriptions, as in `infer_node`.
@@ -1617,13 +1722,13 @@ impl Scope {
     }
 
     fn pop(&mut self) {
-        self.run.pop();
-        self.types.pop();
+        self.truncate(self.types.len() - 1);
     }
 
     fn truncate(&mut self, len: usize) {
         self.run.truncate(len);
         self.types.truncate(len);
+        self.defined.borrow_mut().split_off(&len);
     }
 }
 
@@ -1653,6 +1758,7 @@ struct StrictHead<'a> {
 }
 
 /// A kept binding: its type and value, each scoped under the ones before it.
+#[derive(Clone)]
 struct Kept {
     ty: Term,
     val: Term,
@@ -1667,6 +1773,9 @@ struct Kept {
     /// Kept for the arms of a stuck match. The match is given it later, so one
     /// use here becomes one in each arm that reads it.
     for_arms: bool,
+    /// A function that becomes a definition ([`define_functions`]). It is never written
+    /// back: nothing would reduce its call then.
+    function: bool,
 }
 
 impl StrictHead<'_> {
@@ -1677,6 +1786,9 @@ impl StrictHead<'_> {
         let mut kept = Vec::new();
         let mut cur = t.clone();
         loop {
+            if self.work.copies.get() == Some(0) {
+                return (kept, cur);
+            }
             if !self.once && !self.work.mentions(env, ctx, &cur) {
                 return (kept, whnf_admitted(env, self.checked, ctx, &cur));
             }
@@ -1857,11 +1969,21 @@ impl StrictHead<'_> {
             // computed once, here.
             let (val, body) = if again && self.runs_when_applied(ctx, &ty) {
                 let depth = ctx.len();
-                let val = self.reduce(ctx, &mut kept, &val);
+                let written = val;
+                let val = self.reduce(ctx, &mut kept, &written);
                 let by = (ctx.len() - depth) as i64;
-                let body = shift(&body, by, 1);
-                if let Some(choice) = self.keep_choice(ctx, &val, &weaken(&ty, by)) {
-                    return self.enter_choice(ctx, kept, choice, &weaken(&ty, by), &body);
+                let (ty, body) = (weaken(&ty, by), shift(&body, by, 1));
+                if let Some(choice) = self.keep_choice(ctx, &val, &ty) {
+                    return self.enter_choice(ctx, kept, choice, &ty, &body);
+                }
+                if self.defines(ctx, &val, &ty) {
+                    let function = (weaken(&written, by), val, ty);
+                    return self.enter_function(ctx, kept, function, &body);
+                }
+                if let Some(left) = self.work.copies.get() {
+                    let more = runtime_uses(&body, 0).saturating_sub(1);
+                    let nodes = more.saturating_mul(kept_functions::nodes_that_run(&val));
+                    self.work.copies.set(Some(left.saturating_sub(nodes)));
                 }
                 (val, body)
             } else {
@@ -1903,7 +2025,7 @@ impl StrictHead<'_> {
                     let (bindings, head) = self.drop_single_uses(bindings, head);
                     ctx.truncate(start);
                     for binding in &bindings {
-                        ctx.bind(self.checked, &binding.ty, &binding.written);
+                        ctx.keep(self.checked, binding);
                     }
                     kept.extend(bindings);
                     return (kept, head);
@@ -1940,7 +2062,7 @@ impl StrictHead<'_> {
                     written: in_type(&later.written, i),
                     ..later
                 };
-                ctx.bind(self.checked, &later.ty, &later.written);
+                ctx.keep(self.checked, &later);
                 kept.push(later);
             }
             return (kept, put_back(&head, last));
@@ -1951,6 +2073,7 @@ impl StrictHead<'_> {
             written,
             only_once,
             for_arms: false,
+            function: false,
         });
         kept.extend(more);
         (kept, head)
@@ -1967,7 +2090,7 @@ impl StrictHead<'_> {
     ) -> (Vec<Kept>, Term) {
         // The decision stands around the value.
         let body = shift(body, 1, 1);
-        let body = if choice.opened {
+        let body = if choice.opened || matches!(choice.value, Term::Lam(..)) {
             Term::Let {
                 ty: Box::new(weaken(ty, 1)),
                 val: Box::new(choice.value),
@@ -2076,6 +2199,7 @@ impl StrictHead<'_> {
                 val: choice.decision,
                 only_once: true,
                 for_arms: false,
+                function: false,
             });
             return if choice.opened {
                 self.share_fields(ctx, kept, choice.value, &weaken(&ty, 1))
@@ -2095,6 +2219,7 @@ impl StrictHead<'_> {
             written,
             only_once: true,
             for_arms: false,
+            function: false,
         });
         Term::var(0)
     }
@@ -2308,6 +2433,7 @@ impl StrictHead<'_> {
                             written,
                             only_once: true,
                             for_arms: true,
+                            function: false,
                         });
                         a = Term::var(0);
                     }
@@ -2534,6 +2660,7 @@ impl StrictHead<'_> {
             written,
             only_once: false,
             for_arms: false,
+            function: false,
         });
         Term::var(0)
     }
@@ -2583,7 +2710,11 @@ impl StrictHead<'_> {
         let mut head = head;
         for first in bindings.into_iter().rev() {
             // `kept` holds the later bindings, outermost first.
-            if first.only_once && !first.for_arms && !self.used_again(&kept, &head) {
+            if first.only_once
+                && !first.for_arms
+                && !first.function
+                && !self.used_again(&kept, &head)
+            {
                 let put_back = |t: &Term, i: usize| subst_var(t, i, &weaken(&first.val, i as i64));
                 let in_type =
                     |t: &Term, i: usize| subst_var(t, i, &weaken(&first.written, i as i64));
@@ -3022,7 +3153,7 @@ fn under_parameter(head: &StrictHead<'_>, bindings: &[Kept], dom: &Term, body: &
         .rev()
         .fold(inner, |body, (i, kept)| {
             let val = shift(&kept.val, 1, i);
-            if !head.used_again(&[], &body) {
+            if !kept.function && !head.used_again(&[], &body) {
                 return subst0(&body, &val);
             }
             Term::Let {
@@ -3047,25 +3178,22 @@ fn keep_bindings(
     let Some(first) = bindings.pop_front() else {
         return normalize_components(env, checked, ctx, head.clone(), folds, work, memo);
     };
-    let Kept {
-        ty, val, written, ..
-    } = first;
     // The body's types spell the value as it was. After `apply_in_arms` the
     // kernel no longer equates the two.
     let body = memo.under_scope(
         ctx,
-        |ctx| ctx.bind(checked, &ty, &written),
+        |ctx| ctx.keep(checked, &first),
         |ctx, memo| keep_bindings(env, checked, ctx, bindings, head, folds, work, memo),
     );
     // Only now is every projection of a constructor taken that seemed to read the value.
     // It cannot fault, so it goes if nothing that runs reads it. Native code may not even
     // have a form for it.
     if first.only_once && !reads(checked, &body, 0) {
-        return subst0(&body, &written);
+        return subst0(&body, &first.written);
     }
-    let normal = normalize_components(env, checked, ctx, val, folds, work, memo);
+    let normal = normalize_components(env, checked, ctx, first.val, folds, work, memo);
     Term::Let {
-        ty: Box::new(ty),
+        ty: Box::new(first.ty),
         val: Box::new(normal),
         body: Box::new(body),
     }
@@ -3119,7 +3247,8 @@ pub(crate) fn normalize_runtime_body(
     work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
-    normalize_in(env, checked, &mut Scope::of(ctx), t, folds, work, memo)
+    let mut scope = Scope::for_work(ctx, work);
+    normalize_in(env, checked, &mut scope, t, folds, work, memo)
 }
 
 fn normalize_in(
@@ -3131,7 +3260,7 @@ fn normalize_in(
     work: &KeptWork,
     memo: &mut ClassifyMemo,
 ) -> Term {
-    if !memo.step() {
+    if work.copies.get() == Some(0) || !memo.step() {
         return t.clone();
     }
     let ty = infer_node(checked, ctx, t);
@@ -3464,19 +3593,31 @@ fn written_out(
     let key = (*id, known);
     let remembered = work.kept.verdicts.borrow().get(&key).copied();
     let leaves_less = remembered.unwrap_or_else(|| {
-        let mut alone = Scope::of(&Context::new());
+        let defined = work.defined.take();
+        let mut alone = Scope::for_work(&Context::new(), work);
         variables.iter().rev().for_each(|(ty, _)| alone.push(ty.clone()));
         let origin: Vec<_> = variables.iter().rev().map(|(_, parameter)| *parameter).collect();
         let call = key.1.iter().cloned().fold(body.clone(), Term::app);
         // The marks name levels of the context around the call.
         let marks = (work.faults.results.take(), work.calls.results.take());
+        // An attempt says nothing about the size of what is measured, in copies either.
+        let copies = work.copies.get();
+        work.copies.set(copies.map(|_| function.copies));
         let (verdict, lasting) = memo.attempt(function, origin.clone(), |memo| {
             let normal = normalize_in(env, checked, &mut alone, &call, folds, work, memo);
+            if work.copies.get() == Some(0) {
+                // What is half reduced is not asked, and the attempt ends like one without
+                // a step left.
+                memo.steps = Some(0);
+                return false;
+            }
             let left = needs(checked, &work.kept, &mut alone.types, origin, parameters, &normal);
             left.is_less_than(&function.needs)
         });
         work.faults.results.replace(marks.0);
         work.calls.results.replace(marks.1);
+        work.defined.replace(defined);
+        work.copies.set(copies);
         if lasting {
             work.kept.verdicts.borrow_mut().insert(key, verdict);
         }
@@ -5002,6 +5143,8 @@ mod tests {
                 &[(probe, &body)],
                 &folds,
                 elaborated.prelude_env.itree_id,
+                KeptFunctions::default(),
+                ChoiceFamilies::of(&elaborated.prelude_env),
             );
             work.enter_definition(probe);
             let normalized = normalize_runtime_body(
@@ -5082,6 +5225,8 @@ mod tests {
                 &[(fold, &body), (elaborated.globals["other"], &other)],
                 &folds,
                 elaborated.prelude_env.itree_id,
+                KeptFunctions::default(),
+                ChoiceFamilies::of(&elaborated.prelude_env),
             );
             work.enter_definition(fold);
             let normalized = normalize_runtime_body(
@@ -5135,7 +5280,7 @@ mod tests {
             let divides = eliminates(Term::lam(int.clone(), divides));
             assert_eq!(faults.runs(env, &BTreeMap::new(), 0, &divides, 0), !known, "{fam:?}");
             let calls = eliminates(Term::lam(int.clone(), Term::app(Term::var(1), Term::var(0))));
-            assert_eq!(calls_given(env, &BTreeMap::new(), &calls, 0), !known, "{fam:?}");
+            assert_eq!(calls_given(env, &BTreeMap::new(), &|_| false, &calls, 0), !known, "{fam:?}");
         }
     }
 

@@ -3578,6 +3578,8 @@ fn normalize_native_closure(
     barrier_ids.extend(libraries.ids().filter(|id| !env.env.is_recursive_transparent(*id)));
     // Read membership from the checked environment, not the barrier view.
     let type_level = native_body_type_level_folds(&env.env);
+    let mut barriers = barrier_ids.clone();
+    let families = crate::omega_erasure::ChoiceFamilies::of(&env.prelude_env);
     let (kept_functions, normalization_env) = crate::omega_erasure::kept_functions(
         &env.env,
         barrier_ids,
@@ -3587,6 +3589,7 @@ fn normalize_native_closure(
         &[env.numeric_env.float_id, env.numeric_env.float32_id],
         &type_level,
         env.prelude_env.itree_id,
+        families,
     )
     .map_err(|_| {
         NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
@@ -3599,8 +3602,10 @@ fn normalize_native_closure(
         })
     })?;
     let mut normalized = package.clone();
+    barriers.extend(kept_functions.ids());
     let kept = kept_functions.ids().map(|id| symbols[id].clone()).collect::<Vec<_>>();
-    add_kept_function_metadata(&manifest.package_name, &kept, &mut normalized.artifact.semantic);
+    let semantic = &mut normalized.artifact.semantic;
+    add_kept_function_metadata(&manifest.package_name, "KeptFunction", &kept, semantic);
     executable_declarations.extend(kept);
     closure.reachable_declarations = executable_declarations.clone();
     closure.report.reachable_declarations = executable_declarations.clone();
@@ -3654,22 +3659,15 @@ fn normalize_native_closure(
         &bodies,
         &type_level,
         env.prelude_env.itree_id,
-    )
-    .with_kept_functions(kept_functions)
-    .with_choice(crate::omega_erasure::ChoiceFamilies {
-        result: env.prelude_env.result_id,
-        err: env.prelude_env.err_id,
-        ok: env.prelude_env.ok_id,
-        prod: env.prelude_env.prod_id,
-        mkprod: env.prelude_env.mkprod_id,
-        unit: env.prelude_env.unit_id,
-        mkunit: env.prelude_env.mkunit_id,
-    });
+        kept_functions,
+        families,
+    );
     // Recursive barriers give this normalization its own immutable environment.
     let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
-    // The view decides what unfolds; the checked environment decides what is
-    // well typed. A normalized body is therefore planned in the latter.
-    let mut plan_omega_memo = crate::omega_erasure::ClassifyMemo::new();
+    // Every body is normalized before the first definition is made of one: the memo
+    // takes the environment to stay as it is.
+    let mut finished = Vec::new();
+    let mut checked = std::borrow::Cow::Borrowed(&env.env);
     for symbol in &executable_declarations {
         let id = symbols
             .iter()
@@ -3698,21 +3696,24 @@ fn normalize_native_closure(
         };
         let body = root.body_of(*id, body);
         work.enter_definition(*id);
-        let mut normalize = |body: &Term| {
-            crate::omega_erasure::normalize_runtime_body(
-                &normalization_env,
-                &env.env,
-                &mut ken_kernel::Context::new(),
-                body,
-                &type_level,
-                &work,
-                &mut normalized_omega_memo,
-            )
-        };
-        let mut normalized_body = normalize(body);
-        // Only now are the helpers unfolded that may complete a call or split one.
-        if let Some(written_out) = libraries.write_out_calls(&normalized_body) {
-            normalized_body = normalize(&written_out);
+        let mut normalize = |work: &crate::omega_erasure::KeptWork| {
+            let mut normalize = |body: &Term| {
+                crate::omega_erasure::normalize_runtime_body(
+                    &normalization_env,
+                    &env.env,
+                    &mut ken_kernel::Context::new(),
+                    body,
+                    &type_level,
+                    work,
+                    &mut normalized_omega_memo,
+                )
+            };
+            let normalized_body = normalize(body);
+            // Only now are the helpers unfolded that may complete a call or split one.
+            let Some(written_out) = libraries.write_out_calls(&normalized_body) else {
+                return Ok(normalized_body);
+            };
+            let normalized_body = normalize(&written_out);
             if libraries.lacks_arguments(&normalized_body) {
                 return Err(NativeProgramBuildError::Driver(
                     CompilerDriverError::Elaboration(ElabError::Internal(format!(
@@ -3720,7 +3721,72 @@ fn normalize_native_closure(
                     ))),
                 ));
             }
+            Ok(normalized_body)
+        };
+        let bound = normalize(&work)?;
+        let (normalized_body, defined) = if crate::omega_erasure::binds_functions(&bound) {
+            match crate::omega_erasure::define_functions(checked.to_mut(), &bound) {
+                Ok(defined) => defined,
+                Err(error) => {
+                    debug_assert!(
+                        matches!(error, crate::omega_erasure::NoDefinitions::RecursiveResult),
+                        "a function of {symbol} is no definition: {error:?}"
+                    );
+                    work.set_defines(false);
+                    let written_out = normalize(&work)?;
+                    work.set_defines(true);
+                    (written_out, Vec::new())
+                }
+            }
+        } else {
+            (bound, Vec::new())
+        };
+        let checked_as = (*id, level_params.clone(), ty.clone());
+        finished.push((symbol.clone(), checked_as, normalized_body));
+        for (at, definition) in defined.into_iter().enumerate() {
+            // No name in a source holds a space.
+            let mut components = symbol.components.clone();
+            components.push(format!("function {at}"));
+            let made = StableSymbol::new(SymbolNamespace::Declaration, components);
+            let checked_as = (definition.id, Vec::new(), definition.ty);
+            finished.push((made, checked_as, definition.body));
         }
+    }
+    let mut names = (symbols.clone(), symbol_table.clone());
+    let made: Vec<_> = finished
+        .iter()
+        .filter(|(symbol, ..)| !executable_declarations.contains(symbol))
+        .map(|(symbol, (id, ..), _)| (*id, symbol.clone()))
+        .collect();
+    for (id, symbol) in &made {
+        names.0.insert(*id, symbol.clone());
+        names.1.insert_global(*id, symbol.clone());
+        normalized.artifact.semantic.symbols.insert(symbol.clone());
+        let lowerability = &mut normalized.artifact.semantic.lowerability;
+        lowerability.insert(symbol.clone(), LowerabilityStatus::Supported);
+    }
+    let (symbols, symbol_table) = (&names.0, &names.1);
+    barriers.extend(made.iter().map(|(id, _)| *id));
+    let made: Vec<_> = made.into_iter().map(|(_, symbol)| symbol).collect();
+    let semantic = &mut normalized.artifact.semantic;
+    add_kept_function_metadata(&manifest.package_name, "MadeFunction", &made, semantic);
+    executable_declarations.extend(made.iter().cloned());
+    closure.reachable_declarations = executable_declarations.clone();
+    closure.report.reachable_declarations = executable_declarations.clone();
+    let normalization_env = if made.is_empty() {
+        normalization_env
+    } else {
+        checked.with_recursion_barriers(&barriers).map_err(|error| {
+            NativeProgramBuildError::Driver(CompilerDriverError::Elaboration(ElabError::Internal(
+                format!("the definitions of the native build: {error}"),
+            )))
+        })?
+    };
+    // The view decides what unfolds; the checked environment decides what is
+    // well typed. A normalized body is therefore planned in the latter.
+    let mut plan_omega_memo = crate::omega_erasure::ClassifyMemo::new();
+    for (symbol, (id, level_params, ty), normalized_body) in finished {
+        let symbol = &symbol;
         // Extract only from the actual normalized body, before rewriting its
         // checked declaration or erasing it. A group is keyed by the Ok
         // resource binder. The current linear bind has one static finalizer
@@ -3739,9 +3805,9 @@ fn normalize_native_closure(
         );
         normalized_bodies.insert(symbol.clone(), normalized_body.clone());
         let normalized_declaration = Decl::Transparent {
-            id: *id,
-            level_params: level_params.clone(),
-            ty: ty.clone(),
+            id,
+            level_params,
+            ty,
             body: normalized_body,
         };
         let Decl::Transparent { ty, body, .. } = &normalized_declaration else {
@@ -3753,10 +3819,10 @@ fn normalize_native_closure(
             &normalized_declaration,
             body,
             ty,
-            &env.env,
+            &checked,
             symbol_table,
             &mut plan_omega_memo,
-            |_| CompilerDriverError::MissingStableSymbol { id: *id },
+            |_| CompilerDriverError::MissingStableSymbol { id },
         )
         .map_err(NativeProgramBuildError::Driver)?;
     }
@@ -3779,7 +3845,7 @@ fn normalize_native_closure(
     closure.reachable_declarations = called;
     let recursive_invocation_templates = checked_recursive_invocation_templates(
         &normalization_env,
-        &env.env,
+        &checked,
         symbols,
         symbol_table,
         &normalized_host_package.artifact.semantic.recursion_metadata,
@@ -5125,6 +5191,7 @@ fn add_admitted_recursion_metadata(
 /// recursive member has, and no call inside its own group.
 fn add_kept_function_metadata(
     package_name: &str,
+    group: &str,
     kept: &[StableSymbol],
     semantic: &mut CheckedCoreSemanticInputs,
 ) {
@@ -5132,7 +5199,7 @@ fn add_kept_function_metadata(
     for (index, symbol) in kept.iter().enumerate() {
         let group = StableSymbol::new(
             SymbolNamespace::Metadata,
-            vec![package_name.to_string(), format!("KeptFunction{index}")],
+            vec![package_name.to_string(), format!("{group}{index}")],
         );
         semantic.symbols.insert(group.clone());
         semantic

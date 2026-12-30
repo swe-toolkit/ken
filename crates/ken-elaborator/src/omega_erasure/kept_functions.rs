@@ -9,7 +9,7 @@ use std::rc::Rc;
 /// A function whose normal form has this many nodes that run is compiled once
 /// and called: see [`nodes_written_out`]. A call costs about 70 instructions, a node
 /// about 25.
-const KEPT_FUNCTION_NODES: usize = 64;
+pub(super) const KEPT_FUNCTION_NODES: usize = 64;
 
 /// A function whose normal form has more nodes than this has grown, unless its
 /// source accounts for them: see [`room`].
@@ -20,6 +20,15 @@ const GROWN_FUNCTION_NODES: usize = 512;
 /// open call (`Uses::open`) may be kept with more nodes than its room.
 const STEPS_PER_NODE: usize = 3;
 const STEPS_PER_NODE_OPEN: usize = 8;
+
+/// The nodes that the measurement of a function may add for each node of its [`room`], by
+/// writing functions at each use. Past them the function is measured again with such
+/// functions bound, as its body is compiled. That form is not the first choice: it keeps
+/// a choice between many functions as data, which counts more nodes than they do. Of 1,316
+/// measurements in 399 programs, the one that added the most and still ended with steps
+/// left added 7.1 for each node: four functions in a chain, each chosen between two that
+/// call the one before twice.
+const COPIES_PER_NODE: usize = 16;
 
 /// The most nodes of arguments and of arms that may be looked at to learn what native
 /// code needs for one answer. A family may hold others at ever larger arguments, and a
@@ -56,6 +65,7 @@ pub(crate) fn kept_functions(
     absent: &[GlobalId],
     folds: &BTreeSet<GlobalId>,
     host_tree: GlobalId,
+    families: ChoiceFamilies,
 ) -> KernelResult<(KeptFunctions, BarrierEnv)> {
     let bodies: BTreeMap<_, _> = reachable
         .iter()
@@ -83,7 +93,9 @@ pub(crate) fn kept_functions(
     let mut work = KeptWork {
         host_tree: Some(host_tree),
         once: true,
+        folds: folds.clone(),
         kept: KeptFunctions {
+            answers: answers.to_vec(),
             absent: absent.to_vec(),
             ..KeptFunctions::default()
         },
@@ -108,9 +120,18 @@ pub(crate) fn kept_functions(
                 } else {
                     STEPS_PER_NODE
                 };
-                memo.steps = Some(steps * room);
-                let normal =
-                    normalize_runtime_body(&view, env, ctx, bodies[&id], folds, &work, &mut memo);
+                let mut measure = |work: &KeptWork| {
+                    memo.steps = Some(steps * room);
+                    normalize_runtime_body(&view, env, ctx, bodies[&id], folds, work, &mut memo)
+                };
+                let copies = COPIES_PER_NODE * room;
+                work.copies.set(Some(copies));
+                let mut normal = measure(&work);
+                if work.copies.take() == Some(0) {
+                    (work.choice, work.defines) = (Some(families), true);
+                    normal = measure(&work);
+                    (work.choice, work.defines) = (None, false);
+                }
                 let large = memo.steps != Some(0)
                     && nodes_written_out(&normal) >= KEPT_FUNCTION_NODES
                     && (open || nodes_that_run(&normal) <= room);
@@ -118,6 +139,7 @@ pub(crate) fn kept_functions(
                     let function = KeptFunction {
                         needs: needs_of_function(env, &work.kept, &normal),
                         steps: STEPS_PER_NODE * room,
+                        copies,
                     };
                     (id, function)
                 })
@@ -159,14 +181,14 @@ fn room(bodies: &BTreeMap<GlobalId, &Term>, id: GlobalId) -> usize {
 }
 
 /// The nodes of `t` outside types, motives and equations.
-fn nodes_that_run(t: &Term) -> usize {
+pub(super) fn nodes_that_run(t: &Term) -> usize {
     count_nodes(t, false, &mut Vec::new())
 }
 
 /// The same with the value of each `let` counted where it is used, once for each use.
 /// A name saves work, but it does not make a function worth less to compile once: one
 /// that is written out brings all its matches to every call.
-fn nodes_written_out(t: &Term) -> usize {
+pub(super) fn nodes_written_out(t: &Term) -> usize {
     count_nodes(t, true, &mut Vec::new())
 }
 
@@ -247,12 +269,16 @@ pub(crate) struct KeptFunction {
     pub(super) needs: Needs,
     /// The steps that one attempt may take while the functions are chosen.
     pub(super) steps: usize,
+    /// The nodes that it may add then by writing functions at each use.
+    pub(super) copies: usize,
 }
 
 /// The functions that native code compiles once.
 #[derive(Default)]
 pub(crate) struct KeptFunctions {
     pub(super) functions: BTreeMap<GlobalId, KeptFunction>,
+    /// The primitive types that a function compiled once may answer.
+    pub(super) answers: Vec<GlobalId>,
     /// Primitive types that native code has no value for.
     pub(super) absent: Vec<GlobalId>,
     /// Whether a call is written out, by function and the constants it gives.
@@ -422,7 +448,7 @@ impl Needs {
 }
 
 /// The [`Needs`] of a function whose normal form is `body`.
-fn needs_of_function(env: &GlobalEnv, kept: &KeptFunctions, body: &Term) -> Needs {
+pub(super) fn needs_of_function(env: &GlobalEnv, kept: &KeptFunctions, body: &Term) -> Needs {
     let parameters = leading_lambdas(body);
     let mut ctx = Context::new();
     let mut body = body;
@@ -740,26 +766,38 @@ fn plain_signature(
     let Some((level_params, ty)) = env.const_type(id) else {
         return false;
     };
-    let count = leading_arrows(&ty);
-    if !level_params.is_empty() || count == 0 || leading_lambdas(body) < count {
-        return false;
-    }
+    level_params.is_empty()
+        && plain_arrows(env, &ty, answers, absent)
+            .is_some_and(|count| leading_lambdas(body) >= count)
+}
+
+/// How many arrows the closed type `ty` has, if it takes plain data and answers one of
+/// `answers`.
+pub(super) fn plain_arrows(
+    env: &GlobalEnv,
+    ty: &Term,
+    answers: &[GlobalId],
+    absent: &[GlobalId],
+) -> Option<usize> {
+    let count = leading_arrows(ty);
     let ctx = Context::new();
-    let mut rest = &ty;
+    let mut rest = ty;
     while let Term::Pi(domain, codomain) = rest {
         if has_free_var(domain, 0) || !plain(env, &ctx, domain, absent) {
-            return false;
+            return None;
         }
         rest = codomain;
     }
-    !has_free_var(rest, 0)
-        && matches!(whnf(env, &ctx, rest), Term::Const { id, .. } if answers.contains(&id))
+    let plain = count > 0
+        && !has_free_var(rest, 0)
+        && matches!(whnf(env, &ctx, rest), Term::Const { id, .. } if answers.contains(&id));
+    plain.then_some(count)
 }
 
 /// Whether every value of `ty`, the type of a parameter, is data through and
 /// through: a primitive value, or a constructor whose fields are plain. A family
 /// with indices, a proof and a pair are not.
-fn plain(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalId]) -> bool {
+pub(super) fn plain(env: &GlobalEnv, ctx: &Context, ty: &Term, absent: &[GlobalId]) -> bool {
     need_of_type(
         env,
         ctx,

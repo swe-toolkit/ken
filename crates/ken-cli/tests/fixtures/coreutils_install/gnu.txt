@@ -1,0 +1,3415 @@
+# What GNU coreutils 9.7 `install` gave with LC_ALL=C, TZ=UTC0 and mask 022, each command in a
+# new folder with this tree. A line is one of these:
+#   + LINE        an entry of the tree, as after `given`
+#   == NAME       the rows of a group follow
+#   $ ARGUMENTS   a command. "" is an empty argument, \s a space, \n a new line, and {a*3} is
+#                 aaa.
+#   umask, env    another mask, or a variable of the environment
+#   bare          the tree is not there, only what is given
+#   given LINE    one more entry, or a system call that fails with this errno
+#   > LINE        on standard output, and ! LINE on standard error, in this order
+#   made LINE     a new entry, and now LINE for one that has changed
+#   gone NAME     an entry that is not there any more
+#   exit CODE     if it is not 0
+# An entry is `file NAME TEXT MODE`, `dir NAME MODE`, `fifo NAME MODE`, `socket NAME MODE` or
+# `link NAME TEXT`, then its access time and its modification time (one time stands for both
+# after `given link`). `same NAME OTHER` is another name of a file. A time during the run is
+# `now`. For `given fault write` GNU was also denied its other way to copy, so that it writes.
++ file a aaa 640 90.000000001 100.123456789
++ file b bbbbb 755 91.000000002 200.000000000
++ file old old 600 92.000000003 50.000000000
++ file new new 644 93.000000004 300.000000000
++ file zero "" 0 94.000000005 70.000000000
++ file ro ro 444 95.000000006 80.000000000
++ file su su 4751 96.000000007 90.000000000
++ dir d 700 97.000000008 140.000000000
++ dir e 755 98.000000009 140.000000000
++ dir d/s 755 99.000000010 140.000000000
++ file d/x xx 600 101.000000011 110.000000000
++ file d/s/y yy 644 102.000000012 120.000000000
++ same d/hx d/x
++ link d/lx x 60.000000000
++ link d/ls s 60.000000000
++ link d/dang none 60.000000000
++ dir e/s 755 103.000000013 150.000000000
++ file e/x ex 644 104.000000014 400.000000000
++ link la a 60.000000000
++ link ld d 60.000000000
++ link dang none 60.000000000
++ same ha a
++ fifo p 644 105.000000015 160.000000000
++ dir ro_d 555 106.000000016 140.000000000
++ file ro_d/q q 644 107.000000017 130.000000000
+== commands of the frame
+$
+bare
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ a
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: missing destination file operand after 'a'
+! Try 'install --help' for more information.
+exit 1
+$ a out1
+bare
+given file a hello\n 600 100.000000000 100.000000000
+made file out1 hello\n 755 now now
+$ -m 640 a out2
+bare
+given file a hello\n 600 100.000000000 100.000000000
+made file out2 hello\n 640 now now
+$ -m u=rw,go=r a out3
+bare
+given file a hello\n 600 100.000000000 100.000000000
+made file out3 hello\n 644 now now
+$ -m a+x a out3b
+bare
+given file a hello\n 600 100.000000000 100.000000000
+made file out3b hello\n 111 now now
+$ -m 4755 a out3c
+bare
+given file a hello\n 600 100.000000000 100.000000000
+made file out3c hello\n 4755 now now
+$ a b dir
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file b two\n 644 101.000000000 101.000000000
+given dir dir 755 103.000000000 103.000000000
+made file dir/a hello\n 755 now now
+made file dir/b two\n 755 now now
+$ -d x/y/z
+bare
+made dir x 755 now now
+made dir x/y 755 now now
+made dir x/y/z 755 now now
+$ -d -m 700 q/r
+bare
+made dir q 755 now now
+made dir q/r 700 now now
+$ -d dir
+bare
+given dir dir 755 103.000000000 103.000000000
+$ -d -m 711 dir
+bare
+given dir dir 755 103.000000000 103.000000000
+now dir dir 711 103.000000000 103.000000000
+$ -d a/k
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: cannot create directory 'a': Not a directory
+exit 1
+$ -D a n1/n2/f
+bare
+given file a hello\n 600 100.000000000 100.000000000
+made dir n1 755 now now
+made dir n1/n2 755 now now
+made file n1/n2/f hello\n 755 now now
+$ -D -m 600 a n3/n4/f
+bare
+given file a hello\n 600 100.000000000 100.000000000
+made dir n3 755 now now
+made dir n3/n4 755 now now
+made file n3/n4/f hello\n 600 now now
+$ a none/f
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: cannot create regular file 'none/f': No such file or directory
+exit 1
+$ -v a dir
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given dir dir 711 103.000000000 103.000000000
+given file dir/a hello\n 755 104.000000000 104.000000000
+> removed 'dir/a'
+> 'a' -> 'dir/a'
+made file dir/a hello\n 755 now now
+$ -v -d v1/v2
+bare
+> install: creating directory 'v1'
+> install: creating directory 'v1/v2'
+made dir v1 755 now now
+made dir v1/v2 755 now now
+$ -v -D a w1/w2/f
+bare
+given file a hello\n 600 100.000000000 100.000000000
+> install: creating directory 'w1'
+> install: creating directory 'w1/w2'
+> 'a' -> 'w1/w2/f'
+made dir w1 755 now now
+made dir w1/w2 755 now now
+made file w1/w2/f hello\n 755 now now
+$ -t dir a b
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file b two\n 644 101.000000000 101.000000000
+given dir dir 711 103.000000000 103.000000000
+given file dir/a hello\n 755 104.000000000 104.000000000
+given file dir/b two\n 755 105.000000000 105.000000000
+made file dir/a hello\n 755 now now
+made file dir/b two\n 755 now now
+$ -T a dir
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given dir dir 711 103.000000000 103.000000000
+given file dir/a hello\n 755 104.000000000 104.000000000
+! install: cannot overwrite directory 'dir' with non-directory 'a'
+exit 1
+$ -t none a
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: failed to access 'none': No such file or directory
+exit 1
+$ -D -t mk/dir a b
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file b two\n 644 101.000000000 101.000000000
+made dir mk 755 now now
+made dir mk/dir 755 now now
+made file mk/dir/a hello\n 755 now now
+made file mk/dir/b two\n 755 now now
+$ -T a b dir
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file b two\n 644 101.000000000 101.000000000
+given dir dir 711 103.000000000 103.000000000
+given file dir/a hello\n 755 104.000000000 104.000000000
+given file dir/b two\n 755 105.000000000 105.000000000
+! install: extra operand 'dir'
+! Try 'install --help' for more information.
+exit 1
+$ -t dir
+bare
+given dir dir 711 103.000000000 103.000000000
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ lk out4
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given link lk a 106.000000000
+made file out4 hello\n 755 now now
+$ dang out5
+bare
+given link dang nowhere 102.000000000
+! install: cannot stat 'dang': No such file or directory
+exit 1
+$ dir out6
+bare
+given dir dir 711 103.000000000 103.000000000
+! install: omitting directory 'dir'
+exit 1
+$ nofile out7
+bare
+! install: cannot stat 'nofile': No such file or directory
+exit 1
+$ a nofile b dir
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file b two\n 644 101.000000000 101.000000000
+given dir dir 711 103.000000000 103.000000000
+given file dir/a hello\n 755 104.000000000 104.000000000
+given file dir/b two\n 755 105.000000000 105.000000000
+! install: cannot stat 'nofile': No such file or directory
+made file dir/a hello\n 755 now now
+made file dir/b two\n 755 now now
+exit 1
+$ a a
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: 'a' and 'a' are the same file
+exit 1
+$ a ./a
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: 'a' and './a' are the same file
+exit 1
+$ a hl
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given same hl a
+made file hl hello\n 755 now now
+$ a sl
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given link sl tgt 127.000000000
+given file tgt x 644 128.000000000 128.000000000
+made file sl hello\n 755 now now
+$ a dang
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given link dang nowhere 102.000000000
+made file dang hello\n 755 now now
+$ a dl
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given dir dir 711 103.000000000 103.000000000
+given file dir/a hello\n 755 104.000000000 104.000000000
+given link dl dir 106.000000000
+made file dir/a hello\n 755 now now
+$ -b a e
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file e 1 644 107.000000000 107.000000000
+made file e hello\n 755 now now
+made file e~ 1 644 107.000000000 107.000000000
+$ -b -S .bak a e
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file e hello\n 755 107.000000000 107.000000000
+given file e~ 1 644 108.000000000 108.000000000
+made file e hello\n 755 now now
+made file e.bak hello\n 755 107.000000000 107.000000000
+$ --backup=numbered a e
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file e hello\n 755 107.000000000 107.000000000
+given file e.bak hello\n 755 108.000000000 108.000000000
+given file e~ 1 644 109.000000000 109.000000000
+made file e hello\n 755 now now
+made file e.~1~ hello\n 755 107.000000000 107.000000000
+$ --backup=bad a e
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file e hello\n 755 107.000000000 107.000000000
+given file e.bak hello\n 755 108.000000000 108.000000000
+given file e.~1~ hello\n 755 109.000000000 109.000000000
+given file e~ 1 644 110.000000000 110.000000000
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ --backup=none a e
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file e hello\n 755 107.000000000 107.000000000
+given file e.bak hello\n 755 108.000000000 108.000000000
+given file e.~1~ hello\n 755 109.000000000 109.000000000
+given file e~ 1 644 110.000000000 110.000000000
+made file e hello\n 755 now now
+$ --suffix=.s a e
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file e hello\n 755 107.000000000 107.000000000
+given file e.bak hello\n 755 108.000000000 108.000000000
+given file e.~1~ hello\n 755 109.000000000 109.000000000
+given file e~ 1 644 110.000000000 110.000000000
+made file e hello\n 755 now now
+made file e.~2~ hello\n 755 107.000000000 107.000000000
+$ -p old o2
+bare
+given file old "" 644 124.000000000 124.000000000
+made file o2 "" 755 124.000000000 124.000000000
+$ old o1
+bare
+given file old "" 644 125.000000000 125.000000000
+made file o1 "" 755 now now
+$ -C a c1
+bare
+given file a hello\n 600 100.000000000 100.000000000
+made file c1 hello\n 755 now now
+$ -C -v a c1
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file c1 hello\n 755 102.000000000 102.000000000
+$ -C -v -m 700 a c1
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file c1 hello\n 755 102.000000000 102.000000000
+> removed 'c1'
+> 'a' -> 'c1'
+made file c1 hello\n 700 now now
+$ -v a c1
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file c1 hello\n 700 102.000000000 102.000000000
+> removed 'c1'
+> 'a' -> 'c1'
+made file c1 hello\n 755 now now
+$ -C -p a c2
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: options --compare (-C) and --preserve-timestamps are mutually exclusive
+! Try 'install --help' for more information.
+exit 1
+$ -m 9 a z
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: invalid mode '9'
+exit 1
+$ -m "" a z
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: invalid mode ''
+exit 1
+$ -d a
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: cannot create directory 'a': File exists
+exit 1
+$ -d -t dir q
+bare
+given dir dir 711 104.000000000 104.000000000
+given dir q 755 135.000000000 135.000000000
+! install: target directory not allowed when installing a directory
+exit 1
+$ -d
+bare
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -x
+bare
+! install: invalid option -- 'x'
+! Try 'install --help' for more information.
+exit 1
+$ -m
+bare
+! install: option requires an argument -- 'm'
+! Try 'install --help' for more information.
+exit 1
+$ -c a cc
+bare
+given file a hello\n 600 100.000000000 100.000000000
+made file cc hello\n 755 now now
+$ old o9
+bare
+given file old "" 0 129.000000000 129.000000000
+! install: cannot open 'old' for reading: Permission denied
+exit 1
+$ a ro9/
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: cannot create regular file 'ro9/': Not a directory
+exit 1
+$ a dir/
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given dir dir 711 105.000000000 105.000000000
+given file dir/a hello\n 755 106.000000000 106.000000000
+made file dir/a hello\n 755 now now
+$ -d ""
+bare
+! install: cannot create directory '': No such file or directory
+exit 1
+$ a ""
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: cannot overwrite directory '' with non-directory 'a'
+exit 1
+$ "" a
+bare
+given file a hello\n 600 100.000000000 100.000000000
+! install: cannot stat '': No such file or directory
+exit 1
+$ a ro
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given dir ro 555 141.000000000 141.000000000
+! install: cannot create regular file 'ro/a': Permission denied
+exit 1
+$ -D a ro/k/f
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given dir ro 555 141.000000000 141.000000000
+! install: cannot create directory 'ro/k': Permission denied
+exit 1
+$ -d ro/m
+bare
+given dir ro 555 141.000000000 141.000000000
+! install: cannot change permissions of 'ro/m': No such file or directory
+exit 1
+$ a b nodir
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file b two\n 644 101.000000000 101.000000000
+! install: target 'nodir': No such file or directory
+exit 1
+$ a b a
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file b two\n 644 101.000000000 101.000000000
+! install: target 'a': Not a directory
+exit 1
+$ a dir/sub/f
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given dir dir 711 105.000000000 105.000000000
+! install: cannot create regular file 'dir/sub/f': No such file or directory
+exit 1
+$ b a
+bare
+given file a hello\n 600 100.000000000 100.000000000
+given file b two\n 644 101.000000000 101.000000000
+made file a two\n 755 now now
+$ a dd
+bare
+given file a two\n 755 100.000000000 100.000000000
+given dir dd 755 105.000000000 105.000000000
+given dir dd/a 755 106.000000000 106.000000000
+! install: cannot overwrite directory 'dd/a' with non-directory 'a'
+exit 1
+$ -v -b a e
+bare
+given file a two\n 755 100.000000000 100.000000000
+given file e hello\n 755 112.000000000 112.000000000
+given file e.bak hello\n 755 113.000000000 113.000000000
+given file e.~1~ hello\n 755 114.000000000 114.000000000
+given file e.~2~ hello\n 755 115.000000000 115.000000000
+given file e~ 1 644 116.000000000 116.000000000
+> 'a' -> 'e' (backup: 'e.~3~')
+made file e two\n 755 now now
+made file e.~3~ hello\n 755 112.000000000 112.000000000
+$ f1 f1 same
+bare
+given file f1 1 644 118.000000000 118.000000000
+given dir same 755 147.000000000 147.000000000
+! install: will not overwrite just-created 'same/f1' with 'f1'
+made file same/f1 1 755 now now
+exit 1
+$ s1/f s2/f s3
+bare
+given dir s1 755 147.000000000 147.000000000
+given file s1/f 1 644 148.000000000 148.000000000
+given dir s2 755 149.000000000 149.000000000
+given file s2/f 2 644 150.000000000 150.000000000
+given dir s3 755 151.000000000 151.000000000
+! install: will not overwrite just-created 's3/f' with 's2/f'
+made file s3/f 1 755 now now
+exit 1
+$ -d -v g1/g2 g1/g3 a g4
+bare
+given file a two\n 755 100.000000000 100.000000000
+> install: creating directory 'g1'
+> install: creating directory 'g1/g2'
+> install: creating directory 'g1/g3'
+> install: creating directory 'g4'
+! install: cannot create directory 'a': File exists
+made dir g1 755 now now
+made dir g1/g2 755 now now
+made dir g1/g3 755 now now
+made dir g4 755 now now
+exit 1
+$ --mode=600 --target-directory=dir a
+bare
+given file a two\n 755 100.000000000 100.000000000
+given dir dir 711 107.000000000 107.000000000
+given file dir/a hello\n 755 108.000000000 108.000000000
+made file dir/a two\n 600 now now
+$ -C -m 4755 a c4
+bare
+given file a two\n 755 100.000000000 100.000000000
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+made file c4 two\n 4755 now now
+$ -C -v -m 4755 a c4
+bare
+given file a two\n 755 100.000000000 100.000000000
+given file c4 two\n 4755 103.000000000 103.000000000
+> removed 'c4'
+> 'a' -> 'c4'
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+made file c4 two\n 4755 now now
+$ -d um/u2
+bare
+umask 77
+made dir um 755 now now
+made dir um/u2 755 now now
+$ -D a um3/f
+bare
+given file a two\n 755 100.000000000 100.000000000
+umask 77
+made dir um3 755 now now
+made file um3/f two\n 755 now now
+$ a um4
+bare
+given file a two\n 755 100.000000000 100.000000000
+umask 77
+made file um4 two\n 755 now now
+== modes
+$ -m +x a n
+made file n aaa 111 now now
+$ -m =rw a n
+made file n aaa 666 now now
+$ -m +rwx,o-w a n
+umask 077
+made file n aaa 775 now now
+$ -m 0 a n
+made file n aaa 0 now now
+$ -m 00755 a n
+made file n aaa 755 now now
+$ -m 7777 a n
+made file n aaa 7777 now now
+$ -m 10000 a n
+! install: invalid mode '10000'
+exit 1
+$ -m u+s a n
+made file n aaa 4000 now now
+$ -m u=g a n
+made file n aaa 0 now now
+$ -m a+X a n
+made file n aaa 0 now now
+$ -m a=rX a n
+made file n aaa 444 now now
+$ -m u=rwx,g=u a n
+made file n aaa 770 now now
+$ -m a+rw,+X a n
+made file n aaa 666 now now
+$ -m u+x,a+X a n
+made file n aaa 111 now now
+$ -m +t a n
+made file n aaa 1000 now now
+$ -m +1 a n
+made file n aaa 1 now now
+$ -m =644 a n
+made file n aaa 644 now now
+$ -m -x a n
+made file n aaa 0 now now
+$ -m-x a n
+made file n aaa 0 now now
+$ -m 644,u+x a n
+! install: invalid mode '644,u+x'
+exit 1
+$ -m "" a n
+! install: invalid mode ''
+exit 1
+$ -m , a n
+! install: invalid mode ','
+exit 1
+$ -m 600 -m 640 a n
+made file n aaa 640 now now
+$ -m 9 -m 640 a n
+made file n aaa 640 now now
+$ -d -m a+X n
+made dir n 111 now now
+$ -d -m a+rX n
+made dir n 555 now now
+$ -d -m +t n
+made dir n 1000 now now
+$ -d -m 2755 n
+made dir n 2755 now now
+$ -d -m 755 e
+$ -d -m g+s n
+made dir n 2000 now now
+$ -d -m =s n
+made dir n 6000 now now
+$ -d -m u=rwx,go=rX n
+made dir n 755 now now
+$ -d -m u=rx n/m
+made dir n 755 now now
+made dir n/m 500 now now
+== directories
+$ -d e
+$ -d d
+now dir d 755 97.000000008 140.000000000
+$ -d d/x
+! install: cannot create directory 'd/x': File exists
+exit 1
+$ -d d/x/y
+! install: cannot create directory 'd/x': Not a directory
+exit 1
+$ -d ld
+now dir d 755 97.000000008 140.000000000
+$ -d ld/n
+made dir d/n 755 now now
+$ -d dang
+! install: cannot change permissions of 'dang': No such file or directory
+exit 1
+$ -d dang/n
+! install: cannot create directory 'dang': File exists
+exit 1
+$ -d la
+! install: cannot create directory 'la': File exists
+exit 1
+$ -d n n
+made dir n 755 now now
+$ -d n/ m//k/
+made dir m 755 now now
+made dir m/k 755 now now
+made dir n 755 now now
+$ -dv n/ m//k/
+> install: creating directory 'n/'
+> install: creating directory 'm'
+> install: creating directory 'm//k/'
+made dir m 755 now now
+made dir m/k 755 now now
+made dir n 755 now now
+$ -dv ./n/./k
+> install: creating directory './n'
+> install: creating directory './n/./k'
+made dir n 755 now now
+made dir n/k 755 now now
+$ -dv e/n e/n
+> install: creating directory 'e/n'
+made dir e/n 755 now now
+$ -dv n/.
+> install: creating directory 'n'
+made dir n 755 now now
+$ -dv n m/k a/x k
+> install: creating directory 'n'
+> install: creating directory 'm'
+> install: creating directory 'm/k'
+> install: creating directory 'k'
+! install: cannot create directory 'a': Not a directory
+made dir k 755 now now
+made dir m 755 now now
+made dir m/k 755 now now
+made dir n 755 now now
+exit 1
+$ -dv ro_d/n k
+> install: creating directory 'k'
+! install: cannot change permissions of 'ro_d/n': No such file or directory
+made dir k 755 now now
+exit 1
+$ -dv ro_d/n/m k
+> install: creating directory 'k'
+! install: cannot create directory 'ro_d/n': Permission denied
+made dir k 755 now now
+exit 1
+$ -dv .
+$ -d n
+umask 777
+made dir n 755 now now
+$ -d n/k/m
+umask 777
+made dir n 755 now now
+made dir n/k 755 now now
+made dir n/k/m 755 now now
+$ -d n/k/m
+umask 077
+made dir n 755 now now
+made dir n/k 755 now now
+made dir n/k/m 755 now now
+$ -dv -m 0 n/k
+> install: creating directory 'n'
+> install: creating directory 'n/k'
+made dir n 755 now now
+made dir n/k 0 now now
+$ -Dd n/k
+made dir n 755 now now
+made dir n/k 755 now now
+$ -d -T n
+made dir n 755 now now
+$ -d -b n
+made dir n 755 now now
+$ -d -p n
+made dir n 755 now now
+$ -d -C n
+made dir n 755 now now
+$ -d -t e n
+! install: target directory not allowed when installing a directory
+exit 1
+$ -d -v p
+! install: cannot create directory 'p': File exists
+exit 1
+$ -d d/s/n
+umask 027
+made dir d/s/n 755 now now
+$ -d a/
+! install: cannot create directory 'a/': File exists
+exit 1
+$ -d p/
+! install: cannot create directory 'p/': File exists
+exit 1
+$ -d la/
+! install: cannot create directory 'la/': File exists
+exit 1
+$ -d dang/
+! install: cannot change permissions of 'dang/': No such file or directory
+exit 1
+$ -d loop/
+given link loop loop 1.000000000
+! install: cannot change permissions of 'loop/': Too many levels of symbolic links
+exit 1
+$ -d a/.
+! install: cannot create directory 'a': Not a directory
+exit 1
+$ -d a//
+! install: cannot create directory 'a//': File exists
+exit 1
+$ -d d/x/
+! install: cannot create directory 'd/x/': File exists
+exit 1
+$ -d ld/
+now dir d 755 97.000000008 140.000000000
+$ -d ro_d/n/
+! install: cannot change permissions of 'ro_d/n/': No such file or directory
+exit 1
+$ -d e/.
+$ -d n/./
+made dir n 755 now now
+$ -d ld/.
+now dir d 755 97.000000008 140.000000000
+$ -d zero/
+! install: cannot create directory 'zero/': File exists
+exit 1
+$ -d -m 700 d/x/
+! install: cannot create directory 'd/x/': File exists
+exit 1
+$ -dT n m
+made dir m 755 now now
+made dir n 755 now now
+$ -dT n m k
+! install: extra operand 'k'
+! Try 'install --help' for more information.
+exit 1
+$ -dT n m k -m 9
+! install: extra operand 'k'
+! Try 'install --help' for more information.
+exit 1
+$ -dT n
+made dir n 755 now now
+$ -dT
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -dT -b n m k
+! install: extra operand 'k'
+! Try 'install --help' for more information.
+exit 1
+$ -dT --backup=bad n m k
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+== files
+$ a n
+made file n aaa 755 now now
+$ su n
+made file n su 755 now now
+$ la n
+made file n aaa 755 now now
+$ ld n
+! install: omitting directory 'ld'
+exit 1
+$ d n
+! install: omitting directory 'd'
+exit 1
+$ d e
+! install: omitting directory 'd'
+exit 1
+$ d e n
+! install: target 'n': No such file or directory
+exit 1
+$ d d
+! install: omitting directory 'd'
+exit 1
+$ dang n
+! install: cannot stat 'dang': No such file or directory
+exit 1
+$ none n
+! install: cannot stat 'none': No such file or directory
+exit 1
+$ e/ n
+! install: omitting directory 'e/'
+exit 1
+$ a/ n
+! install: cannot stat 'a/': Not a directory
+exit 1
+$ a/. n
+! install: cannot stat 'a/.': Not a directory
+exit 1
+$ a n/
+! install: cannot create regular file 'n/': Not a directory
+exit 1
+$ a n/.
+! install: cannot create regular file 'n/.': No such file or directory
+exit 1
+$ a e/
+made file e/a aaa 755 now now
+$ a e/.
+made file e/a aaa 755 now now
+$ a e//
+made file e/a aaa 755 now now
+$ a ""
+! install: cannot overwrite directory '' with non-directory 'a'
+exit 1
+$ "" n
+! install: cannot stat '': No such file or directory
+exit 1
+$ "" a e
+! install: cannot stat '': No such file or directory
+made file e/a aaa 755 now now
+exit 1
+$ a "" e
+! install: cannot stat '': No such file or directory
+made file e/a aaa 755 now now
+exit 1
+$ a b
+made file b aaa 755 now now
+$ -v a b
+> removed 'b'
+> 'a' -> 'b'
+made file b aaa 755 now now
+$ -v a ro
+> removed 'ro'
+> 'a' -> 'ro'
+made file ro aaa 755 now now
+$ -v a su
+> removed 'su'
+> 'a' -> 'su'
+made file su aaa 755 now now
+$ -v a zero
+> removed 'zero'
+> 'a' -> 'zero'
+made file zero aaa 755 now now
+$ -v zero n
+> 'zero' -> 'n'
+! install: cannot open 'zero' for reading: Permission denied
+exit 1
+$ -v old b
+> removed 'b'
+> 'old' -> 'b'
+made file b old 755 now now
+$ -v a new
+> removed 'new'
+> 'a' -> 'new'
+made file new aaa 755 now now
+$ -v a p
+> removed 'p'
+> 'a' -> 'p'
+made file p aaa 755 now now
+$ -v a dang
+> removed 'dang'
+> 'a' -> 'dang'
+made file dang aaa 755 now now
+$ -v a la
+> removed 'la'
+> 'a' -> 'la'
+made file la aaa 755 now now
+$ a la
+made file la aaa 755 now now
+$ b la
+made file la bbbbb 755 now now
+$ -v b la
+> removed 'la'
+> 'b' -> 'la'
+made file la bbbbb 755 now now
+$ la b
+made file b aaa 755 now now
+$ la a
+! install: 'la' and 'a' are the same file
+exit 1
+$ a a
+! install: 'a' and 'a' are the same file
+exit 1
+$ a ./a
+! install: 'a' and './a' are the same file
+exit 1
+$ a ha
+made file ha aaa 755 now now
+$ -v a ha
+> removed 'ha'
+> 'a' -> 'ha'
+made file ha aaa 755 now now
+$ la ha
+! install: 'la' and 'ha' are the same file
+exit 1
+$ ld ld
+! install: omitting directory 'ld'
+exit 1
+$ a ld
+made file d/a aaa 755 now now
+$ -v a ld
+> 'a' -> 'ld/a'
+made file d/a aaa 755 now now
+$ -v a ld/
+> 'a' -> 'ld/a'
+made file d/a aaa 755 now now
+$ a ld/x
+made file d/x aaa 755 now now
+$ a e -T
+! install: cannot overwrite directory 'e' with non-directory 'a'
+exit 1
+$ a ld -T
+made file ld aaa 755 now now
+$ -v a ld -T
+> removed 'ld'
+> 'a' -> 'ld'
+made file ld aaa 755 now now
+$ a "" -T
+! install: cannot overwrite directory '' with non-directory 'a'
+exit 1
+$ a e/x
+made file e/x aaa 755 now now
+$ -v a e/x
+> removed 'e/x'
+> 'a' -> 'e/x'
+made file e/x aaa 755 now now
+$ -v a e/s/n
+> 'a' -> 'e/s/n'
+made file e/s/n aaa 755 now now
+$ a none/n
+! install: cannot create regular file 'none/n': No such file or directory
+exit 1
+$ a a/n
+! install: cannot stat 'a/n': Not a directory
+exit 1
+$ a dang/n
+! install: cannot create regular file 'dang/n': No such file or directory
+exit 1
+$ a n/m/k
+! install: cannot create regular file 'n/m/k': No such file or directory
+exit 1
+$ a ro_d
+! install: cannot create regular file 'ro_d/a': Permission denied
+exit 1
+$ a ro_d/q
+! install: cannot remove 'ro_d/q': Permission denied
+exit 1
+$ -v a ro_d/q
+! install: cannot remove 'ro_d/q': Permission denied
+exit 1
+$ a ro_d/n
+! install: cannot create regular file 'ro_d/n': Permission denied
+exit 1
+$ a b d
+made file d/a aaa 755 now now
+made file d/b bbbbb 755 now now
+$ d/x e
+made file e/x xx 755 now now
+$ -v d/x d/hx e
+> removed 'e/x'
+> 'd/x' -> 'e/x'
+> 'd/hx' -> 'e/hx'
+made file e/hx xx 755 now now
+made file e/x xx 755 now now
+$ d/x e/x e
+! install: 'e/x' and 'e/x' are the same file
+made file e/x xx 755 now now
+exit 1
+$ -v d/x e/x n
+! install: target 'n': No such file or directory
+exit 1
+$ -v a a e
+> 'a' -> 'e/a'
+! install: will not overwrite just-created 'e/a' with 'a'
+made file e/a aaa 755 now now
+exit 1
+$ -v a ha e
+> 'a' -> 'e/a'
+> 'ha' -> 'e/ha'
+made file e/a aaa 755 now now
+made file e/ha aaa 755 now now
+$ -v a la e
+> 'a' -> 'e/a'
+> 'la' -> 'e/la'
+made file e/a aaa 755 now now
+made file e/la aaa 755 now now
+$ -v a ./a e
+> 'a' -> 'e/a'
+! install: will not overwrite just-created 'e/a' with './a'
+made file e/a aaa 755 now now
+exit 1
+$ a a a e
+! install: will not overwrite just-created 'e/a' with 'a'
+! install: will not overwrite just-created 'e/a' with 'a'
+made file e/a aaa 755 now now
+exit 1
+$ none a none e
+! install: cannot stat 'none': No such file or directory
+! install: cannot stat 'none': No such file or directory
+made file e/a aaa 755 now now
+exit 1
+$ d a e
+! install: omitting directory 'd'
+made file e/a aaa 755 now now
+exit 1
+$ a d e
+! install: omitting directory 'd'
+made file e/a aaa 755 now now
+exit 1
+$ -v x a e
+> 'a' -> 'e/a'
+! install: cannot stat 'x': No such file or directory
+made file e/a aaa 755 now now
+exit 1
+$ -v a d/x e
+> 'a' -> 'e/a'
+> removed 'e/x'
+> 'd/x' -> 'e/x'
+made file e/a aaa 755 now now
+made file e/x xx 755 now now
+$ a b e -T
+! install: extra operand 'e'
+! Try 'install --help' for more information.
+exit 1
+$ a b none
+! install: target 'none': No such file or directory
+exit 1
+$ a b a
+! install: target 'a': Not a directory
+exit 1
+$ a b dang
+! install: target 'dang': No such file or directory
+exit 1
+$ a b la
+! install: target 'la': Not a directory
+exit 1
+$ a b ld
+made file d/a aaa 755 now now
+made file d/b bbbbb 755 now now
+$ -t e a b
+made file e/a aaa 755 now now
+made file e/b bbbbb 755 now now
+$ -t ld a
+made file d/a aaa 755 now now
+$ -t a b
+! install: failed to access 'a': Not a directory
+exit 1
+$ -t none a
+! install: failed to access 'none': No such file or directory
+exit 1
+$ -t dang a
+! install: failed to access 'dang': No such file or directory
+exit 1
+$ -t "" a
+! install: failed to access '': No such file or directory
+exit 1
+$ -te a
+made file e/a aaa 755 now now
+$ -t e
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -t e -t d a
+! install: multiple target directories specified
+exit 1
+$ -t e -T a
+! install: cannot combine --target-directory (-t) and --no-target-directory (-T)
+exit 1
+$ -t n/m a
+! install: failed to access 'n/m': No such file or directory
+exit 1
+$ -D -t n/m a b
+made dir n 755 now now
+made dir n/m 755 now now
+made file n/m/a aaa 755 now now
+made file n/m/b bbbbb 755 now now
+$ -Dv -t n/m a b
+> install: creating directory 'n'
+> install: creating directory 'n/m'
+> 'a' -> 'n/m/a'
+> 'b' -> 'n/m/b'
+made dir n 755 now now
+made dir n/m 755 now now
+made file n/m/a aaa 755 now now
+made file n/m/b bbbbb 755 now now
+$ -Dvt n/m/ a b
+> install: creating directory 'n'
+> install: creating directory 'n/m'
+> 'a' -> 'n/m/a'
+> 'b' -> 'n/m/b'
+made dir n 755 now now
+made dir n/m 755 now now
+made file n/m/a aaa 755 now now
+made file n/m/b bbbbb 755 now now
+$ -Dv -t e a
+> 'a' -> 'e/a'
+made file e/a aaa 755 now now
+$ -Dv -t a b
+! install: failed to access 'a': Not a directory
+exit 1
+$ -Dv -t a/m b
+! install: failed to access 'a/m': Not a directory
+exit 1
+$ -Dv -t dang b
+! install: cannot create directory 'dang': File exists
+exit 1
+$ -Dv -t dang/k b
+! install: cannot create directory 'dang': File exists
+exit 1
+$ -Dv -t ld/k b
+> install: creating directory 'ld/k'
+> 'b' -> 'ld/k/b'
+made dir d/k 755 now now
+made file d/k/b bbbbb 755 now now
+$ -Dv -t ro_d/k b
+! install: cannot create directory 'ro_d/k': Permission denied
+exit 1
+$ -D a n
+made file n aaa 755 now now
+$ -Dv a n/m
+> install: creating directory 'n'
+> 'a' -> 'n/m'
+made dir n 755 now now
+made file n/m aaa 755 now now
+$ -Dv a n/m/
+> install: creating directory 'n'
+> 'a' -> 'n/m/'
+! install: cannot create regular file 'n/m/': Not a directory
+made dir n 755 now now
+exit 1
+$ -Dv a n/m/.
+> install: creating directory 'n'
+> install: creating directory 'n/m'
+! install: cannot overwrite directory 'n/m/.' with non-directory 'a'
+made dir n 755 now now
+made dir n/m 755 now now
+exit 1
+$ -Dv a n//m
+> install: creating directory 'n'
+> 'a' -> 'n//m'
+made dir n 755 now now
+made file n/m aaa 755 now now
+$ -Dv a ./n/m
+> install: creating directory './n'
+> 'a' -> './n/m'
+made dir n 755 now now
+made file n/m aaa 755 now now
+$ -Dv a e
+> 'a' -> 'e/a'
+made file e/a aaa 755 now now
+$ -Dv a e/n
+> 'a' -> 'e/n'
+made file e/n aaa 755 now now
+$ -Dv a a/n
+! install: cannot create directory 'a': Not a directory
+exit 1
+$ -Dv a a/m/n
+! install: cannot create directory 'a': Not a directory
+exit 1
+$ -Dv a dang/n
+! install: cannot create directory 'dang': File exists
+exit 1
+$ -Dv a dang/m/n
+! install: cannot create directory 'dang': File exists
+exit 1
+$ -Dv a ro_d/k/m
+! install: cannot create directory 'ro_d/k': Permission denied
+exit 1
+$ -Dv a ro_d/m
+> 'a' -> 'ro_d/m'
+! install: cannot create regular file 'ro_d/m': Permission denied
+exit 1
+$ -Dv a b n
+! install: target 'n': No such file or directory
+exit 1
+$ -Dv a b n/m
+! install: target 'n/m': No such file or directory
+exit 1
+$ -Dv -T a n/m
+> install: creating directory 'n'
+> 'a' -> 'n/m'
+made dir n 755 now now
+made file n/m aaa 755 now now
+$ -Dv -m 600 a n/m/k
+umask 077
+> install: creating directory 'n'
+> install: creating directory 'n/m'
+> 'a' -> 'n/m/k'
+made dir n 755 now now
+made dir n/m 755 now now
+made file n/m/k aaa 600 now now
+$ -D none n/m
+! install: cannot stat 'none': No such file or directory
+made dir n 755 now now
+exit 1
+$ -D d n/m
+! install: omitting directory 'd'
+made dir n 755 now now
+exit 1
+$ -Dv a ""
+! install: cannot overwrite directory '' with non-directory 'a'
+exit 1
+$ -Dv a ld/n/m
+> install: creating directory 'ld/n'
+> 'a' -> 'ld/n/m'
+made dir d/n 755 now now
+made file d/n/m aaa 755 now now
+$ b old
+made file old bbbbb 755 now now
+$ -v k n
+given file k {a*200000}b 644 1.000000000 2.000000000
+> 'k' -> 'n'
+made file n {a*200000}b 755 now now
+$ -pv k b
+given file k {a*65536} 600 1.000000000 2.000000000
+> removed 'b'
+> 'k' -> 'b'
+made file b {a*65536} 755 1.000000000 2.000000000
+$ -Cv k n
+given file k {a*65536} 600 1.000000000 2.000000000
+given file n {a*65536} 755 1.000000000 2.000000000
+== options
+$
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ a
+! install: missing destination file operand after 'a'
+! Try 'install --help' for more information.
+exit 1
+$ -x
+! install: invalid option -- 'x'
+! Try 'install --help' for more information.
+exit 1
+$ -m
+! install: option requires an argument -- 'm'
+! Try 'install --help' for more information.
+exit 1
+$ -m 9
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -m 9 a n
+! install: invalid mode '9'
+exit 1
+$ -m 9 -x
+! install: invalid option -- 'x'
+! Try 'install --help' for more information.
+exit 1
+$ -m 9 a
+! install: missing destination file operand after 'a'
+! Try 'install --help' for more information.
+exit 1
+$ -m 9 -d
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ --backup=bad
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ --backup=bad a n
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ --backup=bad -m 9 a n
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ --backup=bad -m 9 -C -p a n
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ --backup=bad a
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ -C -p a n
+! install: options --compare (-C) and --preserve-timestamps are mutually exclusive
+! Try 'install --help' for more information.
+exit 1
+$ -C -p -m 9 a n
+! install: invalid mode '9'
+exit 1
+$ -C -p
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -d -t e
+! install: target directory not allowed when installing a directory
+exit 1
+$ -d -t e -T n
+! install: target directory not allowed when installing a directory
+exit 1
+$ -d -D n
+made dir n 755 now now
+$ -d --strip-program=x n
+! install: WARNING: ignoring --strip-program option as -s option was not specified
+made dir n 755 now now
+$ -t e -T -m 9 a
+! install: cannot combine --target-directory (-t) and --no-target-directory (-T)
+exit 1
+$ -t none -T
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -t none -m 9 a
+! install: failed to access 'none': No such file or directory
+exit 1
+$ -t e -T
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -T a
+! install: missing destination file operand after 'a'
+! Try 'install --help' for more information.
+exit 1
+$ -T a n k
+! install: extra operand 'k'
+! Try 'install --help' for more information.
+exit 1
+$ -T a b e d
+! install: extra operand 'e'
+! Try 'install --help' for more information.
+exit 1
+$ -T
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -t
+! install: option requires an argument -- 't'
+! Try 'install --help' for more information.
+exit 1
+$ -S
+! install: option requires an argument -- 'S'
+! Try 'install --help' for more information.
+exit 1
+$ --mode
+! install: option '--mode' requires an argument
+! Try 'install --help' for more information.
+exit 1
+$ --mode=
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ --mode= a n
+! install: invalid mode ''
+exit 1
+$ --m=600 a n
+made file n aaa 600 now now
+$ --mo 600 a n
+made file n aaa 600 now now
+$ --s
+! install: option '--s' is ambiguous; possibilities: '--strip' '--strip-program' '--suffix'
+! Try 'install --help' for more information.
+exit 1
+$ --s=x a n
+! install: option '--s=x' is ambiguous; possibilities: '--strip' '--strip-program' '--suffix'
+! Try 'install --help' for more information.
+exit 1
+$ --su=.x a e/x
+made file e/x aaa 755 now now
+made file e/x.x ex 644 104.000000014 400.000000000
+$ --st
+! install: option '--st' is ambiguous; possibilities: '--strip' '--strip-program'
+! Try 'install --help' for more information.
+exit 1
+$ --strip-program
+! install: option '--strip-program' requires an argument
+! Try 'install --help' for more information.
+exit 1
+$ --strip-program=ls a n
+! install: WARNING: ignoring --strip-program option as -s option was not specified
+made file n aaa 755 now now
+$ --co
+! install: option '--co' is ambiguous; possibilities: '--compare' '--context'
+! Try 'install --help' for more information.
+exit 1
+$ --com a n
+made file n aaa 755 now now
+$ --compare=x a n
+! install: option '--compare' doesn't allow an argument
+! Try 'install --help' for more information.
+exit 1
+$ --con a n
+made file n aaa 755 now now
+$ --context a n
+made file n aaa 755 now now
+$ --context=x a n
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+made file n aaa 755 now now
+$ --context=x a
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: missing destination file operand after 'a'
+! Try 'install --help' for more information.
+exit 1
+$ --context=x -m 9 a n
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: invalid mode '9'
+exit 1
+$ -Z a n
+made file n aaa 755 now now
+$ -Zv a n
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ --preserve-context a n
+! install: WARNING: ignoring --preserve-context; this kernel is not SELinux-enabled
+made file n aaa 755 now now
+$ --preserve-context -Z a n
+! install: WARNING: ignoring --preserve-context; this kernel is not SELinux-enabled
+made file n aaa 755 now now
+$ --pre
+! install: option '--pre' is ambiguous; possibilities: '--preserve-timestamps' '--preserve-context'
+! Try 'install --help' for more information.
+exit 1
+$ --preserve-timestamps a n
+made file n aaa 755 90.000000001 100.123456789
+$ --t
+! install: option '--target-directory' requires an argument
+! Try 'install --help' for more information.
+exit 1
+$ --target-directory=e a
+made file e/a aaa 755 now now
+$ --target-directory e a
+made file e/a aaa 755 now now
+$ --no-target-directory a n
+made file n aaa 755 now now
+$ --verbose a n
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ --ver
+! install: option '--ver' is ambiguous; possibilities: '--verbose' '--version'
+! Try 'install --help' for more information.
+exit 1
+$ --d
+! install: option '--d' is ambiguous; possibilities: '--debug' '--directory'
+! Try 'install --help' for more information.
+exit 1
+$ --debug -d n
+> install: creating directory 'n'
+made dir n 755 now now
+$ --directory n
+made dir n 755 now now
+$ --ow
+! install: option '--owner' requires an argument
+! Try 'install --help' for more information.
+exit 1
+$ --gr
+! install: option '--group' requires an argument
+! Try 'install --help' for more information.
+exit 1
+$ --v
+! install: option '--v' is ambiguous; possibilities: '--verbose' '--version'
+! Try 'install --help' for more information.
+exit 1
+$ --b
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ --backup a e/x
+made file e/x aaa 755 now now
+made file e/x~ ex 644 104.000000014 400.000000000
+$ --n a n
+made file n aaa 755 now now
+$ -c a n
+made file n aaa 755 now now
+$ -cv a n
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ -v -- a n
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ -- -v a
+! install: cannot stat '-v': No such file or directory
+exit 1
+$ a -v n
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ a -v n
+env POSIXLY_CORRECT ""
+! install: target 'n': No such file or directory
+exit 1
+$ a n -t e
+! install: cannot stat 'n': No such file or directory
+made file e/a aaa 755 now now
+exit 1
+$ -bz a n
+! install: invalid option -- 'z'
+! Try 'install --help' for more information.
+exit 1
+$ -o
+! install: option requires an argument -- 'o'
+! Try 'install --help' for more information.
+exit 1
+$ -g
+! install: option requires an argument -- 'g'
+! Try 'install --help' for more information.
+exit 1
+$ -tT
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -T -t e a b c
+! install: cannot combine --target-directory (-t) and --no-target-directory (-T)
+exit 1
+$ -D -T a n m
+! install: extra operand 'm'
+! Try 'install --help' for more information.
+exit 1
+$ -dD n m k
+made dir k 755 now now
+made dir m 755 now now
+made dir n 755 now now
+== backups
+$ -b a n
+made file n aaa 755 now now
+$ -b a b
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -bv a b
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -bv a b
+given file b~ B~ 600 1.000000000 2.000000000
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -bv a b
+given dir b~ 755 1.000000000 2.000000000
+! install: cannot backup 'b': Is a directory
+exit 1
+$ -bv a b
+given file b.~1~ B1 600 1.000000000 2.000000000
+> 'a' -> 'b' (backup: 'b.~2~')
+made file b aaa 755 now now
+made file b.~2~ bbbbb 755 91.000000002 200.000000000
+$ -bv a b
+given file b.~7~ B7 600 1.000000000 2.000000000
+> 'a' -> 'b' (backup: 'b.~8~')
+made file b aaa 755 now now
+made file b.~8~ bbbbb 755 91.000000002 200.000000000
+$ --backup -v a b
+given file b.~7~ B7 600 1.000000000 2.000000000
+> 'a' -> 'b' (backup: 'b.~8~')
+made file b aaa 755 now now
+made file b.~8~ bbbbb 755 91.000000002 200.000000000
+$ --backup=simple -v a b
+given file b.~7~ B7 600 1.000000000 2.000000000
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ --backup=never -v a b
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ --backup=numbered -v a b
+> 'a' -> 'b' (backup: 'b.~1~')
+made file b aaa 755 now now
+made file b.~1~ bbbbb 755 91.000000002 200.000000000
+$ --backup=t -v a b
+given file b.~7~ B7 600 1.000000000 2.000000000
+> 'a' -> 'b' (backup: 'b.~8~')
+made file b aaa 755 now now
+made file b.~8~ bbbbb 755 91.000000002 200.000000000
+$ --backup=nil -v a b
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ --backup=existing -v a b
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ --backup=off -v a b
+> removed 'b'
+> 'a' -> 'b'
+made file b aaa 755 now now
+$ --backup=none -v a b
+> removed 'b'
+> 'a' -> 'b'
+made file b aaa 755 now now
+$ --backup=n a b
+! install: ambiguous argument 'n' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ --backup=nu -v a b
+> 'a' -> 'b' (backup: 'b.~1~')
+made file b aaa 755 now now
+made file b.~1~ bbbbb 755 91.000000002 200.000000000
+$ --backup=s -v a b
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ --backup= -v a b
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -S .x -v a b
+> 'a' -> 'b' (backup: 'b.x')
+made file b aaa 755 now now
+made file b.x bbbbb 755 91.000000002 200.000000000
+$ -S "" -v a b
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -S x/y -v a b
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -b -v a b
+env VERSION_CONTROL numbered
+> 'a' -> 'b' (backup: 'b.~1~')
+made file b aaa 755 now now
+made file b.~1~ bbbbb 755 91.000000002 200.000000000
+$ -b -v a b
+env VERSION_CONTROL bad
+! install: invalid argument 'bad' for '$VERSION_CONTROL'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ -b -v a b
+env VERSION_CONTROL ""
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -v a b
+env VERSION_CONTROL numbered
+> removed 'b'
+> 'a' -> 'b'
+made file b aaa 755 now now
+$ -v a b
+env VERSION_CONTROL bad
+> removed 'b'
+> 'a' -> 'b'
+made file b aaa 755 now now
+$ -b -v a b
+env SIMPLE_BACKUP_SUFFIX .y
+> 'a' -> 'b' (backup: 'b.y')
+made file b aaa 755 now now
+made file b.y bbbbb 755 91.000000002 200.000000000
+$ -b -v a b
+env SIMPLE_BACKUP_SUFFIX x/y
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -b -v a b
+env SIMPLE_BACKUP_SUFFIX ""
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -b -S .z -v a b
+env SIMPLE_BACKUP_SUFFIX .y
+> 'a' -> 'b' (backup: 'b.z')
+made file b aaa 755 now now
+made file b.z bbbbb 755 91.000000002 200.000000000
+$ --backup=simple -v a b
+env VERSION_CONTROL numbered
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -bv a a
+! install: 'a' and 'a' are the same file
+exit 1
+$ -bv a ./a
+! install: 'a' and './a' are the same file
+exit 1
+$ -bv a ha
+> 'a' -> 'ha' (backup: 'ha~')
+made file ha aaa 755 now now
+made same ha~ a
+$ -bv a la
+> 'a' -> 'la' (backup: 'la~')
+made file la aaa 755 now now
+made link la~ a now 60.000000000
+$ -bv la a
+! install: 'la' and 'a' are the same file
+exit 1
+$ -bv b la
+> 'b' -> 'la' (backup: 'la~')
+made file la bbbbb 755 now now
+made link la~ a now 60.000000000
+$ -bv a dang
+> 'a' -> 'dang' (backup: 'dang~')
+made file dang aaa 755 now now
+made link dang~ none now 60.000000000
+$ -bv a ld
+> 'a' -> 'ld/a'
+made file d/a aaa 755 now now
+$ -bvT a ld
+> 'a' -> 'ld' (backup: 'ld~')
+made file ld aaa 755 now now
+made link ld~ d 60.000000000 60.000000000
+$ -bvT a e
+> 'a' -> 'e'
+! install: cannot create regular file 'e': Is a directory
+exit 1
+$ -bv a p
+> 'a' -> 'p' (backup: 'p~')
+made file p aaa 755 now now
+made fifo p~ 644 105.000000015 160.000000000
+$ -bv a e
+> 'a' -> 'e/a'
+made file e/a aaa 755 now now
+$ -bv a e/x
+> 'a' -> 'e/x' (backup: 'e/x~')
+made file e/x aaa 755 now now
+made file e/x~ ex 644 104.000000014 400.000000000
+$ -bv a a~
+given same a~ a
+> 'a' -> 'a~' (backup: 'a~~')
+made file a~ aaa 755 now now
+made same a~~ a
+$ -bv a~ a
+given file a~ A~ 600 1.000000000 2.000000000
+! install: backing up 'a' might destroy source;  'a~' not copied
+exit 1
+$ -bv a~ a
+given link a~ b 1.000000000
+! install: backing up 'a' might destroy source;  'a~' not copied
+exit 1
+$ -bv a~ a
+given link a~ a 1.000000000
+! install: 'a~' and 'a' are the same file
+exit 1
+$ -bv a ro_d/q
+! install: cannot backup 'ro_d/q': Permission denied
+exit 1
+$ -bv a zero
+> 'a' -> 'zero' (backup: 'zero~')
+made file zero aaa 755 now now
+made file zero~ "" 0 94.000000005 70.000000000
+$ -bv d/x e/x n
+! install: target 'n': No such file or directory
+exit 1
+$ -bv d/x e/x e
+> 'd/x' -> 'e/x' (backup: 'e/x~')
+! install: 'e/x' and 'e/x' are the same file
+made file e/x xx 755 now now
+made file e/x~ ex 644 104.000000014 400.000000000
+exit 1
+$ -bv --backup=numbered d/x e/x e
+> 'd/x' -> 'e/x' (backup: 'e/x.~1~')
+! install: 'e/x' and 'e/x' are the same file
+made file e/x xx 755 now now
+made file e/x.~1~ ex 644 104.000000014 400.000000000
+exit 1
+$ -bv a a e
+> 'a' -> 'e/a'
+! install: will not overwrite just-created 'e/a' with 'a'
+made file e/a aaa 755 now now
+exit 1
+$ -bv --backup=numbered a a e
+> 'a' -> 'e/a'
+> 'a' -> 'e/a' (backup: 'e/a.~1~')
+made file e/a aaa 755 now now
+made file e/a.~1~ aaa 755 now now
+$ -bv a n
+given link n a 1.000000000
+> 'a' -> 'n' (backup: 'n~')
+made file n aaa 755 now now
+made link n~ a now 1.000000000
+$ -bv none b
+! install: cannot stat 'none': No such file or directory
+exit 1
+$ -bv d b
+! install: omitting directory 'd'
+exit 1
+$ -bDv a n/m
+> install: creating directory 'n'
+> 'a' -> 'n/m'
+made dir n 755 now now
+made file n/m aaa 755 now now
+$ -bCv a b
+> 'a' -> 'b' (backup: 'b~')
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -bCv a n
+given file n aaa 755 1.000000000 2.000000000
+$ -b a b
+given fault rename 13
+! install: cannot backup 'b': Permission denied
+exit 1
+$ -bv a b
+given fault rename 13
+! install: cannot backup 'b': Permission denied
+exit 1
+$ -bv a b
+given fault write 28
+> 'a' -> 'b' (backup: 'b~')
+> 'b~' -> 'b' (unbackup)
+! install: error writing 'b': No space left on device
+exit 1
+$ -bv a b
+given fault chmod 1
+> 'a' -> 'b' (backup: 'b~')
+! install: cannot change permissions of 'b': Operation not permitted
+made file b aaa 600 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+exit 1
+== comparison
+$ -Cv a n
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ -Cv a b
+> removed 'b'
+> 'a' -> 'b'
+made file b aaa 755 now now
+$ -Cv a n
+given file n aaa 755 1.000000000 2.000000000
+$ -Cv a n
+given file n aaa 644 1.000000000 2.000000000
+> removed 'n'
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ -Cv a n
+given file n aab 755 1.000000000 2.000000000
+> removed 'n'
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ -Cv a n
+given file n aa 755 1.000000000 2.000000000
+> removed 'n'
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ -Cv -m 600 a n
+given file n aaa 600 1.000000000 2.000000000
+$ -Cv -m 640 a ha
+$ -Cv -m 640 a a
+$ -Cv -m 640 a la
+> removed 'la'
+> 'a' -> 'la'
+made file la aaa 640 now now
+$ -Cv -m 640 la ha
+$ -Cv -m 640 la n
+given file n aaa 640 1.000000000 2.000000000
+$ -Cv a n
+given link n k 1.000000000
+given file k aaa 755 1.000000000 2.000000000
+> removed 'n'
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ -Cv a n
+given file k aaa 755 1.000000000 2.000000000
+given same n k
+$ -Cv a n
+given file n aaa 4755 1.000000000 2.000000000
+> removed 'n'
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ -Cv -m 4755 a n
+given file n aaa 4755 1.000000000 2.000000000
+> removed 'n'
+> 'a' -> 'n'
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+made file n aaa 4755 now now
+$ -Cv -m 1755 a n
+given file n aaa 1755 1.000000000 2.000000000
+> removed 'n'
+> 'a' -> 'n'
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+made file n aaa 1755 now now
+$ -Cv -m 9 a n
+! install: invalid mode '9'
+exit 1
+$ -Cv -m 4755
+! install: missing file operand
+! Try 'install --help' for more information.
+exit 1
+$ -Cv -m 4755 -d n
+> install: creating directory 'n'
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+made dir n 4755 now now
+$ -Cv -m 0 a n
+given file n aaa 0 1.000000000 2.000000000
+> removed 'n'
+> 'a' -> 'n'
+made file n aaa 0 now now
+$ -Cv -m 200 a n
+given file n aaa 200 1.000000000 2.000000000
+> removed 'n'
+> 'a' -> 'n'
+made file n aaa 200 now now
+$ -Cv zero n
+> 'zero' -> 'n'
+! install: cannot open 'zero' for reading: Permission denied
+exit 1
+$ -Cv a e
+given file e/a aaa 755 1.000000000 2.000000000
+$ -Cv a k/a e
+given dir k 755 1.000000000 1.000000000
+given file k/a aaa 755 1.000000000 1.000000000
+given file e/a aaa 755 1.000000000 2.000000000
+$ -Cv a a e
+given file e/a aaa 755 1.000000000 2.000000000
+$ -Cv a a e
+> 'a' -> 'e/a'
+made file e/a aaa 755 now now
+$ -Cv a ro_d/n
+given file k aaa 755 1.000000000 1.000000000
+> 'a' -> 'ro_d/n'
+! install: cannot create regular file 'ro_d/n': Permission denied
+exit 1
+$ -Cv none n
+! install: cannot stat 'none': No such file or directory
+exit 1
+$ -Cv d n
+! install: omitting directory 'd'
+exit 1
+$ -Cv a e -T
+! install: cannot overwrite directory 'e' with non-directory 'a'
+exit 1
+$ -Cv a p
+> removed 'p'
+> 'a' -> 'p'
+made file p aaa 755 now now
+$ -Cv dang n
+! install: cannot stat 'dang': No such file or directory
+exit 1
+$ -Cv -b a n
+given file n aaa 755 1.000000000 2.000000000
+$ -Cv a n
+given file n aaa 1755 1.000000000 2.000000000
+> removed 'n'
+> 'a' -> 'n'
+made file n aaa 755 now now
+$ -Cv k n
+given file k {a*70000}b 644 1.000000000 2.000000000
+given file n {a*70000}b 755 1.000000000 2.000000000
+$ -Cv k n
+given file k {a*70000}b 644 1.000000000 2.000000000
+given file n {a*70000}c 755 1.000000000 2.000000000
+> removed 'n'
+> 'k' -> 'n'
+made file n {a*70000}b 755 now now
+== times
+$ -p a n
+made file n aaa 755 90.000000001 100.123456789
+$ -pv a b
+> removed 'b'
+> 'a' -> 'b'
+made file b aaa 755 90.000000001 100.123456789
+$ -p la n
+made file n aaa 755 90.000000001 100.123456789
+$ -p old n -m 0
+made file n old 0 92.000000003 50.000000000
+$ -p a b e
+made file e/a aaa 755 90.000000001 100.123456789
+made file e/b bbbbb 755 91.000000002 200.000000000
+$ -p zero n
+! install: cannot open 'zero' for reading: Permission denied
+exit 1
+$ -p a n
+given fault utimensat 1
+! install: preserving times for 'n': Operation not permitted
+made file n aaa 755 now now
+$ -pv a b
+given fault utimensat 1
+> removed 'b'
+> 'a' -> 'b'
+! install: preserving times for 'b': Operation not permitted
+made file b aaa 755 now now
+$ -p a n -m 4755
+made file n aaa 4755 90.000000001 100.123456789
+$ -Dp a n/m
+made dir n 755 now now
+made file n/m aaa 755 90.000000001 100.123456789
+$ -pb a b
+made file b aaa 755 90.000000001 100.123456789
+made file b~ bbbbb 755 91.000000002 200.000000000
+== faults
+$ a n
+given fault write 28
+! install: error writing 'n': No space left on device
+made file n "" 600 now now
+exit 1
+$ a b
+given fault write 28
+! install: error writing 'b': No space left on device
+made file b "" 600 now now
+exit 1
+$ -v a b
+given fault write 28
+> removed 'b'
+> 'a' -> 'b'
+! install: error writing 'b': No space left on device
+made file b "" 600 now now
+exit 1
+$ a n
+given fault chmod 1
+! install: cannot change permissions of 'n': Operation not permitted
+made file n aaa 600 now now
+exit 1
+$ -v a b c e
+given fault chmod 1
+> 'a' -> 'e/a'
+> 'b' -> 'e/b'
+! install: cannot change permissions of 'e/a': Operation not permitted
+! install: cannot change permissions of 'e/b': Operation not permitted
+! install: cannot stat 'c': No such file or directory
+made file e/a aaa 600 now now
+made file e/b bbbbb 600 now now
+exit 1
+$ a b
+given fault remove 1
+! install: cannot remove 'b': Operation not permitted
+exit 1
+$ -v a b
+given fault remove 13
+! install: cannot remove 'b': Permission denied
+exit 1
+$ -d e
+given fault chmod 1
+$ -v ro n
+> 'ro' -> 'n'
+made file n ro 755 now now
+$ -v a b n
+given gone b
+! install: target 'n': No such file or directory
+exit 1
+$ -v a b
+given fault write 28
+given dir b~ 755 1.000000000 2.000000000
+> removed 'b'
+> 'a' -> 'b'
+! install: error writing 'b': No space left on device
+made file b "" 600 now now
+exit 1
+$ -bv a b
+given fault write 28
+given file b~ old 644 1.000000000 2.000000000
+> 'a' -> 'b' (backup: 'b~')
+> 'b~' -> 'b' (unbackup)
+! install: error writing 'b': No space left on device
+gone b~
+exit 1
+$ -bv a n
+given fault write 28
+> 'a' -> 'n'
+! install: error writing 'n': No space left on device
+made file n "" 600 now now
+exit 1
+$ -pv a b
+given fault write 28
+> removed 'b'
+> 'a' -> 'b'
+! install: error writing 'b': No space left on device
+made file b "" 600 now now
+exit 1
+$ -bpv a b
+given fault utimensat 1
+> 'a' -> 'b' (backup: 'b~')
+! install: preserving times for 'b': Operation not permitted
+made file b aaa 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -pv a b
+given fault utimensat 1
+given fault chmod 1
+> removed 'b'
+> 'a' -> 'b'
+! install: preserving times for 'b': Operation not permitted
+! install: cannot change permissions of 'b': Operation not permitted
+made file b aaa 600 now now
+exit 1
+$ -v a la
+given fault write 28
+> removed 'la'
+> 'a' -> 'la'
+! install: error writing 'la': No space left on device
+made file la "" 600 now now
+exit 1
+$ -D a n/m/k
+given fault write 28
+! install: error writing 'n/m/k': No space left on device
+made dir n 755 now now
+made dir n/m 755 now now
+made file n/m/k "" 600 now now
+exit 1
+== links and closed folders
+$ -bv la ha
+! install: 'la' and 'ha' are the same file
+exit 1
+$ -v lla a
+given link lla la 1.000000000
+! install: 'lla' and 'a' are the same file
+exit 1
+$ -v a d/a
+given same d/a a
+> removed 'd/a'
+> 'a' -> 'd/a'
+made file d/a aaa 755 now now
+$ -v a k/a
+given dir k 755 1.000000000 1.000000000
+given link k/a ../a 1.000000000
+> removed 'k/a'
+> 'a' -> 'k/a'
+made file k/a aaa 755 now now
+$ -v d/x ld/hx
+> removed 'ld/hx'
+> 'd/x' -> 'ld/hx'
+made file d/hx xx 755 now now
+$ -v d/lx d/x
+! install: 'd/lx' and 'd/x' are the same file
+exit 1
+$ -v d/lx d/hx
+! install: 'd/lx' and 'd/hx' are the same file
+exit 1
+$ -v ha la
+> removed 'la'
+> 'ha' -> 'la'
+made file la aaa 755 now now
+$ -bv a "" -T
+> 'a' -> ''
+! install: cannot create regular file '': No such file or directory
+exit 1
+$ -bv a ""
+> 'a' -> ''
+! install: cannot create regular file '': No such file or directory
+exit 1
+$ -bvT a e/s
+> 'a' -> 'e/s'
+! install: cannot create regular file 'e/s': Is a directory
+exit 1
+$ -bvT zero e
+> 'zero' -> 'e'
+! install: cannot open 'zero' for reading: Permission denied
+exit 1
+$ -bvT a e --backup=numbered
+> 'a' -> 'e'
+! install: cannot create regular file 'e': Is a directory
+exit 1
+$ -v a la/
+! install: cannot stat 'la/': Not a directory
+exit 1
+$ -v a dang/
+> 'a' -> 'dang/'
+! install: cannot create regular file 'dang/': Not a directory
+exit 1
+$ -v a ld/ -T
+! install: cannot overwrite directory 'ld/' with non-directory 'a'
+exit 1
+$ -v a a/
+! install: cannot stat 'a/': Not a directory
+exit 1
+$ -v a loop
+given link loop loop 1.000000000
+> removed 'loop'
+> 'a' -> 'loop'
+made file loop aaa 755 now now
+$ -v loop n
+given link loop loop 1.000000000
+! install: cannot stat 'loop': Too many levels of symbolic links
+exit 1
+$ -v a loop/n
+given link loop loop 1.000000000
+! install: cannot stat 'loop/n': Too many levels of symbolic links
+exit 1
+$ -v a b loop
+given link loop loop 1.000000000
+! install: target 'loop': Too many levels of symbolic links
+exit 1
+$ -v -t loop a
+given link loop loop 1.000000000
+! install: failed to access 'loop': Too many levels of symbolic links
+exit 1
+$ -Dv -t loop/n a
+given link loop loop 1.000000000
+! install: failed to access 'loop/n': Too many levels of symbolic links
+exit 1
+$ -Dv a loop/n
+given link loop loop 1.000000000
+! install: cannot create directory 'loop': Too many levels of symbolic links
+exit 1
+$ -dv loop
+given link loop loop 1.000000000
+! install: cannot change permissions of 'loop': Too many levels of symbolic links
+exit 1
+$ -dv loop/n
+given link loop loop 1.000000000
+! install: cannot create directory 'loop': Too many levels of symbolic links
+exit 1
+$ -v a shut/n
+given dir shut 0 1.000000000 1.000000000
+! install: cannot stat 'shut/n': Permission denied
+exit 1
+$ -v a b shut/n
+given dir shut 0 1.000000000 1.000000000
+! install: target 'shut/n': Permission denied
+exit 1
+$ -v -t shut/n a
+given dir shut 0 1.000000000 1.000000000
+! install: failed to access 'shut/n': Permission denied
+exit 1
+$ -Dv -t shut/n a
+given dir shut 0 1.000000000 1.000000000
+! install: failed to access 'shut/n': Permission denied
+exit 1
+$ -Dv a shut/n
+given dir shut 0 1.000000000 1.000000000
+! install: cannot create directory 'shut': Permission denied
+exit 1
+$ -Dv a shut/n/m
+given dir shut 0 1.000000000 1.000000000
+! install: cannot create directory 'shut': Permission denied
+exit 1
+$ -dv shut
+given dir shut 0 1.000000000 1.000000000
+now dir shut 755 1.000000000 1.000000000
+$ -dv shut/n
+given dir shut 0 1.000000000 1.000000000
+! install: cannot create directory 'shut': Permission denied
+exit 1
+$ -dv shut/n/m
+given dir shut 0 1.000000000 1.000000000
+! install: cannot create directory 'shut': Permission denied
+exit 1
+$ -v shut/n k
+given dir shut 0 1.000000000 1.000000000
+! install: cannot stat 'shut/n': Permission denied
+exit 1
+$ -v a shut
+given dir shut 0 1.000000000 1.000000000
+! install: cannot stat 'shut/a': Permission denied
+exit 1
+$ -v a noex/n
+given dir noex 600 1.000000000 1.000000000
+! install: cannot stat 'noex/n': Permission denied
+exit 1
+$ -dv ld -m 700
+$ -dv d/ -m 711
+now dir d 711 97.000000008 140.000000000
+$ -dv d -m 4755
+now dir d 4755 97.000000008 140.000000000
+$ -dv d
+given dir sg 2755 1.000000000 1.000000000
+now dir d 755 97.000000008 140.000000000
+$ -dv sg
+given dir sg 2755 1.000000000 1.000000000
+now dir sg 755 1.000000000 1.000000000
+$ -dv sg -m 700
+given dir sg 2755 1.000000000 1.000000000
+now dir sg 2700 1.000000000 1.000000000
+$ -dv sg -m 00700
+given dir sg 2755 1.000000000 1.000000000
+now dir sg 700 1.000000000 1.000000000
+$ -dv sg -m u=rwx
+given dir sg 2755 1.000000000 1.000000000
+$ -dv sg -m =700
+given dir sg 2755 1.000000000 1.000000000
+now dir sg 700 1.000000000 1.000000000
+$ -dv sg -m g-s
+given dir sg 2755 1.000000000 1.000000000
+now dir sg 755 1.000000000 1.000000000
+$ -dv sg -m u+rwx
+given dir sg 2755 1.000000000 1.000000000
+$ -dv sg -m a=rx
+given dir sg 6755 1.000000000 1.000000000
+now dir sg 6555 1.000000000 1.000000000
+$ -dv sg -m ug-s,a=rx
+given dir sg 6755 1.000000000 1.000000000
+now dir sg 555 1.000000000 1.000000000
+$ -dv sg/n
+given dir sg 2755 1.000000000 1.000000000
+> install: creating directory 'sg/n'
+made dir sg/n 755 now now
+$ -dv sg/n/m
+given dir sg 2755 1.000000000 1.000000000
+> install: creating directory 'sg/n'
+> install: creating directory 'sg/n/m'
+made dir sg/n 2755 now now
+made dir sg/n/m 755 now now
+$ -dv sg/n -m 00700
+given dir sg 2755 1.000000000 1.000000000
+> install: creating directory 'sg/n'
+made dir sg/n 700 now now
+$ -dv sg/n -m g-s
+given dir sg 2755 1.000000000 1.000000000
+> install: creating directory 'sg/n'
+made dir sg/n 0 now now
+$ -Dv a sg/n/m
+given dir sg 2755 1.000000000 1.000000000
+> install: creating directory 'sg/n'
+> 'a' -> 'sg/n/m'
+made dir sg/n 2755 now now
+made file sg/n/m aaa 755 now now
+$ -v a sg
+given dir sg 2755 1.000000000 1.000000000
+> 'a' -> 'sg/a'
+made file sg/a aaa 755 now now
+$ -dv st
+given dir st 1777 1.000000000 1.000000000
+now dir st 755 1.000000000 1.000000000
+$ -dv st -m 755
+given dir st 1777 1.000000000 1.000000000
+now dir st 755 1.000000000 1.000000000
+$ -dv d
+given fault chmod 1
+! install: cannot change permissions of 'd': Operation not permitted
+exit 1
+$ -Cv -m 4755 a b n
+! install: target 'n': No such file or directory
+exit 1
+$ -Cv -m 4755 -t none a
+! install: failed to access 'none': No such file or directory
+exit 1
+$ -Cv -m 4755 none a e
+> 'a' -> 'e/a'
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+! install: cannot stat 'none': No such file or directory
+made file e/a aaa 4755 now now
+exit 1
+$ -C -m 4755 -b --backup=bad a n
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ -Cv -m 4755 -T a n -t e
+! install: cannot combine --target-directory (-t) and --no-target-directory (-T)
+exit 1
+$ --strip-program=x a
+! install: missing destination file operand after 'a'
+! Try 'install --help' for more information.
+exit 1
+$ --strip-program=x -m 9 a n
+! install: invalid mode '9'
+exit 1
+$ --strip-program=x --context=y --preserve-context a n
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: WARNING: ignoring --preserve-context; this kernel is not SELinux-enabled
+! install: WARNING: ignoring --strip-program option as -s option was not specified
+made file n aaa 755 now now
+$ --preserve-context a
+! install: WARNING: ignoring --preserve-context; this kernel is not SELinux-enabled
+! install: missing destination file operand after 'a'
+! Try 'install --help' for more information.
+exit 1
+$ --preserve-context -m 9 a n
+! install: WARNING: ignoring --preserve-context; this kernel is not SELinux-enabled
+! install: invalid mode '9'
+exit 1
+$ --context=x --context=y a n
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+made file n aaa 755 now now
+$ --strip-program=x -C -p a n
+! install: WARNING: ignoring --strip-program option as -s option was not specified
+! install: options --compare (-C) and --preserve-timestamps are mutually exclusive
+! Try 'install --help' for more information.
+exit 1
+$ --strip-program=x --strip-program=y a n
+! install: WARNING: ignoring --strip-program option as -s option was not specified
+made file n aaa 755 now now
+$ --preserve-context --backup=bad a n
+! install: WARNING: ignoring --preserve-context; this kernel is not SELinux-enabled
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ --context=x --backup=bad a n
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ --context=x -x
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: invalid option -- 'x'
+! Try 'install --help' for more information.
+exit 1
+$ --debug -C a n
+given file n aaa 755 1.000000000 2.000000000
+$ --debug zero n
+> 'zero' -> 'n'
+! install: cannot open 'zero' for reading: Permission denied
+exit 1
+$ --debug zero e/n
+> 'zero' -> 'e/n'
+! install: cannot open 'zero' for reading: Permission denied
+exit 1
+$ a n
+umask 0
+made file n aaa 755 now now
+$ a n
+umask 777
+made file n aaa 755 now now
+$ -d n/m/k
+umask 0
+made dir n 755 now now
+made dir n/m 755 now now
+made dir n/m/k 755 now now
+$ -D -p a n/m
+umask 777
+made dir n 755 now now
+made file n/m aaa 755 90.000000001 100.123456789
+$ -d n k/a a/k p/k m
+! install: cannot create directory 'a': Not a directory
+! install: cannot create directory 'p': Not a directory
+made dir k 755 now now
+made dir k/a 755 now now
+made dir m 755 now now
+made dir n 755 now now
+exit 1
+$ -Dv a d/x/k
+! install: cannot create directory 'd/x': Not a directory
+exit 1
+$ -D a b d/x/k
+! install: target 'd/x/k': Not a directory
+exit 1
+$ -Dv a n/m k
+! install: target 'k': No such file or directory
+exit 1
+$ a\sb n\sm
+given file a\sb x 644 1.000000000 2.000000000
+made file n\sm x 755 now now
+$ -v a n\nm
+> 'a' -> 'n'$'\\n''m'
+made file n\nm aaa 755 now now
+$ -v a\nb n
+! install: cannot stat 'a'$'\\n''b': No such file or directory
+exit 1
+$ -dv n\sm it's
+> install: creating directory 'n m'
+> install: creating directory "it's"
+made dir it's 755 now now
+made dir n\sm 755 now now
+$ -v it's a'b*
+! install: cannot stat "it's": No such file or directory
+exit 1
+$ -b -v a it's
+given file it's x 644 1.000000000 2.000000000
+> 'a' -> "it's" (backup: 'it'\\''s~')
+made file it's aaa 755 now now
+made file it's~ x 644 1.000000000 2.000000000
+$ -m it's a n
+! install: invalid mode 'it\\'s'
+exit 1
+$ -d it's/a
+given file it's x 644 1.000000000 2.000000000
+! install: cannot create directory 'it\\'s': Not a directory
+exit 1
+$ --backup=it's a n
+! install: invalid argument 'it\\'s' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ -t it's a
+! install: failed to access "it's": No such file or directory
+exit 1
+$ a it's/n
+! install: cannot create regular file "it's/n": No such file or directory
+exit 1
+$ a b it's
+! install: target "it's": No such file or directory
+exit 1
+$ -v none it's
+! install: cannot stat 'none': No such file or directory
+exit 1
+$ -T a b it's
+! install: extra operand "it's"
+! Try 'install --help' for more information.
+exit 1
+$ it's
+! install: missing destination file operand after "it's"
+! Try 'install --help' for more information.
+exit 1
+$ -D -t it's/a b
+given file it's x 644 1.000000000 2.000000000
+! install: failed to access "it's/a": Not a directory
+exit 1
+== modes of directories
+$ -d t -m u+x
+given dir t 640 1.000000000 1.000000000
+now dir t 740 1.000000000 1.000000000
+$ -d t -m u-r
+given dir t 640 1.000000000 1.000000000
+now dir t 240 1.000000000 1.000000000
+$ -d t -m g=u
+given dir t 750 1.000000000 1.000000000
+now dir t 700 1.000000000 1.000000000
+$ -d t -m g+u
+given dir t 750 1.000000000 1.000000000
+$ -d t -m g-u
+given dir t 777 1.000000000 1.000000000
+$ -d t -m u=x,g=u
+given dir t 750 1.000000000 1.000000000
+now dir t 110 1.000000000 1.000000000
+$ -d t -m u+w,g+u
+given dir t 500 1.000000000 1.000000000
+now dir t 720 1.000000000 1.000000000
+$ -d t -m u+w,g-u
+given dir t 777 1.000000000 1.000000000
+now dir t 757 1.000000000 1.000000000
+$ -d t -m a+X
+given dir t 640 1.000000000 1.000000000
+now dir t 751 1.000000000 1.000000000
+$ -d t -m a+rX
+given dir t 640 1.000000000 1.000000000
+now dir t 755 1.000000000 1.000000000
+$ -d t -m a-X
+given dir t 777 1.000000000 1.000000000
+now dir t 666 1.000000000 1.000000000
+$ -d t -m +t
+given dir t 640 1.000000000 1.000000000
+now dir t 1640 1.000000000 1.000000000
+$ -d t -m =
+given dir t 7777 1.000000000 1.000000000
+now dir t 6000 1.000000000 1.000000000
+$ -d t -m u=
+given dir t 7777 1.000000000 1.000000000
+now dir t 7077 1.000000000 1.000000000
+$ -d t -m g=
+given dir t 7777 1.000000000 1.000000000
+now dir t 7707 1.000000000 1.000000000
+$ -d t -m o=
+given dir t 7777 1.000000000 1.000000000
+now dir t 6770 1.000000000 1.000000000
+$ -d t -m a=
+given dir t 7777 1.000000000 1.000000000
+now dir t 6000 1.000000000 1.000000000
+$ -d t -m ug=s
+given dir t 777 1.000000000 1.000000000
+now dir t 6007 1.000000000 1.000000000
+$ -d t -m u=s
+given dir t 7777 1.000000000 1.000000000
+now dir t 7077 1.000000000 1.000000000
+$ -d t -m u-s
+given dir t 7777 1.000000000 1.000000000
+now dir t 3777 1.000000000 1.000000000
+$ -d t -m u=rwx,u-s
+given dir t 7777 1.000000000 1.000000000
+now dir t 3777 1.000000000 1.000000000
+$ -d t -m u-s,u=rwx
+given dir t 7777 1.000000000 1.000000000
+now dir t 3777 1.000000000 1.000000000
+$ -d t -m 0
+given dir t 7777 1.000000000 1.000000000
+now dir t 6000 1.000000000 1.000000000
+$ -d t -m 00
+given dir t 7777 1.000000000 1.000000000
+now dir t 6000 1.000000000 1.000000000
+$ -d t -m 0000
+given dir t 7777 1.000000000 1.000000000
+now dir t 6000 1.000000000 1.000000000
+$ -d t -m 00000
+given dir t 7777 1.000000000 1.000000000
+now dir t 0 1.000000000 1.000000000
+$ -d t -m 1000
+given dir t 777 1.000000000 1.000000000
+now dir t 1000 1.000000000 1.000000000
+$ -d t -m 4000
+given dir t 2777 1.000000000 1.000000000
+now dir t 6000 1.000000000 1.000000000
+$ -d t -m +700
+given dir t 7000 1.000000000 1.000000000
+now dir t 7700 1.000000000 1.000000000
+$ -d t -m -700
+given dir t 7777 1.000000000 1.000000000
+now dir t 7077 1.000000000 1.000000000
+$ -d t -m =700
+given dir t 7777 1.000000000 1.000000000
+now dir t 700 1.000000000 1.000000000
+$ -d t -m u+rwx,go=
+given dir t 7055 1.000000000 1.000000000
+now dir t 6700 1.000000000 1.000000000
+$ -d t -m +x,-x
+given dir t 777 1.000000000 1.000000000
+now dir t 666 1.000000000 1.000000000
+$ -d t -m u+x-w=r
+given dir t 777 1.000000000 1.000000000
+now dir t 477 1.000000000 1.000000000
+$ -d t -m u=rwx,g=u,o=g
+given dir t 7000 1.000000000 1.000000000
+now dir t 6777 1.000000000 1.000000000
+$ -d t -m +rwx
+given dir t 0 1.000000000 1.000000000
+umask 077
+now dir t 777 1.000000000 1.000000000
+$ -d t -m g=u
+given dir t 4750 1.000000000 1.000000000
+now dir t 4700 1.000000000 1.000000000
+$ -d n -m g=u
+made dir n 0 now now
+$ -d n -m u=rwx,g=u,o=g-w
+made dir n 775 now now
+$ -d n -m u=rwxs,g=u
+made dir n 4770 now now
+$ -d n -m g-w
+made dir n 0 now now
+$ -d n -m 0
+made dir n 0 now now
+$ -d n/m -m u=rwxs
+made dir n 755 now now
+made dir n/m 4700 now now
+$ -d n/m -m 1777
+made dir n 755 now now
+made dir n/m 1777 now now
+$ -d t/n -m =s
+given dir t 2755 1.000000000 1.000000000
+made dir t/n 6000 now now
+$ -d t/n -m u+w
+given dir t 2755 1.000000000 1.000000000
+made dir t/n 2200 now now
+$ -d t/n -m g=rx
+given dir t 2755 1.000000000 1.000000000
+made dir t/n 2050 now now
+$ -d t/n -m 0
+given dir t 2755 1.000000000 1.000000000
+made dir t/n 2000 now now
+$ -d t/n -m 4700
+given dir t 2755 1.000000000 1.000000000
+made dir t/n 6700 now now
+$ -d t/n -m =700
+given dir t 2755 1.000000000 1.000000000
+made dir t/n 700 now now
+$ a n -m =
+made file n aaa 0 now now
+$ a n -m u=s
+made file n aaa 4000 now now
+$ a n -m u=rwxs,g=u
+made file n aaa 4770 now now
+$ a n -m g=u,u=rwx
+made file n aaa 700 now now
+$ a n -m +700
+made file n aaa 700 now now
+$ a n -m -700
+made file n aaa 0 now now
+$ a n -m a+Xr
+made file n aaa 444 now now
+$ a n -m u+x,g+X
+made file n aaa 110 now now
+$ -d -m 700 .
+given times . 50.000000000 50.000000000
+now dir . 700 50.000000000 50.000000000
+$ -dv -m 1777 n .
+given times . 50.000000000 50.000000000
+> install: creating directory 'n'
+now dir . 1777 50.000000000 now
+made dir n 1777 now now
+$ -d -m 711 ./
+given times . 50.000000000 50.000000000
+now dir . 711 50.000000000 50.000000000
+$ -d -m 500 here
+given link here . 1.000000000
+given times . 50.000000000 50.000000000
+now dir . 500 50.000000000 50.000000000
+$ -Dv -t . d/x
+> 'd/x' -> './x'
+made file x xx 755 now now
+== one file
+$ -v e/x le/x
+given link le e 1.000000000
+! install: 'e/x' and 'le/x' are the same file
+exit 1
+$ -v le/x e/x
+given link le e 1.000000000
+! install: 'le/x' and 'e/x' are the same file
+exit 1
+$ -v e/x ./e/x
+! install: 'e/x' and './e/x' are the same file
+exit 1
+$ -v e/x e//x
+! install: 'e/x' and 'e//x' are the same file
+exit 1
+$ -v e/x e/./x
+given link le e 1.000000000
+! install: 'e/x' and 'e/./x' are the same file
+exit 1
+$ -v e/x e
+! install: 'e/x' and 'e/x' are the same file
+exit 1
+$ -v e/x e/
+! install: 'e/x' and 'e/x' are the same file
+exit 1
+$ -v d/x d
+! install: 'd/x' and 'd/x' are the same file
+exit 1
+$ -v d/hx d/x
+> removed 'd/x'
+> 'd/hx' -> 'd/x'
+made file d/x xx 755 now now
+$ -v ld/x ld/hx
+> removed 'ld/hx'
+> 'ld/x' -> 'ld/hx'
+made file d/hx xx 755 now now
+$ -v ld/x ld/x
+! install: 'ld/x' and 'ld/x' are the same file
+exit 1
+$ -v le/x le
+given link le e 1.000000000
+! install: 'le/x' and 'le/x' are the same file
+exit 1
+$ -v e/x le
+given link le e 1.000000000
+! install: 'e/x' and 'le/x' are the same file
+exit 1
+$ -v e/x le/
+given link le e 1.000000000
+! install: 'e/x' and 'le/x' are the same file
+exit 1
+$ -v e/x le/.
+given link le e 1.000000000
+! install: 'e/x' and 'le/./x' are the same file
+exit 1
+$ -v h k/h
+given same h a
+given dir k 755 1.000000000 1.000000000
+given same k/h a
+> removed 'k/h'
+> 'h' -> 'k/h'
+made file k/h aaa 755 now now
+$ -Cv -m 644 e/x e/x
+$ -Cv -m 644 e/x e/x~ -b
+> 'e/x' -> 'e/x~'
+made file e/x~ ex 644 now now
+$ -bv e/x~ e/x
+given file e/x~ q 644 1.000000000 2.000000000
+! install: backing up 'e/x' might destroy source;  'e/x~' not copied
+exit 1
+$ -bv x~ e/x
+given file e/x~ q 644 1.000000000 2.000000000
+given file x~ r 644 1.000000000 2.000000000
+> 'x~' -> 'e/x' (backup: 'e/x~')
+made file e/x r 755 now now
+made file e/x~ ex 644 104.000000014 400.000000000
+$ -bv z b
+given file z q 644 1.000000000 2.000000000
+given same b~ z
+> 'z' -> 'b' (backup: 'b~')
+made file b q 755 now now
+made file b~ bbbbb 755 91.000000002 200.000000000
+$ -bv --backup=numbered b.~1~ b
+given file b.~1~ q 644 1.000000000 2.000000000
+> 'b.~1~' -> 'b' (backup: 'b.~2~')
+made file b q 755 now now
+made file b.~2~ bbbbb 755 91.000000002 200.000000000
+$ -bv b.~1~ b
+given file b.~1~ q 644 1.000000000 2.000000000
+> 'b.~1~' -> 'b' (backup: 'b.~2~')
+made file b q 755 now now
+made file b.~2~ bbbbb 755 91.000000002 200.000000000
+$ -bv ./a~ a
+given file a~ q 644 1.000000000 2.000000000
+! install: backing up 'a' might destroy source;  './a~' not copied
+exit 1
+$ -bv e/a~ a
+given link e/a~ ../a~ 1.000000000
+given file a~ q 644 1.000000000 2.000000000
+! install: backing up 'a' might destroy source;  'e/a~' not copied
+exit 1
+$ -b -S .x -v b.x b
+given file b.x q 644 1.000000000 2.000000000
+! install: backing up 'b' might destroy source;  'b.x' not copied
+exit 1
+$ -v a b e/x
+! install: target 'e/x': Not a directory
+exit 1
+$ -v --backup=t a a a e
+> 'a' -> 'e/a'
+> 'a' -> 'e/a' (backup: 'e/a.~1~')
+> 'a' -> 'e/a' (backup: 'e/a.~2~')
+made file e/a aaa 755 now now
+made file e/a.~1~ aaa 755 now now
+made file e/a.~2~ aaa 755 now now
+$ -v --backup=t b a e
+given file e/b.~3~ q 644 1.000000000 2.000000000
+> 'b' -> 'e/b'
+> 'a' -> 'e/a'
+made file e/a aaa 755 now now
+made file e/b bbbbb 755 now now
+$ -v -b a ./a e
+given dir e/a~ 755 1.000000000 2.000000000
+> 'a' -> 'e/a'
+! install: will not overwrite just-created 'e/a' with './a'
+made file e/a aaa 755 now now
+exit 1
+$ -v e/x d/x n
+given dir n 755 1.000000000 1.000000000
+> 'e/x' -> 'n/x'
+! install: will not overwrite just-created 'n/x' with 'd/x'
+made file n/x ex 755 now now
+exit 1
+$ -v e/x d/x a n
+given dir n 755 1.000000000 1.000000000
+> 'e/x' -> 'n/x'
+> 'a' -> 'n/a'
+! install: will not overwrite just-created 'n/x' with 'd/x'
+made file n/a aaa 755 now now
+made file n/x ex 755 now now
+exit 1
+$ -v b n b
+given dir n 755 1.000000000 1.000000000
+! install: target 'b': Not a directory
+exit 1
+$ -v d/x ld
+! install: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -v d/x ld/
+! install: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -v d/x ld/.
+! install: 'd/x' and 'ld/./x' are the same file
+exit 1
+$ -v ld/./x d/x
+! install: 'ld/./x' and 'd/x' are the same file
+exit 1
+$ -v d/x ld/./x
+! install: 'd/x' and 'ld/./x' are the same file
+exit 1
+$ -v d/x -t ld
+! install: 'd/x' and 'ld/x' are the same file
+exit 1
+$ -v ld/./x d
+! install: 'ld/./x' and 'd/x' are the same file
+exit 1
+$ -v d/./x d
+! install: 'd/./x' and 'd/x' are the same file
+exit 1
+$ -Cv -m 600 d/x ld/x
+$ -v a h
+given same h a
+> removed 'h'
+> 'a' -> 'h'
+made file h aaa 755 now now
+$ -v h h
+given same h a
+! install: 'h' and 'h' are the same file
+exit 1
+$ -v e/x le
+given link le e 1.000000000
+given same e/y e/x
+! install: 'e/x' and 'le/x' are the same file
+exit 1
+$ -v x x
+given same x d/x
+! install: 'x' and 'x' are the same file
+exit 1
+$ -v x d/x
+given same x d/x
+> removed 'd/x'
+> 'x' -> 'd/x'
+made file d/x xx 755 now now
+$ -v x d
+given same x d/x
+> removed 'd/x'
+> 'x' -> 'd/x'
+made file d/x xx 755 now now
+$ -v lx x
+given same x d/x
+given link lx d/x 1.000000000
+! install: 'lx' and 'x' are the same file
+exit 1
+$ -v d/lx d/s
+> 'd/lx' -> 'd/s/lx'
+made file d/s/lx xx 755 now now
+== order of refusals
+$ -d --backup=bad n
+! install: invalid argument 'bad' for 'backup type'
+! Valid arguments are:
+!   - 'none', 'off'
+!   - 'simple', 'never'
+!   - 'existing', 'nil'
+!   - 'numbered', 't'
+! Try 'install --help' for more information.
+exit 1
+$ -d -t e --backup=bad n
+! install: target directory not allowed when installing a directory
+exit 1
+$ -d -m 9 -t e n
+! install: target directory not allowed when installing a directory
+exit 1
+$ -d -m 9 n
+! install: invalid mode '9'
+exit 1
+$ -T a b c -m 9
+! install: extra operand 'c'
+! Try 'install --help' for more information.
+exit 1
+$ -C -p -T a b -t e
+! install: cannot combine --target-directory (-t) and --no-target-directory (-T)
+exit 1
+$ -C -p -t none a
+! install: failed to access 'none': No such file or directory
+exit 1
+$ -C -p a b none
+! install: target 'none': No such file or directory
+exit 1
+$ -C -p -d n
+! install: options --compare (-C) and --preserve-timestamps are mutually exclusive
+! Try 'install --help' for more information.
+exit 1
+$ -C -m 4755 -D a a/m/n
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+! install: cannot create directory 'a': Not a directory
+exit 1
+$ -C -m 4755 a a/n
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+! install: cannot stat 'a/n': Not a directory
+exit 1
+$ -C -m 4755 none n
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+! install: cannot stat 'none': No such file or directory
+exit 1
+$ -C -m 4755 -d a/n
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+! install: cannot create directory 'a': Not a directory
+exit 1
+$ -C -m 4755 a a
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+! install: 'a' and 'a' are the same file
+exit 1
+$ -C -m 4755 a b e
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+made file e/a aaa 4755 now now
+made file e/b bbbbb 4755 now now
+$ -C -m 4755 -D -t a/m b
+! install: failed to access 'a/m': Not a directory
+exit 1
+$ -C -m 4755 -D -t dang b
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+! install: cannot create directory 'dang': File exists
+exit 1
+$ -C -m a=rwxs,u-s a n
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+made file n aaa 2777 now now
+$ -C -m +t a n
+given file n aaa 1000 1.000000000 2.000000000
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+made file n aaa 1000 now now
+$ -C -v -m 4755,x a n
+! install: invalid mode '4755,x'
+exit 1
+$ --strip-program=x a b none
+! install: target 'none': No such file or directory
+exit 1
+$ --strip-program=x -t none a
+! install: failed to access 'none': No such file or directory
+exit 1
+$ --strip-program=x -D a a/m/n
+! install: WARNING: ignoring --strip-program option as -s option was not specified
+! install: cannot create directory 'a': Not a directory
+exit 1
+$ --strip-program=x -d n
+! install: WARNING: ignoring --strip-program option as -s option was not specified
+made dir n 755 now now
+$ --strip-program=x -T a b c
+! install: extra operand 'c'
+! Try 'install --help' for more information.
+exit 1
+$ --context=x --zz
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: unrecognized option '--zz'
+! Try 'install --help' for more information.
+exit 1
+$ --context=x -m
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: option requires an argument -- 'm'
+! Try 'install --help' for more information.
+exit 1
+$ --context=x --t
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: option '--target-directory' requires an argument
+! Try 'install --help' for more information.
+exit 1
+$ --preserve-context --context a n
+! install: WARNING: ignoring --preserve-context; this kernel is not SELinux-enabled
+made file n aaa 755 now now
+$ --preserve-context=1 a n
+! install: option '--preserve-context' doesn't allow an argument
+! Try 'install --help' for more information.
+exit 1
+$ -t e -t d
+! install: multiple target directories specified
+exit 1
+$ -t e -t d -x
+! install: multiple target directories specified
+exit 1
+$ -x -t e -t d
+! install: invalid option -- 'x'
+! Try 'install --help' for more information.
+exit 1
+$ -dt e
+! install: target directory not allowed when installing a directory
+exit 1
+$ -dt "" e
+! install: target directory not allowed when installing a directory
+exit 1
+$ -Dv -t . a -T
+! install: cannot combine --target-directory (-t) and --no-target-directory (-T)
+exit 1
+$ -v a n b/ e
+> 'a' -> 'e/a'
+! install: cannot stat 'n': No such file or directory
+! install: cannot stat 'b/': Not a directory
+made file e/a aaa 755 now now
+exit 1
+== quoting
+$ it's n
+given dir it's 755 1.000000000 2.000000000
+! install: omitting directory "it's"
+exit 1
+$ -T a it's
+given dir it's 755 1.000000000 2.000000000
+! install: cannot overwrite directory "it's" with non-directory 'a'
+exit 1
+$ it's it's
+given file it's x 644 1.000000000 2.000000000
+! install: "it's" and "it's" are the same file
+exit 1
+$ it's/x n
+given file it's x 644 1.000000000 2.000000000
+! install: cannot stat "it's/x": Not a directory
+exit 1
+$ it's n
+given file it's x 0 1.000000000 2.000000000
+! install: cannot open "it's" for reading: Permission denied
+exit 1
+$ -v a it's
+given file it's x 644 1.000000000 2.000000000
+> removed "it's"
+> 'a' -> "it's"
+made file it's aaa 755 now now
+$ a it's
+given file it's x 644 1.000000000 2.000000000
+given fault remove 1
+! install: cannot remove "it's": Operation not permitted
+exit 1
+$ -b a it's
+given file it's x 644 1.000000000 2.000000000
+given fault rename 1
+! install: cannot backup "it's": Operation not permitted
+exit 1
+$ -b it's~ it's
+given file it's x 644 1.000000000 2.000000000
+given file it's~ x 644 1.000000000 2.000000000
+! install: backing up "it's" might destroy source;  'it'\\''s~' not copied
+exit 1
+$ -bv a it's
+given file it's x 644 1.000000000 2.000000000
+given fault write 28
+> 'a' -> "it's" (backup: 'it'\\''s~')
+> 'it'\\''s~' -> "it's" (unbackup)
+! install: error writing "it's": No space left on device
+exit 1
+$ a it's
+given fault chmod 1
+! install: cannot change permissions of "it's": Operation not permitted
+made file it's aaa 600 now now
+exit 1
+$ -p a it's
+given fault utimensat 1
+! install: preserving times for "it's": Operation not permitted
+made file it's aaa 755 now now
+$ -d it's
+given dir it's 700 1.000000000 2.000000000
+given fault chmod 1
+! install: cannot change permissions of 'it\\'s': Operation not permitted
+exit 1
+$ -d it's
+given file it's x 644 1.000000000 2.000000000
+! install: cannot create directory 'it\\'s': File exists
+exit 1
+$ it's it's e
+given file it's x 644 1.000000000 2.000000000
+! install: will not overwrite just-created "e/it's" with "it's"
+made file e/it's x 755 now now
+exit 1
+$ a it's/
+! install: cannot create regular file "it's/": Not a directory
+exit 1
+$ -t it's a
+given file it's x 644 1.000000000 2.000000000
+! install: failed to access "it's": Not a directory
+exit 1
+$ a s
+given socket s 644 1.000000000 2.000000000
+made file s aaa 755 now now
+$ -T a a b it's
+! install: extra operand 'b'
+! Try 'install --help' for more information.
+exit 1
+$ -d n --m=it's
+! install: invalid mode 'it\\'s'
+exit 1
+$ p p
+! install: 'p' and 'p' are the same file
+exit 1
+$ -C p p
+! install: 'p' and 'p' are the same file
+exit 1
+$ p a/
+! install: cannot stat 'a/': Not a directory
+exit 1
+$ -T p e
+! install: cannot overwrite directory 'e' with non-directory 'p'
+exit 1
+== mixed
+$ --backup=simple --mode=g-w zero d/dang
+given same e/ha a
+given link lla la 1.000000000
+! install: cannot open 'zero' for reading: Permission denied
+exit 1
+$ --compare --preserve-timestamps --backup -T -m 7777 a/ x k/l/
+given link lla la 1.000000000
+! install: extra operand 'k/l/'
+! Try 'install --help' for more information.
+exit 1
+$ --compare -D d/hx ld
+! install: 'd/hx' and 'ld/hx' are the same file
+exit 1
+$ --compare -t e/ d/s ld
+given dir n 700 1.000000000 2.000000000
+! install: omitting directory 'd/s'
+! install: omitting directory 'ld'
+exit 1
+$ --compare -t none a/n
+given file a~ A 600 1.000000000 2.000000000
+! install: failed to access 'none': No such file or directory
+exit 1
+$ --compare d/x d/dang -S ~
+made file d/dang xx 755 now now
+made link d/dang~ none now 60.000000000
+$ --compare la d/dang k/l/
+! install: target 'k/l/': No such file or directory
+exit 1
+$ --context=q d/s/y a/
+given file b.~2~ B2 644 1.000000000 2.000000000
+given link n a 1.000000000
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: cannot stat 'a/': Not a directory
+exit 1
+$ --mode=4755 -v d/hx b~
+env VERSION_CONTROL numbered
+> 'd/hx' -> 'b~'
+made file b~ xx 4755 now now
+$ --preserve-timestamps -D -T d/x b
+made file b xx 755 101.000000011 110.000000000
+$ --preserve-timestamps a/n -m u=rwx,g=u --backup=none -v ha
+! install: cannot stat 'a/n': Not a directory
+exit 1
+$ --suffix=.old --mode=u=rwx,g=u d/lx n/m/k
+umask 077
+! install: cannot create regular file 'n/m/k': No such file or directory
+exit 1
+$ -Cv -D -m 1755 d/lx e/ a
+given same e/ha a
+given dir sg 2755 1.000000000 2.000000000
+! install: target 'a': Not a directory
+exit 1
+$ -T e/ e
+given link le e 1.000000000
+! install: omitting directory 'e/'
+exit 1
+$ -b -D --context=q old n/
+env VERSION_CONTROL numbered
+! install: warning: ignoring --context; it requires an SELinux-enabled kernel
+! install: cannot create regular file 'n/': Not a directory
+exit 1
+$ -b -T -t . a d e/x
+given file a~ A 600 1.000000000 2.000000000
+! install: cannot combine --target-directory (-t) and --no-target-directory (-T)
+exit 1
+$ -d la .
+! install: cannot create directory 'la': File exists
+exit 1
+$ -d la
+given file e/b k 0 1.000000000 2.000000000
+! install: cannot create directory 'la': File exists
+exit 1
+$ -m a=rX dang -S .x -d new none
+! install: cannot change permissions of 'dang': No such file or directory
+! install: cannot create directory 'new': File exists
+made dir none 555 now now
+exit 1
+$ -m g-w -t . a/n
+! install: cannot stat 'a/n': Not a directory
+exit 1
+$ -m u=rwx,g=u d/s/y ./a k/l/
+given file a~ A 600 1.000000000 2.000000000
+! install: target 'k/l/': No such file or directory
+exit 1
+$ -p -D --mode=644 -d d e/
+env SIMPLE_BACKUP_SUFFIX .s
+now dir d 644 97.000000008 140.000000000
+now dir e 644 98.000000009 140.000000000
+$ -v --backup=nil -D -d ro_d/n e n/m/k
+umask 0
+> install: creating directory 'n'
+> install: creating directory 'n/m'
+> install: creating directory 'n/m/k'
+! install: cannot change permissions of 'ro_d/n': No such file or directory
+made dir n 755 now now
+made dir n/m 755 now now
+made dir n/m/k 755 now now
+exit 1
+$ -v --backup=none -D -m 755 -t d d/dang d/x
+! install: cannot stat 'd/dang': No such file or directory
+! install: 'd/x' and 'd/x' are the same file
+exit 1
+$ -v --backup=simple d/s/y d/s/y e
+given link le e 1.000000000
+> 'd/s/y' -> 'e/y'
+! install: will not overwrite just-created 'e/y' with 'd/s/y'
+made file e/y yy 755 now now
+exit 1
+$ -v --compare --suffix=.old e/x ""
+given file e/a aaa 755 1.000000000 2.000000000
+> 'e/x' -> ''
+! install: cannot create regular file '': No such file or directory
+exit 1
+$ -v --compare -D -m a+x e/ ro
+given file b.~2~ B2 644 1.000000000 2.000000000
+! install: omitting directory 'e/'
+exit 1
+$ -v --mode=0 d/s/y .
+> 'd/s/y' -> './y'
+made file y yy 0 now now
+$ -v --mode=7777 -d a e/ new
+umask 777
+! install: cannot create directory 'a': File exists
+! install: cannot create directory 'new': File exists
+now dir e 7777 98.000000009 140.000000000
+exit 1
+$ -v --preserve-timestamps -T -m g-w d/hx x e d/ls
+! install: extra operand 'e'
+! Try 'install --help' for more information.
+exit 1
+$ -v --preserve-timestamps -b -d a/ n/
+given link lla la 1.000000000
+given file e/b k 0 1.000000000 2.000000000
+> install: creating directory 'n/'
+! install: cannot create directory 'a/': File exists
+made dir n 755 now now
+exit 1
+$ -v -C --preserve-timestamps -D -m 9 ld b~
+! install: invalid mode '9'
+exit 1
+$ -v -C -T -d b dang n
+given file b~ B 600 1.000000000 2.000000000
+! install: extra operand 'n'
+! Try 'install --help' for more information.
+exit 1
+$ -v -C -m 7777 la n/
+given file e/b k 0 1.000000000 2.000000000
+env SIMPLE_BACKUP_SUFFIX .s
+> 'la' -> 'n/'
+! install: the --compare (-C) option is ignored when you specify a mode with non-permission bits
+! install: cannot create regular file 'n/': Not a directory
+exit 1
+$ -v -C -p --backup -d ld
+given file e/b k 0 1.000000000 2.000000000
+! install: options --compare (-C) and --preserve-timestamps are mutually exclusive
+! Try 'install --help' for more information.
+exit 1
+$ -v -C -p -D --mode=00755 su ld
+env VERSION_CONTROL numbered
+! install: options --compare (-C) and --preserve-timestamps are mutually exclusive
+! Try 'install --help' for more information.
+exit 1
+$ -v -Cv --backup=nil -D --mode=u=rw,go=r none ro_d/q
+! install: cannot stat 'none': No such file or directory
+exit 1
+$ -v -Cv -p -S ~ d/x e/x d/s
+given file a~ A 600 1.000000000 2.000000000
+! install: options --compare (-C) and --preserve-timestamps are mutually exclusive
+! Try 'install --help' for more information.
+exit 1
+$ -v -Cv -p -m = d/hx ha
+umask 0
+given file e/b k 0 1.000000000 2.000000000
+! install: options --compare (-C) and --preserve-timestamps are mutually exclusive
+! Try 'install --help' for more information.
+exit 1
+$ -v -Cv ha la
+> removed 'la'
+> 'ha' -> 'la'
+made file la aaa 755 now now
+$ -v -D -d d
+given file e/b k 0 1.000000000 2.000000000
+now dir d 755 97.000000008 140.000000000
+$ -v -D -t e a/ e
+! install: cannot stat 'a/': Not a directory
+! install: omitting directory 'e'
+exit 1
+$ -v -S ~ -D a/n x n
+env POSIXLY_CORRECT ""
+umask 777
+! install: target 'n': No such file or directory
+exit 1
+$ -v -b -D b ld
+given file a~ A 600 1.000000000 2.000000000
+given link le e 1.000000000
+> 'b' -> 'ld/b'
+made file d/b bbbbb 755 now now
+$ -v -d ld/n
+> install: creating directory 'ld/n'
+made dir d/n 755 now now
+$ -v -m 4755 -d d/s . b
+given dir sg 2755 1.000000000 2.000000000
+given file e/b k 0 1.000000000 2.000000000
+given times . 50.000000000 50.000000000
+! install: cannot create directory 'b': File exists
+now dir . 4755 50.000000000 50.000000000
+now dir d/s 4755 99.000000010 140.000000000
+exit 1
+$ -v -m a+x -t n d/s ld x
+umask 0
+! install: failed to access 'n': No such file or directory
+exit 1
+$ -v -p --backup=none -t d d/dang
+given dir sg 2755 1.000000000 2.000000000
+! install: cannot stat 'd/dang': No such file or directory
+exit 1
+$ -v -t e/ d/s/y
+given file e/b k 0 1.000000000 2.000000000
+> 'd/s/y' -> 'e/y'
+made file e/y yy 755 now now
+$ -v e/ p d/s/y n
+! install: target 'n': No such file or directory
+exit 1
+$ -v ha e/ d/s dang
+given link lla la 1.000000000
+! install: target 'dang': No such file or directory
+exit 1
+$ -v none la --backup=simple su -t k/l/
+given file e/a aaa 755 1.000000000 2.000000000
+! install: failed to access 'k/l/': No such file or directory
+exit 1
+$ -v zero -D -T -p d/s/n
+> 'zero' -> 'd/s/n'
+! install: cannot open 'zero' for reading: Permission denied
+exit 1
+$ a --mode=g-w new
+given file b~ B 600 1.000000000 2.000000000
+given file n aaa 755 1.000000000 2.000000000
+made file new aaa 0 now now
+$ d/dang -t dang -D
+! install: cannot create directory 'dang': File exists
+exit 1
+$ dang dang -v -Cv ro_d/q
+umask 077
+! install: target 'ro_d/q': Not a directory
+exit 1
+$ ro_d --backup=simple --preserve-timestamps d/hx d/dang p -v -D
+env POSIXLY_CORRECT ""
+! install: target '-D': No such file or directory
+exit 1

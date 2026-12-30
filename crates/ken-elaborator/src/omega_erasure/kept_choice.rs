@@ -69,6 +69,8 @@ struct Gathered {
     ends: Vec<End>,
     /// The bindings of the arms around here that cannot fault: level and value.
     once: Vec<(usize, Term)>,
+    /// The functions that the arms around here bind, each with its level.
+    functions: Vec<(usize, Kept)>,
 }
 
 struct Arm {
@@ -155,6 +157,18 @@ struct Spot {
 }
 
 impl ChoiceFamilies {
+    pub(crate) fn of(prelude: &crate::prelude::PreludeEnv) -> Self {
+        Self {
+            result: prelude.result_id,
+            err: prelude.err_id,
+            ok: prelude.ok_id,
+            prod: prelude.prod_id,
+            mkprod: prelude.mkprod_id,
+            unit: prelude.unit_id,
+            mkunit: prelude.mkunit_id,
+        }
+    }
+
     fn result(&self, first: Term, rest: Term) -> Term {
         Term::app(Term::app(Term::indformer(self.result, vec![]), first), rest)
     }
@@ -403,18 +417,22 @@ impl StrictHead<'_> {
                 ctx.push(*domain);
                 body = *inner;
             }
-            let (around, start) = (found.once.len(), ctx.len());
+            let around = (found.once.len(), found.functions.len());
+            let start = ctx.len();
             let (mut kept, v) = self.head(ctx, &body);
             let rest = if matches!(v, Term::Elim { .. }) {
-                found.add_once(start, &kept);
+                found.add(start, &kept);
                 Rest::Match(self.gather(ctx, v, ty, outer, found)?)
             } else {
                 let here = |ctx: &Scope| weaken(ty, (ctx.len() - outer) as i64);
                 let v = self.settle(ctx, &mut kept, v, Some(here(ctx)), faults);
                 let v = self.share_fields(ctx, &mut kept, v, &here(ctx));
                 let v = self.share_given(ctx, &mut kept, v);
-                found.add_once(start, &kept);
+                found.add(start, &kept);
+                let v = self.with_functions(ctx, v, &found.functions);
                 let v = self.without_unread(ctx, v, &found.once);
+                // The value of what goes unread can call a function too.
+                let v = self.with_functions(ctx, v, &found.functions);
                 let ends = &mut found.ends;
                 if ends.len() == MOST_ENDS
                     || computed(self.env, &v)
@@ -425,7 +443,8 @@ impl StrictHead<'_> {
                 ends.push(self.end(ctx, v, outer)?);
                 Rest::End(ends.len() - 1)
             };
-            found.once.truncate(around);
+            found.once.truncate(around.0);
+            found.functions.truncate(around.1);
             ctx.truncate(depth);
             arms.push(Arm {
                 binders,
@@ -452,10 +471,7 @@ impl StrictHead<'_> {
         if !once.iter().any(|(at, _)| mentions_any(&v, index(*at), 1)) {
             return v;
         }
-        let mut scope = Scope {
-            types: ctx.types.clone(),
-            run: ctx.run.clone(),
-        };
+        let mut scope = ctx.clone();
         let (env, checked, folds) = (self.env, self.checked, &self.work.folds);
         let memo = &mut ClassifyMemo::asking(ctx.len());
         let normal = normalize_in(env, checked, &mut scope, &v, folds, self.work, memo);
@@ -527,7 +543,7 @@ impl StrictHead<'_> {
                 expected = *rest;
             }
             for kept in &arm.kept {
-                ctx.bind(self.checked, &kept.ty, &kept.written);
+                ctx.keep(self.checked, kept);
             }
             let answer = match &arm.rest {
                 Rest::End(at) => families.answer(ends, *at, ends[*at].inner as i64),
@@ -536,10 +552,16 @@ impl StrictHead<'_> {
                 }
             };
             ctx.truncate(depth);
-            let answer = arm.kept.iter().rev().fold(answer, |body, kept| Term::Let {
-                ty: Box::new(kept.ty.clone()),
-                val: Box::new(kept.val.clone()),
-                body: Box::new(body),
+            // A function stays only in front of what calls it.
+            let answer = arm.kept.iter().rev().fold(answer, |body, kept| {
+                if kept.function && !mentions_any(&body, 0, 1) {
+                    return subst0(&body, &kept.written);
+                }
+                Term::Let {
+                    ty: Box::new(kept.ty.clone()),
+                    val: Box::new(kept.val.clone()),
+                    body: Box::new(body),
+                }
             });
             methods.push(under_lambdas(domains, answer));
         }
@@ -667,11 +689,16 @@ impl StrictHead<'_> {
 }
 
 impl Gathered {
-    /// Add those of `kept` that cannot fault. The first of them stands at level `start`.
-    fn add_once(&mut self, start: usize, kept: &[Kept]) {
-        let once = kept.iter().enumerate().filter(|(_, kept)| kept.only_once);
-        self.once
-            .extend(once.map(|(i, kept)| (start + i, kept.val.clone())));
+    /// Add those of `kept` that cannot fault, and the functions. The first of `kept`
+    /// stands at level `start`.
+    fn add(&mut self, start: usize, kept: &[Kept]) {
+        for (i, kept) in kept.iter().enumerate().filter(|(_, kept)| kept.only_once) {
+            if kept.function {
+                self.functions.push((start + i, kept.clone()));
+            } else {
+                self.once.push((start + i, kept.val.clone()));
+            }
+        }
     }
 }
 
@@ -813,6 +840,7 @@ impl Found {
 fn computes(choice: &Match) -> bool {
     !matches!(choice.scrut, Term::Var(_))
         || choice.arms.iter().any(|arm| {
-            !arm.kept.is_empty() || matches!(&arm.rest, Rest::Match(choice) if computes(choice))
+            arm.kept.iter().any(|kept| !kept.function)
+                || matches!(&arm.rest, Rest::Match(choice) if computes(choice))
         })
 }

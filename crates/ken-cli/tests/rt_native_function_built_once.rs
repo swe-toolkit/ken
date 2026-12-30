@@ -1,8 +1,9 @@
 //! RT-NATIVE-TREE-MIRROR-MEMORY-GROWTH,
 //! LANG-NATIVE-LET-VALUE-AROUND-A-FUNCTION-REPEATED,
 //! LANG-NATIVE-LET-CONSTRUCTOR-FIELD-REPEATED,
-//! RT-NATIVE-MANY-LETS-IN-FRONT-OF-A-VALUE and
-//! LANG-NATIVE-FUNCTION-RECORD-CHOSEN-AT-RUN-TIME: what a function was built from is
+//! RT-NATIVE-MANY-LETS-IN-FRONT-OF-A-VALUE,
+//! LANG-NATIVE-FUNCTION-RECORD-CHOSEN-AT-RUN-TIME and
+//! LANG-NATIVE-CHOSEN-FUNCTIONS-IN-A-CHAIN: what a function was built from is
 //! computed once in a native program, however often a call runs that function. So
 //! are the fields of a constructor or a pair that the function reads, and so is a
 //! choice between functions, or between records of them, made while the program runs.
@@ -460,12 +461,18 @@ fn a_value_in_front_of_a_function_in_a_constructor_field() {
     assert!(times < LINEAR, "{times} times the words");
 }
 
-/// For a list of one element and of 80, `text` computes its copy of the list once.
+/// [`copies_the_list`] once.
+#[track_caller]
+fn copies_the_list_once(texts: &[String]) {
+    copies_the_list(1, texts);
+}
+
+/// For a list of one element and of 80, `text` computes `times` copies of the list.
 /// `keep` runs the predicate once for each element, so the words of one copy are
 /// those that a predicate with a copy of its own takes more than one without,
 /// divided by the length.
 #[track_caller]
-fn copies_the_list_once(texts: &[String]) {
+fn copies_the_list(times: u64, texts: &[String]) {
     let [without, own] = [
         "leave (keep (λx. first xs x) xs)",
         "leave (keep (λx. first (copy xs) x) xs)",
@@ -481,14 +488,14 @@ fn copies_the_list_once(texts: &[String]) {
         let (none, each, length) = (words(&without), words(&own), list.len() as u64);
         assert!(each > none, "the words show a copy: {none}, {each}");
         assert_eq!((each - none) % length, 0, "{none}, {each}");
-        let copy = (each - none) / length;
+        let copy = times * ((each - none) / length);
         for (program, text) in programs.iter().zip(texts) {
             let work = text.rsplit_once("proc work").unwrap().1;
             let more = words(program) - none;
-            eprintln!("{length} elements: {more} words, one copy takes {copy}");
+            eprintln!("{length} elements: {more} words, {times} copies take {copy}");
             assert!(
                 (copy..2 * copy).contains(&more),
-                "{length} elements: {more} words, one copy takes {copy}: {work}"
+                "{length} elements: {more} words, {times} copies take {copy}: {work}"
             );
         }
     }
@@ -1045,4 +1052,28 @@ fn a_choice_between_functions_that_can_fault_faults_though_none_runs() {
     ] {
         faults_over_the_empty_list("keep PREDICATE", bound, predicate);
     }
+}
+
+/// Eight functions, each chosen by a copy of the list and each calling the one before in
+/// both arms. The list is copied eight times, and not again for each element. That holds
+/// too if the whole chain stands in an arm of a choice, which takes one copy more.
+#[test]
+fn a_chain_of_choices_between_functions_is_made_once_for_one_element_and_for_80() {
+    let mut chain = "let g0 : Int → Int = λy. y in ".to_string();
+    for i in 1..=8 {
+        let last = i - 1;
+        chain += &format!(
+            "let g{i} : Int → Int = match leq_int (count (copy xs)) ({i} : Int) {{ True ↦ λy. add_int (g{last} y) ({i} : Int); False ↦ λy. g{last} y }} in "
+        );
+    }
+    // The last function answers more than 0, so it leaves the predicate as it is.
+    let over = |last: &str| {
+        format!("leave (keep (λx. match leq_int ({last} (uint8_to_int x)) (0 : Int) {{ True ↦ False; False ↦ first xs x }}) xs)")
+    };
+    copies_the_list(8, &[over_first(&format!("{chain}{}", over("g8")))]);
+    let in_an_arm = format!(
+        "let f : Int → Int = match leq_int (count (copy xs)) (0 : Int) {{ True ↦ λy. y; False ↦ ({chain}λy. g8 y) }} in {}",
+        over("f")
+    );
+    copies_the_list(9, &[over_first(&in_an_arm)]);
 }

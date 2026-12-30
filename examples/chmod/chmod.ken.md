@@ -26,15 +26,14 @@ read, write or execute depends on the umask, which a Ken program cannot read.
 1. [The program](#the-program)
 2. [Options](#options)
 3. [Modes](#modes)
-4. [Reading a mode](#reading-a-mode)
-5. [Operands](#operands)
-6. [Changing an entry](#changing-an-entry)
-7. [Walking a tree](#walking-a-tree)
-8. [Reading a directory](#reading-a-directory)
-9. [Messages](#messages)
-10. [Exit codes](#exit-codes)
-11. [Divergences from GNU](#divergences-from-gnu)
-12. [Authoring findings](#authoring-findings)
+4. [Operands](#operands)
+5. [Changing an entry](#changing-an-entry)
+6. [Walking a tree](#walking-a-tree)
+7. [Reading a directory](#reading-a-directory)
+8. [Messages](#messages)
+9. [Exit codes](#exit-codes)
+10. [Divergences from GNU](#divergences-from-gnu)
+11. [Authoring findings](#authoring-findings)
 
 ## The program
 
@@ -52,6 +51,8 @@ import Capability.Console.Text (write)
 
 import Capability.Filesystem.Authority
   (change_entry_mode, change_mode, file_metadata, withDirectory)
+
+import Capability.Process.Environment (environment_value)
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
@@ -79,23 +80,21 @@ import Capability.System.Resource
     resourceMetadata,
     withResource)
 
-import Core.Classes.LawfulClasses
-  (DecEq_instance_UInt8, IsTrue, and_true, bool_and, bool_eq, bool_not, bool_or, bytes_deceq_eq)
+import Core.Classes.LawfulClasses (DecEq_instance_UInt8, bool_and, bool_or)
 
 import Data.Collections.Derived (contains, reverse)
 
 import Data.Filesystem.Metadata (metadata_kind, metadata_mode)
 
+import Data.Filesystem.ModeChange
+  (Action, ModeActions, NoMode, changed_mode, mode_number, read_mode)
+
 import Data.Filesystem.ModeText
-  (MkModeBits,
-    MkModeTriple,
-    ModeBits,
-    ModeTriple,
-    mode_bits_from_int,
-    mode_octal,
-    mode_symbolic)
+  (MkModeBits, MkModeTriple, ModeBits, mode_bits_from_int, mode_octal, mode_symbolic)
 
 import Data.Numeric.Nat.Arithmetic (mul)
+
+import Data.Sums.Combinators (is_some)
 
 import Data.Text.OperandQuote (quote_operand_bytes)
 
@@ -109,7 +108,9 @@ proc main
     ProgramCaps.MkProgramCaps cap ↦
       match input {
         MkProcessInput argv env _ ↦
-          match parse (is_set b"POSIXLY_CORRECT" env) no_options argv {
+          match parse
+            (is_some Bytes (environment_value b"POSIXLY_CORRECT" env))
+            no_options argv {
             Refused problem ↦ misuse problem;
             Parsed options operands ↦
               match options {
@@ -144,21 +145,24 @@ proc with_mode
     : HostIO AFull ExitCode
     visits [FS, Console] =
   match read_mode mode {
-    Invalid ↦ misuse (bytes_concat b"invalid mode: " (quote_operand_bytes mode));
-    NeedsUmask clause ↦ say (needs_umask clause);
-    Actions actions ↦
-      host_bind
-        AFull
-        Status
-        ExitCode
-        (change_operands (MkJob cap options actions bound) files (MkStatus False NoneLost))
-        finish
+    NoMode ↦ misuse (bytes_concat b"invalid mode: " (quote_operand_bytes mode));
+    ModeActions limited actions ↦
+      match limited {
+        Some action ↦ say (needs_umask action);
+        None ↦
+          host_bind
+            AFull
+            Status
+            ExitCode
+            (change_operands (MkJob cap options actions bound) files (MkStatus False NoneLost))
+            finish
+      }
   }
 
-fn needs_umask (clause : Bytes) : Bytes =
+fn needs_umask (action : Bytes) : Bytes =
   bytes_concat
-    (around b"chmod: '" clause b"' depends on the umask, which is unknown here; ")
-    (around b"write 'a" clause b"' to ignore it\n")
+    (around b"chmod: '" action b"' depends on the umask, which is unknown here; ")
+    (around b"write 'a" action b"' to ignore it\n")
 
 -- What stays the same for all files. The number is the bound of a walk.
 data Job = MkJob (Cap AFull) Options (List Action) Nat
@@ -179,15 +183,6 @@ proc change_operands
         Status
         (change_operand job (one_last_slash operand) status)
         (λnext. change_operands job rest next)
-  }
-
-fn is_set (name : Bytes) (env : List (Prod Bytes Bytes)) : Bool =
-  match env {
-    Nil ↦ False;
-    Cons entry rest ↦
-      match entry {
-        MkProd key _ ↦ bool_or (bytes_deceq_eq key name) (is_set name rest)
-      }
   }
 ```
 
@@ -338,615 +333,14 @@ fn letters (options : Options) (argument : Bytes) (cluster : List UInt8) : Lette
 
 ## Modes
 
-A mode has twelve bits, which `ModeBits` holds in four threes: set-user-ID,
-set-group-ID and sticky, then read, write and execute for the owner, the group
-and the others. A MODE is a list of actions, and each works on what the one
-before it left.
-
-An action names the bits it may touch. `u` stands for the owner's three and
-set-user-ID, `g` for the group's three and set-group-ID, `o` for the others'
-three and the sticky bit, and `a` for all twelve. So `u+t` does nothing.
-
-**What an action gives** is a fixed set of bits, or the three bits of a class,
-as in `g=u`. `X` gives execute permission if the file is a directory or somebody
-may execute it already.
-
-**A directory keeps its set-user-ID and set-group-ID bits** when it is assigned a
-mode that does not have them. `chmod 755 d` leaves a mode of 2755 as it is. A
-number of five digits or more, such as `00755`, and a number after `=` do clear
-them.
-
-```ken
-data Action = MkAction Operator ModeBits Gift
-
--- `Replace` assigns, and clears the two bits of a directory too.
-data Operator = Add | Remove | Assign | Replace
-
--- Fixed bits, with `X` or without, or the bits of a class.
-data Gift = Fixed ModeBits Bool | CopyOf Class
-
-data Class = Owner | Group | Other
-
-fn changed_mode (directory : Bool) (actions : List Action) (mode : ModeBits) : ModeBits =
-  match actions {
-    Nil ↦ mode;
-    Cons action rest ↦ changed_mode directory rest (act directory action mode)
-  }
-
-fn act (directory : Bool) (action : Action) (mode : ModeBits) : ModeBits =
-  match action {
-    MkAction operator touched gift ↦
-      combine operator directory touched (gift_bits directory gift mode) mode
-  }
-
-fn combine
-      (operator : Operator)
-      (directory : Bool)
-      (touched : ModeBits)
-      (gift : ModeBits)
-      (mode : ModeBits)
-    : ModeBits =
-  match touched {
-    MkModeBits touched_s touched_u touched_g touched_o ↦
-      match gift {
-        MkModeBits gift_s gift_u gift_g gift_o ↦
-          match mode {
-            MkModeBits s u g o ↦
-              MkModeBits
-                (combine_three operator directory touched_s gift_s s)
-                (combine_three operator False touched_u gift_u u)
-                (combine_three operator False touched_g gift_g g)
-                (combine_three operator False touched_o gift_o o)
-          }
-      }
-  }
-
--- `kept` says that an assignment leaves the first two bits if they are set.
-fn combine_three
-      (operator : Operator)
-      (kept : Bool)
-      (touched : ModeTriple)
-      (gift : ModeTriple)
-      (now : ModeTriple)
-    : ModeTriple =
-  match touched {
-    MkModeTriple touched_1 touched_2 touched_3 ↦
-      match gift {
-        MkModeTriple gift_1 gift_2 gift_3 ↦
-          match now {
-            MkModeTriple now_1 now_2 now_3 ↦
-              MkModeTriple
-                (combine_bit operator kept touched_1 gift_1 now_1)
-                (combine_bit operator kept touched_2 gift_2 now_2)
-                (combine_bit operator False touched_3 gift_3 now_3)
-          }
-      }
-  }
-
-fn combine_bit
-      (operator : Operator) (kept : Bool) (touched : Bool) (gift : Bool) (now : Bool)
-    : Bool =
-  match touched {
-    False ↦ now;
-    True ↦
-      match operator {
-        Add ↦ bool_or gift now;
-        Remove ↦ bool_and now (bool_not gift);
-        Assign ↦ bool_or gift (bool_and kept now);
-        Replace ↦ gift
-      }
-  }
-
-fn gift_bits (directory : Bool) (gift : Gift) (mode : ModeBits) : ModeBits =
-  match gift {
-    Fixed bits conditional ↦
-      match bool_and conditional (bool_or directory (is_executable mode)) {
-        True ↦ either bits all_execute;
-        False ↦ bits
-      };
-    CopyOf whose ↦
-      let three : ModeTriple = class_bits whose mode in MkModeBits no_three three three three
-  }
-
-fn class_bits (whose : Class) (mode : ModeBits) : ModeTriple =
-  match mode {
-    MkModeBits _ owner group other ↦
-      match whose {
-        Owner ↦ owner;
-        Group ↦ group;
-        Other ↦ other
-      }
-  }
-
-fn is_executable (mode : ModeBits) : Bool =
-  match mode {
-    MkModeBits _ owner group other ↦ bool_or (third owner) (bool_or (third group) (third other))
-  }
-
-fn third (three : ModeTriple) : Bool =
-  match three {
-    MkModeTriple _ _ last ↦ last
-  }
-
-fn either (left : ModeBits) (right : ModeBits) : ModeBits =
-  combine Add False all_bits left right
-
-const no_three : ModeTriple = MkModeTriple False False False
-
-const all_three : ModeTriple = MkModeTriple True True True
-
-const no_bits : ModeBits = MkModeBits no_three no_three no_three no_three
-
-const all_bits : ModeBits = MkModeBits all_three all_three all_three all_three
-
-const all_execute : ModeBits = every_class (MkModeTriple False False True)
-
-fn every_class (three : ModeTriple) : ModeBits = MkModeBits no_three three three three
-```
-
-`only_touched` states that an action changes no bit but those it may touch,
-whatever it gives and whether or not the file is a directory. So `u=rwx` can never
+`Data.Filesystem.ModeChange` reads MODE and applies it. Its law `act::only_touched`
+says that an action changes no bit but those it may touch, so `u=rwx` can never
 open a file to others.
 
-```ken
-theorem only_touched
-      (directory : Bool)
-      (operator : Operator)
-      (touched : ModeBits)
-      (gift : Gift)
-      (mode : ModeBits)
-    : IsTrue (same_outside touched mode (act directory (MkAction operator touched gift) mode)) =
-  combine_only_touched operator directory touched (gift_bits directory gift mode) mode
-
--- Whether two modes agree in every bit that is not touched.
-fn same_outside (touched : ModeBits) (before : ModeBits) (after : ModeBits) : Bool =
-  match touched {
-    MkModeBits touched_s touched_u touched_g touched_o ↦
-      match before {
-        MkModeBits s u g o ↦
-          match after {
-            MkModeBits new_s new_u new_g new_o ↦
-              bool_and
-                (three_same_outside touched_s s new_s)
-                (bool_and
-                  (three_same_outside touched_u u new_u)
-                  (bool_and
-                    (three_same_outside touched_g g new_g)
-                    (three_same_outside touched_o o new_o)))
-          }
-      }
-  }
-
-fn three_same_outside (touched : ModeTriple) (before : ModeTriple) (after : ModeTriple) : Bool =
-  match touched {
-    MkModeTriple touched_1 touched_2 touched_3 ↦
-      match before {
-        MkModeTriple old_1 old_2 old_3 ↦
-          match after {
-            MkModeTriple new_1 new_2 new_3 ↦
-              bool_and
-                (bit_same_outside touched_1 old_1 new_1)
-                (bool_and
-                  (bit_same_outside touched_2 old_2 new_2)
-                  (bit_same_outside touched_3 old_3 new_3))
-          }
-      }
-  }
-
-fn bit_same_outside (touched : Bool) (before : Bool) (after : Bool) : Bool =
-  bool_or touched (bool_eq before after)
-
-theorem combine_only_touched
-      (operator : Operator)
-      (directory : Bool)
-      (touched : ModeBits)
-      (gift : ModeBits)
-      (mode : ModeBits)
-    : IsTrue (same_outside touched mode (combine operator directory touched gift mode)) =
-  match touched {
-    MkModeBits touched_s touched_u touched_g touched_o ↦
-      match gift {
-        MkModeBits gift_s gift_u gift_g gift_o ↦
-          match mode {
-            MkModeBits s u g o ↦
-              and_true
-                (three_same_outside
-                  touched_s
-                  s
-                  (combine_three operator directory touched_s gift_s s))
-                (bool_and
-                  (three_same_outside
-                    touched_u
-                    u
-                    (combine_three operator False touched_u gift_u u))
-                  (bool_and
-                    (three_same_outside
-                      touched_g
-                      g
-                      (combine_three operator False touched_g gift_g g))
-                    (three_same_outside
-                      touched_o
-                      o
-                      (combine_three operator False touched_o gift_o o))))
-                (three_only_touched operator directory touched_s gift_s s)
-                (and_true
-                  (three_same_outside
-                    touched_u
-                    u
-                    (combine_three operator False touched_u gift_u u))
-                  (bool_and
-                    (three_same_outside
-                      touched_g
-                      g
-                      (combine_three operator False touched_g gift_g g))
-                    (three_same_outside
-                      touched_o
-                      o
-                      (combine_three operator False touched_o gift_o o)))
-                  (three_only_touched operator False touched_u gift_u u)
-                  (and_true
-                    (three_same_outside
-                      touched_g
-                      g
-                      (combine_three operator False touched_g gift_g g))
-                    (three_same_outside
-                      touched_o
-                      o
-                      (combine_three operator False touched_o gift_o o))
-                    (three_only_touched operator False touched_g gift_g g)
-                    (three_only_touched operator False touched_o gift_o o)))
-          }
-      }
-  }
-
-theorem three_only_touched
-      (operator : Operator)
-      (kept : Bool)
-      (touched : ModeTriple)
-      (gift : ModeTriple)
-      (now : ModeTriple)
-    : IsTrue (three_same_outside touched now (combine_three operator kept touched gift now)) =
-  match touched {
-    MkModeTriple touched_1 touched_2 touched_3 ↦
-      match gift {
-        MkModeTriple gift_1 gift_2 gift_3 ↦
-          match now {
-            MkModeTriple now_1 now_2 now_3 ↦
-              and_true
-                (bit_same_outside
-                  touched_1
-                  now_1
-                  (combine_bit operator kept touched_1 gift_1 now_1))
-                (bool_and
-                  (bit_same_outside
-                    touched_2
-                    now_2
-                    (combine_bit operator kept touched_2 gift_2 now_2))
-                  (bit_same_outside
-                    touched_3
-                    now_3
-                    (combine_bit operator False touched_3 gift_3 now_3)))
-                (bit_only_touched operator kept touched_1 gift_1 now_1)
-                (and_true
-                  (bit_same_outside
-                    touched_2
-                    now_2
-                    (combine_bit operator kept touched_2 gift_2 now_2))
-                  (bit_same_outside
-                    touched_3
-                    now_3
-                    (combine_bit operator False touched_3 gift_3 now_3))
-                  (bit_only_touched operator kept touched_2 gift_2 now_2)
-                  (bit_only_touched operator False touched_3 gift_3 now_3))
-          }
-      }
-  }
-
-theorem bit_only_touched
-      (operator : Operator) (kept : Bool) (touched : Bool) (gift : Bool) (now : Bool)
-    : IsTrue (bit_same_outside touched now (combine_bit operator kept touched gift now)) =
-  match touched {
-    True ↦ Proved;
-    False ↦
-      match now {
-        True ↦ Proved;
-        False ↦ Proved
-      }
-  }
-```
-
-The host takes and gives a mode as a number.
-
-```ken
-fn mode_number (mode : ModeBits) : Int =
-  match mode {
-    MkModeBits s u g o ↦
-      add_int
-        (mul_int 64 (add_int (mul_int 8 (three_number s)) (three_number u)))
-        (add_int (mul_int 8 (three_number g)) (three_number o))
-  }
-
-fn three_number (three : ModeTriple) : Int =
-  match three {
-    MkModeTriple first second last ↦
-      add_int (mul_int 4 (bit first)) (add_int (mul_int 2 (bit second)) (bit last))
-  }
-
-fn bit (set : Bool) : Int =
-  match set {
-    True ↦ 1;
-    False ↦ 0
-  }
-```
-
-## Reading a mode
-
-GNU has two forms of a mode, and `644,u+x` mixes them, so it is invalid:
-
-- **a number** of octal digits, at most 7777;
-- **clauses** with commas between them. A clause is any number of the letters
-  `ugoa`, and then at least one action. An action is `+`, `-` or `=`, and then
-  any number of the letters `rwxXst`, or one of `u`, `g` and `o`.
-
-A clause without `u`, `g`, `o` or `a` stands for everybody, but the bits of the
-umask are left alone. The umask has no other bits than those of `r`, `w` and `x`.
-So an action that names only `s` and `t`, or nothing, means what it means with
-`a`: `+t` is `a+t`, and `=` is `a=`. For any other action, `NeedsUmask` holds the
-first one, which the message names. The whole mode is read even so, since GNU's
-answer to a mistake further on is that the mode is invalid.
-
-**A number after the sign** ends such a clause, as in `+111` or `=644`. It does
-not depend on the umask, so it is carried out.
-
-```ken
-data Reading = Invalid | NeedsUmask Bytes | Actions (List Action)
-
-fn read_mode (mode : Bytes) : Reading =
-  let octets : List UInt8 =
-    bytes_to_list mode
-  in
-    match starts_with_digit octets {
-      False ↦ read_clause nobody octets;
-      True ↦
-        match all_digits octets {
-          False ↦ Invalid;
-          True ↦
-            read_number
-              (match leq_int 5 (bytes_length mode) {
-                True ↦ Replace;
-                False ↦ Assign
-              })
-              0
-              octets
-        }
-    }
-
-fn numeric (operator : Operator) (number : Int) (later : Reading) : Reading =
-  match mode_bits_from_int number {
-    None ↦ Invalid;
-    Some bits ↦ preceded (MkAction operator all_bits (Fixed bits False)) later
-  }
-
-fn preceded (action : Action) (later : Reading) : Reading =
-  match later {
-    Invalid ↦ Invalid;
-    NeedsUmask clause ↦ NeedsUmask clause;
-    Actions actions ↦ Actions (Cons Action action actions)
-  }
-
--- The digits of a number, and the clauses after them. `so_far` is the value of
--- the digits before.
-fn read_number (operator : Operator) (so_far : Int) (octets : List UInt8) : Reading =
-  match octets {
-    Nil ↦ numeric operator so_far (Actions (Nil Action));
-    Cons octet rest ↦
-      match is_digit octet {
-        True ↦
-          read_number
-            operator
-            (add_int (mul_int 8 so_far) (sub_int (uint8_to_int octet) 48))
-            rest;
-        False ↦
-          match octet {
-            44 ↦ numeric operator so_far (read_clause nobody rest);
-            _ ↦ Invalid
-          }
-      }
-  }
-
-fn is_digit (octet : UInt8) : Bool =
-  bool_and (leq_int 48 (uint8_to_int octet)) (leq_int (uint8_to_int octet) 55)
-
-fn starts_with_digit (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ False;
-    Cons octet _ ↦ is_digit octet
-  }
-
-fn all_digits (octets : List UInt8) : Bool =
-  match octets {
-    Nil ↦ True;
-    Cons octet rest ↦ bool_and (is_digit octet) (all_digits rest)
-  }
-
--- Whether a clause names the owner, the group and the others.
-data Who = MkWho Bool Bool Bool
-
-const nobody : Who = MkWho False False False
-
-const everybody : Who = MkWho True True True
-
-fn touched_by (who : Who) : ModeBits =
-  match who {
-    MkWho u g o ↦
-      MkModeBits
-        (MkModeTriple u g o)
-        (MkModeTriple u u u)
-        (MkModeTriple g g g)
-        (MkModeTriple o o o)
-  }
-
-fn is_nobody (who : Who) : Bool =
-  match who {
-    MkWho u g o ↦ bool_not (bool_or u (bool_or g o))
-  }
-
-fn read_clause (who : Who) (octets : List UInt8) : Reading =
-  match octets {
-    Nil ↦ Invalid;
-    Cons octet rest ↦
-      match who {
-        MkWho u g o ↦
-          match octet {
-            117 ↦ read_clause (MkWho True g o) rest;
-            103 ↦ read_clause (MkWho u True o) rest;
-            111 ↦ read_clause (MkWho u g True) rest;
-            97 ↦ read_clause (MkWho True True True) rest;
-            _ ↦ read_action who octet rest
-          }
-      }
-  }
-
-fn operator_of (octet : UInt8) : Option Operator =
-  match octet {
-    43 ↦ Some Operator Add;
-    45 ↦ Some Operator Remove;
-    61 ↦ Some Operator Assign;
-    _ ↦ None Operator
-  }
-
-fn read_action (who : Who) (sign : UInt8) (octets : List UInt8) : Reading =
-  match operator_of sign {
-    None ↦ Invalid;
-    Some operator ↦
-      match bool_and (is_nobody who) (starts_with_digit octets) {
-        False ↦ read_gift who sign operator octets;
-        True ↦ read_number (and_clears operator) 0 octets
-      }
-  }
-
-fn and_clears (operator : Operator) : Operator =
-  match operator {
-    Assign ↦ Replace;
-    Add ↦ Add;
-    Remove ↦ Remove;
-    Replace ↦ Replace
-  }
-
-fn read_gift (who : Who) (sign : UInt8) (operator : Operator) (octets : List UInt8) : Reading =
-  match octets {
-    Nil ↦ read_letters who operator no_bits False (Cons UInt8 sign (Nil UInt8)) octets;
-    Cons octet rest ↦
-      match class_of octet {
-        Some whose ↦
-          end_action
-            who
-            (MkAction operator (touched_by who) (CopyOf whose))
-            (Cons UInt8 sign (Cons UInt8 octet (Nil UInt8)))
-            rest;
-        None ↦ read_letters who operator no_bits False (Cons UInt8 sign (Nil UInt8)) octets
-      }
-  }
-
-fn class_of (octet : UInt8) : Option Class =
-  match octet {
-    117 ↦ Some Class Owner;
-    103 ↦ Some Class Group;
-    111 ↦ Some Class Other;
-    _ ↦ None Class
-  }
-
--- `text` is the action as it was written, up to here.
-fn read_letters
-      (who : Who)
-      (operator : Operator)
-      (bits : ModeBits)
-      (conditional : Bool)
-      (text : List UInt8)
-      (octets : List UInt8)
-    : Reading =
-  match octets {
-    Nil ↦
-      end_action who (MkAction operator (touched_by who) (Fixed bits conditional)) text octets;
-    Cons octet rest ↦
-      match letter_bits octet {
-        Some more ↦
-          read_letters who operator (either bits more) conditional (with_last text octet) rest;
-        None ↦
-          match octet {
-            88 ↦ read_letters who operator bits True (with_last text octet) rest;
-            _ ↦
-              end_action
-                who
-                (MkAction operator (touched_by who) (Fixed bits conditional))
-                text
-                octets
-          }
-      }
-  }
-
-fn letter_bits (octet : UInt8) : Option ModeBits =
-  match octet {
-    114 ↦ Some ModeBits (every_class (MkModeTriple True False False));
-    119 ↦ Some ModeBits (every_class (MkModeTriple False True False));
-    120 ↦ Some ModeBits all_execute;
-    115 ↦ Some ModeBits (MkModeBits (MkModeTriple True True False) no_three no_three no_three);
-    116 ↦ Some ModeBits (MkModeBits (MkModeTriple False False True) no_three no_three no_three);
-    _ ↦ None ModeBits
-  }
-
-fn with_last (octets : List UInt8) (last : UInt8) : List UInt8 =
-  match octets {
-    Nil ↦ Cons UInt8 last (Nil UInt8);
-    Cons first rest ↦ Cons UInt8 first (with_last rest last)
-  }
-
-fn end_action
-      (who : Who) (action : Action) (text : List UInt8) (octets : List UInt8)
-    : Reading =
-  let later : Reading =
-    match octets {
-      Nil ↦ Actions (Nil Action);
-      Cons octet rest ↦
-        match octet {
-          44 ↦ read_clause nobody rest;
-          _ ↦ read_action who octet rest
-        }
-    }
-  in
-    match is_nobody who {
-      False ↦ preceded action later;
-      True ↦
-        match action {
-          MkAction operator _ gift ↦
-            match gives_no_permission gift {
-              True ↦ preceded (MkAction operator (touched_by everybody) gift) later;
-              False ↦
-                match later {
-                  Invalid ↦ Invalid;
-                  NeedsUmask _ ↦ NeedsUmask (list_to_bytes text);
-                  Actions _ ↦ NeedsUmask (list_to_bytes text)
-                }
-            }
-        }
-    }
-
--- Whether an action names none of `r`, `w`, `x` and `X`, and no class.
-fn gives_no_permission (gift : Gift) : Bool =
-  match gift {
-    CopyOf _ ↦ False;
-    Fixed bits conditional ↦
-      match bits {
-        MkModeBits _ u g o ↦
-          bool_not (bool_or conditional (bool_or (has_any u) (bool_or (has_any g) (has_any o))))
-      }
-  }
-
-fn has_any (three : ModeTriple) : Bool =
-  match three {
-    MkModeTriple first second last ↦ bool_or first (bool_or second last)
-  }
-```
+**For `+x` the tool needs the umask, and has none.** The reader names the first
+action that the umask would limit, and the tool refuses the whole mode with that
+name. It reads all of the mode before that, since GNU's answer to a mistake further
+on is that the mode is invalid.
 
 ## Operands
 
@@ -1357,7 +751,10 @@ fn same_mode (one : ModeBits) (other : ModeBits) : Bool =
 
 fn has_first_bits (mode : ModeBits) : Bool =
   match mode {
-    MkModeBits s _ _ _ ↦ has_any s
+    MkModeBits special _ _ _ ↦
+      match special {
+        MkModeTriple first second last ↦ bool_or first (bool_or second last)
+      }
   }
 
 proc tell_seen
