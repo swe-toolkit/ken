@@ -154,6 +154,7 @@ fn expected_host_trees(op: ken_host::HostOpV1) -> (HostTree, HostTree) {
         | ResourceRelease | BufferAllocate | BufferFreeze | MappingAllocate | MappingReadView | MappingWriteView
         | MappingAcquireFile | ResourceStreamRead | ResourceStreamWrite | ProcessPlanOpen
         | ProcessPlanPush | ProcessSpawn | ProcessTakePipe | ProcessWait | ProcessSignal
+        | ProcessChangeNiceness
         | NetListen | NetAccept | NetConnect | NetReceive | NetSend | NetShutdown
         | NetLocalAddress | NetDatagramBind | NetDatagramSendTo | NetDatagramReceiveFrom
         | NetDatagramLocalAddress | NetListenReusable | NetStreamOptionSet
@@ -162,7 +163,7 @@ fn expected_host_trees(op: ken_host::HostOpV1) -> (HostTree, HostTree) {
         | MonotonicTimerOpen | MonotonicTimerArm | MonotonicTimerDisarm | MonotonicTimerTake
         | SignalClaimOpen | SignalClaimTake | BufferThaw
         | SystemNames | SystemProcessors | SystemIdentity
-        | SystemUser | SystemGroup | SystemUserGroups
+        | SystemUser | SystemGroup | SystemUserGroups | SystemNiceness
         | NetAcceptNonblocking | NetReceiveNonblocking | NetSendNonblocking | NetDatagramSendToNonblocking | NetDatagramReceiveFromNonblocking => (HostTree::Fs, HostTree::Console),
     }
 }

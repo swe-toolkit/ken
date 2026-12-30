@@ -11,8 +11,8 @@ use std::path::Path;
 
 use ken_elaborator::capabilities::{self, Cap};
 use ken_host::{
-    AccountV1, CreatePolicyV1, GroupAccountV1, HostOpV1, IoErrorIdentityV1, ProcessIdentityV1,
-    SystemNamesV1, SystemProcessorsV1, UserAccountV1,
+    AccountV1, CreatePolicyV1, GroupAccountV1, HostOpV1, IoErrorIdentityV1, NicenessV1,
+    ProcessIdentityV1, SystemNamesV1, SystemProcessorsV1, UserAccountV1,
 };
 use ken_interp::{
     CapabilityDenied, ConsoleStream, FsOpKind, FsTarget, HostCreatePolicy, HostFileMetadata,
@@ -43,6 +43,7 @@ pub struct AmbientScript {
     pub user_accounts: Vec<Option<UserAccountV1>>,
     pub group_accounts: Vec<Option<GroupAccountV1>>,
     pub user_groups: Vec<Option<Vec<u32>>>,
+    pub nicenesses: Vec<NicenessV1>,
     pub use_real_monotonic_clock: bool,
     pub use_real_sleep: bool,
     pub use_real_entropy: bool,
@@ -190,6 +191,7 @@ pub struct ScriptedPosixHost {
     user_accounts: VecDeque<Option<UserAccountV1>>,
     group_accounts: VecDeque<Option<GroupAccountV1>>,
     user_groups: VecDeque<Option<Vec<u32>>>,
+    nicenesses: VecDeque<NicenessV1>,
     use_real_monotonic_clock: bool,
     use_real_sleep: bool,
     use_real_entropy: bool,
@@ -228,6 +230,7 @@ impl ScriptedPosixHost {
             user_accounts: script.user_accounts.into(),
             group_accounts: script.group_accounts.into(),
             user_groups: script.user_groups.into(),
+            nicenesses: script.nicenesses.into(),
             use_real_monotonic_clock: script.use_real_monotonic_clock,
             use_real_sleep: script.use_real_sleep,
             use_real_entropy: script.use_real_entropy,
@@ -479,6 +482,11 @@ impl HostHandler for ScriptedPosixHost {
     fn user_groups(&mut self, _name: &CStr) -> Result<Option<Vec<u32>>, IoErrorIdentityV1> {
         let fact = self.user_groups.pop_front();
         self.scripted_fact(HostOpV1::SystemUserGroups, fact)
+    }
+
+    fn niceness(&mut self) -> Result<NicenessV1, IoErrorIdentityV1> {
+        let fact = self.nicenesses.pop_front();
+        self.scripted_fact(HostOpV1::SystemNiceness, fact)
     }
 
     fn fs_denied(&mut self, denial: CapabilityDenied) {
@@ -903,7 +911,7 @@ mod tests {
 
     /// Promise class: durable invariant (spec 38 §1.17).
     ///
-    /// MEASURED: two different answers stated for each of the three facts of the
+    /// MEASURED: two different answers stated for each of the four facts of the
     /// system and each of the three account look-ups, asked for in order, and then
     /// one more for each look-up and one fact. CLAIMED: a scenario gets
     /// the answers it states and never a fact of this machine; one that it did
@@ -927,6 +935,7 @@ mod tests {
         };
         let user = || UserAccountV1 { name: b"u".to_vec(), user: 1, group: 2 };
         let group = || GroupAccountV1 { name: b"g".to_vec(), group: 2 };
+        let niceness = |number| NicenessV1::new(number).unwrap();
         let one = AccountV1::Number(1);
         let roots = TwinRealRoots::create(&[]).expect("roots");
         let mut host = ScriptedPosixHost::new_at(
@@ -938,6 +947,7 @@ mod tests {
                 user_accounts: vec![Some(user()), None],
                 group_accounts: vec![None, Some(group())],
                 user_groups: vec![Some(vec![6, 5]), None],
+                nicenesses: vec![niceness(-1), niceness(6)],
                 ..AmbientScript::default()
             },
         );
@@ -956,11 +966,13 @@ mod tests {
             [Ok(None), Ok(Some(group()))]
         );
         assert_eq!([host.user_groups(c"u"), host.user_groups(c"u")], [Ok(Some(vec![6, 5])), Ok(None)]);
+        assert_eq!([host.niceness(), host.niceness()], [Ok(niceness(-1)), Ok(niceness(6))]);
         host.finish_assertions().expect("every fact was stated");
 
         assert_eq!(host.user_account(&one), Err(IoErrorIdentityV1::Unsupported));
         assert_eq!(host.group_account(&one), Err(IoErrorIdentityV1::Unsupported));
         assert_eq!(host.user_groups(c"u"), Err(IoErrorIdentityV1::Unsupported));
+        assert_eq!(host.niceness(), Err(IoErrorIdentityV1::Unsupported));
         assert_eq!(host.system_names(), Err(IoErrorIdentityV1::Unsupported));
         let failed = host.finish_assertions().expect_err("these were not");
         assert!(failed.contains("SystemUser"), "{failed}");

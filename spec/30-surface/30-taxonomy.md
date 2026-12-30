@@ -683,6 +683,8 @@ switches `check`, `run` or `native-build` to Strict; that is Increment 3b.
 | `group_by_number` | H | Import from `Capability.System.Host` (§38 §1.17). |
 | `group_by_name` | H | Import from `Capability.System.Host` (§38 §1.17). |
 | `user_groups` | H | Import from `Capability.System.Host` (§38 §1.17). |
+| `niceness` | H | Import from `Capability.System.Host` (§38 §1.17). |
+| `change_niceness` | H | Import from `Capability.Process.Child` (§38 §1.11.5). |
 | `read` | H | `Capability.Console.Text` with `write`. |
 | `wall_now` | H | `Capability.Time.WallClock` with clock helpers. |
 | `writeAll` | H | `Capability.System.IO` with positioned transfer operations. |

@@ -3888,8 +3888,8 @@ fn d7_non_unit_fixed_role_reaches_ordinary_aggregate_allocation() {
 /// MEASURED: for each native-tested operation the ordinals with a contract
 /// are exactly `0..n`; ClockWallNow alone is zero-arity, other native-tested
 /// operations have `n >= 1`, and capability slots occur exactly in the
-/// listed FS-path, ProcessPlanOpen, socket acquisition, and ResolveName
-/// operations. A represented-unavailable operation has no seat contract.
+/// listed FS-path, ProcessPlanOpen, ProcessChangeNiceness, socket acquisition,
+/// and ResolveName operations. A represented-unavailable operation has no seat contract.
 ///
 /// CLAIMED: no native-tested operation is missing a seat contract.
 /// THE GAP: the ledger's per-body occurrence completeness law, not this
@@ -3919,6 +3919,7 @@ fn every_native_tested_host_operation_has_a_gapless_seat_contract_derived_from_i
         ken_host::HostOpV1::FsChangeMode,
         ken_host::HostOpV1::FsOpen,
         ken_host::HostOpV1::ProcessPlanOpen,
+        ken_host::HostOpV1::ProcessChangeNiceness,
         ken_host::HostOpV1::NetListen,
         ken_host::HostOpV1::NetConnect,
         ken_host::HostOpV1::NetListenReusable,

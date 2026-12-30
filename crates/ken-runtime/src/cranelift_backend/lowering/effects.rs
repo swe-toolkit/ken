@@ -5497,7 +5497,7 @@ impl<'a> Lowering<'a> {
             ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::EventCounterOpen
             | ken_host::HostOpV1::MonotonicTimerOpen
             | ken_host::HostOpV1::SystemNames | ken_host::HostOpV1::SystemProcessors
-            | ken_host::HostOpV1::SystemIdentity => {}
+            | ken_host::HostOpV1::SystemIdentity | ken_host::HostOpV1::SystemNiceness => {}
             ken_host::HostOpV1::SystemUser | ken_host::HostOpV1::SystemGroup => {
                 let by_name = self.wire_bool_seat(
                     builder,
@@ -5741,6 +5741,7 @@ impl<'a> Lowering<'a> {
             | ken_host::HostOpV1::FsOpen
             | ken_host::HostOpV1::FsOpenDirectory
             | ken_host::HostOpV1::ProcessPlanOpen
+            | ken_host::HostOpV1::ProcessChangeNiceness
             | ken_host::HostOpV1::ResolveName => {
                 // Lowered and claimed above, with every other operand, so the
                 // claim group's window contains no operand lowering.
@@ -5770,17 +5771,39 @@ impl<'a> Lowering<'a> {
                     }
                 };
                 builder.ins().stack_store(token, request, request_offset(0));
-                let path = self.wire_bytes_seat(builder, &seats, SEAT_0)?;
-                if let Some((invalid, resource_code)) = path.refusal {
-                    let detail = io_error_other_detail(builder, resource_code);
+                if operation == ken_host::HostOpV1::ProcessChangeNiceness {
+                    let lowers = self.wire_bool_seat(
+                        builder,
+                        &seats,
+                        SEAT_0,
+                        "a change of the niceness has a malformed Bool",
+                    )?;
+                    builder.ins().stack_store(lowers, request, request_offset(1));
+                    let (amount, valid) =
+                        self.narrow_positioned_int_seat(builder, &seats, 1, "niceness change")?;
+                    let invalid = builder.ins().icmp_imm(
+                        cranelift_codegen::ir::condcodes::IntCC::Equal,
+                        valid,
+                        0,
+                    );
+                    let detail = builder
+                        .ins()
+                        .iconst(types::I64, IO_ERROR_INVALID_INPUT_DISCRIMINATOR);
                     record_narrow_failure(builder, invalid, error_reply_tag, detail);
+                    builder.ins().stack_store(amount, request, request_offset(2));
+                } else {
+                    let path = self.wire_bytes_seat(builder, &seats, SEAT_0)?;
+                    if let Some((invalid, resource_code)) = path.refusal {
+                        let detail = io_error_other_detail(builder, resource_code);
+                        record_narrow_failure(builder, invalid, error_reply_tag, detail);
+                    }
+                    builder
+                        .ins()
+                        .stack_store(path.pointer, request, request_offset(1));
+                    builder
+                        .ins()
+                        .stack_store(path.len, request, request_offset(2));
                 }
-                builder
-                    .ins()
-                    .stack_store(path.pointer, request, request_offset(1));
-                builder
-                    .ins()
-                    .stack_store(path.len, request, request_offset(2));
                 if operation == ken_host::HostOpV1::ResolveName {
                     use cranelift_codegen::ir::condcodes::IntCC;
                     let (port, valid) = self.narrow_positioned_int_seat(builder, &seats, 1, "resolver port")?;
@@ -6772,6 +6795,7 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::SystemUser => wire.reply_user_account_tag,
                 ken_host::HostOpV1::SystemGroup => wire.reply_group_account_tag,
                 ken_host::HostOpV1::SystemUserGroups => wire.reply_user_groups_tag,
+                ken_host::HostOpV1::SystemNiceness => wire.reply_niceness_tag,
                 ken_host::HostOpV1::ReadinessWait => wire.reply_readiness_tag,
                 ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::SignalClaimOpen
                 | ken_host::HostOpV1::EventCounterOpen | ken_host::HostOpV1::MonotonicTimerOpen => wire.reply_resource_tag,
@@ -6824,6 +6848,7 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::ProcessTakePipe
                 | ken_host::HostOpV1::ProcessWait
                 | ken_host::HostOpV1::ProcessSignal
+                | ken_host::HostOpV1::ProcessChangeNiceness
                 | ken_host::HostOpV1::FsSetLength
                 | ken_host::HostOpV1::FsSync
                 | ken_host::HostOpV1::NetListen
@@ -7156,6 +7181,7 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::ProcessTakePipe
                     | ken_host::HostOpV1::ProcessWait
                     | ken_host::HostOpV1::ProcessSignal
+                    | ken_host::HostOpV1::ProcessChangeNiceness
                     | ken_host::HostOpV1::FsSetLength
                     | ken_host::HostOpV1::FsSync
                     | ken_host::HostOpV1::NetListen
@@ -7758,6 +7784,19 @@ impl<'a> Lowering<'a> {
                 );
                 Self::require_when(builder, success, valid);
                 Lowered::Bool { value: detail, known: None }
+            } else if operation == ken_host::HostOpV1::SystemNiceness {
+                // The number in two's complement. In a refusal the word stands for
+                // the error, so it is not read as a number there.
+                let from_least = builder.ins().iadd_imm(detail, 20);
+                let valid = builder.ins().icmp_imm(
+                    cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThanOrEqual,
+                    from_least,
+                    39,
+                );
+                Self::require_when(builder, success, valid);
+                let zero = builder.ins().iconst(types::I64, 0);
+                let number = builder.ins().select(success, detail, zero);
+                self.lower_dynamic_small_int(builder, number)
             } else if matches!(
                 operation,
                 ken_host::HostOpV1::BufferFreeze | ken_host::HostOpV1::MappingReadView

@@ -4859,6 +4859,19 @@ pub trait HostHandler {
         Err(ken_host::IoErrorIdentityV1::Unsupported)
     }
 
+    fn niceness(&mut self) -> Result<ken_host::NicenessV1, ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
+    /// Spec 38 §1.11.5: the niceness of the program itself, for which the shared
+    /// dispatcher has asked the capability. A host that cannot change it says so.
+    fn change_niceness(
+        &mut self,
+        _change: ken_host::NicenessChangeV1,
+    ) -> Result<(), ken_host::IoErrorIdentityV1> {
+        Err(ken_host::IoErrorIdentityV1::Unsupported)
+    }
+
     /// Observation hook for an exact pre-operation capability denial.
     fn fs_denied(&mut self, _denial: CapabilityDenied) {}
 
@@ -5390,6 +5403,17 @@ impl HostHandler for PosixHost {
         name: &std::ffi::CStr,
     ) -> Result<Option<Vec<u32>>, ken_host::IoErrorIdentityV1> {
         ken_host::user_groups_v1(name)
+    }
+
+    fn niceness(&mut self) -> Result<ken_host::NicenessV1, ken_host::IoErrorIdentityV1> {
+        ken_host::niceness_v1()
+    }
+
+    fn change_niceness(
+        &mut self,
+        change: ken_host::NicenessChangeV1,
+    ) -> Result<(), ken_host::IoErrorIdentityV1> {
+        ken_host::change_niceness_v1(change)
     }
 
     fn clock_sleep_until(&mut self, deadline: BigInt) {
@@ -6927,7 +6951,7 @@ pub struct FSIds {
     pub private_mapping_read_view_id: GlobalId,
     pub private_mapping_write_view_id: GlobalId,
     pub private_mapping_acquire_file_id: GlobalId,
-    pub px10_op_ids: [GlobalId; 9],
+    pub px10_op_ids: [GlobalId; 10],
     pub px10_kind_ids: [GlobalId; 4],
     pub px11_kind_ids: [GlobalId; 3],
     pub px11_op_ids: [GlobalId; 14],
@@ -6942,7 +6966,7 @@ pub struct FSIds {
     pub resolve_op_id: GlobalId,
     /// Spec 38 §1.17, in code order: names, processors, identity, a user, a group,
     /// the groups of a user.
-    pub system_op_ids: [GlobalId; 6],
+    pub system_op_ids: [GlobalId; 7],
     /// The constructors of their answers: names, processors, identity, a user
     /// account, a group account. A list of groups has none of its own.
     pub system_answer_ids: [GlobalId; 5],
@@ -7932,6 +7956,17 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
         name: &std::ffi::CStr,
     ) -> Result<Option<Vec<u32>>, ken_host::IoErrorIdentityV1> {
         self.handler.user_groups(name)
+    }
+
+    fn niceness(&mut self) -> Result<ken_host::NicenessV1, ken_host::IoErrorIdentityV1> {
+        self.handler.niceness()
+    }
+
+    fn change_niceness(
+        &mut self,
+        change: ken_host::NicenessChangeV1,
+    ) -> Result<(), ken_host::IoErrorIdentityV1> {
+        self.handler.change_niceness(change)
     }
 
     fn fs_read_file(
@@ -9086,6 +9121,17 @@ fn fs_dispatch<H: HostHandler>(
             ken_host::CanonicalRequestV1::ProcessSignal { signal },
             fs.op_metadata_id,
         )
+    } else if op_id == fs.px10_op_ids[9] {
+        let lowers = decode_bool(args.get(2)?, ids)?;
+        let amount =
+            narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        (
+            ken_host::HostOpV1::ProcessChangeNiceness,
+            ken_host::CanonicalRequestV1::ProcessChangeNiceness {
+                change: ken_host::NicenessChangeV1::of(lowers, amount)?,
+            },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px10_op_ids[6] || op_id == fs.px10_op_ids[7] {
         let buffer_start =
             narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
@@ -9333,6 +9379,7 @@ fn fs_dispatch<H: HostHandler>(
             (5, [_auth, EvalVal::Bytes(name)]) => {
                 (Op::SystemUserGroups, Request::SystemUserGroups { name: name.clone() })
             }
+            (6, [_auth]) => (Op::SystemNiceness, Request::SystemNiceness),
             _ => return Some(Err(())),
         };
         (operation, request, fs.op_metadata_id)
@@ -9572,6 +9619,7 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::SystemUser
             | ken_host::HostOpV1::SystemGroup
             | ken_host::HostOpV1::SystemUserGroups
+            | ken_host::HostOpV1::SystemNiceness
             | ken_host::HostOpV1::ResourceRelease
     ) {
         None
@@ -10191,6 +10239,7 @@ fn reify_host_reply_v1(
                 .map(|account| (account.name, vec![EvalVal::Int(i64::from(account.group))]));
             optional_account_value(account, constructor, fs, globals, store)?
         }
+        Outcome::Success(Reply::Niceness(niceness)) => EvalVal::Int(niceness.get()),
         Outcome::Success(Reply::UserGroups(groups)) => {
             // `ProcessIdentity` has the same list; its first field is an `Int`
             // and its last one a `List Int`.
@@ -10307,6 +10356,7 @@ fn reify_host_reply_v1(
                     | Request::SystemUser { .. }
                     | Request::SystemGroup { .. }
                     | Request::SystemUserGroups { .. }
+                    | Request::SystemNiceness
                     | Request::FsOpenStandardStream { .. }
             ) =>
         {
@@ -12098,6 +12148,65 @@ mod px5b_effect_observation_tests {
         assert_eq!(identity_before, identity_after, "child PID was reused");
         assert_ne!(state_after, "Z", "signal reached the child before refusal");
         assert_ne!(state_after, "X", "child exited before refusal");
+    }
+
+    /// Promise class: durable authority invariant (spec 38 §1.11.5).
+    ///
+    /// MEASURED: the answer to a change of the niceness by 1 with a capability that lacks EXECUTE
+    /// and with one that has it, and the niceness of this thread around each; and the value that
+    /// a revoked grant's reply becomes. CLAIMED: a refused change is
+    /// `Err (ResourceHostIO CapabilityDenied)` or `Revoked`, and changes nothing. THE GAP: checked
+    /// source can neither attenuate a capability nor revoke a grant, so no program shows this;
+    /// that a revoked grant reaches no host is a unit row in `ken-host`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_change_of_the_niceness_without_the_right_changes_nothing() {
+        // The change stays with the thread that makes it.
+        let row = || {
+            let ids = console_ids();
+            let fs = fs_ids();
+            let mut store = EvalStore::without_checked_nat();
+            let mut change = |capability| {
+                let lowers = make_ctor(ids.false_id, vec![], &mut store);
+                run_fs(
+                    fs.px10_op_ids[9],
+                    &[EvalVal::Unknown, EvalVal::Cap(capability), lowers, EvalVal::Int(1)],
+                    &mut PosixHost::new_at(std::env::temp_dir()),
+                    &mut ken_host::ResourceTableV1::default(),
+                    &mut ken_host::RevocationDomain::default(),
+                    &fs,
+                    &ids,
+                    &mut store,
+                )
+            };
+            let niceness = || ken_host::niceness_v1().unwrap().get();
+            let full = || ken_host::Cap::mint(ken_host::AUTH_FULL, "FS");
+            let before = niceness();
+            let denied = change(full());
+            assert_eq!(niceness(), before);
+            expect_resource_host_io(&denied, ids.capabilitydenied_id, &ids, &fs);
+            let done = change(full().with_declared_process_grant());
+            assert_eq!(niceness(), (before + 1).min(19));
+            let unit = result_payload(&done, ids.ok_id);
+            assert!(matches!(unit, EvalVal::Ctor { id, .. } if *id == ids.unit_id), "{unit:?}");
+
+            let error = ken_host::SemanticErrorV1::Io(ken_host::IoErrorIdentityV1::Revoked);
+            let revoked = reify_host_reply_v1(
+                ken_host::CanonicalOutcomeV1::Error(error),
+                None,
+                None,
+                &ken_host::CanonicalRequestV1::ProcessChangeNiceness {
+                    change: ken_host::NicenessChangeV1::of(false, 1).unwrap(),
+                },
+                fs.op_metadata_id,
+                &fs,
+                &ids,
+                &mut store,
+            )
+            .expect("the interpreter reifies a revoked change");
+            expect_resource_host_io(&revoked, ids.revoked_id, &ids, &fs);
+        };
+        std::thread::spawn(row).join().unwrap();
     }
 
     fn expect_resource_host_io(value: &EvalVal, expected: GlobalId, ids: &ConsoleIds, fs: &FSIds) {

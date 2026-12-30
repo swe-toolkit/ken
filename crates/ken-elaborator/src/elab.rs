@@ -23623,7 +23623,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         | BufferAllocate | BufferFreeze | MappingAllocate | MappingReadView
         | MappingWriteView | MappingAcquireFile | ResourceStreamRead | ResourceStreamWrite
         | ProcessPlanOpen | ProcessPlanPush | ProcessSpawn | ProcessTakePipe
-        | ProcessWait | ProcessSignal | NetListen | NetAccept | NetConnect
+        | ProcessWait | ProcessSignal | ProcessChangeNiceness | NetListen | NetAccept | NetConnect
         | NetReceive | NetSend | NetShutdown | NetLocalAddress | NetDatagramBind
         | NetDatagramSendTo | NetDatagramReceiveFrom | NetDatagramLocalAddress
         | NetListenReusable | NetStreamOptionSet | NetStreamOptionGet
@@ -23632,7 +23632,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         | MonotonicTimerOpen | MonotonicTimerArm | MonotonicTimerDisarm | MonotonicTimerTake
         | SignalClaimOpen | SignalClaimTake | BufferThaw
         | SystemNames | SystemProcessors | SystemIdentity
-        | SystemUser | SystemGroup | SystemUserGroups
+        | SystemUser | SystemGroup | SystemUserGroups | SystemNiceness
         | NetAcceptNonblocking | NetReceiveNonblocking | NetSendNonblocking | NetDatagramSendToNonblocking | NetDatagramReceiveFromNonblocking => RowSummand::HostAuth,
     })
 }

@@ -1596,17 +1596,26 @@ mod children_chosen_at_run_time {
 
     #[test]
     fn the_rest_is_chosen_too_and_every_result_is_read() {
-        ends([TREE, SUM, &deep(&format!("Node ({RESTS})"))], &[1, 3, 7, 17]);
+        ends(
+            [TREE, SUM, &deep(&format!("Node ({RESTS})"))],
+            &[1, 3, 7, 17],
+        );
     }
 
     #[test]
     fn the_rest_is_chosen_too_and_one_result_is_read() {
-        ends([TREE, FIRST, &deep(&format!("Node ({RESTS})"))], &[1, 3, 7, 7]);
+        ends(
+            [TREE, FIRST, &deep(&format!("Node ({RESTS})"))],
+            &[1, 3, 7, 7],
+        );
     }
 
     #[test]
     fn the_rest_is_chosen_too_and_looked_at() {
-        ends([TREE, LOOK, &deep(&format!("Node ({RESTS})"))], &[1, 3, 7, 74]);
+        ends(
+            [TREE, LOOK, &deep(&format!("Node ({RESTS})"))],
+            &[1, 3, 7, 74],
+        );
     }
 
     #[test]
@@ -1617,13 +1626,19 @@ mod children_chosen_at_run_time {
 
     #[test]
     fn a_function_gives_the_list() {
-        let kids = format!("fn kids (k : Nat) : List T = {RESTS}\n{}", deep("Node (kids k)"));
+        let kids = format!(
+            "fn kids (k : Nat) : List T = {RESTS}\n{}",
+            deep("Node (kids k)")
+        );
         ends([TREE, LOOK, &kids], &[1, 3, 7, 74]);
     }
 
     #[test]
     fn a_function_makes_the_node() {
-        let wrap = format!("fn wrap (c : List T) : T = Node c\n{}", deep(&format!("wrap ({LISTS})")));
+        let wrap = format!(
+            "fn wrap (c : List T) : T = Node c\n{}",
+            deep(&format!("wrap ({LISTS})"))
+        );
         ends([TREE, SUM, &wrap], &[1, 3, 17]);
     }
 
@@ -1632,12 +1647,20 @@ mod children_chosen_at_run_time {
         let fold = r#"data T = Leaf Int | Node (Option T)
 fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { None ↦ 4; Some p ↦ add_int 1 (recursive result for p) } }
 "#;
-        ends([fold, "", &deep("Node (match k { Zero ↦ None T; Suc _ ↦ Some T (Leaf 5) })")], &[1, 4, 6]);
+        ends(
+            [
+                fold,
+                "",
+                &deep("Node (match k { Zero ↦ None T; Suc _ ↦ Some T (Leaf 5) })"),
+            ],
+            &[1, 4, 6],
+        );
     }
 
     #[test]
     fn an_if_chooses() {
-        let fold = format!("{SUM}fn first (n : Nat) : Bool = match n {{ Zero ↦ True; Suc _ ↦ False }}\n");
+        let fold =
+            format!("{SUM}fn first (n : Nat) : Bool = match n {{ Zero ↦ True; Suc _ ↦ False }}\n");
         let node = "Node (if first k then Cons T (Leaf 3) (Nil T) else Cons T (Leaf 7) (Cons T (Leaf 5) (Nil T)))";
         ends([TREE, &fold, &deep(node)], &[1, 3, 17]);
     }
@@ -1718,11 +1741,117 @@ fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Empty f ↦ 
     fn ten_arms() {
         let mut arms = "Cons T (Leaf 20) (Nil T)".to_string();
         for (depth, value) in (0..9).rev().zip((11..20).rev()) {
-            let (number, less) = ("k".to_string() + &"j".repeat(depth), "k".to_string() + &"j".repeat(depth + 1));
-            arms = format!("match {number} {{ Zero ↦ Cons T (Leaf {value}) (Nil T); Suc {less} ↦ {arms} }}");
+            let (number, less) = (
+                "k".to_string() + &"j".repeat(depth),
+                "k".to_string() + &"j".repeat(depth + 1),
+            );
+            arms = format!(
+                "match {number} {{ Zero ↦ Cons T (Leaf {value}) (Nil T); Suc {less} ↦ {arms} }}"
+            );
         }
         let exits = [1, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 20];
         ends([TREE, SUM, &deep(&format!("Node ({arms})"))], &exits);
+    }
+
+    /// The node is written out in the call, so its case is chosen while compiling, and the
+    /// fold over the list stands directly on the choice.
+    #[track_caller]
+    fn known(definitions: &[&str], children: &str, exits: &[i32]) {
+        let node = format!("fn deep (n : Nat) : T = Node ({children})\n");
+        let definitions = [&definitions.concat(), &node[..]].concat();
+        assert_exits(&definitions, "sum (deep n)", exits);
+    }
+
+    #[test]
+    fn of_a_known_node() {
+        let children = "match n { Zero ↦ Cons T (Leaf 9) (Nil T); Suc k ↦ Cons T (Leaf 3) \
+            (match k { Zero ↦ Nil T; Suc _ ↦ Cons T (Leaf 4) (Nil T) }) }";
+        known(&[TREE, SUM], children, &[9, 3, 11]);
+    }
+
+    #[test]
+    fn of_a_known_node_that_are_only_counted() {
+        let count = "fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ 0; \
+            Cons _ more ↦ add_int 1 (recursive result for more) } }\n";
+        let children = "match n { Zero ↦ Cons T (Leaf 9) (Nil T); \
+            Suc _ ↦ Cons T (Leaf 3) (Cons T (Leaf 4) (Nil T)) }";
+        known(&[TREE, count], children, &[1, 2, 2]);
+    }
+
+    #[test]
+    fn of_a_known_node_with_a_variable_as_the_rest() {
+        let node = r#"fn deep (n : Nat) (r : List T) : T =
+  Node (match n { Zero ↦ Cons T (Leaf 9) (Nil T); Suc _ ↦ Cons T (Leaf 3) r })
+"#;
+        assert_exits(
+            &[TREE, SUM, node].concat(),
+            "sum (deep n (match n { Zero ↦ Nil T; Suc k ↦ Cons T (Leaf (int_of n)) (Nil T) }))",
+            &[9, 5, 7],
+        );
+    }
+
+    #[test]
+    fn of_a_known_node_with_a_call_as_the_rest() {
+        let kids = "fn kids (n : Nat) : List T = \
+            match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf 2) (kids m) }\n";
+        let children =
+            "match n { Zero ↦ Cons T (Leaf 9) (Nil T); Suc k ↦ Cons T (Leaf 3) (kids k) }";
+        known(&[TREE, SUM, kids], children, &[9, 3, 7, 15]);
+    }
+
+    /// One arm is no constructor at all, first or last.
+    #[test]
+    fn of_a_known_node_with_a_call_as_an_arm() {
+        let kids = "fn kids (n : Nat) : List T = \
+            match n { Zero ↦ Cons T (Leaf 6) (Nil T); Suc m ↦ Cons T (Leaf 2) (kids m) }\n";
+        let last = "match n { Zero ↦ Cons T (Leaf 9) (Nil T); Suc k ↦ kids k }";
+        known(&[TREE, SUM, kids], last, &[9, 6, 14]);
+        let first = "match n { Zero ↦ kids n; Suc _ ↦ Cons T (Leaf 9) (Nil T) }";
+        known(&[TREE, SUM, kids], first, &[6, 9, 9]);
+    }
+
+    #[test]
+    fn of_a_known_node_chosen_by_another_match() {
+        let children = "match (match n { Zero ↦ True; Suc _ ↦ False }) \
+            { True ↦ Cons T (Leaf 4) (Nil T); False ↦ Cons T (Leaf 3) (Nil T) }";
+        known(&[TREE, SUM], children, &[4, 3, 3]);
+    }
+
+    #[test]
+    fn one_known_node_deeper() {
+        let children = "Cons T (Node (match n { Zero ↦ Cons T (Leaf 4) (Nil T); \
+            Suc _ ↦ Cons T (Leaf 3) (Cons T (Leaf 5) (Nil T)) })) (Nil T)";
+        known(&[TREE, SUM], children, &[4, 13, 13]);
+    }
+
+    /// The node is written in the body of a function that calls itself.
+    #[test]
+    fn of_a_known_node_in_a_recursive_function() {
+        let all = format!(
+            "{}fn all (n : Nat) : Int = match n {{ Zero ↦ 1; Suc k ↦ add_int (sum (Node (match k {{ \
+             Zero ↦ Cons T (Leaf 3) (Nil T); Suc _ ↦ Cons T (deep k) (Nil T) }}))) (all k) }}\n",
+            deep(&format!("Node ({LISTS})"))
+        );
+        assert_exits(&[TREE, SUM, &all].concat(), "all n", &[1, 4, 7, 24]);
+    }
+
+    #[test]
+    fn of_a_known_node_in_ten_arms() {
+        let mut arms = "Cons T (Leaf 20) (Nil T)".to_string();
+        for (depth, value) in (0..9).rev().zip((11..20).rev()) {
+            let (number, less) = (
+                "n".to_string() + &"j".repeat(depth),
+                "n".to_string() + &"j".repeat(depth + 1),
+            );
+            arms = format!(
+                "match {number} {{ Zero ↦ Cons T (Leaf {value}) (Nil T); Suc {less} ↦ {arms} }}"
+            );
+        }
+        known(
+            &[TREE, SUM],
+            &arms,
+            &[11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 20],
+        );
     }
 
     /// The division stands in one arm, and is by zero for two arguments, where that arm is
@@ -1741,12 +1870,24 @@ fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Empty f ↦ 
         for (count, exit) in [(0, 1), (1, 3), (3, 2)] {
             for mut lane in [interpreter(directory.path()), native()] {
                 let ended = lane.args(vec!["x"; count]).output().unwrap();
-                assert_eq!(ended.status.code(), Some(exit), "{count} arguments: {ended:?}");
+                assert_eq!(
+                    ended.status.code(),
+                    Some(exit),
+                    "{count} arguments: {ended:?}"
+                );
                 assert!(ended.stderr.is_empty(), "{count} arguments: {ended:?}");
             }
         }
         let stopped = native().args(["x"; 2]).output().unwrap();
-        assert!(String::from_utf8_lossy(&stopped.stderr).contains("ken native trap"), "{stopped:?}");
-        assert!(!interpreter(directory.path()).args(["x"; 2]).output().unwrap().status.success());
+        assert!(
+            String::from_utf8_lossy(&stopped.stderr).contains("ken native trap"),
+            "{stopped:?}"
+        );
+        assert!(!interpreter(directory.path())
+            .args(["x"; 2])
+            .output()
+            .unwrap()
+            .status
+            .success());
     }
 }

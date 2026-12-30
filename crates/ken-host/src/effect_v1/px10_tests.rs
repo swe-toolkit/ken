@@ -353,3 +353,89 @@ fn process_signal_revoked_target_keeps_child_alive_and_settled_target_is_closed(
         CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(ResourceErrorV1::Closed))
     );
 }
+
+/// Records the changes that reach it.
+#[derive(Default)]
+struct NicenessBackend(Vec<crate::NicenessChangeV1>);
+impl HostEffectBackendV1 for NicenessBackend {
+    fn console_write(&mut self, _: ConsoleStreamV1, _: &[u8]) -> Result<(), IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
+    fn console_flush(&mut self, _: ConsoleStreamV1) -> Result<(), IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
+    fn console_is_terminal(&mut self, _: ConsoleStreamV1) -> bool {
+        false
+    }
+    fn fs_read_file(
+        &mut self,
+        _: &CapabilityGrantV1,
+        _: &[u8],
+    ) -> Result<Vec<u8>, FileErrorCauseV1> {
+        Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
+    }
+    fn fs_write_file(
+        &mut self,
+        _: &CapabilityGrantV1,
+        _: &[u8],
+        _: CreatePolicyV1,
+        _: &[u8],
+    ) -> Result<(), FileErrorCauseV1> {
+        Err(FileErrorCauseV1::Io(IoErrorIdentityV1::Unsupported))
+    }
+    fn change_niceness(
+        &mut self,
+        change: crate::NicenessChangeV1,
+    ) -> Result<(), IoErrorIdentityV1> {
+        self.0.push(change);
+        Ok(())
+    }
+}
+
+/// Promise class: durable authority invariant (spec 38 §1.11.5, 62 §1).
+///
+/// MEASURED: the answer of the shared dispatcher to a change of the niceness, and the changes
+/// that reach the backend: without a capability, with one that no table holds, without EXECUTE,
+/// with it, and with the same one after it was revoked. CLAIMED: only a live Process grant can
+/// change the niceness, and a refusal is a plain host error, not one about a file. THE GAP:
+/// what the public Ken operation answers is seen in `cat_host_niceness`.
+#[test]
+fn a_change_of_the_niceness_needs_a_live_process_grant() {
+    let mut revocation = crate::RevocationDomain::default();
+    let mut capabilities = CapabilityTableV1::default();
+    let full = || crate::Cap::mint(crate::AUTH_FULL, "FS");
+    let identity = program_caps_fs_trace_identity_v1;
+    let plain =
+        capabilities.insert(CapabilityGrantV1::mint_root(identity(), full(), &mut revocation));
+    let declared = capabilities.insert(CapabilityGrantV1::mint_root(
+        identity(),
+        full().with_declared_process_grant(),
+        &mut revocation,
+    ));
+    let change = crate::NicenessChangeV1::of(false, 3).unwrap();
+    let mut backend = NicenessBackend::default();
+    let mut ask = |capability, revocation: &crate::RevocationDomain| {
+        let reply = dispatch_host_op_v1(
+            &mut backend,
+            &capabilities,
+            revocation,
+            &mut ResourceTableV1::default(),
+            HostOpV1::ProcessChangeNiceness,
+            capability,
+            ResourceInputsV1::None,
+            &CanonicalRequestV1::ProcessChangeNiceness { change },
+        )
+        .unwrap();
+        (reply.outcome, std::mem::take(&mut backend.0))
+    };
+    let refused = |error| (CanonicalOutcomeV1::Error(SemanticErrorV1::Io(error)), vec![]);
+    let unknown = CapabilityTokenV1::from_erased_identity(u64::MAX);
+    for capability in [None, Some(unknown), Some(plain)] {
+        let denied = refused(IoErrorIdentityV1::CapabilityDenied);
+        assert_eq!(ask(capability, &revocation), denied, "{capability:?}");
+    }
+    let done = (CanonicalOutcomeV1::Success(CanonicalReplyV1::Unit), vec![change]);
+    assert_eq!(ask(Some(declared), &revocation), done);
+    assert!(capabilities.resolve(declared).unwrap().revoke(&mut revocation));
+    assert_eq!(ask(Some(declared), &revocation), refused(IoErrorIdentityV1::Revoked));
+}

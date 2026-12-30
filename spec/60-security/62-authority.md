@@ -62,6 +62,11 @@ structural precondition for every authority claim below.
 The caller passes a standard stream to the program, and the handle from
 `withStandardStream` (`38 §1.18`) has neither a path nor a write right.
 
+The niceness of the program is state of the whole program. Reading it is a
+system fact (`38 §1.17`). Changing it needs the right to start programs
+(`38 §1.11.5`), since they inherit it and an ordinary user cannot take the
+change back.
+
 **This is the L5 capability-passing translation (`36 §2.5`), not a new gate.** A
 function of row `ρ` elaborates to take one `Cap E` parameter per **un-handled**
 effect `E ∈ ρ_open` as a leading argument; a `perform_E op` is well-formed

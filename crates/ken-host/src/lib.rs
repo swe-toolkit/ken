@@ -42,6 +42,7 @@ mod look_v1;
 mod mapping_v1;
 #[cfg(target_os = "linux")]
 mod net_v1;
+mod niceness_v1;
 mod path_walk_v1;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod process_v1;
@@ -69,6 +70,7 @@ pub use net_v1::{
     DatagramReceivedV1, DatagramSocketV1, SocketAddressV1, SocketFamilyV1, StreamOptionV1,
     DATAGRAM_PAYLOAD_MAX_V1,
 };
+pub use niceness_v1::{NicenessChangeV1, NicenessV1, change_niceness_v1, niceness_v1};
 pub use path_walk_v1::{
     HeldTreeV1, LastLinkV1, LeafSuffixV1, LinkTreeV1, LinkV1, MAX_LINKS_V1, ResolvedV1,
     may_follow_link_v1, walk_scoped_v1,

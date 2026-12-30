@@ -76,6 +76,7 @@ programs! {
     SignalClaim => signal_claim_operations,
     System => facts_of_the_system,
     Accounts => account_look_ups,
+    Niceness => the_niceness_of_the_program,
 }
 
 /// The program whose native run performs `operation`. There is no `_` arm, so
@@ -166,6 +167,7 @@ fn performed_by(operation: HostOpV1) -> Program {
         HostOpV1::SystemUser | HostOpV1::SystemGroup | HostOpV1::SystemUserGroups => {
             Program::Accounts
         }
+        HostOpV1::SystemNiceness | HostOpV1::ProcessChangeNiceness => Program::Niceness,
     }
 }
 
@@ -231,6 +233,7 @@ fn case(program: Program) -> Case {
             arguments: &["user-number", "0", "group-name", "root", "groups", "root"],
             ..alone("system_accounts.ken")
         },
+        Program::Niceness => alone("every_host_operation/niceness.ken"),
     }
 }
 

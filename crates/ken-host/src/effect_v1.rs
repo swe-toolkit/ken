@@ -113,6 +113,7 @@ pub enum HostOpV1 {
     ProcessTakePipe = 0x0604,
     ProcessWait = 0x0605,
     ProcessSignal = 0x0606,
+    ProcessChangeNiceness = 0x0607,
     NetListen = 0x0701,
     NetAccept = 0x0702,
     NetConnect = 0x0703,
@@ -156,6 +157,7 @@ pub enum HostOpV1 {
     SystemUser = 0x0A04,
     SystemGroup = 0x0A05,
     SystemUserGroups = 0x0A06,
+    SystemNiceness = 0x0A07,
 }
 
 impl HostOpV1 {
@@ -263,7 +265,8 @@ impl HostOpV1 {
             Self::ProcessSpawn => Some(Self::ProcessTakePipe),
             Self::ProcessTakePipe => Some(Self::ProcessWait),
             Self::ProcessWait => Some(Self::ProcessSignal),
-            Self::ProcessSignal => Some(Self::NetListen),
+            Self::ProcessSignal => Some(Self::ProcessChangeNiceness),
+            Self::ProcessChangeNiceness => Some(Self::NetListen),
             Self::NetListen => Some(Self::NetAccept),
             Self::NetAccept => Some(Self::NetConnect),
             Self::NetConnect => Some(Self::NetReceive),
@@ -304,7 +307,8 @@ impl HostOpV1 {
             Self::SystemIdentity => Some(Self::SystemUser),
             Self::SystemUser => Some(Self::SystemGroup),
             Self::SystemGroup => Some(Self::SystemUserGroups),
-            Self::SystemUserGroups => None,
+            Self::SystemUserGroups => Some(Self::SystemNiceness),
+            Self::SystemNiceness => None,
         }
     }
 
@@ -372,7 +376,8 @@ impl HostOpV1 {
             | Self::ProcessSpawn
             | Self::ProcessTakePipe
             | Self::ProcessWait
-            | Self::ProcessSignal => HostOpAvailabilityV1::NativeTested,
+            | Self::ProcessSignal
+            | Self::ProcessChangeNiceness => HostOpAvailabilityV1::NativeTested,
             Self::NetListen
             | Self::NetAccept
             | Self::NetConnect
@@ -391,7 +396,8 @@ impl HostOpV1 {
             | Self::NetStreamOptionGet => HostOpAvailabilityV1::NativeTested,
             Self::ResolveName => HostOpAvailabilityV1::NativeTested,
             Self::SystemNames | Self::SystemProcessors | Self::SystemIdentity
-            | Self::SystemUser | Self::SystemGroup | Self::SystemUserGroups => {
+            | Self::SystemUser | Self::SystemGroup | Self::SystemUserGroups
+            | Self::SystemNiceness => {
                 HostOpAvailabilityV1::NativeTested
             }
             Self::ReadinessOpen
@@ -474,9 +480,11 @@ impl HostOpV1 {
             Self::ResourceStreamRead | Self::ResourceStreamWrite => false,
             Self::EntropyRandomBytes => true,
             Self::SystemNames | Self::SystemProcessors | Self::SystemIdentity
-            | Self::SystemUser | Self::SystemGroup | Self::SystemUserGroups => true,
+            | Self::SystemUser | Self::SystemGroup | Self::SystemUserGroups
+            | Self::SystemNiceness => true,
             Self::ProcessPlanOpen | Self::ProcessPlanPush | Self::ProcessSpawn
-            | Self::ProcessTakePipe | Self::ProcessWait | Self::ProcessSignal => false,
+            | Self::ProcessTakePipe | Self::ProcessWait | Self::ProcessSignal
+            | Self::ProcessChangeNiceness => false,
             Self::NetListen | Self::NetAccept | Self::NetConnect | Self::NetReceive
             | Self::NetSend | Self::NetShutdown | Self::NetLocalAddress => false,
             Self::NetDatagramBind | Self::NetDatagramSendTo | Self::NetDatagramReceiveFrom
@@ -533,7 +541,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 87] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 89] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -580,6 +588,7 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 87] = [
     HostOpV1::ProcessTakePipe,
     HostOpV1::ProcessWait,
     HostOpV1::ProcessSignal,
+    HostOpV1::ProcessChangeNiceness,
     HostOpV1::NetListen,
     HostOpV1::NetAccept,
     HostOpV1::NetConnect,
@@ -621,6 +630,7 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 87] = [
     HostOpV1::SystemUser,
     HostOpV1::SystemGroup,
     HostOpV1::SystemUserGroups,
+    HostOpV1::SystemNiceness,
 ];
 
 pub const HOST_EFFECT_ABI_V1_SCHEMA_VERSION: u32 = 1;
@@ -702,6 +712,7 @@ pub struct HostEffectWireLayoutV1 {
     pub reply_user_account_tag: u64,
     pub reply_group_account_tag: u64,
     pub reply_user_groups_tag: u64,
+    pub reply_niceness_tag: u64,
     pub reply_datagram_received_offset: u32,
     pub reply_datagram_span_start_offset: u32,
     pub reply_datagram_fit_offset: u32,
@@ -1017,6 +1028,11 @@ pub fn host_effect_wire_layout_v1(
         HostOpV1::ProcessTakePipe => vec![checked_u32(field("child")?)?, checked_u32(field("fd")?)?],
         HostOpV1::ProcessWait => vec![checked_u32(field("child")?)?],
         HostOpV1::ProcessSignal => vec![checked_u32(field("child")?)?, checked_u32(field("signal")?)?],
+        HostOpV1::ProcessChangeNiceness => vec![
+            checked_u32(field("capability")?)?,
+            checked_u32(field("lowers")?)?,
+            checked_u32(field("amount")?)?,
+        ],
         HostOpV1::BufferAllocate => vec![checked_u32(field("capacity")?)?],
         HostOpV1::BufferFreeze | HostOpV1::MappingReadView => vec![
             checked_u32(field("resource")?)?,
@@ -1129,7 +1145,8 @@ pub fn host_effect_wire_layout_v1(
             vec![checked_u32(field("capability")?)?, name[0], name[1], checked_u32(field("port")?)?]
         }
         HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen => Vec::new(),
-        HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity => Vec::new(),
+        HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity
+        | HostOpV1::SystemNiceness => Vec::new(),
         HostOpV1::SystemUser | HostOpV1::SystemGroup => {
             let name = slice("name")?;
             vec![checked_u32(field("by_name")?)?, checked_u32(field("number")?)?, name[0], name[1]]
@@ -1213,6 +1230,7 @@ pub fn host_effect_wire_layout_v1(
         reply_user_account_tag: generated_binding("tag", "reply.user_account")?,
         reply_group_account_tag: generated_binding("tag", "reply.group_account")?,
         reply_user_groups_tag: generated_binding("tag", "reply.user_groups")?,
+        reply_niceness_tag: generated_binding("tag", "reply.niceness")?,
         reply_datagram_received_offset: checked_u32(reply_datagram + datagram_field("received")?)?,
         reply_datagram_span_start_offset: checked_u32(reply_datagram + datagram_field("span_start")?)?,
         reply_datagram_fit_offset: checked_u32(reply_datagram + datagram_field("fit")?)?,
@@ -3292,6 +3310,16 @@ pub trait HostEffectBackendV1 {
     ) -> Result<Option<Vec<u32>>, IoErrorIdentityV1> {
         Err(IoErrorIdentityV1::Unsupported)
     }
+    fn niceness(&mut self) -> Result<crate::NicenessV1, IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
+    /// Spec 38 §1.11.5. A backend that cannot change it says so.
+    fn change_niceness(
+        &mut self,
+        _change: crate::NicenessChangeV1,
+    ) -> Result<(), IoErrorIdentityV1> {
+        Err(IoErrorIdentityV1::Unsupported)
+    }
     fn fs_read_file(
         &mut self,
         grant: &CapabilityGrantV1,
@@ -3751,7 +3779,7 @@ impl HostOpV1 {
             Self::NetListen | Self::NetConnect | Self::NetDatagramBind
             | Self::NetListenReusable => CapabilityRequirementV1::Net,
             Self::ResolveName => CapabilityRequirementV1::Resolve,
-            Self::ProcessPlanOpen => CapabilityRequirementV1::Fixed(
+            Self::ProcessPlanOpen | Self::ProcessChangeNiceness => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::Spawn,
                 crate::AUTH_FULL,
             ),
@@ -3819,6 +3847,7 @@ impl HostOpV1 {
             | Self::SystemUser
             | Self::SystemGroup
             | Self::SystemUserGroups
+            | Self::SystemNiceness
             | Self::EntropyRandomBytes => CapabilityRequirementV1::None,
         }
     }
@@ -3887,6 +3916,7 @@ impl HostOpV1 {
             | Self::FsOpen
             | Self::ProcessPlanOpen
             | Self::ProcessSpawn
+            | Self::ProcessChangeNiceness
             | Self::NetListen
             | Self::NetConnect
             | Self::NetDatagramBind
@@ -3904,6 +3934,7 @@ impl HostOpV1 {
             | Self::SystemUser
             | Self::SystemGroup
             | Self::SystemUserGroups
+            | Self::SystemNiceness
             | Self::MappingAllocate => ResourceAdmissionRequirementV1::None,
         }
     }
@@ -4084,37 +4115,27 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied)));
         }
         (None, Some(_)) | (Some(_), None) => {
-            return Ok(if operation == HostOpV1::ProcessPlanOpen {
-                error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied))
-            } else {
-                denied(operation, request, CapabilityDeniedV1::MalformedCapability)
-            });
+            let cause = FileErrorCauseV1::Capability(CapabilityDeniedV1::MalformedCapability);
+            return Ok(grant_refused(operation, request, cause));
         }
         (Some((op, authority)), Some(token)) => match capabilities.resolve(token) {
             Ok(grant) => {
                 let Some(lease) = revocation.admit(grant.revocation_node) else {
-                    return Ok(if operation == HostOpV1::ProcessPlanOpen {
-                        error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::Revoked))
-                    } else {
-                        revoked(operation, request)
-                    });
+                    let cause = FileErrorCauseV1::Io(IoErrorIdentityV1::Revoked);
+                    return Ok(grant_refused(operation, request, cause));
                 };
                 match crate::capability::check_fs_capability(&grant.capability, op, authority) {
                     Ok(_) => (Some(grant), Some(lease)),
                     Err(error) => {
-                        return Ok(if operation == HostOpV1::ProcessPlanOpen {
-                            error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied))
-                        } else {
-                            denied(operation, request, map_capability_denial(error))
-                        });
+                        let cause = FileErrorCauseV1::Capability(map_capability_denial(error));
+                        return Ok(grant_refused(operation, request, cause));
                     }
                 }
             }
-            Err(error) => return Ok(if operation == HostOpV1::ProcessPlanOpen {
-                error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied))
-            } else {
-                denied(operation, request, error)
-            }),
+            Err(error) => {
+                let cause = FileErrorCauseV1::Capability(error);
+                return Ok(grant_refused(operation, request, cause));
+            }
         },
     };
     let resource_shape_matches = matches!(
@@ -4170,6 +4191,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::FsChangeMode
                     | HostOpV1::FsOpen
                     | HostOpV1::ProcessPlanOpen
+                    | HostOpV1::ProcessChangeNiceness
                     | HostOpV1::NetListen
                     | HostOpV1::NetConnect
                     | HostOpV1::NetDatagramBind
@@ -4177,7 +4199,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::ResolveName
                     | HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen | HostOpV1::MonotonicTimerOpen | HostOpV1::SignalClaimOpen
                     | HostOpV1::SystemNames | HostOpV1::SystemProcessors | HostOpV1::SystemIdentity
-                    | HostOpV1::SystemUser | HostOpV1::SystemGroup | HostOpV1::SystemUserGroups,
+                    | HostOpV1::SystemUser | HostOpV1::SystemGroup | HostOpV1::SystemUserGroups
+                    | HostOpV1::SystemNiceness,
                 ResourceInputsV1::None
             )
     );
@@ -4271,6 +4294,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::ProcessTakePipe, CanonicalRequestV1::ProcessTakePipe { .. })
             | (HostOpV1::ProcessWait, CanonicalRequestV1::ProcessWait)
             | (HostOpV1::ProcessSignal, CanonicalRequestV1::ProcessSignal { .. })
+            | (HostOpV1::ProcessChangeNiceness, CanonicalRequestV1::ProcessChangeNiceness { .. })
             | (HostOpV1::NetListen, CanonicalRequestV1::NetListen { .. })
             | (HostOpV1::NetAccept, CanonicalRequestV1::NetAccept)
             | (HostOpV1::NetAcceptNonblocking, CanonicalRequestV1::NetAcceptNonblocking)
@@ -4311,6 +4335,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::SystemUser, CanonicalRequestV1::SystemUser { .. })
             | (HostOpV1::SystemGroup, CanonicalRequestV1::SystemGroup { .. })
             | (HostOpV1::SystemUserGroups, CanonicalRequestV1::SystemUserGroups { .. })
+            | (HostOpV1::SystemNiceness, CanonicalRequestV1::SystemNiceness)
             | (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { .. })
             | (
                 HostOpV1::FsHandleMetadata,
@@ -4464,6 +4489,17 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 .map(CanonicalReplyV1::UserGroups)
                 .map_err(SemanticErrorV1::Io)
         }
+        (HostOpV1::SystemNiceness, CanonicalRequestV1::SystemNiceness) => backend
+            .niceness()
+            .map(CanonicalReplyV1::Niceness)
+            .map_err(SemanticErrorV1::Io),
+        (
+            HostOpV1::ProcessChangeNiceness,
+            CanonicalRequestV1::ProcessChangeNiceness { change },
+        ) => backend
+            .change_niceness(*change)
+            .map(|()| CanonicalReplyV1::Unit)
+            .map_err(SemanticErrorV1::Io),
         (HostOpV1::FsReadFile, CanonicalRequestV1::FsReadFile { path }) => backend
             .fs_read_file(grant.expect("validated FS capability"), path)
             .map(CanonicalReplyV1::Bytes)
@@ -5708,20 +5744,22 @@ fn path_denied(
     }
 }
 
-fn denied(
+/// The answer to a request that its grant does not allow. A process operation has
+/// no path, so it answers with the error alone; a file operation names both.
+fn grant_refused(
     operation: HostOpV1,
     request: &CanonicalRequestV1,
-    error: CapabilityDeniedV1,
+    cause: FileErrorCauseV1,
 ) -> HostDispatchReplyV1 {
-    path_denied(operation, request, FileErrorCauseV1::Capability(error))
-}
-
-fn revoked(operation: HostOpV1, request: &CanonicalRequestV1) -> HostDispatchReplyV1 {
-    path_denied(
-        operation,
-        request,
-        FileErrorCauseV1::Io(IoErrorIdentityV1::Revoked),
-    )
+    match (operation, cause) {
+        (HostOpV1::ProcessPlanOpen | HostOpV1::ProcessChangeNiceness, cause) => {
+            error_denied(SemanticErrorV1::Io(match cause {
+                FileErrorCauseV1::Io(error) => error,
+                FileErrorCauseV1::Capability(_) => IoErrorIdentityV1::CapabilityDenied,
+            }))
+        }
+        (_, cause) => path_denied(operation, request, cause),
+    }
 }
 
 fn error_denied(error: SemanticErrorV1) -> HostDispatchReplyV1 {
@@ -5921,6 +5959,7 @@ pub enum CanonicalRequestV1 {
     ProcessTakePipe { fd: u64 },
     ProcessWait,
     ProcessSignal { signal: u64 },
+    ProcessChangeNiceness { change: crate::NicenessChangeV1 },
     NetListen { address: crate::SocketAddressV1 },
     NetAccept,
     NetConnect { address: crate::SocketAddressV1 },
@@ -5968,6 +6007,7 @@ pub enum CanonicalRequestV1 {
     SystemUser { account: crate::AccountKeyV1 },
     SystemGroup { account: crate::AccountKeyV1 },
     SystemUserGroups { name: Vec<u8> },
+    SystemNiceness,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -6103,6 +6143,7 @@ pub enum CanonicalReplyV1 {
     UserAccount(Option<crate::UserAccountV1>),
     GroupAccount(Option<crate::GroupAccountV1>),
     UserGroups(Option<Vec<u32>>),
+    Niceness(crate::NicenessV1),
 }
 
 /// One received datagram (spec 38 §1.13.1). A zero-length datagram is
@@ -6293,6 +6334,7 @@ impl CanonicalOutcomeV1 {
                 | CanonicalReplyV1::UserAccount(_)
                 | CanonicalReplyV1::GroupAccount(_)
                 | CanonicalReplyV1::UserGroups(_)
+                | CanonicalReplyV1::Niceness(_)
                 | CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Empty { .. }) => None,
                 CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Received { transferred, .. }) => {
                     Some(TransferRequestBoundV1::ReadAt(*transferred))
@@ -6855,6 +6897,14 @@ mod tests {
             self.0.push(HostOpV1::SystemUserGroups);
             Ok(None)
         }
+        fn niceness(&mut self) -> Result<crate::NicenessV1, IoErrorIdentityV1> {
+            self.0.push(HostOpV1::SystemNiceness);
+            Err(IoErrorIdentityV1::Unsupported)
+        }
+        fn change_niceness(&mut self, _: crate::NicenessChangeV1) -> Result<(), IoErrorIdentityV1> {
+            self.0.push(HostOpV1::ProcessChangeNiceness);
+            Ok(())
+        }
         fn resource_map_anonymous(
             &mut self,
             length: u64,
@@ -7150,6 +7200,7 @@ mod tests {
             HostOpV1::FsSetTimes,
             HostOpV1::FsChangeOwner,
             HostOpV1::ProcessPlanOpen,
+            HostOpV1::ProcessChangeNiceness,
             HostOpV1::NetListen,
             HostOpV1::NetConnect,
             HostOpV1::NetDatagramBind,
@@ -8061,6 +8112,12 @@ mod tests {
                 HostOpV1::EntropyRandomBytes,
                 CanonicalRequestV1::EntropyRandomBytes { count: 8 },
             ),
+            (
+                HostOpV1::ProcessChangeNiceness,
+                CanonicalRequestV1::ProcessChangeNiceness {
+                    change: crate::NicenessChangeV1::of(false, 3).unwrap(),
+                },
+            ),
             (HostOpV1::SystemNames, CanonicalRequestV1::SystemNames),
             (HostOpV1::SystemProcessors, CanonicalRequestV1::SystemProcessors),
             (HostOpV1::SystemIdentity, CanonicalRequestV1::SystemIdentity),
@@ -8078,6 +8135,7 @@ mod tests {
                 HostOpV1::SystemUserGroups,
                 CanonicalRequestV1::SystemUserGroups { name: b"a".to_vec() },
             ),
+            (HostOpV1::SystemNiceness, CanonicalRequestV1::SystemNiceness),
         ];
         // The explicit request inventory is independent of HostOpV1::ALL.
         // A newly native-tested pre-resource operation must gain a request

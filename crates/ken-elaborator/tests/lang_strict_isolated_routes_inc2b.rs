@@ -19,7 +19,7 @@ const MAPPING: [&str; 8] = [
     "mapBytes",
     "mapWrite",
 ];
-const CHILD: [&str; 21] = [
+const CHILD: [&str; 22] = [
     "ChildStdio",
     "ChildPipe",
     "ChildNull",
@@ -41,6 +41,7 @@ const CHILD: [&str; 21] = [
     "SignalUser2",
     "SignalTerminate",
     "signal_child",
+    "change_niceness",
 ];
 
 fn catalog() -> PathBuf {
