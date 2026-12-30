@@ -399,6 +399,42 @@ fn answer (n : Nat) : Int = weigh (zig Int Before_instance_Int (three n)) 1"
     .answers("another dictionary at each call", [27, 27, 27]);
 }
 
+/// AC-0's third cause: a function that is handed on and that nothing calls has no value
+/// either. Of two functions with one type each is used alone, which tells their places
+/// apart. The last program has no pair, and its function reads a number of the run.
+#[test]
+fn a_function_that_nothing_calls_is_handed_on() {
+    let before = "before : a → a → Bool";
+    let after = "after : a → a → Bool";
+    for (name, fields, values, answers) in [
+        (
+            "the first of two functions",
+            format!("{before} ; {after}"),
+            format!("{AT_MOST} ; after = λx y. leq_int y x"),
+            [36, 37, 38],
+        ),
+        (
+            "the second of two functions, downwards",
+            format!("{after} ; {before}"),
+            "after = λx y. leq_int x y ; before = λx y. leq_int y x".to_string(),
+            [20, 23, 26],
+        ),
+        (
+            "two functions and a number",
+            format!("{before} ; is : a → a → Bool ; other : Int"),
+            format!("{AT_MOST} ; is = λx y. eq_int x y ; other = 7"),
+            [36, 37, 38],
+        ),
+    ] {
+        sorts(&fields, &values).answers(name, answers);
+    }
+    Program::new(&format!(
+        "fn go (n : Nat) (g : Int → Int) : Int = match n {{ Zero ↦ 5; Suc m ↦ add_int 1 (go m g) }}{NUMBERS}
+fn answer (n : Nat) : Int = go n (λx. add_int x (number n))"
+    ))
+    .answers("no pair", [5, 6, 7]);
+}
+
 /// A dictionary with a function that is chosen while the program runs is no written pair,
 /// and stays refused: native code would have to keep the function. The control is the same
 /// program with the choice made before.

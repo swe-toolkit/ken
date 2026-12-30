@@ -722,6 +722,8 @@ struct WalkedDeclaration {
     capturing: Vec<CapturingClosure>,
     callees: Vec<(StaticOriginId, usize)>,
     callee_levels: Vec<u32>,
+    /// The parameters to which a call here gives a closure that is written in it.
+    given_closures: Vec<(RuntimeSymbol, usize)>,
 }
 
 fn walk_declaration(
@@ -740,6 +742,7 @@ fn walk_declaration(
     let mut capturing = Vec::new();
     let mut callees = Vec::new();
     let mut callee_levels = Vec::new();
+    let mut given_closures = Vec::new();
     let mut uses = vec![FormalUses::default(); arity];
     let body = plan.semantic.child_origin(declaration_origin, 0)?;
     let mut work = vec![(body, 0, Use::Other, FormalScope::Declaration { arity })];
@@ -790,6 +793,12 @@ fn walk_declaration(
                                 if scope.formal(depth, *index) == Some(position)
                         );
                     }
+                }
+                if let RuntimeExpr::DeclarationRef { symbol: target } = callee.as_ref() {
+                    given_closures.extend(args.iter().enumerate().filter_map(|(position, arg)| {
+                        matches!(arg, RuntimeExpr::LexicalClosure { .. })
+                            .then(|| (target.clone(), position))
+                    }));
                 }
                 for (edge, &child) in children.iter().enumerate() {
                     let role = if edge == 0 {
@@ -905,13 +914,14 @@ fn walk_declaration(
         capturing,
         callees,
         callee_levels,
+        given_closures,
     })
 }
 
-/// The formals that become static. They are connected to a called formal by
-/// pass-on edges, in either direction, and have no other use: a formal that is
-/// stored, returned or changed at a self-call is dynamic, and so is one passed
-/// to a dynamic position.
+/// The formals that become static. They are called, or some call gives them a
+/// closure, or pass-on edges connect them to such a formal, in either direction.
+/// And they have no other use: a formal that is stored, returned or changed at a
+/// self-call is dynamic, and so is one passed to a dynamic position.
 ///
 /// A callee that never uses what it receives has a static formal too, because
 /// its caller's formal has no word to pass. A formal is static for every call
@@ -927,6 +937,17 @@ fn static_formals(
     };
     let mut needed: BTreeSet<_> =
         formals().filter(|(_, uses)| uses.callee).map(|(formal, _)| formal).collect();
+    // A function has no word to pass, also where nobody calls it.
+    needed.extend(
+        walked
+            .values()
+            .flat_map(|(_, declaration)| &declaration.given_closures)
+            .filter_map(|(callee, position)| {
+                walked
+                    .get(callee.as_str())
+                    .map(|(origin, _)| (*origin, *position))
+            }),
+    );
     loop {
         let mut more = BTreeSet::new();
         for (formal, uses) in formals() {
@@ -961,6 +982,7 @@ fn classify_declaration(
 ) -> Result<ClassifiedDeclaration, CraneliftBackendError> {
     let WalkedDeclaration {
         uses, self_calls, self_call_arguments, mut capturing, mut callees, callee_levels,
+        given_closures: _,
     } = walked;
     let mut forwarded = Vec::new();
     for (position, uses) in uses.iter().enumerate() {
