@@ -10394,15 +10394,19 @@ impl<'a> Lowering<'a> {
         // An answer inside a return clause's scrutinee must still reach a
         // settlement: the clause itself, the clause of a region nested in that
         // scrutinee (which settles through its own S), or an Active
-        // continuation that carries the rest of the stack.
+        // continuation that carries the rest of the stack. The exception is a
+        // stack whose own answer is an operand there: that answer goes to the
+        // operand's place and never passes the clause.
         if eliminators.iter().any(|frame| matches!(frame, EliminatorFrame::Active(_))) {
             return Ok(());
         }
         // The regions this emission instance lowers (step 7, item 3).
         let placement = self.checked_placement_owner(self.emitting_function_owner)?;
+        let answer = EliminatorFrame::answer_place(eliminators);
         for region in self.bracket_view.clauses_inside_at(body, placement)? {
             let Some(clause) = region.clause_origin() else { continue };
             if region.clause_scrutinee_contains(head)
+                && !answer.is_some_and(|origin| region.clause_operand(origin))
                 && !eliminators
                     .iter()
                     .filter_map(EliminatorFrame::bind)

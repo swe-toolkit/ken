@@ -18,6 +18,8 @@ pub use static_transition::{with_planning_work, PlanningWork};
 pub(in crate::cranelift_backend) use static_transition::direct_children;
 pub(in crate::cranelift_backend) use static_transition::{peel_checked_bracket_operation, ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, ClosureArgumentTemplateOverrides, PlannedClosureArgumentSpecialization};
 pub(in crate::cranelift_backend) use static_transition::{ClosureArgumentFlowApplication, ClosureArgumentFlowRole};
+#[cfg(test)]
+pub(in crate::cranelift_backend) use static_transition::answer_places;
 
 #[cfg(feature = "px8-ds-test-support")]
 pub(in crate::cranelift_backend) use static_transition::observe_static_run_words;

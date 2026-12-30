@@ -1687,7 +1687,7 @@ mod in_a_pair_a_record_or_a_call {
 
     /// Two trees whose folds end differently, written out where they are used: a function
     /// that is used twice is kept, and then its fold does not stand in the pair.
-    const TREES: &str = r#"data T = Leaf Nat | Node Nat (List T)
+    pub(super) const TREES: &str = r#"data T = Leaf Nat | Node Nat (List T)
 fn row (n : Nat) : List T = match n { Zero ↦ Nil T; Suc m ↦ Cons T (Leaf n) (row m) }
 fn sum (t : T) : Int =
   match t {
@@ -1823,7 +1823,7 @@ fn boxed (n : Nat) : Fn =
 
     /// A program that performs steps. `main` is the body of its procedure.
     #[track_caller]
-    fn says(definitions: &str, main: &str, runs: [(&str, i32); 4]) {
+    pub(super) fn says(definitions: &str, main: &str, runs: [(&str, i32); 4]) {
         let pure = "import Capability.Process.Exit (host_pure)";
         let steps = r#"import Capability.Console.Text (print_line)
 
@@ -2282,5 +2282,273 @@ fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Empty f ↦ 
             .unwrap()
             .status
             .success());
+    }
+}
+
+/// A fold whose tree keeps its children in a container, in the body of a buffer that
+/// stands in the body of another. Its number is an operand there: it goes to the place
+/// that asks for it and has no part in how a buffer ends.
+///
+/// MEASURED: both lanes end with the stated code for no argument up to three; the number
+/// is another one for each count. CLAIMED: how deep the buffers nest does not decide
+/// whether such a fold builds. THE GAP: at most three buffers, and no fold that performs
+/// steps itself; the front end refuses one over such a tree.
+mod in_a_buffer_inside_another {
+    use super::in_a_pair_a_record_or_a_call::says;
+
+    const BUFFERS: &str = r#"const Body : Type = ResourceBodyResult Unit Int
+const Closed : Type = Result ResourceError (ResourceBracketResult Unit Int)
+fn ended (c : Closed) : Int =
+  match c {
+    Err _ ↦ 91;
+    Ok b ↦ match b {
+      ResourceBracketOk n ↦ n;
+      ResourceBracketBodyError _ ↦ 92;
+      ResourceBracketReleaseError _ ↦ 93;
+      ResourceBracketBodyAndReleaseError _ _ ↦ 94 }
+  }
+fn done (n : Int) : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Int n)
+"#;
+
+    /// The first number of each child of a tree, and the sum of a list.
+    const COPY: &str = r#"fn copy (t : T) : List Int =
+  match t {
+    Leaf k ↦ Cons Int (int_of k) (Nil Int);
+    Node k kids ↦ match kids {
+      Nil ↦ Nil Int;
+      Cons x rest ↦ match (recursive result for x) {
+        Nil ↦ (recursive result for rest);
+        Cons h _ ↦ Cons Int h (recursive result for rest) }
+    }
+  }
+fn total (l : List Int) : Int = match l { Nil ↦ 1; Cons h r ↦ add_int h (total r) }
+"#;
+
+    /// A loop that opens a buffer for each number and folds `t` in every step.
+    const LOOP: &str = r#"fn nums (n : Nat) : List Int = match n { Zero ↦ Nil Int; Suc m ↦ Cons Int (int_of n) (nums m) }
+proc go_over (xs : List Int) (t : T) : HostIO AFull Int visits [FS, Console] =
+  match xs {
+    Nil ↦ host_pure AFull Int (sum t);
+    Cons h r ↦ host_bind AFull Closed Int (withBuffer AFull Unit Int 8 (λ_. done (add_int h (sum t))))
+      (λc. host_bind AFull Int Int (go_over r t) (λe. host_pure AFull Int (add_int (ended c) (mul_int 2 e))))
+  }
+"#;
+
+    /// A procedure `name` that runs `body` with a buffer and answers what `body` answers.
+    fn buffer(name: &str, body: &str) -> String {
+        format!(
+            r#"proc {name} (n : Nat) : HostIO AFull Int visits [FS, Console] =
+  host_bind AFull Closed Int (withBuffer AFull Unit Int 8 (λ_. {body}))
+    (λc. host_pure AFull Int (ended c))
+"#
+        )
+    }
+
+    /// The body that performs `first` and goes on with `then`, which names its answer `e`.
+    fn step(first: &str, then: &str) -> String {
+        format!("host_bind AFull Int Body ({first} n) (λe. {then})")
+    }
+
+    /// Runs `outer` with the count of the arguments.
+    #[track_caller]
+    fn ends(definitions: &[String], exits: [i32; 4]) {
+        let main = r#"host_bind AFull Int ExitCode (outer (len (args_of input)))
+    (λr. host_pure AFull ExitCode (exit r))"#;
+        says(
+            &format!("{BUFFERS}{}", definitions.concat()),
+            main,
+            exits.map(|exit| ("", exit)),
+        );
+    }
+
+    #[test]
+    fn a_fold_in_the_inner_body() {
+        ends(
+            &[
+                buffer("inner", "done (add_int 10 (sum (Node n (row n))))"),
+                buffer("outer", &step("inner", "done e")),
+            ],
+            [10, 12, 15, 19],
+        );
+    }
+
+    #[test]
+    fn a_fold_in_each_of_the_two_bodies() {
+        ends(
+            &[
+                buffer("inner", "done (size (Fork 3 (tips n)))"),
+                buffer(
+                    "outer",
+                    &step(
+                        "inner",
+                        "done (add_int (mul_int 10 e) (sum (Node n (row n))))",
+                    ),
+                ),
+            ],
+            [30, 42, 55, 69],
+        );
+    }
+
+    #[test]
+    fn a_fold_in_each_of_three_bodies() {
+        ends(
+            &[
+                buffer("inner", "done (size (Fork 3 (tips n)))"),
+                buffer(
+                    "middle",
+                    &step(
+                        "inner",
+                        "done (add_int (mul_int 10 e) (sum (Node n (row n))))",
+                    ),
+                ),
+                buffer(
+                    "outer",
+                    &step("middle", "done (add_int e (size (Fork 100 (tips n))))"),
+                ),
+            ],
+            [130, 143, 157, 172],
+        );
+    }
+
+    /// The result for the first child is not used, so this fold has none for a child in a
+    /// container.
+    #[test]
+    fn a_fold_that_uses_the_rest_alone() {
+        let last = r#"fn last (t : T) : Int =
+  match t {
+    Leaf k ↦ int_of k;
+    Node k kids ↦ match kids { Nil ↦ add_int 3 (int_of k); Cons x rest ↦ add_int 2 (recursive result for rest) }
+  }
+"#;
+        ends(
+            &[
+                last.to_string(),
+                buffer("inner", "done (last (Node n (row n)))"),
+                buffer("outer", &step("inner", "done e")),
+            ],
+            [3, 6, 9, 12],
+        );
+    }
+
+    /// The body of the buffer goes on by what the fold answers. The first child is known,
+    /// so the front end binds the rest of the fold as a `let` does.
+    #[test]
+    fn a_fold_that_a_match_looks_at() {
+        ends(
+            &[
+                COPY.to_string(),
+                buffer(
+                    "inner",
+                    "match copy (Node n (Cons T (Node n (row n)) (row n))) { Nil ↦ done 5; Cons h t ↦ done (add_int h (total t)) }",
+                ),
+                buffer("outer", &step("inner", "done e")),
+            ],
+            [5, 3, 6, 10],
+        );
+    }
+
+    /// The fold makes the list that a loop of steps goes over.
+    #[test]
+    fn a_fold_that_is_the_argument_of_a_loop() {
+        let each = r#"proc each (xs : List Int) : HostIO AFull Int visits [FS, Console] =
+  match xs {
+    Nil ↦ host_pure AFull Int 1;
+    Cons h t ↦ host_bind AFull Closed Int (withBuffer AFull Unit Int 8 (λ_. done h))
+      (λc. host_bind AFull Int Int (each t) (λr. host_pure AFull Int (add_int (ended c) (mul_int 2 r))))
+  }
+"#;
+        ends(
+            &[
+                COPY.to_string(),
+                each.to_string(),
+                buffer(
+                    "inner",
+                    "host_bind AFull Int Body (each (copy (Node n (row n)))) (λe. done e)",
+                ),
+                buffer("outer", &step("inner", "done e")),
+            ],
+            [1, 3, 8, 19],
+        );
+    }
+
+    /// What the loop answers is bound as the value of a `let` is, and it performs steps.
+    #[test]
+    fn a_loop_that_folds_in_every_step() {
+        ends(
+            &[
+                LOOP.to_string(),
+                buffer(
+                    "inner",
+                    "host_bind AFull Int Body (go_over (nums n) (Node n (row n))) (λe. done (add_int e 1))",
+                ),
+                buffer("outer", &step("inner", "done e")),
+            ],
+            [1, 8, 40, 147],
+        );
+    }
+
+    #[test]
+    fn a_fold_that_a_match_looks_at_after_a_loop() {
+        ends(
+            &[
+                COPY.to_string(),
+                LOOP.to_string(),
+                buffer(
+                    "inner",
+                    "host_bind AFull Int Body (go_over (nums n) (Leaf n)) (λe. match copy (Node n (Cons T (Node n (row n)) (row n))) { Nil ↦ done (add_int e 3); Cons h t ↦ done (add_int e (total t)) })",
+                ),
+                buffer("outer", &step("inner", "done e")),
+            ],
+            [3, 6, 22, 63],
+        );
+    }
+
+    #[test]
+    fn a_fold_that_a_match_looks_at_before_a_loop() {
+        ends(
+            &[
+                COPY.to_string(),
+                LOOP.to_string(),
+                buffer(
+                    "inner",
+                    "match copy (Node n (Cons T (Node n (row n)) (row n))) { Nil ↦ done 4; Cons h t ↦ host_bind AFull Int Body (go_over t (Leaf n)) (λe. done (add_int h e)) }",
+                ),
+                buffer("outer", &step("inner", "done e")),
+            ],
+            [4, 5, 20, 59],
+        );
+    }
+
+    #[test]
+    fn a_fold_whose_number_is_used_twice() {
+        ends(
+            &[
+                buffer(
+                    "inner",
+                    "let k : Int = sum (Node n (row n)) in done (add_int 10 (add_int k k))",
+                ),
+                buffer("outer", &step("inner", "done e")),
+            ],
+            [10, 14, 20, 28],
+        );
+    }
+
+    /// One buffer: the fold answers a Bool, which the body looks at.
+    #[test]
+    fn a_fold_that_decides_what_the_body_of_one_buffer_does() {
+        let low = r#"fn both (a : Bool) (b : Bool) : Bool = match a { True ↦ b; False ↦ False }
+fn low (t : T) : Bool =
+  match t {
+    Leaf k ↦ leq_int (int_of k) 1;
+    Node k kids ↦ match kids { Nil ↦ True; Cons x rest ↦ both (recursive result for x) (recursive result for rest) }
+  }
+"#;
+        ends(
+            &[
+                low.to_string(),
+                buffer("outer", "match low (Node n (row n)) { True ↦ done (add_int 5 (int_of n)); False ↦ done (add_int 6 (int_of n)) }"),
+            ],
+            [5, 6, 8, 9],
+        );
     }
 }
