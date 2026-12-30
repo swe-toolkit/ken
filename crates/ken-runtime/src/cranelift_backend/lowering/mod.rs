@@ -606,7 +606,7 @@ pub(in crate::cranelift_backend) use super::planning::{
     RecursiveResidualChildKind,
     SynthesizedAggregateNode, SynthesizedAggregatePath, SynthesizedAggregateRoot, PlannedAggregateOwnership,
     dead_arm_effect_trap, sleep_deadline_domain_trap, malformed_dynamic_constructor_trap,
-    JoinResultRepresentation, PredeclaredFunctionId, StaticOriginId,
+    JoinResultRepresentation, PredeclaredFunctionId, StaticOriginId, WordJoins,
     StaticResponseContinuation, StaticResponseContinuationId, RelayHostResponseArm,
     StaticResponseArgumentBinding, StaticResponseEffectInput, StaticResponseEnvironmentBinding,
     StaticResponseFrameSource, StaticResponseOwnerId,

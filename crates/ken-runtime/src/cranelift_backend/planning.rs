@@ -164,6 +164,7 @@ pub(super) use static_transition::{
     BoolMatchCaseOrdinals, CaseEmissionStatus, ConstructorIdentity, DeclarationCallTargetClass,
     JoinPlanToken,
     JoinResultRepresentation, StaticOriginId, StaticTransitionPlan, SynthesizedConstructorRole,
+    WordJoins,
     resource_kind_role, SynthesizedFixedConstructorRole,
 };
 // `RT-CONTSPEC-ACTIVATE` `D1` — the activation projection's facade route.
