@@ -555,6 +555,9 @@ mod tests {
         }),
     ];
 
+    /// The variables 0 up to this one are tried in each place.
+    const VARIABLES: usize = 4;
+
     /// Whether the form has parts, and so stands in [`FORMS`]. A new form has to be added
     /// here, or this does not compile.
     fn has_parts(t: &Term) -> bool {
@@ -589,16 +592,35 @@ mod tests {
         }
     }
 
-    /// Each form with `inner` in each one of its places, and no variable beside it.
-    fn around(inner: &Term) -> Vec<Term> {
+    fn closed(_: usize) -> Term {
+        Term::indformer(GlobalId(3), Vec::new())
+    }
+
+    /// Another variable for each place, and none that [`VARIABLES`] has.
+    fn variable_of(place: usize) -> Term {
+        Term::var(VARIABLES + place)
+    }
+
+    /// How many variables stand in `t`, a repeated one as often as it does.
+    fn occurrences(t: &Term) -> usize {
+        let below = t.children().into_iter().map(occurrences).sum::<usize>();
+        below + usize::from(matches!(t, Term::Var(_)))
+    }
+
+    /// Each form with `inner` in each one of its places, and `beside` in the others.
+    fn around(inner: &Term, beside: fn(usize) -> Term) -> Vec<Term> {
         let mut terms = Vec::new();
         for (parts, form) in FORMS {
             for place in 0..parts {
-                let mut next = 0..;
+                let mut places = 0..parts;
                 terms.push(form(&mut || {
-                    let here = next.next() == Some(place);
-                    let closed = || Term::indformer(GlobalId(3), Vec::new());
-                    Box::new(if here { inner.clone() } else { closed() })
+                    let here = places.next().expect("a place for each part");
+                    let is_inner = here == place;
+                    Box::new(if is_inner {
+                        inner.clone()
+                    } else {
+                        beside(here)
+                    })
                 }));
             }
         }
@@ -611,30 +633,41 @@ mod tests {
     /// SOURCE: `spec/10-kernel/11-syntax.md`, which terms bind a variable, as the kernel's
     /// `shift` has it. MEASURED: the variables that `free_variables` finds are those by
     /// which `shift` from there and from the next one differ, for a variable in each place
-    /// of each form, alone and in each place of each form again. CLAIMED: it goes under the
-    /// binders that the kernel has, and under no other. THE GAP: three forms in one
-    /// another. Promise class: durable invariant.
+    /// of each form, alone and in each place of each form again, once with closed terms in
+    /// the other places and once with another variable in each. CLAIMED: it goes under the
+    /// binders that the kernel has and under no other, and keeps all that it found. THE
+    /// GAP: three forms in one another. Promise class: durable invariant.
     #[test]
     fn the_variables_that_a_function_reads_are_those_that_the_kernel_shifts() {
-        let forms = around(&Term::var(0)).into_iter();
-        let with_parts = forms.map(|term| std::mem::discriminant(&term));
-        let with_parts = with_parts.collect::<std::collections::HashSet<_>>();
-        assert_eq!(with_parts.len(), FORMS.len());
-        assert!(around(&Term::var(0)).iter().all(has_parts));
+        let forms = around(&closed(0), closed);
+        assert!(forms.iter().all(has_parts));
+        let forms = forms.iter().map(std::mem::discriminant);
+        let forms = forms.collect::<std::collections::HashSet<_>>();
+        assert_eq!(forms.len(), FORMS.len());
 
-        let mut compared = 0;
-        for variable in 0..4 {
-            let once = around(&Term::var(variable));
-            let twice = once.iter().flat_map(around);
-            for term in once.iter().cloned().chain(twice) {
-                let mut found = BTreeSet::new();
-                free_variables(&term, 0, &mut found);
-                let moves = |i: &usize| shift(&term, 1, *i) != shift(&term, 1, *i + 1);
-                let by_shift = (0..6).filter(moves).collect::<BTreeSet<_>>();
-                assert_eq!(found, by_shift, "{term:?}");
-                compared += usize::from(!found.is_empty());
+        let most = FORMS.iter().map(|(parts, _)| parts).max().unwrap();
+        for beside in [closed, variable_of] {
+            let (mut largest, mut repeats) = (0, false);
+            for variable in 0..VARIABLES {
+                let once = around(&Term::var(variable), beside);
+                let twice = once.iter().flat_map(|term| around(term, beside));
+                for term in once.iter().cloned().chain(twice) {
+                    let mut found = BTreeSet::new();
+                    free_variables(&term, 0, &mut found);
+                    let moves = |i: &usize| shift(&term, 1, *i) != shift(&term, 1, *i + 1);
+                    let by_shift = (0..VARIABLES + most + 1).filter(moves);
+                    assert_eq!(found, by_shift.collect::<BTreeSet<_>>(), "{term:?}");
+                    largest = largest.max(found.len());
+                    // Two forms have at most two binders, so from 2 on none is bound.
+                    repeats |= variable > 1 && found.len() < occurrences(&term);
+                }
             }
+            // An eliminator reads a variable in each place, and one form in another
+            // repeats some.
+            let several = beside(0) != closed(0);
+            let expected = if several { *most } else { 1 };
+            assert!(largest >= expected, "{largest} variables in one term");
+            assert_eq!(repeats, several);
         }
-        assert!(compared > 0, "a variable is free somewhere");
     }
 }
