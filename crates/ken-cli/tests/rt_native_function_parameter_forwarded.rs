@@ -263,6 +263,102 @@ fn answer (n : Int) : Int = top (Suc Zero) n (λm. add_int (mul_int m (0 : Int))
     }
 }
 
+/// Calls its last parameter once, after `fuel` lines and with 10 more for each.
+const INNER: &str = r#"
+fn code (n : Int) : ExitCode = ExitCode.Failure (int_to_uint8_raw n)
+proc inner (fuel : Nat) (n : Int) (k : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ k n; Suc s ↦ say "inner" (inner s (add_int n (10 : Int)) k) }
+"#;
+
+/// Promise class: durable invariant. MEASURED: each program passes a parameter
+/// that performs effects on by its name, and the artifact prints and exits as
+/// the interpreter does. CLAIMED: `inner fuel n next` builds wherever
+/// `inner fuel n (λm. next m)` does. The statuses differ when two parameters
+/// are exchanged or a call is left out. THE GAP: one effect, and callees that
+/// recur; a callee that does not is unfolded before native lowering.
+#[test]
+fn a_parameter_that_performs_is_passed_on_by_its_name() {
+    for (name, expected, declarations) in [
+        (
+            "after an effect",
+            (15, "outer\nzero\ninner\nlast\n"),
+            r#"proc outer (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ say "zero" (inner (Suc Zero) n next); Suc s ↦ say "outer" (outer s (add_int n (1 : Int)) next) }
+proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+        ),
+        (
+            "called in one arm and passed on in another",
+            (15, "outer\nouter\ninner\nlast\n"),
+            r#"proc outer (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ next n; Suc s ↦ say "outer" (match eq_int n (2 : Int) { True ↦ inner (Suc Zero) n next; False ↦ outer s (add_int n (1 : Int)) next }) }
+proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  outer (Suc (Suc Zero)) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+        ),
+        (
+            "through a function that only passes it on",
+            (15, "mid\ninner\nlast\n"),
+            r#"proc mid (fuel : Nat) (n : Int) (g : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ inner (Suc Zero) n g; Suc s ↦ say "mid" (mid s (add_int n (1 : Int)) g) }
+proc outer (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ mid (Suc Zero) n next; Suc s ↦ outer s n next }
+proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+        ),
+        (
+            "between two functions that call each other",
+            (17, "ping\npong\ninner\nlast\n"),
+            r#"proc ping (fuel : Nat) (n : Int) (f : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ inner (Suc Zero) n f; Suc s ↦ say "ping" (pong s (add_int n (1 : Int)) f) }
+proc pong (fuel : Nat) (n : Int) (g : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ g n; Suc s ↦ say "pong" (ping s (add_int n (2 : Int)) g) }
+proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  ping (Suc (Suc Zero)) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+        ),
+        (
+            "two parameters, exchanged",
+            (52, "one\ntwo\n"),
+            r#"proc both (fuel : Nat) (n : Int) (k : Int → HostIO AFull ExitCode) (l : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ host_bind AFull ExitCode ExitCode (k n) (λ_. l (add_int n (1 : Int))); Suc s ↦ both s n k l }
+proc outer (fuel : Nat) (n : Int) (a : Int → HostIO AFull ExitCode) (b : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ both (Suc Zero) n b a; Suc s ↦ outer s n a b }
+proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "two" (host_pure AFull ExitCode (code (add_int m (50 : Int))))) (λm. say "one" (host_pure AFull ExitCode (code (add_int m (90 : Int)))))"#,
+        ),
+        (
+            "one of one argument, then one of two",
+            (32, "outer\none\ntwo\n"),
+            r#"proc pair (fuel : Nat) (n : Int) (k : Int → Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ k n (2 : Int); Suc s ↦ pair s (add_int n (1 : Int)) k }
+proc outer (fuel : Nat) (n : Int) (a : Int → HostIO AFull ExitCode) (b : Int → Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ host_bind AFull ExitCode ExitCode (inner Zero n a) (λ_. pair (Suc Zero) n b); Suc s ↦ say "outer" (outer s (add_int n (1 : Int)) a b) }
+proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "one" (host_pure AFull ExitCode (code m))) (λx. λy. say "two" (host_pure AFull ExitCode (code (add_int (mul_int x (10 : Int)) y))))"#,
+        ),
+        (
+            "in an argument that is lifted into a function",
+            (14, "line\ninner\nlast\n"),
+            r#"proc outer (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ line (Suc Zero) "line" (inner (Suc Zero) n next); Suc s ↦ outer s n next }
+proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+        ),
+        (
+            "in a closure that is passed on itself",
+            (16, "handle\ninner\nlast\n"),
+            r#"proc handle (fuel : Nat) (go : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ say "handle" (go (2 : Int)); Suc s ↦ handle s go }
+proc outer (fuel : Nat) (n : Int) (next : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel { Zero ↦ handle (Suc Zero) (λd. inner (Suc Zero) (add_int n d) next); Suc s ↦ outer s n next }
+proc start (n : Int) (_second : Int) : HostIO AFull ExitCode visits [FS, Console] =
+  outer (Suc Zero) n (λm. say "last" (host_pure AFull ExitCode (code (add_int m (3 : Int)))))"#,
+        ),
+    ] {
+        let source = effect_program(&format!("{INNER}{declarations}"));
+        assert_native_matches(name, &source, expected);
+    }
+}
+
 /// Promise class: durable invariant. MEASURED: `walk` recurses inside the last
 /// argument of `line`, on one branch only, and prints and exits as the
 /// interpreter does. CLAIMED: a function lifted by native lowering, which
