@@ -473,7 +473,7 @@ pub(in crate::cranelift_backend) use core::SplicedCaptureWord;
 pub(in crate::cranelift_backend) use super::planning::{
     StaticContinuationFusionDescriptor, StaticContinuationFusionKey, StaticContinuationFusionPlan,
 };
-use super::planning::{DefiningUnit, EffectiveInstance, PhysicalOwner, SourceBodyOwner};
+use super::planning::{direct_children, DefiningUnit, EffectiveInstance, PhysicalOwner, SourceBodyOwner};
 
 /// CAPACITY step 7b follow-up: the source-body arrival census (px8 test
 /// support only).
@@ -13987,6 +13987,36 @@ fn produces_deforestable_aggregate_with_ih(
         _ => false,
     }
 }
+/// The constructors that the arms of `expr` build. It reads the forms that
+/// [`produces_deforestable_aggregate_with_ih`] accepts.
+fn constructors_of_arms<'e>(expr: &'e RuntimeExpr, built: &mut BTreeSet<&'e str>) {
+    match expr {
+        RuntimeExpr::Construct { constructor, .. } => {
+            built.insert(constructor);
+        }
+        RuntimeExpr::CheckedJoinSite { body, .. } | RuntimeExpr::Let { body, .. } => {
+            constructors_of_arms(body, built);
+        }
+        RuntimeExpr::Match { cases, .. } => {
+            cases.iter().for_each(|case| constructors_of_arms(&case.body, built));
+        }
+        RuntimeExpr::ComputationalMatch { cases, .. } => {
+            cases.iter().for_each(|case| constructors_of_arms(&case.body, built));
+        }
+        RuntimeExpr::If { then_expr, else_expr, .. } => {
+            constructors_of_arms(then_expr, built);
+            constructors_of_arms(else_expr, built);
+        }
+        RuntimeExpr::Call { callee, .. } => match callee.as_ref() {
+            RuntimeExpr::Closure { body, .. } | RuntimeExpr::LexicalClosure { body, .. } => {
+                constructors_of_arms(body, built);
+            }
+            // A result of the match around: its arms are read already.
+            _ => {}
+        },
+        _ => {}
+    }
+}
 fn produces_recursive_deforestable_aggregate(expr: &RuntimeExpr, symbol: &str) -> bool {
     match expr {
         RuntimeExpr::Construct { .. } => true,
@@ -15135,6 +15165,62 @@ impl<'a> Lowering<'a> {
             .map(|scope| Some(scope.clone()))
             .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
                 "LiftedHostReentry", "a lifted slot stands outside the selected case of its host"))
+    }
+
+    /// Whether an arm of `field` builds a constructor whose case in `consumer` holds,
+    /// at any depth, a result that returns to the match `host`. A bridge from `field`
+    /// into `consumer` enters no case of `host`, so [`Self::lifted_host_of`] would not
+    /// find it there. Such a field is computed first instead, as one value.
+    ///
+    /// `field` satisfies [`requires_heterogeneous_deforestation`].
+    fn an_arm_returns_to(
+        &self,
+        field: &RuntimeExpr,
+        consumer: ImmediateBinderEliminator<'_>,
+        host: Option<u64>,
+    ) -> bool {
+        let Some(host) = host.filter(|id| self.is_lifted_host_target(Some(*id))) else {
+            return false;
+        };
+        let mut built = BTreeSet::new();
+        constructors_of_arms(field, &mut built);
+        match consumer {
+            ImmediateBinderEliminator::Computational { cases, .. }
+            | ImmediateBinderEliminator::CheckedComputational { cases, .. } => {
+                cases.iter().any(|case| {
+                    built.contains(case.constructor.as_str()) && self.holds_a_slot_of(&case.body, host)
+                })
+            }
+            ImmediateBinderEliminator::Ordinary { cases, .. } => cases.iter().any(|case| {
+                built.contains(case.constructor.as_str()) && self.holds_a_slot_of(&case.body, host)
+            }),
+        }
+    }
+
+    /// Whether a result slot in `body` returns to the match `host` from a match inside it.
+    fn holds_a_slot_of(&self, body: &RuntimeExpr, host: u64) -> bool {
+        let Some(plan) = self.oriented_subcontinuation_plan.as_ref() else {
+            return false;
+        };
+        let mut pending = vec![body];
+        while let Some(expr) = pending.pop() {
+            if let RuntimeExpr::CheckedComputationalIHSlots { slot_template_ids, .. } = expr {
+                let returns = slot_template_ids
+                    .iter()
+                    .filter_map(|id| plan.computational_ih_slot(*id))
+                    .any(|slot| match &slot.target {
+                        crate::CheckedComputationalIHSlotTarget::SameFrame => false,
+                        crate::CheckedComputationalIHSlotTarget::LiftedHost { .. } => {
+                            slot.frame_templates == [host]
+                        }
+                    });
+                if returns {
+                    return true;
+                }
+            }
+            pending.extend(direct_children(expr));
+        }
+        false
     }
 
     fn enter_lifted_host(&mut self, scope: &OwnedSelectedScope) {

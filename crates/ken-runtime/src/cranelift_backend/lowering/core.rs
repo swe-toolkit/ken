@@ -8444,8 +8444,15 @@ impl<'a> Lowering<'a> {
         // IS a match), so that body's origin is their parent.
         let bridge =
             immediate_binder_eliminator(case_body.expr, argument_binder_offset, args.len());
-        let bridge =
-            bridge.filter(|(field, _)| requires_heterogeneous_deforestation(&args[*field]));
+        // The match whose case a bridge passes by.
+        let host = match eliminator {
+            EliminatorFrame::Computational(frame) => frame.checked_frame_id,
+            _ => None,
+        };
+        let bridge = bridge.filter(|(field, consumer)| {
+            requires_heterogeneous_deforestation(&args[*field])
+                && !self.an_arm_returns_to(&args[*field], *consumer, host)
+        });
 
         if let Some((field, consumer)) = bridge {
             if before_join {

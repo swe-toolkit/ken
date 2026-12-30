@@ -1538,3 +1538,215 @@ proc outer (n : Nat) : HostIO AFull Closed visits [FS, Console] =
         says(definitions, main, [("", 3), ("", 4), ("", 5), ("", 6)]);
     }
 }
+
+/// The children of a node are chosen where the node is written, by a `match` or an `if`.
+mod children_chosen_at_run_time {
+    use super::*;
+
+    const TREE: &str = "data T = Leaf Int | Node (List T)\n";
+
+    /// Reads the result of each child, and of the rest.
+    const SUM: &str = r#"fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ 0;
+  Cons p more ↦ add_int (recursive result for p) (mul_int 2 (recursive result for more)) } }
+"#;
+
+    /// Reads the result of the first child.
+    const FIRST: &str = r#"fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ 0;
+  Cons p _ ↦ recursive result for p } }
+"#;
+
+    /// Reads the result of the first child, and looks whether there is another.
+    const LOOK: &str = r#"fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ 0;
+  Cons p more ↦ match more { Nil ↦ recursive result for p; Cons _ _ ↦ add_int (mul_int 10 (recursive result for p)) 4 } } }
+"#;
+
+    /// One child or two, for a number `k`.
+    const LISTS: &str =
+        "match k { Zero ↦ Cons T (Leaf 3) (Nil T); Suc j ↦ Cons T (Leaf 7) (Cons T (Leaf 5) (Nil T)) }";
+
+    /// As [`LISTS`], and the rest of the second list is chosen again: it is empty for two
+    /// arguments, and one child more for three.
+    const RESTS: &str = "match k { Zero ↦ Cons T (Leaf 3) (Nil T); Suc j ↦ Cons T (Leaf 7) \
+        (match j { Zero ↦ Nil T; Suc _ ↦ Cons T (Leaf 5) (Nil T) }) }";
+
+    /// A leaf without an argument, and otherwise `node`, where `k` is one less.
+    fn deep(node: &str) -> String {
+        format!("fn deep (n : Nat) : T = match n {{ Zero ↦ Leaf 1; Suc k ↦ {node} }}\n")
+    }
+
+    #[track_caller]
+    fn ends(definitions: [&str; 3], exits: &[i32]) {
+        assert_exits(&definitions.concat(), "sum (deep n)", exits);
+    }
+
+    #[test]
+    fn every_result_is_read() {
+        ends([TREE, SUM, &deep(&format!("Node ({LISTS})"))], &[1, 3, 17]);
+    }
+
+    #[test]
+    fn one_result_is_read() {
+        ends([TREE, FIRST, &deep(&format!("Node ({LISTS})"))], &[1, 3, 7]);
+    }
+
+    #[test]
+    fn the_rest_is_looked_at() {
+        ends([TREE, LOOK, &deep(&format!("Node ({LISTS})"))], &[1, 3, 74]);
+    }
+
+    #[test]
+    fn the_rest_is_chosen_too_and_every_result_is_read() {
+        ends([TREE, SUM, &deep(&format!("Node ({RESTS})"))], &[1, 3, 7, 17]);
+    }
+
+    #[test]
+    fn the_rest_is_chosen_too_and_one_result_is_read() {
+        ends([TREE, FIRST, &deep(&format!("Node ({RESTS})"))], &[1, 3, 7, 7]);
+    }
+
+    #[test]
+    fn the_rest_is_chosen_too_and_looked_at() {
+        ends([TREE, LOOK, &deep(&format!("Node ({RESTS})"))], &[1, 3, 7, 74]);
+    }
+
+    #[test]
+    fn the_list_has_a_name() {
+        let node = deep(&format!("let c : List T = {RESTS} in Node c"));
+        ends([TREE, LOOK, &node], &[1, 3, 7, 74]);
+    }
+
+    #[test]
+    fn a_function_gives_the_list() {
+        let kids = format!("fn kids (k : Nat) : List T = {RESTS}\n{}", deep("Node (kids k)"));
+        ends([TREE, LOOK, &kids], &[1, 3, 7, 74]);
+    }
+
+    #[test]
+    fn a_function_makes_the_node() {
+        let wrap = format!("fn wrap (c : List T) : T = Node c\n{}", deep(&format!("wrap ({LISTS})")));
+        ends([TREE, SUM, &wrap], &[1, 3, 17]);
+    }
+
+    #[test]
+    fn an_option_of_a_child() {
+        let fold = r#"data T = Leaf Int | Node (Option T)
+fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { None ↦ 4; Some p ↦ add_int 1 (recursive result for p) } }
+"#;
+        ends([fold, "", &deep("Node (match k { Zero ↦ None T; Suc _ ↦ Some T (Leaf 5) })")], &[1, 4, 6]);
+    }
+
+    #[test]
+    fn an_if_chooses() {
+        let fold = format!("{SUM}fn first (n : Nat) : Bool = match n {{ Zero ↦ True; Suc _ ↦ False }}\n");
+        let node = "Node (if first k then Cons T (Leaf 3) (Nil T) else Cons T (Leaf 7) (Cons T (Leaf 5) (Nil T)))";
+        ends([TREE, &fold, &deep(node)], &[1, 3, 17]);
+    }
+
+    #[test]
+    fn another_match_makes_the_choice() {
+        let node = "Node (match (match k { Zero ↦ True; Suc _ ↦ False }) { True ↦ Cons T (Leaf 4) (Nil T); False ↦ Cons T (Leaf 3) (Nil T) })";
+        ends([TREE, SUM, &deep(node)], &[1, 4, 3]);
+    }
+
+    /// The arms hold nodes whose children are chosen in their turn.
+    #[test]
+    fn a_choice_inside_a_chosen_list() {
+        let node = r#"Node (match k {
+  Zero ↦ Cons T (Node (match k { Zero ↦ Cons T (Leaf 4) (Nil T); Suc _ ↦ Nil T })) (Nil T);
+  Suc j ↦ Cons T (Leaf 7) (Cons T (Node (match j { Zero ↦ Cons T (Leaf 5) (Nil T); Suc _ ↦ Nil T })) (Nil T)) })"#;
+        ends([TREE, SUM, &deep(node)], &[1, 4, 17, 7]);
+    }
+
+    /// A container of the program, whose fold branches on a field beside the child.
+    #[test]
+    fn a_container_of_the_program() {
+        let fold = r#"data Bag a = Empty | Hold Bool a (Bag a)
+data T = Leaf Int | Node (Bag T)
+fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Empty ↦ 0;
+  Hold b p more ↦ match b { True ↦ add_int (recursive result for p) (mul_int 2 (recursive result for more)); False ↦ recursive result for more } } }
+"#;
+        let node = r#"Node (match k { Zero ↦ Hold T True (Leaf 3) (Empty T);
+  Suc j ↦ Hold T True (Leaf 7) (Hold T False (Leaf 9) (Hold T True (Leaf 5) (Empty T))) })"#;
+        ends([fold, "", &deep(node)], &[1, 3, 17]);
+    }
+
+    /// The child stands one container deeper than the choice.
+    #[test]
+    fn a_list_inside_a_chosen_option() {
+        let fold = r#"data T = Leaf Int | Node (Option (List T))
+fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { None ↦ 50;
+  Some xs ↦ match xs { Nil ↦ 0; Cons p more ↦ add_int (recursive result for p) (mul_int 2 (recursive result for more)) } } }
+"#;
+        let node = "Node (match k { Zero ↦ None (List T); Suc _ ↦ Some (List T) (Cons T (Leaf 7) (Cons T (Leaf 5) (Nil T))) })";
+        ends([fold, "", &deep(node)], &[1, 50, 17]);
+    }
+
+    #[test]
+    fn an_option_inside_a_chosen_list() {
+        let fold = r#"data T = Leaf Int | Node (List (Option T))
+fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Nil ↦ 50;
+  Cons o _ ↦ match o { None ↦ 3; Some p ↦ add_int 1 (recursive result for p) } } }
+"#;
+        let node = "Node (match k { Zero ↦ Nil (Option T); Suc _ ↦ Cons (Option T) (Some T (Leaf 5)) (Nil (Option T)) })";
+        ends([fold, "", &deep(node)], &[1, 50, 6]);
+    }
+
+    /// No arm holds a child, and each holds a function: the choice goes straight into the
+    /// fold, since a function cannot stand in a value that is computed first.
+    #[test]
+    fn arms_that_hold_a_function_and_no_child() {
+        let fold = r#"data Bag a = Empty (Int → Int) | Hold a (Bag a)
+data T = Leaf Int | Node (Bag T)
+fn sum (t : T) : Int = match t { Leaf k ↦ k; Node c ↦ match c { Empty f ↦ f 4;
+  Hold p more ↦ add_int (recursive result for p) (mul_int 2 (recursive result for more)) } }
+"#;
+        let node = "Node (match k { Zero ↦ Empty T (λx. add_int x 1); Suc _ ↦ Empty T (λx. mul_int x 5) })";
+        ends([fold, "", &deep(node)], &[1, 5, 20]);
+    }
+
+    /// Every case of the fold reads a value that stands outside the tree.
+    #[test]
+    fn the_fold_reads_a_value_from_outside() {
+        let fold = r#"fn sum (w : Int) (t : T) : Int = match t { Leaf k ↦ add_int k w; Node c ↦ match c { Nil ↦ w;
+  Cons p more ↦ add_int (recursive result for p) (mul_int 2 (recursive result for more)) } }
+"#;
+        let definitions = [TREE, fold, &deep(&format!("Node ({LISTS})"))].concat();
+        assert_exits(&definitions, "sum (int_of n) (deep n)", &[1, 6, 31]);
+    }
+
+    #[test]
+    fn ten_arms() {
+        let mut arms = "Cons T (Leaf 20) (Nil T)".to_string();
+        for (depth, value) in (0..9).rev().zip((11..20).rev()) {
+            let (number, less) = ("k".to_string() + &"j".repeat(depth), "k".to_string() + &"j".repeat(depth + 1));
+            arms = format!("match {number} {{ Zero ↦ Cons T (Leaf {value}) (Nil T); Suc {less} ↦ {arms} }}");
+        }
+        let exits = [1, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 20];
+        ends([TREE, SUM, &deep(&format!("Node ({arms})"))], &exits);
+    }
+
+    /// The division stands in one arm, and is by zero for two arguments, where that arm is
+    /// taken, and for no other number.
+    #[test]
+    fn a_division_stops_only_in_the_arm_that_is_taken() {
+        let fold = r#"fn deep (n : Nat) (by : Int) : T = match n { Zero ↦ Leaf 1; Suc k ↦ Node (match k {
+  Zero ↦ Cons T (Leaf 3) (Nil T); Suc _ ↦ Cons T (Leaf (div_int 8 by)) (Nil T) }) }"#;
+        let directory = program(
+            &[TREE, SUM, fold].concat(),
+            "sum (deep n (sub_int (mul_int 2 (int_of n)) (match n { Zero ↦ 0; Suc k ↦ match k { Zero ↦ 2; Suc j ↦ match j { Zero ↦ 4; Suc _ ↦ 2 } } })))",
+        );
+        let built = native_build(directory.path());
+        assert!(built.status.success(), "{built:?}");
+        let native = || Command::new(directory.path().join("native/ken-starter"));
+        for (count, exit) in [(0, 1), (1, 3), (3, 2)] {
+            for mut lane in [interpreter(directory.path()), native()] {
+                let ended = lane.args(vec!["x"; count]).output().unwrap();
+                assert_eq!(ended.status.code(), Some(exit), "{count} arguments: {ended:?}");
+                assert!(ended.stderr.is_empty(), "{count} arguments: {ended:?}");
+            }
+        }
+        let stopped = native().args(["x"; 2]).output().unwrap();
+        assert!(String::from_utf8_lossy(&stopped.stderr).contains("ken native trap"), "{stopped:?}");
+        assert!(!interpreter(directory.path()).args(["x"; 2]).output().unwrap().status.success());
+    }
+}

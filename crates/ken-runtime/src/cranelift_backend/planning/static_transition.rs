@@ -18,7 +18,7 @@ pub use alternatives::{
 };
 mod brackets;
 pub(in crate::cranelift_backend) use brackets::{
-    BracketSettlement, BracketSettlementControlView, BracketSettlementId,
+    direct_children, BracketSettlement, BracketSettlementControlView, BracketSettlementId,
     BracketSettlementMode,
 };
 mod carried_recursor;

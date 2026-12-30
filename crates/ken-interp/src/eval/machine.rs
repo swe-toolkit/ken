@@ -1074,7 +1074,9 @@ fn reduce_primitive(
 /// How `fam` recurs in the fields of `ctor`, a constructor of `family`, as the values of
 /// these fields are stored. The kernel's shape has a pair for each pair type; a pair
 /// whose second part is a proof is stored as its first part, and only the type tells
-/// the two apart. The count of the shapes is the kernel's: no proof holds a family.
+/// the two apart. The count of the shapes is the kernel's: a proof's type may name the
+/// family, but the kernel finds no shape in it, and refuses a pair that has none in its
+/// other part either.
 fn stored_shapes(
     family: &ken_kernel::env::InductiveDecl,
     ctor: &ken_kernel::ConstructorDecl,
