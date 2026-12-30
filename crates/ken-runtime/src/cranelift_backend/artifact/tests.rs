@@ -118,9 +118,9 @@ mod define_size_capacity {
 fn scalar_join_feedback_does_not_retry_unmarked_recursive_backedge() {
     let mut entered = 0;
     let (result, observed) = with_scalar_join_feedback_attempts(|| {
-        compile_with_scalar_join_feedback(|forced, refused| {
+        compile_with_scalar_join_feedback(|words, refused| {
             entered += 1;
-            assert!(forced.is_empty());
+            assert!(words.refused.is_empty());
             assert!(refused.borrow().origins().is_empty());
             Err::<(), _>(crate::cranelift_backend::surface::unsupported(LoweringCause::PlannerInvariant,
                 "RecursiveBackedge",
@@ -137,6 +137,46 @@ fn scalar_join_feedback_does_not_retry_unmarked_recursive_backedge() {
     assert_eq!(observed[0].attempts, 1);
     assert!(observed[0].forced_origins.is_empty());
     assert!(observed[0].refused_origins.is_empty());
+}
+
+/// Promise: durable invariant. SOURCE: the driver's own contract. MEASURED: the attempts
+/// that the driver makes, and its answer, when the planner chose a word for a host's
+/// answer and the attempt then ends in an error without a refused join. CLAIMED: the
+/// choice cannot cost a program its build or change the text of its refusal. GAP: the
+/// attempts are stand-ins; no Ken program is known that needs the second one.
+#[test]
+fn a_word_chosen_for_a_hosts_answer_is_given_up_when_the_build_ends_in_an_error() {
+    let refusal = |reason: &'static str| {
+        crate::cranelift_backend::surface::unsupported(
+            LoweringCause::PlannerInvariant,
+            "Join",
+            reason,
+        )
+    };
+    for builds_without in [true, false] {
+        let mut told = Vec::new();
+        let result = compile_with_scalar_join_feedback(|words, _| {
+            told.push(words.host_answers);
+            assert!(words.refused.is_empty());
+            if words.host_answers {
+                words.host_answer_chosen.set(true);
+                return Err(refusal("with the choice"));
+            }
+            if builds_without {
+                Ok(())
+            } else {
+                Err(refusal("without it"))
+            }
+        });
+        assert_eq!(told, [true, false]);
+        match result {
+            Ok(()) => assert!(builds_without),
+            Err(error) => {
+                assert!(!builds_without);
+                assert!(error.to_string().contains("without it"), "{error}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -4440,6 +4440,15 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
     };
     SynthesizedHostResultTree { error, ok }
 }
+
+/// Whether the operation answers a truth value itself. Every other answer is a `Result`
+/// or a structure. A scalar answer that is missing here costs a word and is not wrong.
+pub(in crate::cranelift_backend::planning::static_transition) fn host_answers_a_scalar(
+    operation: ken_host::HostOpV1,
+) -> bool {
+    operation == ken_host::HostOpV1::ConsoleIsTerminal
+}
+
 /// Closed recipe for a synthesized result of a registry primitive.
 fn primitive_result_recipe(expr: &RuntimeExpr) -> Option<SynthesizedAggregateNode> {
     use SynthesizedAggregateNode as N;

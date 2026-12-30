@@ -2378,7 +2378,7 @@ pub(in crate::cranelift_backend) fn compile_expr_into_module<'a, M: Module>(
         &crate::CheckedBinderIhFields::default(),
         native_join_plan,
         oriented_subcontinuation_plan,
-        &BTreeSet::new(),
+        &WordJoins::only_refused(),
         &refused,
         &mut source_exprs,
     )
@@ -2423,7 +2423,7 @@ pub(in crate::cranelift_backend) fn compile_expr_into_object_module<'a, M: Modul
         &crate::CheckedBinderIhFields::default(),
         native_join_plan,
         oriented_subcontinuation_plan,
-        &BTreeSet::new(),
+        &WordJoins::only_refused(),
         &refused,
         &mut source_exprs,
     )
@@ -2482,7 +2482,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_module<'a, M: Modu
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
-    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    word_joins: &WordJoins,
     refused_scalar_join: &std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
@@ -2499,7 +2499,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_module<'a, M: Modu
         binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
-        forced_carrier_joins,
+        word_joins,
         refused_scalar_join,
         source_exprs,
     )
@@ -2520,7 +2520,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
-    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    word_joins: &WordJoins,
     refused_scalar_join: &std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
@@ -2537,7 +2537,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
         binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
-        forced_carrier_joins,
+        word_joins,
         refused_scalar_join,
         source_exprs,
     )
@@ -2557,7 +2557,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
-    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    word_joins: &WordJoins,
     refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
@@ -2574,7 +2574,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
-        forced_carrier_joins,
+        word_joins,
         refused_scalar_join,
         source_exprs,
     );
@@ -2597,7 +2597,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
     binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
-    forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    word_joins: &WordJoins,
     refused_scalar_join: &'a std::cell::RefCell<super::joins::ScalarJoinRefusals>,
     source_exprs: &mut BTreeMap<StaticOriginId, *const RuntimeExpr>,
 ) -> Result<CompiledModule<M>, CraneliftBackendError> {
@@ -2665,9 +2665,9 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
             },
         },
         true,
-        forced_carrier_joins,
+        word_joins,
     )?;
-    static_transition_plan.check_forced_source_expr_identity(forced_carrier_joins, source_exprs)?;
+    static_transition_plan.check_forced_source_expr_identity(&word_joins.refused, source_exprs)?;
     // No full compilation may execute Boxed R until a graph-authorized
     // consumer and a discriminating execution witness exist. The planner
     // still issues its complete slot schema; this boundary is before every
@@ -3401,7 +3401,7 @@ fn attempt_expr_into_module_with_root_projection<'a, M: Module>(
         constant_texts: Some(Default::default()),
         scalar_operand_refused: false,
         arms_with_suffix: Default::default(),
-        forced_carrier_joins: forced_carrier_joins.clone(),
+        forced_carrier_joins: word_joins.refused.clone(),
         refused_scalar_join: Some(refused_scalar_join),
         native_join_plan,
         consumed_join_sites: BTreeSet::new(),
