@@ -591,6 +591,7 @@ fn linux_raw_facts() -> Vec<(&'static str, u64)> {
         ("SYS_UTIMENSAT", general::__NR_utimensat.into()),
         ("SYS_FCHOWNAT", general::__NR_fchownat.into()),
         ("SYS_STATX", general::__NR_statx.into()),
+        ("SYS_FSTATFS", general::__NR_fstatfs.into()),
         ("SYS_GETDENTS64", general::__NR_getdents64.into()),
         ("SYS_MMAP", general::__NR_mmap.into()),
         ("SYS_MUNMAP", general::__NR_munmap.into()),
