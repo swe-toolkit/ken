@@ -7,7 +7,7 @@ size: S
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [RT-NATIVE-MOST-PROGRAMS-ARE-LOWERED-TWICE]
 github: null
 origin: "runtime-implementer 2026-12-29, evt_5a2958xjpttn2, beside RT-NATIVE-ANSWERS-KEPT-UNTIL-EXIT. Steward-framed 2026-12-29. L1."
 ---

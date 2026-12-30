@@ -47,19 +47,23 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Deliverable
 
-1. **AC-0, the Architect:** the content of the entry for premises and its check on
-   import; how a type that stands alone is listed. A type named with `--library`
-   puts it and its public constructors into the type table, with no code.
+1. **AC-0, the Architect, ruled** (`evt_4r94010yrm1gn`): the content of the entry for
+   premises and its check on import; how a type that stands alone is listed. A type
+   named with `--library` puts it and its public constructors into the type table,
+   with no code.
 2. The text of chapter 49 (Spec enclave), and the change.
 
 ## Acceptance
 
-- **AC-1.** A call of `small` with a proof builds; one without a proof is refused
-  with the same open obligation as from source.
+- **AC-1.** The build with the library gives the same open obligations as the build
+  from source: the same names and places, none more and none fewer. A build prints an
+  open obligation and goes on. A call with a proof in scope has no such line.
 - **AC-2.** A companion with wrong numbers is refused, or a call with it is never
   accepted without the proof. A row for each.
 - **AC-3.** A library that exports only types builds. A program makes a `Shape`,
-  matches on it and uses `Num`.
+  matches on it and uses `Num`. The example exports `Dot` and `Box`; a type without
+  exported constructors is a row of its own.
+- **The rows and mutations** of the ruling (`evt_4r94010yrm1gn`, section 6).
 - **Mutation:** drop the premise on the way into the program; AC-1 is red.
 
 ## Stop

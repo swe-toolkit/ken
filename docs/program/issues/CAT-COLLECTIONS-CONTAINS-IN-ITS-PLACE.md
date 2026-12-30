@@ -1,7 +1,7 @@
 ---
 id: CAT-COLLECTIONS-CONTAINS-IN-ITS-PLACE
 title: "The test whether a list holds an element, and two functions on numbers, stand where they belong"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T2

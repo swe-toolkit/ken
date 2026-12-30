@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-LIBRARY-EFFECTFUL-EXPORTS
 title: "A compiled library cannot export a function that does input or output"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1

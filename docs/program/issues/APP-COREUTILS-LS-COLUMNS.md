@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-LS-COLUMNS
 title: "ls prints columns and colours, and does what GNU does on a terminal"
-status: active
+status: merged
 owner: ergo
 size: M
 tier: T2
