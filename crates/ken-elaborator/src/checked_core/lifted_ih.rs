@@ -10,6 +10,15 @@ struct Evidence {
     host: Option<Host>,
 }
 
+// What a source binder holds for the fold around it.
+#[derive(Clone)]
+enum Binder {
+    Plain,
+    Evidence(Evidence),
+    /// The results for the children in one field: how each is read from the binder.
+    Results { constructor: StableSymbol, ways: Vec<Vec<PairPart>> },
+}
+
 // The match whose recursive results the evidence holds, and the type it folds.
 #[derive(Clone)]
 struct Host {
@@ -83,7 +92,7 @@ pub(crate) fn project_lifted_ih_uses(
 struct Projection<'a> {
     semantic: &'a CheckedCoreSemanticInputs,
     // Source binder levels: stable as a method or lambda adds binders.
-    scope: Vec<Option<Evidence>>,
+    scope: Vec<Binder>,
     next_match_ordinal: u64,
     requested_hosts: BTreeSet<u64>,
 }
@@ -91,8 +100,50 @@ struct Projection<'a> {
 type ResultA<T> = Result<T, CheckedComputationalIHClassificationError>;
 
 impl Projection<'_> {
+    fn binder(&self, index: usize) -> Option<&Binder> {
+        self.scope.get(self.scope.len().checked_sub(index + 1)?)
+    }
+
     fn evidence(&self, index: usize) -> Option<&Evidence> {
-        self.scope.get(self.scope.len().checked_sub(index + 1)?)?.as_ref()
+        match self.binder(index)? {
+            Binder::Evidence(evidence) => Some(evidence),
+            Binder::Plain | Binder::Results { .. } => None,
+        }
+    }
+
+    /// Put the result for one child in place of the projections that read it from the
+    /// evidence for its pair. Whether `term` was such a read.
+    fn visit_child_result(&self, term: &mut CheckedCoreBodyTerm) -> ResultA<bool> {
+        let mut path = Vec::new();
+        let mut base = &*term;
+        let (de_bruijn_index, checked_node_id) = loop {
+            let (pair, part) = match base {
+                CheckedCoreBodyTerm::StructuralFirstProjection(pair) => (pair, PairPart::First),
+                CheckedCoreBodyTerm::StructuralSecondProjection(pair) => (pair, PairPart::Second),
+                CheckedCoreBodyTerm::Variable { de_bruijn_index, checked_node_id } => {
+                    break (*de_bruijn_index, *checked_node_id);
+                }
+                _ => return Ok(false),
+            };
+            path.insert(0, part);
+            base = pair;
+        };
+        let Some(Binder::Results { constructor, ways }) = self.binder(de_bruijn_index) else {
+            return Ok(false);
+        };
+        // The binder is the result itself.
+        if matches!(ways.as_slice(), [way] if way.is_empty()) {
+            return Ok(false);
+        }
+        if let Some(child) = ways.iter().position(|way| *way == path) {
+            *term = CheckedCoreBodyTerm::ChildResult { de_bruijn_index, child, checked_node_id };
+            return Ok(true);
+        }
+        // The rest of the projections reads from the child's own result.
+        if ways.iter().any(|way| path.starts_with(way)) {
+            return Ok(false);
+        }
+        Err(refusal(constructor))
     }
 
     fn visit_match(&mut self, view: &mut CheckedCoreMatchView) -> ResultA<()> {
@@ -177,7 +228,7 @@ impl Projection<'_> {
                     let nested = support_index(parameter_type, self.semantic)
                         .filter(|(_, index)| ordinal.checked_sub(index + 1) == Some(entry.source_position));
                     if let (true, Some((family, _))) = (entry.direct_leaf, nested) {
-                        self.scope.push(Some(Evidence {
+                        self.scope.push(Binder::Evidence(Evidence {
                             constructor: anchor.clone(),
                             source: Some((family, start + entry.source_position)),
                             host: evidence.as_ref().and_then(|ev| ev.host.clone()),
@@ -192,26 +243,33 @@ impl Projection<'_> {
                         // Only a child has a result that the fold can compute, the
                         // field itself or one part of it. Other evidence may stand
                         // here as long as nothing uses it.
-                        let Ok(Some(child_path)) = path_to_only_child(
+                        let ways = ways_to_children(
                             self.semantic, &field_types[entry.source_position], &host.family,
-                        ) else {
+                        ).ok().flatten().unwrap_or_default();
+                        if ways.is_empty() {
                             missing_evidence.push(ordinal);
-                            self.scope.push(None);
+                            self.scope.push(Binder::Plain);
                             method = body;
                             continue;
-                        };
+                        }
                         if original.recursive_positions.contains(&ordinal)
                             || !view.computational_recursive_hypotheses
                         {
                             return Err(refusal(anchor));
                         }
-                        leaves.push(CheckedLiftedHostPosition {
+                        leaves.extend(ways.iter().enumerate().map(|(child, way)| CheckedLiftedHostPosition {
                             evidence_binder: ordinal,
+                            child,
                             source_position: entry.source_position,
-                            child_path,
+                            result_path: way.result.clone(),
+                            child_path: way.child.clone(),
                             host_match_ordinal: host.match_ordinal,
-                        });
-                        self.scope.push(None);
+                        }));
+                        let results = Binder::Results {
+                            constructor: anchor.clone(),
+                            ways: ways.into_iter().map(|way| way.result).collect(),
+                        };
+                        self.scope.push(results);
                         method = body;
                         continue;
                     }
@@ -233,7 +291,7 @@ impl Projection<'_> {
                             rec.push(*position);
                         }
                     }
-                    Some(Evidence {
+                    Binder::Evidence(Evidence {
                         constructor: anchor.clone(),
                         source: source.map(|(family, position)| (family, start + position)),
                         host: if lifted_field.is_some() {
@@ -243,7 +301,7 @@ impl Projection<'_> {
                         },
                     })
                 } else {
-                    None
+                    Binder::Plain
                 };
                 self.scope.push(binding);
                 method = body;
@@ -264,10 +322,10 @@ impl Projection<'_> {
                     return Err(refusal(anchor));
                 }
                 ctor.recursive_positions = rec;
-                let mut positions = BTreeSet::new();
+                let mut binders = BTreeMap::new();
                 for leaf in &leaves {
                     if ctor.recursive_positions.contains(&leaf.source_position)
-                        || !positions.insert(leaf.source_position)
+                        || *binders.entry(leaf.source_position).or_insert(leaf.evidence_binder) != leaf.evidence_binder
                     {
                         return Err(refusal(anchor));
                     }
@@ -294,12 +352,16 @@ impl Projection<'_> {
     }
 
     fn visit(&mut self, term: &mut CheckedCoreBodyTerm) -> ResultA<()> {
+        if self.visit_child_result(term)? {
+            return Ok(());
+        }
         match term {
             CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => {
                 if let Some(evidence) = self.evidence(*de_bruijn_index) {
                     return Err(evidence.refusal());
                 }
             }
+            CheckedCoreBodyTerm::ChildResult { .. } => {}
             CheckedCoreBodyTerm::IntegerLiteral { .. }
             | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
             | CheckedCoreBodyTerm::RecursiveDeclarationCall(_)
@@ -319,12 +381,12 @@ impl Projection<'_> {
             }
             CheckedCoreBodyTerm::Let { value, body, .. } => {
                 self.visit(value)?;
-                self.scope.push(None);
+                self.scope.push(Binder::Plain);
                 self.visit(body)?;
                 self.scope.pop();
             }
             CheckedCoreBodyTerm::Lambda { body, .. } => {
-                self.scope.push(None);
+                self.scope.push(Binder::Plain);
                 self.visit(body)?;
                 self.scope.pop();
             }

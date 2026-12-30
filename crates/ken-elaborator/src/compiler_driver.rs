@@ -2044,6 +2044,7 @@ fn audit_checked_template_seeds<S>(
 
 #[derive(Clone, Copy)]
 struct ComputationalIHBinding {
+    /// The slot of the first child. Those of the other children follow it.
     slot_template_id: u64,
 }
 
@@ -2114,6 +2115,29 @@ fn raw_projection_base(term: &Term, skipped_fields: usize) -> Option<&Term> {
         cursor = value.as_ref();
     }
     Some(cursor)
+}
+
+/// The type of the part that `path` reads from a pair of results of the normal type `ty`.
+/// The kernel builds that type so that no part depends on the value of another one.
+fn pair_part_type(ty: &Term, path: &[crate::checked_core::PairPart]) -> Option<Term> {
+    let mut part = ty.clone();
+    for step in path {
+        let Term::Sigma(first, second) = part else { return None };
+        part = match step {
+            crate::checked_core::PairPart::First => *first,
+            crate::checked_core::PairPart::Second => {
+                ken_kernel::subst::subst0(&second, &Term::proj1(Term::var(0)))
+            }
+        };
+    }
+    Some(part)
+}
+
+fn projected_base(mut term: &Term) -> &Term {
+    while let Term::Proj1(base) | Term::Proj2(base) = term {
+        term = base;
+    }
+    term
 }
 
 impl ComputationalIHTemplateCollector<'_> {
@@ -2262,9 +2286,16 @@ impl ComputationalIHTemplateCollector<'_> {
                     symbol: owner.clone(),
                 });
             };
-            let binding = if let Some((method_binder_ordinal, recursive_position, target)) =
-                slots.iter().find(|(ordinal, ..)| suffix_start + ordinal == binder_ordinal)
+            let mut binding = None;
+            for (method_binder_ordinal, child, recursive_position, target) in
+                slots.iter().filter(|(ordinal, ..)| suffix_start + ordinal == binder_ordinal)
             {
+                let result_path = view.lifted_host_positions(branch_ordinal).iter()
+                    .find(|leaf| (leaf.evidence_binder, leaf.child) == (binder_ordinal, *child))
+                    .map_or(&[][..], |leaf| leaf.result_path.as_slice());
+                let result_type = pair_part_type(&expected_domain, result_path).ok_or_else(|| {
+                    Self::runtime_shape_mismatch(owner, "checked computational IH result part")
+                })?;
                 let slot_template_id = self.next_slot_template_id;
                 self.next_slot_template_id = self
                     .next_slot_template_id
@@ -2280,19 +2311,18 @@ impl ComputationalIHTemplateCollector<'_> {
                         constructor: runtime_constructor.symbol.clone(),
                         recursive_position: *recursive_position,
                         method_binder_ordinal: *method_binder_ordinal,
+                        child: *child,
                         target: target.clone(),
                         local_telescope: self
                             .checked_telescope(&context, b"computational-ih-local-telescope")?,
                         ih_interface: checked_answer_interface_from_term(
                             b"computational-ih-type",
-                            &expected_domain,
+                            &result_type,
                             self.symbol_table,
                         )?,
                     });
-                Some(ComputationalIHBinding { slot_template_id })
-            } else {
-                None
-            };
+                binding.get_or_insert(ComputationalIHBinding { slot_template_id });
+            }
             context.push((*expected_domain).clone());
             bindings.push(binding);
             method = body;
@@ -2322,9 +2352,17 @@ impl ComputationalIHTemplateCollector<'_> {
         if !is_application_function
             && matches!(
                 runtime_term,
-                CheckedCoreBodyTerm::Variable { .. } | CheckedCoreBodyTerm::Application { .. }
+                CheckedCoreBodyTerm::Variable { .. }
+                    | CheckedCoreBodyTerm::ChildResult { .. }
+                    | CheckedCoreBodyTerm::Application { .. }
             )
         {
+            // The decoded application spine's head carries this
+            // variable's checked preorder id; erasure binds by it.
+            let mut runtime_head = runtime_term;
+            while let CheckedCoreBodyTerm::Application { function, .. } = runtime_head {
+                runtime_head = function;
+            }
             let (head, arguments) = term_application_spine_exact(term);
             let (peeled_head, head_crossed_collapse) =
                 self.peel_decoder_transparent(owner, head)?;
@@ -2347,7 +2385,20 @@ impl ComputationalIHTemplateCollector<'_> {
                     ));
                 }
             }
-            if let Term::Var(index) = head {
+            let (result, child) = match runtime_head {
+                CheckedCoreBodyTerm::ChildResult { child, .. } => {
+                    let evidence = projected_base(head);
+                    if !matches!(evidence, Term::Var(_)) {
+                        return Err(Self::runtime_shape_mismatch(
+                            owner,
+                            "checked computational IH child of a pair of results",
+                        ));
+                    }
+                    (evidence, *child)
+                }
+                _ => (head, 0),
+            };
+            if let Term::Var(index) = result {
                 let binding = bindings
                     .len()
                     .checked_sub(index + 1)
@@ -2387,16 +2438,14 @@ impl ComputationalIHTemplateCollector<'_> {
                             symbol: owner.clone(),
                         });
                     }
-                    // The decoded application spine's head carries this
-                    // variable's checked preorder id; erasure binds by it.
-                    let mut runtime_head = runtime_term;
-                    while let CheckedCoreBodyTerm::Application { function, .. } = runtime_head {
-                        runtime_head = function;
-                    }
-                    let CheckedCoreBodyTerm::Variable {
+                    let (CheckedCoreBodyTerm::Variable {
                         checked_node_id: Some(checked_node_id),
                         ..
-                    } = runtime_head
+                    }
+                    | CheckedCoreBodyTerm::ChildResult {
+                        checked_node_id: Some(checked_node_id),
+                        ..
+                    }) = runtime_head
                     else {
                         return Err(CompilerDriverError::MissingClosureMetadata {
                             section: "checked computational IH call node identity",
@@ -2407,7 +2456,7 @@ impl ComputationalIHTemplateCollector<'_> {
                         .push(crate::erasure::CheckedComputationalIHCallSeed {
                             call_template_id: self.next_call_template_id,
                             owner: owner.clone(),
-                            slot_template_id: binding.slot_template_id,
+                            slot_template_id: binding.slot_template_id + child as u64,
                             checked_node_id: *checked_node_id,
                             arity: arguments.len(),
                             local_telescope: self
@@ -2618,6 +2667,7 @@ impl ComputationalIHTemplateCollector<'_> {
             (
                 _,
                 CheckedCoreBodyTerm::Variable { .. }
+                | CheckedCoreBodyTerm::ChildResult { .. }
                 | CheckedCoreBodyTerm::IntegerLiteral { .. }
                 | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
                 | CheckedCoreBodyTerm::RecursiveDeclarationCall(_)
@@ -4646,6 +4696,7 @@ fn collect_runtime_support_from_term(
 ) {
     match term {
         CheckedCoreBodyTerm::Variable { .. }
+        | CheckedCoreBodyTerm::ChildResult { .. }
         | CheckedCoreBodyTerm::IntegerLiteral { .. }
         | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
         | CheckedCoreBodyTerm::ImportedDeclarationCall(_)
@@ -7546,6 +7597,7 @@ fn collect_runtime_declaration_dependencies(
             }
         }
         CheckedCoreBodyTerm::Variable { .. }
+        | CheckedCoreBodyTerm::ChildResult { .. }
         | CheckedCoreBodyTerm::IntegerLiteral { .. }
         | CheckedCoreBodyTerm::ImportedDeclarationCall(_)
         | CheckedCoreBodyTerm::PrimitiveLiteral(_)

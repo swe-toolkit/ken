@@ -14034,6 +14034,32 @@ fn constructors_of_arms<'e>(expr: &'e RuntimeExpr, built: &mut BTreeSet<&'e str>
         _ => {}
     }
 }
+/// Whether a slot with this `target` can stand at the position `index` among the results
+/// of `case`: the results of its own match come first, and then those that return to a
+/// match around it. The children in one field stand there in their own order.
+fn target_names_ih_position(
+    target: &crate::CheckedComputationalIHSlotTarget,
+    case: &crate::RuntimeComputationalMatchCase,
+    index: usize,
+) -> bool {
+    let lifted = index.checked_sub(case.recursive_positions.len());
+    match (target, lifted) {
+        (crate::CheckedComputationalIHSlotTarget::SameFrame, lifted) => lifted.is_none(),
+        (crate::CheckedComputationalIHSlotTarget::LiftedHost { .. }, None) => false,
+        (
+            crate::CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal, child },
+            Some(lifted),
+        ) => case.lifted_host_positions.get(lifted).is_some_and(|leaf| {
+            let before = case.lifted_host_positions[..lifted]
+                .iter()
+                .filter(|other| other.source_position == leaf.source_position)
+                .count();
+            leaf.owner == *owner
+                && leaf.host_match_ordinal == *host_match_ordinal
+                && u64::try_from(before) == Ok(*child)
+        }),
+    }
+}
 fn produces_recursive_deforestable_aggregate(expr: &RuntimeExpr, symbol: &str) -> bool {
     match expr {
         RuntimeExpr::Construct { .. } => true,
@@ -15053,9 +15079,12 @@ impl<'a> Lowering<'a> {
         case: &crate::RuntimeComputationalMatchCase,
         checked_frame_id: Option<u64>,
     ) -> Result<Vec<Option<u64>>, CraneliftBackendError> {
-        let mut positions = BTreeSet::new();
-        for position in case.ih_positions() {
-            if position >= case.argument_binders || !positions.insert(position) {
+        // The children in one field share its position; their ways to it differ.
+        let ways = case.recursive_positions.iter().map(|_| &[][..])
+            .chain(case.lifted_host_positions.iter().map(|leaf| leaf.child_path.as_slice()));
+        let mut children = BTreeSet::new();
+        for (position, way) in case.ih_positions().zip(ways) {
+            if position >= case.argument_binders || !children.insert((position, way)) {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
                     "OrientedSubcontinuationPlanV1", "malformed computational IH case positions"));
             }
@@ -15127,13 +15156,10 @@ impl<'a> Lowering<'a> {
                     frame_id,
                     slot.slot_template_id,
                 );
-                let target_matches = match &slot.target {
-                    crate::CheckedComputationalIHSlotTarget::SameFrame => index < case.recursive_positions.len(),
-                    crate::CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal } => {
-                        index.checked_sub(case.recursive_positions.len())
-                            .and_then(|index| case.lifted_host_positions.get(index))
-                            .is_some_and(|leaf| leaf.owner == *owner && leaf.host_match_ordinal == *host_match_ordinal)
-                            && crate::compiler_private_lifted_host_frame(&plan.frames, frame_id, owner, *host_match_ordinal)
+                let target_matches = target_names_ih_position(&slot.target, case, index) && match &slot.target {
+                    crate::CheckedComputationalIHSlotTarget::SameFrame => true,
+                    crate::CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal, .. } => {
+                        crate::compiler_private_lifted_host_frame(&plan.frames, frame_id, owner, *host_match_ordinal)
                                 .is_some_and(|host| slot.frame_templates == [host.frame_id])
                     }
                 };
