@@ -321,10 +321,17 @@ public. Use the metadata of the originating library for an identity
 taken from another library. An instance entry supplies the field rows
 and the head facts that are not in the checked type; it does not make a
 name importable. An instance's name is public exactly when its class is
-public, even if its head is private. The producer must not export an
-instance of a private class, by request or automatically. Omit it from
-the export tables without a note, but retain its `instance` entry if
-it occurs in the saved exports. There is no visibility flag.
+public, even if its head is private. The name by which a program imports
+an instance is made from its symbol: the last part of the class's full
+name, `_instance_`, and the last part of the type's. If the type is no
+declaration, it stands as the symbol has it.
+
+A library does not export an instance of a class that is not public. A
+public instance that needs one is exported, and a `where` does not find
+it unless the library brings the other for another reason. Omit a
+private-class instance from the export tables without a note, but retain
+its `instance` entry if it occurs in the saved exports. There is no
+visibility flag.
 
 **Automatic instance exports (`LANG-NATIVE-LIBRARY-INSTANCES`).** If the
 type reach holds the class or the head of an instance declared by the
@@ -344,15 +351,6 @@ reason. The note says that the program finds no such instance through
 the library although it would from source. Give
 the same consequence for an instance of a public class whose head
 cannot be recovered because the class has no parameter (§6 step 4).
-
-A source import of `L` also exposes the instance providers from the
-modules `L` imports. A library import uses the listed instances instead.
-Consequently, a `where` can give `NoInstance` with the library though it
-succeeds from source; importing the instance's module supplies it. The
-reverse difference is also possible: `where` can succeed with the
-library where source gives `UnadmittedInstance` because the provider is
-not sole. In that case, the instance selected with the library is the
-same one that source found before applying the provider restriction.
 
 To determine the `module` population, take the union of:
 
@@ -1029,6 +1027,17 @@ written arguments, use the same proof insertion as for a source
 declaration: take each proof from scope or report its open obligation.
 As in a build from source, an open obligation is reported and does not
 itself refuse the build.
+
+A source import of `L` also exposes the instance providers from the
+modules `L` imports. A library import uses the listed instances instead.
+Consequently, a `where` can give `NoInstance`, or `UnadmittedInstance`
+if another import of the program brings the module, though it succeeds
+from source; importing the instance's module in the module that has the
+`where` supplies it. The reverse difference is also possible: `where`
+can succeed with the library where source gives `UnadmittedInstance`
+because the provider is not sole. In that case, the instance selected
+with the library is the same one that source found before applying the
+provider restriction.
 
 Compile a used non-type second-table export from its re-admitted checked
 body, preserving the declaration identities in its closure. A call from
