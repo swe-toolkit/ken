@@ -30,16 +30,21 @@ function parameter on to itself.
 | `param_eta` | `λa b. nleq a b` | `none` | `none` |
 | `param_flat` | a comparison that does not call itself, by name | `zero` | `zero` |
 
-- **So it is the recursion of the function that is passed**, not the way it is
-  passed. The checker unfolds a name that is not recursive.
+- **In this table it is the recursion of the function that is passed**, not the way
+  it is passed. The checker unfolds a name that is not recursive.
 - **A function that is chosen has the same refusal** (compiler of UNION-53, programs
   in `/workspaces/ken/tmp/stw-choicename.x6NY/`). In `bare`, `g` is a choice between
   `λy. y` and `λy. add_int y (1 : Int)`, and it is used once, as `map g xs`:
   refused with `N0001` in the words of the table. In `eta`, `map (λz. g z) xs` builds
   and equals `ken run`. Neither function calls itself.
-- **Reported, not reproduced here:** a class dictionary that a recursive function
-  hands on to itself (`d : Ord k`) is refused with the same words. Whether it has the
-  same cause is not known.
+- **A primitive given by its bare name** has the same refusal, without a recursive
+  function (compiler of UNION-64, programs in
+  `/workspaces/ken/tmp/stw-dict.VWIu/`). `fnpar` calls `sorted Int leq_int xs`,
+  where `sorted` hands its function on to itself. `fnlam` with `λx y. leq_int x y`
+  and `fnfn` with a function of the program are right.
+- **So has a dictionary with one field that is a bare primitive:** `f1`, with
+  `before = leq_int`. `f1lam` and `f1fn` are right. A class with two plain fields is
+  another package, `LANG-NATIVE-CLASS-WITH-TWO-FIELDS-HANDED-ON`.
 - `RT-NATIVE-FUNCTION-PARAMETER-FORWARDED` (merged) lets a parameter be handed on.
   `LANG-NATIVE-HOST-CLOSURE-FORMAL-PASSED-ON` is about functions that perform.
 
@@ -47,10 +52,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 
 ## Acceptance
 
-- **AC-0 (Architect), before code.** Where the name should become a function value,
-  and whether the dictionary has the same cause. If it does not, it leaves this
-  package with a program that shows it.
-- **AC-1.** `param` builds and equals `ken run`, with one and with two arguments.
+- **AC-0 (Architect), before code.** Where the name should become a function value.
+- **AC-1.** `param` builds and equals `ken run`, with one and with two arguments. So
+  do `fnpar`, `f1` and `onlyput`.
   Rows also for the name under a `let`, in a field of a record, and as the answer of
   a choice between two such names.
 - **AC-2.** A recursive function with too few arguments given in front, for example

@@ -33,6 +33,10 @@ built with `/workspaces/ken/tmp/list-string/bin/ken-u`:
 - **The refusal:** E0079 `host_computation_as_data`, "the function passed at checked
   path .. performs a HostIO computation, but the callee keeps its answer as data".
   It points at the caller, and there is no answer to keep.
+- **A pure function has the same fate with another text** (Adversary
+  `evt_6b6w2r7f13v43`): N0001, "a closure cannot cross the boundary". `loop` hands
+  `f` only to itself, without any I/O: `/workspaces/ken/tmp/stw-proofans.8kUf/p/`,
+  `unused_pure_fn.ken`; the control `unused_pure_lambda.ken` calls `f` and builds.
 - `u1` and `b1` in `/workspaces/ken/tmp/language-listed/` are longer cases. With
   several such parameters, only those that are never called are named.
 
@@ -43,8 +47,8 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-0 (Architect), before code.** What the parameter's rule is when the only use
   is the recursive call itself. A step that one procedure of a cycle ignores and
   another keeps as data must still be refused.
-- **AC-1.** `r1` and `u1` build and equal `ken run`. Both are red without the change.
-  `r2` and `n1` stay green.
+- **AC-1.** `r1`, `u1` and `unused_pure_fn` build and equal `ken run`. Both are red
+  without the change. `r2` and `n1` stay green.
 - **AC-2.** The program of AC-0 that must be refused is a row, and a mutation that
   accepts every parameter without a call turns it red.
 

@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-KNOWN-NODE-WITH-CHOSEN-CHILDREN
 title: "Ordinary code is refused natively: a fold over a node that is written out and whose list of children is chosen while the program runs"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1

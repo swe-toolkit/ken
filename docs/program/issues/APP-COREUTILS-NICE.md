@@ -1,13 +1,13 @@
 ---
 id: APP-COREUTILS-NICE
 title: "No coreutils tool of Ken runs a command with a lower priority. Build examples/nice"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T2
 gate: architect
 depends_on: [RT-HOST-NICENESS, APP-COREUTILS-TIMEOUT]
-blocks: []
+blocks: [APP-COREUTILS-RUN-AS-ROOT]
 github: null
 origin: "Operator 2026-12-18: coreutils cycle, process slot. Steward measured GNU nice 9.7 and framed it 2026-12-30. L3b."
 ---

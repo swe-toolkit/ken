@@ -7,7 +7,7 @@ size: S
 tier: T2
 gate: architect
 depends_on: [APP-COREUTILS-CHOWN, APP-COREUTILS-INSTALL, RT-FS-CHANGE-OWNER]
-blocks: [APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES, APP-COREUTILS-CP-INTO-A-LINK-TO-ITS-FOLDER]
+blocks: [APP-COREUTILS-CP-CHOWN-AND-INSTALL-DIFFERENCES, APP-COREUTILS-CP-INTO-A-LINK-TO-ITS-FOLDER, APP-COREUTILS-CP-KEEPS-A-FILE-NAMED-THROUGH-A-LINK]
 github: null
 origin: "AC-6 and AC-7: Adversary 2026-12-30, evt_3h16yzxtatt1d. ergo-implementer 2026-12-29, evt_47px43cb3h3w8 (cp -p). Steward measured GNU cp and install 9.7 here, LC_ALL=C, 2026-12-30. Steward-framed the same day. L3b."
 ---

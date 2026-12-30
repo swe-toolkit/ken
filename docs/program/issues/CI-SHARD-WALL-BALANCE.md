@@ -1,7 +1,7 @@
 ---
 id: CI-SHARD-WALL-BALANCE
 title: "Full CI takes 67-80 minutes because test shard walls range from 23 to 57 minutes. Balance the shards on their measured job walls so a full run finishes in about 45 minutes"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T2

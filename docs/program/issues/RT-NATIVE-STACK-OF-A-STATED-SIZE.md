@@ -1,8 +1,8 @@
 ---
 id: RT-NATIVE-STACK-OF-A-STATED-SIZE
 title: "A native program ends in a segmentation fault on a list of 100,000 elements that ken run handles, because it runs on the stack that the shell happens to give"
-status: ready
-owner: runtime
+status: active
+owner: foundation
 size: S
 tier: T1
 gate: architect
@@ -30,6 +30,9 @@ and a plain copy of a list of 490,000 elements work, whatever `ulimit -s` says.
 | 106,496 | segmentation fault, both | right, both |
 | 491,520 | not run | right, both |
 
+- **A real tool meets it.** `nice say` (`0daedf078`, a larger limit of nodes in the
+  profile) with a `PATH` of 60,000 to 120,000 octets dies of signal 11 on 8 MiB and
+  finds the command on 64 MiB. `ken run` finds it (Architect `evt_77p6tyvyfe04g`).
 - **It is only the stack.** The same binary is right with `ulimit -s 262144`.
 - **The recursion is ordinary code.** The call is not a tail call, so each element
   needs a frame: between 80 and 170 octets here. `ken run` runs on a stack of its own

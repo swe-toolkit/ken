@@ -6,7 +6,7 @@ owner: ergo
 size: S
 tier: T2
 gate: architect
-depends_on: [APP-COREUTILS-CP-AND-INSTALL-SET-OWNERS, APP-COREUTILS-CP-INTO-A-LINK-TO-ITS-FOLDER]
+depends_on: [APP-COREUTILS-CP-AND-INSTALL-SET-OWNERS, APP-COREUTILS-CP-INTO-A-LINK-TO-ITS-FOLDER, APP-COREUTILS-CP-KEEPS-A-FILE-NAMED-THROUGH-A-LINK, APP-COREUTILS-RUN-AS-ROOT]
 blocks: []
 github: null
 origin: "Architect 2026-12-30, evt_3qq1nkzs121me (five older differences of cp), and Adversary, evt_2eyhe53mg2hpb point 2 (chown, chgrp). Steward ran four of the commands with GNU 9.7 and with Ken's UNION-63 build and framed it the same day. install -d: Adversary evt_2mrrznmprcnc3. L3b."
@@ -47,6 +47,8 @@ without rights.
   owner was given. For a file GNU has the short text too.
 - **A new directory whose owner is refused:** GNU leaves what MODE gives to the owner
   (1700 for `-m 1777`, 400 for `-m 444`), Ken 700. A line on the page, no repair.
+- **`cp` overwrites a file** that it finds in a folder it has just made for this
+  source. GNU says `File exists` (Architect `evt_3wq4e61484z5g`).
 - **Three more differences of `cp`** get a line on the page, no repair:
   `cp -dvb --backup=numbered b b l` where `b` has a second name (GNU fails in its
   own backup); `cp -T -f -b b e/ld/` with `ld` a link to a folder (`Is a directory`
@@ -76,7 +78,9 @@ If a fixed input is false on the landed base, stop and report the mismatch.
 - **AC-5.** The page of `tail` gives its first native refusal as it is since
   UNION-65: E0079, `[host_computation_as_data]`, in `tail_each`, after about six
   minutes. The old one (`repeat_more`, formal parameter 4) is gone.
-- **AC-6.** The other rows of `cp`, `chown`, `chgrp` and `install` stay as they
+- **AC-6.** A file that appears in a folder which `cp -r` has just made is left
+  alone, with GNU's message and exit 1. A row stops the copy between the two steps.
+- **AC-7.** The other rows of `cp`, `chown`, `chgrp` and `install` stay as they
   are. CI is green.
 
 ## Stop

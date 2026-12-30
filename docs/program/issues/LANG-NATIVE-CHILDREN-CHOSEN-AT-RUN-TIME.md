@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CHILDREN-CHOSEN-AT-RUN-TIME
 title: "Ordinary code is refused natively: a fold over a tree whose list of children is chosen by a match where the node is written"
-status: active
+status: merged
 owner: foundation
 size: S
 tier: T1
