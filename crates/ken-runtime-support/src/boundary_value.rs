@@ -68,6 +68,7 @@
 //! held the word, and a borrowed one dies with the invocation even though the
 //! slot is frame-owned exactly as before.
 
+use std::alloc::{alloc_zeroed, Layout};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ir::{RuntimeGroundValue, RuntimeSymbol};
@@ -1228,18 +1229,43 @@ fn region_table_reservation_failure(
     BoundaryReservationFailureV1 { resource, limit: limit as u128, requested }
 }
 
-fn reserve_region_table<T>(
-    table: &mut Vec<T>,
+/// A cell for which all octets zero is a value: the number 0.
+trait ZeroCell: Copy {}
+impl ZeroCell for u8 {}
+impl ZeroCell for u64 {}
+
+/// `table` with `length` cells, the first `live` as they are and the others zero;
+/// `None` when it is long enough. The allocator gives zeroed pages, so a program
+/// pays for the cells that it uses and not for its limit.
+fn longer_region_table<T: ZeroCell>(
+    table: &Vec<T>,
+    live: usize,
     length: usize,
     resource: crate::boundary_resource_profile::BoundaryResource,
     requested: u128,
-) -> Result<(), BoundaryReservationFailureV1> {
-    if length > table.len() {
-        table.try_reserve_exact(length - table.len()).map_err(|_| {
-            region_table_reservation_failure(resource, table.capacity(), requested)
-        })?;
+) -> Result<Option<Vec<T>>, BoundaryReservationFailureV1> {
+    if length <= table.len() {
+        return Ok(None);
     }
-    Ok(())
+    let refused = || region_table_reservation_failure(resource, table.capacity(), requested);
+    let layout = Layout::array::<T>(length).map_err(|_| refused())?;
+    // SAFETY: `length` is above zero and a cell has a size, so the layout has one.
+    let cells = unsafe { alloc_zeroed(layout) }.cast::<T>();
+    if cells.is_null() {
+        return Err(refused());
+    }
+    // SAFETY: the global allocator just gave `cells` for this layout, and every
+    // cell of it is zero, which is a value of `T`.
+    let mut longer = unsafe { Vec::from_raw_parts(cells, length, length) };
+    longer[..live].copy_from_slice(&table[..live]);
+    Ok(Some(longer))
+}
+
+fn set_region_table<T>(table: &mut Vec<T>, longer: Option<Vec<T>>, length: usize) {
+    match longer {
+        Some(longer) => *table = longer,
+        None => table.truncate(length),
+    }
 }
 
 #[cfg(test)]
@@ -1266,6 +1292,74 @@ mod reservation_units_tests {
                 requested: 4,
             }
         );
+    }
+
+    /// A region with two nodes that own words, names, octets and limbs.
+    fn small_region() -> BoundaryRegion {
+        let mut region = BoundaryRegion::default();
+        for node in 1..3 {
+            region.push_data(&[node as u8; 5]);
+            region.push_node(
+                BoundaryTag::InvocationAggregate,
+                BoundaryClass::Constructor,
+                NULL_SLOT,
+                node,
+                0,
+                0,
+                &[BoundaryWord(8 * node), BoundaryWord(16 * node)],
+                &[100 + node, 200 + node],
+                &[],
+            );
+            region.push_limbs(&[300 + node]);
+        }
+        region
+    }
+
+    /// Durable invariant: a longer table keeps the live cells, and is zero above
+    /// them. The allocator of emitted code relies on the zeros.
+    #[test]
+    fn a_reservation_keeps_the_live_cells_and_is_zero_above_them() {
+        let before = small_region();
+        let mut region = small_region();
+        region.reserve(1_000, 3_000, 9_000, 500).expect("reservable");
+        for (table, long, live) in [
+            ("nodes", &region.nodes, &before.nodes),
+            ("words", &region.words, &before.words),
+            ("names", &region.names, &before.names),
+            ("limbs", &region.limbs, &before.limbs),
+        ] {
+            assert!(live.iter().any(|cell| *cell != 0), "{table}");
+            assert_eq!(long[..live.len()], live[..], "{table}");
+            assert!(long.len() > live.len(), "{table}");
+            assert!(long[live.len()..].iter().all(|cell| *cell == 0), "{table}");
+        }
+        let (live, fresh) = region.data.split_at(before.data.len());
+        assert_eq!(live, [1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
+        assert!(!fresh.is_empty() && fresh.iter().all(|cell| *cell == 0));
+    }
+
+    /// Durable invariant: what the allocator refuses is a typed failure that
+    /// names the resource and what was asked for, and the region stays as it was.
+    #[test]
+    fn a_reservation_that_the_allocator_refuses_leaves_the_region_as_it_was() {
+        for (resource, [nodes, words, data, limbs], live) in [
+            (BoundaryResource::Nodes, [1 << 50, 1, 1, 1], 2),
+            (BoundaryResource::Words, [1, 1 << 56, 1, 1], 4),
+            (BoundaryResource::DataBytes, [1, 1, 1 << 60, 1], 10),
+            (BoundaryResource::NativeIntLimbs, [1, 1, 1, 1 << 56], 2),
+        ] {
+            let mut region = small_region();
+            let refused = region.reserve(nodes, words, data, limbs).expect_err("no such memory");
+            let asked = [nodes, words, data, limbs].into_iter().max().unwrap();
+            assert_eq!(refused.resource, resource);
+            assert_eq!(refused.requested, (asked + live) as u128, "{resource:?}");
+            let before = small_region();
+            assert_eq!(region.nodes, before.nodes, "{resource:?}");
+            assert_eq!(region.words, before.words, "{resource:?}");
+            assert_eq!(region.names, before.names, "{resource:?}");
+            assert_eq!(region.data, before.data, "{resource:?}");
+            assert_eq!(region.limbs, before.limbs, "{resource:?}");
+        }
     }
 
     #[test]
@@ -1476,16 +1570,18 @@ impl BoundaryRegion {
             isize::MAX as usize / std::mem::size_of::<u64>(),
         )?;
         let node_words = node_count * NODE_WORDS;
-        reserve_region_table(&mut self.nodes, node_words, BoundaryResource::Nodes, node_request)?;
-        reserve_region_table(&mut self.words, word_count, BoundaryResource::Words, word_request)?;
-        reserve_region_table(&mut self.names, word_count, BoundaryResource::Words, word_request)?;
-        reserve_region_table(&mut self.data, data_count, BoundaryResource::DataBytes, data_request)?;
-        reserve_region_table(&mut self.limbs, limb_count, BoundaryResource::NativeIntLimbs, limb_request)?;
-        self.nodes.resize(node_words, 0);
-        self.words.resize(word_count, 0);
-        self.names.resize(word_count, 0);
-        self.data.resize(data_count, 0);
-        self.limbs.resize(limb_count, 0);
+        // All five are there before the first takes its place, so a refusal leaves
+        // the region as it was.
+        let nodes = longer_region_table(&self.nodes, self.live_nodes * NODE_WORDS, node_words, BoundaryResource::Nodes, node_request)?;
+        let words = longer_region_table(&self.words, self.live_words, word_count, BoundaryResource::Words, word_request)?;
+        let names = longer_region_table(&self.names, self.live_words, word_count, BoundaryResource::Words, word_request)?;
+        let data = longer_region_table(&self.data, self.live_data, data_count, BoundaryResource::DataBytes, data_request)?;
+        let limbs = longer_region_table(&self.limbs, self.live_limbs, limb_count, BoundaryResource::NativeIntLimbs, limb_request)?;
+        set_region_table(&mut self.nodes, nodes, node_words);
+        set_region_table(&mut self.words, words, word_count);
+        set_region_table(&mut self.names, names, word_count);
+        set_region_table(&mut self.data, data, data_count);
+        set_region_table(&mut self.limbs, limbs, limb_count);
         Ok(())
     }
 
