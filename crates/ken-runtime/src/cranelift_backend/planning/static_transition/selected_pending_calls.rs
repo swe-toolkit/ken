@@ -311,6 +311,14 @@ fn plan_selected_pending_calls(
             }
             let selected_case = recursive_cases[0];
             let position = selected_case.recursive_positions[0];
+            // What is told apart below is the bodies of functions. Data has none, as the
+            // rest of a list. A host step is held to the rules below in any case.
+            if selected_case.constructor != plan.process_symbols.itree_vis
+                && !an_arm_holds_a_function(plan, producer, source_arms, selected_case)?
+            {
+                by_producer.insert((emission_owner, producer), PendingCallAdmission::NotApplicable);
+                continue;
+            }
             let mut candidates = Vec::with_capacity(source_arms.len());
             let mut declared_bodies = Vec::with_capacity(source_arms.len());
             let mut member_identities = Vec::with_capacity(source_arms.len());
@@ -814,6 +822,33 @@ fn pending_source_leaves<'a>(
         }
         _ => Ok(false),
     }
+}
+
+/// Whether an arm builds the constructor of `selected` with a function at its
+/// recursive position. All arms are read: one of them may hold data there and
+/// another a function.
+fn an_arm_holds_a_function(
+    plan: &StaticTransitionPlan<'_>,
+    producer: StaticOriginId,
+    arms: &[crate::RuntimeMatchCase],
+    selected: &crate::RuntimeComputationalMatchCase,
+) -> Result<bool, CraneliftBackendError> {
+    let position = selected.recursive_positions[0];
+    let mut leaves = Vec::new();
+    for (arm, case) in arms.iter().enumerate() {
+        let origin = plan.semantic.child_origin(producer, arm + 1)?;
+        pending_source_leaves(plan, origin, &case.body, &mut leaves)?;
+    }
+    Ok(leaves.iter().any(|(_, leaf)| match leaf {
+        RuntimeExpr::Construct { constructor, args } => {
+            *constructor == selected.constructor
+                && matches!(
+                    args.get(position),
+                    Some(RuntimeExpr::LexicalClosure { .. } | RuntimeExpr::Closure { .. })
+                )
+        }
+        _ => false,
+    }))
 }
 
 fn agreed_unit_nonpackage(
@@ -2082,6 +2117,81 @@ mod tests {
         assert!(!marked_pending_read(
             CheckedComputationalIHInvocationKind::OrdinaryApplication,
             &call(3, one_arg), 202, Some(202),
+        ));
+    }
+
+    /// Durable invariant. MEASURED: the admission of a choice between arms that build
+    /// one recursive constructor, by what each arm holds at the recursive position and by
+    /// whether the constructor is the host step. CLAIMED: a fold over data that is chosen
+    /// at run time is lowered as any other, and a choice between functions still needs one
+    /// owner. THE GAP: that such a fold is lowered right is shown by the programs of
+    /// `rt_native_fold_over_a_runtime_tree`, not here.
+    #[test]
+    fn a_choice_is_not_pending_when_its_arms_hold_data() {
+        let trap = || crate::RuntimeTrap {
+            code: crate::RuntimeTrapCode::PatternMatchFailure,
+            message: "no case".to_owned(),
+        };
+        let admission = |step: bool, held: Vec<RuntimeExpr>| {
+            let symbols = crate::NativeProcessSymbols::legacy_prelude();
+            let constructor = if step { symbols.itree_vis.clone() } else { "Cons".to_owned() };
+            let expr = RuntimeExpr::ComputationalMatch {
+                scrutinee: Box::new(RuntimeExpr::Match {
+                    scrutinee: Box::new(RuntimeExpr::Value(crate::RuntimeValue::Bool(true))),
+                    cases: held
+                        .into_iter()
+                        .enumerate()
+                        .map(|(arm, held)| crate::RuntimeMatchCase {
+                            constructor: format!("Arm{arm}"),
+                            binders: 1,
+                            body: RuntimeExpr::Construct {
+                                constructor: constructor.clone(),
+                                args: vec![RuntimeExpr::Value(crate::RuntimeValue::Bool(true)), held],
+                            },
+                        })
+                        .collect(),
+                    default: trap(),
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+                }),
+                cases: vec![crate::RuntimeComputationalMatchCase {
+                    constructor,
+                    argument_binders: 2,
+                    recursive_positions: vec![1],
+                    lifted_host_positions: Vec::new(),
+                    body: RuntimeExpr::Value(crate::RuntimeValue::Bool(true)),
+                }],
+                default: trap(),
+            };
+            let plan = super::super::plan_static_transition_graph_with_symbols(
+                &expr,
+                &BTreeMap::new(),
+                &symbols,
+                super::super::AbiRootIngress::Value,
+                false,
+            )
+            .expect("the choice plans");
+            let mut admissions = plan_selected_pending_calls(&plan, None)
+                .expect("the choice has an admission")
+                .into_values();
+            let admission = admissions.next().expect("one owner lowers the choice");
+            assert!(admissions.next().is_none());
+            admission
+        };
+        let variable = || RuntimeExpr::Var(0);
+        let end = || RuntimeExpr::Construct { constructor: "Nil".to_owned(), args: Vec::new() };
+        let function = || RuntimeExpr::LexicalClosure {
+            captures: Vec::new(),
+            params: vec!["x".to_owned()],
+            body: Box::new(RuntimeExpr::Var(0)),
+        };
+        assert_eq!(admission(false, vec![end(), end()]), PendingCallAdmission::NotApplicable);
+        assert_eq!(admission(false, vec![variable(), end()]), PendingCallAdmission::NotApplicable);
+        let edge = PendingCallAdmission::Refused(PendingRefusal::UnsupportedRouteEdge);
+        assert_eq!(admission(true, vec![variable(), variable()]), edge);
+        assert_eq!(admission(false, vec![end(), function()]), edge);
+        assert!(matches!(
+            admission(false, vec![function(), end()]),
+            PendingCallAdmission::Refused(_)
         ));
     }
 
