@@ -103,9 +103,11 @@ required or annotated.**
   evaluated**. Since `if`/`match`/`&&`/`||` all elaborate to `elim_D` (`14 §3`,
   `../30-surface/34-data-match.md`), this is exactly "evaluate only the taken
   arm" and short-circuit — it falls out of ι firing a single method, not a
-  special rule. (An `elim` whose methods were evaluated strictly *before*
-  selection would force every branch — the interpreter MUST hold methods
-  unevaluated and force the selected one. This is the AC3 property, §3.6.)
+  special rule. A generated recursive result is not an argument written in
+  the program; §3.3 says when it is evaluated. (An `elim` whose methods were
+  evaluated strictly *before* selection would force every branch — the
+  interpreter MUST hold methods unevaluated and force the selected one.
+  This is the AC3 property, §3.6.)
   Ω erasure (§3.2) is **not** a scheduling or branch-laziness exception:
   erased components have no runtime computation.
 - **Laziness by explicit annotation** — an opt-in **`Lazy a`** (thunk) type
@@ -282,11 +284,23 @@ rejects it before bytes exist.
     Π-bound arguments use the abstracted form (`14 §7.7`), and nested arguments
     use the structurally lifted form (`14 §7.8`). Every recursive call is on a
     contained structurally smaller child, so it terminates (`14 §9`).
-    A generated recursive result is not evaluated when its variable does not
-    occur in the selected method; look for occurrences recursively in all
-    arms of nested matches within that method, since a use in even one arm
-    counts as read. This does not relax the strict-fault rule for computations
-    written in strict positions (§2).
+
+    A generated recursive result is evaluated where its variable is read,
+    as a call of the fold on that child would be at the same place. If
+    evaluation reaches no read of it, it is not evaluated, and a fault in
+    it is not observed. This holds if the method never names it, and if
+    only an untaken arm or a function that is not called does. A result
+    has one value however often it is read; whether a lane keeps that value
+    or computes it again is private. This does not relax the strict-fault
+    rule for computations written in strict positions (§2): a `let` that
+    binds a result reads it.
+
+    What a nested argument supplies (`14 §7.8`) is not itself such a result.
+    It holds one for each contained child, and matching it or handing it on
+    evaluates none. Where one variable stands for a relevant pair with
+    several children, a projection of that variable reads only the results
+    under it, and any other use reads all of them, left to right.
+
     The other methods `m_{j≠k}` are **discarded unevaluated** — this is branch
     laziness (§2).
   - `s = unknown` → `unknown` (§4). `s = ⟨neutral⟩` (open only) → a neutral
