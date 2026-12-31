@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BUILD-LOADS-SAVED-MODULES
 title: "ken native-build checks every imported module again from source, 20.7 of the 44 seconds of a service's build, although ken check and ken run load saved modules. Let the native build load them too"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1
